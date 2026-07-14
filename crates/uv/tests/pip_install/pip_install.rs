@@ -352,6 +352,245 @@ fn install_wheel_cache_incompatible_with_older_uv() -> Result<()> {
 }
 
 #[test]
+fn data_script_does_not_overwrite_case_variant_entrypoint() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"collision".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["Tool".to_string()])
+        .files(&[(
+            "collision-1.0.0.data/scripts/tool",
+            "#!python\nraise RuntimeError('data script overwrote entrypoint')\n",
+        )])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + collision==1.0.0 (from file://[TEMP_DIR]/collision-1.0.0-py3-none-any.whl)
+    ");
+
+    let script_name = if cfg!(windows) { "Tool.exe" } else { "Tool" };
+    uv_snapshot!(Command::new(venv_bin_path(&context.venv).join(script_name)), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from collision!
+    ");
+
+    let case_insensitive = cfg!(any(windows, target_os = "macos"));
+    if !case_insensitive {
+        // On case-sensitive Unix filesystems, `Tool` and `tool` are distinct and both must be
+        // installed.
+        let data_script = fs::read_to_string(venv_bin_path(&context.venv).join("tool"))?;
+        assert!(data_script.contains("data script overwrote entrypoint"));
+    }
+
+    let record = fs::read_to_string(
+        context
+            .site_packages()
+            .join("collision-1.0.0.dist-info/RECORD"),
+    )?;
+    assert_eq!(
+        record
+            .lines()
+            .filter(|line| line.to_ascii_lowercase().contains("/tool"))
+            .count(),
+        if case_insensitive { 1 } else { 2 }
+    );
+    assert!(!record.contains(".data/scripts/tool"));
+
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn data_script_does_not_collide_with_nested_entrypoint() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"collision".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["nested/Tool".to_string()])
+        .files(&[(
+            "collision-1.0.0.data/scripts/tool",
+            "#!python\nraise RuntimeError('data script overwrote entrypoint')\n",
+        )])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+    fs::create_dir_all(venv_bin_path(&context.venv).join("nested"))?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + collision==1.0.0 (from file://[TEMP_DIR]/collision-1.0.0-py3-none-any.whl)
+    ");
+
+    uv_snapshot!(Command::new(venv_bin_path(&context.venv).join("nested/Tool")), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from collision!
+    ");
+    let data_script = fs::read_to_string(venv_bin_path(&context.venv).join("tool"))?;
+    assert!(data_script.contains("data script overwrote entrypoint"));
+
+    let record = fs::read_to_string(
+        context
+            .site_packages()
+            .join("collision-1.0.0.dist-info/RECORD"),
+    )?;
+    assert!(record.contains("/nested/Tool,"));
+    assert!(record.contains("/tool,"));
+    assert!(!record.contains(".data/scripts/tool"));
+
+    Ok(())
+}
+
+#[test]
+fn data_root_script_does_not_overwrite_case_variant_entrypoint() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"collision".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["Tool".to_string()])
+        .files(&[(
+            if cfg!(windows) {
+                "collision-1.0.0.data/data/Scripts/tool.exe"
+            } else {
+                "collision-1.0.0.data/data/bin/tool"
+            },
+            "#!python\nraise RuntimeError('data script overwrote entrypoint')\n",
+        )])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + collision==1.0.0 (from file://[TEMP_DIR]/collision-1.0.0-py3-none-any.whl)
+    ");
+
+    let entrypoint = if cfg!(windows) { "Tool.exe" } else { "Tool" };
+    uv_snapshot!(Command::new(venv_bin_path(&context.venv).join(entrypoint)), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from collision!
+    ");
+
+    let case_insensitive = cfg!(any(windows, target_os = "macos"));
+    if !case_insensitive {
+        let data_script = fs::read_to_string(venv_bin_path(&context.venv).join("tool"))?;
+        assert!(data_script.contains("data script overwrote entrypoint"));
+    }
+
+    let record = fs::read_to_string(
+        context
+            .site_packages()
+            .join("collision-1.0.0.dist-info/RECORD"),
+    )?;
+    assert_eq!(
+        record
+            .lines()
+            .filter(|line| line.to_ascii_lowercase().contains("/tool"))
+            .count(),
+        if case_insensitive { 1 } else { 2 }
+    );
+    assert!(!record.to_ascii_lowercase().contains(".data/data/"));
+
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn data_script_does_not_overwrite_normalized_entrypoint() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"collision".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["Tool.py".to_string()])
+        .files(&[(
+            "collision-1.0.0.data/scripts/tool.exe",
+            "#!python\nraise RuntimeError('data script overwrote entrypoint')\n",
+        )])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + collision==1.0.0 (from file://[TEMP_DIR]/collision-1.0.0-py3-none-any.whl)
+    ");
+
+    uv_snapshot!(Command::new(venv_bin_path(&context.venv).join("Tool.exe")), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from collision!
+    ");
+
+    let record = fs::read_to_string(
+        context
+            .site_packages()
+            .join("collision-1.0.0.dist-info/RECORD"),
+    )?;
+    assert_eq!(
+        record
+            .lines()
+            .filter(|line| line.to_ascii_lowercase().contains("/tool"))
+            .count(),
+        1
+    );
+    assert!(!record.to_ascii_lowercase().contains(".data/scripts/tool"));
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn data_script_does_not_overwrite_normalized_entrypoint_with_uppercase_suffix() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"collision".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["Tool.py".to_string()])
+        .files(&[(
+            "collision-1.0.0.data/scripts/tool.EXE",
+            "#!python\nraise RuntimeError('data script overwrote entrypoint')\n",
+        )])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + collision==1.0.0 (from file://[TEMP_DIR]/collision-1.0.0-py3-none-any.whl)
+    ");
+
+    uv_snapshot!(Command::new(venv_bin_path(&context.venv).join("Tool.exe")), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from collision!
+    ");
+
+    let record = fs::read_to_string(
+        context
+            .site_packages()
+            .join("collision-1.0.0.dist-info/RECORD"),
+    )?;
+    assert_eq!(
+        record
+            .lines()
+            .filter(|line| line.to_ascii_lowercase().contains("/tool"))
+            .count(),
+        1
+    );
+    assert!(!record.to_ascii_lowercase().contains(".data/scripts/tool"));
+    Ok(())
+}
+
+#[test]
 fn whitespace_only_requirement() {
     let context = uv_test::test_context_with_versions!(&[])
         .with_filter(("\u{a0}", "[WHITESPACE]"))
