@@ -119,6 +119,18 @@ pub enum FormatError {
     UnsupportedWheelMajorVersion(String),
     #[error("The wheel is invalid: Unknown wheel data type: {}", .0.display())]
     UnknownWheelDataType(OsString),
+    #[error(
+        "The wheel is invalid: Wheel files `{}` and `{}` install to the same destination",
+        .0.portable_display(),
+        .1.portable_display()
+    )]
+    DestinationCollision(PathBuf, PathBuf),
+    #[error(
+        "The wheel is invalid: Wheel file `{}` requires the destination of `{}` to be a directory",
+        child.portable_display(),
+        file.portable_display()
+    )]
+    FileDirectoryConflict { child: PathBuf, file: PathBuf },
     #[error("The wheel is invalid: `entry_points.txt` is invalid: {0}")]
     InvalidEntryPoints(astral_ini::Error),
     #[error("The wheel is invalid: invalid console script: '{0}'")]
