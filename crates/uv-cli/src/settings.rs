@@ -22,10 +22,10 @@ use uv_configuration::{
     ExcludeDependency, ExcludeNewer, ExcludeNewerPackage, ExportFormat, ExtrasSpecification,
     ForkStrategy, GitLfsSetting, HashCheckingMode, IndexStrategy, InitKind, InitProjectKind,
     InstallOptions, KeyringProviderType, MetadataOutputVersion, Modifications, NoBinary, NoBuild,
-    NoSources, Override, PackageOverride, PipCompileFormat, Prerelease, ProjectBuildBackend,
-    ProxyUrl, PythonUpgrade, PythonUpgradeSource, Reinstall, RequiredVersion, RequirementsInput,
-    ResolutionMode, TargetTriple, ToolRunCommand, TrustedHost, TrustedPublishing, Upgrade,
-    VersionControlSystem,
+    NoSources, Override, PackageNameSpecifier, PackageOverride, PipCompileFormat, Prerelease,
+    ProjectBuildBackend, ProxyUrl, PythonUpgrade, PythonUpgradeSource, Reinstall, RequiredVersion,
+    RequirementsInput, ResolutionMode, TargetTriple, ToolRunCommand, TrustedHost,
+    TrustedPublishing, Upgrade, VersionControlSystem,
 };
 use uv_distribution_types::{
     ConfigSettings, DependencyMetadata, ExcludeNewerOverride, ExtraBuildVariables, Index,
@@ -49,7 +49,7 @@ use uv_settings::{
     PythonInstallMirrors, PythonListKinds, ResolverInstallerOptions, ResolverInstallerSchema,
     ResolverInstallerSettings, ResolverSettings, resolve_build_hash_checking, resolve_prerelease,
 };
-use uv_static::EnvVars;
+use uv_static::{EnvVars, parse_boolish_environment_variable};
 use uv_torch::{AmdGpuArchitecture, TorchMode};
 use uv_warnings::warn_user_once;
 use uv_workspace::pyproject::{DependencyType, ExtraBuildDependencies, OverrideDependency};
@@ -4380,6 +4380,55 @@ fn resolve_pip_build_hash_checking(
     )
 }
 
+/// Apply the environment and CLI build policies to the configured pip defaults.
+fn resolve_pip_build_options(
+    args: PipBuildOptionsArgs,
+    configured_no_binary: NoBinary,
+    configured_no_build: NoBuild,
+    no_binary_package: Option<Vec<PackageName>>,
+    no_build_package: Option<Vec<PackageName>>,
+) -> Result<BuildOptions> {
+    let no_build = flag(args.no_build, args.build, "build")?;
+
+    // Package names extend the defaults, while `:all:` and `:none:` replace them.
+    // With `UV_NO_BINARY_PACKAGE=foo`, `--no-binary bar` disables wheels for `foo` and `bar`,
+    // but `--no-binary :none:,bar` disables wheels only for `bar`. Check for the reset
+    // before `NoBinary::from_pip_args` turns both arguments into the same list.
+    let overrides_defaults = |specifiers: &[PackageNameSpecifier]| {
+        specifiers.iter().any(|specifier| match specifier {
+            PackageNameSpecifier::All | PackageNameSpecifier::None => true,
+            PackageNameSpecifier::Package(_) => false,
+        })
+    };
+
+    let default_no_binary = if overrides_defaults(&args.no_binary) {
+        NoBinary::None
+    } else {
+        match parse_boolish_environment_variable(EnvVars::UV_NO_BINARY)? {
+            Some(true) => NoBinary::All,
+            Some(false) => NoBinary::None,
+            None => NoBinary::from_args(None, no_binary_package.unwrap_or_default())
+                .combine(configured_no_binary),
+        }
+    };
+    let default_no_build = if no_build.is_some() || overrides_defaults(&args.only_binary) {
+        NoBuild::None
+    } else {
+        match parse_boolish_environment_variable(EnvVars::UV_NO_BUILD)? {
+            Some(true) => NoBuild::All,
+            Some(false) => NoBuild::None,
+            None => NoBuild::from_args(None, no_build_package.unwrap_or_default())
+                .combine(configured_no_build),
+        }
+    };
+
+    Ok(BuildOptions::new(
+        NoBinary::from_pip_args(args.no_binary),
+        NoBuild::from_pip_args(args.only_binary, no_build.unwrap_or_default()),
+    )
+    .combine(default_no_binary, default_no_build))
+}
+
 /// Return the indexes from the effective filesystem configuration.
 fn configured_indexes(filesystem: Option<&FilesystemOptions>) -> &[Index] {
     filesystem
@@ -4698,14 +4747,6 @@ impl PipSettings {
             .unwrap_or_default();
         let link_mode = link_mode.combine(top_level_link_mode);
         let compile_bytecode = compile_bytecode.combine(top_level_compile_bytecode);
-        let (no_binary, only_binary, no_build) = match build {
-            Some(args) => (
-                args.no_binary.combine(no_binary),
-                args.only_binary.combine(only_binary),
-                flag(args.no_build, args.build, "build")?.combine(no_build),
-            ),
-            None => (no_binary, only_binary, no_build),
-        };
         let no_binary =
             NoBinary::from_pip_args(no_binary.unwrap_or_default()).combine(NoBinary::from_args(
                 top_level_no_binary,
@@ -4924,7 +4965,21 @@ impl PipSettings {
                 reinstall_package.unwrap_or_default(),
             ))
             .unwrap_or_default(),
-            build_options: BuildOptions::new(no_binary, no_build),
+            build_options: match build {
+                // Commands that accept build flags pass `Some` even when no flags were given,
+                // so `UV_NO_BUILD` and `UV_NO_BINARY` can still supply the defaults.
+                Some(build) => resolve_pip_build_options(
+                    build,
+                    no_binary,
+                    no_build,
+                    environment.no_binary_package,
+                    environment.no_build_package,
+                )?,
+                // Other commands need `PipSettings` but don't use build options. For example,
+                // `uv pip tree` reads installed package metadata and shouldn't fail on
+                // `UV_NO_BUILD=invalid`.
+                None => BuildOptions::new(no_binary, no_build),
+            },
             install_mirrors: environment
                 .install_mirrors
                 .combine(filesystem_install_mirrors),
