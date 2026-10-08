@@ -27,7 +27,7 @@ use uv_python_types::{
     EnvironmentPreference, PythonArchitecture, PythonDownloads, PythonPreference, PythonRequest,
 };
 use uv_requirements::RequirementsSpecification;
-use uv_settings::{Combine, PythonInstallMirrors, ResolverInstallerOptions, ToolOptions};
+use uv_settings::{PythonInstallMirrors, ResolverInstallerOptions, ToolOptions};
 use uv_tool::{InstalledTools, Tool};
 use uv_types::{HashStrategy, SourceTreeEditablePolicy};
 use uv_workspace::WorkspaceCache;
@@ -51,6 +51,7 @@ pub async fn upgrade(
     python_platform: Option<TargetTriple>,
     install_mirrors: PythonInstallMirrors,
     args: ResolverInstallerOptions,
+    environment_options: ResolverInstallerOptions,
     filesystem: ResolverInstallerOptions,
     client_builder: BaseClientBuilder<'_>,
     python_preference: PythonPreference,
@@ -143,6 +144,7 @@ pub async fn upgrade(
             printer,
             &installed_tools,
             &args,
+            &environment_options,
             &client_builder,
             cache,
             workspace_cache,
@@ -276,6 +278,7 @@ async fn upgrade_tool(
     printer: Printer,
     installed_tools: &InstalledTools,
     args: &ResolverInstallerOptions,
+    environment_options: &ResolverInstallerOptions,
     client_builder: &BaseClientBuilder<'_>,
     cache: &Cache,
     workspace_cache: &WorkspaceCache,
@@ -347,11 +350,12 @@ async fn upgrade_tool(
         }
     }
 
-    // Prefer CLI options, then receipt options, then configuration. A configured proxy
-    // takes the place of its saved copy.
-    let options = args
-        .clone()
-        .combine(combine_tool_options(receipt, filesystem.clone()));
+    // Prefer CLI options, then environment variables, receipt options, and configuration.
+    // A configured proxy takes the place of its saved copy.
+    let options = args.clone().combine_with_environment(
+        environment_options.clone(),
+        combine_tool_options(receipt, filesystem.clone()),
+    );
     let settings = ResolverInstallerSettings::try_from(options.clone())?;
 
     let build_constraints = existing_tool_receipt.build_constraints().to_vec();
