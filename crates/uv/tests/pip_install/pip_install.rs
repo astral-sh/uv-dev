@@ -355,14 +355,8 @@ fn install_wheel_cache_incompatible_with_older_uv() -> Result<()> {
 #[test]
 fn reject_colliding_wheel_entrypoints_between_sections() -> Result<()> {
     let context = uv_test::test_context!("3.12");
-    let (filename, wheel) = generate_wheel_with_files(
-        &"sections".parse()?,
-        &"1.0.0".parse()?,
-        &[],
-        &BTreeMap::default(),
-        None,
-        "py3-none-any",
-        &[
+    let (filename, wheel) = WheelBuilder::new(&"sections".parse()?, &"1.0.0".parse()?)
+        .files(&[
             (
                 "sections-1.0.0.dist-info/entry_points.txt",
                 indoc! {"
@@ -379,11 +373,11 @@ fn reject_colliding_wheel_entrypoints_between_sections() -> Result<()> {
                         print('sections')
                 "},
             ),
-        ],
-    );
+        ])
+        .build();
     fs::write(context.temp_dir.join(&filename), wheel)?;
     uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
-    exit_code: 2 (failure)
+    exit_code: 1 (failure)
     ----- stderr -----
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
@@ -407,14 +401,8 @@ fn reject_colliding_wheel_entrypoints_between_sections() -> Result<()> {
 #[test]
 fn reject_normalized_wheel_entrypoint_collision() -> Result<()> {
     let context = uv_test::test_context!("3.12");
-    let (filename, wheel) = generate_wheel_with_files(
-        &"normalized".parse()?,
-        &"1.0.0".parse()?,
-        &[],
-        &BTreeMap::default(),
-        None,
-        "py3-none-any",
-        &[
+    let (filename, wheel) = WheelBuilder::new(&"normalized".parse()?, &"1.0.0".parse()?)
+        .files(&[
             (
                 "normalized-1.0.0.dist-info/entry_points.txt",
                 indoc! {"
@@ -430,11 +418,11 @@ fn reject_normalized_wheel_entrypoint_collision() -> Result<()> {
                         print('normalized')
                 "},
             ),
-        ],
-    );
+        ])
+        .build();
     fs::write(context.temp_dir.join(&filename), wheel)?;
     uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
-    exit_code: 2 (failure)
+    exit_code: 1 (failure)
     ----- stderr -----
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
@@ -458,14 +446,12 @@ fn reject_normalized_wheel_entrypoint_collision() -> Result<()> {
 #[test]
 fn wheel_entrypoint_case_aliases() -> Result<()> {
     let context = uv_test::test_context!("3.12");
-    let (filename, wheel) = generate_wheel_with_files(
-        &"case".parse()?,
-        &"1.0.0".parse()?,
-        &[],
-        &BTreeMap::default(),
-        None,
-        "py3-none-any",
-        &[
+    let scripts = venv_bin_path(&context.venv);
+    fs::write(scripts.join("RÜinner.probe"), "")?;
+    let aliases = scripts.join("rüINNER.probe").try_exists()?;
+
+    let (filename, wheel) = WheelBuilder::new(&"case".parse()?, &"1.0.0".parse()?)
+        .files(&[
             (
                 "case-1.0.0.dist-info/entry_points.txt",
                 indoc! {"
@@ -482,12 +468,12 @@ fn wheel_entrypoint_case_aliases() -> Result<()> {
                         print('case')
                 "},
             ),
-        ],
-    );
+        ])
+        .build();
     fs::write(context.temp_dir.join(&filename), wheel)?;
-    if cfg!(any(windows, target_os = "macos")) {
+    if aliases {
         uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
-        exit_code: 2 (failure)
+        exit_code: 1 (failure)
         ----- stderr -----
         Resolved 1 package in [TIME]
         Prepared 1 package in [TIME]
@@ -503,12 +489,12 @@ fn wheel_entrypoint_case_aliases() -> Result<()> {
         Installed 1 package in [TIME]
          + case==1.0.0 (from file://[TEMP_DIR]/case-1.0.0-py3-none-any.whl)
         ");
-        uv_snapshot!(context.filters(), Command::new(venv_bin_path(&context.venv).join(format!("RÜinner{}", std::env::consts::EXE_SUFFIX))), @"
+        uv_snapshot!(context.filters(), Command::new(scripts.join(format!("RÜinner{}", std::env::consts::EXE_SUFFIX))), @"
         exit_code: 0 (success)
         ----- stdout -----
         case
         ");
-        uv_snapshot!(context.filters(), Command::new(venv_bin_path(&context.venv).join(format!("rüINNER{}", std::env::consts::EXE_SUFFIX))), @"
+        uv_snapshot!(context.filters(), Command::new(scripts.join(format!("rüINNER{}", std::env::consts::EXE_SUFFIX))), @"
         exit_code: 0 (success)
         ----- stdout -----
         case
@@ -520,14 +506,8 @@ fn wheel_entrypoint_case_aliases() -> Result<()> {
 #[test]
 fn install_distinct_wheel_entrypoints() -> Result<()> {
     let context = uv_test::test_context!("3.12");
-    let (filename, wheel) = generate_wheel_with_files(
-        &"plugin".parse()?,
-        &"1.0.0".parse()?,
-        &[],
-        &BTreeMap::default(),
-        None,
-        "py3-none-any",
-        &[
+    let (filename, wheel) = WheelBuilder::new(&"plugin".parse()?, &"1.0.0".parse()?)
+        .files(&[
             (
                 "plugin-1.0.0.dist-info/entry_points.txt",
                 indoc! {"
@@ -544,8 +524,8 @@ fn install_distinct_wheel_entrypoints() -> Result<()> {
                         print('plugin')
                 "},
             ),
-        ],
-    );
+        ])
+        .build();
     fs::write(context.temp_dir.join(&filename), wheel)?;
     uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
     exit_code: 0 (success)
@@ -572,14 +552,8 @@ fn install_distinct_wheel_entrypoints() -> Result<()> {
 #[test]
 fn install_normalized_wheel_entrypoint_over_data_script() -> Result<()> {
     let context = uv_test::test_context!("3.12");
-    let (filename, wheel) = generate_wheel_with_files(
-        &"normalized-script".parse()?,
-        &"1.0.0".parse()?,
-        &[],
-        &BTreeMap::default(),
-        None,
-        "py3-none-any",
-        &[
+    let (filename, wheel) = WheelBuilder::new(&"normalized-script".parse()?, &"1.0.0".parse()?)
+        .files(&[
             (
                 "normalized_script-1.0.0.dist-info/entry_points.txt",
                 indoc! {"
@@ -605,8 +579,8 @@ fn install_normalized_wheel_entrypoint_over_data_script() -> Result<()> {
                     print('DATA_SCRIPT')
                 "},
             ),
-        ],
-    );
+        ])
+        .build();
     fs::write(context.temp_dir.join(&filename), wheel)?;
     uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
     exit_code: 0 (success)
@@ -627,14 +601,12 @@ fn install_normalized_wheel_entrypoint_over_data_script() -> Result<()> {
 #[test]
 fn install_case_aliased_wheel_entrypoint_over_data_script() -> Result<()> {
     let context = uv_test::test_context!("3.12");
-    let (filename, wheel) = generate_wheel_with_files(
-        &"folded-script".parse()?,
-        &"1.0.0".parse()?,
-        &[],
-        &BTreeMap::default(),
-        None,
-        "py3-none-any",
-        &[
+    let scripts = venv_bin_path(&context.venv);
+    fs::write(scripts.join("RÜinner.probe"), "")?;
+    let aliases = scripts.join("rüINNER.probe").try_exists()?;
+
+    let (filename, wheel) = WheelBuilder::new(&"folded-script".parse()?, &"1.0.0".parse()?)
+        .files(&[
             (
                 "folded_script-1.0.0.dist-info/entry_points.txt",
                 indoc! {"
@@ -660,8 +632,8 @@ fn install_case_aliased_wheel_entrypoint_over_data_script() -> Result<()> {
                     print('DATA_SCRIPT')
                 "},
             ),
-        ],
-    );
+        ])
+        .build();
     fs::write(context.temp_dir.join(&filename), wheel)?;
     uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
     exit_code: 0 (success)
@@ -671,13 +643,13 @@ fn install_case_aliased_wheel_entrypoint_over_data_script() -> Result<()> {
     Installed 1 package in [TIME]
      + folded-script==1.0.0 (from file://[TEMP_DIR]/folded_script-1.0.0-py3-none-any.whl)
     ");
-    uv_snapshot!(context.filters(), Command::new(venv_bin_path(&context.venv).join(format!("RÜinner{}", std::env::consts::EXE_SUFFIX))), @"
+    uv_snapshot!(context.filters(), Command::new(scripts.join(format!("RÜinner{}", std::env::consts::EXE_SUFFIX))), @"
     exit_code: 0 (success)
     ----- stdout -----
     folded_script
     ");
-    if !cfg!(any(windows, target_os = "macos")) {
-        uv_snapshot!(context.filters(), Command::new(venv_bin_path(&context.venv).join(format!("rüINNER{}", std::env::consts::EXE_SUFFIX))), @"
+    if !aliases {
+        uv_snapshot!(context.filters(), Command::new(scripts.join(format!("rüINNER{}", std::env::consts::EXE_SUFFIX))), @"
         exit_code: 0 (success)
         ----- stdout -----
         DATA_SCRIPT
@@ -690,14 +662,8 @@ fn install_case_aliased_wheel_entrypoint_over_data_script() -> Result<()> {
 #[test]
 fn install_python_wheel_entrypoint_over_data_script() -> Result<()> {
     let context = uv_test::test_context!("3.12");
-    let (filename, wheel) = generate_wheel_with_files(
-        &"python-script".parse()?,
-        &"1.0.0".parse()?,
-        &[],
-        &BTreeMap::default(),
-        None,
-        "py3-none-any",
-        &[
+    let (filename, wheel) = WheelBuilder::new(&"python-script".parse()?, &"1.0.0".parse()?)
+        .files(&[
             (
                 "python_script-1.0.0.dist-info/entry_points.txt",
                 indoc! {"
@@ -719,8 +685,8 @@ fn install_python_wheel_entrypoint_over_data_script() -> Result<()> {
                     print('DATA_SCRIPT')
                 "},
             ),
-        ],
-    );
+        ])
+        .build();
     fs::write(context.temp_dir.join(&filename), wheel)?;
     uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
     exit_code: 0 (success)
@@ -743,14 +709,8 @@ fn install_python_wheel_entrypoint_over_data_script() -> Result<()> {
 #[test]
 fn reject_windows_sigma_wheel_entrypoint_collision() -> Result<()> {
     let context = uv_test::test_context!("3.12");
-    let (filename, wheel) = generate_wheel_with_files(
-        &"sigma".parse()?,
-        &"1.0.0".parse()?,
-        &[],
-        &BTreeMap::default(),
-        None,
-        "py3-none-any",
-        &[
+    let (filename, wheel) = WheelBuilder::new(&"sigma".parse()?, &"1.0.0".parse()?)
+        .files(&[
             (
                 "sigma-1.0.0.dist-info/entry_points.txt",
                 indoc! {"
@@ -767,11 +727,11 @@ fn reject_windows_sigma_wheel_entrypoint_collision() -> Result<()> {
                         print('sigma')
                 "},
             ),
-        ],
-    );
+        ])
+        .build();
     fs::write(context.temp_dir.join(&filename), wheel)?;
     uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
-    exit_code: 2 (failure)
+    exit_code: 1 (failure)
     ----- stderr -----
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
@@ -792,14 +752,8 @@ fn reject_windows_sigma_wheel_entrypoint_collision() -> Result<()> {
 #[test]
 fn install_windows_sigma_wheel_entrypoint_over_data_script() -> Result<()> {
     let context = uv_test::test_context!("3.12");
-    let (filename, wheel) = generate_wheel_with_files(
-        &"sigma-script".parse()?,
-        &"1.0.0".parse()?,
-        &[],
-        &BTreeMap::default(),
-        None,
-        "py3-none-any",
-        &[
+    let (filename, wheel) = WheelBuilder::new(&"sigma-script".parse()?, &"1.0.0".parse()?)
+        .files(&[
             (
                 "sigma_script-1.0.0.dist-info/entry_points.txt",
                 indoc! {"
@@ -821,8 +775,8 @@ fn install_windows_sigma_wheel_entrypoint_over_data_script() -> Result<()> {
                     print('DATA_SCRIPT')
                 "},
             ),
-        ],
-    );
+        ])
+        .build();
     fs::write(context.temp_dir.join(&filename), wheel)?;
     uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
     exit_code: 0 (success)
@@ -844,14 +798,8 @@ fn install_windows_sigma_wheel_entrypoint_over_data_script() -> Result<()> {
 #[test]
 fn install_wheel_entrypoint_across_distributions() -> Result<()> {
     let context = uv_test::test_context!("3.12");
-    let (filename, wheel) = generate_wheel_with_files(
-        &"first-runner".parse()?,
-        &"1.0.0".parse()?,
-        &[],
-        &BTreeMap::default(),
-        None,
-        "py3-none-any",
-        &[
+    let (filename, wheel) = WheelBuilder::new(&"first-runner".parse()?, &"1.0.0".parse()?)
+        .files(&[
             (
                 "first_runner-1.0.0.dist-info/entry_points.txt",
                 indoc! {"
@@ -866,8 +814,8 @@ fn install_wheel_entrypoint_across_distributions() -> Result<()> {
                         print('first_runner')
                 "},
             ),
-        ],
-    );
+        ])
+        .build();
     fs::write(context.temp_dir.join(&filename), wheel)?;
     uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
     exit_code: 0 (success)
@@ -882,14 +830,8 @@ fn install_wheel_entrypoint_across_distributions() -> Result<()> {
     ----- stdout -----
     first_runner
     ");
-    let (filename, wheel) = generate_wheel_with_files(
-        &"second-runner".parse()?,
-        &"1.0.0".parse()?,
-        &[],
-        &BTreeMap::default(),
-        None,
-        "py3-none-any",
-        &[
+    let (filename, wheel) = WheelBuilder::new(&"second-runner".parse()?, &"1.0.0".parse()?)
+        .files(&[
             (
                 "second_runner-1.0.0.dist-info/entry_points.txt",
                 indoc! {"
@@ -904,8 +846,8 @@ fn install_wheel_entrypoint_across_distributions() -> Result<()> {
                         print('second_runner')
                 "},
             ),
-        ],
-    );
+        ])
+        .build();
     fs::write(context.temp_dir.join(&filename), wheel)?;
     uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
     exit_code: 0 (success)
@@ -928,14 +870,8 @@ fn install_wheel_entrypoint_across_distributions() -> Result<()> {
 #[test]
 fn install_distinct_windows_sharp_s_wheel_entrypoints() -> Result<()> {
     let context = uv_test::test_context!("3.12");
-    let (filename, wheel) = generate_wheel_with_files(
-        &"sharp-s".parse()?,
-        &"1.0.0".parse()?,
-        &[],
-        &BTreeMap::default(),
-        None,
-        "py3-none-any",
-        &[
+    let (filename, wheel) = WheelBuilder::new(&"sharp-s".parse()?, &"1.0.0".parse()?)
+        .files(&[
             (
                 "sharp_s-1.0.0.dist-info/entry_points.txt",
                 indoc! {"
@@ -953,8 +889,8 @@ fn install_distinct_windows_sharp_s_wheel_entrypoints() -> Result<()> {
                         print('double-s')
                 "},
             ),
-        ],
-    );
+        ])
+        .build();
     fs::write(context.temp_dir.join(&filename), wheel)?;
     uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
     exit_code: 0 (success)
@@ -982,14 +918,8 @@ fn install_distinct_windows_sharp_s_wheel_entrypoints() -> Result<()> {
 #[test]
 fn install_distinct_windows_dotted_i_wheel_entrypoints() -> Result<()> {
     let context = uv_test::test_context!("3.12");
-    let (filename, wheel) = generate_wheel_with_files(
-        &"dotted-i".parse()?,
-        &"1.0.0".parse()?,
-        &[],
-        &BTreeMap::default(),
-        None,
-        "py3-none-any",
-        &[
+    let (filename, wheel) = WheelBuilder::new(&"dotted-i".parse()?, &"1.0.0".parse()?)
+        .files(&[
             (
                 "dotted_i-1.0.0.dist-info/entry_points.txt",
                 indoc! {"
@@ -1007,8 +937,8 @@ fn install_distinct_windows_dotted_i_wheel_entrypoints() -> Result<()> {
                         print('expanded-i')
                 "},
             ),
-        ],
-    );
+        ])
+        .build();
     fs::write(context.temp_dir.join(&filename), wheel)?;
     uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
     exit_code: 0 (success)
@@ -1027,6 +957,160 @@ fn install_distinct_windows_dotted_i_wheel_entrypoints() -> Result<()> {
     exit_code: 0 (success)
     ----- stdout -----
     expanded-i
+    ");
+    Ok(())
+}
+
+/// Canonical filename variants on the macOS test filesystem identify the same launcher.
+#[cfg(target_os = "macos")]
+#[test]
+fn reject_canonically_equivalent_macos_wheel_entrypoints() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"canonical".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            (
+                "canonical-1.0.0.dist-info/entry_points.txt",
+                indoc! {"
+                    [console_scripts]
+                    café = canonical.cli:main
+                    [gui_scripts]
+                    cafe\u{301} = canonical.cli:main
+                "},
+            ),
+            (
+                "canonical/cli.py",
+                indoc! {"
+                    def main():
+                        print('canonical')
+                "},
+            ),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: canonical-1.0.0-py3-none-any.whl (canonical==1.0.0 (from file://[TEMP_DIR]/canonical-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel entry points `cafe\u{301}` and `café` install to the same destination
+    ");
+    ChildPath::new(context.site_packages().join("canonical")).assert(predicate::path::missing());
+    ChildPath::new(context.site_packages().join("canonical-1.0.0.dist-info"))
+        .assert(predicate::path::missing());
+    ChildPath::new(venv_bin_path(&context.venv).join("café")).assert(predicate::path::missing());
+    for entry in fs::read_dir(venv_bin_path(&context.venv))? {
+        assert!(
+            !entry?
+                .file_name()
+                .as_encoded_bytes()
+                .starts_with(b".uv-entrypoints-")
+        );
+    }
+
+    Ok(())
+}
+
+/// A decomposed data-script filename must not replace a composed entry-point launcher.
+#[cfg(target_os = "macos")]
+#[test]
+fn install_macos_canonical_entrypoint_over_data_script() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"canonical-script".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            (
+                "canonical_script-1.0.0.dist-info/entry_points.txt",
+                indoc! {"
+                    [console_scripts]
+                    café = canonical_script.cli:main
+                "},
+            ),
+            (
+                "canonical_script/cli.py",
+                indoc! {"
+                    def main():
+                        print('canonical_script')
+                "},
+            ),
+            (
+                "canonical_script-1.0.0.data/scripts/cafe\u{301}",
+                indoc! {"
+                    #!python
+                    print('DATA_SCRIPT')
+                "},
+            ),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + canonical-script==1.0.0 (from file://[TEMP_DIR]/canonical_script-1.0.0-py3-none-any.whl)
+    ");
+    uv_snapshot!(context.filters(), Command::new(venv_bin_path(&context.venv).join(format!("café{}", std::env::consts::EXE_SUFFIX))), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    canonical_script
+    ");
+    for entry in fs::read_dir(venv_bin_path(&context.venv))? {
+        assert!(
+            !entry?
+                .file_name()
+                .as_encoded_bytes()
+                .starts_with(b".uv-entrypoints-")
+        );
+    }
+
+    Ok(())
+}
+
+/// Compatibility normalization would incorrectly merge the circled digit with its plain form.
+#[cfg(target_os = "macos")]
+#[test]
+fn install_distinct_macos_compatibility_entrypoints() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"compatibility".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            (
+                "compatibility-1.0.0.dist-info/entry_points.txt",
+                indoc! {"
+                    [console_scripts]
+                    ① = compatibility.cli:circled
+                    1 = compatibility.cli:plain
+                "},
+            ),
+            (
+                "compatibility/cli.py",
+                indoc! {"
+                    def circled():
+                        print('circled')
+                    def plain():
+                        print('plain')
+                "},
+            ),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + compatibility==1.0.0 (from file://[TEMP_DIR]/compatibility-1.0.0-py3-none-any.whl)
+    ");
+    uv_snapshot!(context.filters(), Command::new(venv_bin_path(&context.venv).join(format!("①{}", std::env::consts::EXE_SUFFIX))), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    circled
+    ");
+    uv_snapshot!(context.filters(), Command::new(venv_bin_path(&context.venv).join(format!("1{}", std::env::consts::EXE_SUFFIX))), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    plain
     ");
     Ok(())
 }
