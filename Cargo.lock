@@ -6834,6 +6834,7 @@ dependencies = [
  "uv-trampoline-builder",
  "uv-warnings",
  "walkdir",
+ "windows",
 ]
 
 [[package]]
