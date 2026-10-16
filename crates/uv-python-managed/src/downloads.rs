@@ -14,7 +14,6 @@ use futures::TryStreamExt;
 use itertools::Itertools;
 use owo_colors::OwoColorize;
 use reqwest::Response;
-use reqwest_retry::RetryError;
 use reqwest_retry::policies::ExponentialBackoff;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
@@ -58,7 +57,7 @@ pub enum Error {
     #[error("Expected download URL (`{0}`) to end in a supported file extension: {1}")]
     MissingExtension(String, ExtensionError),
     #[error("Failed to download `{0}`")]
-    NetworkError(SafeUrl, #[source] WrappedReqwestError),
+    NetworkError(ReportUrl, #[source] WrappedReqwestError),
     #[error(
         "Request failed after {retries} {subject} in {duration:.1}s",
         subject = if *retries > 1 { "retries" } else { "retry" },
@@ -70,8 +69,6 @@ pub enum Error {
         retries: u32,
         duration: Duration,
     },
-    #[error("Failed to download `{0}`")]
-    NetworkMiddlewareError(SafeUrl, #[source] anyhow::Error),
     #[error("Failed to extract archive: {filename}")]
     ExtractError {
         filename: String,
@@ -115,7 +112,7 @@ pub enum Error {
     #[error("This version of uv is too old to support the JSON Python download list at `{0}`")]
     UnsupportedPythonDownloadsJSON(CatalogSource),
     #[error("Error while fetching remote python downloads json from `{0}`")]
-    FetchingPythonDownloadsJSONError(String, #[source] Box<Self>),
+    FetchingPythonDownloadsJSONError(ReportUrl, #[source] Box<Self>),
     #[error(transparent)]
     RemotePythonDownloadsJSONClient(Box<uv_client::Error>),
     #[error(transparent)]
@@ -133,24 +130,12 @@ pub enum Error {
 }
 
 impl RetriableError for Error {
-    // Return the number of retries that were made to complete this request before this error was
-    // returned.
-    //
-    // Note that e.g. 3 retries equates to 4 attempts.
     fn retries(&self) -> u32 {
-        // Unfortunately different variants of `Error` track retry counts in different ways. We
-        // could consider unifying the variants we handle here in `Error::from_reqwest_middleware`
-        // instead, but both approaches will be fragile as new variants get added over time.
-        if let Self::NetworkErrorWithRetries { retries, .. } = self {
-            return *retries;
+        match self {
+            Self::NetworkErrorWithRetries { retries, .. } => *retries,
+            Self::NetworkError(_, err) => err.retries(),
+            _ => 0,
         }
-        if let Self::NetworkMiddlewareError(_, anyhow_error) = self
-            && let Some(RetryError::WithRetries { retries, .. }) =
-                anyhow_error.downcast_ref::<RetryError>()
-        {
-            return *retries;
-        }
-        0
     }
 
     /// Returns `true` if trying an alternative URL makes sense after this error.
@@ -164,9 +149,7 @@ impl RetriableError for Error {
             // - HTTP/DNS/TCP/etc errors due to a mirror being blocked at various layers
             // - HTTP 404s from the mirror, which may mean the next URL still works
             // So we catch all network-level errors here.
-            Self::NetworkError(..)
-            | Self::NetworkMiddlewareError(..)
-            | Self::NetworkErrorWithRetries { .. } => true,
+            Self::NetworkError(..) | Self::NetworkErrorWithRetries { .. } => true,
             // `Io` uses `#[error(transparent)]`, so `source()` delegates to the inner error's
             // own source rather than returning the `io::Error` itself. We must unwrap it
             // explicitly so that `retryable_on_request_failure` can inspect the io error kind.
@@ -346,7 +329,10 @@ impl ManagedPythonDownloadList {
                     .map_err(|e| match e {
                         e @ (Error::InvalidPythonDownloadsJSON(..)
                         | Error::UnsupportedPythonDownloadsJSON(..)) => e,
-                        e => Error::FetchingPythonDownloadsJSONError(url.to_string(), Box::new(e)),
+                        e => Error::FetchingPythonDownloadsJSONError(
+                            url.to_report_url(),
+                            Box::new(e),
+                        ),
                     })?
             }
         };
@@ -419,14 +405,14 @@ async fn fetch_downloads_from_url(
         .for_host(url)
         .get(url.clone())
         .build()
-        .map_err(|err| Error::NetworkError(url.clone(), WrappedReqwestError::from(err)))?;
+        .map_err(|err| Error::network(url, err))?;
 
     let response_callback = async |response: Response, _: &mut RetryState| {
         let response_url = SafeUrl::from_url(response.url().clone());
         let bytes = response
             .bytes()
             .await
-            .map_err(|err| Error::NetworkError(url.clone(), WrappedReqwestError::from(err)))?;
+            .map_err(|err| Error::network(&response_url, err))?;
         parse_downloads_json(&bytes, CatalogSource::Http(response_url.into_report_url()))
     };
 
@@ -1073,13 +1059,20 @@ fn parse_json_downloads(
 }
 
 impl Error {
+    fn network(url: &SafeUrl, err: impl Into<reqwest_middleware::Error>) -> Self {
+        Self::NetworkError(
+            url.to_report_url(),
+            WrappedReqwestError::with_retry_context(err.into()),
+        )
+    }
+
     fn from_reqwest(
-        url: SafeUrl,
+        url: &SafeUrl,
         err: reqwest::Error,
         retries: Option<u32>,
         start: Instant,
     ) -> Self {
-        let err = Self::NetworkError(url, WrappedReqwestError::from(err));
+        let err = Self::network(url, err);
         if let Some(retries) = retries {
             Self::NetworkErrorWithRetries {
                 err: Box::new(err),
@@ -1088,17 +1081,6 @@ impl Error {
             }
         } else {
             err
-        }
-    }
-
-    fn from_reqwest_middleware(url: SafeUrl, err: reqwest_middleware::Error) -> Self {
-        match err {
-            reqwest_middleware::Error::Middleware(error) => {
-                Self::NetworkMiddlewareError(url, error)
-            }
-            reqwest_middleware::Error::Reqwest(error) => {
-                Self::NetworkError(url, WrappedReqwestError::from(error))
-            }
         }
     }
 }
@@ -1199,7 +1181,7 @@ async fn read_url(
             .get(url.clone())
             .send()
             .await
-            .map_err(|err| Error::from_reqwest_middleware(url.clone(), err))?;
+            .map_err(|err| Error::network(url, err))?;
 
         let retry_count = response
             .extensions()
@@ -1209,7 +1191,7 @@ async fn read_url(
         // Check the status code.
         let response = response
             .error_for_status()
-            .map_err(|err| Error::from_reqwest(url.clone(), err, retry_count, start))?;
+            .map_err(|err| Error::from_reqwest(url, err, retry_count, start))?;
 
         let response_url = SafeUrl::from_url(response.url().clone());
         let size = response.content_length();
@@ -1703,6 +1685,25 @@ mod tests {
         assert!(err.should_try_next_url());
     }
 
+    #[test]
+    fn network_middleware_error_redacts_retry_urls() -> anyhow::Result<()> {
+        let mirror = SafeUrl::parse("https://example.org/archive?ticket=mirror-token")?;
+        let destination = "https://example.org/redirect?ticket=redirect-token";
+        let error = reqwest::Client::new()
+            .get("invalid")
+            .build()
+            .expect_err("expected a URL error")
+            .with_url(destination.parse()?);
+        let retry = reqwest_middleware::Error::middleware(reqwest_retry::RetryError::WithRetries {
+            retries: 2,
+            err: error.into(),
+        });
+        let error = Error::network(&mirror, retry);
+        assert_eq!(error.retries(), 2);
+        insta::assert_snapshot!(format!("{:#}", anyhow::Error::new(error)), @"Failed to download `https://example.org/archive`: Request failed after 2 retries: builder error for url (https://example.org/redirect): relative URL without a base");
+        Ok(())
+    }
+
     /// A 404 HTTP response from the mirror becomes `Error::NetworkError` — it should trigger a
     /// URL fallback, because a 404 on the mirror does not mean the file is absent from GitHub.
     #[test]
@@ -1715,7 +1716,7 @@ mod tests {
             reqwest_middleware::Error::Middleware(anyhow::anyhow!("404 Not Found")),
             None,
         );
-        let err = Error::NetworkError(url, wrapped);
+        let err = Error::NetworkError(url.into_report_url(), wrapped);
         assert!(err.should_try_next_url());
     }
 

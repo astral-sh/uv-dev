@@ -12,6 +12,7 @@ use tracing::warn;
 
 use crate::base_client::CertificateSource;
 use crate::middleware::{InvalidHttpStatus, OfflineError};
+use crate::retry::middleware_retries;
 use crate::{FlatIndexError, html};
 use uv_cache::Error as CacheError;
 use uv_distribution_filename::{WheelFilename, WheelFilenameError};
@@ -96,7 +97,10 @@ impl ProblemDetails {
         match response.bytes().await {
             Ok(bytes) => Self::try_from_response_body(&bytes),
             Err(err) => {
-                warn!("Failed to read response body for problem details: {err}");
+                warn!(
+                    "Failed to read response body for problem details: {}",
+                    WrappedReqwestError::from(err)
+                );
                 None
             }
         }
@@ -270,12 +274,20 @@ impl Error {
 
     /// Create a new error from a JSON parsing error.
     pub(crate) fn from_json_err(err: serde_json::Error, url: SafeUrl) -> Self {
-        ErrorKind::BadJson { source: err, url }.into()
+        ErrorKind::BadJson {
+            source: err,
+            url: url.into_report_url(),
+        }
+        .into()
     }
 
     /// Create a new error from an HTML parsing error.
     pub(crate) fn from_html_err(err: html::Error, url: SafeUrl) -> Self {
-        ErrorKind::BadHtml { source: err, url }.into()
+        ErrorKind::BadHtml {
+            source: err,
+            url: url.into_report_url(),
+        }
+        .into()
     }
 
     /// Create an [`Error`] from a [`reqwest_middleware::Error`].
@@ -285,28 +297,21 @@ impl Error {
         start: Instant,
         certificate_source: CertificateSource,
     ) -> Self {
-        if let reqwest_middleware::Error::Middleware(ref underlying) = err {
-            if let Some(offline_err) = underlying.downcast_ref::<OfflineError>() {
-                return ErrorKind::Offline(offline_err.url().to_string()).into();
-            }
-            if let Some(reqwest_retry::RetryError::WithRetries { retries, .. }) =
-                underlying.downcast_ref::<reqwest_retry::RetryError>()
-            {
-                let retries = *retries;
-                return Self::new(
-                    ErrorKind::WrappedReqwestError(
-                        url,
-                        WrappedReqwestError::from(err).with_certificate_source(certificate_source),
-                    ),
-                    retries,
-                    start.elapsed(),
-                );
-            }
+        if let reqwest_middleware::Error::Middleware(ref underlying) = err
+            && let Some(offline_err) = underlying.downcast_ref::<OfflineError>()
+        {
+            return ErrorKind::Offline(offline_err.url().to_string()).into();
         }
-        Self::from(ErrorKind::WrappedReqwestError(
-            url,
+        let retries = middleware_retries(&err);
+        let kind = ErrorKind::WrappedReqwestError(
+            url.into_report_url(),
             WrappedReqwestError::from(err).with_certificate_source(certificate_source),
-        ))
+        );
+        if let Some(retries) = retries {
+            Self::new(kind, retries, start.elapsed())
+        } else {
+            Self::from(kind)
+        }
     }
 
     /// Returns `true` if this error corresponds to an offline error.
@@ -520,7 +525,7 @@ pub enum ErrorKind {
         "Hash mismatch for package metadata at `{url}`\n\nExpected:\n  {expected}\n\nComputed:\n  {actual}"
     )]
     MetadataHashMismatch {
-        url: SafeUrl,
+        url: ReportUrl,
         expected: HashDigest,
         actual: HashDigest,
     },
@@ -535,22 +540,22 @@ pub enum ErrorKind {
 
     /// An error that happened while making a request or in a reqwest middleware.
     #[error("Failed to fetch: {0}")]
-    WrappedReqwestError(SafeUrl, #[source] WrappedReqwestError),
+    WrappedReqwestError(ReportUrl, #[source] WrappedReqwestError),
 
     #[error("Received some unexpected JSON from `{}`", url)]
     BadJson {
         source: serde_json::Error,
-        url: SafeUrl,
+        url: ReportUrl,
     },
 
     #[error("Received some unexpected HTML from `{}`", url)]
-    BadHtml { source: html::Error, url: SafeUrl },
+    BadHtml { source: html::Error, url: ReportUrl },
 
     #[error("Failed to read zip with range requests: {0}")]
     AsyncHttpRangeReader(ReportUrl, #[source] AsyncHttpRangeReaderError),
 
     #[error("Wheel metadata range requests are required, but not supported for: {0}")]
-    MetadataRangeRequestsRequired(SafeUrl, #[source] Box<Error>),
+    MetadataRangeRequestsRequired(ReportUrl, #[source] Box<Error>),
 
     #[error("{0} is not a valid wheel filename")]
     WheelFilename(#[source] WheelFilenameError),
@@ -580,13 +585,13 @@ pub enum ErrorKind {
     Encode(#[source] rmp_serde::encode::Error),
 
     #[error("Missing `Content-Type` header for `{0}`")]
-    MissingContentType(SafeUrl),
+    MissingContentType(ReportUrl),
 
     #[error("Invalid `Content-Type` header for `{0}`")]
-    InvalidContentTypeHeader(SafeUrl, #[source] http::header::ToStrError),
+    InvalidContentTypeHeader(ReportUrl, #[source] http::header::ToStrError),
 
     #[error("Unsupported `Content-Type` \"{1}\" for `{0}`. Expected JSON or HTML.")]
-    UnsupportedMediaType(SafeUrl, String),
+    UnsupportedMediaType(ReportUrl, String),
 
     #[error("Reading from cache archive failed: {0}")]
     ArchiveRead(String),
@@ -636,7 +641,7 @@ impl ErrorKind {
         certificate_source: CertificateSource,
     ) -> Self {
         Self::WrappedReqwestError(
-            url,
+            url.into_report_url(),
             WrappedReqwestError::from(error).with_certificate_source(certificate_source),
         )
     }
@@ -648,7 +653,7 @@ impl ErrorKind {
         problem_details: Option<ProblemDetails>,
     ) -> Self {
         Self::WrappedReqwestError(
-            url,
+            url.into_report_url(),
             WrappedReqwestError::with_problem_details(error.into(), problem_details),
         )
     }
@@ -665,6 +670,7 @@ pub fn request_origin(error: &(dyn std::error::Error + 'static)) -> Option<Strin
         Some(
             ErrorKind::BadJson { url, .. }
             | ErrorKind::BadHtml { url, .. }
+            | ErrorKind::AsyncHttpRangeReader(url, _)
             | ErrorKind::MissingContentType(url)
             | ErrorKind::InvalidContentTypeHeader(url, _)
             | ErrorKind::UnsupportedMediaType(url, _),
@@ -676,9 +682,7 @@ pub fn request_origin(error: &(dyn std::error::Error + 'static)) -> Option<Strin
         {
             request_origin(read)
         }
-        Some(ErrorKind::AsyncHttpRangeReader(url, _) | ErrorKind::ReadWheelResponse(url, _)) => {
-            url.as_url().http_origin()
-        }
+        Some(ErrorKind::ReadWheelResponse(url, _)) => url.as_url().http_origin(),
         _ => SafeUrl::ref_cast(as_reqwest_error(request_cause(error))?.url()?).http_origin(),
     }
 }
@@ -905,18 +909,30 @@ impl WrappedReqwestError {
             .is_some_and(|status| status == reqwest::StatusCode::NOT_FOUND)
     }
 
+    /// The number of retries in the retained middleware context.
+    pub fn retries(&self) -> u32 {
+        middleware_retries(&self.error).unwrap_or_default()
+    }
+
+    /// Keep the middleware retry context when the caller reports the request error directly.
+    pub fn with_retry_context(mut error: reqwest_middleware::Error) -> Self {
+        Self::redact_error_url(&mut error);
+        Self {
+            error,
+            context: None,
+        }
+    }
+
     /// Create a new `WrappedReqwestError` with optional problem details.
     pub fn with_problem_details(
         error: reqwest_middleware::Error,
         problem_details: Option<ProblemDetails>,
     ) -> Self {
-        let mut error = Self::filter_retries_from_error(error);
-        Self::redact_error_url(&mut error);
         Self {
-            error,
             context: problem_details
                 .map(WrappedReqwestErrorContext::ProblemDetails)
                 .map(Box::new),
+            ..Self::with_retry_context(Self::filter_retries_from_error(error))
         }
     }
 
@@ -1122,6 +1138,26 @@ mod tests {
 
     use super::*;
     use crate::retryable_on_request_failure;
+
+    #[tokio::test]
+    #[tracing_test::traced_test]
+    async fn problem_details_body_read_error_redacts_url() -> anyhow::Result<()> {
+        let body = reqwest::Body::wrap_stream(futures::stream::iter([
+            Ok(&b"{"[..]),
+            Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof)),
+        ]));
+        let response = http::Response::builder()
+            .status(StatusCode::FORBIDDEN)
+            .header(reqwest::header::CONTENT_TYPE, "application/problem+json")
+            .url("https://example.com/denied?token=private-token#private-fragment".parse()?)
+            .body(body)?
+            .into();
+        assert!(ProblemDetails::try_from_response(response).await.is_none());
+        assert!(logs_contain(
+            "Failed to read response body for problem details: error decoding response body for url (https://example.com/denied)"
+        ));
+        Ok(())
+    }
 
     #[test]
     fn wrapped_reqwest_error_redacts_url() -> anyhow::Result<()> {

@@ -19,7 +19,9 @@ use futures::{StreamExt as _, TryStreamExt as _};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uv_cache::{Cache, CacheBucket, CacheEntry};
-use uv_client::{CacheControl, CachedClient, CachedClientError, RequestFailureKind};
+use uv_client::{
+    CacheControl, CachedClient, CachedClientError, RequestFailureKind, WrappedReqwestError,
+};
 use uv_configuration::Concurrency;
 use uv_normalize::PackageName;
 use uv_pep440::Version;
@@ -38,16 +40,16 @@ pub enum Error {
     Client(#[from] uv_client::Error),
     /// An error during an HTTP request, including middleware errors.
     #[error(transparent)]
-    ReqwestMiddleware(#[from] reqwest_middleware::Error),
+    ReqwestMiddleware(WrappedReqwestError),
     /// An error when constructing the URL for an API request.
     #[error("Invalid API URL: {0}")]
-    Url(SafeUrl, #[source] SafeUrlError),
+    Url(ReportUrl, #[source] SafeUrlError),
     /// An error while downloading the body of an OSV vulnerability record.
     #[error("Failed to download vulnerability record `{id}` from OSV")]
     FetchRecord {
         id: String,
         #[source]
-        err: reqwest_middleware::Error,
+        err: WrappedReqwestError,
     },
     /// The response must include one result for each query in the batch.
     #[error(
@@ -63,8 +65,14 @@ pub enum Error {
     MalformedRecord {
         id: String,
         #[source]
-        err: reqwest_middleware::Error,
+        err: WrappedReqwestError,
     },
+}
+
+impl From<reqwest_middleware::Error> for Error {
+    fn from(err: reqwest_middleware::Error) -> Self {
+        Self::ReqwestMiddleware(WrappedReqwestError::with_retry_context(err))
+    }
 }
 
 /// Package specification for OSV queries.
@@ -347,7 +355,7 @@ impl Osv {
         let url = self
             .base_url
             .join("v1/querybatch")
-            .map_err(|err| Error::Url(self.base_url.clone(), err))?;
+            .map_err(|err| Error::Url(self.base_url.to_report_url(), err))?;
 
         loop {
             let mut next_pending = Vec::new();
@@ -482,7 +490,7 @@ impl Osv {
         let url = self
             .base_url
             .join(&format!("v1/vulns/{id}"))
-            .map_err(|e| Error::Url(self.base_url.clone(), e))?;
+            .map_err(|e| Error::Url(self.base_url.to_report_url(), e))?;
 
         let cache_entry = self.vuln_cache_entry(id);
         let req = self

@@ -754,6 +754,32 @@ async fn python_list_only_installed_skips_download_metadata() {
 }
 
 #[tokio::test]
+async fn python_list_catalog_error_redacts_url() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let server = MockServer::start().await;
+    let url = format!(
+        "{}/catalog.json?token=fake-token#fake-fragment",
+        server.uri()
+    );
+    Mock::given(method("GET"))
+        .and(path("/catalog.json"))
+        .and(wiremock::matchers::query_param("token", "fake-token"))
+        .respond_with(ResponseTemplate::new(403))
+        .expect(1)
+        .mount(&server)
+        .await;
+    uv_snapshot!(context.filters(), context.python_list()
+        .env_remove(EnvVars::UV_PYTHON_DOWNLOADS)
+        .arg("--python-downloads-json-url").arg(url), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Error while fetching remote python downloads json from `http://[LOCALHOST]/catalog.json`
+      cause: Failed to fetch: http://[LOCALHOST]/catalog.json
+      cause: HTTP status client error (403 Forbidden) for url (http://[LOCALHOST]/catalog.json)
+    ");
+}
+
+#[tokio::test]
 async fn python_list_remote_python_downloads_json_url() -> Result<()> {
     let context = uv_test::test_context_with_versions!(&[]).with_filtered_http_retries();
     let server = MockServer::start().await;
@@ -851,7 +877,8 @@ async fn python_list_remote_python_downloads_json_url() -> Result<()> {
     uv_snapshot!(context.filters(), context
         .python_list()
         .env_remove(EnvVars::UV_PYTHON_DOWNLOADS)
-        .arg("--python-downloads-json-url").arg(format!("{}/invalid", server.uri())), @"
+        .arg("--python-downloads-json-url")
+        .arg(format!("{}/invalid?token=fake-token#fake-fragment", server.uri())), @"
     exit_code: 2 (failure)
     ----- stderr -----
     error: Unable to parse the JSON Python download list at `http://[LOCALHOST]/invalid`
