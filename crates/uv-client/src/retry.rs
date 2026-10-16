@@ -20,6 +20,17 @@ use uv_redacted::SafeUrl;
 use crate::error::{WheelRequestError, as_reqwest_error, find_source};
 use crate::{RequestBuilder, WrappedReqwestError};
 
+/// Return the number of retries attached to a middleware failure.
+pub(crate) fn middleware_retries(error: &reqwest_middleware::Error) -> Option<u32> {
+    let reqwest_middleware::Error::Middleware(error) = error else {
+        return None;
+    };
+    match error.downcast_ref::<reqwest_retry::RetryError>()? {
+        reqwest_retry::RetryError::WithRetries { retries, .. } => Some(*retries),
+        reqwest_retry::RetryError::Error(_) => None,
+    }
+}
+
 /// Passes the request method to the retry strategy.
 pub(crate) struct UvRetryMiddleware(pub(crate) ExponentialBackoff);
 
@@ -143,13 +154,7 @@ impl RetryState {
                 .extensions()
                 .get::<reqwest_retry::RetryCount>()
                 .map_or(0, |retries| retries.value()),
-            Err(reqwest_middleware::Error::Middleware(err)) => {
-                match err.downcast_ref::<reqwest_retry::RetryError>() {
-                    Some(reqwest_retry::RetryError::WithRetries { retries, .. }) => *retries,
-                    Some(reqwest_retry::RetryError::Error(_)) | None => 0,
-                }
-            }
-            Err(reqwest_middleware::Error::Reqwest(_)) => 0,
+            Err(err) => middleware_retries(err).unwrap_or_default(),
         };
         self.total_retries += retries;
     }

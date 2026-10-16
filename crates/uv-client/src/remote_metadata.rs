@@ -74,7 +74,7 @@ pub(crate) async fn wheel_metadata_from_remote_zip(
             .enumerate()
             .filter_map(|(idx, e)| Some(((idx, e), e.filename().as_str().ok()?))),
     )
-    .map_err(|err| ErrorKind::Metadata(debug_name.to_string(), err))?;
+    .map_err(|err| ErrorKind::Metadata(debug_name.to_report_url().to_string(), err))?;
     let variant = filename
         .variant()
         .map(|label| (label, format!("{dist_info_stem}.dist-info/variant.json")));
@@ -116,7 +116,7 @@ pub(crate) async fn wheel_metadata_from_remote_zip(
     let variant = if let Some((label, path)) = variant {
         let metadata = read_archive_variant_entry(&mut reader, &path, label)
             .await
-            .map_err(|err| ErrorKind::from_remote_metadata(debug_name, err))?;
+            .map_err(|err| ErrorKind::from_remote_metadata(debug_name.clone(), err))?;
         Some(Box::new(metadata))
     } else {
         None
