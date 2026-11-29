@@ -16,6 +16,8 @@ use uv_macros::DeserializeUntagged;
 
 use crate::http_status::{HttpStatusError, Service};
 
+pub(super) const URL: &str = "https://fulcio.sigstore.dev/api/v2/signingCert";
+
 /// A token whose audience includes Sigstore. Fulcio validates its signature and expiry.
 pub(super) struct SigstoreToken(String);
 
@@ -149,7 +151,7 @@ pub(super) async fn request_certificate(
 
 /// Failure to obtain a signing certificate from Fulcio for the ephemeral key.
 #[derive(Debug, Error)]
-pub(super) enum FulcioError {
+pub enum FulcioError {
     #[error("Invalid Sigstore identity token: expected three JWT segments")]
     TokenFormat,
     #[error("Invalid base64url payload in Sigstore identity token")]
