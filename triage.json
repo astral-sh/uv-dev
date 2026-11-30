@@ -1,0 +1,35 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 23375,
+        "title": "Remove tokio-tar backend",
+        "url": "https://github.com/astral-sh/uv/pull/23375",
+        "state": "open",
+        "reason": "Implements the exact removal: it deletes the astral-tokio-tar dependency and the UV_LEGACY_TAR_BACKEND opt-out, leaving tar-codec as the only backend. It predates and explicitly links astral-sh/uv#23458 for closure."
+      },
+      {
+        "kind": "pull_request",
+        "number": 22094,
+        "title": "Use tar-codec by default",
+        "url": "https://github.com/astral-sh/uv/pull/22094",
+        "state": "merged",
+        "reason": "Made tar-codec the default in uv 0.13.0 for tar extraction, uv_build source distribution creation, and uv publish metadata reading. It deliberately retained the legacy opt-out, so it did not complete the removal."
+      },
+      {
+        "kind": "issue",
+        "number": 22955,
+        "title": "0.13.0: sdists in pre-POSIX (v7) tar format fail with \"invalid tar identity\"",
+        "url": "https://github.com/astral-sh/uv/issues/22955",
+        "state": "closed",
+        "reason": "A maintainer explicitly identified astral-sh/uv#23375 as the point when the legacy workaround for nonconforming v7 source distributions would stop working. This documents a compatibility consequence, not another request to remove the backend."
+      }
+    ],
+    "search_scope": "Authenticated gh searches covered open and closed issues and open, closed-unmerged, and merged PRs. Literal searches used tokio-tar, astral-tokio-tar, UV_LEGACY_TAR_BACKEND, and tar backend; conceptual and fix-oriented checks covered tar-codec, tar extraction, legacy archive fallback, the default-backend migration, and linked source distribution compatibility fixes. PR text search missed the known removal PR, so the 1,350 most recent PRs across base branches were also filtered by title and body. Candidate comments, cross-references, diffs, and release notes were checked. The similarly titled astral-sh/uv#22425 only proposed documenting the fallback, while astral-sh/uv#3423 and astral-sh/uv#7271 addressed an older PowerPC failure by switching to a fork. The full-width tar header fix in astral-sh/uv#22510 and astral-sh/uv#22522 is separate from backend removal."
+  },
+  "type": "duplicate",
+  "type_reason": "The open astral-sh/uv#23375 was opened on November 23, 2026, before this tracker was filed on November 30, 2026. It already covers the exact removal and is linked to close the tracker, so discussion can stay on that PR. The issue reports no new failure or regression.",
+  "summary": "The open astral-sh/uv#23375 implements the removal. The merged astral-sh/uv#22094 established tar-codec as the default, and astral-sh/uv#22955 documents a case that still relies on the legacy fallback.",
+  "draft_response": "This tracks astral-sh/uv#23375, which is still open. uv has defaulted to `tar-codec` since 0.13.0; that PR removes the legacy backend and its `UV_LEGACY_TAR_BACKEND` opt-out. If you rely on the fallback for a specific archive, please share that case on astral-sh/uv#23375. The PR is linked to close this tracker when it merges."
+}
