@@ -20,6 +20,12 @@ If your policy allows a separate `uv lock` against PyPI without the proxy, you c
 
 This is an enhancement: it asks for independent routing of resolution requests and artifact downloads within the same configuration. The current proxy intentionally replaces the package lookup endpoint and the artifact prefix together. A lockfile recording PyPI URLs does not imply that resolution queried PyPI. The report does not establish a uv regression or correctness defect, and the previously tracked workflows do not cover the requested mode.
 
+## Design concern
+
+A maintainer is hesitant to add split routing without a compelling use case and noted that the internal registry is typically where policies such as release cooldowns are enforced. If PyPI resolution selects a version the internal registry does not serve, simply redirecting the download can make installation fail rather than select a version available internally. This is a concern about the proposed design, not a reproduced failure or a decision to decline the request. The reporter says the registry does not publish upload timestamps but does not say whether it can enforce a cooldown itself.
+
+The two-step workaround has the same availability constraint. As documented in `docs/concepts/indexes.md:94`, `uv sync --frozen` rewrites the locked artifact URL without consulting the proxy's package listing. A matching URL path is therefore necessary but not sufficient: the proxy must serve the selected artifact. A policy that only hides artifacts from the listing does not block a download from a lockfile; the registry must also reject the download itself.
+
 ## Related
 
 - astral-sh/uv#20790 (merged PR) introduced proxy indexes in preview. Fresh resolution and artifact downloads use the proxy while the lockfile retains upstream URLs; frozen installs can rewrite locked artifact URLs without querying the proxy's Simple API.
