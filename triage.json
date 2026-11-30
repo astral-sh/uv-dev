@@ -1,0 +1,35 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 19236,
+        "title": "Upgrade rustls-webpki dependency to >= 0.103.13 to resolve CVE GHSA-82j2-j2ch-gfr8",
+        "url": "https://github.com/astral-sh/uv/issues/19236",
+        "state": "closed",
+        "reason": "A scanner flagged a transitive TLS dependency in uv binaries. A maintainer noted that uv did not appear to use the affected CRL path and linked a routine dependency bump. This was a different crate and advisory."
+      },
+      {
+        "kind": "pull_request",
+        "number": 19253,
+        "title": "Update Rust crate webpki to v0.103.13",
+        "url": "https://github.com/astral-sh/uv/pull/19253",
+        "state": "merged",
+        "reason": "The update linked from astral-sh/uv#19236 changed only Cargo.lock and resolved rustls-webpki to 0.103.13. It is a precedent for a targeted lockfile refresh, not a fix for the AWS-LC advisory."
+      },
+      {
+        "kind": "issue",
+        "number": 22936,
+        "title": "Please update 'quinn-proto',  'zerovec-derive', 'zerovec'",
+        "url": "https://github.com/astral-sh/uv/issues/22936",
+        "state": "closed",
+        "reason": "Maintainers distinguished scanner findings from reachable uv code and deferred the reported dependencies to periodic updates. The request concerned quinn-proto and zerovec, not AWS-LC."
+      }
+    ],
+    "search_scope": "Checked open and closed issues and open, closed, and merged pull requests for the GHSA and CVE IDs, crate names and versions, StreamingDecryptingKey, and padded-block streaming decryption. Separately searched for binary scanner findings, reachability discussions, TLS dependency bumps, and Cargo/Renovate lockfile maintenance. Followed maintainer comments and linked fixes and checked recent pull requests, Cargo.lock history, main, and the 0.13.10 release tag. The Dependency Dashboard at astral-sh/uv#2658 does not list the bump. The AWS-LC reports astral-sh/uv#22830 and astral-sh/uv#21743 and the linked astral-sh/uv#22865 concern RNG aborts during HTTPS, while the FIPS proposal astral-sh/uv#23282 leaves aws-lc-rs at 1.18.0. No existing issue or pull request tracks this update."
+  },
+  "type": "enhancement",
+  "type_reason": "The upstream vulnerability and affected dependency pins are confirmed, but the source reviewed does not show uv reaching the affected decryption path. The report requests a routine lockfile refresh to address scanner findings, not a fix for demonstrated incorrect uv behavior. No existing item tracks the same update.",
+  "summary": "uv 0.13.10 and main still pin the versions named in GHSA-xv35-xp83-5wrf. The closest precedents are scanner reports about other transitive dependencies and a merged rustls-webpki lockfile refresh; none tracks this AWS-LC update.",
+  "draft_response": "Thanks for checking reachability. uv 0.13.10 and `main` still pin `aws-lc-rs` 1.18.0 and `aws-lc-sys` 0.44.0, both listed in the advisory. The dependency code we checked does not use the affected streaming decryption path, so the scanner finding does not establish a vulnerability in uv. The next step is a routine, targeted `Cargo.lock` refresh and verification that it picks up both patched crates. A manifest change does not appear necessary, and no release is confirmed for the bump."
+}
