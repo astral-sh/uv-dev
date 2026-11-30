@@ -6,7 +6,7 @@ Classification: enhancement
 
 ## Summary
 
-The reporter must use an internal registry for package downloads. They want uv to resolve against upstream PyPI, where the upload timestamps needed by `exclude-newer` are available, and then fetch the selected artifacts from the internal registry. They also report that resolving through the registry is slow. They did not identify a uv version, command, registry implementation, or cause of the slowdown.
+The reporter must use an internal registry for package downloads. They want uv to resolve against upstream PyPI, where the upload timestamps needed by `exclude-newer` are available, and then fetch the selected artifacts from the internal registry. They also report that resolving through the registry is slow. Their follow-up points to Sonatype Nexus Repository as the registry, but gives no deployed registry version or configuration, uv version, command, or cause of the slowdown.
 
 The proxy-index preview supports a related two-step workflow, not split routing during fresh resolution. The portable-lockfile design and artifact-path follow-up are the closest prior work; the timestamp reports explain the motivation but request different behavior.
 
@@ -25,6 +25,8 @@ This is an enhancement: it asks for independent routing of resolution requests a
 A maintainer is hesitant to add split routing without a compelling use case and noted that the internal registry is typically where policies such as release cooldowns are enforced. If PyPI resolution selects a version the internal registry does not serve, simply redirecting the download can make installation fail rather than select a version available internally. This is a concern about the proposed design, not a reproduced failure or a decision to decline the request. The reporter says the registry does not publish upload timestamps but does not say whether it can enforce a cooldown itself.
 
 The two-step workaround has the same availability constraint. As documented in `docs/concepts/indexes.md:94`, `uv sync --frozen` rewrites the locked artifact URL without consulting the proxy's package listing. A matching URL path is therefore necessary but not sufficient: the proxy must serve the selected artifact. A policy that only hides artifacts from the listing does not block a download from a lockfile; the registry must also reject the download itself.
+
+The reporter did not identify a benefit beyond accommodating the workplace requirement and said they would understand if the issue were closed. The supplied discussion contains no maintainer decision to close it.
 
 ## Related
 
