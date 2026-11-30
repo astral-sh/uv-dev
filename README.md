@@ -8,13 +8,15 @@ Classification: enhancement
 
 The reporter asks for a targeted refresh of uv's Rust lockfile so dependency scanners stop flagging GHSA-xv35-xp83-5wrf. The uv 0.13.10 tag and `main` both still pin `aws-lc-rs` 1.18.0 and `aws-lc-sys` 0.44.0. No existing item was found that tracks this advisory or updates both crates to patched versions. The closest precedents are scanner-driven reports about other transitive dependencies, including a merged lockfile-only update for `rustls-webpki`.
 
+The reporter also requests a separate `url` 2.5.8 → 2.5.9 lockfile update for RUSTSEC-2026-0592. The Dependency Dashboard already lists that bump; the source reviewed did not show uv calling the affected API.
+
 ## Draft response
 
 Thanks for checking reachability. uv 0.13.10 and `main` still pin `aws-lc-rs` 1.18.0 and `aws-lc-sys` 0.44.0, both listed in the advisory. The dependency code we checked does not use the affected streaming decryption path, so the scanner finding does not establish a vulnerability in uv. The next step is a routine, targeted `Cargo.lock` refresh and verification that it picks up both patched crates. A manifest change does not appear necessary, and no release is confirmed for the bump.
 
 ## Classification
 
-This is an enhancement: the upstream vulnerability and the affected dependency pins are confirmed, but the source reviewed does not show uv reaching the affected decryption path, and the report describes scanner findings rather than incorrect uv behavior. The requested work is a routine dependency refresh, not a demonstrated uv bug or regression. No existing issue or pull request tracks the same update.
+This is an enhancement: the upstream vulnerability and the affected dependency pins are confirmed, but the source reviewed does not show uv reaching the affected decryption path, and the report describes scanner findings rather than incorrect uv behavior. The requested work is a routine dependency refresh, not a demonstrated uv bug or regression. No existing issue or pull request tracks the original AWS-LC update.
 
 ## Related
 
@@ -28,6 +30,12 @@ This is an enhancement: the upstream vulnerability and the affected dependency p
 - The uv 0.13.10 release was published November 24, 2026. Its tagged `Cargo.lock` and the `main` lockfile checked on November 30, 2026 list `rustls` 0.23.46, `rustls-webpki` 0.103.16, and `quinn-proto` 0.11.18 as the only direct dependents of `aws-lc-rs`. Only `aws-lc-rs` depends directly on `aws-lc-sys`.
 - The locked crates' published sources did not show use of `StreamingDecryptingKey` or direct calls to `EVP_DecryptUpdate`. Rustls's CBC ticket code uses the one-shot `PaddedBlockDecryptingKey::decrypt` API. The lockfile alone does not establish which code is compiled or reachable, and the report's claim about scanner coverage across binaries was not independently verified.
 - The published manifests allow the patched version: `rustls` and `rustls-webpki` accept `aws-lc-rs` 1.18.1 under `^1.18`, and `quinn-proto` accepts it under `^1.9`. `aws-lc-rs` 1.18.1 declares `aws-lc-sys` 0.45.0 for the non-FIPS backend. For a follow-up patch, try `cargo update -p aws-lc-rs --precise 1.18.1` and verify that both resolved versions are patched and the diff is limited to the targeted refresh. The update was not run during triage.
+
+## Separate `url` update
+
+- **Affected and fixed versions:** The `0.13.10` tag and `main` both pin `url` 2.5.8. RUSTSEC-2026-0592 / GHSA-hrj5-67jp-wqp9 covers a stack overflow in `Url::origin()` (also called by `url::quirks::origin()`) when processing deeply nested `blob:` URLs. Version 2.5.9, published November 20, 2026, contains the fix from servo/rust-url#1186.
+- **Reachability:** A source check of the tagged uv crates and locked `reqwest` 0.13.5, `axoasset` 2.0.1, `axoupdater` 0.10.3, and `schemars` 1.2.3 found no references to the affected calls. `reqwest` does have `blob:` handling gated to `wasm32`, but it does not call the affected APIs. The reporter reports scanner findings on uv binaries; no uv crash or reachable path was established, and scanner coverage across binaries was not independently verified.
+- **Status and next step:** On November 30, 2026, the Dependency Dashboard at astral-sh/uv#2658 listed “Update Rust crate url to v2.5.9” under Pending Status Checks. No matching pull request or `renovate/url` branch was found. The workspace's `url` requirement accepts 2.5.9, so a lockfile-only refresh appears sufficient. Check whether the pending Renovate update has opened before preparing a separate patch. No update or runtime reproduction was performed.
 
 ## Search scope
 
