@@ -956,10 +956,26 @@ jobs:
         with:
           name: uv-linux-musl-${{ inputs.sha }}
 
+      # setup-wsl imports into RUNNER_TEMP on D:, which can be ReFS. WSL 1 needs NTFS.
+      - name: "Import Ubuntu on NTFS for WSL 1"
+        if: ${{ matrix.wsl-version == 1 }}
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $installPath = Join-Path $env:LOCALAPPDATA 'wsl\Ubuntu-22.04'
+          $rootfs = Join-Path $env:LOCALAPPDATA 'ubuntu-22.04.5-wsl-amd64.wsl'
+          New-Item -ItemType Directory -Path $installPath -Force | Out-Null
+          curl.exe --fail --location --retry 3 --output $rootfs https://releases.ubuntu.com/jammy/ubuntu-22.04.5-wsl-amd64.wsl
+          $volume = Get-Volume -FilePath $installPath
+          Write-Host "Importing Ubuntu-22.04 into $installPath ($($volume.FileSystem))"
+          wsl.exe --import Ubuntu-22.04 $installPath $rootfs --version 1
+          wsl.exe --list --verbose
+
       - name: "Setup WSL"
         uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0
         with:
           distribution: Ubuntu-22.04
+          set-as-default: true
           use-cache: false
           wsl-version: ${{ matrix.wsl-version }}
 
