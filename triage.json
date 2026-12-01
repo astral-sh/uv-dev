@@ -1,0 +1,35 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 21424,
+        "title": "Regression: conflicts definition in root project are not inherited",
+        "url": "https://github.com/astral-sh/uv/issues/21424",
+        "state": "closed",
+        "reason": "Reports the same missing-package diagnostic for a root declaration involving a group and an extra. The maintainer explained that uv 0.11.4 began reading the declaration and recommended naming the owning package. That advice does not address groups defined on a root that has no package name."
+      },
+      {
+        "kind": "issue",
+        "number": 18879,
+        "title": "Conflicts in [tool.uv] ignored for a workspace with virtual root",
+        "url": "https://github.com/astral-sh/uv/issues/18879",
+        "state": "closed",
+        "reason": "On uv 0.11.2, locking ignored conflict declarations at a root without [project] even when the selectors explicitly named two workspace members. The new report concerns a declaration that uv reads but rejects because the selectors target groups on the unnamed root itself."
+      },
+      {
+        "kind": "pull_request",
+        "number": 18886,
+        "title": "Include conflicts defined in virtual workspace root",
+        "url": "https://github.com/astral-sh/uv/pull/18886",
+        "state": "merged",
+        "reason": "Fixed astral-sh/uv#18879 in uv 0.11.4. Its tests cover accepting explicit member-package selectors and rejecting a selector that omits package at a non-project root. It did not add support for targeting groups on the unnamed root."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged PRs with authenticated gh using the error text, uv lock, tool.uv.conflicts, dependency-groups, members = [], and terms such as virtual workspace, non-project root, and root dependency groups. Checked the uv 0.11.4 and 0.13.10 release notes and followed maintainer comments and cross-references. PR keyword search missed even the known merged fix, so recent PR listings and linked PRs supplemented it. Ruled out astral-sh/uv#17855 because its conflict example concerns named members, and astral-sh/uv#13540 and astral-sh/uv#20840 because they concern selecting root groups from a member, not declaring conflicts between them."
+  },
+  "type": "enhancement",
+  "type_reason": "The existing conflict model requires a package identity, and the checkout's group_virtual test explicitly expects this error for two group-only selectors in a manifest without [project]. Supporting conflicts between groups on the unnamed root is new functionality. The earlier fix enabled declarations targeting named members; it did not establish support for unnamed root groups that has since regressed. No existing item was found that tracks this specific capability.",
+  "summary": "astral-sh/uv#21424 records the same diagnostic, while astral-sh/uv#18879 and its fix, astral-sh/uv#18886, cover conflicts between named workspace members. None tracks conflicts between dependency groups defined on the unnamed root itself.",
+  "draft_response": "uv reads `tool.uv.conflicts` at a workspace root without `[project]`, but each selector there needs a named package. That lets you refer to named workspace members, not to dependency groups defined on the unnamed root itself. If naming the root is an option, add a `[project]` name and set `package = false` under `[tool.uv]` to prevent uv from building or installing the root during sync. Declaring conflicts between those groups while keeping the root unnamed would require new support."
+}
