@@ -10,17 +10,19 @@ The reporter uses `uv pip compile` with uv 0.13.10 and a private-style JSON Simp
 
 The checkout confirms the cache-hit path, and astral-sh/uv#23489 is the open fix proposed in direct response. The earlier download-time verification change in astral-sh/uv#21563 deliberately left cache hits unchecked.
 
-## Draft response
+## Maintainer Position
 
-You're right: uv can reuse cached wheel metadata without comparing it to the new hash advertised by the index. The hash is checked when the sidecar is downloaded, but a cache hit skips that check. astral-sh/uv#23489 proposes a fix and a regression test. For now, use a fresh `--cache-dir` for the affected compile. If the index serves different metadata to different users at the same URL, keep their cache directories separate.
+Maintainer `konstin` clarified that uv does not support changing the contents and advertised hash for the same wheel filename and URL. An index must keep a hash-advertised file immutable; if the bytes served at installation differ from the expected hash, the install fails verification. The fresh-cache result in the report is a diagnostic comparison, not an indication that uv supports replacing wheel files in place.
+
+That support decision does not change the source finding: a warm metadata cache can skip the sidecar download and its hash check during resolution. The comment does not separately address the reported shared-cache scenario. Both the issue and the proposed fix remain open.
 
 ## Classification
 
-This is a correctness bug: a current Simple response identifies different metadata, yet a reusable sidecar entry can cause resolution to use the old dependencies. It is not a regression of the download-time verification introduced in 0.12.13; astral-sh/uv#21563 explicitly left cached sidecars out of its scope. The open astral-sh/uv#23489 was created after the report to close it, so it does not make the report a duplicate.
+The original triage classified the cache behavior as a correctness bug: a current Simple response identifies different metadata, yet a reusable sidecar entry can cause resolution to use the old dependencies. That classification describes the cache behavior and does not imply that in-place replacement is supported. It is not a regression of the download-time verification introduced in 0.12.13; astral-sh/uv#21563 explicitly left cached sidecars out of its scope. The open astral-sh/uv#23489 was created in response to the report, so it does not make the report a duplicate.
 
 ## Related
 
-- astral-sh/uv#23489 — **Open PR: Key cached PEP 658 metadata by the advertised metadata hashes.** Explicitly closes this issue. It proposes keying the sidecar metadata cache by the artifact URL and advertised hashes, and adds a `uv lock` test that expects a second sidecar fetch when the advertised hash changes at an unchanged URL.
+- astral-sh/uv#23489 — **Open PR: Key cached PEP 658 metadata by the advertised metadata hashes.** References this issue for closure. It proposes keying the sidecar metadata cache by the artifact URL and advertised hashes, and adds a `uv lock` test that expects a second sidecar fetch when the advertised hash changes at an unchanged URL.
 - astral-sh/uv#21563 — **Merged PR: Verify sidecar hashes.** Released in uv 0.12.13, it added verification for freshly downloaded PEP 658 sidecars and explicitly left cached sidecars unchecked. It explains why download-time verification does not catch this case.
 
 ## Source Evidence
