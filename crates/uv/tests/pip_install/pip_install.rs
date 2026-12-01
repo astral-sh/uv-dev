@@ -3018,6 +3018,57 @@ async fn install_deduplicated_indices() {
     ");
 }
 
+/// The URL scheme and user can come from a variable while the password is literal.
+#[test]
+fn malformed_requirement_argument_masks_credentials_across_variables() {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION);
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .env("AUTHORITY", "https://user:")
+        .arg("demo @ ${AUTHORITY}páss@[oops"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: `demo @ ${AUTHORITY}*****@[oops`
+      cause: invalid IPv6 address
+             demo @ ${AUTHORITY}*****@[oops
+                    ^^^^^^^^^^^^^^^^^^^^^^^
+    ");
+}
+
+/// A parsed URL can still be rejected for its extension after the host is expanded.
+#[test]
+fn invalid_requirement_extension_with_expanded_host() {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION);
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .env("REQUIREMENT_HOST", "@example.invalid")
+        .arg("demo @ https://user:secret${REQUIREMENT_HOST}/demo.bad?ticket=value"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: `demo @ https://user:******${REQUIREMENT_HOST}/demo.bad?************`
+      cause: Expected direct URL (`https://user:******${REQUIREMENT_HOST}/demo.bad?************`) to end in a supported file extension: `.whl`, `.tar.gz`, `.zip`, `.tar.bz2`, `.tar.lz`, `.tar.lzma`, `.tar.xz`, `.tar.zst`, `.tar`, `.tbz`, `.tgz`, `.tlz`, or `.txz`
+             demo @ https://user:******${REQUIREMENT_HOST}/demo.bad?************
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ");
+}
+
+/// The host after an apparent marker delimiter can complete a malformed authority.
+#[test]
+fn malformed_requirement_marker_with_expanded_host() {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION);
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .env("REQUIREMENT_HOST", "@example.invalid")
+        .arg("demo @ https://user:secret; words${REQUIREMENT_HOST}/demo.whl"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: `demo @ https://user:*************${REQUIREMENT_HOST}/demo.whl`
+      cause: ambiguous credentials in URL. Percent-encode special characters in the username and password
+             demo @ https://user:*************${REQUIREMENT_HOST}/demo.whl
+                    ^^^^^^^^^^^^^^^^^^^
+    ");
+}
+
 /// Install a package from a public GitHub repository
 #[test]
 #[cfg(feature = "test-git")]
