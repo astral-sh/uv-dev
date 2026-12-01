@@ -1,0 +1,27 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 23489,
+        "title": "Key cached PEP 658 metadata by the advertised metadata hashes",
+        "url": "https://github.com/astral-sh/uv/pull/23489",
+        "state": "open",
+        "reason": "Opened in direct response to astral-sh/uv#23488 and explicitly references it for closure. It proposes keying cached sidecar metadata by the artifact URL and advertised hashes, with a regression test that expects a second sidecar fetch when the hash changes at the same URL."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21563,
+        "title": "Verify sidecar hashes",
+        "url": "https://github.com/astral-sh/uv/pull/21563",
+        "state": "merged",
+        "reason": "Released in uv 0.12.13, this added hash verification for freshly downloaded PEP 658 sidecars and explicitly left cached sidecars unchecked. It explains why the existing verification does not catch a changed hash on a cache hit."
+      }
+    ],
+    "search_scope": "Used authenticated GitHub CLI searches across open and closed issues and open, closed, and merged PRs, supplementing keyword search with PR listings. Searched literal identifiers including PEP 658, core-metadata, .whl.metadata, and no-store; searched separately for missing sidecar requests and different results with a fresh cache; and looked for prior fixes involving hash verification, metadata cache keys, wheel replacement, and shared private-index caches. Checked candidate comments, linked fixes, and release notes. Ruled out astral-sh/uv#18049 because an invalid wheel filename prevented the request, and astral-sh/uv#5351 and astral-sh/uv#5654 because they concern stale Simple listings, not sidecar reuse after a fresh listing. astral-sh/uv#23132 concerns altered dependency URL query strings, not changed sidecar hashes."
+  },
+  "type": "bug",
+  "type_reason": "The registry client can return cached resolution metadata without checking it against the hash in the current Simple response, leaving obsolete dependencies in the result. This is not a regression of astral-sh/uv#21563, which never covered cached sidecars. astral-sh/uv#23489 was opened to fix this report, so it does not make the report a duplicate.",
+  "summary": "The checkout confirms that a fresh sidecar cache entry can outlive a change to the index-advertised hash. astral-sh/uv#23489 proposes a fix; astral-sh/uv#21563 explains why the existing download-time check does not cover cache hits.",
+  "draft_response": "You're right: uv can reuse cached wheel metadata without comparing it to the new hash advertised by the index. The hash is checked when the sidecar is downloaded, but a cache hit skips that check. astral-sh/uv#23489 proposes a fix and a regression test. For now, use a fresh `--cache-dir` for the affected compile. If the index serves different metadata to different users at the same URL, keep their cache directories separate."
+}
