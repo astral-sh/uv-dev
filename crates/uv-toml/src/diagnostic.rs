@@ -7,7 +7,6 @@ use uv_errors::{Diagnostic, SourceFile, SourceSnippet};
 use uv_redacted::redact_source_urls;
 
 /// A transparently displayed parser error and the input to which its spans refer.
-#[derive(Debug)]
 pub struct ParseError<E> {
     error: E,
     document: SourceFile,
@@ -27,6 +26,17 @@ impl<E> ParseError<E> {
     /// The exact input passed to the parser.
     pub fn document(&self) -> &SourceFile {
         &self.document
+    }
+}
+
+impl<E> fmt::Debug for ParseError<E> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The parser may retain the complete input in its error.
+        formatter
+            .debug_struct("ParseError")
+            .field("parser", &std::any::type_name::<E>())
+            .field("document", &self.document)
+            .finish_non_exhaustive()
     }
 }
 
@@ -122,6 +132,7 @@ mod tests {
             .err()
             .expect("invalid integer in test input");
         let error = ParseError::new(original, SourceFile::new("uv.toml", input));
+        assert!(!format!("{error:?}").contains(input));
         assert!(error.source().is_none());
         assert!(
             diagnostic_for_span(

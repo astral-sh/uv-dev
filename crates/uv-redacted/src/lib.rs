@@ -13,11 +13,14 @@ use std::str::FromStr;
 use thiserror::Error;
 use url::Url;
 
+mod expand;
 pub mod policy;
 mod source;
 
+pub use expand::expand_env_vars_with;
+
 use policy::{InternalSerializationPolicy, Raw, SerializationPolicy, Unserializable};
-pub use source::redact_source_urls;
+pub use source::{redact_source_urls, redact_url_value};
 
 const SENSITIVE_QUERY_PARAMETERS: &[&str] = &[
     "sig",

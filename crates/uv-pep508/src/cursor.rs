@@ -35,6 +35,11 @@ impl<'a> Cursor<'a> {
         self.pos
     }
 
+    /// Returns the entire input string.
+    pub(crate) fn input(&self) -> &str {
+        self.input
+    }
+
     /// Returns a slice over the input string.
     pub(crate) fn slice(&self, start: usize, len: usize) -> &str {
         &self.input[start..start + len]
