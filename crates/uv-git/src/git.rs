@@ -222,7 +222,7 @@ impl GitRemote {
     }
 
     /// Gets the remote repository URL.
-    pub(crate) fn url(&self) -> &SafeUrl {
+    fn url(&self) -> &SafeUrl {
         &self.url
     }
 

@@ -7,9 +7,7 @@ use std::error::Error as _;
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
-use std::pin::Pin;
 use std::str::FromStr;
-use std::task::{Context, Poll};
 use std::time::{Duration, SystemTimeError};
 
 use futures::{StreamExt, TryStreamExt};
@@ -17,7 +15,6 @@ use reqwest_retry::Retryable;
 use reqwest_retry::policies::ExponentialBackoff;
 use serde::Deserialize;
 use thiserror::Error;
-use tokio::io::{AsyncRead, ReadBuf};
 use tokio_util::compat::FuturesAsyncReadCompatExt;
 use uv_client::retryable_on_request_failure;
 use uv_distribution_filename::LegacySourceDistExtension;
@@ -846,12 +843,18 @@ async fn download_and_unpack(
         .into_async_read()
         .compat();
 
-    let id = reporter.on_download_start(binary.name(), version, size);
-    let mut progress_reader = ProgressReader::new(reader, id, reporter);
+    let progress = DownloadGuard {
+        id: reporter.on_download_start(binary.name(), version, size),
+        reporter,
+        completed: false,
+    };
+    let mut progress_reader = uv_fs::ProgressReader::new(reader, |bytes| {
+        reporter.on_download_progress(progress.id, bytes as u64);
+    });
     let (temp_dir, _) = stream::archive(&mut progress_reader, format.into(), temp_dir, tar_backend)
         .await
         .map_err(|e| Error::Extract { source: e })?;
-    reporter.on_download_complete(id);
+    progress.complete();
 
     // Find the binary in the extracted files
     let extracted_binary = match format {
@@ -888,41 +891,29 @@ pub trait Reporter: Send + Sync {
     fn on_download_progress(&self, id: usize, inc: u64);
     /// Called when a download completes.
     fn on_download_complete(&self, id: usize);
+    /// Called when a download fails or is abandoned.
+    fn on_download_failed(&self, _id: usize) {}
 }
 
-/// An asynchronous reader that reports progress as bytes are read.
-struct ProgressReader<'a, R> {
-    reader: R,
-    index: usize,
+/// Close each started download, including a failed attempt before trying another URL.
+struct DownloadGuard<'a> {
     reporter: &'a dyn Reporter,
+    id: usize,
+    completed: bool,
 }
 
-impl<'a, R> ProgressReader<'a, R> {
-    /// Create a new [`ProgressReader`] that wraps another reader.
-    fn new(reader: R, index: usize, reporter: &'a dyn Reporter) -> Self {
-        Self {
-            reader,
-            index,
-            reporter,
-        }
+impl DownloadGuard<'_> {
+    fn complete(mut self) {
+        self.completed = true;
+        self.reporter.on_download_complete(self.id);
     }
 }
 
-impl<R> AsyncRead for ProgressReader<'_, R>
-where
-    R: AsyncRead + Unpin,
-{
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.as_mut().reader)
-            .poll_read(cx, buf)
-            .map_ok(|()| {
-                self.reporter
-                    .on_download_progress(self.index, buf.filled().len() as u64);
-            })
+impl Drop for DownloadGuard<'_> {
+    fn drop(&mut self) {
+        if !self.completed {
+            self.reporter.on_download_failed(self.id);
+        }
     }
 }
 

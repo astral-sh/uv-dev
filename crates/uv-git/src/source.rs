@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use tokio::sync::oneshot;
 
 use anyhow::Result;
 use tracing::{debug, instrument};
@@ -27,7 +27,7 @@ pub(crate) struct GitSource {
     /// The path to the Git source database.
     cache: PathBuf,
     /// The reporter to use for this source.
-    reporter: Option<Arc<dyn Reporter>>,
+    reporter: Option<oneshot::Sender<(SafeUrl, String)>>,
 }
 
 impl GitSource {
@@ -51,9 +51,9 @@ impl GitSource {
         }
     }
 
-    /// Set the [`Reporter`] to use for the [`GitSource`].
+    /// Notify the async caller when the checkout begins.
     #[must_use]
-    pub(crate) fn with_reporter(self, reporter: Arc<dyn Reporter>) -> Self {
+    pub(crate) fn with_reporter(self, reporter: oneshot::Sender<(SafeUrl, String)>) -> Self {
         Self {
             reporter: Some(reporter),
             ..self
@@ -78,7 +78,7 @@ impl GitSource {
 
         // Fetch the commit, if we don't already have it. Wrapping this section in a closure makes
         // it easier to short-circuit this in the cases where we do have the commit.
-        let (db, actual_rev, maybe_task) = || -> Result<(GitDatabase, GitOid, Option<usize>)> {
+        let (db, actual_rev) = || -> Result<(GitDatabase, GitOid)> {
             let git_remote = GitRemote::new(remote.clone().into_owned());
             let maybe_db = git_remote.db_at(&db_path).ok();
 
@@ -93,7 +93,6 @@ impl GitSource {
                             .unwrap()
                             .with_lfs_ready(lfs_requested.then_some(true)),
                         rev,
-                        None,
                     ));
                 }
             }
@@ -104,9 +103,12 @@ impl GitSource {
             debug!("Updating Git source `{}`", self.git.url());
 
             // Report the checkout operation to the reporter.
-            let task = self.reporter.as_ref().map(|reporter| {
-                reporter.on_checkout_start(git_remote.url(), self.git.reference().as_rev())
-            });
+            if let Some(sender) = self.reporter {
+                let _ = sender.send((
+                    remote.as_ref().clone(),
+                    self.git.reference().as_rev().to_owned(),
+                ));
+            }
 
             let (db, actual_rev) = git_remote.checkout(
                 &db_path,
@@ -118,7 +120,7 @@ impl GitSource {
                 lfs_requested,
             )?;
 
-            Ok((db, actual_rev, task))
+            Ok((db, actual_rev))
         }()?;
 
         // Validate the resolved commit before checking out its contents.
@@ -138,13 +140,6 @@ impl GitSource {
         // filesystem. This will use hard links and such to ideally make the
         // checkout operation here pretty fast.
         let checkout = db.copy_to(actual_rev, &checkout_path)?;
-
-        // Report the checkout operation to the reporter.
-        if let Some(task) = maybe_task {
-            if let Some(reporter) = self.reporter.as_ref() {
-                reporter.on_checkout_complete(remote.as_ref(), actual_rev.as_str(), task);
-            }
-        }
 
         Ok(Fetch {
             git,
@@ -183,4 +178,43 @@ pub trait Reporter: Send + Sync {
 
     /// Callback to invoke when a repository checkout completes.
     fn on_checkout_complete(&self, url: &SafeUrl, rev: &str, index: usize);
+
+    /// Callback to invoke when a repository checkout fails or is abandoned.
+    fn on_checkout_failed(&self, _url: &SafeUrl, _rev: &str, _id: usize) {}
+}
+
+/// A checkout attempt that closes its operation on every exit path.
+pub(crate) struct CheckoutGuard<'a> {
+    reporter: &'a dyn Reporter,
+    url: &'a SafeUrl,
+    revision: &'a str,
+    id: usize,
+    completed: bool,
+}
+
+impl<'a> CheckoutGuard<'a> {
+    pub(crate) fn new(reporter: &'a dyn Reporter, url: &'a SafeUrl, revision: &'a str) -> Self {
+        Self {
+            reporter,
+            url,
+            revision,
+            id: reporter.on_checkout_start(url, revision),
+            completed: false,
+        }
+    }
+
+    pub(crate) fn complete(mut self, revision: &str) {
+        self.reporter
+            .on_checkout_complete(self.url, revision, self.id);
+        self.completed = true;
+    }
+}
+
+impl Drop for CheckoutGuard<'_> {
+    fn drop(&mut self) {
+        if !self.completed {
+            self.reporter
+                .on_checkout_failed(self.url, self.revision, self.id);
+        }
+    }
 }
