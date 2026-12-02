@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "Reproduced the third snapshot mismatch on Ubuntu 24.04.5 x86_64 with CPython 3.11.18 and 3.12.16. I placed two `python3` symlinks under `uv-0.13.12/.../python/{3.11,3.12}`, filtered their full directory paths for `3.12` as the test does, and ran `UV_PYTHON_SEARCH_PATH=\"$filtered\" uv --no-config python find` in an isolated environment. The parent directory made both paths match, so uv 0.13.12 exited 0 and printed `.../python/3.11/python3` instead of the expected `.../python/3.12/python3`. Passing only the 3.12 directory returned 3.12. The installed uv 0.13.9 and release binaries 0.13.10 and 0.13.11 also returned 3.11 with the same fixture. This reproduces a path-dependent test bug, not a regression in interpreter discovery. The full Gentoo integration test was not run. The issue-context README was updated with the commands and controls."
+}
