@@ -6,9 +6,13 @@ use thiserror::Error;
 use uv_auth::CredentialsCache;
 use uv_cache::Cache;
 use uv_configuration::NoSources;
-use uv_distribution_types::{GitDirectorySourceUrl, IndexLocations, Requirement};
+use uv_distribution_types::{
+    GitDirectorySourceUrl, IndexLocations, Requirement, RequirementSource,
+};
+use uv_errors::SourceFile;
 use uv_normalize::{ExtraName, GroupName, PackageName};
 use uv_pep440::{Version, VersionSpecifiers};
+use uv_pep508::VerbatimUrl;
 use uv_pypi_types::{HashDigests, ResolutionMetadata};
 use uv_workspace::dependency_groups::DependencyGroupError;
 use uv_workspace::{WorkspaceCache, WorkspaceError};
@@ -22,6 +26,7 @@ pub use crate::metadata::requires_dist::{FlatRequiresDist, RequiresDist};
 mod build_requires;
 mod dependency_groups;
 mod lowering;
+mod requirement_sources;
 mod requires_dist;
 
 #[derive(Debug, Error, uv_errors::TransparentError)]
@@ -119,6 +124,36 @@ impl Metadata {
         workspace_cache: &WorkspaceCache,
         credentials_cache: &CredentialsCache,
     ) -> Result<Self, MetadataError> {
+        Self::from_workspace_with_source(
+            metadata,
+            None,
+            install_path,
+            git_source,
+            locations,
+            sources,
+            editable,
+            cache,
+            workspace_cache,
+            credentials_cache,
+        )
+        .await
+    }
+
+    /// Lower metadata extracted from the retained `pyproject.toml`, when available.
+    ///
+    /// Wheel, `PKG-INFO`, and cached metadata do not establish an authored declaration order.
+    pub(crate) async fn from_workspace_with_source(
+        metadata: ResolutionMetadata,
+        pyproject_source: Option<SourceFile>,
+        install_path: &Path,
+        git_source: Option<&GitWorkspaceMember<'_>>,
+        locations: &IndexLocations,
+        sources: NoSources,
+        editable: bool,
+        cache: &Cache,
+        workspace_cache: &WorkspaceCache,
+        credentials_cache: &CredentialsCache,
+    ) -> Result<Self, MetadataError> {
         // Lower the requirements.
         let requires_dist = uv_pypi_types::RequiresDist {
             name: metadata.name,
@@ -134,6 +169,7 @@ impl Metadata {
             dynamic,
         } = RequiresDist::from_project_maybe_workspace(
             requires_dist,
+            pyproject_source,
             install_path,
             git_source,
             locations,
@@ -162,15 +198,33 @@ impl Metadata {
     /// Disabling this restores each URL's original path spelling preference.
     #[must_use]
     pub fn with_force_relative(mut self, force_relative: bool) -> Self {
-        for requirement in self.requires_dist.iter_mut().chain(
-            self.dependency_groups
-                .values_mut()
-                .flat_map(|requirements| requirements.iter_mut()),
-        ) {
+        for requirement in self.requirements_mut() {
             requirement.set_force_relative(force_relative);
         }
 
         self
+    }
+
+    /// Associate local dependencies with the directory that supplied their metadata.
+    #[must_use]
+    pub(crate) fn with_directory_origin(mut self, source: Option<&VerbatimUrl>) -> Self {
+        if let Some(origin) = source.and_then(VerbatimUrl::directory_origin) {
+            for dependency in self.requirements_mut() {
+                if let RequirementSource::Directory { url, .. } = &mut dependency.source {
+                    url.inherit_directory_origin(&origin);
+                }
+            }
+        }
+
+        self
+    }
+
+    fn requirements_mut(&mut self) -> impl Iterator<Item = &mut Requirement> {
+        self.requires_dist.iter_mut().chain(
+            self.dependency_groups
+                .values_mut()
+                .flat_map(|requirements| requirements.iter_mut()),
+        )
     }
 }
 
