@@ -16,7 +16,7 @@ use uv_normalize::PackageName;
 use uv_pep440::Version;
 use uv_types::AnyErrorBuild;
 
-#[derive(Error, Debug)]
+#[derive(Error, Debug, uv_errors::TransparentError)]
 pub enum Error {
     #[error(transparent)]
     Io(#[from] io::Error),

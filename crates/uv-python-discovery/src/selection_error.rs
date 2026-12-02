@@ -7,7 +7,7 @@ use uv_workspace::{RequiresPythonSources, dependency_groups::DependencyGroupErro
 use crate::{PythonRequirementConflicts, format_requires_python_sources};
 
 /// A failure while discovering or validating a project or script interpreter.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, thiserror::Error, uv_errors::TransparentError)]
 pub enum PythonSelectionError {
     #[error(
         "The requested interpreter resolved to Python {_0}, which is incompatible with the project's Python requirement: `{_1}`{_2}"

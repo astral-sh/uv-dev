@@ -34,7 +34,6 @@ use uv_resolve_operations::loggers::DefaultResolveLogger;
 use uv_settings::{
     FrozenSource, LockCheck, MalwareCheckSettings, PythonInstallMirrors, ResolverInstallerSettings,
 };
-use uv_workspace::pyproject::PyProjectToml;
 use uv_workspace::{
     DiscoveryOptions, ProjectWorkspace, VirtualProject, WorkspaceCache, WorkspaceError,
     WorkspaceErrorKind,
@@ -445,12 +444,12 @@ fn update_project(
     fs_err::write(pyproject_path, &content)?;
 
     // Update the `pyproject.toml` in-memory.
+    let pyproject_toml = project
+        .pyproject_toml()
+        .parse_edit(content, pyproject_path)
+        .map_err(ProjectError::PyprojectTomlParse)?;
     let project = project
-        .update_member(
-            PyProjectToml::from_string(content, pyproject_path)
-                .map_err(ProjectError::PyprojectTomlParse)?,
-            workspace_cache,
-        )?
+        .update_member(pyproject_toml, workspace_cache)?
         .ok_or(ProjectError::PyprojectTomlUpdate)?;
 
     Ok(project)

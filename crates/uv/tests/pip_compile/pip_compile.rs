@@ -13338,6 +13338,69 @@ fn unnamed_path_requirement() -> Result<()> {
     Ok(())
 }
 
+/// An unnamed Git requirement goes through name discovery before resolution.
+#[test]
+#[cfg(all(feature = "test-git", feature = "test-universal"))]
+fn unnamed_git_missing_dependency_group() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_filter((
+        r"checkouts/[0-9a-f]+/[0-9a-f]+",
+        "checkouts/[REPO]/[COMMIT]",
+    ));
+    let repository = context.temp_dir.child("repository");
+    repository.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "example"
+        version = "1.0"
+
+        [dependency-groups]
+        qa = [{include-group = "missing"}]
+    "#})?;
+    Command::new("git")
+        .arg("init")
+        .arg(repository.path())
+        .assert()
+        .success();
+    Command::new("git")
+        .arg("-C")
+        .arg(repository.path())
+        .args(["add", "pyproject.toml"])
+        .assert()
+        .success();
+    Command::new("git")
+        .arg("-C")
+        .arg(repository.path())
+        .args([
+            "-c",
+            "user.name=ferris",
+            "-c",
+            "user.email=ferris@example.com",
+            "commit",
+            "-m",
+            "Initial commit",
+        ])
+        .assert()
+        .success();
+
+    let repository_url = SafeUrl::from_directory_path(repository.path())
+        .map_err(|()| anyhow!("failed to convert repository path to file URL"))?;
+    let repository_url = repository_url.as_str().trim_end_matches('/');
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str(&format!("git+{repository_url}"))?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().args(["requirements.in", "--quiet"]), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to find group `missing` included by `qa`
+       --> [CACHE_DIR]/git-[VERSION]/checkouts/[REPO]/[COMMIT]/pyproject.toml:6:24
+        |
+      6 | qa = [{include-group = "missing"}]
+        |                        ^^^^^^^^^ undefined group
+    "#);
+    Ok(())
+}
+
 /// Detect the package name from an unnamed Git requirement.
 #[test]
 #[cfg(feature = "test-git")]
