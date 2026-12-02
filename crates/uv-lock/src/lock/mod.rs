@@ -8110,32 +8110,12 @@ impl PackageMetadata {
 
 impl PackageWire {
     fn unwire(
-        mut self,
+        self,
         requires_python: &RequiresPython,
         environment: SimplifiedMarkerTree,
         default: UniversalMarker,
         package_ids: &FxHashMap<PackageName, Option<PackageId>>,
     ) -> Result<Package, LockError> {
-        // A path wheel's source retains its original filename even when the redundant
-        // `filename` field of an older lockfile spells `armv8l` as `armv7l`.
-        let path = match &self.id.source {
-            Source::Path(path) => Some(path.as_ref()),
-            Source::Git(_, git) => git.path.as_deref(),
-            _ => None,
-        };
-        if let Some(name) = path
-            .and_then(Path::file_name)
-            .and_then(|name| name.to_str())
-            && name.ends_with("_armv8l.whl")
-            && let [wheel] = self.wheels.as_mut_slice()
-            && let WheelWireSource::Filename { filename } = &mut wheel.url
-            && let Ok(original) = name.parse::<WheelFilename>()
-            && filename.to_string() == original.to_string().replace("_armv8l.whl", "_armv7l.whl")
-        {
-            filename.clone_from(&original);
-            wheel.filename = original;
-        }
-
         // Consistency check
         if !uv_flags::contains(uv_flags::EnvironmentFlags::SKIP_WHEEL_FILENAME_CHECK) {
             if let Some(version) = &self.id.version {
@@ -11758,27 +11738,6 @@ source = { editable = "path/to/a" }
                 "dependency-1.0.0-py3-none-any.whl"
             );
         }
-    }
-
-    #[test]
-    fn armv8l_path_wheel_in_legacy_lockfile() {
-        let lock: Lock = toml::from_str(
-            r#"
-version = 1
-requires-python = ">=3.12"
-
-[[package]]
-name = "example"
-version = "1"
-source = { path = "wheels/example-1-py3-none-linux_armv8l.whl" }
-wheels = [{ filename = "example-1-py3-none-linux_armv7l.whl", hash = "sha256:37dd54208da7e1cd875388217d5e00ebd4179249f90fb72437e91a35459a0ad3" }]
-"#,
-        )
-        .expect("valid lock");
-        assert_eq!(
-            lock.packages[0].wheels[0].filename.to_string(),
-            "example-1-py3-none-linux_armv8l.whl"
-        );
     }
 
     #[test]
