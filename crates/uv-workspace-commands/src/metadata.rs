@@ -311,6 +311,7 @@ pub async fn metadata(
             preview,
             &malware_settings,
             sync,
+            printer,
         )
         .await
         .context("Failed to inspect environment")?;

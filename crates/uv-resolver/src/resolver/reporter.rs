@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use uv_distribution_types::{BuildableSource, VersionOrUrlRef};
+use uv_distribution_types::{BuildableSource, BuiltDist, VersionOrUrlRef};
 use uv_normalize::PackageName;
 use uv_redacted::SafeUrl;
 
@@ -8,8 +8,8 @@ pub trait Reporter: Send + Sync {
     /// Callback to invoke when a dependency is resolved.
     fn on_progress(&self, name: &PackageName, version: &VersionOrUrlRef);
 
-    /// Callback to invoke when the resolution is complete.
-    fn on_complete(&self);
+    /// Callback to invoke when resolution finishes, including whether it succeeded.
+    fn on_complete(&self, success: bool);
 
     /// Callback to invoke when a source distribution build is kicked off.
     fn on_build_start(&self, source: &BuildableSource) -> usize;
@@ -21,7 +21,7 @@ pub trait Reporter: Send + Sync {
     fn on_build_failed(&self, _source: &BuildableSource, _id: usize) {}
 
     /// Callback to invoke when a download is kicked off.
-    fn on_download_start(&self, name: &PackageName, size: Option<u64>) -> usize;
+    fn on_download_start(&self, dist: &BuiltDist, size: Option<u64>) -> usize;
 
     /// Callback to invoke when a download makes progress (i.e. some number of bytes are
     /// downloaded).
@@ -82,8 +82,8 @@ impl uv_distribution::Reporter for Facade {
         self.reporter.on_checkout_failed(url, rev, id);
     }
 
-    fn on_download_start(&self, name: &PackageName, size: Option<u64>) -> usize {
-        self.reporter.on_download_start(name, size)
+    fn on_download_start(&self, dist: &BuiltDist, size: Option<u64>) -> usize {
+        self.reporter.on_download_start(dist, size)
     }
 
     fn on_download_progress(&self, id: usize, bytes: u64) {

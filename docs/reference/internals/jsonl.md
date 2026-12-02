@@ -7,6 +7,25 @@ experimental. Pass `--preview-features jsonl` to silence the preview warning.
 $ uv sync --output-format jsonl --preview-features jsonl
 ```
 
+Progress records have a `type` of `progress`, a `protocol-version` of `1`, a `phase`, and a `status`
+of `started`, `updated`, `completed`, or `failed`. A short operation can finish without an
+intermediate `updated` record. Use `--no-progress` to request only the result.
+
+The `subject` identifies the object a record describes. A package subject has `kind` set to
+`package`, a normalized `name`, a `version` when known, and a `url` for a direct reference. For
+example, all phases that process the registry package `iniconfig==2.0.0` identify it as
+`{"kind":"package","name":"iniconfig","version":"2.0.0"}`. Other subjects identify a source by
+`url`, a repository by `url` and `revision`, a Python installation by `key`, `implementation`, and
+`version`, a binary by `name` and `version`, or an artifact by `filename`. Phase summaries can omit
+`subject`. Subject URLs omit credentials, query strings, and fragments.
+
+Use `id` to associate records from concurrent operations such as package downloads. Each `id`
+identifies one attempt in the current process. A restarted download has a new `id`. The `unit`
+applies to both `completed` and `total`. For a transfer, `completed` counts `bytes` transferred in
+the current attempt and `total` gives the expected size when known. Preparation and installation
+count `packages`. Resolution can give the total number of input `requirements` at the start. Its
+updates identify candidates as the resolver explores them.
+
 A JSONL stream ends with one record of type `result`, including when command setup fails after
 argument parsing. The result carries a numeric `protocol-version`, currently `1`. Its `data` payload
 has the same schema as the command’s `--output-format json` report.

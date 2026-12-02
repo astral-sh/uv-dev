@@ -355,11 +355,7 @@ pub async fn list(
 
         let mut map = FxHashMap::default();
         while let Some((name, version)) = fetches.next().await.transpose()? {
-            if let Some(version) = version.as_ref() {
-                reporter.on_fetch_version(name, version.version());
-            } else {
-                reporter.on_fetch_progress();
-            }
+            reporter.on_fetch_progress(name, version.as_ref().map(DistFilename::version));
             map.insert(name.clone(), version);
         }
         reporter.on_fetch_complete();

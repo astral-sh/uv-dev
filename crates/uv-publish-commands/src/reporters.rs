@@ -58,7 +58,7 @@ impl uv_publish::Reporter for PublishReporter {
     }
 
     fn on_upload_start(&self, name: &str, size: Option<u64>) -> usize {
-        self.reporter.on_upload_start(name.to_string(), size)
+        self.reporter.on_upload_start(name, size)
     }
 
     fn on_upload_progress(&self, id: usize, inc: u64) {
@@ -70,7 +70,7 @@ impl uv_publish::Reporter for PublishReporter {
     }
 
     fn on_hash_start(&self, name: &DistFilename, size: Option<u64>) -> usize {
-        self.reporter.on_hash_start(name.to_string(), size)
+        self.reporter.on_hash_start(name, size)
     }
 
     fn on_hash_progress(&self, id: usize, inc: u64) {

@@ -346,20 +346,18 @@ pub async fn tree(
                         .find_latest(package.name(), Some(&index), download_concurrency)
                         .await?
                     else {
-                        return Ok(None);
+                        return Ok((package, None));
                     };
-                    Ok::<Option<_>, Error>(Some((package, filename.into_version())))
+                    Ok::<_, Error>((package, Some(filename.into_version())))
                 })
                 .buffer_unordered(concurrency.downloads);
 
             let mut map = PackageMap::default();
-            while let Some(entry) = fetches.next().await.transpose()? {
-                let Some((package, version)) = entry else {
-                    reporter.on_fetch_progress();
-                    continue;
-                };
-                reporter.on_fetch_version(package.name(), &version);
-                if package.version().is_some_and(|package| version > *package) {
+            while let Some((package, version)) = fetches.next().await.transpose()? {
+                reporter.on_fetch_progress(package.name(), version.as_ref());
+                if let Some(version) = version
+                    && package.version().is_some_and(|package| version > *package)
+                {
                     map.insert(package.clone(), version);
                 }
             }

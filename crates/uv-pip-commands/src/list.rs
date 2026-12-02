@@ -152,11 +152,7 @@ pub async fn pip_list(
 
         let mut map = FxHashMap::default();
         while let Some((package, version)) = fetches.next().await.transpose()? {
-            if let Some(version) = version.as_ref() {
-                reporter.on_fetch_version(package, version.version());
-            } else {
-                reporter.on_fetch_progress();
-            }
+            reporter.on_fetch_progress(package, version.as_ref().map(DistFilename::version));
             map.insert(package, version);
         }
         reporter.on_fetch_complete();

@@ -871,7 +871,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
                 let progress = self
                     .reporter
                     .as_deref()
-                    .map(|reporter| DownloadGuard::new(reporter, dist.name(), progress_size_hint));
+                    .map(|reporter| DownloadGuard::new(reporter, dist, progress_size_hint));
 
                 let reader = response
                     .bytes_stream()
@@ -1183,7 +1183,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
         let mut progress = self
             .reporter
             .as_deref()
-            .map(|reporter| DownloadGuard::new(reporter, dist.name(), progress_size_hint));
+            .map(|reporter| DownloadGuard::new(reporter, dist, progress_size_hint));
 
         let algorithms = verifier.algorithms(HTTP_DEFAULT_HASH_ALGORITHMS);
 
@@ -1242,7 +1242,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
                 progress = self.reporter.as_deref().map(|reporter| {
                     DownloadGuard::new(
                         reporter,
-                        dist.name(),
+                        dist,
                         content_length(&response).or(progress_size_hint),
                     )
                 });

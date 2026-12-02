@@ -50,14 +50,14 @@ impl<'a> From<&'a Requirement> for RequirementReport<'a> {
                     specifier, index, ..
                 } => SourceReport::Registry {
                     specifier,
-                    index: index.as_ref().map(|index| report_url(index.url.url())),
+                    index: index.as_ref().map(|index| index.url.url().to_report_url()),
                 },
                 RequirementSource::Url {
                     location,
                     subdirectory,
                     ..
                 } => SourceReport::Url {
-                    url: report_url(location.as_url()),
+                    url: location.as_url().to_report_url(),
                     subdirectory: subdirectory.as_deref().map(PortablePathBuf::from),
                 },
                 RequirementSource::GitDirectory {
@@ -121,7 +121,7 @@ enum SourceReport<'a> {
 impl<'a> SourceReport<'a> {
     fn git(git: &'a GitUrl, subdirectory: Option<&Path>, path: Option<&Path>) -> Self {
         Self::Git {
-            url: report_url(git.url()),
+            url: git.url().to_report_url(),
             reference: git.reference(),
             commit: git.resolved_commit(),
             subdirectory: subdirectory.map(PortablePathBuf::from),
@@ -129,12 +129,4 @@ impl<'a> SourceReport<'a> {
             lfs: git.lfs().enabled(),
         }
     }
-}
-
-/// Strip query and fragment values that may carry credentials in addition to sensitive userinfo.
-fn report_url(url: &SafeUrl) -> SafeUrl<Stripped> {
-    let mut url = url.clone();
-    url.set_query(None);
-    url.set_fragment(None);
-    url.with_policy(Stripped)
 }
