@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 7394,
+        "title": "Can cache prune remove unpacked source trees?",
+        "url": "https://github.com/astral-sh/uv/issues/7394",
+        "state": "closed",
+        "reason": "Reports the same buildup of unpacked source and build files after a successful wheel build. The maintainer chose to remove them in `--ci`; the issue did not track keeping downloaded wheels while doing so."
+      },
+      {
+        "kind": "pull_request",
+        "number": 7446,
+        "title": "Prune unzipped source distributions in `uv cache prune --ci`",
+        "url": "https://github.com/astral-sh/uv/pull/7446",
+        "state": "merged",
+        "reason": "Closed astral-sh/uv#7394 by adding unpacked-source cleanup to `--ci`, without separating it from downloaded-wheel eviction."
+      },
+      {
+        "kind": "issue",
+        "number": 10403,
+        "title": "Caching behavior with --ci for large libraries",
+        "url": "https://github.com/astral-sh/uv/issues/10403",
+        "state": "open",
+        "reason": "Shares the cost of evicting downloaded wheels, but asks to exempt large downloads or add a size threshold. A follow-up asks about pruning stale versions, not about removing only unpacked sources."
+      },
+      {
+        "kind": "issue",
+        "number": 745,
+        "title": "Default prune-cache: true causes unnecessary PyPI downloads for pre-built wheels",
+        "url": "https://github.com/astral-sh/setup-uv/issues/745",
+        "state": "closed",
+        "reason": "Discussed keeping downloaded wheels while pruning, but closed after the action stopped pruning by default. It does not track the remaining source-only cleanup work."
+      },
+      {
+        "kind": "pull_request",
+        "number": 967,
+        "title": "Change `prune-cache` default to `false`",
+        "url": "https://github.com/astral-sh/setup-uv/pull/967",
+        "state": "merged",
+        "reason": "Made the default change motivating this report. Its benchmarks found that plain `uv cache prune` left fresh wheel and source/build artifacts intact; the action change did not add selective pruning."
+      }
+    ],
+    "search_scope": "Used authenticated GitHub CLI searches and listings across open and closed uv issues and open, closed, and merged pull requests. Searched for wheel retention, `cache prune --ci`, `prune-cache`, `sdist`, `sdists-v`, `metadata.msgpack`, and OpenCV on Windows ARM64, then searched independently of package and platform for unpacked source trees, build artifacts, dangling revisions, and CI cache policy under `area:cache`. Followed comments, issue timelines, and cache-file history to historical fixes and verified the setup-uv transfer and default change. Ruled out astral-sh/uv#7096 (unreferenced source revisions), astral-sh/uv#22171 (temporary build directories in a separate cache bucket), and astral-sh/uv#23290 (pruning packages by environment usage). No separate tracker for source-only pruning while keeping both kinds of wheels surfaced."
+  },
+  "type": "enhancement",
+  "type_reason": "The report requests a new cache policy: remove unpacked source trees without evicting downloaded or locally built wheels. The current behavior matches the existing policies, and the report does not show a regression. astral-sh/uv#7394 added source cleanup through `--ci`, and astral-sh/setup-uv#745 was resolved by skipping pruning by default. Neither tracks the requested combination. astral-sh/setup-uv#1109 redirects to astral-sh/uv#23509 because it is the same transferred issue, not a duplicate.",
+  "summary": "The closest uv precedent added unpacked-source cleanup to `uv cache prune --ci`, which still drops downloaded wheels. The setup-uv default change avoids that eviction by skipping pruning, not by introducing a source-only mode.",
+  "draft_response": "`uv cache prune --ci` already removes unpacked source trees and keeps locally built wheels, but it also removes downloaded wheels. Plain `uv cache prune` doesn't strip source trees from active build-cache entries. There isn't a supported option that does both things you're after. For now, leave `prune-cache: false` if keeping both kinds of wheels matters, and avoid relying on uv's internal cache paths. The next step is to agree on a source-only pruning option in uv before considering exposing it in `setup-uv`."
+}
