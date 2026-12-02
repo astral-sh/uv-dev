@@ -398,24 +398,26 @@ impl PlatformTag {
         )
     }
 
-    /// Returns `true` if the tag is only applicable on armv7l platforms.
+    /// Returns `true` if the tag targets `armv7l` on Linux.
     pub fn is_armv7l(&self) -> bool {
-        matches!(
-            self,
-            Self::Manylinux {
-                arch: Arch::Armv7L,
-                ..
-            } | Self::Manylinux2014 {
-                arch: Arch::Armv7L,
-                ..
-            } | Self::Linux {
-                arch: Arch::Armv7L,
-                ..
-            } | Self::Musllinux {
-                arch: Arch::Armv7L,
-                ..
-            }
-        )
+        self.linux_arch() == Some(Arch::Armv7L)
+    }
+
+    /// Returns `true` if the tag targets `armv8l` on Linux.
+    pub fn is_armv8l(&self) -> bool {
+        self.linux_arch() == Some(Arch::Armv8L)
+    }
+
+    fn linux_arch(&self) -> Option<Arch> {
+        match self {
+            Self::Manylinux { arch, .. }
+            | Self::Manylinux1 { arch }
+            | Self::Manylinux2010 { arch }
+            | Self::Manylinux2014 { arch }
+            | Self::Linux { arch }
+            | Self::Musllinux { arch, .. } => Some(*arch),
+            _ => None,
+        }
     }
 
     /// Returns `true` if the tag is only applicable on armv6l platforms.
