@@ -54,7 +54,7 @@ impl<E> ParseError<E> {
     ) -> Option<Diagnostic<'a>> {
         let document = self.document()?;
         if let Some(mapped) = &self.mapped {
-            let snippet = SourceSnippet::new(document.clone(), mapped.span.clone())?;
+            let snippet = SourceSnippet::from_span(document.clone(), mapped.span.clone())?;
             Some(Diagnostic::new(mapped.message.as_ref()).with_snippet(snippet))
         } else {
             diagnostic_for_span(message, span, document)
@@ -114,7 +114,7 @@ pub fn diagnostic_for_span<'a>(
     span: Option<Range<usize>>,
     document: &SourceFile,
 ) -> Option<Diagnostic<'a>> {
-    let snippet = SourceSnippet::new(document.clone(), span?)?;
+    let snippet = SourceSnippet::from_span(document.clone(), span?)?;
     Some(Diagnostic::new(redact_message(message, document.text())).with_snippet(snippet))
 }
 
