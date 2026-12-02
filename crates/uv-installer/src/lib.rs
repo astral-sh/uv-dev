@@ -1,3 +1,4 @@
+pub use compatibility::CompatibilityHint;
 pub use compile::{CompileError, compile_files, compile_tree};
 pub use installer::{InstallError, Installer, Reporter as InstallReporter};
 pub use plan::{IncompatibleWheelError, Plan, PlanError, Planner};
@@ -8,6 +9,7 @@ pub use site_packages::{
 };
 pub use uninstall::{UninstallError, uninstall};
 
+mod compatibility;
 mod compile;
 mod preparer;
 
