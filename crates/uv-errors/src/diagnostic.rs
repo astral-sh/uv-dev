@@ -6,6 +6,7 @@ use owo_colors::OwoColorize;
 
 use crate::line_wrap::wrap_text;
 use crate::source::{SourceLevel, SourceSnippet, write_snippets};
+use crate::{HintOrdering, HintPrefix, Hints};
 
 /// User-facing presentation data for one error in a source chain.
 ///
@@ -17,6 +18,7 @@ pub struct Diagnostic<'a> {
     pub(crate) message: Option<Cow<'a, str>>,
     pub(crate) snippets: Vec<SourceSnippet<'a>>,
     pub(crate) info: Vec<Info<'a>>,
+    pub(crate) hints: Hints<'a>,
     pub(crate) source: Option<Box<Self>>,
 }
 
@@ -46,6 +48,16 @@ impl<'a> Diagnostic<'a> {
         self
     }
 
+    /// Attach actionable suggestions owned by this error.
+    ///
+    /// All hints are rendered after the complete error chain, grouped by [`HintOrdering`].
+    #[must_use]
+    #[cfg(test)]
+    pub(crate) fn with_hints(mut self, hints: Hints<'a>) -> Self {
+        self.hints.extend(hints);
+        self
+    }
+
     /// Show an annotated source location for this error.
     #[must_use]
     pub fn with_snippet(mut self, snippet: SourceSnippet<'a>) -> Self {
@@ -55,20 +67,36 @@ impl<'a> Diagnostic<'a> {
 
     /// Supply presentation data for the next error returned by [`Error::source`].
     ///
-    /// This takes precedence over the diagnostic resolver for that error. It does not add a
-    /// source to the error chain, and is ignored if there is no next source.
+    /// This takes precedence over the diagnostic resolver's message and source presentation for
+    /// that error. Information and hints owned by the source error are retained, followed by any
+    /// supplied here. This does not add a source to the error chain, and is ignored if there is no
+    /// next source.
     #[must_use]
     pub fn with_source(mut self, source: Self) -> Self {
         self.source = Some(Box::new(source));
         self
     }
+
+    /// Use another message and source presentation without discarding owned context or advice.
+    ///
+    /// Information from this diagnostic precedes information from `presentation`. Hints are
+    /// merged using their usual ordering and deduplication rules. The supplied presentation
+    /// controls the displayed message, source snippets, and next-source override.
+    #[must_use]
+    pub(crate) fn with_presentation_override(mut self, mut presentation: Self) -> Self {
+        self.info.append(&mut presentation.info);
+        presentation.info = self.info;
+        self.hints.extend(presentation.hints);
+        presentation.hints = self.hints;
+        presentation
+    }
 }
 
 /// Additional context, rather than a cause or an actionable hint.
 pub struct Info<'a> {
-    message: Cow<'a, str>,
-    details: Option<Cow<'a, str>>,
-    snippets: Vec<SourceSnippet<'a>>,
+    pub(crate) message: Cow<'a, str>,
+    pub(crate) details: Option<Cow<'a, str>>,
+    pub(crate) snippets: Vec<SourceSnippet<'a>>,
 }
 
 impl<'a> Info<'a> {
@@ -99,6 +127,30 @@ impl<'a> Info<'a> {
 
 /// Resolve presentation data for a concrete error type.
 pub type DiagnosticFn = for<'a> fn(&'a (dyn Error + 'static)) -> Option<Diagnostic<'a>>;
+
+pub(crate) fn write_hints(
+    stream: &mut impl Write,
+    hints: &Hints<'_>,
+    width: Option<usize>,
+) -> fmt::Result {
+    for hint in [HintOrdering::First, HintOrdering::Any, HintOrdering::Last]
+        .into_iter()
+        .flat_map(|ordering| hints.iter_for_ordering(ordering))
+    {
+        // Authored multiline hints can include configuration examples with significant breaks.
+        let wrapped;
+        let message = if hint.message.contains('\n') {
+            hint.message.as_ref()
+        } else {
+            // Reserve the width of "hint: " on the first and continuation lines.
+            let indent = "      ";
+            wrapped = wrap_text(&hint.message, width, indent, indent, "");
+            wrapped.trim()
+        };
+        writeln!(stream, "\n{HintPrefix} {message}")?;
+    }
+    Ok(())
+}
 
 pub(crate) fn write_info(
     stream: &mut impl Write,
@@ -184,7 +236,7 @@ fn normalize_details(details: &str) -> Cow<'_, str> {
     Cow::Owned(normalized)
 }
 
-fn is_layout_control(character: char) -> bool {
+pub(crate) fn is_layout_control(character: char) -> bool {
     matches!(
         character,
         '\u{061c}'

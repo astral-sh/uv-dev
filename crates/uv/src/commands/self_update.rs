@@ -65,14 +65,11 @@ pub(crate) async fn self_update(
     client_builder: BaseClientBuilder<'_>,
 ) -> Result<ExitStatus> {
     if client_builder.is_offline() {
-        writeln!(
-            printer.stderr_important(),
-            "{}",
+        write_failure(
+            printer,
             format_args!(
-                "{}{} Self-update is not possible because network connectivity is disabled (i.e., with `--offline`)",
-                "error".red().bold(),
-                ":".bold()
-            )
+                "Self-update is not possible because network connectivity is disabled (i.e., with `--offline`)",
+            ),
         )?;
         return Ok(ExitStatus::Failure);
     }
@@ -91,19 +88,14 @@ pub(crate) async fn self_update(
     // uv was likely installed via a package manager.
     let Ok(updater) = updater.load_receipt() else {
         debug!("No receipt found; assuming uv was installed via a package manager");
-        writeln!(
-            printer.stderr_important(),
-            "{}",
-            format_args!(
-                concat!(
-                    "{}{} Self-update is only available for uv binaries installed via the standalone installation scripts.",
-                    "\n",
-                    "\n",
-                    "If you installed uv with pip, brew, or another package manager, update uv with `pip install --upgrade`, `brew upgrade`, or similar."
-                ),
-                "error".red().bold(),
-                ":".bold()
-            )
+        write_failure(
+            printer,
+            format_args!(concat!(
+                "Self-update is only available for uv binaries installed via the standalone installation scripts.",
+                "\n",
+                "\n",
+                "If you installed uv with pip, brew, or another package manager, update uv with `pip install --upgrade`, `brew upgrade`, or similar."
+            )),
         )?;
         return Ok(ExitStatus::Error);
     };
@@ -123,21 +115,18 @@ pub(crate) async fn self_update(
         let current_exe = std::env::current_exe()?;
         let receipt_prefix = updater.install_prefix_root()?;
 
-        writeln!(
-            printer.stderr_important(),
-            "{}",
+        write_failure(
+            printer,
             format_args!(
                 concat!(
-                    "{}{} Self-update is only available for uv binaries installed via the standalone installation scripts.",
+                    "Self-update is only available for uv binaries installed via the standalone installation scripts.",
                     "\n",
                     "\n",
                     "The current executable is at `{}` but the standalone installer was used to install uv to `{}`. Are multiple copies of uv installed?"
                 ),
-                "error".red().bold(),
-                ":".bold(),
                 current_exe.simplified_display().bold().cyan(),
                 receipt_prefix.simplified_display().bold().cyan()
-            )
+            ),
         )?;
         return Ok(ExitStatus::Error);
     }
@@ -707,15 +696,12 @@ async fn run_custom_updater(
         Err(err) => {
             return if let AxoupdateError::Reqwest(err) = err {
                 if err.status() == Some(http::StatusCode::FORBIDDEN) && !has_token {
-                    writeln!(
-                        printer.stderr_important(),
-                        "{}",
+                    write_failure(
+                        printer,
                         format_args!(
-                            "{}{} GitHub API rate limit exceeded. Please provide a GitHub token via the {} option.",
-                            "error".red().bold(),
-                            ":".bold(),
+                            "GitHub API rate limit exceeded. Please provide a GitHub token via the {} option.",
                             "`--token`".green().bold()
-                        )
+                        ),
                     )?;
                     Ok(ExitStatus::Error)
                 } else {
@@ -832,6 +818,16 @@ fn should_try_next_installer_url(error: &WrappedReqwestError) -> bool {
     }
 
     false
+}
+
+fn write_failure(printer: Printer, message: std::fmt::Arguments<'_>) -> std::fmt::Result {
+    uv_errors::write_error_chain_with_options(
+        anyhow::anyhow!("{message}").as_ref(),
+        &uv_errors::Hints::none(),
+        uv_errors::ErrorOptions::default()
+            .with_format(printer.error_format())
+            .with_stream(printer.stderr_important()),
+    )
 }
 
 #[cfg(test)]

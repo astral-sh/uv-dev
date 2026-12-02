@@ -569,10 +569,8 @@ async fn perform_install(
 
     // Check if Python downloads are banned
     if matches!(python_downloads, PythonDownloads::Never) && !unsatisfied.is_empty() {
-        writeln!(
-            printer.stderr(),
-            "Python downloads are not allowed (`python-downloads = \"never\"`). Change to `python-downloads = \"manual\"` to allow explicit installs.",
-        )?;
+        let message = "Python downloads are not allowed (`python-downloads = \"never\"`). Change to `python-downloads = \"manual\"` to allow explicit installs.";
+        printer.write_error_message(message)?;
         return Ok(ExitStatus::Failure);
     }
 
@@ -910,7 +908,9 @@ async fn perform_install(
                     write_error_chain_with_options(
                         err.context(format!("Failed to install {key}")).as_ref(),
                         &Hints::none(),
-                        ErrorOptions::default().with_stream(printer.stderr()),
+                        ErrorOptions::default()
+                            .with_format(printer.error_format())
+                            .with_stream(printer.stderr()),
                     )?;
                 }
                 InstallErrorKind::Bin => {
@@ -925,6 +925,7 @@ async fn perform_install(
                             .as_ref(),
                         &Hints::none(),
                         ErrorOptions::default()
+                            .with_format(printer.error_format())
                             .with_level(level)
                             .with_color(color)
                             .with_stream(printer.stderr()),
@@ -943,6 +944,7 @@ async fn perform_install(
                             .as_ref(),
                         &Hints::none(),
                         ErrorOptions::default()
+                            .with_format(printer.error_format())
                             .with_level(level)
                             .with_color(color)
                             .with_stream(printer.stderr()),
