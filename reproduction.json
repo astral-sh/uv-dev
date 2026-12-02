@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "With the official Windows x86_64 uv 0.13.10 and GraalPy 25.0.5.1 (Python 3.12.8) binaries under Wine 9.0 on Ubuntu 24.04 x86_64, `uv.exe --no-config --offline --cache-dir .\\cache venv .\\venv --python .\\graalpy-25.0.5.1-windows-amd64\\bin\\graalpy.exe` reproduced the reported traceback. The interpreter query exited 1 with `_ctypes.ArgumentError: argument 2:` at `VirtualAlloc`; uv exited 2 without creating the venv. With separate fresh caches, uv 0.13.8 failed identically and 0.13.7 created the venv. The v2 fallback is not reached because the query exits before returning interpreter metadata. Native Windows Server 2025 was not retested."
+}

@@ -6,28 +6,47 @@ Classification: bug
 
 ## Summary
 
-cibuildwheel's weekly Windows Server 2025 x86_64 job invokes uv 0.13.10 with
-`uv venv <venv> --python <path-to-graalpy.exe>` using GraalPy 25.0.5.1. The interpreter starts
-uv's inspection script, but the Windows CPU-feature probe raises `_ctypes.ArgumentError: argument 2:`
-at `VirtualAlloc`. The subprocess exits with code 1 and uv stops before creating the environment.
-The reporter asks why the `x86_64_v2` fallback does not apply.
-
-## Draft response
-
-Your traceback shows that uv's Windows CPU probe fails while inspecting GraalPy, before `uv venv`
-can create the environment. The v2 fallback in astral-sh/uv#22832 applies when uv gets interpreter
-metadata without CPU information; in your run, the inspection process exits before returning that
-metadata. This is a bug in the inspection path. The next step is to reproduce the probe with this
-GraalPy build on Windows to find out why the exception escapes. If you need a temporary CI
-workaround, try pinning uv to 0.13.7, which predates the probe.
+cibuildwheel reports that `uv venv <venv> --python <path-to-graalpy.exe>` fails with uv 0.13.10 and
+GraalPy 25.0.5.1 on Windows Server 2025 x86_64. Instead of creating a virtual environment, uv
+reports that interpreter inspection exited with code 1 after the Windows CPU probe raised
+`_ctypes.ArgumentError: argument 2:` at `VirtualAlloc`. The reporter asks why the `x86_64_v2`
+fallback does not apply. The same traceback reproduces with the released Windows binaries under
+Wine, without cibuildwheel or a project.
 
 ## Classification
 
-The traceback and release source place the failure in uv's CPU probe during interpreter inspection,
-not in venv creation or wheel selection. The inspection failure is a bug even though the reason
-the `ctypes` exception escapes the probe's handler remains unconfirmed. No earlier report or fix
-for this Windows failure was found. The earlier GraalPy fix covers a different macOS code path,
-so this is not a recurrence of that fixed bug.
+Confirmed interpreter inspection regression: uv 0.13.7 creates the venv, while uv 0.13.8 and
+0.13.10 fail before venv creation with the same GraalPy executable. The failure is in the Windows
+CPU probe, not wheel selection. Why the `ctypes` exception escapes the handler remains unconfirmed.
+Initial triage found no earlier report or fix for this Windows failure; the earlier GraalPy fix
+covers a different macOS code path.
+
+## Reproduction
+
+**Reproducible.** On Ubuntu 24.04 x86_64 with Wine 9.0, run the official x86_64 Windows uv binaries
+against Oracle's `graalpy-25.0.5.1-windows-amd64.zip`. The interpreter starts directly and reports
+Python 3.12.8, GraalVM 25.0.5.1 (amd64), and `sys.platform == "win32"`. From a fresh temporary
+directory with the archives extracted as shown, run the following Windows commands (each uses a
+fresh cache, with no config, project, or preview flags):
+
+```powershell
+.\uv-0.13.10-win\uv.exe --no-config --offline --cache-dir .\wine-cache-0.13.10 venv .\venv-0.13.10 --python .\graalpy-25.0.5.1-windows-amd64\bin\graalpy.exe
+.\uv-0.13.8-win\uv.exe --no-config --offline --cache-dir .\wine-cache-0.13.8 venv .\venv-0.13.8 --python .\graalpy-25.0.5.1-windows-amd64\bin\graalpy.exe
+.\uv-0.13.7-win\uv.exe --no-config --offline --cache-dir .\wine-cache-0.13.7 venv .\venv-0.13.7 --python .\graalpy-25.0.5.1-windows-amd64\bin\graalpy.exe
+```
+
+- **uv 0.13.10 and 0.13.8:** uv exits 2 and leaves no venv. The interpreter query exits 1 with
+  `_ctypes.ArgumentError: argument 2:` at `kernel32.VirtualAlloc(None, len(code), 0x3000, 0x04)`.
+  The 0.13.10 traceback matches the reported frames and line numbers.
+- **uv 0.13.7:** Exits 0 and creates the venv, including `pyvenv.cfg`. Pinning to this pre-probe
+  release avoids the failure under Wine; this workaround was not tested on native Windows.
+- **Native Linux control:** The installed uv 0.13.9 creates a venv with the Linux GraalPy 25.0.5.1
+  build. That run does not exercise the Windows CPU probe.
+
+No existing test was found for this GraalPy Windows probe failure. `create_venv` in
+`crates/uv/tests/python/venv.rs` verifies creation with CPython 3.12, and
+`python_find_script_interpreter_error_chain` in `crates/uv/tests/python/python_find.rs` verifies
+error reporting for a Unix shell fixture that exits 42. Neither exercises Windows `ctypes`.
 
 ## Related
 
@@ -36,10 +55,26 @@ so this is not a recurrence of that fixed bug.
 
 ## Supporting evidence
 
-- `CHANGELOG.md:102` records that the probe shipped in uv 0.13.8 on November 12, 2026. The 0.13.7 tag lacks the probe; the reported 0.13.10 release was published November 24, 2026. The temporary pin avoids this probe but was not tested end to end on Windows.
-- The 0.13.10 source at `crates/uv-python-interpreter/python/get_interpreter_info.py:827` types the second `VirtualAlloc` argument as `ctypes.c_size_t` and passes `len(code)`. The call at line 841 matches the reported traceback. The handler at `crates/uv-python-interpreter/python/get_interpreter_info.py:937` is intended to serialize unavailable or failed CPU detection. The report shows that this invocation instead terminates; the source and traceback alone do not establish why.
-- In 0.13.10, `crates/uv-python-interpreter/src/interpreter.rs:1274` rejects a nonzero inspection exit before decoding the metadata. If inspection returns structured data, `crates/uv-python-interpreter/src/interpreter.rs:1510` distinguishes unavailable CPU data from unexpected probe errors. Structured unexpected errors warn without the wheel-variants preview and are fatal with it. The x86-64 provider uses v2 when CPU data is absent (`crates/uv-distribution/src/variant/x86_64.rs:73`); it cannot recover a failed interpreter query.
+- `CHANGELOG.md:102` records that the probe shipped in uv 0.13.8 on November 12, 2026. The 0.13.7
+  release lacks the probe, and the reported 0.13.10 release was published November 24, 2026.
+- The 0.13.10 source at `crates/uv-python-interpreter/python/get_interpreter_info.py:827` types the
+  second `VirtualAlloc` argument as `ctypes.c_size_t` and passes `len(code)`. The exception handler
+  at `crates/uv-python-interpreter/python/get_interpreter_info.py:937` is intended to serialize
+  unavailable or failed CPU detection, but in this run the inspection subprocess instead exits.
+- `crates/uv-python-interpreter/src/interpreter.rs:1274` rejects nonzero inspection exits before
+  decoding metadata. When the query does return structured metadata, an unexpected CPU probe error
+  warns without the wheel-variants preview and is fatal with it
+  (`crates/uv-python-interpreter/src/interpreter.rs:1510`). The v2 default applies when the
+  x86-64 wheel variant provider gets an interpreter platform without CPU data
+  (`crates/uv-distribution/src/variant/x86_64.rs:73`), not when uv cannot inspect the interpreter.
 
 ## Search scope
 
-Searched open and closed issues and open, closed, and merged PRs with authenticated `gh` for the exact GraalPy build, inspection error, `_windows_x86_64_cpu_info`, `VirtualAlloc`, and `_ctypes.ArgumentError`, then for interpreter query failures, Windows/GraalPy `ctypes`, CPUID, CPU detection, microarchitecture, and wheel-variant fallback. Some indexed searches were rate-limited; checked the all-state PR listing, linked discussions, probe history, and release sources for fixes. The wheel-variant tracker astral-sh/uv#22043 is an umbrella, and astral-sh/uv#22861 concerns diagnostics for rejected wheels, not interpreter subprocess exits. The similar Windows error in astral-sh/uv#22352 is a CPython shim startup failure, and astral-sh/uv#11508 concerns startup output interfering with the interpreter query. Neither matches this probe failure.
+Initial triage searched issues and pull requests for the exact build and error, the Windows CPU
+probe, interpreter query failures, and wheel-variant fallback. Some indexed searches were
+rate-limited; triage also checked PR listings, linked discussions, probe history, and release
+sources for fixes. The wheel-variant tracker astral-sh/uv#22043 is an umbrella, and
+astral-sh/uv#22861 concerns diagnostics for rejected wheels, not interpreter subprocess exits.
+The similar Windows error in astral-sh/uv#22352 is a CPython shim startup failure, and
+astral-sh/uv#11508 concerns startup output interfering with the interpreter query. Neither matches
+this probe failure.
