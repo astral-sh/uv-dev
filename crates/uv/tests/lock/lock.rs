@@ -22203,10 +22203,10 @@ fn lock_reuses_newer_exclude_newer_timestamp() -> Result<()> {
         .arg("--check"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer timestamp changed from `2024-03-25T00:00:00Z` to `2024-03-24T00:00:00Z`
+    Resolving despite existing lockfile: `exclude-newer` timestamp changed from `2024-03-25T00:00:00Z` to `2024-03-24T00:00:00Z`
     Resolved 1 package in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
-      cause: Exclude-newer timestamp changed from `2024-03-25T00:00:00Z` to `2024-03-24T00:00:00Z`
+      cause: `exclude-newer` timestamp changed from `2024-03-25T00:00:00Z` to `2024-03-24T00:00:00Z`
 
     hint: To update the lockfile, run `uv lock`.
     ");
@@ -22312,10 +22312,10 @@ fn lock_check_allows_relaxed_exclude_newer_package() -> Result<()> {
         .arg("--check"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer timestamp changed from `2024-03-25T00:00:00Z` to `2024-03-24T00:00:00Z` for package `project`
+    Resolving despite existing lockfile: `exclude-newer` timestamp changed from `2024-03-25T00:00:00Z` to `2024-03-24T00:00:00Z` for package `project`
     Resolved 1 package in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
-      cause: Exclude-newer timestamp changed from `2024-03-25T00:00:00Z` to `2024-03-24T00:00:00Z` for package `project`
+      cause: `exclude-newer` timestamp changed from `2024-03-25T00:00:00Z` to `2024-03-24T00:00:00Z` for package `project`
 
     hint: To update the lockfile, run `uv lock`.
     ");
@@ -44904,10 +44904,10 @@ fn lock_exclude_newer_package_absent() -> Result<()> {
         .arg("idna=2022-04-04T12:00:00Z"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer re-enabled (now `2022-04-04T12:00:00Z`) for package `idna`
+    Resolving despite existing lockfile: `exclude-newer` re-enabled (now `2022-04-04T12:00:00Z`) for package `idna`
     Resolved 1 package in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
-      cause: Exclude-newer re-enabled (now `2022-04-04T12:00:00Z`) for package `idna`
+      cause: `exclude-newer` re-enabled (now `2022-04-04T12:00:00Z`) for package `idna`
 
     hint: To update the lockfile, run `uv lock`.
     ");
@@ -44919,10 +44919,10 @@ fn lock_exclude_newer_package_absent() -> Result<()> {
         .arg("--locked"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer override removed for package `idna`
+    Resolving despite existing lockfile: `exclude-newer` override removed for package `idna`
     Resolved 1 package in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
-      cause: Exclude-newer override removed for package `idna`
+      cause: `exclude-newer` override removed for package `idna`
 
     hint: To update the lockfile, run `uv lock`.
     ");
@@ -44952,10 +44952,10 @@ fn lock_exclude_newer_package_absent() -> Result<()> {
         .arg("idna=2022-04-04T12:00:00Z"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Resolving despite existing lockfile: Global exclude-newer cutoff removed
+    Resolving despite existing lockfile: Global `exclude-newer` cutoff removed
     Resolved 1 package in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
-      cause: Global exclude-newer cutoff removed
+      cause: Global `exclude-newer` cutoff removed
 
     hint: To update the lockfile, run `uv lock`.
     ");
@@ -45469,7 +45469,7 @@ async fn lock_exclude_newer_index_package_timestamp() -> Result<()> {
         .arg("iniconfig=2022-01-01T00:00:00Z"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer cutoff set to `2022-01-01T00:00:00Z` for package `iniconfig`
+    Resolving despite existing lockfile: `exclude-newer` cutoff set to `2022-01-01T00:00:00Z` for package `iniconfig`
     error: No solution found when resolving dependencies
       cause: Because iniconfig==2.0.0 was published after the exclude newer time and your project depends on iniconfig==2.0.0, we can conclude that your project's requirements are unsatisfiable.
     ");
@@ -51204,10 +51204,10 @@ fn lock_resolution_inputs_backtracking() -> Result<()> {
         .arg(server.index_url()), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer timestamp changed from `2025-01-01T00:00:00Z` to `2024-03-25T00:00:00Z` for package `discarded`
+    Resolving despite existing lockfile: `exclude-newer` timestamp changed from `2025-01-01T00:00:00Z` to `2024-03-25T00:00:00Z` for package `discarded`
     Resolved 2 packages in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
-      cause: Exclude-newer timestamp changed from `2025-01-01T00:00:00Z` to `2024-03-25T00:00:00Z` for package `discarded`
+      cause: `exclude-newer` timestamp changed from `2025-01-01T00:00:00Z` to `2024-03-25T00:00:00Z` for package `discarded`
 
     hint: To update the lockfile, run `uv lock`.
     ");

@@ -365,6 +365,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
     } else {
         (None, None)
     };
+    let mut lock_script_error = None;
     let script = if let Some(run_script) = run_script {
         Some(run_script)
     } else if let Commands::Project(command) = &*cli.command {
@@ -381,6 +382,11 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
             }) => match Pep723Script::read(script).await {
                 Ok(Some(script)) => Some(Pep723Item::Script(script)),
                 Ok(None) => None,
+                // A lock report can describe a failure during script discovery.
+                Err(error) if matches!(&**command, ProjectCommand::Lock(_)) => {
+                    lock_script_error = Some(error);
+                    None
+                }
                 Err(err) => return Err(err.into()),
             },
             // For the remaining commands, the PEP 723 tag must exist already.
@@ -1461,6 +1467,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 &project_dir,
                 run_command,
                 script,
+                lock_script_error,
                 globals,
                 config_discovery,
                 cli.top_level.global_args.project.is_some(),
@@ -2257,6 +2264,7 @@ async fn run_project(
     project_dir: &Path,
     command: Option<RunCommand>,
     script: Option<Pep723Item>,
+    lock_script_error: Option<uv_scripts::Pep723Error>,
     globals: GlobalSettings,
     config_discovery: ConfigDiscovery,
     explicit_project: bool,
@@ -2494,6 +2502,7 @@ async fn run_project(
             Box::pin(commands::lock(
                 project_dir,
                 args.lock_check,
+                args.output_format,
                 args.frozen,
                 args.dry_run,
                 args.refresh,
@@ -2501,7 +2510,7 @@ async fn run_project(
                 args.install_mirrors,
                 args.settings,
                 client_builder.subcommand(vec!["lock".to_owned()]),
-                script,
+                lock_script_error.map_or_else(|| Ok(script), |error| Err(error.into())),
                 globals.python_preference,
                 globals.python_arch,
                 globals.python_downloads,

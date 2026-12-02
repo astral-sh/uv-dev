@@ -47,22 +47,25 @@ impl std::fmt::Display for ExcludeNewerValueChange {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::SpanChanged(old, new) => {
-                write!(f, "Exclude-newer span changed from `{old}` to `{new}`")
+                write!(f, "`exclude-newer` span changed from `{old}` to `{new}`")
             }
             Self::SpanAdded(span) => {
-                write!(f, "Exclude-newer span set: {span}")
+                write!(f, "`exclude-newer` span set: {span}")
             }
             Self::SpanRemoved => {
-                write!(f, "Exclude-newer span removed")
+                write!(f, "`exclude-newer` span removed")
             }
             Self::RelativeTimestampChanged(old, new, span) => {
                 write!(
                     f,
-                    "Exclude-newer timestamp calculated from `{span}` changed from `{old}` to `{new}`"
+                    "`exclude-newer` timestamp calculated from `{span}` changed from `{old}` to `{new}`"
                 )
             }
             Self::AbsoluteTimestampChanged(old, new) => {
-                write!(f, "Exclude-newer timestamp changed from `{old}` to `{new}`")
+                write!(
+                    f,
+                    "`exclude-newer` timestamp changed from `{old}` to `{new}`"
+                )
             }
         }
     }
@@ -77,6 +80,18 @@ pub enum ExcludeNewerChange {
 }
 
 impl ExcludeNewerChange {
+    /// The package whose cutoff changed, if this is a package-specific override.
+    pub fn package(&self) -> Option<&PackageName> {
+        match self {
+            Self::Package(
+                ExcludeNewerPackageChange::PackageAdded(name, _)
+                | ExcludeNewerPackageChange::PackageRemoved(name)
+                | ExcludeNewerPackageChange::PackageChanged(name, _),
+            ) => Some(name),
+            Self::GlobalChanged(_) | Self::GlobalAdded(_) | Self::GlobalRemoved => None,
+        }
+    }
+
     /// Whether the change is due to a change in a relative timestamp.
     pub fn is_relative_timestamp_change(&self) -> bool {
         match self {
@@ -94,9 +109,9 @@ impl std::fmt::Display for ExcludeNewerChange {
                 write!(f, "{change}")
             }
             Self::GlobalAdded(value) => {
-                write!(f, "Global exclude-newer cutoff set: {value}")
+                write!(f, "Global `exclude-newer` cutoff set: {value}")
             }
-            Self::GlobalRemoved => write!(f, "Global exclude-newer cutoff removed"),
+            Self::GlobalRemoved => write!(f, "Global `exclude-newer` cutoff removed"),
             Self::Package(change) => {
                 write!(f, "{change}")
             }
@@ -126,15 +141,15 @@ impl std::fmt::Display for ExcludeNewerPackageChange {
             Self::PackageAdded(name, ExcludeNewerOverride::Enabled(value)) => {
                 write!(
                     f,
-                    "Exclude-newer cutoff set to `{}` for package `{name}`",
+                    "`exclude-newer` cutoff set to `{}` for package `{name}`",
                     value.as_ref()
                 )
             }
             Self::PackageAdded(name, ExcludeNewerOverride::Disabled) => {
-                write!(f, "Exclude-newer disabled for package `{name}`")
+                write!(f, "`exclude-newer` disabled for package `{name}`")
             }
             Self::PackageRemoved(name) => {
-                write!(f, "Exclude-newer override removed for package `{name}`")
+                write!(f, "`exclude-newer` override removed for package `{name}`")
             }
             Self::PackageChanged(name, change) => write!(f, "{change} for package `{name}`"),
         }
@@ -275,7 +290,7 @@ impl std::fmt::Display for ExcludeNewerOverrideChange {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Enabled { now } => {
-                write!(f, "Exclude-newer re-enabled (now `{now}`)")
+                write!(f, "`exclude-newer` re-enabled (now `{now}`)")
             }
             Self::TimestampChanged(change) => write!(f, "{change}"),
         }

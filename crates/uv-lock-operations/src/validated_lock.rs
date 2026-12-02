@@ -115,10 +115,16 @@ impl ValidatedLock {
                     printer.stderr(),
                     "Resolving despite existing lockfile: {change}",
                 );
-                return Ok(Self::Preferable(
-                    lock,
-                    LockMismatchReason::ExcludeNewer(change),
-                ));
+                let setting = |cutoffs: &uv_configuration::ExcludeNewer| match change.package() {
+                    Some(name) => cutoffs.package.get(name).cloned(),
+                    None => cutoffs.global.clone().map(Into::into),
+                };
+                let reason = LockMismatchReason::ExcludeNewer {
+                    locked: setting(lock.exclude_newer()),
+                    requested: setting(&exclude_newer),
+                    change,
+                };
+                return Ok(Self::Preferable(lock, reason));
             }
         }
 

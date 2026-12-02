@@ -11,7 +11,8 @@ use uv_command_support::UvError;
 use uv_configuration::{ExcludeNewerChange, ForkStrategy, ResolutionMode};
 use uv_distribution::{LoweringError, MetadataError};
 use uv_distribution_types::{
-    ExtraBuildRequiresError, IndexCredentialsError, IndexUrlError, RequiresPython,
+    ExcludeNewerOverride, ExtraBuildRequiresError, IndexCredentialsError, IndexUrlError,
+    RequiresPython,
 };
 use uv_errors::{Hinted, Hints};
 use uv_lock::{
@@ -85,8 +86,12 @@ pub enum LockMismatchReason {
         locked: ForkStrategy,
         requested: ForkStrategy,
     },
-    #[error("{0}")]
-    ExcludeNewer(ExcludeNewerChange),
+    #[error("{change}")]
+    ExcludeNewer {
+        change: ExcludeNewerChange,
+        locked: Option<ExcludeNewerOverride>,
+        requested: Option<ExcludeNewerOverride>,
+    },
     #[error("Locked forks do not cover the supported environments")]
     ForkEnvironmentCoverage,
     #[error("Locked forks do not cover the required Python versions")]
