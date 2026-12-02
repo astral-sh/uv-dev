@@ -307,6 +307,16 @@ impl Osv {
         dependencies: &'a [types::Dependency],
         filter: Filter,
     ) -> Result<IndexMap<&'a types::Dependency, FxHashSet<VulnerabilityID>>, Error> {
+        self.query_identifiers_with_progress(dependencies, filter, |_| {})
+            .await
+    }
+
+    async fn query_identifiers_with_progress<'a>(
+        &self,
+        dependencies: &'a [types::Dependency],
+        filter: Filter,
+        mut on_complete: impl FnMut(&types::Dependency),
+    ) -> Result<IndexMap<&'a types::Dependency, FxHashSet<VulnerabilityID>>, Error> {
         if dependencies.is_empty() {
             return Ok(IndexMap::default());
         }
@@ -370,6 +380,8 @@ impl Osv {
                     );
                     if let Some(token) = &batch_result.next_page_token {
                         next_pending.push((*dep, Some(token.clone())));
+                    } else {
+                        on_complete(dep);
                     }
                 }
             }
@@ -384,12 +396,26 @@ impl Osv {
     }
 
     /// Query OSV for vulnerabilities affecting the given dependencies, returning full vulnerability records.
-    pub async fn query_batch(
+    #[cfg(test)]
+    async fn query_batch(
         &self,
         dependencies: &[types::Dependency],
         filter: Filter,
     ) -> Result<Vec<types::Finding>, Error> {
-        let dep_vuln_ids = self.query_identifiers(dependencies, filter).await?;
+        self.query_batch_with_progress(dependencies, filter, |_| {})
+            .await
+    }
+
+    /// Query OSV and report each dependency after its last page of identifiers arrives.
+    pub async fn query_batch_with_progress(
+        &self,
+        dependencies: &[types::Dependency],
+        filter: Filter,
+        on_complete: impl FnMut(&types::Dependency),
+    ) -> Result<Vec<types::Finding>, Error> {
+        let dep_vuln_ids = self
+            .query_identifiers_with_progress(dependencies, filter, on_complete)
+            .await?;
 
         // Collect unique vuln IDs to minimize fetches.
         let unique_ids: FxHashSet<_> = dep_vuln_ids
@@ -1084,10 +1110,15 @@ mod tests {
             ),
         ];
 
+        let mut completed = Vec::new();
         let findings = osv
-            .query_batch(&dependencies, Filter::All)
+            .query_batch_with_progress(&dependencies, Filter::All, |dep| {
+                completed.push(dep.name().to_string());
+            })
             .await
             .expect("Failed to query batch");
+
+        assert_eq!(completed, ["package-b", "package-a"]);
 
         // package-a has VULN-1 (page 1) and VULN-3 (page 2); package-b has VULN-2.
         assert_eq!(findings.len(), 3);

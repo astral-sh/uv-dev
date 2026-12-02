@@ -22,9 +22,10 @@ example, all phases that process the registry package `iniconfig==2.0.0` identif
 Use `id` to associate records from concurrent operations such as package downloads. Each `id`
 identifies one attempt in the current process. A restarted download has a new `id`. The `unit`
 applies to both `completed` and `total`. For a transfer, `completed` counts `bytes` transferred in
-the current attempt and `total` gives the expected size when known. Preparation and installation
-count `packages`. Resolution can give the total number of input `requirements` at the start. Its
-updates identify candidates as the resolver explores them.
+the current attempt and `total` gives the expected size when known. Preparation, installation, and
+auditing count `packages`. An audit update identifies the package whose query just finished.
+Resolution can give the total number of input `requirements` at the start. Its updates identify
+candidates as the resolver explores them.
 
 A JSONL stream ends with one record of type `result`, including when command setup fails after
 argument parsing. The result carries a numeric `protocol-version`, currently `1`. Its `data` payload

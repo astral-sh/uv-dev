@@ -262,8 +262,9 @@ async fn audit_jsonl_no_vulnerabilities() {
         .arg(server.uri()), @r#"
     exit_code: 0 (success)
     ----- stdout -----
-    {"type":"progress","protocol-version":1,"phase":"audit","status":"started"}
-    {"type":"progress","protocol-version":1,"phase":"audit","status":"completed"}
+    {"type":"progress","protocol-version":1,"phase":"audit","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol-version":1,"phase":"audit","status":"updated","subject":{"kind":"package","name":"iniconfig","version":"2.0.0"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol-version":1,"phase":"audit","status":"completed","unit":"packages","completed":1,"total":1}
     {"type":"result","protocol-version":1,"outcome":"completed","exit-code":0,"data":{"schema":{"version":"preview"},"summary":{"audited_packages":1,"vulnerabilities":0,"adverse_statuses":0},"vulnerabilities":[],"adverse_statuses":[]}}
     "#
     );
@@ -288,8 +289,8 @@ async fn audit_jsonl_service_error() {
         .env(EnvVars::UV_INTERNAL__TEST_NO_HTTP_RETRY_DELAY, "true"), @r#"
     exit_code: 2 (failure)
     ----- stdout -----
-    {"type":"progress","protocol-version":1,"phase":"audit","status":"started"}
-    {"type":"progress","protocol-version":1,"phase":"audit","status":"failed"}
+    {"type":"progress","protocol-version":1,"phase":"audit","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol-version":1,"phase":"audit","status":"failed","unit":"packages","completed":0,"total":1}
     {"type":"result","protocol-version":1,"outcome":"failed","exit-code":2,"error":{"kind":"http-error","http-status":500,"message":"The server returned an HTTP error"}}
 
     ----- stderr -----
@@ -315,8 +316,8 @@ async fn audit_jsonl_malformed_response() {
         .arg(server.uri()), @r#"
     exit_code: 2 (failure)
     ----- stdout -----
-    {"type":"progress","protocol-version":1,"phase":"audit","status":"started"}
-    {"type":"progress","protocol-version":1,"phase":"audit","status":"failed"}
+    {"type":"progress","protocol-version":1,"phase":"audit","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol-version":1,"phase":"audit","status":"failed","unit":"packages","completed":0,"total":1}
     {"type":"result","protocol-version":1,"outcome":"failed","exit-code":2,"error":{"kind":"invalid-response","message":"The server returned an invalid response"}}
 
     ----- stderr -----

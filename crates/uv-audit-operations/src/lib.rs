@@ -64,11 +64,11 @@ pub async fn audit_lock(
         .collect();
     projects.retain(|(_, url)| !flat_index_urls.contains(url));
 
-    let reporter = AuditReporter::from(printer);
     let dependencies: Vec<Dependency> = auditable
         .packages()
         .map(|(name, version)| Dependency::new(name.clone(), version.clone()))
         .collect();
+    let reporter = AuditReporter::new(printer, dependencies.len() as u64);
     let base_client = client_builder.clone().build()?;
     let registry_client = RegistryClientBuilder::new(client_builder, cache.clone())
         .index_locations(index_locations.clone())
@@ -84,7 +84,11 @@ pub async fn audit_lock(
                 let client = CachedClient::new(base_client);
                 let service = osv::Osv::new(client, service_url, concurrency, cache.clone());
                 trace!("Auditing {n} dependencies against OSV", n = auditable.len());
-                service.query_batch(&dependencies, osv::Filter::All).await
+                service
+                    .query_batch_with_progress(&dependencies, osv::Filter::All, |dep| {
+                        reporter.update(dep);
+                    })
+                    .await
             }
         }
     };
