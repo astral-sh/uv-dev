@@ -12,6 +12,8 @@ The reporter saw intermittent `uv sync --locked` failures while fetching a wheel
 
 This is a correctness bug: uv reads the body of an invalid HTTP response as wheel data and reports an archive failure rather than the response status. RFC 9110 §15 treats statuses outside `100`–`599` as invalid and recommends processing them like `5xx`. The reporter expects uv to reject unsuccessful final download responses before parsing the body, report the original status, and apply the server-error retry policy to invalid `600`–`999` statuses.
 
+A maintainer recommends treating non-conforming HTTP responses as hard errors. For `618`, that points to rejecting the response before wheel parsing and reporting the status as an HTTP error. The comment favors failing rather than recovering, but does not explicitly specify whether to retry first; `5xx`-style retries are the reporter’s request, not an agreed requirement.
+
 The observed contrast is consistent with the checkout: `crates/uv-client/src/retry.rs:49` delegates received responses to the HTTP retry classifier, `crates/uv-client/src/cached_client.rs:705` checks fresh responses with `error_for_status_ref()`, and `crates/uv-client/src/registry_client.rs:1473` streams the body into the wheel metadata reader. The separate `is_retryable_status_error()` helper applies to an already-constructed reqwest error, not directly to the received response.
 
 ## Reproduction
