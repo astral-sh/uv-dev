@@ -6,15 +6,27 @@ Classification: bug
 
 ## Summary
 
-On macOS arm64, a process-group SIGINT can make `uv run` exit 2 with `Failed to get PID of child process` (`ESRCH`) instead of returning 130 without a uv error. Earlier PRs introduced the failing lookup, added the error text, and changed when SIGINT is forwarded; none fixed this failure. A downstream Plasmite issue records the same symptom through `uvx`.
-
-## Draft response
-
-Your reproducer exercises a bug in uv’s SIGINT handling. When the child’s process-group lookup returns `ESRCH`, `uv run` reports an internal error instead of collecting the child’s exit status. If SIGINT terminated the child, uv should return 130 without printing a uv error. The next step is to let uv finish waiting for the child in this case and verify the behavior with a regression test on macOS.
+The reporter observed `uv run` exit 2 with `Failed to get PID of child process` (`ESRCH: No such process`) after sending SIGINT to its process group on macOS arm64. The expected result is exit 130 with empty stderr. A downstream Plasmite issue records the same symptom through `uvx`. The failure did not occur in the Linux triage environment; macOS was not available for independent verification.
 
 ## Classification
 
-This is a correctness bug: the SIGINT handler can abort on `getpgid` before collecting the child’s status, replacing the normal SIGINT result with a uv error. The same path is present in both reported versions, and prior fixes addressed different signal-delivery or status-reporting behavior. No upstream duplicate or prior fix for this lookup failure was found.
+This is classified as a correctness bug: if the SIGINT handler receives `ESRCH` from the child process-group lookup, it returns an internal error instead of waiting for the child's exit status. Prior fixes addressed different signal-delivery or status-reporting behavior. No upstream duplicate or prior fix for this lookup failure was found in the issue search.
+
+## Reproduction
+
+**Outcome: `not_reproducible` on the available Linux runner; unverified on macOS.**
+
+- **Reported:** MacBook Pro M5, macOS arm64; macOS and Python versions not supplied. The reporter observed exit 2 with the PID diagnostic in 10/10 trials each on the official uv 0.13.12 release (`093e301bd`, December 1, 2026) and Homebrew uv 0.13.7. A locally patched uv 0.13.7 reportedly returned 130 with empty stderr in 10/10 trials. These are reporter-supplied results, not independent observations.
+- **Local fixture:** Linux x86_64 (kernel `7.0.0-1018-aws`), installed uv 0.13.9, Python 3.12.3. There was no project, workspace, dependency group, or lockfile. The harness ran offline in an empty temporary directory with isolated home, config, cache, and data paths, uv config disabled, and Python downloads disabled. It passed the absolute Python interpreter path as `$python`:
+
+  ```sh
+  uv run --python "$python" python -c 'import os, signal, time; signal.signal(signal.SIGINT, signal.SIG_DFL); print("ready", os.getpid(), flush=True); time.sleep(30)'
+  ```
+
+  The Python harness launched uv in a new session with stdin from `/dev/null` and captured stdout and stderr. After reading the child's readiness marker, it verified that the child shared uv's process group and sent `os.killpg(uv_pid, signal.SIGINT)`.
+- **Observed:** Exit 130 with empty stderr in 10/10 trials. In a second variant, the harness stopped uv before sending the group SIGINT, waited until the child had exited but was unreaped, then resumed uv. That also returned 130 with empty stderr in 10/10 trials. Before resuming uv, the harness could still look up the exited child's process group in all 10 trials on Linux. Neither variant emitted the PID diagnostic.
+- **Coverage:** No integration test was found covering a group SIGINT to `uv run` while its child exits, or the resulting `getpgid` error. `crates/uv/tests/project/edit.rs`, `edit_interrupt_reverts_project`, sends SIGINT from the build backend directly to its parent and asserts exit 130 and manifest/lockfile rollback for interrupted project edits. It does not exercise `uv run` or the process-group lookup.
+- **Next verification:** Run the no-project harness on macOS arm64 with stock uv 0.13.12 or 0.13.7. Record the macOS and Python versions, which the original report did not specify. The Linux results do not rule out the reported macOS behavior.
 
 ## Related
 
@@ -25,10 +37,9 @@ This is a correctness bug: the SIGINT handler can abort on `getpgid` before coll
 
 ## Supporting evidence
 
-- The standalone reproducer waits for a Python child with the default SIGINT action to become ready, then signals both uv and the child with `killpg`. The reporter observed exit 2 in 10 of 10 trials with each of stock uv 0.13.7 and 0.13.12, and exit 130 with empty stderr in 10 of 10 trials with a locally patched 0.13.7. The macOS results are reporter-supplied, not independently reproduced here.
-- The tagged source for both releases matches the checkout on this path. `crates/uv-project-commands/src/run.rs:1250` calls `run_to_completion`. In `crates/uv-command-support/src/child.rs:230`, the SIGINT branch competes with the child wait and propagates a failed `getpgid` immediately. If the wait completes with a signal, `crates/uv-command-support/src/child.rs:383` maps it to `128 + signal`. The CLI’s unexpected-error path prints the error chain (`crates/uv/src/lib.rs:3161`) and returns 2 (`crates/uv-command-support/src/lib.rs:78`).
-- Release 0.13.12 was published December 1, 2026 at commit `093e301bd35d`. The older status-mapping fix in astral-sh/uv#10781 still applies when uv obtains a wait status; the reported failure occurs before that mapping. The reporter’s timing explanation is consistent with the code; their proposed `ESRCH` handling still needs macOS validation.
+- `crates/uv-project-commands/src/run.rs:1250` calls `run_to_completion`. In `crates/uv-command-support/src/child.rs:230`, the SIGINT branch competes with the child wait and propagates a failed `getpgid` immediately. If the wait completes with a signal, `crates/uv-command-support/src/child.rs:383` maps it to `128 + signal`. The older status-mapping fix in astral-sh/uv#10781 applies after uv obtains a wait status; the reported failure would occur before that mapping.
+- Apple's public XNU source has `getpgid` return `ESRCH` when `proc_find` fails (`bsd/kern/kern_prot.c`), and the exit path marks a process invisible to `proc_find` when it enters the zombie list (`bsd/kern/kern_exit.c`). That differs from the observed Linux lookup for an exited, unreaped child and is consistent with the reporter's timing explanation. It is source evidence, not a runtime confirmation on the reporter's macOS version.
 
 ## Search scope
 
-Searched open and closed issues and open, closed, and merged PRs via authenticated `gh` for the exact child-PID diagnostic, ESRCH, getpgid, and exit 130, then for Ctrl-C, SIGINT forwarding, process groups, and child exit status without platform or package constraints. PR keyword search returned no usable PR matches, so also checked PR listings, merged commit and file history, release-tag source, and linked discussions. Ruled out astral-sh/uv#11886 and astral-sh/uv#21758 (reporting an already-collected signal status), and astral-sh/uv#13018 (delaying forwarding after the process-group lookup).
+The issue-context search covered open and closed issues, pull requests, merged commit and file history, release-tag source, and linked discussions for the PID diagnostic, `ESRCH`, `getpgid`, and broader Ctrl-C and child-status behavior. It ruled out astral-sh/uv#11886 and astral-sh/uv#21758 (reporting an already-collected signal status), and astral-sh/uv#13018 (delaying forwarding after the process-group lookup). The reproduction pass also searched integration tests under `crates/uv/tests` and `crates/uv-client/tests/it` for signal handling, process-group signaling, the diagnostic, and assertions of exit 130.
