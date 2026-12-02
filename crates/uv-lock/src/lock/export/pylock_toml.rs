@@ -219,7 +219,7 @@ impl std::fmt::Display for PylockTomlError {
 impl uv_errors::Hinted for PylockTomlError {
     fn hints(&self) -> uv_errors::Hints<'_> {
         if let Some(hint) = &self.hint {
-            uv_errors::Hints::from(hint.to_string())
+            hint.hints()
         } else {
             uv_errors::Hints::none()
         }

@@ -213,20 +213,20 @@ mod tests {
         hints.extend(Hints::from(
             Hint::new("replace the value").with_suggestion(original),
         ));
-        assert_eq!(hints.0.len(), 1);
-        assert_eq!(hints.0[0].ordering, HintOrdering::Any);
-        assert!(hints.0[0].suggestion.is_some());
+        assert_eq!(hints.advice.len(), 1);
+        assert_eq!(hints.advice[0].ordering, HintOrdering::Any);
+        assert!(hints.advice[0].suggestion.is_some());
 
         hints.extend(Hints::from(Hint::new("replace the value").with_suggestion(
             suggestion([SourceEdit::new(1..3, "e")]).expect("independent valid edit"),
         )));
-        assert!(hints.0[0].suggestion.is_none());
+        assert!(hints.advice[0].suggestion.is_none());
 
         let mut plain = Hints::from("replace the value");
         plain.extend(Hints::from(Hint::new("replace the value").with_suggestion(
             suggestion([SourceEdit::new(1..3, "e")]).expect("valid edit"),
         )));
-        assert!(plain.0[0].suggestion.is_none());
+        assert!(plain.advice[0].suggestion.is_none());
     }
 
     #[test]

@@ -10000,7 +10000,7 @@ impl Hinted for LockError {
                 "Remove `version` from the scope or declare a static version for `{name}`."
             ))
         } else if let Some(hint) = &self.hint {
-            Hints::from(hint.to_string())
+            hint.hints()
         } else {
             Hints::none()
         }
@@ -10201,6 +10201,26 @@ impl WheelTagHint {
     }
 }
 
+impl Hinted for WheelTagHint {
+    fn hints(&self) -> Hints<'_> {
+        let mut hints = Hints::explanation(self.to_string());
+        if let Self::PlatformTags {
+            best: Some(_),
+            markers,
+            ..
+        } = self
+        {
+            let example_marker = Self::suggest_environment_marker(markers);
+            hints.push(format!(
+                "Consider adding {} to `{}` to ensure uv resolves to a version with compatible wheels",
+                format!("\"{example_marker}\"").cyan(),
+                "tool.uv.required-environments".green(),
+            ));
+        }
+        hints
+    }
+}
+
 impl std::fmt::Display for WheelTagHint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -10327,11 +10347,10 @@ impl std::fmt::Display for WheelTagHint {
                 version,
                 tags,
                 best,
-                markers,
+                ..
             } => {
                 let s = if tags.len() == 1 { "" } else { "s" };
                 if let Some(best) = best {
-                    let example_marker = Self::suggest_environment_marker(markers);
                     let best = if let Some(pretty) = best.pretty() {
                         format!("{} (`{}`)", pretty.cyan(), best.cyan())
                     } else {
@@ -10344,14 +10363,12 @@ impl std::fmt::Display for WheelTagHint {
                     };
                     write!(
                         f,
-                        "You're on {}, but {} only has wheels for the following platform{s}: {}; consider adding {} to `{}` to ensure uv resolves to a version with compatible wheels",
+                        "You're on {}, but {} only has wheels for the following platform{s}: {}",
                         best,
                         package_ref,
                         tags.iter()
                             .map(|tag| format!("`{}`", tag.cyan()))
                             .join(", "),
-                        format!("\"{example_marker}\"").cyan(),
-                        "tool.uv.required-environments".green()
                     )
                 } else {
                     if let Some(version) = version {

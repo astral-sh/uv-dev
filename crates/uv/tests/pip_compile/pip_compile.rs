@@ -1650,8 +1650,7 @@ fn compile_fallback_interpreter() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: No interpreter found for PyPy in [PYTHON SOURCES]
-
-    hint: A managed Python download is available for PyPy, but Python downloads are set to 'never'
+      info: A managed Python download is available for PyPy, but Python downloads are set to 'never'
     "
     );
 
@@ -1663,8 +1662,7 @@ fn compile_fallback_interpreter() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: No interpreter found for Python >=3.12 in [PYTHON SOURCES]
-
-    hint: A managed Python download is available for Python >=3.12, but Python downloads are set to 'never'
+      info: A managed Python download is available for Python >=3.12, but Python downloads are set to 'never'
     "
     );
 
@@ -1858,8 +1856,7 @@ fn compile_python_build_version_different_than_target() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: No interpreter found for PyPy 3.11 in [PYTHON SOURCES]
-
-    hint: A managed Python download is available for PyPy 3.11, but Python downloads are set to 'never'
+      info: A managed Python download is available for PyPy 3.11, but Python downloads are set to 'never'
     "
     );
 
@@ -1873,8 +1870,7 @@ fn compile_python_build_version_different_than_target() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: No interpreter found for Python 3.13 in [PYTHON SOURCES]
-
-    hint: A managed Python download is available for Python 3.13, but Python downloads are set to 'never'
+      info: A managed Python download is available for Python 3.13, but Python downloads are set to 'never'
     "
     );
 
@@ -7892,8 +7888,7 @@ fn offline_registry() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because black was not found in the cache and you require black==23.10.1, we can conclude that your requirements are unsatisfiable.
-
-    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+      info: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
     "
     );
 
@@ -7965,8 +7960,7 @@ fn offline_registry_prerelease() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because flask was not found in the cache and you require flask==2.0.0rc1, we can conclude that your requirements are unsatisfiable.
-
-    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+      info: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
     ");
 
     Ok(())
@@ -8037,8 +8031,7 @@ fn offline_find_links() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because tqdm was not found in the cache and you require tqdm, we can conclude that your requirements are unsatisfiable.
-
-    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+      info: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
     "
     );
 
@@ -8053,8 +8046,7 @@ fn offline_find_links() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because tqdm was not found in the cache and you require tqdm, we can conclude that your requirements are unsatisfiable.
-
-    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+      info: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
     "
     );
 
@@ -8131,11 +8123,10 @@ fn invalid_metadata_requires_python() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because validation==2.0.0 has invalid metadata and you require validation==2.0.0, we can conclude that your requirements are unsatisfiable.
-
-    hint: Metadata for `validation` (v2.0.0) could not be parsed:
-      Failed to parse version: Unexpected end of version specifier, expected operator. Did you mean `==12`?:
-      12
-      ^^
+      info: Metadata for `validation` (v2.0.0) could not be parsed:
+              Failed to parse version: Unexpected end of version specifier, expected operator. Did you mean `==12`?:
+              12
+              ^^
     "
     );
 
@@ -8159,9 +8150,8 @@ fn invalid_metadata_multiple_dist_info() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because validation==3.0.0 has an invalid package format and you require validation==3.0.0, we can conclude that your requirements are unsatisfiable.
-
-    hint: The structure of `validation` (v3.0.0) was invalid:
-      Multiple .dist-info directories found: validation-2.0.0, validation-3.0.0
+      info: The structure of `validation` (v3.0.0) was invalid:
+              Multiple .dist-info directories found: validation-2.0.0, validation-3.0.0
     "
     );
 
@@ -15760,8 +15750,7 @@ fn no_binary_only_binary() -> Result<()> {
     error: No solution found when resolving dependencies
       cause: Because source-distribution==0.0.1 has no usable wheels and only source-distribution>=0.0.1 is available, we can conclude that source-distribution<=0.0.1 cannot be used.
              And because you require source-distribution<=0.0.1, we can conclude that your requirements are unsatisfiable.
-
-    hint: Wheels are required for `source-distribution` because building from source is disabled for all packages (i.e., with `--no-build`)
+      info: Wheels are required for `source-distribution` because building from source is disabled for all packages (i.e., with `--no-build`)
     "
     );
 
@@ -17086,10 +17075,9 @@ fn unsupported_requires_python_dynamic_metadata() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies for split (markers: python_full_version >= '3.10')
       cause: Because source-distribution==0.0.3 requires Python >=3.10 and you require source-distribution{python_full_version >= '3.10'}==0.0.3, we can conclude that your requirements are unsatisfiable.
+      info: The source distribution for `source-distribution` (v0.0.3) does not include static metadata. Generating metadata for this package requires Python >=3.10, but Python 3.8.[X] is installed.
 
     hint: While the active Python version is 3.8, the resolution failed for other Python versions supported by your project. Consider limiting your project's supported Python versions using `requires-python`.
-
-    hint: The source distribution for `source-distribution` (v0.0.3) does not include static metadata. Generating metadata for this package requires Python >=3.10, but Python 3.8.[X] is installed.
     ");
 
     Ok(())
@@ -17253,10 +17241,8 @@ fn invalid_platform() -> Result<()> {
                  open3d>=0.16.0
              we can conclude that open3d<0.16.0 cannot be used.
              And because open3d>=0.16.0 has no wheels with a matching platform tag (e.g., `manylinux_2_17_x86_64`) and you require open3d, we can conclude that your requirements are unsatisfiable.
-
-    hint: You require CPython 3.10 (`cp310`), but we only found wheels for `open3d` (v0.15.2) with the following Python ABI tags: `cp36m`, `cp37m`, `cp38`, `cp39`
-
-    hint: Wheels are available for `open3d` (v0.18.0) on the following platforms: `manylinux_2_27_aarch64`, `manylinux_2_27_x86_64`, `macosx_11_0_x86_64`, `macosx_13_0_arm64`, `win_amd64`
+      info: You require CPython 3.10 (`cp310`), but we only found wheels for `open3d` (v0.15.2) with the following Python ABI tags: `cp36m`, `cp37m`, `cp38`, `cp39`
+      info: Wheels are available for `open3d` (v0.18.0) on the following platforms: `manylinux_2_27_aarch64`, `manylinux_2_27_x86_64`, `macosx_11_0_x86_64`, `macosx_13_0_arm64`, `win_amd64`
     ");
 
     Ok(())
@@ -20766,8 +20752,7 @@ fn compile_client_certificate_warning_chain() -> Result<()> {
       cause: unexpected error: private key or certificate not found
     error: No solution found when resolving dependencies
       cause: Because idna was not found in the cache and you require idna==3.6, we can conclude that your requirements are unsatisfiable.
-
-    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+      info: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
     ");
     Ok(())
 }
