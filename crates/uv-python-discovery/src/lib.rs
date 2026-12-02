@@ -3576,3 +3576,5 @@ mod tests {
         Ok(())
     }
 }
+
+mod requirement_diagnostics;

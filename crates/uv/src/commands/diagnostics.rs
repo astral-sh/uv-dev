@@ -19,6 +19,10 @@ fn diagnostic_for_error<'a>(
 ) -> Option<uv_errors::Diagnostic<'a>> {
     downcast::<uv_lock_operations::LockError>(error)
         .and_then(uv_lock_operations::diagnostic_for_error)
+        .or_else(|| {
+            downcast::<uv_python_discovery::PythonSelectionError>(error)
+                .and_then(uv_python_discovery::PythonSelectionError::diagnostic)
+        })
         .or_else(|| uv_distribution::diagnostic_for_error(error))
         .or_else(|| uv_command_support::diagnostic_for_error(error))
         .or_else(|| transparent_error(error).and_then(diagnostic_for_error))

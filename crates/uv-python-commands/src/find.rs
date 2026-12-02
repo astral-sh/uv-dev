@@ -112,7 +112,10 @@ pub async fn find(
 
     // Warn if the discovered Python version is incompatible with the current workspace
     if let Err(err) = project_python.check(python.interpreter()) {
-        warn_user!("{err}");
+        warn_user!(
+            "{}",
+            uv_errors::ErrorWithHints::new(&err, uv_errors::Hinted::hints(&err))
+        );
     }
 
     if show_version {

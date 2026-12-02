@@ -91,7 +91,7 @@ impl ProjectNameSource {
                     .join("pyproject.toml")
                     .portable_display()
                     .to_string(),
-                member.pyproject_toml().diagnostic_source(),
+                member.pyproject_toml().diagnostic_source().clone(),
             ),
             &member.project().name,
         )

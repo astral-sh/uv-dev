@@ -70,7 +70,7 @@ impl EnvironmentMarkersDiagnostic {
                 .join("pyproject.toml")
                 .portable_display()
                 .to_string(),
-            workspace.pyproject_toml().diagnostic_source(),
+            workspace.pyproject_toml().diagnostic_source().clone(),
         );
         Self::from_source(
             source,

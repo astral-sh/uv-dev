@@ -15,10 +15,11 @@ pub enum PythonSelectionError {
     RequestedPythonProjectIncompatibility(Version, RequiresPython, Box<PythonRequirementConflicts>),
 
     #[error(
-        "The Python request from `{python_request}` resolved to Python {version}, which is incompatible with the project's Python requirement: `{requires_python}`{requires_python_sources}\nUse `uv python pin` to update the `.python-version` file to a compatible version"
+        "The Python request from `{python_request}` resolved to Python {version}, which is incompatible with the project's Python requirement: `{requires_python}`{requires_python_sources}"
     )]
     DotPythonVersionProjectIncompatibility {
-        python_request: String,
+        pin: Option<Box<uv_errors::SourceSnippet<'static>>>,
+        python_request: Box<str>,
         version: Version,
         requires_python: RequiresPython,
         requires_python_sources: Box<PythonRequirementConflicts>,
@@ -64,8 +65,24 @@ impl uv_errors::Hinted for PythonSelectionError {
     fn hints(&self) -> uv_errors::Hints<'_> {
         match self {
             Self::Python(error) => error.hints(),
+            Self::DotPythonVersionProjectIncompatibility {
+                python_request,
+                requires_python,
+                ..
+            } => {
+                // The pin command writes a singular file in the selected project directory.
+                let message = if python_request.as_ref() == crate::PYTHON_VERSION_FILENAME {
+                    format!(
+                        "Select a Python version that satisfies `{requires_python}` with `uv python pin <version>`"
+                    )
+                } else {
+                    format!(
+                        "Update the first Python request in `{python_request}` to a version that satisfies `{requires_python}`"
+                    )
+                };
+                uv_errors::Hints::from(message)
+            }
             Self::RequestedPythonProjectIncompatibility(..)
-            | Self::DotPythonVersionProjectIncompatibility { .. }
             | Self::RequiresPythonProjectIncompatibility(..)
             | Self::RequestedPythonScriptIncompatibility(..)
             | Self::DotPythonVersionScriptIncompatibility(..)

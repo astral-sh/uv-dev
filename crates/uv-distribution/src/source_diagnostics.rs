@@ -84,7 +84,7 @@ pub(crate) fn source_reference(
             .join("pyproject.toml")
             .portable_display()
             .to_string(),
-        pyproject.diagnostic_source(),
+        pyproject.diagnostic_source().clone(),
     );
     Some(
         scope

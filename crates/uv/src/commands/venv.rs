@@ -227,7 +227,10 @@ pub(crate) async fn venv(
 
     // Check if the discovered Python version is incompatible with the current workspace
     if let Err(err) = project_python.check(&interpreter) {
-        warn_user!("{err}");
+        warn_user!(
+            "{}",
+            uv_errors::ErrorWithHints::new(&err, uv_errors::Hinted::hints(&err))
+        );
     }
 
     let with_seed = match seed {
