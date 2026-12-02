@@ -36,6 +36,7 @@ uv-environment-operations = { workspace = true }
 uv-errors = { workspace = true }
 uv-flags = { workspace = true }
 uv-fs = { workspace = true }
+uv-globfilter = { workspace = true }
 uv-install-operations = { workspace = true }
 uv-install-wheel = { workspace = true, default-features = false }
 uv-installer = { workspace = true }
