@@ -392,6 +392,7 @@ async fn download_json() -> Result<()> {
         "downloaded": 0,
         "cached": 0,
         "would_download": 1,
+        "failed": 0,
         "total": 1
       }
     }
@@ -422,6 +423,7 @@ async fn download_json() -> Result<()> {
         "downloaded": 1,
         "cached": 0,
         "would_download": 0,
+        "failed": 0,
         "total": 1
       }
     }
@@ -454,9 +456,29 @@ async fn download_json() -> Result<()> {
         "downloaded": 0,
         "cached": 1,
         "would_download": 0,
+        "failed": 0,
         "total": 1
       }
     }
     "#);
+    // The first archive is cached, while the second is unavailable offline.
+    let lockfile = context.temp_dir.child("uv.lock");
+    let lock = fs_err::read_to_string(lockfile.path())?;
+    let missing = formatdoc! {r#"
+        [[package]]
+        name = "missing"
+        version = "0.1.0"
+        source = {{ url = "{url}/missing-0.1.0-py3-none-any.whl" }}
+        wheels = [{{ url = "{url}/missing-0.1.0-py3-none-any.whl", hash = "sha256:{hash}" }}]
+    "#};
+    lockfile.write_str(&format!("{lock}\n{missing}"))?;
+    let output = download(&context)
+        .args(["--offline", "--output-format", "json", "--quiet"])
+        .output()?;
+    assert!(!output.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(report["distributions"][0]["status"], "cached");
+    assert_eq!(report["distributions"][1]["status"], "failed");
+    assert_eq!(report["summary"]["failed"], 1);
     Ok(())
 }

@@ -2,7 +2,7 @@ use std::fmt::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use futures::{StreamExt, TryStreamExt, stream};
+use futures::{StreamExt, stream};
 use serde::Serialize;
 use uv_cache::Cache;
 use uv_cli::DownloadFormat;
@@ -66,68 +66,81 @@ pub(crate) async fn download(
             artifacts.push((package.name().clone(), artifact));
         }
     }
-    if dry_run {
-        let distributions = stream::iter(artifacts)
-            .map(|(name, artifact)| async move {
-                let cached = PackedArchive::is_cached(
-                    cache,
-                    &name,
-                    &artifact.url,
-                    artifact.hash.as_ref(),
-                    artifact.size,
-                )
-                .await
-                .with_context(|| format!("Failed to inspect `{name}` at {}", artifact.url))?;
-                Ok::<_, anyhow::Error>(DistributionReport::new(
-                    &name,
-                    artifact,
-                    if cached {
-                        DistributionStatus::Cached
-                    } else {
-                        DistributionStatus::WouldDownload
-                    },
-                ))
-            })
-            .buffered(concurrency.downloads)
-            .try_collect()
-            .await?;
-        DownloadReport::new(distributions, true).write(output_format, printer)?;
-        return Ok(ExitStatus::Success);
-    }
-    let client = RegistryClientBuilder::new(client_builder, cache.clone())
-        .index_locations(settings.index_locations)
-        .index_strategy(settings.index_strategy)
-        .keyring(settings.keyring_provider)
-        .build()?;
-    let distributions = stream::iter(artifacts)
+    let client = if dry_run {
+        None
+    } else {
+        Some(
+            RegistryClientBuilder::new(client_builder, cache.clone())
+                .index_locations(settings.index_locations)
+                .index_strategy(settings.index_strategy)
+                .keyring(settings.keyring_provider)
+                .build()?,
+        )
+    };
+    let results = stream::iter(artifacts)
         .map(|(name, artifact)| {
-            let client = &client;
+            let client = client.as_ref();
             async move {
-                let downloaded = PackedArchive::download(
-                    cache,
-                    client,
-                    &name,
-                    &artifact.url,
-                    artifact.hash.as_ref(),
-                    artifact.size,
-                )
-                .await
-                .with_context(|| format!("Failed to download `{name}` from {}", artifact.url))?;
-                Ok::<_, anyhow::Error>(DistributionReport::new(
-                    &name,
-                    artifact,
-                    if downloaded {
-                        DistributionStatus::Downloaded
-                    } else {
-                        DistributionStatus::Cached
-                    },
-                ))
+                let status = if let Some(client) = client {
+                    PackedArchive::download(
+                        cache,
+                        client,
+                        &name,
+                        &artifact.url,
+                        artifact.hash.as_ref(),
+                        artifact.size,
+                    )
+                    .await
+                    .map(|downloaded| {
+                        if downloaded {
+                            DistributionStatus::Downloaded
+                        } else {
+                            DistributionStatus::Cached
+                        }
+                    })
+                    .with_context(|| format!("Failed to download `{name}` from {}", artifact.url))
+                } else {
+                    PackedArchive::is_cached(
+                        cache,
+                        &name,
+                        &artifact.url,
+                        artifact.hash.as_ref(),
+                        artifact.size,
+                    )
+                    .await
+                    .map(|cached| {
+                        if cached {
+                            DistributionStatus::Cached
+                        } else {
+                            DistributionStatus::WouldDownload
+                        }
+                    })
+                    .with_context(|| format!("Failed to inspect `{name}` at {}", artifact.url))
+                };
+                (name, artifact, status)
             }
         })
-        .buffered(concurrency.downloads)
-        .try_collect()
-        .await?;
-    DownloadReport::new(distributions, false).write(output_format, printer)?;
+        .buffered(concurrency.downloads);
+    futures::pin_mut!(results);
+    let mut distributions = Vec::new();
+    let mut first_error = None;
+    while let Some((name, artifact, status)) = results.next().await {
+        let status = match status {
+            Ok(status) => status,
+            Err(err) => {
+                if matches!(output_format, DownloadFormat::Text) {
+                    return Err(err);
+                }
+                first_error.get_or_insert(err);
+                DistributionStatus::Failed
+            }
+        };
+        distributions.push(DistributionReport::new(&name, artifact, status));
+    }
+    DownloadReport::new(distributions, dry_run).write(output_format, printer)?;
+    if let Some(err) = first_error {
+        return Err(err);
+    }
     Ok(ExitStatus::Success)
 }
 
@@ -215,32 +228,32 @@ enum DistributionStatus {
     Cached,
     Downloaded,
     WouldDownload,
+    Failed,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 struct SummaryReport {
     downloaded: usize,
     cached: usize,
     would_download: usize,
+    failed: usize,
     total: usize,
 }
 
 impl SummaryReport {
     fn from_distributions(distributions: &[DistributionReport]) -> Self {
-        Self {
-            downloaded: distributions
-                .iter()
-                .filter(|distribution| distribution.status == DistributionStatus::Downloaded)
-                .count(),
-            cached: distributions
-                .iter()
-                .filter(|distribution| distribution.status == DistributionStatus::Cached)
-                .count(),
-            would_download: distributions
-                .iter()
-                .filter(|distribution| distribution.status == DistributionStatus::WouldDownload)
-                .count(),
+        let mut summary = Self {
             total: distributions.len(),
+            ..Self::default()
+        };
+        for distribution in distributions {
+            match distribution.status {
+                DistributionStatus::Downloaded => summary.downloaded += 1,
+                DistributionStatus::Cached => summary.cached += 1,
+                DistributionStatus::WouldDownload => summary.would_download += 1,
+                DistributionStatus::Failed => summary.failed += 1,
+            }
         }
+        summary
     }
 }
