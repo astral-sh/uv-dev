@@ -6,7 +6,7 @@ Classification: bug
 
 ## Summary
 
-On Gentoo amd64 with uv 0.13.12, `python_find::python_find_search_path` reports a mismatch in its third snapshot: `uv python find` exits successfully but prints the Python 3.11 fixture path instead of Python 3.12. The report does not give the exact test invocation or Python patch versions. A standalone reproduction on Ubuntu x86_64 matches the reported output using a temporary parent path modeled on Portage's `uv-0.13.12` directory. The initial “No interpreter found” output is expected for the empty-search-path snapshot.
+On Gentoo amd64 with uv 0.13.12, `python_find::python_find_search_path` reports a mismatch in its third snapshot: `uv python find` exits successfully but prints the Python 3.11 fixture path instead of Python 3.12. The follow-up clarifies that 0.13.12 was the first release to fail in that Gentoo setup, not 0.13.11: the `uv-0.13.12` Portage directory was the first to contain `3.12`. A standalone reproduction on Ubuntu x86_64 matches the reported output and shows that the same parent path also triggers the failure with earlier uv binaries. The report does not give the exact test invocation or Python patch versions. The initial “No interpreter found” output is expected for the empty-search-path snapshot.
 
 ## Classification
 
