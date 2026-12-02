@@ -309,7 +309,10 @@ impl FilesystemOptions {
                     return Err(err);
                 }
                 parsed.warn_unknown(&path, &["tool", "uv"]);
-                let options = parsed.options.relative_to(&std::path::absolute(dir)?)?;
+                let options = parsed
+                    .options
+                    .relative_to(&std::path::absolute(dir)?)?
+                    .with_config_source(&path.clone().into(), "tool.uv.");
 
                 tracing::debug!("Found workspace configuration at `{}`", path.display());
                 return Ok(Some(Self(options)));
@@ -507,7 +510,9 @@ fn validate_uv_toml(path: &Path, parsed: ParsedOptions) -> Result<Options, Error
         ));
     }
     parsed.warn_unknown(path, &[]);
-    Ok(parsed.options)
+    Ok(parsed
+        .options
+        .with_config_source(&RequirementsInput::Local(path.to_path_buf()), ""))
 }
 
 /// Validate that an [`Options`] contains no fields that `uv.toml` would mask
