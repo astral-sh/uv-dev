@@ -813,7 +813,9 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
         // For explicit inputs and current project/workspace metadata, this is later overridden with
         // `with_force_relative(false)` to respect the user's relative/absolute path preference.
         Ok(ArchiveMetadata {
-            metadata: metadata.with_force_relative(true),
+            metadata: metadata
+                .with_directory_origin(source.directory_url())
+                .with_force_relative(true),
             hashes,
         })
     }

@@ -4,6 +4,7 @@ use std::fmt::{Debug, Display};
 use std::hash::Hash;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use arcstr::ArcStr;
 use thiserror::Error;
@@ -84,10 +85,38 @@ pub struct VerbatimUrl<P: SerializationPolicy = Unserializable> {
     expanded: bool,
     /// Whether this URL should be represented by a relative path regardless of its input.
     force_relative: bool,
+    /// The protected directory from which this local dependency was resolved.
+    directory_origin: Option<Arc<DirectoryOrigin>>,
+}
+
+/// A protected directory declaration and the filesystem location it identifies.
+#[derive(Eq, PartialEq)]
+pub struct DirectoryOrigin {
+    directory: PathBuf,
+    declaration: String,
+}
+
+impl DirectoryOrigin {
+    /// Describe a file using its path from the declared directory.
+    pub fn label(&self, path: &Path) -> String {
+        use uv_fs::Simplified;
+        if let Ok(relative) = uv_fs::relative_to(path, &self.directory)
+            && !relative.as_os_str().is_empty()
+        {
+            format!("{} for {}", relative.portable_display(), self.declaration)
+        } else {
+            self.declaration.clone()
+        }
+    }
 }
 
 impl<P: SerializationPolicy> Debug for VerbatimUrl<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.directory_origin.is_some()
+            && let Some(declaration) = self.redacted_source_url()
+        {
+            return f.debug_tuple("VerbatimUrl").field(&declaration).finish();
+        }
         let given = self.given.as_deref().map(|given| {
             SafeUrl::parse(given).map_or_else(
                 |_| Cow::Borrowed(given),
@@ -135,12 +164,7 @@ impl VerbatimUrl {
         let given = given.as_ref();
         let url = SafeUrl::parse(given)?;
 
-        Ok(Self {
-            url,
-            given: None,
-            expanded: false,
-            force_relative: false,
-        })
+        Ok(Self::from_url(url))
     }
 
     /// Convert a [`VerbatimUrl`] from a path or a URL.
@@ -209,12 +233,7 @@ impl VerbatimUrl {
         let url = SafeUrl::from_file_path(&path)
             .map_err(|()| VerbatimUrlError::UrlConversion(path.into()))?;
 
-        Ok(Self {
-            url,
-            given: None,
-            expanded: false,
-            force_relative: false,
-        })
+        Ok(Self::from_url(url))
     }
 
     /// Parse a URL from an absolute or relative path, including a URL fragment.
@@ -251,12 +270,7 @@ impl VerbatimUrl {
         let url = SafeUrl::from_file_path(&path)
             .unwrap_or_else(|()| panic!("path is absolute: {}", path.display()));
 
-        Ok(Self {
-            url,
-            given: None,
-            expanded: false,
-            force_relative: false,
-        })
+        Ok(Self::from_url(url))
     }
 
     /// Parse a URL from a normalized path.
@@ -276,12 +290,7 @@ impl VerbatimUrl {
         let url = SafeUrl::from_file_path(path)
             .unwrap_or_else(|()| panic!("path is absolute: {}", path.display()));
 
-        Ok(Self {
-            url,
-            given: None,
-            expanded: false,
-            force_relative: false,
-        })
+        Ok(Self::from_url(url))
     }
 }
 
@@ -293,6 +302,7 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
             given: None,
             expanded: false,
             force_relative: false,
+            directory_origin: None,
         }
     }
 
@@ -304,6 +314,7 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
             given: self.given,
             expanded: self.expanded,
             force_relative: self.force_relative,
+            directory_origin: self.directory_origin,
         }
     }
 
@@ -355,7 +366,31 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
         self.redact_source(crate::masked_source_url)
     }
 
+    /// The protected declaration to use when naming files in this local directory.
+    pub fn directory_origin(&self) -> Option<Arc<DirectoryOrigin>> {
+        if let Some(declaration) = self.redact_declaration(crate::masked_source_url) {
+            Some(Arc::new(DirectoryOrigin {
+                directory: self.url.to_file_path().ok()?,
+                declaration,
+            }))
+        } else {
+            self.directory_origin.clone()
+        }
+    }
+
+    /// Associate this dependency with the protected directory that declared it.
+    pub fn inherit_directory_origin(&mut self, origin: &Arc<DirectoryOrigin>) {
+        self.directory_origin = Some(origin.clone());
+    }
+
     fn redact_source(&self, redact: impl FnOnce(&str) -> Option<String>) -> Option<String> {
+        self.redact_declaration(redact).or_else(|| {
+            let origin = self.directory_origin.as_ref()?;
+            Some(origin.label(&self.url.to_file_path().ok()?))
+        })
+    }
+
+    fn redact_declaration(&self, redact: impl FnOnce(&str) -> Option<String>) -> Option<String> {
         let given = self.given()?;
         if self.expanded {
             redact_expanded_source(given, redact)
