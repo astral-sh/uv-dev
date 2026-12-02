@@ -4,7 +4,7 @@ use memchr::memchr;
 use thiserror::Error;
 
 use uv_platform_tags::{
-    AbiTag, IncompatibleTag, LanguageTag, ParseAbiTagError, ParseLanguageTagError,
+    AbiTag, CompressedTags, IncompatibleTag, LanguageTag, ParseAbiTagError, ParseLanguageTagError,
     ParsePlatformTagError, PlatformTag, TagCompatibility, Tags,
 };
 
@@ -38,6 +38,13 @@ impl ExpandedTags {
         self.0
             .iter()
             .any(|tag| compatible_tags.is_compatible(tag.compressed_tags()))
+    }
+
+    /// Return only rows with a recognized Python, ABI, and platform component.
+    pub fn complete_rows(&self) -> impl Iterator<Item = CompressedTags<'_>> {
+        self.0.iter().map(WheelTag::compressed_tags).filter(|row| {
+            !row.python_tags.is_empty() && !row.abi_tags.is_empty() && !row.platform_tags.is_empty()
+        })
     }
 
     /// Return the Python tags in this expanded tag set.

@@ -40,3 +40,11 @@ To check for conflicts or missing dependencies in the environment:
 ```console
 $ uv pip check
 ```
+
+Use `uv pip check --output-format json` to inspect compatibility diagnostics programmatically. The
+report identifies the environment, target interpreter, and number of installed distributions. Each
+diagnostic includes the package, the kind of incompatibility, and relevant details such as the
+required dependency and its installed version. Python requirement diagnostics show the checked
+version, including overrides. Wheel diagnostics show the mismatch, the target's preferred tag,
+and the recognized tags from the installed distribution. The command exits with status 1 when it finds
+incompatibilities. The JSON format is experimental. Pass `--preview-features json-output` to opt in.

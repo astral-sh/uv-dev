@@ -17,9 +17,9 @@ use uv_configuration::RequirementsInput;
 use uv_configuration::{
     AddBoundsKind, AnnotationStyle, AuditOutputFormat, AuthorFrom, ColorChoice,
     ExcludeNewerPackageEntry, ExportFormat, ForkStrategy, IndexStrategy, KeyringProviderType,
-    ListFormat, LockOutputFormat, MetadataOutputVersion, PackageNameSpecifier, PipCompileFormat,
-    PipInstallFormat, PrereleaseMode, PrereleasePackageEntry, ProjectBuildBackend,
-    PythonListFormat, ResolutionMode, SyncFormat, TargetTriple, TreeFormat, TrustedHost,
+    ListFormat, MetadataOutputVersion, PackageNameSpecifier, PipCompileFormat, PipInstallFormat,
+    PrereleaseMode, PrereleasePackageEntry, ProjectBuildBackend, PythonListFormat,
+    ReportOutputFormat, ResolutionMode, SyncFormat, TargetTriple, TreeFormat, TrustedHost,
     TrustedPublishing, VersionBump, VersionBumpSpec, VersionControlSystem, VersionFormat,
 };
 use uv_distribution_types::{
@@ -2557,6 +2557,10 @@ pub struct PipListArgs {
 
 #[derive(Args)]
 pub struct PipCheckArgs {
+    /// Select the output format.
+    #[arg(long, value_enum, default_value_t = ReportOutputFormat::default())]
+    output_format: ReportOutputFormat,
+
     /// The Python interpreter for which packages should be checked.
     ///
     /// By default, uv checks packages in a virtual environment but will check packages in a system
@@ -3823,8 +3827,8 @@ pub struct LockArgs {
     /// Select the output format.
     ///
     /// The JSON schema is experimental and may change without warning.
-    #[arg(long, value_enum, default_value_t = LockOutputFormat::default())]
-    pub output_format: LockOutputFormat,
+    #[arg(long, value_enum, default_value_t = ReportOutputFormat::default())]
+    pub output_format: ReportOutputFormat,
 
     /// Check if the lockfile is up-to-date [env: UV_LOCKED=]
     ///
