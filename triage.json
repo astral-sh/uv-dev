@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 19034,
+        "title": "Expose `UV_PYTHON_SEARCH_PATH` for Python discovery `PATH` overrides",
+        "url": "https://github.com/astral-sh/uv/pull/19034",
+        "state": "merged",
+        "reason": "Introduced the exact failing test and its full-path substring filter. It did not report or fix the case where a parent directory makes both fixtures match."
+      },
+      {
+        "kind": "issue",
+        "number": 19027,
+        "title": "Provide a supported way to force uv to use only interpreters from a specific path",
+        "url": "https://github.com/astral-sh/uv/issues/19027",
+        "state": "closed",
+        "reason": "The feature request implemented by astral-sh/uv#19034 establishes that the override should replace PATH for interpreter discovery. It does not report a test passing the wrong directories to the override."
+      },
+      {
+        "kind": "issue",
+        "number": 4376,
+        "title": "`crates/uv/tests/toolchain_find.rs` fails on Gentoo Linux",
+        "url": "https://github.com/astral-sh/uv/issues/4376",
+        "state": "closed",
+        "reason": "An earlier Gentoo discovery snapshot selected the wrong interpreter because fixture executables were not consistently named python3. The new failure instead comes from including an extra, correctly named fixture."
+      },
+      {
+        "kind": "pull_request",
+        "number": 4443,
+        "title": "Fix construction of Python path in test context",
+        "url": "https://github.com/astral-sh/uv/pull/4443",
+        "state": "merged",
+        "reason": "Fixed astral-sh/uv#4376 by constructing per-version Unix fixture directories with normalized python3 names. Those directories are the inputs to the current test, but the fix did not address how the test selects one of them."
+      }
+    ],
+    "search_scope": "Searched open and closed issues for the exact test and snapshot identifiers, missing-interpreter message, and reported versions. Searched separately for search-path overrides, wrong-version discovery, Gentoo and Portage snapshot failures, and possible full-path substring or TMPDIR causes. Checked open, closed, and merged pull requests through PR searches and listings, test-file history, cross-references, and release comparisons. Ruled out astral-sh/uv#17509 (PATH passthrough), astral-sh/uv#22383 (venv interpreter cache warming), astral-sh/uv#16431 (offline managed-Python tests), astral-sh/uv#9695 (version-constrained executable lookup), and astral-sh/uv#23494 (managed-Python updates that did not change the filter). No existing item tracks the same failure."
+  },
+  "type": "bug",
+  "type_reason": "The test means to expose only Python 3.12, but its filter matches the entire fixture path. The reported uv-0.13.12 parent contains 3.12, so both fixtures survive and Python 3.11 comes first. The filter was introduced in astral-sh/uv#19034 and is unchanged in 0.13.10, 0.13.11, and 0.13.12. This is a path-dependent test bug, not an established regression in interpreter discovery or a recurrence of an earlier fix.",
+  "summary": "The Gentoo build path makes the Python 3.12-only snapshot include Python 3.11. The PR that introduced the test and an earlier Gentoo fixture fix explain the relevant history, but neither tracks this failure.",
+  "draft_response": "This is a bug in the test. It tries to build a Python 3.12-only search path by looking for `3.12` anywhere in each directory path. In your build, the parent directory `uv-0.13.12` makes the Python 3.11 fixture match too, and it comes first. The initial “No interpreter found” output is expected for the empty-search-path check.\n\nThe test should select the Python 3.12 fixture directly. Until then, you can try rerunning it with `TMPDIR` set to a writable directory whose full path does not contain `3.12`. The same filter is present in 0.13.11 and 0.13.10, so the failure on 0.13.12 does not by itself indicate a change in interpreter discovery."
+}
