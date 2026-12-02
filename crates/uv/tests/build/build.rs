@@ -2608,8 +2608,9 @@ fn build_named_index_config_file_hint() -> Result<()> {
          |
       12 |         hatchling = { index = "privindex" }
          |                               ^^^^^^^^^^^ undeclared index
+      info: Index `privindex` is configured in a project-level `uv.toml`
 
-    hint: Index `privindex` was found in a project-level `uv.toml`, but indexes referenced via `tool.uv.sources` must be defined in the project's `pyproject.toml`
+    hint: Add a `[[tool.uv.index]]` entry named `privindex` to the project's `pyproject.toml`
     "#);
 
     Ok(())
@@ -2956,7 +2957,7 @@ fn build_json_portable_glob_hint() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     Building source distribution...
-    {"schema-version":1,"coordinates":{"line-base":1,"column-base":0,"column-encoding":"utf-8"},"level":"error","errors":[{"message":"Failed to build `[TEMP_DIR]/`"},{"message":"Unsupported glob expression in: tool.uv.build-backend.source-include"},{"message":"Invalid character `@` at position 3 in glob `**/@test`","hints":[{"message":"Characters can be escaped with a backslash","ordering":"any"}]}]}
+    {"schema-version":1,"coordinates":{"line-base":1,"column-base":0,"column-encoding":"utf-8"},"level":"error","errors":[{"message":"Failed to build `[TEMP_DIR]/`"},{"message":"Unsupported glob expression in: tool.uv.build-backend.source-include"},{"message":"Invalid character `@` at position 3 in glob `**/@test`","hints":[{"message":"Escape the character with a backslash","ordering":"any"}]}]}
     "#);
     Ok(())
 }

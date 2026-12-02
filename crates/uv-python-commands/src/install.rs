@@ -171,9 +171,9 @@ pub struct InvalidUpgradeRequestError {
 impl uv_errors::Hinted for InvalidUpgradeRequestError {
     fn hints(&self) -> Hints<'_> {
         if self.from_version_file {
-            Hints::from(
-                "The version request came from a `.python-version` file; change the patch version in the file to upgrade instead",
-            )
+            let mut hints = Hints::explanation("The patch version is pinned in `.python-version`");
+            hints.push("Update the pin to the desired Python version");
+            hints
         } else {
             Hints::none()
         }

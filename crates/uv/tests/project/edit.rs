@@ -1346,7 +1346,7 @@ fn add_remove_dev() -> Result<()> {
     ----- stderr -----
     error: The dependency `anyio` could not be found in `project.dependencies`
 
-    hint: `anyio` is in the `dev` group (try: `uv remove anyio --group dev`)
+    hint: Re-run the command for `anyio` alone using `--group dev` as the dependency selector
     ");
 
     // Remove the dependency.
@@ -1542,7 +1542,7 @@ fn add_remove_optional() -> Result<()> {
     ----- stderr -----
     error: The dependency `anyio` could not be found in `project.dependencies`
 
-    hint: `anyio` is an optional dependency (try: `uv remove anyio --optional io`)
+    hint: Re-run the command for `anyio` alone using `--optional io` as the dependency selector
     ");
 
     // Remove the dependency.
@@ -4634,10 +4634,9 @@ fn add_standard_library_error() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: Failed to add dependencies
+      info: The module `pickle` is included in the Python standard library
       cause: No solution found when resolving dependencies
       cause: Because pickle was not found in the package registry and your project depends on pickle, we can conclude that your project's requirements are unsatisfiable.
-
-    hint: The module `pickle` is included in the Python standard library and usually should not be added as a dependency
 
     hint: If you want to add the package regardless of the failed resolution, provide the `--frozen` flag to skip locking and syncing
     ");
@@ -6839,7 +6838,58 @@ fn remove_group() -> Result<()> {
     ----- stderr -----
     error: The dependency `anyio` could not be found in `dependency-groups.test`
 
-    hint: `anyio` is a production dependency
+    hint: Re-run the command for `anyio` alone with `UV_DEV` unset and no dependency selector
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn remove_mixed_dependency_types() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        dependencies = ["anyio"]
+
+        [dependency-groups]
+        test = ["pytest"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.remove().args(["anyio", "pytest", "--frozen"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: The dependency `pytest` could not be found in `project.dependencies`
+
+    hint: Re-run the command for `pytest` alone using `--group test` as the dependency selector
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn remove_production_dependency_with_uv_dev() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        dependencies = ["anyio"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.remove().args(["anyio", "--frozen"]).env(EnvVars::UV_DEV, "1"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: The dependency `anyio` could not be found in `tool.uv.dev-dependencies` or `tool.uv.dependency-groups.dev`
+
+    hint: Re-run the command for `anyio` alone with `UV_DEV` unset and no dependency selector
     ");
 
     Ok(())
