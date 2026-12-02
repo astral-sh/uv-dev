@@ -42,9 +42,16 @@ pub async fn list(
             .filter_map(|script| match script {
                 Ok(script) => Some(Ok(script)),
                 Err(ScriptDiscoveryError::Parse { path, source }) => {
-                    warn_user!(
-                        "Skipping invalid PEP 723 script `{}`: {source}",
-                        path.simplified_display()
+                    uv_warnings::warn_user_with_chain!(
+                        anyhow::Error::from(source)
+                            .context(format!(
+                                "Skipping invalid PEP 723 script `{}`",
+                                path.simplified_display()
+                            ))
+                            .as_ref(),
+                        uv_errors::Hints::none(),
+                        uv_errors::ErrorOptions::default()
+                            .with_diagnostic(uv_command_support::diagnostic_for_error),
                     );
                     None
                 }
