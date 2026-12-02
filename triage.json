@@ -1,0 +1,59 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 2166,
+        "title": "ci(install): uv reads a CDN error page as the infra2-sdk wheel and the job fails",
+        "url": "https://github.com/wangzitian0/infra2/issues/2166",
+        "state": "open",
+        "reason": "wangzitian0/infra2#2166 records the same `uv sync --locked` failure and exact ZIP header bytes. It does not establish the HTTP status received by the failing CI request and tracks downstream mitigations rather than a fix in uv."
+      },
+      {
+        "kind": "pull_request",
+        "number": 15617,
+        "title": "Add test case for status code retries",
+        "url": "https://github.com/astral-sh/uv/pull/15617",
+        "state": "merged",
+        "reason": "astral-sh/uv#15617 added retry parity coverage for registered HTTP codes and `420`. Its test iterates over `100..599`, so it does not cover `618` or other `600`–`999` responses."
+      },
+      {
+        "kind": "pull_request",
+        "number": 13897,
+        "title": "Show retries for HTTP status code errors",
+        "url": "https://github.com/astral-sh/uv/pull/13897",
+        "state": "merged",
+        "reason": "astral-sh/uv#13897 added retry counts to cached-client HTTP errors, but the diagnostic still depends on `error_for_status_ref()` returning an error. That method does not flag `618`."
+      },
+      {
+        "kind": "issue",
+        "number": 13737,
+        "title": "`uv pip install` not respecting `index.authenticate` on followup requests",
+        "url": "https://github.com/astral-sh/uv/issues/13737",
+        "state": "closed",
+        "reason": "astral-sh/uv#13737 likewise reported an error page reaching the wheel parser, but the server returned HTTP `200`. The fix in astral-sh/uv#13743 propagates authentication to the file URL rather than changing status validation or retries."
+      },
+      {
+        "kind": "issue",
+        "number": 15056,
+        "title": "HTTP/2 Connection Issues with uv 0.8.4",
+        "url": "https://github.com/astral-sh/uv/issues/15056",
+        "state": "closed",
+        "reason": "A maintainer discussed retrying the registry’s unregistered `420`, which is still in the `4xx` range. The linked fixes astral-sh/uv#15079 and astral-sh/uv#15111 addressed HTTP/2 behavior, not responses above `599`."
+      },
+      {
+        "kind": "issue",
+        "number": 11636,
+        "title": "`uv pip install -r requirements.txt` flakiness with `datashader` and `llvmlite` packages",
+        "url": "https://github.com/astral-sh/uv/issues/11636",
+        "state": "open",
+        "reason": "astral-sh/uv#11636 reports intermittent wheel installation failures with the same `Failed to read from zip file` text. The discussion and diagnostic change in astral-sh/uv#15626 do not establish a response status or the same cause."
+      }
+    ],
+    "search_scope": "Used authenticated GitHub CLI searches for open and closed uv issues and open, closed, and merged PRs. Searched separately for `618`, `503`, the exact ZIP errors and header bytes, the status-check and retry identifiers, and broader terms for invalid HTTP statuses, error pages read as wheels, release-asset failures, and download retries. The PR index omitted known matches, so repository PR titles were scanned across all states, open PR descriptions were checked, and candidate comments and linked fixes were reviewed against the reported releases. Ruled out astral-sh/uv#3687 (private-index authentication), astral-sh/uv#8031 (ZIP64 parsing), astral-sh/uv#22672 (dropped GET/HEAD dispatch tasks rather than an HTTP response), and astral-sh/uv#23332 (ZIP compressed-size validation)."
+  },
+  "type": "bug",
+  "type_reason": "The current download path does not retry `618` or report it as an HTTP error. It passes the response body to the wheel reader, which produces a misleading ZIP diagnostic. No upstream duplicate or earlier fix for this status range was found.",
+  "summary": "The closest upstream work covers HTTP status diagnostics, retry coverage, and similar ZIP failures, but none tracks `618` reaching the wheel reader without a retry. The linked downstream report has the same ZIP header bytes but did not capture the failing response status.",
+  "draft_response": "Your local `618` versus `503` comparison isolates a bug in uv’s download path. The HTTP client returns `618` without flagging it as a status error, and the retry policy doesn’t treat it as transient. That lets the error page reach the wheel reader, which explains the ZIP diagnostic. The next step is to add a regression test and handle invalid `600`–`999` download responses like server errors, reporting the original status if retries are exhausted."
+}
