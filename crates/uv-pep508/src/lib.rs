@@ -142,6 +142,11 @@ impl<T: Pep508Url> Pep508Error<T> {
         }
     }
 
+    /// The parser explanation without the underlined input.
+    pub fn diagnostic_message(&self) -> String {
+        self.diagnostic_text().0
+    }
+
     /// The parser explanation and its corresponding input, with credentials masked.
     fn diagnostic_text(&self) -> (String, Cow<'_, str>) {
         let input = redact_requirement_urls(&self.input);

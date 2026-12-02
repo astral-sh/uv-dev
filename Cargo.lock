@@ -6306,6 +6306,7 @@ dependencies = [
  "uv-fs",
  "uv-pypi-types",
  "uv-redacted",
+ "uv-requirements-txt",
  "uv-scripts",
  "uv-settings",
  "uv-shell",

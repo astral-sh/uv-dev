@@ -101,7 +101,7 @@ impl fmt::Debug for SourceFile {
 
 /// An annotation on a byte range in a [`SourceFile`].
 #[derive(Clone, Debug)]
-struct SourceAnnotation<'a> {
+pub struct SourceAnnotation<'a> {
     range: Range<usize>,
     label: Option<Cow<'a, str>>,
     kind: AnnotationKind,
@@ -109,7 +109,7 @@ struct SourceAnnotation<'a> {
 
 impl SourceAnnotation<'_> {
     /// Identify the source text responsible for the diagnostic.
-    fn primary(range: Range<usize>) -> Self {
+    pub fn primary(range: Range<usize>) -> Self {
         Self {
             range,
             label: None,
@@ -118,8 +118,7 @@ impl SourceAnnotation<'_> {
     }
 
     /// Identify related source text that helps explain the diagnostic.
-    #[cfg(test)]
-    fn secondary(range: Range<usize>) -> Self {
+    pub fn secondary(range: Range<usize>) -> Self {
         Self {
             range,
             label: None,
@@ -128,11 +127,10 @@ impl SourceAnnotation<'_> {
     }
 }
 
-#[cfg(test)]
 impl<'a> SourceAnnotation<'a> {
     /// Describe why the source text is highlighted.
     #[must_use]
-    fn with_label(mut self, label: impl Into<Cow<'a, str>>) -> Self {
+    pub fn with_label(mut self, label: impl Into<Cow<'a, str>>) -> Self {
         self.label = Some(label.into());
         self
     }
@@ -153,7 +151,7 @@ pub struct SourceSnippet<'a> {
 
 impl<'a> SourceSnippet<'a> {
     /// Refer to a source without inventing a location within it.
-    fn new(source: SourceFile) -> Self {
+    pub fn new(source: SourceFile) -> Self {
         Self {
             source,
             annotations: Vec::new(),
@@ -186,7 +184,7 @@ impl<'a> SourceSnippet<'a> {
 
     /// Add a primary or secondary source annotation.
     #[must_use]
-    fn with_annotation(mut self, annotation: SourceAnnotation<'a>) -> Self {
+    pub fn with_annotation(mut self, annotation: SourceAnnotation<'a>) -> Self {
         self.annotations.push(annotation);
         self
     }
@@ -203,9 +201,8 @@ impl<'a> SourceSnippet<'a> {
     ///
     /// The first valid primary annotation determines the location, or the first valid annotation
     /// when there is no primary annotation. Invalid ranges still fall back to the source name.
-    #[cfg(test)]
     #[must_use]
-    fn without_source_text(mut self) -> Self {
+    pub fn without_source_text(mut self) -> Self {
         self.show_source = false;
         self
     }
