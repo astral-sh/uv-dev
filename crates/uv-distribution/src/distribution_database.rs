@@ -524,7 +524,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
                 let cache_entry = self.build_context.cache().entry(
                     CacheBucket::Wheels,
                     WheelCache::Git(&wheel.url, git_sha.as_short_str()).root(),
-                    wheel.filename.cache_stem(),
+                    wheel.filename.stem(),
                 );
 
                 let install_path = fetch.path().join(&wheel.install_path);

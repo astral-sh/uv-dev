@@ -777,9 +777,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
 
         Ok(BuiltWheelMetadata {
             path: cache_shard.join(&disk_filename).into_boxed_path(),
-            target: cache_shard
-                .join(wheel_filename.cache_stem())
-                .into_boxed_path(),
+            target: cache_shard.join(wheel_filename.stem()).into_boxed_path(),
             filename: wheel_filename,
             hashes: revision.into_hashes(),
             cache_info,
@@ -1178,7 +1176,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
 
         Ok(BuiltWheelMetadata {
             path: cache_shard.join(&disk_filename).into_boxed_path(),
-            target: cache_shard.join(filename.cache_stem()).into_boxed_path(),
+            target: cache_shard.join(filename.stem()).into_boxed_path(),
             filename,
             hashes: revision.into_hashes(),
             cache_info,
@@ -1499,7 +1497,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
 
         Ok(BuiltWheelMetadata {
             path: cache_shard.join(&disk_filename).into_boxed_path(),
-            target: cache_shard.join(filename.cache_stem()).into_boxed_path(),
+            target: cache_shard.join(filename.stem()).into_boxed_path(),
             filename,
             hashes: revision.into_hashes(),
             cache_info,
@@ -1985,7 +1983,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
 
         Ok(BuiltWheelMetadata {
             path: cache_shard.join(&disk_filename).into_boxed_path(),
-            target: cache_shard.join(filename.cache_stem()).into_boxed_path(),
+            target: cache_shard.join(filename.stem()).into_boxed_path(),
             filename,
             hashes: revision.into_hashes(),
             cache_info: CacheInfo::default(),
@@ -2253,7 +2251,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
 
         Ok(BuiltWheelMetadata {
             path: cache_shard.join(&disk_filename).into_boxed_path(),
-            target: cache_shard.join(filename.cache_stem()).into_boxed_path(),
+            target: cache_shard.join(filename.stem()).into_boxed_path(),
             filename,
             hashes,
             cache_info,

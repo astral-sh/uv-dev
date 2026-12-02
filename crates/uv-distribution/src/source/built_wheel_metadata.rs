@@ -86,7 +86,7 @@ impl BuiltWheelFile {
         let filename = path.file_name()?.to_str()?;
         let filename = WheelFilename::from_str(filename).ok()?;
         Some(Self {
-            target: cache_shard.join(filename.cache_stem()).into_boxed_path(),
+            target: cache_shard.join(filename.stem()).into_boxed_path(),
             path: path.into_boxed_path(),
             filename,
         })
