@@ -3090,9 +3090,8 @@ fn tool_run_verbose_hint_install_failure() -> Result<()> {
     error: Failed to run tool
       cause: Failed to build `broken-tool @ file://[TEMP_DIR]/broken-tool`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `backend.build_wheel` failed (exit status: 1)
-
-    hint: Build failures usually indicate a problem with the package or the build environment
 
     hint: You provided `--verbose` to `broken-tool`. Did you mean to provide it to `uv tool run`? e.g., `uv tool run --verbose broken-tool`
     ");

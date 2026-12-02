@@ -39340,6 +39340,7 @@ fn lock_derivation_chain_prod() -> Result<()> {
     ----- stderr -----
     error: Failed to build `wsgiref==0.1.2`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `setuptools.build_meta:__legacy__.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
@@ -39361,8 +39362,6 @@ fn lock_derivation_chain_prod() -> Result<()> {
              SyntaxError: Missing parentheses in call to 'print'. Did you mean print(...)?
 
     hint: `wsgiref` (v0.1.2) was included because `project` (v0.1.0) depends on `wsgiref==0.1.2`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     "#);
 
     Ok(())
@@ -39390,6 +39389,7 @@ fn lock_derivation_chain_extra() -> Result<()> {
     ----- stderr -----
     error: Failed to build `wsgiref==0.1.2`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `setuptools.build_meta:__legacy__.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
@@ -39411,8 +39411,6 @@ fn lock_derivation_chain_extra() -> Result<()> {
              SyntaxError: Missing parentheses in call to 'print'. Did you mean print(...)?
 
     hint: `wsgiref` (v0.1.2) was included because `project[wsgi]` (v0.1.0) depends on `wsgiref>=0.1`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     "#);
 
     Ok(())
@@ -39442,6 +39440,7 @@ fn lock_derivation_chain_group() -> Result<()> {
     ----- stderr -----
     error: Failed to build `wsgiref==0.1.2`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `setuptools.build_meta:__legacy__.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
@@ -39463,8 +39462,6 @@ fn lock_derivation_chain_group() -> Result<()> {
              SyntaxError: Missing parentheses in call to 'print'. Did you mean print(...)?
 
     hint: `wsgiref` (v0.1.2) was included because `project:wsgi` (v0.1.0) depends on `wsgiref`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     "#);
 
     Ok(())
@@ -39505,6 +39502,7 @@ fn lock_derivation_chain_extended() -> Result<()> {
     ----- stderr -----
     error: Failed to build `wsgiref==0.1.2`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `setuptools.build_meta:__legacy__.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
@@ -39526,8 +39524,6 @@ fn lock_derivation_chain_extended() -> Result<()> {
              SyntaxError: Missing parentheses in call to 'print'. Did you mean print(...)?
 
     hint: `wsgiref` (v0.1.2) was included because `project` (v0.1.0) depends on `child` (v0.1.0) which depends on `wsgiref>=0.1, <0.2`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     "#);
 
     Ok(())

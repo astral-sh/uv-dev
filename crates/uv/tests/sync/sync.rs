@@ -3646,6 +3646,7 @@ fn sync_build_isolation_package() -> Result<()> {
     Resolved 2 packages in [TIME]
     error: Failed to build `source-distribution @ https://files.pythonhosted.org/packages/10/1f/57aa4cce1b1abf6b433106676e15f9fa2c92ed2bd4cf77c3b50a9e9ac773/source_distribution-0.0.1.tar.gz`
       cause: The build backend returned an error
+      info: This error likely indicates that `source-distribution` depends on `hatchling`, but doesn't declare it as a build dependency
       cause: Call to `hatchling.build.build_wheel` failed (exit status: 1)
 
              [stderr]
@@ -3655,12 +3656,12 @@ fn sync_build_isolation_package() -> Result<()> {
 
     hint: `source-distribution` was included because `project` (v0.1.0) depends on `source-distribution`
 
-    hint: This error likely indicates that `source-distribution` depends on `hatchling`, but doesn't declare it as a build dependency. If `source-distribution` is a first-party package, consider adding `hatchling` to its `build-system.requires`. Otherwise, either add it to your `pyproject.toml` under:
+    hint: If `source-distribution` is a first-party package, add `hatchling` to its `build-system.requires`. Otherwise, add it to the project's `pyproject.toml` or the script's inline metadata under:
 
     [tool.uv.extra-build-dependencies]
     source-distribution = ["hatchling"]
 
-    or `uv pip install hatchling` into the environment and re-run with `--no-build-isolation`.
+    Alternatively, install `hatchling` into the environment used by the original command and re-run that command with `--no-build-isolation`.
     "#);
 
     // Install `hatchling` for `source-distribution`.
@@ -3726,6 +3727,7 @@ fn sync_build_isolation_package_order() -> Result<()> {
     Resolved 2 packages in [TIME]
     error: Failed to build `source-distribution @ https://files.pythonhosted.org/packages/10/1f/57aa4cce1b1abf6b433106676e15f9fa2c92ed2bd4cf77c3b50a9e9ac773/source_distribution-0.0.1.tar.gz`
       cause: The build backend returned an error
+      info: This error likely indicates that `source-distribution` depends on `hatchling`, but doesn't declare it as a build dependency
       cause: Call to `hatchling.build.build_wheel` failed (exit status: 1)
 
              [stderr]
@@ -3735,12 +3737,12 @@ fn sync_build_isolation_package_order() -> Result<()> {
 
     hint: `source-distribution` was included because `project` (v0.1.0) depends on `source-distribution`
 
-    hint: This error likely indicates that `source-distribution` depends on `hatchling`, but doesn't declare it as a build dependency. If `source-distribution` is a first-party package, consider adding `hatchling` to its `build-system.requires`. Otherwise, either add it to your `pyproject.toml` under:
+    hint: If `source-distribution` is a first-party package, add `hatchling` to its `build-system.requires`. Otherwise, add it to the project's `pyproject.toml` or the script's inline metadata under:
 
     [tool.uv.extra-build-dependencies]
     source-distribution = ["hatchling"]
 
-    or `uv pip install hatchling` into the environment and re-run with `--no-build-isolation`.
+    Alternatively, install `hatchling` into the environment used by the original command and re-run that command with `--no-build-isolation`.
     "#);
 
     // Add `hatchling`.
@@ -3891,6 +3893,7 @@ fn sync_build_isolation_extra() -> Result<()> {
     Installed [N] packages in [TIME]
     error: Failed to build `source-distribution @ https://files.pythonhosted.org/packages/10/1f/57aa4cce1b1abf6b433106676e15f9fa2c92ed2bd4cf77c3b50a9e9ac773/source_distribution-0.0.1.tar.gz`
       cause: The build backend returned an error
+      info: This error likely indicates that `source-distribution` depends on `hatchling`, but doesn't declare it as a build dependency
       cause: Call to `hatchling.build.build_wheel` failed (exit status: 1)
 
              [stderr]
@@ -3900,12 +3903,12 @@ fn sync_build_isolation_extra() -> Result<()> {
 
     hint: `source-distribution` was included because `project[compile]` (v0.1.0) depends on `source-distribution`
 
-    hint: This error likely indicates that `source-distribution` depends on `hatchling`, but doesn't declare it as a build dependency. If `source-distribution` is a first-party package, consider adding `hatchling` to its `build-system.requires`. Otherwise, either add it to your `pyproject.toml` under:
+    hint: If `source-distribution` is a first-party package, add `hatchling` to its `build-system.requires`. Otherwise, add it to the project's `pyproject.toml` or the script's inline metadata under:
 
     [tool.uv.extra-build-dependencies]
     source-distribution = ["hatchling"]
 
-    or `uv pip install hatchling` into the environment and re-run with `--no-build-isolation`.
+    Alternatively, install `hatchling` into the environment used by the original command and re-run that command with `--no-build-isolation`.
     "#);
 
     // Running `uv sync` with `--all-extras` should succeed, because we install the build dependencies
@@ -4022,14 +4025,13 @@ fn sync_extra_build_dependencies() -> Result<()> {
     Resolved [N] packages in [TIME]
     error: Failed to build `child @ file://[TEMP_DIR]/child`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `build_backend.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
              Missing `anyio` module
 
     hint: `child` was included because `parent` (v0.1.0) depends on `child`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     ");
 
     // Adding `extra-build-dependencies` should solve the issue
@@ -4089,14 +4091,13 @@ fn sync_extra_build_dependencies() -> Result<()> {
     Resolved [N] packages in [TIME]
     error: Failed to build `child @ file://[TEMP_DIR]/child`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `build_backend.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
              Missing `anyio` module
 
     hint: `child` was included because `parent` (v0.1.0) depends on `child`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     ");
 
     // Write a test package that arbitrarily bans `anyio` at build time
@@ -4155,14 +4156,13 @@ fn sync_extra_build_dependencies() -> Result<()> {
     Resolved [N] packages in [TIME]
     error: Failed to build `bad-child @ file://[TEMP_DIR]/bad_child`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `build_backend.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
              Found `anyio` module
 
     hint: `bad-child` was included because `parent` (v0.1.0) depends on `bad-child`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     ");
 
     // But `anyio` is not provided to `bad_child` if scoped to `child`
@@ -4244,12 +4244,11 @@ fn sync_extra_build_dependencies_setuptools_legacy() -> Result<()> {
     ----- stderr -----
     error: Failed to build `child @ file://[TEMP_DIR]/child`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `setuptools.build_meta:__legacy__.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
              Missing `anyio` module
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     ");
 
     // Adding `extra-build-dependencies` should solve the issue
@@ -4343,14 +4342,13 @@ fn sync_extra_build_dependencies_setuptools() -> Result<()> {
     Resolved [N] packages in [TIME]
     error: Failed to build `child @ file://[TEMP_DIR]/child`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `setuptools.build_meta.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
              Missing `anyio` module
 
     hint: `child` was included because `parent` (v0.1.0) depends on `child`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     ");
 
     // Adding `extra-build-dependencies` should solve the issue
@@ -4524,14 +4522,13 @@ fn sync_extra_build_dependencies_index() -> Result<()> {
     Resolved [N] packages in [TIME]
     error: Failed to build `child @ file://[TEMP_DIR]/child`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `build_backend.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
              Expected `anyio` version 3.0 but got 4.3.0
 
     hint: `child` was included because `parent` (v0.1.0) depends on `child`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     ");
 
     // Ensure that we're resolving to `4.3.0`, the "latest" on PyPI.
@@ -4573,14 +4570,13 @@ fn sync_extra_build_dependencies_index() -> Result<()> {
     Resolved [N] packages in [TIME]
     error: Failed to build `child @ file://[TEMP_DIR]/child`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `build_backend.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
              Expected `anyio` version 4.3 but got 3.5.0
 
     hint: `child` was included because `parent` (v0.1.0) depends on `child`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     ");
 
     uv_snapshot!(context.filters(), context.sync()
@@ -4664,14 +4660,13 @@ fn sync_extra_build_dependencies_sources_from_child() -> Result<()> {
     Resolved [N] packages in [TIME]
     error: Failed to build `child @ file://[TEMP_DIR]/child`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `build_backend.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
              Found system anyio instead of local anyio
 
     hint: `child` was included because `project` (v0.1.0) depends on `child`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     ");
 
     Ok(())
@@ -4728,6 +4723,7 @@ fn sync_build_dependencies_module_error_hints() -> Result<()> {
     Resolved [N] packages in [TIME]
     error: Failed to build `child @ file://[TEMP_DIR]/child`
       cause: The build backend returned an error
+      info: This error likely indicates that `child@0.1.0` depends on `a`, but doesn't declare it as a build dependency
       cause: Call to `build_backend.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
@@ -4739,12 +4735,12 @@ fn sync_build_dependencies_module_error_hints() -> Result<()> {
 
     hint: `child` was included because `parent` (v0.1.0) depends on `child`
 
-    hint: This error likely indicates that `child@0.1.0` depends on `a`, but doesn't declare it as a build dependency. If `child` is a first-party package, consider adding `a` to its `build-system.requires`. Otherwise, either add it to your `pyproject.toml` under:
+    hint: If `child` is a first-party package, add `a` to its `build-system.requires`. Otherwise, add it to the project's `pyproject.toml` or the script's inline metadata under:
 
     [tool.uv.extra-build-dependencies]
     child = ["a"]
 
-    or `uv pip install a` into the environment and re-run with `--no-build-isolation`.
+    Alternatively, install `a` into the environment used by the original command and re-run that command with `--no-build-isolation`.
     "#);
 
     // Adding `extra-build-dependencies` should solve the issue
@@ -4789,6 +4785,7 @@ fn sync_build_dependencies_module_error_hints() -> Result<()> {
     Resolved [N] packages in [TIME]
     error: Failed to build `child @ file://[TEMP_DIR]/child`
       cause: The build backend returned an error
+      info: This error likely indicates that `child@0.1.0` depends on `scikit-learn`, but doesn't declare it as a build dependency
       cause: Call to `build_backend.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
@@ -4800,12 +4797,12 @@ fn sync_build_dependencies_module_error_hints() -> Result<()> {
 
     hint: `child` was included because `parent` (v0.1.0) depends on `child`
 
-    hint: This error likely indicates that `child@0.1.0` depends on `scikit-learn`, but doesn't declare it as a build dependency. If `child` is a first-party package, consider adding `scikit-learn` to its `build-system.requires`. Otherwise, either add it to your `pyproject.toml` under:
+    hint: If `child` is a first-party package, add `scikit-learn` to its `build-system.requires`. Otherwise, add it to the project's `pyproject.toml` or the script's inline metadata under:
 
     [tool.uv.extra-build-dependencies]
     child = ["scikit-learn"]
 
-    or `uv pip install scikit-learn` into the environment and re-run with `--no-build-isolation`.
+    Alternatively, install `scikit-learn` into the environment used by the original command and re-run that command with `--no-build-isolation`.
     "#);
 
     Ok(())
@@ -8282,12 +8279,11 @@ fn sync_extra_build_dependencies_script() -> Result<()> {
     Resolved [N] packages in [TIME]
     error: Failed to build `child @ file://[TEMP_DIR]/child`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `build_backend.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
              Missing `anyio` module
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     ");
 
     // Add extra build dependencies to the script
@@ -12320,6 +12316,7 @@ fn sync_derivation_chain() -> Result<()> {
     Resolved 2 packages in [TIME]
     error: Failed to build `wsgiref==0.1.2`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `setuptools.build_meta:__legacy__.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
@@ -12341,8 +12338,6 @@ fn sync_derivation_chain() -> Result<()> {
              SyntaxError: Missing parentheses in call to 'print'. Did you mean print(...)?
 
     hint: `wsgiref` (v0.1.2) was included because `project` (v0.1.0) depends on `wsgiref`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     "#);
 
     Ok(())
@@ -12375,6 +12370,7 @@ fn sync_derivation_chain_extra() -> Result<()> {
     Resolved 2 packages in [TIME]
     error: Failed to build `wsgiref==0.1.2`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `setuptools.build_meta:__legacy__.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
@@ -12396,8 +12392,6 @@ fn sync_derivation_chain_extra() -> Result<()> {
              SyntaxError: Missing parentheses in call to 'print'. Did you mean print(...)?
 
     hint: `wsgiref` (v0.1.2) was included because `project[wsgi]` (v0.1.0) depends on `wsgiref`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     "#);
 
     Ok(())
@@ -12432,6 +12426,7 @@ fn sync_derivation_chain_group() -> Result<()> {
     Resolved 2 packages in [TIME]
     error: Failed to build `wsgiref==0.1.2`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `setuptools.build_meta:__legacy__.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
@@ -12453,8 +12448,6 @@ fn sync_derivation_chain_group() -> Result<()> {
              SyntaxError: Missing parentheses in call to 'print'. Did you mean print(...)?
 
     hint: `wsgiref` (v0.1.2) was included because `project:wsgi` (v0.1.0) depends on `wsgiref`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     "#);
 
     Ok(())
@@ -16724,14 +16717,13 @@ fn sync_build_dependencies_respect_locked_versions() -> Result<()> {
     Resolved [N] packages in [TIME]
     error: Failed to build `child @ file://[TEMP_DIR]/child`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `build_backend.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
              Expected `a` version 0.1 but got 0.3.0
 
     hint: `child` was included because `parent` (v0.1.0) depends on `child`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     ");
 
     // Now constrain the `a` build dependency to match the runtime
@@ -16783,14 +16775,13 @@ fn sync_build_dependencies_respect_locked_versions() -> Result<()> {
     Resolved [N] packages in [TIME]
     error: Failed to build `child @ file://[TEMP_DIR]/child`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `build_backend.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
              Expected `a` version 0.2 but got 0.1.0
 
     hint: `child` was included because `parent` (v0.1.0) depends on `child`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     ");
 
     uv_snapshot!(context.filters(), context.sync().arg("--index-url").arg(server.index_url())
@@ -16933,12 +16924,11 @@ fn sync_extra_build_variables() -> Result<()> {
     Resolved [N] packages in [TIME]
     error: Failed to build `parent @ file://[TEMP_DIR]/`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `build_backend.get_requires_for_build_editable` failed (exit status: 1)
 
              [stderr]
              Expected `anyio` version 3.0 but got 4.3.0
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     ");
 
     // Set the variable in TOML (to an incorrect value).
@@ -16963,12 +16953,11 @@ fn sync_extra_build_variables() -> Result<()> {
     Resolved [N] packages in [TIME]
     error: Failed to build `parent @ file://[TEMP_DIR]/`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `build_backend.get_requires_for_build_editable` failed (exit status: 1)
 
              [stderr]
              Expected `anyio` version 3.0 but got 4.3.0
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     ");
 
     // Set the variable in TOML (to a correct value).
