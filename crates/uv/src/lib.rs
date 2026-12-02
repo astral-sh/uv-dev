@@ -39,7 +39,7 @@ use uv_cli::{
     TopLevelArgs, WorkspaceCommand, WorkspaceNamespace, compat::CompatArgs, options::ArgumentError,
 };
 use uv_client::BaseClientBuilder;
-use uv_command_support::{ExitStatus, Printer, UvError};
+use uv_command_support::{ExitStatus, Printer, ReportWriter, UvError};
 use uv_configuration::{PythonUpgrade, PythonUpgradeSource, ToolRunCommand};
 use uv_flags::EnvironmentFlags;
 use uv_fs::{CWD, Simplified, normalize_path};
@@ -64,6 +64,7 @@ use crate::commands::{ParsedRunCommand, RunCommand, ScriptPath};
 mod commands;
 #[cfg(not(feature = "self-update"))]
 mod install_source;
+mod jsonl;
 mod logging;
 
 /// Construct the shared HTTP client builder from the resolved global settings.
@@ -132,6 +133,20 @@ impl uv_errors::Hinted for ExternallyInstalledError {
 #[instrument(skip_all)]
 #[doc(hidden)]
 pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Result<ExitStatus> {
+    let stream = jsonl::Stream::for_command(&cli);
+    let pending = stream.as_ref().map(|stream| &stream.pending);
+    let result = Box::pin(run_inner(cli, global_initialization, pending)).await;
+    if let Some(stream) = stream {
+        stream.finish(&result)?;
+    }
+    result
+}
+
+async fn run_inner(
+    cli: Cli,
+    global_initialization: GlobalInitialization,
+    pending: Option<&uv_command_support::report::PendingReport>,
+) -> Result<ExitStatus> {
     let config_discovery = ConfigDiscovery::from_args(cli.top_level.no_config);
 
     // Configure color before resolving settings so argument errors retain their styling.
@@ -545,6 +560,8 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
         }
     }
 
+    let jsonl_output = pending.is_some();
+
     // Resolve the cache settings.
     let cache_settings =
         CacheSettings::resolve(*cli.top_level.cache_args, filesystem.as_ref(), &environment);
@@ -565,12 +582,20 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
 
     // Configure the `Printer`, which controls user-facing output in the CLI.
     let printer = Printer::new(globals.quiet, globals.verbose, globals.no_progress);
+    let writer = ReportWriter::new(printer, pending);
 
     // Configure the `warn!` macros, which control user-facing warnings in the CLI.
     if globals.quiet > 0 {
         uv_warnings::disable();
     } else {
         uv_warnings::enable();
+    }
+
+    if jsonl_output && !globals.preview.is_enabled(PreviewFeature::Jsonl) {
+        warn_user!(
+            "The JSONL output format is experimental and the schema may change without warning. Pass `--preview-features {}` to disable this warning.",
+            PreviewFeature::Jsonl
+        );
     }
 
     anstream::ColorChoice::write_global(globals.color.into());
@@ -1279,7 +1304,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 args.settings.python_platform.as_ref(),
                 &args.settings.dependency_metadata,
                 &cache,
-                printer,
+                writer,
             )
         }
         Commands::Pip(PipNamespace {
@@ -1477,7 +1502,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 filesystem,
                 cache,
                 &workspace_cache,
-                printer,
+                writer,
             ))
             .await
         }
@@ -1506,16 +1531,14 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                     output_format,
                 },
         }) => {
-            commands::self_version(short, output_format, printer)?;
+            commands::self_version(short, output_format, writer)?;
             Ok(ExitStatus::Success)
         }
         #[cfg(not(feature = "self-update"))]
-        Commands::Self_(_) => {
-            return Err(ExternallyInstalledError {
-                install_source: InstallSource::detect(),
-            }
-            .into());
+        Commands::Self_(_) => Err(ExternallyInstalledError {
+            install_source: InstallSource::detect(),
         }
+        .into()),
         Commands::GenerateShellCompletion(args) => {
             args.shell.generate(&mut Cli::command(), &mut stdout());
             Ok(ExitStatus::Success)
@@ -1769,7 +1792,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 client_builder.subcommand(vec!["tool".to_owned(), "list".to_owned()]),
                 globals.concurrency,
                 &cache,
-                printer,
+                writer,
                 globals.preview,
             )
             .await
@@ -1793,7 +1816,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 client_builder.subcommand(vec!["tool".to_owned(), "audit".to_owned()]),
                 globals.concurrency,
                 &cache,
-                printer,
+                writer,
                 globals.preview,
             )
             .await
@@ -1881,7 +1904,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 globals.python_downloads,
                 &client_builder.subcommand(vec!["python".to_owned(), "list".to_owned()]),
                 &cache,
-                printer,
+                writer,
             )
             .await
         }
@@ -2142,8 +2165,9 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                     config_discovery,
                     &cache,
                     &workspace_cache,
-                    printer,
+                    writer,
                     globals.preview,
+                    args.output_format,
                 ))
                 .await
             }
@@ -2272,8 +2296,9 @@ async fn run_project(
     filesystem: Option<FilesystemOptions>,
     cache: Cache,
     workspace_cache: &WorkspaceCache,
-    printer: Printer,
+    writer: ReportWriter<'_>,
 ) -> Result<ExitStatus> {
+    let printer = writer.printer();
     // Write out any resolved settings.
     macro_rules! show_settings {
         ($arg:expr) => {
@@ -2462,7 +2487,7 @@ async fn run_project(
                 config_discovery,
                 &cache,
                 workspace_cache,
-                printer,
+                writer,
                 globals.preview,
                 args.output_format,
                 args.malware_settings,
@@ -2518,7 +2543,7 @@ async fn run_project(
                 config_discovery,
                 &cache,
                 workspace_cache,
-                printer,
+                writer,
                 globals.preview,
             ))
             .await
@@ -2787,7 +2812,7 @@ async fn run_project(
                 config_discovery,
                 &cache,
                 workspace_cache,
-                printer,
+                writer,
                 globals.preview,
                 args.malware_settings,
             ))
@@ -3012,7 +3037,7 @@ async fn run_project(
                 config_discovery,
                 cache,
                 workspace_cache,
-                printer,
+                writer,
                 globals.preview,
                 args.output_format,
                 args.service_format,
@@ -3156,30 +3181,20 @@ where
                 Err(err) if err.is::<ArgumentError>() => UvError::argument(err),
                 Err(err) => UvError::unexpected(err),
             };
-            match error {
-                UvError::User(err) => {
-                    commands::diagnostics::write_error_chain(&err, printer)
-                        .expect("writing to stderr should not fail");
-                    ExitStatus::Failure.into()
-                }
-                UvError::Argument(err) => {
-                    commands::diagnostics::write_error_chain(&err, printer)
-                        .expect("writing to stderr should not fail");
-                    ExitStatus::Error.into()
-                }
-                UvError::Unexpected(err) => {
-                    trace!(
-                        "Error chain:\n{}",
-                        uv_errors::debug_error_chain(err.as_ref())
-                    );
-                    if err.backtrace().status() == std::backtrace::BacktraceStatus::Captured {
-                        trace!("Error backtrace:\n{}", err.backtrace());
-                    }
-                    commands::diagnostics::write_error_chain(&err, printer)
-                        .expect("writing to stderr should not fail");
-                    ExitStatus::Error.into()
+            let status = error.exit_status();
+            if let UvError::Unexpected(err) = &error {
+                trace!(
+                    "Error chain:\n{}",
+                    uv_errors::debug_error_chain(err.as_ref())
+                );
+                if err.backtrace().status() == std::backtrace::BacktraceStatus::Captured {
+                    trace!("Error backtrace:\n{}", err.backtrace());
                 }
             }
+            let (UvError::User(err) | UvError::Argument(err) | UvError::Unexpected(err)) = error;
+            commands::diagnostics::write_error_chain(&err, printer)
+                .expect("writing to stderr should not fail");
+            status.into()
         }
     }
 }

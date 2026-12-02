@@ -17,10 +17,11 @@ use uv_configuration::RequirementsInput;
 use uv_configuration::{
     AddBoundsKind, AnnotationStyle, AuditOutputFormat, AuthorFrom, ColorChoice,
     ExcludeNewerPackageEntry, ExportFormat, ForkStrategy, IndexStrategy, KeyringProviderType,
-    ListFormat, MetadataOutputVersion, PackageNameSpecifier, PipCompileFormat, PipInstallFormat,
-    PrereleaseMode, PrereleasePackageEntry, ProjectBuildBackend, PythonListFormat,
-    ReportOutputFormat, ResolutionMode, SyncFormat, TargetTriple, TreeFormat, TrustedHost,
-    TrustedPublishing, VersionBump, VersionBumpSpec, VersionControlSystem, VersionFormat,
+    ListFormat, MetadataOutputFormat, MetadataOutputVersion, PackageNameSpecifier,
+    PipCompileFormat, PipInstallFormat, PrereleaseMode, PrereleasePackageEntry,
+    ProjectBuildBackend, PythonListFormat, ReportOutputFormat, ResolutionMode, SyncFormat,
+    TargetTriple, TreeFormat, TrustedHost, TrustedPublishing, VersionBump, VersionBumpSpec,
+    VersionControlSystem, VersionFormat,
 };
 use uv_distribution_types::{
     ConfigSettingEntry, ConfigSettingPackageEntry, ExcludeNewerOverride, Index, IndexName,
@@ -87,6 +88,84 @@ pub struct Cli {
 
     #[command(flatten)]
     pub top_level: TopLevelArgs,
+}
+
+/// How a command represents a negative result in its terminal JSONL record.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum JsonlMode {
+    /// A completed check can return a nonzero exit code to indicate findings.
+    Check,
+    /// An unsuccessful operation is a failure, even if it produced a partial report.
+    Operation,
+}
+
+impl Cli {
+    /// Select the JSONL mode before setup, so setup failures also produce a record.
+    pub fn jsonl_mode(&self) -> Option<JsonlMode> {
+        use JsonlMode::{Check, Operation};
+
+        match &*self.command {
+            Commands::Project(command) => match &**command {
+                ProjectCommand::Lock(args) => {
+                    matches!(args.output_format, ReportOutputFormat::Jsonl).then_some(Check)
+                }
+                ProjectCommand::Sync(args) => matches!(args.output_format, SyncFormat::Jsonl)
+                    .then_some(if args.check { Check } else { Operation }),
+                ProjectCommand::Version(args) => {
+                    matches!(args.output_format, VersionFormat::Jsonl).then_some(Operation)
+                }
+                ProjectCommand::Audit(args) => {
+                    matches!(args.audit.output_format, AuditOutputFormat::Jsonl).then_some(Check)
+                }
+                ProjectCommand::Add(_)
+                | ProjectCommand::Remove(_)
+                | ProjectCommand::Upgrade(_)
+                | ProjectCommand::Export(_)
+                | ProjectCommand::Tree(_)
+                | ProjectCommand::Run(_)
+                | ProjectCommand::Init(_)
+                | ProjectCommand::Format(_)
+                | ProjectCommand::Check(_) => None,
+            },
+            Commands::Workspace(WorkspaceNamespace {
+                command: WorkspaceCommand::Metadata(args),
+            }) => matches!(args.output_format, MetadataOutputFormat::Jsonl).then_some(Operation),
+            Commands::Tool(ToolNamespace {
+                command: ToolCommand::List(args),
+            }) => matches!(args.output_format, ReportOutputFormat::Jsonl).then_some(Operation),
+            Commands::Pip(PipNamespace {
+                command: PipCommand::Check(args),
+                ..
+            }) => matches!(args.output_format, ReportOutputFormat::Jsonl).then_some(Check),
+            Commands::Tool(ToolNamespace {
+                command: ToolCommand::Audit(args),
+            }) => matches!(args.audit.output_format, AuditOutputFormat::Jsonl).then_some(Check),
+            Commands::Python(PythonNamespace {
+                command: PythonCommand::List(args),
+            }) => matches!(args.output_format, PythonListFormat::Jsonl).then_some(Operation),
+            Commands::Self_(SelfNamespace {
+                command:
+                    SelfCommand::Version {
+                        output_format: VersionFormat::Jsonl,
+                        ..
+                    },
+            }) => Some(Operation),
+            Commands::Auth(_)
+            | Commands::Build(_)
+            | Commands::BuildBackend { .. }
+            | Commands::Cache(_)
+            | Commands::Clean(_)
+            | Commands::GenerateShellCompletion(_)
+            | Commands::Help(_)
+            | Commands::Pip(_)
+            | Commands::Publish(_)
+            | Commands::Python(_)
+            | Commands::Self_(_)
+            | Commands::Tool(_)
+            | Commands::Venv(_)
+            | Commands::Workspace(_) => None,
+        }
+    }
 }
 
 #[derive(Parser)]
@@ -7608,6 +7687,9 @@ pub struct MetadataArgs {
     /// `schema.version` field identifies the schema used. Currently, only `preview` is supported.
     #[arg(long, value_name = "VERSION")]
     pub output_version: Option<MetadataOutputVersion>,
+    /// Select the output format.
+    #[arg(long, value_enum, default_value_t = MetadataOutputFormat::default())]
+    pub output_format: MetadataOutputFormat,
 
     /// View metadata for the specified PEP 723 Python script, rather than the current workspace.
     ///

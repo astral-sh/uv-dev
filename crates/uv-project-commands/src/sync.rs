@@ -12,7 +12,7 @@ use tracing::warn;
 
 use uv_cache::Cache;
 use uv_client::BaseClientBuilder;
-use uv_command_support::{ExitStatus, Printer, UvError};
+use uv_command_support::{ExitStatus, ReportWriter, UvError};
 use uv_configuration::{
     ActiveEnvironment, Concurrency, Constraints, DependencyGroups, DryRun, EditableMode,
     ExtrasSpecification, InstallOptions, Modifications, SyncFormat, TargetTriple,
@@ -80,11 +80,12 @@ pub async fn sync(
     config_discovery: ConfigDiscovery,
     cache: &Cache,
     workspace_cache: &WorkspaceCache,
-    printer: Printer,
+    writer: ReportWriter<'_>,
     preview: Preview,
     output_format: SyncFormat,
     malware_settings: MalwareCheckSettings,
 ) -> Result<ExitStatus> {
+    let printer = writer.printer();
     if !preview.is_enabled(PreviewFeature::JsonOutput) && matches!(output_format, SyncFormat::Json)
     {
         warn_user!(
@@ -393,7 +394,7 @@ pub async fn sync(
                         None,
                         dry_run,
                         output_format,
-                        printer,
+                        writer,
                     )?;
                     return Ok(ExitStatus::Success);
                 }
@@ -407,7 +408,7 @@ pub async fn sync(
                             None,
                             dry_run,
                             output_format,
-                            printer,
+                            writer,
                         )?;
                     }
                     return Err(UvError::from(error).into());
@@ -563,7 +564,7 @@ pub async fn sync(
                     Some(lock_report),
                     dry_run,
                     output_format,
-                    printer,
+                    writer,
                 )?;
             }
             return Err(UvError::from(error).into());
@@ -578,7 +579,7 @@ pub async fn sync(
         Some(lock_report),
         dry_run,
         output_format,
-        printer,
+        writer,
     )?;
 
     match outcome {
@@ -961,7 +962,7 @@ impl SyncReport {
     fn format(&self, output_format: SyncFormat) -> Option<String> {
         match output_format {
             // This is an intermediate report, when using JSON, it's only rendered at the end
-            SyncFormat::Json => None,
+            SyncFormat::Json | SyncFormat::Jsonl => None,
             SyncFormat::Text => self.to_human_readable_string(),
         }
     }
@@ -1021,7 +1022,7 @@ impl From<(&LockTarget<'_>, &LockMode<'_>, &Outcome<'_>)> for LockReport {
 impl LockReport {
     fn format(&self, output_format: SyncFormat) -> Option<String> {
         match output_format {
-            SyncFormat::Json => None,
+            SyncFormat::Json | SyncFormat::Jsonl => None,
             SyncFormat::Text => self.to_human_readable_string(),
         }
     }
@@ -1054,7 +1055,7 @@ fn write_sync_report(
     lock: Option<LockReport>,
     dry_run: DryRun,
     output_format: SyncFormat,
-    printer: Printer,
+    writer: ReportWriter<'_>,
 ) -> Result<()> {
     let report = Report {
         schema: SchemaReport::default(),
@@ -1073,7 +1074,9 @@ fn write_sync_report(
 
     match output_format {
         SyncFormat::Text => {}
-        SyncFormat::Json => printer.write_json(&serde_json::to_string_pretty(&report)?)?,
+        SyncFormat::Json | SyncFormat::Jsonl => {
+            writer.write(&report)?;
+        }
     }
 
     Ok(())

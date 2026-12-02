@@ -681,3 +681,26 @@ fn tool_list_editable_reports_real_install() -> Result<()> {
 
     Ok(())
 }
+
+#[test]
+fn tool_list_jsonl() -> Result<()> {
+    let context = tool_context()
+        .with_filtered_python_keys()
+        .with_filter((r"(/tools/[^/]+)/(?:bin|Scripts)/", "$1/[BIN]/"));
+    let installed = create_tool(&context, "fixture", r#"[{ name = "fixture" }]"#)?;
+    write_distribution(
+        &installed,
+        "fixture",
+        "1.0",
+        Some(local_source(&context.temp_dir.join("source"), true)?),
+    )?;
+
+    uv_snapshot!(context.filters(), context.tool_list().args([
+        "--output-format", "jsonl", "--preview-features", "jsonl",
+    ]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"result","protocol-version":1,"outcome":"completed","exit-code":0,"data":{"schema":{"version":"preview"},"tools":[{"name":"fixture","version":"1.0","editable-project-location":"[TEMP_DIR]/source","latest-version":null,"environment":{"path":"[TEMP_DIR]/tools/fixture","python":{"path":"[TEMP_DIR]/tools/fixture/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"commands":[{"name":"fixture","path":"[TEMP_DIR]/bin/fixture"}],"requirement":{"name":"fixture","source":{"kind":"registry","specifier":""}},"with":[]}]}}
+    "#);
+    Ok(())
+}

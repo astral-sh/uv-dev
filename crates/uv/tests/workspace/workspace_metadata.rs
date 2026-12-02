@@ -204,6 +204,28 @@ fn workspace_metadata_extra_quiet() {
 }
 
 #[test]
+fn workspace_metadata_jsonl() {
+    let context = uv_test::test_context!("3.12");
+    context.init().arg("foo").assert().success();
+
+    let workspace = context.temp_dir.child("foo");
+
+    uv_snapshot!(context.filters(), context.workspace_metadata()
+        .current_dir(&workspace)
+        .arg("--output-format").arg("jsonl")
+        .arg("--preview-features").arg("workspace-metadata,jsonl"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"result","protocol-version":1,"outcome":"completed","exit-code":0,"data":{"schema":{"version":"preview"},"workspace_root":"[TEMP_DIR]/foo","workspace":{"path":"[TEMP_DIR]/foo","id":"workspace+[TEMP_DIR]/foo"},"requires_python":">=3.12","conflicts":{"sets":[]},"members":[{"name":"foo","path":"[TEMP_DIR]/foo","id":"foo==0.1.0@editable+[TEMP_DIR]/foo"}],"resolution":{"foo==0.1.0@editable+[TEMP_DIR]/foo":{"name":"foo","version":"0.1.0","source":{"editable":"[TEMP_DIR]/foo"},"kind":"package","dependencies":[]},"workspace+[TEMP_DIR]/foo":{"kind":"workspace","path":"[TEMP_DIR]/foo","dependencies":[]}}}}
+
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Resolved 1 package in [TIME]
+    "#
+    );
+}
+
+#[test]
 fn workspace_metadata_ignores_unusable_environment() -> Result<()> {
     let context = uv_test::test_context!("3.12");
     context.init().arg("foo").assert().success();

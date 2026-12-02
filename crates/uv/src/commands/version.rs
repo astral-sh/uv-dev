@@ -4,15 +4,16 @@ use anyhow::Result;
 use owo_colors::OwoColorize;
 
 use uv_cli::version::uv_self_version;
-use uv_command_support::{ExitStatus, Printer};
+use uv_command_support::{ExitStatus, ReportWriter};
 use uv_configuration::VersionFormat;
 
 /// Display version information for uv itself (`uv self version`)
 pub(crate) fn self_version(
     short: bool,
     output_format: VersionFormat,
-    printer: Printer,
+    writer: ReportWriter<'_>,
 ) -> Result<ExitStatus> {
+    let printer = writer.printer();
     let version_info = uv_self_version();
     match output_format {
         VersionFormat::Text => {
@@ -22,9 +23,8 @@ pub(crate) fn self_version(
                 writeln!(printer.stdout(), "uv {}", version_info.cyan())?;
             }
         }
-        VersionFormat::Json => {
-            let string = serde_json::to_string_pretty(&version_info)?;
-            printer.write_json(&string)?;
+        VersionFormat::Json | VersionFormat::Jsonl => {
+            writer.write(&version_info)?;
         }
     }
 

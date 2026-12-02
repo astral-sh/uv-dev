@@ -14,7 +14,7 @@ use uv_audit::{
 };
 use uv_cache::Cache;
 use uv_client::{BaseClientBuilder, CachedClient, RegistryClientBuilder};
-use uv_command_support::{ExitStatus, Printer};
+use uv_command_support::{ExitStatus, Printer, ReportWriter};
 use uv_configuration::{
     AuditOutputFormat, Concurrency, DependencyGroupsWithDefaults, ExtrasSpecificationWithDefaults,
     KeyringProviderType,
@@ -168,10 +168,10 @@ pub struct AuditResults {
 }
 
 impl AuditResults {
-    pub fn render(&self) -> Result<ExitStatus> {
+    pub fn render(&self, writer: ReportWriter<'_>) -> Result<ExitStatus> {
         match self.output_format {
             AuditOutputFormat::Text => self.render_text(),
-            AuditOutputFormat::Json => self.render_json(),
+            AuditOutputFormat::Json | AuditOutputFormat::Jsonl => self.render_json(writer),
             AuditOutputFormat::Sarif => self.render_sarif(),
         }
     }
@@ -334,12 +334,11 @@ impl AuditResults {
         Ok(self.exit_status())
     }
 
-    fn render_json(&self) -> Result<ExitStatus> {
+    fn render_json(&self, writer: ReportWriter<'_>) -> Result<ExitStatus> {
         let (vulnerabilities, statuses) = self.split_findings();
         let report = json::Report::from_findings(self.n_packages, &vulnerabilities, &statuses);
 
-        self.printer
-            .write_json(&serde_json::to_string_pretty(&report)?)?;
+        writer.write(&report)?;
 
         Ok(self.exit_status())
     }

@@ -16,7 +16,7 @@ use uv_pypi_types::ResolverMarkerEnvironment;
 use uv_python_interpreter::PythonEnvironment;
 
 use uv_command_support::ExitStatus;
-use uv_command_support::Printer;
+use uv_command_support::{Printer, ReportWriter};
 use uv_install_operations::report::SchemaReport;
 use uv_lock::EnvironmentReport;
 
@@ -75,13 +75,15 @@ impl Report {
         }
     }
 
-    pub(super) fn render(&self, format: ReportOutputFormat, printer: Printer) -> Result<()> {
+    pub(super) fn render(
+        &self,
+        format: ReportOutputFormat,
+        writer: ReportWriter<'_>,
+    ) -> Result<()> {
+        let printer = writer.printer();
         match format {
             ReportOutputFormat::Text => self.render_text(printer),
-            ReportOutputFormat::Json => {
-                printer.write_json(&serde_json::to_string_pretty(self)?)?;
-                Ok(())
-            }
+            ReportOutputFormat::Json | ReportOutputFormat::Jsonl => writer.write(self),
         }
     }
 

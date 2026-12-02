@@ -2110,6 +2110,191 @@ fn sync_json_planned_replacement() -> Result<()> {
     Ok(())
 }
 
+/// A dry run can produce a plan before its locked-mode check fails.
+#[test]
+fn sync_jsonl_failed_lock_with_plan() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let project = context.temp_dir.child("pyproject.toml");
+    project.write_str("[project]\nname = 'demo'\nversion = '1'\nrequires-python = '>=3.12'\n")?;
+    context.lock().arg("--offline").assert().success();
+    let previous = context.read("uv.lock");
+    project.write_str("[project]\nname = 'demo'\nversion = '2'\nrequires-python = '>=3.12'\n")?;
+    uv_snapshot!(context.filters(), context.sync().args([
+        "--output-format", "jsonl", "--preview-features", "jsonl", "--no-progress",
+        "--offline", "--dry-run", "--locked",
+    ]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"result","protocol-version":1,"outcome":"failed","exit-code":1,"error":{"kind":"lockfile-out-of-date","message":"The lockfile is missing or needs changes"},"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"check","changes":[]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"update"},"dry_run":true}}
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Checked in [TIME]
+    Would make no changes
+    error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
+      cause: Package `demo` has version `2`, but the lockfile records `1`
+
+    hint: To update the lockfile, run `uv lock`.
+    "#);
+    assert_eq!(context.read("uv.lock"), previous);
+    Ok(())
+}
+
+#[test]
+fn sync_jsonl_project_discovery_failure() {
+    let context = uv_test::test_context!("3.12");
+    uv_snapshot!(context.filters(), context.sync().args([
+        "--output-format", "jsonl", "--preview-features", "jsonl", "--offline",
+    ]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol-version":1,"outcome":"failed","exit-code":2,"error":{"kind":"project-not-found","message":"No project was found"}}
+
+    ----- stderr -----
+    error: No `pyproject.toml` found in current directory or any parent directory
+    "#);
+}
+
+#[test]
+fn sync_jsonl() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["iniconfig"]
+        "#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--output-format").arg("jsonl")
+        .arg("--preview-features").arg("jsonl"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"result","protocol-version":1,"outcome":"completed","exit-code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"iniconfig","version":"2.0.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"create"},"dry_run":false}}
+
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + iniconfig==2.0.0
+    "#
+    );
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--frozen")
+        .arg("--output-format").arg("jsonl"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"result","protocol-version":1,"outcome":"completed","exit-code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"check","changes":[]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+
+    ----- stderr -----
+    warning: The JSONL output format is experimental and the schema may change without warning. Pass `--preview-features jsonl` to disable this warning.
+    Checked 1 package in [TIME]
+    "#
+    );
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--quiet")
+        .arg("--frozen")
+        .arg("--output-format").arg("jsonl")
+        .arg("--preview-features").arg("jsonl"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"result","protocol-version":1,"outcome":"completed","exit-code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"check","changes":[]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+    "#
+    );
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--no-progress")
+        .arg("--frozen")
+        .arg("--output-format").arg("jsonl")
+        .arg("--preview-features").arg("jsonl"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"result","protocol-version":1,"outcome":"completed","exit-code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"check","changes":[]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+
+    ----- stderr -----
+    Checked 1 package in [TIME]
+    "#
+    );
+
+    Ok(())
+}
+
+/// An unsatisfiable requirement set has a stable failure kind.
+#[test]
+fn sync_jsonl_unsatisfiable_resolution() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["unavailable-package"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--no-index", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"result","protocol-version":1,"outcome":"failed","exit-code":1,"error":{"kind":"no-solution","message":"No solution found when resolving dependencies"}}
+
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because unavailable-package was not found in the provided package locations and your project depends on unavailable-package, we can conclude that your project's requirements are unsatisfiable.
+
+    hint: Packages were unavailable because index lookups were disabled and no additional package locations were provided (try: `--find-links <uri>`)
+    "#);
+    Ok(())
+}
+
+/// An index failure includes the HTTP status in the terminal record.
+#[tokio::test]
+async fn sync_jsonl_failed_index_request() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/simple/unavailable-package/"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["unavailable-package"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--index-url").arg(format!("{}/simple", server.uri()))
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"])
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol-version":1,"outcome":"failed","exit-code":2,"error":{"kind":"http-error","http-status":500,"message":"The server returned an HTTP error"}}
+
+    ----- stderr -----
+    error: Failed to fetch: http://[LOCALHOST]/simple/unavailable-package/
+      cause: HTTP status server error (500 Internal Server Error) for url (http://[LOCALHOST]/simple/unavailable-package/)
+    "#);
+    Ok(())
+}
+
 #[test]
 fn sync_json_check_outdated_environment() -> Result<()> {
     let context = uv_test::test_context!("3.12")
