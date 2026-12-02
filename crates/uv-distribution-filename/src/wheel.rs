@@ -125,7 +125,7 @@ impl WheelFilename {
     }
 
     /// The wheel filename without the extension.
-    pub fn stem(&self) -> String {
+    fn stem(&self) -> String {
         format!(
             "{}-{}-{}",
             self.name.as_dist_info_name(),
@@ -223,7 +223,7 @@ impl WheelFilename {
     }
 
     /// Parse a wheel filename from the stem (e.g., `foo-1.2.3-py3-none-any`).
-    pub fn from_stem(stem: &str) -> Result<Self, WheelFilenameError> {
+    fn from_stem(stem: &str) -> Result<Self, WheelFilenameError> {
         // The wheel stem should not contain the `.whl` extension.
         if std::path::Path::new(stem)
             .extension()
