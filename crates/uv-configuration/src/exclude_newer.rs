@@ -504,9 +504,9 @@ impl ExcludeNewer {
     /// A later absolute timestamp permits every artifact in an existing lockfile, so it does not
     /// invalidate that lockfile. It will be recorded when another change triggers a resolution.
     ///
-    /// Removing a package override can expose a stricter index cutoff. We check the cutoff for
-    /// the package on each known index and any locked sources omitted by `--no-index` before
-    /// treating the override as redundant.
+    /// Removing an absolute package override can expose a stricter index cutoff. Check the
+    /// package's cutoff on each known index and any locked registry indexes omitted by
+    /// `--no-index` before treating the override as redundant.
     pub fn compare(
         &self,
         other: &Self,
