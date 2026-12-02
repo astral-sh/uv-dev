@@ -6,17 +6,32 @@ Classification: bug
 
 ## Summary
 
-The reporter observed intermittent `uv sync --locked` failures while fetching a wheel from GitHub Releases with uv 0.13.10. On uv 0.13.12, a local direct-wheel `uv pip install` reproduction returns `618` with an XML error page: uv makes one `HEAD` request and one `GET` request, then reports `Failed to read from zip file` and an unexpected header (`0x783f3c0a`, the first bytes of the response body). With `503` instead, uv retries the `HEAD` request three times and reports the HTTP status. The report asks uv to reject unsuccessful final download responses before parsing the body and to handle invalid `600`–`999` statuses like transient server errors.
-
-Prior work covers retries and diagnostics for recognized status errors and similar ZIP symptoms. None of it tracks this invalid-status path in uv.
-
-## Draft response
-
-Your local `618` versus `503` comparison isolates a bug in uv’s download path. The HTTP client returns `618` without flagging it as a status error, and the retry policy doesn’t treat it as transient. That lets the error page reach the wheel reader, which explains the ZIP diagnostic. The next step is to add a regression test and handle invalid `600`–`999` download responses like server errors, reporting the original status if retries are exhausted.
+The reporter saw intermittent `uv sync --locked` failures while fetching a wheel from GitHub Releases with uv 0.13.10 on GitHub-hosted Linux runners. Their local reproduction on macOS 15 arm64 used uv 0.13.12 and Python 3.12.12. Independent loopback tests reproduced the ZIP error and lack of retries with uv 0.13.9 on Linux, both for a direct-wheel install and for a locked project. Only the controlled tests establish which status uv received; the downstream CI logs show the ZIP error, not the HTTP status.
 
 ## Classification
 
-This is a correctness bug: uv attempts to parse a failed HTTP response as a wheel, omits the status from the diagnostic, and misses the retry. The checkout confirms that path independent of the incident. Prior fixes address recognized HTTP status errors, transport failures, or invalid archive contents; there is no evidence that uv previously fixed this status range or that another uv issue already tracks it.
+This is a correctness bug: uv reads the body of an invalid HTTP response as wheel data and reports an archive failure rather than the response status. RFC 9110 §15 treats statuses outside `100`–`599` as invalid and recommends processing them like `5xx`. The reporter expects uv to reject unsuccessful final download responses before parsing the body, report the original status, and apply the server-error retry policy to invalid `600`–`999` statuses.
+
+The observed contrast is consistent with the checkout: `crates/uv-client/src/retry.rs:49` delegates received responses to the HTTP retry classifier, `crates/uv-client/src/cached_client.rs:705` checks fresh responses with `error_for_status_ref()`, and `crates/uv-client/src/registry_client.rs:1473` streams the body into the wheel metadata reader. The separate `is_retryable_status_error()` helper applies to an already-constructed reqwest error, not directly to the received response.
+
+## Reproduction
+
+**Outcome: reproducible.** Tested the installed uv 0.13.9 (`x86_64-unknown-linux-gnu`) with CPython 3.12.3 on Linux x86_64. The reported uv 0.13.10 and 0.13.12 binaries and the GitHub CDN were not exercised. All files, cache paths, and the home directory were isolated in temporary storage; no ambient proxy or uv settings were used.
+
+Use a loopback HTTP/1.1 server on `$PORT` that returns the status in the first path segment for both `HEAD` and `GET`. Set `Content-Type: application/octet-stream` and `Content-Length` to the byte length of `b'\n<?xml version="1.0"?><error>not a wheel</error>\n'`; send those bytes on `GET` only. Do not advertise byte ranges. Log each request method and response status. From a temporary directory, with `$PYTHON` pointing at the local interpreter:
+
+```sh
+uv pip install -q --no-config --no-cache --no-index --python "$PYTHON" --target out-618 \
+  "example-pkg @ http://127.0.0.1:$PORT/618/example_pkg-1.0.0-py3-none-any.whl"
+uv pip install -q --no-config --no-cache --no-index --python "$PYTHON" --target out-503 \
+  "example-pkg @ http://127.0.0.1:$PORT/503/example_pkg-1.0.0-py3-none-any.whl"
+```
+
+- **618:** One `HEAD` and one `GET`, with no retries. The command exited 1 and reported `Failed to read metadata`, `Failed to read from zip file`, and `Encountered an unexpected header (actual: 0x783f3c0a, expected: 0x4034b50).` The actual header matches the first four bytes of the error body. The diagnostic did not identify 618 as an HTTP status.
+- **503 control:** Four `HEAD` requests, no `GET`. The command exited 2 and reported `Request failed after 3 retries` and `HTTP status server error (503 Service Unavailable)`.
+- **Locked sync:** In a temporary project with a single direct wheel dependency and no dependency groups, served a valid wheel with 200 for `uv lock --no-config --no-cache --no-index --python "$PYTHON"`. Then switched the same URL to 618 and the XML body and ran `uv sync --locked --no-config --no-cache --no-index --python "$PYTHON"`. It exited 2 after one `HEAD` and one `GET`, reporting `Failed to generate package metadata` followed by the same ZIP error and header, with no HTTP status diagnostic or retries.
+
+Existing tests reviewed: `install_http_retries` in `crates/uv/tests/it/network.rs:618` checks six attempts and a 503 diagnostic for an index `GET` with five configured retries; it does not cover a direct wheel or status 618. `retried_status_codes` in `crates/uv-client/src/retry.rs:547` asserts parity between the HTTP middleware and uv's error retry classifier over registered codes in `100..599` plus 420; it does not exercise 618.
 
 ## Related
 
@@ -27,15 +42,4 @@ This is a correctness bug: uv attempts to parse a failed HTTP response as a whee
 - astral-sh/uv#15056 (closed issue): A maintainer discussed retrying an unregistered `420` from a registry. That is within the HTTP `4xx` range; the linked fixes astral-sh/uv#15079 and astral-sh/uv#15111 addressed HTTP/2 behavior, not invalid statuses above `599`.
 - astral-sh/uv#11636 (open issue): Reports intermittent wheel installs with the same `Failed to read from zip file` text. The discussion and diagnostic change in astral-sh/uv#15626 do not establish an HTTP response status or the same failure mechanism.
 
-## Supporting evidence
-
-- `crates/uv-client/src/retry.rs:46` delegates received HTTP responses to the `astral-reqwest-retry` classifier. It retries `5xx`, `408`, and `429`, not `618`. Its non-retryable classification passes the response through; it does not turn the status into an error. `is_retryable_status_error()` handles the separate case of an already-constructed reqwest error.
-- `crates/uv-client/src/cached_client.rs:705` checks fresh responses with reqwest’s `error_for_status_ref()`. The pinned reqwest version only raises a status error for `4xx` and `5xx`, and the pinned `http` crate accepts codes through `999`. The streaming metadata callback at `crates/uv-client/src/registry_client.rs:1473` reads the resulting body as ZIP. The wheel extraction path also uses the cached client (`crates/uv-distribution/src/distribution_database.rs:1102`).
-- RFC 9110, section 15, treats values outside `100`–`599` as invalid and recommends processing an invalid code like `5xx`. Preserve the numeric status in the diagnostic. A regression test should exercise the retry and final `618` error before ZIP parsing, without breaking redirect, partial-content, or cache revalidation handling.
-- `CHANGELOG.md:6` and `CHANGELOG.md:43` date uv 0.13.12 to December 1, 2026, and uv 0.13.10 to November 24, 2026. GitHub’s December 1 notice at 18:47 UTC confirms intermittent `618` responses for release assets. The linked downstream failures were logged earlier that day at 03:12–04:26 UTC, and their logs show the body bytes, not the response status. The controlled local reproduction is the evidence for `618` handling.
-
-## Search scope
-
-Searched open and closed uv issues and open, closed, and merged PRs through authenticated GitHub CLI queries. Literal searches covered `618`, `0x783f3c0a`, both ZIP error fragments, `error_for_status`, and `is_retryable_status_error`. Conceptual searches covered invalid or unsuccessful statuses, error pages read as wheels, release asset fetch failures, and HTTP retries, including `area:network` results. The PR index omitted known matches, so the search also scanned repository PR titles across all states, checked open PR descriptions, and followed candidate comments and cross-references for fixes predating the reported releases.
-
-Ruled out astral-sh/uv#3687 (similar ZIP header error tied to private index authentication), astral-sh/uv#8031 (same diagnostic wording, but a ZIP64 parsing case fixed by astral-sh/uv#9110), astral-sh/uv#22672 (dropped `GET`/`HEAD` dispatch tasks, not a received response), and astral-sh/uv#23332 (a ZIP size check shipped in 0.13.10, not HTTP validation).
+Prior issue and PR searches did not identify an existing report or fix for this status range. They ruled out astral-sh/uv#3687 (similar ZIP header error tied to private index authentication), astral-sh/uv#8031 (a ZIP64 parsing case fixed by astral-sh/uv#9110), astral-sh/uv#22672 (dropped `GET`/`HEAD` dispatch tasks, not a received response), and astral-sh/uv#23332 (a ZIP size check shipped in 0.13.10, not HTTP status validation).
