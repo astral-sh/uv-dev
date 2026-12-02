@@ -77,8 +77,7 @@ async fn registry_wheel_name_mismatch() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because there is no version of validation==1.0.0 and you require validation==1.0.0, we can conclude that your requirements are unsatisfiable.
-
-    hint: The index at `http://[LOCALHOST]/simple` listed a wheel for `ok` when queried for `validation`; the wheel was ignored
+      info: The index at `http://[LOCALHOST]/simple` listed a wheel for `ok` when queried for `validation`; the wheel was ignored
     ");
 
     Ok(())
@@ -1591,9 +1590,8 @@ fn mismatched_name() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because foo has an invalid package format and you require foo, we can conclude that your requirements are unsatisfiable.
-
-    hint: The structure of `foo` was invalid
-      Caused by: The .dist-info directory `tomli-2.0.1` does not start with the normalized package name: foo
+      info: The structure of `foo` was invalid
+              Caused by: The .dist-info directory `tomli-2.0.1` does not start with the normalized package name: foo
     "
     );
 
@@ -2779,10 +2777,9 @@ fn incompatible_wheel() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because foo has an invalid package format and you require foo, we can conclude that your requirements are unsatisfiable.
-
-    hint: The structure of `foo` was invalid
-      Caused by: Failed to read from zip file
-      Caused by: unable to locate the end of central directory record
+      info: The structure of `foo` was invalid
+              Caused by: Failed to read from zip file
+              Caused by: unable to locate the end of central directory record
     "
     );
 
@@ -2917,8 +2914,7 @@ fn find_links_offline_no_match() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because numpy was not found in the cache and you require numpy, we can conclude that your requirements are unsatisfiable.
-
-    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+      info: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
     "
     );
 
@@ -3027,8 +3023,7 @@ fn offline() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because black was not found in the cache and you require black==23.10.1, we can conclude that your requirements are unsatisfiable.
-
-    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+      info: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
     "
     );
 
@@ -6814,8 +6809,7 @@ fn pep_751_wheel_only() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Package `torch` can't be installed because it doesn't have a source distribution or wheel for the current platform
-
-    hint: You're using CPython 3.8 (`cp38`), but `torch` (v2.2.1) only has wheels with the following Python implementation tag: `cp312`
+      info: You're using CPython 3.8 (`cp38`), but `torch` (v2.2.1) only has wheels with the following Python implementation tag: `cp312`
     "
     );
 

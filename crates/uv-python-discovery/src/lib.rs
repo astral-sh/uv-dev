@@ -110,6 +110,17 @@ pub enum MissingPythonHint {
 }
 
 impl MissingPythonHint {
+    fn actionable_hint(&self) -> Option<uv_errors::Hint<'static>> {
+        match self {
+            Self::RequiresUpdate => Some(uv_errors::Hint::new("Retry with a newer version of uv")),
+            Self::DownloadsManual(request) => Some(uv_errors::Hint::new(format!(
+                "Use `uv python install {}` to install the required Python version",
+                request.to_canonical_string(),
+            ))),
+            Self::DownloadsNever(_) | Self::PreferenceOnlySystem(_) | Self::Offline(_) => None,
+        }
+    }
+
     fn for_request(request: &PythonRequest) -> String {
         match request {
             PythonRequest::Default | PythonRequest::Any => String::new(),
@@ -122,19 +133,13 @@ impl std::fmt::Display for MissingPythonHint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::RequiresUpdate => {
-                write!(
-                    f,
-                    "uv embeds available Python downloads and may require an update to install new versions. Consider retrying on a newer version of uv."
-                )
+                f.write_str("uv's catalog of managed Python downloads may be out of date")
             }
-            Self::DownloadsManual(request) => {
-                write!(
-                    f,
-                    "A managed Python download is available{}, but Python downloads are set to 'manual', use `uv python install {}` to install the required version",
-                    Self::for_request(request),
-                    request.to_canonical_string(),
-                )
-            }
+            Self::DownloadsManual(request) => write!(
+                f,
+                "A managed Python download is available{}, but Python downloads are set to 'manual'",
+                Self::for_request(request)
+            ),
             Self::DownloadsNever(request) => {
                 write!(
                     f,
@@ -163,7 +168,13 @@ impl std::fmt::Display for MissingPythonHint {
 impl uv_errors::Hinted for Error {
     fn hints(&self) -> uv_errors::Hints<'_> {
         match self {
-            Self::MissingPython(_, Some(hint)) => uv_errors::Hints::from(hint.to_string()),
+            Self::MissingPython(_, Some(hint)) => {
+                let mut hints = uv_errors::Hints::explanation(hint.to_string());
+                if let Some(action) = hint.actionable_hint() {
+                    hints.push(action);
+                }
+                hints
+            }
             Self::Discovery(err) => err.hints(),
             _ => uv_errors::Hints::none(),
         }

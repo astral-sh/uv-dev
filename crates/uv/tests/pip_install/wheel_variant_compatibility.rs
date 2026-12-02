@@ -251,9 +251,8 @@ fn direct_url_wheel_with_invalid_variant_metadata() -> Result<()> {
     error: No solution found when resolving dependencies
       cause: Because only ok==1.0.0 is available and ok==1.0.0 has invalid metadata, we can conclude that all versions of ok cannot be used.
              And because you require ok, we can conclude that your requirements are unsatisfiable.
-
-    hint: Metadata for `ok` (v1.0.0) could not be parsed:
-      Failed to parse variant metadata `variant.json`: EOF while parsing an object at line 1 column 1
+      info: Metadata for `ok` (v1.0.0) could not be parsed:
+              Failed to parse variant metadata `variant.json`: EOF while parsing an object at line 1 column 1
     ");
     Ok(())
 }
@@ -896,9 +895,8 @@ fn streamed_variant_metadata_requires_one_dist_info_directory() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because ok==1.0.0 has an invalid package format and you require ok==1.0.0, we can conclude that your requirements are unsatisfiable.
-
-    hint: The structure of `ok` (v1.0.0) was invalid:
-      Multiple .dist-info directories found: ok-1.0.0, ok-2.0.0
+      info: The structure of `ok` (v1.0.0) was invalid:
+              Multiple .dist-info directories found: ok-1.0.0, ok-2.0.0
     ");
     Ok(())
 }

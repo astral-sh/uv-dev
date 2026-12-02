@@ -4819,8 +4819,7 @@ async fn lock_mismatched_wheel_name_explicit_index() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because there is no version of validation==1.0.0 and your project depends on validation==1.0.0, we can conclude that your project's requirements are unsatisfiable.
-
-    hint: The index at `http://[LOCALHOST]/simple` listed a wheel for `ok` when queried for `validation`; the wheel was ignored
+      info: The index at `http://[LOCALHOST]/simple` listed a wheel for `ok` when queried for `validation`; the wheel was ignored
     ");
     Ok(())
 }
@@ -9096,8 +9095,7 @@ fn lock_requires_python() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: No interpreter found for Python >=3.12 in [PYTHON SOURCES]
-
-    hint: A managed Python download is available for Python >=3.12, but Python downloads are set to 'never'
+      info: A managed Python download is available for Python >=3.12, but Python downloads are set to 'never'
     ");
 
     Ok(())
@@ -9551,8 +9549,7 @@ fn lock_requires_python_fork_wheels() -> Result<()> {
              And because only a<=3.0.0 is available, we can conclude that a>=3.0.0 cannot be used.
              And because we know from (1) that a>=2.0.0,<3.0.0 cannot be used, we can conclude that a>=2.0.0 cannot be used.
              And because your project depends on a>=2, we can conclude that your project's requirements are unsatisfiable.
-
-    hint: Wheels are available for `a` (v2.0.0) with the following Python ABI tag: `cp313`
+      info: Wheels are available for `a` (v2.0.0) with the following Python ABI tag: `cp313`
 
     hint: The `requires-python` value (>=3.12) includes Python versions that are not supported by your dependencies (e.g., a==3.0.0 only supports >=3.13). Consider using a more restrictive `requires-python` value (like >=3.13).
     ");
@@ -9685,8 +9682,7 @@ fn lock_requires_python_wheels_stable_abi() -> Result<()> {
     error: No solution found when resolving dependencies
       cause: Because a==1.0.0 has no wheels with a matching Python version tag (e.g., `cp312`) and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
              And because your project depends on a, we can conclude that your project's requirements are unsatisfiable.
-
-    hint: Wheels are available for `a` (v1.0.0) with the following Python ABI tag: `abi3`
+      info: Wheels are available for `a` (v1.0.0) with the following Python ABI tag: `abi3`
     ");
 
     Ok(())
@@ -13951,8 +13947,7 @@ fn lock_requires_python_no_wheels() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because dearpygui==1.9.1 has no wheels with a matching Python version tag (e.g., `cp312`) and your project depends on dearpygui==1.9.1, we can conclude that your project's requirements are unsatisfiable.
-
-    hint: Wheels are available for `dearpygui` (v1.9.1) with the following Python ABI tags: `cp37m`, `cp38`, `cp39`, `cp310`, `cp311`
+      info: Wheels are available for `dearpygui` (v1.9.1) with the following Python ABI tags: `cp37m`, `cp38`, `cp39`, `cp310`, `cp311`
     ");
 
     Ok(())
@@ -15971,8 +15966,7 @@ async fn lock_env_credentials() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because iniconfig was not found in the package registry and your project depends on iniconfig, we can conclude that your project's requirements are unsatisfiable.
-
-    hint: An index URL (http://[LOCALHOST]/basic-auth/simple) could not be queried due to a lack of valid authentication credentials (401 Unauthorized)
+      info: An index URL (http://[LOCALHOST]/basic-auth/simple) could not be queried due to a lack of valid authentication credentials (401 Unauthorized)
     ");
 
     // Provide credentials via environment variables.
@@ -23220,8 +23214,7 @@ fn lock_add_member_with_build_system() -> Result<()> {
     error: No solution found when resolving dependencies
       cause: Because anyio was not found in the cache and leaf depends on anyio>3, we can conclude that leaf's requirements are unsatisfiable.
              And because your workspace requires leaf, we can conclude that your workspace's requirements are unsatisfiable.
-
-    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+      info: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
     ");
 
     // Re-run without `--locked`.
@@ -23414,8 +23407,7 @@ fn lock_add_member_without_build_system() -> Result<()> {
     error: No solution found when resolving dependencies
       cause: Because anyio was not found in the cache and leaf depends on anyio>3, we can conclude that leaf's requirements are unsatisfiable.
              And because your workspace requires leaf, we can conclude that your workspace's requirements are unsatisfiable.
-
-    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+      info: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
     ");
 
     // Re-run without `--locked`.
@@ -34333,8 +34325,7 @@ async fn lock_keyring_explicit_always() -> Result<()> {
     Keyring request for [LOCALHOST]
     error: No solution found when resolving dependencies
       cause: Because iniconfig was not found in the package registry and your project depends on iniconfig, we can conclude that your project's requirements are unsatisfiable.
-
-    hint: An index URL (http://[LOCALHOST]/basic-auth/simple) could not be queried due to a lack of valid authentication credentials (401 Unauthorized)
+      info: An index URL (http://[LOCALHOST]/basic-auth/simple) could not be queried due to a lack of valid authentication credentials (401 Unauthorized)
     ");
 
     // With valid credentials, we should succeed
@@ -40235,8 +40226,7 @@ fn lock_no_build_first_party_build_dependency() -> Result<()> {
       cause: Failed to resolve requirements from `build-system.requires`
       cause: No solution found when resolving: `basic-package==0.1.0`
       cause: Because basic-package==0.1.0 has no usable wheels and you require basic-package==0.1.0, we can conclude that your requirements are unsatisfiable.
-
-    hint: Wheels are required for `basic-package` because building from source is disabled for all packages (i.e., with `--no-build`)
+      info: Wheels are required for `basic-package` because building from source is disabled for all packages (i.e., with `--no-build`)
     ");
 
     Ok(())
@@ -48108,8 +48098,7 @@ fn lock_supported_environment_wheel_only_package_requires_compatible_wheels() ->
                  pywin32>=306
              we can conclude that pywin32<306 cannot be used.
              And because pywin32>=306 has no Linux-compatible wheels and your project depends on pywin32, we can conclude that your project's requirements are unsatisfiable.
-
-    hint: Wheels are available for `pywin32` (v305) with the following Python ABI tags: `cp36m`, `cp37m`, `cp38`, `cp39`, `cp310`, `cp311`
+      info: Wheels are available for `pywin32` (v305) with the following Python ABI tags: `cp36m`, `cp37m`, `cp38`, `cp39`, `cp310`, `cp311`
     ");
 
     Ok(())
@@ -50627,8 +50616,7 @@ fn lock_resolution_inputs_prune_unused_inputs() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because excluded was not found in the cache and your project depends on excluded, we can conclude that your project's requirements are unsatisfiable.
-
-    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+      info: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
     ");
     Ok(())
 }

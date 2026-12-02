@@ -5,7 +5,7 @@ use annotate_snippets::AnnotationKind;
 use serde::Serialize;
 
 use crate::diagnostic::is_layout_control;
-use crate::report::{ResolvedError, resolve_error_chain};
+use crate::report::{ResolvedError, resolve_report};
 use crate::source::{SourcePosition, SourceView, SourceViewKind, SourceWindowView, source_view};
 use crate::{
     Diagnostic, DiagnosticFn, HintOrdering, Hints, Info, SourceSnippet, SourceSuggestion,
@@ -38,19 +38,7 @@ impl ErrorReport {
         resolver: Option<DiagnosticFn>,
         hints: &Hints<'_>,
     ) -> Self {
-        let (mut root, sources) = resolve_error_chain(error, resolver);
-        root.diagnostic.hints.extend(hints.clone());
-        let mut errors = std::iter::once(root).chain(sources).collect::<Vec<_>>();
-        // A contextual wrapper can forward advice from its source. Emit the
-        // advice once, at its innermost owner, using the terminal merge rules.
-        for i in (0..errors.len()).rev() {
-            let (owners, sources) = errors.split_at_mut(i + 1);
-            owners[i].diagnostic.hints.0.retain(|hint| {
-                !sources
-                    .iter_mut()
-                    .any(|source| source.diagnostic.hints.merge_existing(hint))
-            });
-        }
+        let errors = resolve_report(error, resolver, hints.clone());
         Self {
             schema_version: 1,
             coordinates: Coordinates {

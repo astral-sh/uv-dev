@@ -1346,13 +1346,12 @@ async fn proxy_index_reports_unauthorized_proxy_without_origin_requests() -> Res
     filters.insert(0, (physical_index_url.as_str(), "[PHYSICAL_INDEX]"));
 
     let command = context.lock();
-    uv_snapshot!(filters, command, @r"
+    uv_snapshot!(filters, command, @"
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because basic-package was not found in the package registry and your project depends on basic-package==0.1.0, we can conclude that your project's requirements are unsatisfiable.
-
-    hint: An index URL ([PHYSICAL_INDEX]/simple/) could not be queried due to a lack of valid authentication credentials (401 Unauthorized)
+      info: An index URL ([PHYSICAL_INDEX]/simple/) could not be queried due to a lack of valid authentication credentials (401 Unauthorized)
     ");
 
     assert!(!context.temp_dir.child("uv.lock").exists());
