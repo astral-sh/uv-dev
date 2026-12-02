@@ -127,8 +127,7 @@ impl Hinted for NoExecutablesError {
         let (package, matching_dependency_packages) = match self {
             Self::Dependency { package } => {
                 hints.push(format!(
-                    "Use `--with {}` to include `{}` as a dependency without installing its executables",
-                    package.cyan(),
+                    "Pass the same requirement for `{}` to `--with` to install it as a dependency",
                     package.cyan(),
                 ));
                 return hints;
