@@ -306,6 +306,13 @@ pub struct GlobalArgs {
     #[arg(global = true, long, hide = true)]
     pub show_settings: bool,
 
+    /// Select the experimental output format for error reports.
+    ///
+    /// This does not change argument-parsing errors, standalone warning messages, progress, or
+    /// child-process output. The JSON representation is not a stable protocol.
+    #[arg(global = true, long, value_enum, default_value = "text", hide = true)]
+    pub error_format: ErrorFormat,
+
     /// Hide all progress outputs [env: UV_NO_PROGRESS=]
     ///
     /// For example, spinners or progress bars.
@@ -505,6 +512,15 @@ pub enum Commands {
         ),
     )]
     Help(HelpArgs),
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ErrorFormat {
+    /// Display error reports as human-readable text.
+    #[default]
+    Text,
+    /// Display error reports using the experimental JSON-lines representation.
+    Json,
 }
 
 #[derive(Args, Debug)]
