@@ -294,6 +294,12 @@ static LINUX_ARMV7L_MARKERS: LazyLock<UniversalMarker> = LazyLock::new(|| {
     marker.and(*ARMV7L_MARKERS);
     marker
 });
+static LINUX_ARMV8L_MARKERS: LazyLock<UniversalMarker> = LazyLock::new(|| {
+    let pep508 = MarkerTree::from_str("platform_machine == 'armv8l'").unwrap();
+    let mut marker = *LINUX_MARKERS;
+    marker.and(UniversalMarker::new(pep508, ConflictMarker::TRUE));
+    marker
+});
 static LINUX_ARMV6L_MARKERS: LazyLock<UniversalMarker> = LazyLock::new(|| {
     let mut marker = *LINUX_MARKERS;
     marker.and(*ARMV6L_MARKERS);
@@ -11015,7 +11021,14 @@ fn is_wheel_unreachable_for_marker(
             if marker.is_disjoint(*LINUX_LOONGARCH64_MARKERS) {
                 return true;
             }
-        } else if platform_tags.iter().all(PlatformTag::is_armv7l) {
+        } else if platform_tags.iter().all(PlatformTag::is_armv8l) {
+            if marker.is_disjoint(*LINUX_ARMV8L_MARKERS) {
+                return true;
+            }
+        } else if platform_tags
+            .iter()
+            .all(|tag| tag.is_armv7l() || tag.is_armv8l())
+        {
             if marker.is_disjoint(*LINUX_ARMV7L_MARKERS) {
                 return true;
             }

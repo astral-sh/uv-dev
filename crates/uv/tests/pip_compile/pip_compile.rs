@@ -14731,7 +14731,7 @@ fn python_platform() -> Result<()> {
     Ok(())
 }
 
-/// The GNU ARMv7 target can resolve both manylinux and plain Linux wheels, such as those on piwheels.
+/// The GNU `ARMv7` target can resolve both manylinux and plain Linux wheels, such as those on piwheels.
 #[test]
 fn python_platform_armv7() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -14740,12 +14740,20 @@ fn python_platform_armv7() -> Result<()> {
         .tag("py3-none-linux_armv7l")
         .build();
     wheels.child(filename).write_binary(&wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"arm-linux".parse()?, &"2".parse()?)
+        .tag("py3-none-linux_armv8l")
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
     let (filename, wheel) = WheelBuilder::new(&"arm-manylinux".parse()?, &"1".parse()?)
         .tag("py3-none-manylinux_2_28_armv7l")
         .build();
     wheels.child(filename).write_binary(&wheel)?;
     let (filename, wheel) = WheelBuilder::new(&"arm-manylinux".parse()?, &"2".parse()?)
         .tag("py3-none-manylinux_2_29_armv7l")
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"arm-manylinux".parse()?, &"3".parse()?)
+        .tag("py3-none-manylinux_2_28_armv8l")
         .build();
     wheels.child(filename).write_binary(&wheel)?;
 
@@ -14775,7 +14783,7 @@ fn python_platform_armv7() -> Result<()> {
     Ok(())
 }
 
-/// An explicit ARMv7 manylinux target excludes wheels built for a newer glibc.
+/// An explicit `ARMv7` manylinux target excludes wheels built for a newer glibc.
 #[test]
 fn python_platform_armv7_manylinux() -> Result<()> {
     let context = uv_test::test_context!("3.12");

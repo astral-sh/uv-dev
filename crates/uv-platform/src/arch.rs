@@ -197,7 +197,8 @@ impl From<&uv_platform_tags::Arch> for Arch {
                 target_lexicon::Architecture::Arm(target_lexicon::ArmArchitecture::Armv6),
                 None,
             ),
-            uv_platform_tags::Arch::Armv7L => Self::new(
+            // Both 32-bit ARM environments use the `armv7` managed Python build.
+            uv_platform_tags::Arch::Armv7L | uv_platform_tags::Arch::Armv8L => Self::new(
                 target_lexicon::Architecture::Arm(target_lexicon::ArmArchitecture::Armv7),
                 None,
             ),

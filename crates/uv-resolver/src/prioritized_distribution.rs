@@ -14,7 +14,7 @@ use uv_normalize::PackageName;
 use uv_pep440::{Version, VersionSpecifier, VersionSpecifiers};
 use uv_pep508::{MarkerExpression, MarkerOperator, MarkerTree, MarkerValueString};
 use uv_platform_tags::{
-    AbiTag, BinaryFormat, IncompatibleTag, LanguageTag, PlatformTag, TagPriority, Tags,
+    AbiTag, Arch, BinaryFormat, IncompatibleTag, LanguageTag, PlatformTag, TagPriority, Tags,
 };
 use uv_pypi_types::{HashDigest, Yanked};
 
@@ -1128,11 +1128,18 @@ fn implied_platform_markers<'a>(
                     operator: MarkerOperator::Equal,
                     value: arcstr::literal!("linux"),
                 });
-                tag_marker = tag_marker.and(MarkerTree::expression(MarkerExpression::String {
-                    key: MarkerValueString::PlatformMachine,
-                    operator: MarkerOperator::Equal,
-                    value: ArcStr::from(arch.name()),
-                }));
+                let machine = |arch: Arch| {
+                    MarkerTree::expression(MarkerExpression::String {
+                        key: MarkerValueString::PlatformMachine,
+                        operator: MarkerOperator::Equal,
+                        value: ArcStr::from(arch.name()),
+                    })
+                };
+                let mut machines = machine(*arch);
+                if *arch == Arch::Armv7L {
+                    machines = machines.or(machine(Arch::Armv8L));
+                }
+                tag_marker = tag_marker.and(machines);
                 marker = marker.or(tag_marker);
             }
 
@@ -1373,6 +1380,14 @@ mod tests {
         assert_platform_markers(
             "numpy-2.2.1-cp312-cp312-musllinux_1_2_aarch64.whl",
             "sys_platform == 'linux' and platform_machine == 'aarch64'",
+        );
+        assert_platform_markers(
+            "example-1.0-py3-none-linux_armv7l.whl",
+            "sys_platform == 'linux' and (platform_machine == 'armv7l' or platform_machine == 'armv8l')",
+        );
+        assert_platform_markers(
+            "example-1.0-py3-none-linux_armv8l.whl",
+            "sys_platform == 'linux' and platform_machine == 'armv8l'",
         );
         assert_platform_markers(
             "numpy-2.2.1-cp310-cp310-macosx_14_0_x86_64.whl",
