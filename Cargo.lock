@@ -8084,6 +8084,7 @@ dependencies = [
  "insta",
  "serde",
  "toml",
+ "toml_edit",
  "toml_parser",
  "uv-errors",
  "uv-redacted",

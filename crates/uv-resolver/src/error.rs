@@ -38,7 +38,7 @@ use crate::resolver::{
 };
 use crate::{InMemoryIndex, Options};
 
-#[derive(DebugNoInline, thiserror::Error)]
+#[derive(DebugNoInline, thiserror::Error, uv_errors::TransparentError)]
 pub enum ResolveError {
     #[error("Failed to resolve dependencies for package `{1}=={2}`")]
     Dependencies(#[source] Box<Self>, PackageName, Version, DerivationChain),

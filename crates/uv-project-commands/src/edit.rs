@@ -11,7 +11,6 @@ use uv_fs::Simplified;
 use uv_lock_operations::LockTarget;
 use uv_python_interpreter::{Interpreter, PythonEnvironment};
 use uv_scripts::{Pep723Metadata, Pep723Script};
-use uv_workspace::pyproject::PyProjectToml;
 use uv_workspace::{VirtualProject, WorkspaceCache};
 
 use crate::ProjectError;
@@ -75,12 +74,12 @@ impl EditTarget {
             }
             Self::Project(project) => {
                 let pyproject_path = project.root().join("pyproject.toml");
+                let pyproject_toml = project
+                    .pyproject_toml()
+                    .parse_edit(content.to_string(), &pyproject_path)
+                    .map_err(ProjectError::PyprojectTomlParse)?;
                 let project = project
-                    .update_member(
-                        PyProjectToml::from_string(content.to_string(), &pyproject_path)
-                            .map_err(ProjectError::PyprojectTomlParse)?,
-                        workspace_cache,
-                    )?
+                    .update_member(pyproject_toml, workspace_cache)?
                     .ok_or(ProjectError::PyprojectTomlUpdate)?;
                 Ok(Self::Project(project))
             }

@@ -35,7 +35,7 @@ impl fmt::Display for PythonVersion {
     }
 }
 
-#[derive(DebugNoInline, thiserror::Error)]
+#[derive(DebugNoInline, thiserror::Error, uv_errors::TransparentError)]
 pub enum Error {
     #[error("Wheel variant `{0}` requires `--preview-features wheel-variants`")]
     WheelVariantsDisabled(Box<WheelFilename>),

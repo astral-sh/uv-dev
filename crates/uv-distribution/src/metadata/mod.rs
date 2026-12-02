@@ -24,7 +24,7 @@ mod dependency_groups;
 mod lowering;
 mod requires_dist;
 
-#[derive(Debug, Error)]
+#[derive(Debug, Error, uv_errors::TransparentError)]
 pub enum MetadataError {
     #[error(transparent)]
     Workspace(#[from] WorkspaceError),

@@ -31,8 +31,28 @@ fn transparent_error<'a>(
         downcast::<T>(error)?.transparent_error()
     }
 
-    wrapped::<uv_resolve_operations::Error>(error)
-        .or_else(|| wrapped::<uv_install_operations::Error>(error))
+    [
+        wrapped::<uv_project_commands::ProjectError>,
+        wrapped::<uv_lock_operations::LockError>,
+        wrapped::<uv_environment_operations::EnvironmentError>,
+        wrapped::<uv_resolve_operations::Error>,
+        wrapped::<uv_install_operations::Error>,
+        wrapped::<uv_installer::PlanError>,
+        wrapped::<uv_resolver::ResolveError>,
+        wrapped::<BuildError>,
+        wrapped::<uv_build_frontend::Error>,
+        wrapped::<uv_dispatch::BuildDispatchError>,
+        wrapped::<uv_lock::LockError>,
+        wrapped::<uv_python_discovery::PythonSelectionError>,
+        wrapped::<uv_requirements::ScriptRequirementsError>,
+        wrapped::<uv_requirements::Error>,
+        wrapped::<uv_distribution::Error>,
+        wrapped::<uv_distribution::MetadataError>,
+        wrapped::<uv_distribution::LoweringError>,
+    ]
+    .into_iter()
+    .find_map(|wrapped| wrapped(error))
+    .or_else(|| downcast::<uv_types::AnyErrorBuild>(error).map(|source| &**source as _))
 }
 
 /// Format an error chain with the default user-facing hints and output settings.
@@ -98,7 +118,7 @@ pub(crate) fn hints_for_error(err: &anyhow::Error) -> Hints<'static> {
     hints
 }
 
-/// A source chain can expose a boxed or shared error as its concrete type.
+/// A source chain can expose a boxed error as its concrete type.
 fn downcast<'a, T: std::error::Error + 'static>(
     error: &'a (dyn std::error::Error + 'static),
 ) -> Option<&'a T> {

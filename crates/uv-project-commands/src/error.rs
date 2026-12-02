@@ -10,7 +10,7 @@ use uv_errors::{Hinted, Hints};
 use uv_workspace::WorkspaceError;
 
 /// A failure from project metadata, editing, or a shared workflow.
-#[derive(thiserror::Error, Debug)]
+#[derive(thiserror::Error, Debug, uv_errors::TransparentError)]
 pub enum ProjectError {
     #[error("Cannot initialize a project in `{}` because `pyproject.toml` already exists", .path.display().cyan())]
     PyprojectTomlExists {

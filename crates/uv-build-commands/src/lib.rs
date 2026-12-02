@@ -61,7 +61,7 @@ use uv_python_discovery::PythonSelectionError;
 use uv_python_discovery::find_requires_python;
 use uv_settings::ResolverSettings;
 
-#[derive(Debug, Error)]
+#[derive(Debug, Error, uv_errors::TransparentError)]
 pub enum Error {
     #[error(transparent)]
     Io(#[from] io::Error),
