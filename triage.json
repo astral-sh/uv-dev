@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 11009,
+        "title": "Improve SIGINT handling in `uv run`",
+        "url": "https://github.com/astral-sh/uv/pull/11009",
+        "state": "merged",
+        "reason": "astral-sh/uv#11009 introduced the fallible child `getpgid` call in the SIGINT branch. It fixed signal delivery to children that change process group, not failure of the lookup when a child exits."
+      },
+      {
+        "kind": "pull_request",
+        "number": 13351,
+        "title": "Add more context to errors in high level crates.",
+        "url": "https://github.com/astral-sh/uv/pull/13351",
+        "state": "merged",
+        "reason": "astral-sh/uv#13351 added the exact `Failed to get PID of child process` message to the existing early return without changing how the lookup error is handled."
+      },
+      {
+        "kind": "pull_request",
+        "number": 13925,
+        "title": "Use TTY detection to determine if SIGINT forwarding is enabled",
+        "url": "https://github.com/astral-sh/uv/pull/13925",
+        "state": "merged",
+        "reason": "astral-sh/uv#13925 changed the forwarding heuristic to fix missing or repeated SIGINT delivery in astral-sh/uv#12108 and astral-sh/uv#13919. Its diff leaves the failing `getpgid` call unchanged."
+      },
+      {
+        "kind": "issue",
+        "number": 34,
+        "title": "Track Ctrl-C shutdown through uvx and Windows npx",
+        "url": "https://github.com/sandover/plasmite/issues/34",
+        "state": "open",
+        "reason": "In sandover/plasmite#34, the same reporter observed the exact diagnostic and exit 2 with `uvx` on Apple silicon. It links to astral-sh/uv#23519 as the upstream report and also covers a separate Windows `npx` issue."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged PRs via authenticated gh for the exact child-PID diagnostic, ESRCH, getpgid, and exit 130, then for Ctrl-C, SIGINT forwarding, process groups, and child exit status without platform or package constraints. PR keyword search returned no usable PR matches, so also checked PR listings, merged commit and file history, release-tag source, and linked discussions. Ruled out astral-sh/uv#11886 and astral-sh/uv#21758 (reporting an already-collected signal status), and astral-sh/uv#13018 (delaying forwarding after the process-group lookup)."
+  },
+  "type": "bug",
+  "type_reason": "The SIGINT handler can abort on `getpgid` before collecting the child’s status, replacing the normal SIGINT result with a uv error. The same path is present in uv 0.13.7 and 0.13.12. Prior fixes addressed different signal-delivery or status-reporting behavior; no upstream duplicate or prior fix for this lookup failure was found.",
+  "summary": "Three merged PRs explain the lookup, its error message, and the current forwarding heuristic, but none fixes the reported failure. A downstream Plasmite issue records the same symptom through `uvx`.",
+  "draft_response": "Your reproducer exercises a bug in uv’s SIGINT handling. When the child’s process-group lookup returns `ESRCH`, `uv run` reports an internal error instead of collecting the child’s exit status. If SIGINT terminated the child, uv should return 130 without printing a uv error. The next step is to let uv finish waiting for the child in this case and verify the behavior with a regression test on macOS."
+}
