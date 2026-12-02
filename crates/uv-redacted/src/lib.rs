@@ -14,6 +14,9 @@ use thiserror::Error;
 use url::Url;
 
 pub mod policy;
+mod report_url;
+
+pub use report_url::ReportUrl;
 
 use policy::{InternalSerializationPolicy, Raw, SerializationPolicy, Unserializable};
 
