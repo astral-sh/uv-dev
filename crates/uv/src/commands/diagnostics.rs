@@ -13,8 +13,22 @@ use crate::commands::tool::run::{ToolRunScriptError, ToolRunUsageError};
 use uv_build_commands::Error as BuildError;
 use uv_command_support::Printer;
 
-/// Resolve the message owner when an operation transparently forwards an untyped error.
+/// Resolve the presentation and advice carried by this error, including transparent owners.
 fn diagnostic_for_error<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<uv_errors::Diagnostic<'a>> {
+    let diagnostic =
+        presentation_for_error(error).or_else(|| uv_publish_commands::diagnostic_for_error(error));
+    let hints = hints_for_cause(error);
+    if hints.iter().next().is_none() {
+        diagnostic
+    } else {
+        Some(diagnostic.unwrap_or_default().with_hints(hints))
+    }
+}
+
+/// Resolve the message owner when an operation transparently forwards an untyped error.
+fn presentation_for_error<'a>(
     error: &'a (dyn std::error::Error + 'static),
 ) -> Option<uv_errors::Diagnostic<'a>> {
     downcast::<uv_lock_operations::LockError>(error)
@@ -67,67 +81,64 @@ fn transparent_error<'a>(
 pub(crate) fn write_error_chain(err: &anyhow::Error, printer: Printer) -> std::fmt::Result {
     uv_errors::write_error_chain_with_options(
         err.as_ref(),
-        &hints_for_error(err),
+        &Hints::none(),
         uv_errors::ErrorOptions::default()
             .with_format(printer.error_format())
-            .with_diagnostic(|error| {
-                diagnostic_for_error(error)
-                    .or_else(|| uv_publish_commands::diagnostic_for_error(error))
-            })
+            .with_diagnostic(diagnostic_for_error)
             .with_stream(printer.stderr_important()),
     )
 }
 
-/// Walk an error chain and collect hint strings from all known error types.
-///
-/// This is the central "hint for error" function. It walks the full error chain
-/// (via `anyhow::Error::chain`) and tries to downcast each error to known types
-/// that implement [`Hinted`]. All hint rendering logic should be consolidated here.
-pub(crate) fn hints_for_error(err: &anyhow::Error) -> Hints<'static> {
+/// Collect the hints associated with one concrete cause.
+fn hints_for_cause(cause: &(dyn std::error::Error + 'static)) -> Hints<'static> {
     let mut hints = Hints::none();
-    for cause in err.chain() {
-        collect_hint::<AddDependencyError>(cause, &mut hints);
-        collect_hint::<ToolRunUsageError>(cause, &mut hints);
-        collect_hint::<Box<uv_resolver::NoSolutionError>>(cause, &mut hints);
-        collect_hint::<uv_resolver::NoSolutionError>(cause, &mut hints);
-        collect_hint::<uv_resolver::ResolveError>(cause, &mut hints);
-        collect_hint::<uv_lock::LockError>(cause, &mut hints);
-        collect_hint::<uv_lock_operations::LockError>(cause, &mut hints);
-        collect_hint::<uv_resolve_operations::Error>(cause, &mut hints);
-        collect_hint::<uv_install_operations::Error>(cause, &mut hints);
-        collect_hint::<ToolRunScriptError>(cause, &mut hints);
-        collect_hint::<RecursionLimitError>(cause, &mut hints);
-        collect_hint::<DependencyNotFoundError>(cause, &mut hints);
-        collect_hint::<ProjectError>(cause, &mut hints);
-        collect_hint::<uv_environment_operations::EnvironmentError>(cause, &mut hints);
-        collect_hint::<uv_python_discovery::PythonSelectionError>(cause, &mut hints);
-        collect_hint::<NoExecutablesError>(cause, &mut hints);
-        collect_hint::<ExternallyManagedError>(cause, &mut hints);
-        collect_hint::<InvalidUpgradeRequestError>(cause, &mut hints);
-        collect_hint::<BuildError>(cause, &mut hints);
-        collect_hint::<uv_build_backend::Error>(cause, &mut hints);
-        collect_hint::<uv_build_frontend::Error>(cause, &mut hints);
-        collect_hint::<uv_python_discovery::Error>(cause, &mut hints);
-        collect_hint::<uv_installer::IncompatibleWheelError>(cause, &mut hints);
-        collect_hint::<uv_installer::PlanError>(cause, &mut hints);
-        collect_hint::<uv_distribution::Error>(cause, &mut hints);
-        collect_hint::<uv_python_interpreter::BrokenLink>(cause, &mut hints);
-        collect_hint::<uv_lock::PylockTomlError>(cause, &mut hints);
-        collect_hint::<uv_pip_commands::PylockResolutionError>(cause, &mut hints);
-        collect_hint::<uv_requirements_txt::MakeEditableError>(cause, &mut hints);
-        collect_hint::<uv_requirements::ScriptRequirementsError>(cause, &mut hints);
-        collect_hint::<uv_python_interpreter::InterpreterError>(cause, &mut hints);
-        collect_hint::<uv_workspace::pyproject::SourceError>(cause, &mut hints);
-        collect_hint::<uv_distribution::LoweringError>(cause, &mut hints);
-        collect_hint::<uv_virtualenv::Error>(cause, &mut hints);
-        collect_hint::<uv_client::Error>(cause, &mut hints);
-        #[cfg(not(feature = "self-update"))]
-        collect_hint::<crate::ExternallyInstalledError>(cause, &mut hints);
-    }
+    collect_hint::<AddDependencyError>(cause, &mut hints);
+    collect_hint::<ToolRunUsageError>(cause, &mut hints);
+    collect_hint::<uv_resolver::NoSolutionError>(cause, &mut hints);
+    collect_hint::<uv_resolver::ResolveError>(cause, &mut hints);
+    collect_hint::<uv_lock::LockError>(cause, &mut hints);
+    collect_hint::<uv_lock::LockPreviewError>(cause, &mut hints);
+    collect_hint::<uv_lock_operations::LockError>(cause, &mut hints);
+    collect_hint::<uv_resolve_operations::Error>(cause, &mut hints);
+    collect_hint::<uv_install_operations::Error>(cause, &mut hints);
+    collect_hint::<ToolRunScriptError>(cause, &mut hints);
+    collect_hint::<RecursionLimitError>(cause, &mut hints);
+    collect_hint::<DependencyNotFoundError>(cause, &mut hints);
+    collect_hint::<ProjectError>(cause, &mut hints);
+    collect_hint::<uv_environment_operations::EnvironmentError>(cause, &mut hints);
+    collect_hint::<uv_python_discovery::PythonSelectionError>(cause, &mut hints);
+    collect_hint::<NoExecutablesError>(cause, &mut hints);
+    collect_hint::<ExternallyManagedError>(cause, &mut hints);
+    collect_hint::<InvalidUpgradeRequestError>(cause, &mut hints);
+    collect_hint::<BuildError>(cause, &mut hints);
+    collect_hint::<uv_globfilter::PortableGlobError>(cause, &mut hints);
+    collect_hint::<uv_build_backend::Error>(cause, &mut hints);
+    collect_hint::<uv_build_frontend::Error>(cause, &mut hints);
+    collect_hint::<uv_types::AnyErrorBuild>(cause, &mut hints);
+    collect_hint::<uv_dispatch::BuildDispatchError>(cause, &mut hints);
+    collect_hint::<uv_python_discovery::Error>(cause, &mut hints);
+    collect_hint::<uv_python_discovery::DiscoveryError>(cause, &mut hints);
+    collect_hint::<uv_python_interpreter::PythonEnvironmentError>(cause, &mut hints);
+    collect_hint::<uv_installer::IncompatibleWheelError>(cause, &mut hints);
+    collect_hint::<uv_installer::PlanError>(cause, &mut hints);
+    collect_hint::<uv_distribution::Error>(cause, &mut hints);
+    collect_hint::<uv_distribution::MetadataError>(cause, &mut hints);
+    collect_hint::<uv_python_interpreter::BrokenLink>(cause, &mut hints);
+    collect_hint::<uv_lock::PylockTomlError>(cause, &mut hints);
+    collect_hint::<uv_pip_commands::PylockResolutionError>(cause, &mut hints);
+    collect_hint::<uv_requirements_txt::MakeEditableError>(cause, &mut hints);
+    collect_hint::<uv_requirements::ScriptRequirementsError>(cause, &mut hints);
+    collect_hint::<uv_python_interpreter::InterpreterError>(cause, &mut hints);
+    collect_hint::<uv_workspace::pyproject::SourceError>(cause, &mut hints);
+    collect_hint::<uv_distribution::LoweringError>(cause, &mut hints);
+    collect_hint::<uv_virtualenv::Error>(cause, &mut hints);
+    collect_hint::<uv_client::Error>(cause, &mut hints);
+    #[cfg(not(feature = "self-update"))]
+    collect_hint::<crate::ExternallyInstalledError>(cause, &mut hints);
     hints
 }
 
-/// A source chain can expose a boxed error as its concrete type.
+/// A source chain can expose a boxed or shared error as its concrete type.
 fn downcast<'a, T: std::error::Error + 'static>(
     error: &'a (dyn std::error::Error + 'static),
 ) -> Option<&'a T> {
@@ -142,7 +153,7 @@ fn collect_hint<T: Hinted + std::error::Error + 'static>(
     cause: &(dyn std::error::Error + 'static),
     hints: &mut Hints<'static>,
 ) {
-    if let Some(inner) = cause.downcast_ref::<T>() {
+    if let Some(inner) = downcast::<T>(cause) {
         hints.extend(inner.hints());
     }
 }
@@ -161,7 +172,35 @@ mod tests {
     use uv_settings::{FilesystemOptions, LockedFlag, LockedSource};
     use uv_workspace::pyproject::PyProjectToml;
 
-    use super::{diagnostic_for_error, hints_for_error};
+    use super::diagnostic_for_error;
+
+    /// These errors have one actionable owner at the end of their cause chain.
+    fn hints_for_error(error: &anyhow::Error) -> Vec<String> {
+        let mut output = String::new();
+        write_error_chain_with_options(
+            error.as_ref(),
+            &Hints::none(),
+            ErrorOptions::default()
+                .with_format(uv_errors::ErrorFormat::Json)
+                .with_diagnostic(diagnostic_for_error)
+                .with_stream(&mut output),
+        )
+        .unwrap();
+        let json: serde_json::Value = serde_json::from_str(&output).unwrap();
+        let (owner, wrappers) = json["errors"].as_array().unwrap().split_last().unwrap();
+        assert!(
+            wrappers
+                .iter()
+                .all(|wrapper| wrapper.get("hints").is_none()),
+            "{json}"
+        );
+        owner["hints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hint| hint["message"].as_str().unwrap().to_string())
+            .collect()
+    }
 
     #[test]
     fn settings_parse_error_retains_source() -> anyhow::Result<()> {
@@ -246,7 +285,7 @@ mod tests {
         );
 
         let hints = hints_for_error(&err);
-        assert_debug_snapshot!(hints.iter().collect::<Vec<_>>(), @r#"
+        assert_debug_snapshot!(hints, @r#"
         [
             "restrict this marker to `python_full_version == '3.12.*' and sys_platform != 'win32'`",
         ]
@@ -262,7 +301,7 @@ mod tests {
         let error = anyhow::Error::new(error).context("Failed to check the lockfile");
 
         let hints = hints_for_error(&error);
-        assert_debug_snapshot!(hints.iter().collect::<Vec<_>>(), @r#"
+        assert_debug_snapshot!(hints, @r#"
         [
             "To regenerate the lockfile, run `uv lock --refresh --preview-features lockfile-format-check`.",
         ]
@@ -279,7 +318,7 @@ mod tests {
             anyhow::Error::new(ProjectError::from(error)).context("Failed to check the lockfile");
 
         let hints = hints_for_error(&error);
-        assert_debug_snapshot!(hints.iter().collect::<Vec<_>>(), @r#"
+        assert_debug_snapshot!(hints, @r#"
         [
             "To regenerate the lockfile, run `uv lock --refresh --preview-features lockfile-format-check`.",
         ]

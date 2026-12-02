@@ -40,6 +40,17 @@ impl ErrorReport {
     ) -> Self {
         let (mut root, sources) = resolve_error_chain(error, resolver);
         root.diagnostic.hints.extend(hints.clone());
+        let mut errors = std::iter::once(root).chain(sources).collect::<Vec<_>>();
+        // A contextual wrapper can forward advice from its source. Emit the
+        // advice once, at its innermost owner, using the terminal merge rules.
+        for i in (0..errors.len()).rev() {
+            let (owners, sources) = errors.split_at_mut(i + 1);
+            owners[i].diagnostic.hints.0.retain(|hint| {
+                !sources
+                    .iter_mut()
+                    .any(|source| source.diagnostic.hints.merge_existing(hint))
+            });
+        }
         Self {
             schema_version: 1,
             coordinates: Coordinates {
@@ -48,10 +59,7 @@ impl ErrorReport {
                 column_encoding: "utf-8",
             },
             level: "error".to_string(),
-            errors: std::iter::once(root)
-                .chain(sources)
-                .map(ReportError::from)
-                .collect(),
+            errors: errors.into_iter().map(ReportError::from).collect(),
         }
     }
 

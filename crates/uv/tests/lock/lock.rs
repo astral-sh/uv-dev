@@ -31196,8 +31196,7 @@ fn lock_named_index_config_file_hint() -> Result<()> {
         dependencies = ["jinja2==3.1.2"]
 
         [tool.uv.sources]
-        jinja2 = { index = "pytorch" }
-        "#,
+        jinja2 = { index = "pytorch" }"#,
     )?;
 
     let uv_toml = context.temp_dir.child("uv.toml");
@@ -31209,6 +31208,12 @@ fn lock_named_index_config_file_hint() -> Result<()> {
         explicit = true
         "#,
     )?;
+
+    uv_snapshot!(context.filters(), context.lock().args(["--error-format", "json"]), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    {"schema-version":1,"coordinates":{"line-base":1,"column-base":0,"column-encoding":"utf-8"},"level":"error","errors":[{"message":"Failed to build `project @ file://[TEMP_DIR]/`"},{"message":"Package `jinja2` references an undeclared index: `pytorch`","sources":[{"name":"pyproject.toml","kind":"snippet","windows":[{"line-start":9,"text":"        jinja2 = { index = \"pytorch\" }","annotations":[{"kind":"primary","range":{"start":{"line":9,"byte-column":27},"end":{"line":9,"byte-column":36}},"label":"undeclared index"}]}]}],"hints":[{"message":"Index `pytorch` was found in a project-level `uv.toml`, but indexes referenced via `tool.uv.sources` must be defined in the project's `pyproject.toml`","ordering":"any"}]}]}
+    "#);
 
     // The index is defined in `uv.toml`, which should produce a hint.
     uv_snapshot!(context.filters(), context.lock(), @r#"

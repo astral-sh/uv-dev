@@ -5730,6 +5730,7 @@ dependencies = [
  "uv-extract",
  "uv-flags",
  "uv-fs",
+ "uv-globfilter",
  "uv-install-operations",
  "uv-install-wheel",
  "uv-installer",
