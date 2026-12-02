@@ -2,7 +2,7 @@
 
 use std::str::FromStr;
 use std::sync::Arc;
-use std::{fmt, io};
+use std::{fmt, io, slice};
 
 use thiserror::Error;
 
@@ -217,7 +217,6 @@ pub enum Arch {
     Aarch64,
     Armv5TEL,
     Armv6L,
-    #[serde(alias = "armv8l")]
     Armv7L,
     #[serde(alias = "ppc64le")]
     Powerpc64Le,
@@ -233,6 +232,7 @@ pub enum Arch {
     LoongArch64,
     Riscv64,
     Wasm32,
+    Armv8L,
 }
 
 impl fmt::Display for Arch {
@@ -249,8 +249,8 @@ impl FromStr for Arch {
             "aarch64" => Ok(Self::Aarch64),
             "armv5tel" => Ok(Self::Armv5TEL),
             "armv6l" => Ok(Self::Armv6L),
-            // armv8l is 32-bit ARM running on ARMv8 hardware, compatible with armv7l
-            "armv7l" | "armv8l" => Ok(Self::Armv7L),
+            "armv7l" => Ok(Self::Armv7L),
+            "armv8l" => Ok(Self::Armv8L),
             "ppc64le" => Ok(Self::Powerpc64Le),
             "ppc64" => Ok(Self::Powerpc64),
             "ppc" => Ok(Self::Powerpc),
@@ -265,14 +265,25 @@ impl FromStr for Arch {
 }
 
 impl Arch {
+    /// Linux wheel architectures supported by this interpreter, in order of preference.
+    pub(crate) fn linux_wheel_architectures(&self) -> &[Self] {
+        match self {
+            Self::Armv8L => &[Self::Armv8L, Self::Armv7L],
+            arch => slice::from_ref(arch),
+        }
+    }
+
     /// Returns the oldest possible `manylinux` tag for this architecture, if it supports
     /// `manylinux`.
     pub(crate) fn get_minimum_manylinux_minor(self) -> Option<u16> {
         match self {
             // manylinux 2014
-            Self::Aarch64 | Self::Armv7L | Self::Powerpc64 | Self::Powerpc64Le | Self::S390X => {
-                Some(17)
-            }
+            Self::Aarch64
+            | Self::Armv7L
+            | Self::Armv8L
+            | Self::Powerpc64
+            | Self::Powerpc64Le
+            | Self::S390X => Some(17),
             // manylinux 1
             Self::X86 | Self::X86_64 => Some(5),
             // manylinux_2_31
@@ -291,6 +302,7 @@ impl Arch {
             Self::Armv5TEL => "armv5tel",
             Self::Armv6L => "armv6l",
             Self::Armv7L => "armv7l",
+            Self::Armv8L => "armv8l",
             Self::Powerpc64Le => "ppc64le",
             Self::Powerpc64 => "ppc64",
             Self::Powerpc => "ppc",
@@ -311,7 +323,7 @@ impl Arch {
     pub(crate) fn machine(self) -> &'static str {
         match self {
             Self::Aarch64 => "arm64",
-            Self::Armv5TEL | Self::Armv6L | Self::Armv7L => "arm",
+            Self::Armv5TEL | Self::Armv6L | Self::Armv7L | Self::Armv8L => "arm",
             Self::Powerpc | Self::Powerpc64Le | Self::Powerpc64 => "powerpc",
             Self::X86 => "i386",
             Self::X86_64 => "amd64",

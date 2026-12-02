@@ -591,7 +591,11 @@ fn compatible_tags(platform: &Platform) -> Result<Vec<PlatformTag>, PlatformErro
     let platform_tags = match (&os, arch) {
         (Os::Manylinux { major, minor }, _) => {
             let mut platform_tags = Vec::new();
-            if let Some(min_minor) = arch.get_minimum_manylinux_minor() {
+            let architectures = arch.linux_wheel_architectures();
+            for &arch in architectures {
+                let Some(min_minor) = arch.get_minimum_manylinux_minor() else {
+                    continue;
+                };
                 for minor in (min_minor..=*minor).rev() {
                     platform_tags.push(PlatformTag::Manylinux {
                         major: *major,
@@ -613,20 +617,31 @@ fn compatible_tags(platform: &Platform) -> Result<Vec<PlatformTag>, PlatformErro
             }
             // Non-manylinux is given lowest priority.
             // <https://github.com/pypa/packaging/blob/fd4f11139d1c884a637be8aa26bb60a31fbc9411/packaging/tags.py#L444>
-            platform_tags.push(PlatformTag::Linux { arch });
+            platform_tags.extend(
+                architectures
+                    .iter()
+                    .map(|&arch| PlatformTag::Linux { arch }),
+            );
             platform_tags
         }
         (Os::Musllinux { major, minor }, _) => {
-            let mut platform_tags = (0..=*minor)
-                .rev()
-                .map(|minor| PlatformTag::Musllinux {
-                    major: *major,
-                    minor,
-                    arch,
-                })
-                .collect::<Vec<_>>();
+            let mut platform_tags = Vec::new();
+            let architectures = arch.linux_wheel_architectures();
+            for &arch in architectures {
+                for minor in (0..=*minor).rev() {
+                    platform_tags.push(PlatformTag::Musllinux {
+                        major: *major,
+                        minor,
+                        arch,
+                    });
+                }
+            }
             // Non-musllinux is given lowest priority.
-            platform_tags.push(PlatformTag::Linux { arch });
+            platform_tags.extend(
+                architectures
+                    .iter()
+                    .map(|&arch| PlatformTag::Linux { arch }),
+            );
             platform_tags
         }
         (Os::Macos { major, minor }, Arch::X86_64) => {
@@ -1081,7 +1096,7 @@ impl AndroidAbi {
     fn from_arch(arch: Arch) -> Result<Self, PlatformError> {
         match arch {
             Arch::Aarch64 => Ok(Self::Arm64V8a),
-            Arch::Armv7L => Ok(Self::ArmeabiV7a),
+            Arch::Armv7L | Arch::Armv8L => Ok(Self::ArmeabiV7a),
             Arch::X86 => Ok(Self::X86),
             Arch::X86_64 => Ok(Self::X86_64),
             _ => Err(PlatformError::InvalidAndroidArch(arch)),
@@ -1234,6 +1249,29 @@ mod tests {
         ]
         "#
         );
+    }
+
+    #[test]
+    fn test_platform_tags_manylinux_armv8l() {
+        let tags = compatible_tags(&Platform::new(
+            Os::Manylinux {
+                major: 2,
+                minor: 17,
+            },
+            Arch::Armv8L,
+        ))
+        .unwrap();
+        let tags = tags.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_debug_snapshot!(tags, @r#"
+        [
+            "manylinux_2_17_armv8l",
+            "manylinux2014_armv8l",
+            "manylinux_2_17_armv7l",
+            "manylinux2014_armv7l",
+            "linux_armv8l",
+            "linux_armv7l",
+        ]
+        "#);
     }
 
     #[test]
