@@ -233,6 +233,15 @@ Multiple related executables can be installed together in the same tool environm
 $ uv tool install --with-executables-from ansible-core,ansible-lint ansible
 ```
 
+Use `uv tool list --output-format json` to inspect recorded requirements, installed commands, and
+Python environments. Each tool includes the requested `requirement` and its additional `with`
+requirements in installation order. Each requirement has a `source` with a `kind`. Registry sources
+include a PEP 440 `specifier` and the index URL when recorded. Direct sources identify a URL, Git
+repository, archive path, or directory. Reported URLs omit credentials, queries, and fragments.
+Reports include the local project path for editable tools. Add `--outdated` to list tools with
+available updates and include the latest version. The JSON format is experimental. Pass
+`--preview-features json-output` to opt in.
+
 ## Upgrading tools
 
 To upgrade a tool, use `uv tool upgrade`:

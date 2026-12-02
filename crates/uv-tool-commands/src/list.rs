@@ -1,4 +1,4 @@
-use std::fmt::Write;
+use std::fmt::{self, Write};
 
 use anyhow::Result;
 use futures::StreamExt;
@@ -11,10 +11,10 @@ use uv_cache_info::Timestamp;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::Concurrency;
 use uv_distribution_filename::DistFilename;
-use uv_distribution_types::{IndexCapabilities, RequiresPython};
+use uv_distribution_types::{IndexCapabilities, Requirement, RequiresPython};
 use uv_fs::Simplified;
 use uv_normalize::PackageName;
-use uv_python_types::LenientImplementationName;
+
 use uv_settings::ResolverInstallerOptions;
 use uv_tool::InstalledTools;
 use uv_warnings::warn_user;
@@ -26,22 +26,211 @@ use uv_resolve_operations::latest::LatestClient;
 use uv_resolve_operations::reporters::LatestVersionReporter;
 use uv_settings::ResolverInstallerSettings;
 
+use serde::Serialize;
+use uv_configuration::{ReportOutputFormat, ToolListOutput};
+use uv_fs::PortablePathBuf;
+use uv_install_operations::report::SchemaReport;
+use uv_lock::EnvironmentReport;
+use uv_pep440::Version;
+use uv_preview::{Preview, PreviewFeature};
+
+mod requirement;
+
+#[derive(Debug, Serialize)]
+struct CommandReport {
+    /// The installed command name.
+    name: String,
+    /// Absolute path to the installed command.
+    path: PortablePathBuf,
+}
+
+impl fmt::Display for CommandReport {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        cfg_select! {
+            windows => {
+                write!(
+                    formatter,
+                    "{} ({})",
+                    self.name,
+                    self.path.as_ref().simplified_display().to_string().replace('/', "\\")
+                )
+            },
+            unix => {
+                write!(formatter, "{} ({})", self.name, self.path.as_ref().simplified_display())
+            },
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "kebab-case")]
+struct ToolReport {
+    /// Normalized name of the installed tool.
+    name: PackageName,
+    /// Installed version of the tool.
+    version: Version,
+    /// Local project path recorded for an editable installation, when available.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    editable_project_location: Option<PortablePathBuf>,
+    /// Latest available version when `--outdated` is requested, or null otherwise.
+    latest_version: Option<Version>,
+    /// The tool environment and its Python interpreter.
+    environment: EnvironmentReport,
+    /// Commands installed from the tool environment.
+    commands: Vec<CommandReport>,
+    /// The tool target followed by its additional installation requirements.
+    #[serde(flatten, serialize_with = "requirement::serialize")]
+    requirements: Vec<Requirement>,
+}
+
+/// The preview `uv tool list` JSON report.
+#[derive(Debug, Default, Serialize)]
+struct ToolListReport {
+    /// Format information.
+    schema: SchemaReport,
+    /// Installed tools, sorted by normalized name.
+    tools: Vec<ToolReport>,
+}
+
+impl ToolListReport {
+    fn render(
+        &self,
+        format: ReportOutputFormat,
+        output: ToolListOutput,
+        printer: Printer,
+    ) -> Result<()> {
+        match format {
+            ReportOutputFormat::Text => self.render_text(output, printer),
+            ReportOutputFormat::Json => {
+                printer.write_json(&serde_json::to_string_pretty(self)?)?;
+                Ok(())
+            }
+        }
+    }
+
+    fn render_text(&self, output: ToolListOutput, printer: Printer) -> Result<()> {
+        for tool in &self.tools {
+            let name = &tool.name;
+            let version = &tool.version;
+
+            let editable = tool
+                .editable_project_location
+                .as_ref()
+                .map(|path| {
+                    // Keep metadata-controlled paths on one line without terminal escape sequences.
+                    let path = path.as_ref().simplified_display().to_string();
+                    let path = anstream::adapter::strip_str(&path).to_string();
+                    let mut escaped = String::with_capacity(path.len());
+                    for character in path.chars() {
+                        if character.is_control() || matches!(character, '\u{2028}' | '\u{2029}') {
+                            escaped.extend(character.escape_default());
+                        } else {
+                            escaped.push(character);
+                        }
+                    }
+                    format!(" (editable from {escaped})")
+                })
+                .unwrap_or_default();
+
+            let primary = || tool.requirements.iter().filter(|req| &req.name == name);
+            let version_specifier = if output.contains(ToolListOutput::VERSION_SPECIFIERS) {
+                requirement_label(
+                    "required",
+                    primary()
+                        .map(|req| req.source.to_string())
+                        .filter(|value| !value.is_empty()),
+                )
+            } else {
+                String::new()
+            };
+            let extra_requirements = if output.contains(ToolListOutput::EXTRAS) {
+                requirement_label("extras", primary().flat_map(|req| req.extras.iter()))
+            } else {
+                String::new()
+            };
+            let with_requirements = if output.contains(ToolListOutput::WITH) {
+                requirement_label(
+                    "with",
+                    tool.requirements.iter().filter(|req| &req.name != name),
+                )
+            } else {
+                String::new()
+            };
+
+            let python_version = if output.contains(ToolListOutput::PYTHON) {
+                let python = tool.environment.python();
+                format!(
+                    " [{} {}]",
+                    python.implementation().pretty(),
+                    python.version()
+                )
+            } else {
+                String::new()
+            };
+
+            let latest_version = tool
+                .latest_version
+                .as_ref()
+                .map(|version| format!(" [latest: {version}]"))
+                .unwrap_or_default();
+
+            let heading = format!(
+                "{name} v{version}{editable}{version_specifier}{extra_requirements}{with_requirements}{python_version}{latest_version}"
+            );
+            if output.contains(ToolListOutput::PATHS) {
+                writeln!(
+                    printer.stdout(),
+                    "{} ({})",
+                    heading.bold(),
+                    tool.environment.path().simplified_display().cyan(),
+                )?;
+            } else {
+                writeln!(printer.stdout(), "{}", heading.bold())?;
+            }
+
+            for command in &tool.commands {
+                if output.contains(ToolListOutput::PATHS) {
+                    writeln!(printer.stdout(), "- {}", command.to_string().cyan())?;
+                } else {
+                    writeln!(printer.stdout(), "- {}", command.name)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn requirement_label(label: &str, mut values: impl Iterator<Item = impl fmt::Display>) -> String {
+    let values = values.join(", ");
+    if values.is_empty() {
+        String::new()
+    } else {
+        format!(" [{label}: {values}]")
+    }
+}
+
 /// List installed tools.
-#[expect(clippy::fn_params_excessive_bools)]
 pub async fn list(
-    show_paths: bool,
-    show_version_specifiers: bool,
-    show_with: bool,
-    show_extras: bool,
-    show_python: bool,
+    output: ToolListOutput,
     outdated: bool,
+    output_format: ReportOutputFormat,
     args: ResolverInstallerOptions,
     filesystem: ResolverInstallerOptions,
     client_builder: BaseClientBuilder<'_>,
     concurrency: Concurrency,
     cache: &Cache,
     printer: Printer,
+    preview: Preview,
 ) -> Result<ExitStatus> {
+    if matches!(output_format, ReportOutputFormat::Json)
+        && !preview.is_enabled(PreviewFeature::JsonOutput)
+    {
+        warn_user!(
+            "The `--output-format json` option is experimental and the schema may change without warning. Pass `--preview-features {}` to disable this warning.",
+            PreviewFeature::JsonOutput
+        );
+    }
+
     let installed_tools = InstalledTools::from_settings()?;
     let _lock = match installed_tools.lock().await {
         Ok(lock) => lock,
@@ -50,8 +239,7 @@ pub async fn list(
                 .as_io_error()
                 .is_some_and(|err| err.kind() == std::io::ErrorKind::NotFound) =>
         {
-            writeln!(printer.stderr(), "No tools installed")?;
-            return Ok(ExitStatus::Success);
+            return render_no_tools(output_format, printer);
         }
         Err(err) => return Err(err.into()),
     };
@@ -60,14 +248,12 @@ pub async fn list(
     tools.sort_by_key(|(name, _)| name.clone());
 
     if tools.is_empty() {
-        writeln!(printer.stderr(), "No tools installed")?;
-        return Ok(ExitStatus::Success);
+        return render_no_tools(output_format, printer);
     }
 
-    // Collect valid tools (skip invalid ones) before checking for outdated versions.
+    // Collect valid tools before checking for outdated versions.
     let mut valid_tools = Vec::new();
     for (name, tool) in tools {
-        // Skip invalid tools
         let Ok(tool) = tool else {
             warn_user!(
                 "Ignoring malformed tool `{name}` (run `{}` to remove)",
@@ -76,7 +262,6 @@ pub async fn list(
             continue;
         };
 
-        // Get the tool environment
         let tool_env = match installed_tools.get_environment(&name, cache) {
             Ok(Some(env)) => env,
             Ok(None) => {
@@ -86,32 +271,32 @@ pub async fn list(
                 );
                 continue;
             }
-            Err(e) => {
+            Err(error) => {
                 warn_user!(
-                    "{e} (run `{}` to reinstall)",
+                    "{error} (run `{}` to reinstall)",
                     format!("uv tool install {name} --reinstall").green()
                 );
                 continue;
             }
         };
 
-        // Get the tool version
-        let version = match tool_env.version() {
-            Ok(version) => version,
-            Err(e) => {
-                if let uv_tool::Error::EnvironmentError(e) = e {
+        // Get the installed tool distribution.
+        let distribution = match tool_env.installed_dist() {
+            Ok(distribution) => distribution,
+            Err(error) => {
+                if let uv_tool::Error::EnvironmentError(error) = error {
                     warn_user!(
-                        "{e} (run `{}` to reinstall)",
+                        "{error} (run `{}` to reinstall)",
                         format!("uv tool install {name} --reinstall").green()
                     );
                 } else {
-                    writeln!(printer.stderr(), "{e}")?;
+                    writeln!(printer.stderr(), "{error}")?;
                 }
                 continue;
             }
         };
 
-        valid_tools.push((name, tool, tool_env, version));
+        valid_tools.push((name, tool, tool_env, distribution));
     }
 
     // Determine the latest version for each tool when `--outdated` is requested.
@@ -184,117 +369,63 @@ pub async fn list(
         FxHashMap::default()
     };
 
-    for (name, tool, tool_env, version) in valid_tools {
-        // If `--outdated` is set, skip tools that are up-to-date.
-        if outdated {
-            let is_outdated = latest
+    let tools = valid_tools
+        .into_iter()
+        .filter_map(|(name, tool, tool_env, distribution)| {
+            let version = distribution.version().clone();
+            let latest_version = latest
                 .get(&name)
                 .and_then(Option::as_ref)
-                .is_some_and(|filename| filename.version() > &version);
-            if !is_outdated {
-                continue;
+                .map(|filename| filename.version().clone());
+            if outdated
+                && latest_version
+                    .as_ref()
+                    .is_none_or(|latest_version| latest_version <= &version)
+            {
+                return None;
             }
-        }
 
-        let version_specifier = show_version_specifiers
-            .then(|| {
-                tool.requirements()
-                    .iter()
-                    .filter(|req| req.name == name)
-                    .map(|req| req.source.to_string())
-                    .filter(|s| !s.is_empty())
-                    .peekable()
+            let editable_project_location = distribution
+                .as_editable()
+                .and_then(|url| url.to_file_path().ok())
+                .map(|path| path.as_path().into());
+            let commands = tool
+                .entrypoints()
+                .iter()
+                .map(|entrypoint| CommandReport {
+                    name: entrypoint.name.clone(),
+                    path: entrypoint.install_path.as_path().into(),
+                })
+                .collect();
+            let environment = EnvironmentReport::from(tool_env.environment())
+                .with_path(installed_tools.tool_dir(&name).as_path().into());
+
+            Some(ToolReport {
+                name,
+                version,
+                editable_project_location,
+                latest_version,
+                environment,
+                commands,
+                requirements: tool.into_requirements(),
             })
-            .take_if(|specifiers| specifiers.peek().is_some())
-            .map(|mut specifiers| {
-                let specifiers = specifiers.join(", ");
-                format!(" [required: {specifiers}]")
-            })
-            .unwrap_or_default();
+        })
+        .collect();
 
-        let extra_requirements = show_extras
-            .then(|| {
-                tool.requirements()
-                    .iter()
-                    .filter(|req| req.name == name)
-                    .flat_map(|req| req.extras.iter()) // Flatten the extras from all matching requirements
-                    .peekable()
-            })
-            .take_if(|extras| extras.peek().is_some())
-            .map(|extras| {
-                let extras_str = extras.map(ToString::to_string).join(", ");
-                format!(" [extras: {extras_str}]")
-            })
-            .unwrap_or_default();
+    let report = ToolListReport {
+        schema: SchemaReport::default(),
+        tools,
+    };
+    report.render(output_format, output, printer)?;
+    Ok(ExitStatus::Success)
+}
 
-        let python_version = if show_python {
-            let interpreter = tool_env.environment().interpreter();
-            let implementation = LenientImplementationName::from(interpreter.implementation_name());
-            format!(
-                " [{} {}]",
-                implementation.pretty(),
-                interpreter.python_full_version()
-            )
-        } else {
-            String::new()
-        };
-
-        let with_requirements = show_with
-            .then(|| {
-                tool.requirements()
-                    .iter()
-                    .filter(|req| req.name != name)
-                    .peekable()
-            })
-            .take_if(|requirements| requirements.peek().is_some())
-            .map(|requirements| {
-                let requirements = requirements
-                    .map(|req| format!("{}{}", req.name, req.source))
-                    .join(", ");
-                format!(" [with: {requirements}]")
-            })
-            .unwrap_or_default();
-
-        let latest_version = if outdated {
-            latest
-                .get(&name)
-                .and_then(Option::as_ref)
-                .map(|filename| format!(" [latest: {}]", filename.version()))
-                .unwrap_or_default()
-        } else {
-            String::new()
-        };
-
-        if show_paths {
-            writeln!(
-                printer.stdout(),
-                "{} ({})",
-                format!(
-                    "{name} v{version}{version_specifier}{extra_requirements}{with_requirements}{python_version}{latest_version}"
-                )
-                .bold(),
-                installed_tools.tool_dir(&name).simplified_display().cyan(),
-            )?;
-        } else {
-            writeln!(
-                printer.stdout(),
-                "{}",
-                format!(
-                    "{name} v{version}{version_specifier}{extra_requirements}{with_requirements}{python_version}{latest_version}"
-                )
-                .bold()
-            )?;
-        }
-
-        // Output tool entrypoints
-        for entrypoint in tool.entrypoints() {
-            if show_paths {
-                writeln!(printer.stdout(), "- {}", entrypoint.to_string().cyan())?;
-            } else {
-                writeln!(printer.stdout(), "- {}", entrypoint.name)?;
-            }
+fn render_no_tools(format: ReportOutputFormat, printer: Printer) -> Result<ExitStatus> {
+    match format {
+        ReportOutputFormat::Text => writeln!(printer.stderr(), "No tools installed")?,
+        ReportOutputFormat::Json => {
+            ToolListReport::default().render(format, ToolListOutput::empty(), printer)?;
         }
     }
-
     Ok(ExitStatus::Success)
 }

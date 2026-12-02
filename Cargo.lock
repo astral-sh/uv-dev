@@ -6301,6 +6301,7 @@ dependencies = [
  "anstream",
  "anyhow",
  "astral-version-ranges",
+ "bitflags 2.13.2",
  "clap",
  "either",
  "fs-err",
@@ -8062,6 +8063,7 @@ dependencies = [
 name = "uv-tool-commands"
 version = "0.0.104"
 dependencies = [
+ "anstream",
  "anyhow",
  "console",
  "fs-err",
@@ -8070,6 +8072,7 @@ dependencies = [
  "owo-colors",
  "rustc-hash",
  "self-replace",
+ "serde",
  "serde_json",
  "thiserror",
  "tokio",
@@ -8092,6 +8095,7 @@ dependencies = [
  "uv-errors",
  "uv-fs",
  "uv-git",
+ "uv-git-types",
  "uv-install-operations",
  "uv-installer",
  "uv-lock",

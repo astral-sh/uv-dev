@@ -16,6 +16,7 @@ use uv_audit::{VulnerabilityID, VulnerabilityServiceFormat};
 use uv_auth::Service;
 use uv_cache::{CacheArgs, Refresh};
 use uv_client::{Certificates, Connectivity, MetadataRangeRequest};
+use uv_configuration::ToolListOutput;
 use uv_configuration::{
     ActiveEnvironment, AddBoundsKind, AnnotationStyle, BuildIsolation, BuildOptions, Concurrency,
     DependencyGroups, DependencyMode, DevMode, DryRun, EditableMode, EnvFile, ExcludeDependency,
@@ -1233,11 +1234,8 @@ impl ToolUpgradeSettings {
 /// The resolved settings to use for a `tool list` invocation.
 #[derive(Debug, Clone)]
 pub struct ToolListSettings {
-    pub show_paths: bool,
-    pub show_version_specifiers: bool,
-    pub show_with: bool,
-    pub show_extras: bool,
-    pub show_python: bool,
+    pub output_format: ReportOutputFormat,
+    pub output: ToolListOutput,
     pub outdated: bool,
     pub args: ResolverInstallerOptions,
     pub filesystem: ResolverInstallerOptions,
@@ -1250,6 +1248,7 @@ impl ToolListSettings {
         filesystem: Option<FilesystemOptions>,
     ) -> anyhow::Result<Self> {
         let ToolListArgs {
+            output_format,
             show_paths,
             show_version_specifiers,
             show_with,
@@ -1281,12 +1280,16 @@ impl ToolListSettings {
             ..ResolverInstallerOptions::default()
         };
 
+        let mut output = ToolListOutput::empty();
+        output.set(ToolListOutput::PATHS, show_paths);
+        output.set(ToolListOutput::VERSION_SPECIFIERS, show_version_specifiers);
+        output.set(ToolListOutput::WITH, show_with);
+        output.set(ToolListOutput::EXTRAS, show_extras);
+        output.set(ToolListOutput::PYTHON, show_python);
+
         Ok(Self {
-            show_paths,
-            show_version_specifiers,
-            show_with,
-            show_extras,
-            show_python,
+            output,
+            output_format,
             outdated: flag(outdated, no_outdated, "outdated")?.unwrap_or(false),
             args: ResolverInstallerOptions {
                 exclude_newer,
