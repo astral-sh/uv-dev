@@ -6,7 +6,7 @@ Classification: bug
 
 ## Summary
 
-The reporter observed `uv run` exit 2 with `Failed to get PID of child process` (`ESRCH: No such process`) after sending SIGINT to its process group on macOS arm64. The expected result is exit 130 with empty stderr. A downstream Plasmite issue records the same symptom through `uvx`. The failure did not occur in the Linux triage environment; macOS was not available for independent verification.
+The reporter encountered this during interactive use of `uvx plasmite follow`: Ctrl-C stopped the reader, but `uvx` printed `Failed to get PID of child process` and returned 2. The standalone `uv run` reproducer reports the same failure (`ESRCH: No such process`) after sending SIGINT to the process group on macOS arm64. The expected result is exit 130 with empty stderr. The scripted failure did not occur in the Linux triage environment; macOS was not available for independent verification.
 
 ## Classification
 
@@ -16,7 +16,8 @@ This is classified as a correctness bug: if the SIGINT handler receives `ESRCH` 
 
 **Outcome: `not_reproducible` on the available Linux runner; unverified on macOS.**
 
-- **Reported:** MacBook Pro M5, macOS arm64; macOS and Python versions not supplied. The reporter observed exit 2 with the PID diagnostic in 10/10 trials each on the official uv 0.13.12 release (`093e301bd`, December 1, 2026) and Homebrew uv 0.13.7. A locally patched uv 0.13.7 reportedly returned 130 with empty stderr in 10/10 trials. These are reporter-supplied results, not independent observations.
+- **Reported interactive trigger:** Run `uvx plasmite follow` to stream messages without installing the tool. Press Ctrl-C while the reader is waiting for new messages. The reporter says the reader stopped; the failure was the PID diagnostic and exit 2 from `uvx`, not a failure to stop the child. The uv version for this interactive occurrence was not specified.
+- **Reported scripted trials:** MacBook Pro M5, macOS arm64; macOS and Python versions not supplied. The reporter observed exit 2 with the PID diagnostic in 10/10 trials each on the official uv 0.13.12 release (`093e301bd`, December 1, 2026) and Homebrew uv 0.13.7. A locally patched uv 0.13.7 reportedly returned 130 with empty stderr in 10/10 trials. These are reporter-supplied results, not independent observations.
 - **Local fixture:** Linux x86_64 (kernel `7.0.0-1018-aws`), installed uv 0.13.9, Python 3.12.3. There was no project, workspace, dependency group, or lockfile. The harness ran offline in an empty temporary directory with isolated home, config, cache, and data paths, uv config disabled, and Python downloads disabled. It passed the absolute Python interpreter path as `$python`:
 
   ```sh
