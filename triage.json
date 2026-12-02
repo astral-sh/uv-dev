@@ -1,0 +1,27 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 22832,
+        "title": "Support x86-64 microarchitecture levels in wheel variants",
+        "url": "https://github.com/astral-sh/uv/pull/22832",
+        "state": "merged",
+        "reason": "Introduced the Windows ctypes CPU probe in the interpreter query and the x86_64_v2 provider default for missing CPU data. It explains both the failing code path and the fallback expectation, but does not fix this failure."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23089,
+        "title": "Fix macOS CPU detection on GraalPy",
+        "url": "https://github.com/astral-sh/uv/pull/23089",
+        "state": "merged",
+        "reason": "Fixed an earlier GraalPy compatibility problem in the same CPU probe subsystem and shipped in uv 0.13.8. It handles missing Darwin errno constants in the sysctl path, not a Windows VirtualAlloc argument error."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged pull requests with authenticated gh for the exact GraalPy build, inspection error, _windows_x86_64_cpu_info, VirtualAlloc, and _ctypes.ArgumentError. Broader searches covered interpreter query failures, Windows/GraalPy ctypes, CPUID, CPU detection, microarchitecture, and wheel-variant fallback. Some indexed searches were rate-limited, so the fix search also used the all-state PR listing, linked discussions, probe history, and release sources. Ruled out astral-sh/uv#22043 as an umbrella tracker, astral-sh/uv#22861 as diagnostics for rejected wheels rather than interpreter exits, astral-sh/uv#22352 as a CPython shim startup failure, and astral-sh/uv#11508 as startup output interfering with the interpreter query."
+  },
+  "type": "bug",
+  "type_reason": "On uv 0.13.10, the Windows CPU probe raises a ctypes argument error while inspecting the explicitly selected GraalPy 25.0.5.1 interpreter, and the query exits before returning metadata. Source confirms that the v2 fallback cannot handle a failed interpreter query. Why the exception escapes the probe's handler remains unconfirmed. No prior report or fix for this Windows failure was found; the earlier macOS fix addressed a different mechanism.",
+  "summary": "astral-sh/uv#22832 introduced the probe that blocks uv venv in this report. The closest prior fix, astral-sh/uv#23089, addresses GraalPy CPU detection on macOS only. No existing duplicate was found.",
+  "draft_response": "Your traceback shows that uv's Windows CPU probe fails while inspecting GraalPy, before `uv venv` can create the environment. The v2 fallback in astral-sh/uv#22832 applies when uv gets interpreter metadata without CPU information; in your run, the inspection process exits before returning that metadata. This is a bug in the inspection path. The next step is to reproduce the probe with this GraalPy build on Windows to find out why the exception escapes. If you need a temporary CI workaround, try pinning uv to 0.13.7, which predates the probe."
+}
