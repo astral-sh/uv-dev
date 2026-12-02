@@ -54,11 +54,11 @@ impl From<ToolError> for UvError {
             }
             ToolError::Python(error) => Self::unexpected((*error).into()),
             ToolError::Client(error) => Self::unexpected(error.into()),
+            ToolError::Anyhow(error) => Self::unexpected(error),
             error @ (ToolError::Tool(_)
             | ToolError::ClientBuild(_)
             | ToolError::Tags(_)
-            | ToolError::Io(_)
-            | ToolError::Anyhow(_)) => Self::unexpected(error.into()),
+            | ToolError::Io(_)) => Self::unexpected(error.into()),
         }
     }
 }

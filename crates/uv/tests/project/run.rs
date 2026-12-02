@@ -521,13 +521,106 @@ fn run_pep723_script_empty_dependency() -> Result<()> {
     uv_snapshot!(context.filters(), context.run().arg("--script").arg("script.py"), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: TOML parse error at line 2, column 17
-      |
-    2 | dependencies = [""]
-      |                 ^^
-    Empty field is not allowed for PEP508
+    error: Empty field is not allowed for PEP508
+       --> script.py:3:19
+        |
+      3 | # dependencies = [""]
+        |                   ^^
     "#);
 
+    Ok(())
+}
+
+#[test]
+fn run_pep723_stdin_parse_error() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let script = context.temp_dir.child("script.py");
+    script.write_str(
+        "print('café')\r\n# /// script\r\n# dependencies = [\r\n#   \"\",\r\n# ]\r\n# ///\r\n",
+    )?;
+
+    uv_snapshot!(context.filters(), context.run().stdin(std::fs::File::open(script)?).arg("-"), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Empty field is not allowed for PEP508
+       --> <stdin>:4:5
+        |
+      4 | #   "",
+        |     ^^
+    "#);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn run_pep723_remote_parse_error() {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/script.py"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string("# /// script\n# requires-python = 1\n# ///\n"),
+        )
+        .mount(&server)
+        .await;
+
+    let url = format!("{}/script.py?private=secret#token", server.uri());
+    uv_snapshot!(context.filters(), context.run().arg(url), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: invalid type: integer `1`, expected a string
+       --> http://[LOCALHOST]/script.py:2:21
+        |
+      2 | # requires-python = 1
+        |                     ^
+    ");
+}
+
+#[test]
+fn run_pep723_multiline_url_credentials() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("script.py").write_str(indoc! {r#"
+        # /// script
+        # dependencies = """https://user:sentinel-secret
+        # @example.invalid/"""
+        # ///
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.run().arg("script.py"), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: invalid type: string "https://user:*****************@example.invalid/", expected a sequence
+       --> script.py:2:18
+        |
+      2 | # dependencies = """https://user:***************
+        |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    "#);
+
+    Ok(())
+}
+
+#[test]
+fn run_pep723_delimiter_in_multiline_variant() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("script.py").write_str(indoc! {r#"
+        # /// script
+        # [tool.uv]
+        # index-strategy = """https://user:fixture`
+        # password@example.invalid/"""
+        # ///
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.run().arg("script.py"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: unknown variant `https://user:********
+    ********@example.invalid/`, expected one of `first-index`, `unsafe-any-match`, `unsafe-first-match`, `unsafe-best-match`
+       --> script.py:2:3
+        |
+      2 | # [tool.uv]
+        |   ^^^^^^^^^
+    ");
     Ok(())
 }
 

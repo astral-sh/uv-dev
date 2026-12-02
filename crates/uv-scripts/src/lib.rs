@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use memchr::memmem::Finder;
 use serde::Deserialize;
@@ -11,11 +11,13 @@ use thiserror::Error;
 use tracing::instrument;
 
 use uv_configuration::NoSources;
+use uv_fs::Simplified;
 use uv_normalize::PackageName;
 use uv_pep440::VersionSpecifiers;
 use uv_pypi_types::VerbatimParsedUrl;
 use uv_redacted::SafeUrl;
 use uv_settings::{GlobalOptions, ResolverInstallerSchema};
+use uv_toml::ParseError;
 use uv_warnings::warn_user;
 use uv_workspace::pyproject::{BuildConstraintDependency, ExtraBuildDependency, Sources};
 
@@ -25,6 +27,11 @@ pub use discovery::{ScriptDiscoveryError, find_scripts};
 
 pub use uv_configuration::ExcludeDependency;
 pub use uv_workspace::pyproject::OverrideDependency;
+
+use self::source::MetadataSourceMap;
+pub use self::source::diagnostic_for_error;
+
+mod source;
 
 static FINDER: LazyLock<Finder> = LazyLock::new(|| Finder::new(b"# /// script"));
 
@@ -174,27 +181,22 @@ impl Pep723Script {
     ///
     /// See: <https://peps.python.org/pep-0723/>
     pub async fn read(file: impl AsRef<Path>) -> Result<Option<Self>, Pep723Error> {
-        let contents = fs_err::tokio::read(&file).await?;
+        let file = file.as_ref();
+        let contents = fs_err::tokio::read(file).await?;
 
         // Extract the `script` tag.
-        let ScriptTag {
-            prelude,
-            metadata,
-            postlude,
-        } = match ScriptTag::parse(&contents) {
-            Ok(Some(tag)) => tag,
-            Ok(None) => return Ok(None),
-            Err(err) => return Err(err),
+        let Some(tag) = ScriptTag::parse(&contents)? else {
+            return Ok(None);
         };
 
         // Parse the metadata.
-        let metadata = Pep723Metadata::from_str(&metadata)?;
+        let metadata = tag.parse_metadata(&contents, file.portable_display().to_string())?;
 
         Ok(Some(Self {
             path: std::path::absolute(file)?,
             metadata,
-            prelude,
-            postlude,
+            prelude: tag.prelude,
+            postlude: tag.postlude,
         }))
     }
 
@@ -371,34 +373,36 @@ pub struct Pep723Metadata {
 impl Pep723Metadata {
     /// Parse the PEP 723 metadata from `stdin`.
     pub fn parse(contents: &[u8]) -> Result<Option<Self>, Pep723Error> {
+        Self::parse_with_name(contents, "<stdin>")
+    }
+
+    /// Parse metadata while retaining its caller-provided, display-safe source name.
+    pub fn parse_with_name(
+        contents: &[u8],
+        name: impl Into<Arc<str>>,
+    ) -> Result<Option<Self>, Pep723Error> {
         // Extract the `script` tag.
-        let ScriptTag { metadata, .. } = match ScriptTag::parse(contents) {
-            Ok(Some(tag)) => tag,
-            Ok(None) => return Ok(None),
-            Err(err) => return Err(err),
+        let Some(tag) = ScriptTag::parse(contents)? else {
+            return Ok(None);
         };
 
         // Parse the metadata.
-        Ok(Some(Self::from_str(&metadata)?))
+        Ok(Some(tag.parse_metadata(contents, name)?))
     }
 
     /// Read the PEP 723 `script` metadata from a Python file, if it exists.
     ///
     /// Returns `None` if the file is missing a PEP 723 metadata block.
     ///
+    /// `name` identifies the original input, such as a display-safe URL for a downloaded file.
+    ///
     /// See: <https://peps.python.org/pep-0723/>
-    pub async fn read(file: impl AsRef<Path>) -> Result<Option<Self>, Pep723Error> {
+    pub async fn read(
+        file: impl AsRef<Path>,
+        name: impl Into<Arc<str>>,
+    ) -> Result<Option<Self>, Pep723Error> {
         let contents = fs_err::tokio::read(&file).await?;
-
-        // Extract the `script` tag.
-        let ScriptTag { metadata, .. } = match ScriptTag::parse(&contents) {
-            Ok(Some(tag)) => tag,
-            Ok(None) => return Ok(None),
-            Err(err) => return Err(err),
-        };
-
-        // Parse the metadata.
-        Ok(Some(Self::from_str(&metadata)?))
+        Self::parse_with_name(&contents, name)
     }
 }
 
@@ -456,12 +460,18 @@ pub enum Pep723Error {
     #[error(transparent)]
     Utf8(#[from] std::str::Utf8Error),
     #[error(transparent)]
-    Toml(#[from] toml::de::Error),
+    Toml(#[from] ParseError<toml::de::Error>),
     #[error("Invalid filename `{0}` supplied")]
     InvalidFilename(String),
 }
 
-#[derive(Debug, Clone, Eq, PartialEq)]
+impl From<toml::de::Error> for Pep723Error {
+    fn from(error: toml::de::Error) -> Self {
+        Self::Toml(error.into())
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct ScriptTag {
     /// The content of the script before the metadata block.
     prelude: String,
@@ -469,9 +479,34 @@ pub struct ScriptTag {
     metadata: String,
     /// The content of the script after the metadata block.
     postlude: String,
+    /// Coordinates into the original script, before removing comment prefixes.
+    source: MetadataSourceMap,
 }
 
+impl PartialEq for ScriptTag {
+    fn eq(&self, other: &Self) -> bool {
+        self.prelude == other.prelude
+            && self.metadata == other.metadata
+            && self.postlude == other.postlude
+    }
+}
+
+impl Eq for ScriptTag {}
+
 impl ScriptTag {
+    fn parse_metadata(
+        &self,
+        contents: &[u8],
+        name: impl Into<Arc<str>>,
+    ) -> Result<Pep723Metadata, Pep723Error> {
+        Pep723Metadata::from_str(&self.metadata).map_err(|error| {
+            Pep723Error::Toml(
+                self.source
+                    .parse_error(error, &self.metadata, contents, name),
+            )
+        })
+    }
+
     /// Given the contents of a Python file, extract the `script` metadata block with leading
     /// comment hashes removed, any preceding shebang or content (prelude), and the remaining Python
     /// script.
@@ -518,12 +553,15 @@ impl ScriptTag {
         let contents = &contents[index..];
         let contents = std::str::from_utf8(contents)?;
 
-        let mut lines = contents.lines();
+        let mut lines = contents.split_inclusive('\n');
 
-        // Ensure that the first line is exactly `# /// script`.
-        if lines.next().is_none_or(|line| line != "# /// script") {
+        let Some(opening) = lines.next() else {
+            return Ok(None);
+        };
+        if without_line_ending(opening) != "# /// script" {
             return Ok(None);
         }
+        let mut source = MetadataSourceMap::new(prelude, opening);
 
         // > Every line between these two lines (# /// TYPE and # ///) MUST be a comment starting
         // > with #. If there are characters after the # then the first character MUST be a space. The
@@ -532,24 +570,17 @@ impl ScriptTag {
         // > consists of only a single #).
         let mut toml = vec![];
 
-        for line in lines {
-            // Remove the leading `#`.
-            let Some(line) = line.strip_prefix('#') else {
+        for physical in lines {
+            let line = without_line_ending(physical);
+            let content = if line == "#" {
+                ""
+            } else if let Some(content) = line.strip_prefix("# ") {
+                content
+            } else {
                 break;
             };
-
-            // If the line is empty, continue.
-            if line.is_empty() {
-                toml.push("");
-                continue;
-            }
-
-            // Otherwise, the line _must_ start with ` `.
-            let Some(line) = line.strip_prefix(' ') else {
-                break;
-            };
-
-            toml.push(line);
+            source.push_line(physical.len(), line.len() - content.len(), content.len());
+            toml.push(content);
         }
 
         // Find the closing `# ///`. The precedence is such that we need to identify the _last_ such
@@ -601,6 +632,7 @@ impl ScriptTag {
         //
         // We need to discard the last two lines.
         toml.truncate(index - 1);
+        source.close(index - 1);
 
         // Extract the remaining content.
         let postlude = contents.lines().skip(index + 1).collect::<Vec<_>>();
@@ -666,8 +698,15 @@ impl ScriptTag {
             prelude,
             metadata,
             postlude,
+            source,
         }))
     }
+}
+
+fn without_line_ending(line: &str) -> &str {
+    line.strip_suffix("\r\n")
+        .or_else(|| line.strip_suffix('\n'))
+        .unwrap_or(line)
 }
 
 /// Extracts the shebang line from the given file contents and returns it along with the remaining

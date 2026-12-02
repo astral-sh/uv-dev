@@ -6,16 +6,59 @@ use std::ops::Range;
 use uv_errors::{Diagnostic, SourceFile, SourceSnippet};
 use uv_redacted::redact_source_urls;
 
-/// A transparently displayed parser error and the input to which its spans refer.
+/// A transparently displayed parser error with optional retained input.
+///
+/// The original error is not rewritten, and its source chain is unchanged. Callers that already
+/// expose the original error as a source can instead retain a [`SourceFile`] beside that source.
 pub struct ParseError<E> {
-    error: E,
-    document: SourceFile,
+    error: Box<E>,
+    document: Option<SourceFile>,
+    mapped: Option<Box<MappedMessage>>,
+}
+
+#[derive(Debug)]
+struct MappedMessage {
+    span: Range<usize>,
+    message: Box<str>,
 }
 
 impl<E> ParseError<E> {
     /// Retain the exact decoded document passed to the parser.
     pub fn new(error: E, document: SourceFile) -> Self {
-        Self { error, document }
+        Self {
+            error: Box::new(error),
+            document: Some(document),
+            mapped: None,
+        }
+    }
+
+    /// Retain the masked parser message and its location in the source snapshot.
+    pub fn new_with_span(
+        error: E,
+        document: SourceFile,
+        span: Range<usize>,
+        message: Box<str>,
+    ) -> Self {
+        Self {
+            error: Box::new(error),
+            document: Some(document),
+            mapped: Some(Box::new(MappedMessage { span, message })),
+        }
+    }
+
+    /// Render a mapped error using the message masked against its parser input.
+    pub fn diagnostic<'a>(
+        &'a self,
+        message: &'a str,
+        span: Option<Range<usize>>,
+    ) -> Option<Diagnostic<'a>> {
+        let document = self.document()?;
+        if let Some(mapped) = &self.mapped {
+            let snippet = SourceSnippet::new(document.clone(), mapped.span.clone())?;
+            Some(Diagnostic::new(mapped.message.as_ref()).with_snippet(snippet))
+        } else {
+            diagnostic_for_span(message, span, document)
+        }
     }
 
     /// The original parser error.
@@ -23,9 +66,19 @@ impl<E> ParseError<E> {
         &self.error
     }
 
-    /// The exact input passed to the parser.
-    pub fn document(&self) -> &SourceFile {
-        &self.document
+    /// The source snapshot retained by the parse boundary, if available.
+    pub fn document(&self) -> Option<&SourceFile> {
+        self.document.as_ref()
+    }
+}
+
+impl<E> From<E> for ParseError<E> {
+    fn from(error: E) -> Self {
+        Self {
+            error: Box::new(error),
+            document: None,
+            mapped: None,
+        }
     }
 }
 
@@ -66,7 +119,7 @@ pub fn diagnostic_for_span<'a>(
 }
 
 /// Mask a parser message that can repeat decoded strings from the TOML input.
-fn redact_message<'a>(message: &'a str, input: &str) -> Cow<'a, str> {
+pub fn redact_message<'a>(message: &'a str, input: &str) -> Cow<'a, str> {
     // Serde and custom deserializers can interpolate a value verbatim. Its
     // delimiters can occur in the value itself, and the error span can point to
     // an enclosing table. Recover the exact strings from the parser input.
@@ -138,7 +191,7 @@ mod tests {
             diagnostic_for_span(
                 error.original().message(),
                 error.original().span(),
-                error.document(),
+                error.document().expect("retained input"),
             )
             .is_some()
         );
@@ -177,7 +230,7 @@ mod tests {
             diagnostic_for_span(
                 error.original().message(),
                 error.original().span(),
-                error.document(),
+                error.document().expect("retained input"),
             )
             .is_none()
         );
