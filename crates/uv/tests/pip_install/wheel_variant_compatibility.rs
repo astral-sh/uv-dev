@@ -915,10 +915,8 @@ fn unnamed_variant_requirement() -> Result<()> {
         .args(["--no-index", "--overrides", "overrides.txt", "dep"]), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Couldn't parse requirement in `overrides.txt` at position 0
-      cause: The marker `variant_label` is only allowed in named dependency specifiers
-             variant_label == 'gpu'
-             ^^^^^^^^^^^^^
+    error: The marker `variant_label` is only allowed in named dependency specifiers
+       --> overrides.txt:1:1
     ");
     Ok(())
 }

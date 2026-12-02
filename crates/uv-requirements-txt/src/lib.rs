@@ -53,6 +53,7 @@ use uv_configuration::{
 use uv_distribution_types::{
     Requirement, UnresolvedRequirement, UnresolvedRequirementSpecification,
 };
+use uv_errors::SourceFile;
 use uv_fs::normalize_path;
 use uv_pep508::redact_expanded_url;
 use uv_pep508::{Pep508Error, RequirementOrigin, VerbatimUrl, expand_env_vars};
@@ -60,16 +61,38 @@ use uv_pypi_types::VerbatimParsedUrl;
 #[cfg(feature = "http")]
 use uv_redacted::SafeUrl;
 
+pub use crate::diagnostics::diagnostic_for_error;
 pub use crate::requirement::{MakeEditableError, RequirementsTxtRequirement};
 use crate::shquote::unquote;
 
+mod diagnostics;
 mod requirement;
 mod shquote;
 
 /// A cache of file contents, keyed by input, to avoid re-reading local or remote files.
 pub type SourceCache = FxHashMap<RequirementsInput, String>;
 
+/// Inputs in which each requirement must identify a package by name.
+#[derive(Debug, Clone, Copy)]
+pub enum NamedInput {
+    Constraints,
+    Exclusions,
+}
+
+impl Display for NamedInput {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Constraints => "constraints",
+            Self::Exclusions => "exclusions",
+        })
+    }
+}
+
 /// We emit one of those for each `requirements.txt` entry.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Each statement is consumed immediately"
+)]
 enum RequirementsTxtStatement {
     /// `-r` inclusion filename
     Requirements {
@@ -83,12 +106,15 @@ enum RequirementsTxtStatement {
         start: usize,
         end: usize,
     },
-    /// PEP 508 requirement plus metadata
-    RequirementEntry(RequirementEntry),
-    /// `-e`
-    EditableRequirementEntry(RequirementEntry),
+    /// A requirement, optionally introduced by `-e`.
+    RequirementEntry {
+        entry: RequirementEntry,
+        editable: bool,
+        start: usize,
+        end: usize,
+    },
     /// `--index-url`
-    IndexUrl(VerbatimUrl),
+    IndexUrl { url: VerbatimUrl, start: usize },
     /// `--extra-index-url`
     ExtraIndexUrl(VerbatimUrl),
     /// `--find-links`
@@ -180,6 +206,7 @@ impl RequirementsTxt {
             working_dir,
             &BaseClientBuilder::default().connectivity(Connectivity::Offline),
             &mut SourceCache::default(),
+            None,
         )
         .await
     }
@@ -191,9 +218,11 @@ impl RequirementsTxt {
         working_dir: impl AsRef<Path>,
         client_builder: &BaseClientBuilder<'_>,
         cache: &mut SourceCache,
+        named: Option<NamedInput>,
     ) -> Result<Self, RequirementsTxtFileError> {
         let requirements_txt = requirements_txt.into();
-        let mut visited = VisitedFiles::Requirements {
+        let mut visited = ParseContext::Requirements {
+            named,
             requirements: &mut FxHashSet::default(),
             constraints: &mut FxHashSet::default(),
         };
@@ -215,11 +244,13 @@ impl RequirementsTxt {
         working_dir: impl AsRef<Path>,
         client_builder: &BaseClientBuilder<'_>,
         source_contents: &mut SourceCache,
+        named: Option<NamedInput>,
     ) -> Result<Self, RequirementsTxtFileError> {
         let requirements_txt = requirements_txt.into();
         let working_dir = working_dir.as_ref();
 
-        let mut visited = VisitedFiles::Requirements {
+        let mut visited = ParseContext::Requirements {
+            named,
             requirements: &mut FxHashSet::default(),
             constraints: &mut FxHashSet::default(),
         };
@@ -234,8 +265,9 @@ impl RequirementsTxt {
         )
         .await
         .map_err(|err| RequirementsTxtFileError {
+            source_file: Some(diagnostics::source_file(&requirements_txt, content)),
             file: Box::new(requirements_txt),
-            error: err,
+            error: Box::new(err),
         })
     }
 
@@ -245,7 +277,7 @@ impl RequirementsTxt {
         requirements_txt: &RequirementsInput,
         working_dir: impl AsRef<Path>,
         client_builder: &BaseClientBuilder<'_>,
-        visited: &mut VisitedFiles<'_>,
+        visited: &mut ParseContext<'_>,
         cache: &mut SourceCache,
     ) -> Result<Self, RequirementsTxtFileError> {
         let working_dir = working_dir.as_ref();
@@ -258,26 +290,30 @@ impl RequirementsTxt {
                 RequirementsInput::Stdin => {
                     uv_fs::read_stdin_to_string_transcode().map_err(|err| {
                         RequirementsTxtFileError {
+                            source_file: None,
                             file: Box::new(requirements_txt.clone()),
-                            error: RequirementsTxtParserError::Io(err),
+                            error: Box::new(RequirementsTxtParserError::Io(err)),
                         }
                     })?
                 }
                 RequirementsInput::Local(path) => uv_fs::read_to_string_transcode(path)
                     .await
                     .map_err(|err| RequirementsTxtFileError {
+                        source_file: None,
                         file: Box::new(requirements_txt.clone()),
-                        error: RequirementsTxtParserError::Io(err),
+                        error: Box::new(RequirementsTxtParserError::Io(err)),
                     })?,
                 RequirementsInput::Remote(url) => {
                     #[cfg(not(feature = "http"))]
                     {
+                        let _ = url;
                         return Err(RequirementsTxtFileError {
+                            source_file: None,
                             file: Box::new(requirements_txt.clone()),
-                            error: RequirementsTxtParserError::Io(io::Error::new(
+                            error: Box::new(RequirementsTxtParserError::Io(io::Error::new(
                                 io::ErrorKind::InvalidInput,
                                 "Remote file not supported without `http` feature",
-                            )),
+                            ))),
                         });
                     }
 
@@ -286,29 +322,32 @@ impl RequirementsTxt {
                         // Avoid constructing a client if network is disabled already.
                         if client_builder.is_offline() {
                             return Err(RequirementsTxtFileError {
+                                source_file: None,
                                 file: Box::new(requirements_txt.clone()),
-                                error: RequirementsTxtParserError::Io(io::Error::new(
+                                error: Box::new(RequirementsTxtParserError::Io(io::Error::new(
                                     io::ErrorKind::InvalidInput,
                                     format!(
                                         "Network connectivity is disabled, but a remote requirements file was requested: {url}"
                                     ),
-                                )),
+                                ))),
                             });
                         }
                         let client =
                             client_builder
                                 .build()
                                 .map_err(|err| RequirementsTxtFileError {
+                                    source_file: None,
                                     file: Box::new(requirements_txt.clone()),
-                                    error: RequirementsTxtParserError::ClientBuild(
+                                    error: Box::new(RequirementsTxtParserError::ClientBuild(
                                         url.clone(),
                                         Box::new(err),
-                                    ),
+                                    )),
                                 })?;
                         read_url_to_string(url, client).await.map_err(|err| {
                             RequirementsTxtFileError {
+                                source_file: None,
                                 file: Box::new(requirements_txt.clone()),
-                                error: err,
+                                error: Box::new(err),
                             }
                         })?
                     }
@@ -329,7 +368,8 @@ impl RequirementsTxt {
         .await
         .map_err(|err| RequirementsTxtFileError {
             file: Box::new(requirements_txt.clone()),
-            error: err,
+            error: Box::new(err),
+            source_file: Some(diagnostics::source_file(requirements_txt, content)),
         })?;
 
         Ok(data)
@@ -346,7 +386,7 @@ impl RequirementsTxt {
         working_dir: &Path,
         client_builder: &BaseClientBuilder<'_>,
         requirements_txt: &RequirementsInput,
-        visited: &mut VisitedFiles<'_>,
+        visited: &mut ParseContext<'_>,
         cache: &mut SourceCache,
     ) -> Result<Self, RequirementsTxtParserError> {
         let mut s = Scanner::new(content);
@@ -368,7 +408,7 @@ impl RequirementsTxt {
                             end,
                         })?;
                     match visited {
-                        VisitedFiles::Requirements { requirements, .. } => {
+                        ParseContext::Requirements { requirements, .. } => {
                             if !requirements.insert(visited_file(&sub_file)) {
                                 continue;
                             }
@@ -376,7 +416,7 @@ impl RequirementsTxt {
                         // Treat any nested requirements or constraints as constraints. This differs
                         // from `pip`, which seems to treat `-r` requirements in constraints files as
                         // _requirements_, but we don't want to support that.
-                        VisitedFiles::Constraints { constraints } => {
+                        ParseContext::Constraints { constraints, .. } => {
                             if !constraints.insert(visited_file(&sub_file)) {
                                 continue;
                             }
@@ -428,20 +468,14 @@ impl RequirementsTxt {
                             end,
                         })?;
 
-                    // Switch to constraints mode, if we aren't in it already.
-                    let mut visited = match visited {
-                        VisitedFiles::Requirements { constraints, .. } => {
-                            if !constraints.insert(visited_file(&sub_file)) {
-                                continue;
-                            }
-                            VisitedFiles::Constraints { constraints }
-                        }
-                        VisitedFiles::Constraints { constraints } => {
-                            if !constraints.insert(visited_file(&sub_file)) {
-                                continue;
-                            }
-                            VisitedFiles::Constraints { constraints }
-                        }
+                    let (ParseContext::Requirements { constraints, .. }
+                    | ParseContext::Constraints { constraints, .. }) = visited;
+                    if !constraints.insert(visited_file(&sub_file)) {
+                        continue;
+                    }
+                    let mut visited = ParseContext::Constraints {
+                        constraints,
+                        entries: &mut data.constraints,
                     };
 
                     let sub_constraints = Box::pin(Self::parse_impl(
@@ -458,42 +492,55 @@ impl RequirementsTxt {
                         end,
                     })?;
 
-                    if !sub_constraints.editables.is_empty() {
-                        return Err(RequirementsTxtParserError::EditableConstraint {
-                            file: sub_file,
-                        });
+                    data.constraints.extend(sub_constraints.constraints);
+                    data.require_hashes |= sub_constraints.require_hashes;
+                }
+                RequirementsTxtStatement::RequirementEntry {
+                    entry,
+                    editable,
+                    start,
+                    end,
+                } => match visited {
+                    ParseContext::Requirements { named, .. } => {
+                        if let Some(kind) = *named
+                            && matches!(&entry.requirement, RequirementsTxtRequirement::Unnamed(_))
+                        {
+                            return Err(RequirementsTxtParserError::UnnamedRequirement {
+                                kind,
+                                start,
+                                end,
+                            });
+                        }
+                        if editable {
+                            data.editables.push(entry);
+                        } else {
+                            data.requirements.push(entry);
+                        }
                     }
-
-                    // Treat any nested requirements or constraints as constraints. This differs
-                    // from `pip`, which seems to treat `-r` requirements in constraints files as
-                    // _requirements_, but we don't want to support that.
-                    for entry in sub_constraints.requirements {
+                    ParseContext::Constraints { entries, .. } => {
+                        if editable {
+                            return Err(RequirementsTxtParserError::EditableConstraint {
+                                start,
+                                end,
+                            });
+                        }
                         match entry.requirement {
                             RequirementsTxtRequirement::Named(requirement) => {
-                                data.constraints.push(requirement);
+                                entries.push(requirement);
                             }
                             RequirementsTxtRequirement::Unnamed(_) => {
-                                return Err(RequirementsTxtParserError::UnnamedConstraint {
+                                return Err(RequirementsTxtParserError::UnnamedRequirement {
+                                    kind: NamedInput::Constraints,
                                     start,
                                     end,
                                 });
                             }
                         }
                     }
-                    for constraint in sub_constraints.constraints {
-                        data.constraints.push(constraint);
-                    }
-                    data.require_hashes |= sub_constraints.require_hashes;
-                }
-                RequirementsTxtStatement::RequirementEntry(requirement_entry) => {
-                    data.requirements.push(requirement_entry);
-                }
-                RequirementsTxtStatement::EditableRequirementEntry(editable) => {
-                    data.editables.push(editable);
-                }
-                RequirementsTxtStatement::IndexUrl(url) => {
+                },
+                RequirementsTxtStatement::IndexUrl { url, start } => {
                     if data.index_url.is_some() {
-                        let (line, column) = calculate_row_column(content, s.cursor());
+                        let (line, column) = calculate_row_column(content, start);
                         return Err(RequirementsTxtParserError::Parser {
                             message: "Multiple `--index-url` values provided".to_string(),
                             line,
@@ -714,26 +761,7 @@ fn parse_entry(
             });
         }
 
-        let source = match requirements_txt {
-            RequirementsInput::Local(path) => Some(path.as_path()),
-            RequirementsInput::Stdin | RequirementsInput::Remote(_) => None,
-        };
-
-        let (mut requirement, hashes) =
-            parse_requirement_and_hashes(s, content, source, working_dir, true)?;
-        requirement
-            .make_editable()
-            .map_err(|source| RequirementsTxtParserError::NonEditable {
-                source,
-                requirement: requirement.to_string(),
-                start,
-                end: s.cursor(),
-                line: calculate_row_column(content, start).0,
-            })?;
-        RequirementsTxtStatement::EditableRequirementEntry(RequirementEntry {
-            requirement,
-            hashes,
-        })
+        parse_requirement_and_hashes(s, content, requirements_txt, working_dir, Some(start))?
     } else if s.eat_if("-i") || s.eat_if("--index-url") {
         let given = parse_value("--index-url", content, s, |c: char| !is_terminal(c))?;
         let given = unquote(given)
@@ -764,7 +792,10 @@ fn parse_entry(
                 }
             })?
         };
-        RequirementsTxtStatement::IndexUrl(url.with_given(given))
+        RequirementsTxtStatement::IndexUrl {
+            url: url.with_given(given),
+            start,
+        }
     } else if s.eat_if("--extra-index-url") {
         let given = parse_value("--extra-index-url", content, s, |c: char| !is_terminal(c))?;
         let given = unquote(given)
@@ -892,17 +923,7 @@ fn parse_entry(
         })?;
         RequirementsTxtStatement::OnlyBinary(NoBuild::from_pip_arg(specifier))
     } else if s.at(char::is_ascii_alphanumeric) || s.at(|char| matches!(char, '.' | '/' | '$')) {
-        let source = match requirements_txt {
-            RequirementsInput::Local(path) => Some(path.as_path()),
-            RequirementsInput::Stdin | RequirementsInput::Remote(_) => None,
-        };
-
-        let (requirement, hashes) =
-            parse_requirement_and_hashes(s, content, source, working_dir, false)?;
-        RequirementsTxtStatement::RequirementEntry(RequirementEntry {
-            requirement,
-            hashes,
-        })
+        parse_requirement_and_hashes(s, content, requirements_txt, working_dir, None)?
     } else if let Some(char) = s.peek() {
         // Identify an unsupported option, like `--trusted-host`.
         if let Some(option) = UnsupportedOption::iter().find(|option| eat_option(s, option.name()))
@@ -967,10 +988,10 @@ fn eat_trailing_line(content: &str, s: &mut Scanner) -> Result<(), RequirementsT
 fn parse_requirement_and_hashes(
     s: &mut Scanner,
     content: &str,
-    source: Option<&Path>,
+    source: &RequirementsInput,
     working_dir: &Path,
-    editable: bool,
-) -> Result<(RequirementsTxtRequirement, Vec<String>), RequirementsTxtParserError> {
+    editable_start: Option<usize>,
+) -> Result<RequirementsTxtStatement, RequirementsTxtParserError> {
     // PEP 508 requirement
     let start = s.cursor();
     // Termination: s.eat() eventually becomes None
@@ -1026,29 +1047,49 @@ fn parse_requirement_and_hashes(
         }
     }
 
-    let requirement = RequirementsTxtRequirement::parse(requirement, working_dir, editable)
-        .map(|requirement| {
-            if let Some(source) = source {
-                requirement.with_origin(RequirementOrigin::File(source.to_path_buf()))
-            } else {
-                requirement
-            }
-        })
-        .map_err(|mut err| {
-            err.redact_with_suffix(line_suffix(&content[end..]));
-            RequirementsTxtParserError::Pep508 {
-                source: err,
-                start,
-                end,
-            }
-        })?;
+    let mut requirement =
+        RequirementsTxtRequirement::parse(requirement, working_dir, editable_start.is_some())
+            .map(|requirement| {
+                if let RequirementsInput::Local(source) = source {
+                    requirement.with_origin(RequirementOrigin::File(source.clone()))
+                } else {
+                    requirement
+                }
+            })
+            .map_err(|mut err| {
+                err.redact_with_suffix(line_suffix(&content[end..]));
+                RequirementsTxtParserError::Pep508 {
+                    source: err,
+                    start,
+                    end,
+                }
+            })?;
 
     let hashes = if has_hashes {
         parse_hashes(content, s)?
     } else {
         Vec::new()
     };
-    Ok((requirement, hashes))
+    if let Some(start) = editable_start {
+        requirement
+            .make_editable()
+            .map_err(|source| RequirementsTxtParserError::NonEditable {
+                source,
+                requirement: requirement.to_string(),
+                start,
+                end,
+                line: calculate_row_column(content, start).0,
+            })?;
+    }
+    Ok(RequirementsTxtStatement::RequirementEntry {
+        entry: RequirementEntry {
+            requirement,
+            hashes,
+        },
+        editable: editable_start.is_some(),
+        start: editable_start.unwrap_or(start),
+        end,
+    })
 }
 
 /// Parse `--hash=... --hash ...` after a requirement
@@ -1159,7 +1200,9 @@ async fn read_url_to_string(
 #[derive(Debug)]
 pub struct RequirementsTxtFileError {
     file: Box<RequirementsInput>,
-    error: RequirementsTxtParserError,
+    error: Box<RequirementsTxtParserError>,
+    /// The decoded input used by the parser, retained only when parsing fails.
+    source_file: Option<SourceFile>,
 }
 
 /// Error parsing requirements.txt, error disambiguation
@@ -1210,12 +1253,14 @@ pub enum RequirementsTxtParserError {
         start: usize,
         end: usize,
     },
-    UnnamedConstraint {
+    UnnamedRequirement {
+        kind: NamedInput,
         start: usize,
         end: usize,
     },
     EditableConstraint {
-        file: RequirementsInput,
+        start: usize,
+        end: usize,
     },
     Parser {
         message: String,
@@ -1294,15 +1339,11 @@ impl Display for RequirementsTxtParserError {
             Self::OnlyBinary { specifier, .. } => {
                 write!(f, "Invalid specifier for `--only-binary`: {specifier}")
             }
-            Self::UnnamedConstraint { .. } => {
-                write!(f, "Unnamed requirements are not allowed as constraints")
+            Self::UnnamedRequirement { kind, .. } => {
+                write!(f, "Unnamed requirements are not allowed as {kind}")
             }
-            Self::EditableConstraint { file } => {
-                write!(
-                    f,
-                    "Editable requirements are not allowed as constraints in `{}`",
-                    file.user_display(),
-                )
+            Self::EditableConstraint { .. } => {
+                write!(f, "Editable requirements are not allowed as constraints")
             }
             Self::Parser {
                 message,
@@ -1349,7 +1390,7 @@ impl std::error::Error for RequirementsTxtParserError {
             Self::MissingRequirementPrefix(_) => None,
             Self::NoBinary { source, .. } => Some(source),
             Self::OnlyBinary { source, .. } => Some(source),
-            Self::UnnamedConstraint { .. } => None,
+            Self::UnnamedRequirement { .. } => None,
             Self::EditableConstraint { .. } => None,
             Self::UnsupportedRequirement { source, .. } => Some(source),
             Self::Pep508 { source, .. } => Some(source),
@@ -1367,7 +1408,7 @@ impl std::error::Error for RequirementsTxtParserError {
 impl Display for RequirementsTxtFileError {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         let file = self.file.user_display();
-        match &self.error {
+        match self.error.as_ref() {
             RequirementsTxtParserError::Io(err) => err.fmt(f),
             RequirementsTxtParserError::VerbatimUrl { url, start, .. }
             | RequirementsTxtParserError::Url { url, start, .. } => {
@@ -1421,18 +1462,9 @@ impl Display for RequirementsTxtFileError {
                     "Invalid specifier for `--only-binary` in `{file}`: {specifier}",
                 )
             }
-            RequirementsTxtParserError::UnnamedConstraint { .. } => {
-                write!(
-                    f,
-                    "Unnamed requirements are not allowed as constraints in `{file}`",
-                )
-            }
-            RequirementsTxtParserError::EditableConstraint { file } => {
-                write!(
-                    f,
-                    "Editable requirements are not allowed as constraints in `{}`",
-                    file.user_display(),
-                )
+            RequirementsTxtParserError::UnnamedRequirement { .. }
+            | RequirementsTxtParserError::EditableConstraint { .. } => {
+                write!(f, "{} in `{file}`", self.error)
             }
             RequirementsTxtParserError::Parser {
                 message,
@@ -1473,7 +1505,7 @@ impl Display for RequirementsTxtFileError {
 
 impl std::error::Error for RequirementsTxtFileError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.error.source()
+        self.error.as_ref().source()
     }
 }
 
@@ -1497,16 +1529,19 @@ impl RequirementsTxtParserError {
 /// Avoid infinite recursion through recursive inclusions, while also being mindful of nested
 /// requirements and constraint inclusions.
 #[derive(Debug)]
-enum VisitedFiles<'a> {
+enum ParseContext<'a> {
     /// The requirements are included as regular requirements, and can recursively include both
     /// requirements and constraints.
     Requirements {
+        named: Option<NamedInput>,
         requirements: &'a mut FxHashSet<RequirementsInput>,
         constraints: &'a mut FxHashSet<RequirementsInput>,
     },
     /// The requirements are included as constraints, all recursive inclusions are considered
     /// constraints.
     Constraints {
+        /// Plain requirements from this file and its `-r` includes precede nested `-c` constraints.
+        entries: &'a mut Vec<uv_pep508::Requirement<VerbatimParsedUrl>>,
         constraints: &'a mut FxHashSet<RequirementsInput>,
     },
 }
