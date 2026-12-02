@@ -1,3 +1,4 @@
+use crate::{SettingSources, Sourced};
 use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
 use std::ops::Deref;
@@ -285,7 +286,7 @@ pub struct IndexLocations {
     indexes: Vec<Index>,
     proxy_indexes: Vec<ProxyIndex>,
     flat_index: Vec<Index>,
-    no_index: bool,
+    no_index: Sourced<bool>,
     /// Validated routes from upstream indexes to their configured proxies.
     pub(crate) routes: Vec<Arc<ProxyRoute>>,
 }
@@ -303,7 +304,7 @@ impl std::fmt::Debug for IndexLocations {
         }
         debug
             .field("flat_index", &self.flat_index)
-            .field("no_index", &self.no_index)
+            .field("no_index", self.no_index.value())
             .finish()
     }
 }
@@ -358,7 +359,7 @@ impl IndexLocations {
         indexes: Vec<Index>,
         proxy_indexes: Vec<ProxyIndex>,
         flat_index: Vec<Index>,
-        no_index: bool,
+        no_index: impl Into<Sourced<bool>>,
     ) -> Result<Self, ProxyIndexConfigError> {
         Self::new_with_saved_proxies(indexes, proxy_indexes, flat_index, no_index, None)
     }
@@ -368,13 +369,13 @@ impl IndexLocations {
         indexes: Vec<Index>,
         configured: Vec<ProxyIndex>,
         flat_index: Vec<Index>,
-        no_index: bool,
+        no_index: impl Into<Sourced<bool>>,
         saved: Option<Vec<ProxyIndex>>,
     ) -> Result<Self, ProxyIndexConfigError> {
         let mut locations = Self {
             indexes,
             flat_index,
-            no_index,
+            no_index: no_index.into(),
             ..Self::default()
         };
         if configured.is_empty() && saved.is_none() {
@@ -382,7 +383,7 @@ impl IndexLocations {
         }
         // Check names before precedence discards shadowed declarations.
         locations.check_names(&configured)?;
-        if no_index {
+        if locations.no_index() {
             if let Some(saved) = &saved {
                 locations.check_names(saved)?;
             }
@@ -409,7 +410,7 @@ impl IndexLocations {
 
     /// Return configured package indexes in declaration order, excluding proxy indexes.
     pub(crate) fn configured_indexes(&self) -> impl Iterator<Item = &Index> {
-        declared_indexes(self.indexes.iter()).filter(|_| !self.no_index)
+        declared_indexes(self.indexes.iter()).filter(|_| !self.no_index())
     }
 
     /// Return the configured proxy indexes in declaration order.
@@ -422,7 +423,7 @@ impl IndexLocations {
 
     /// Return the upstream selector for a named proxy index.
     pub fn proxy_target(&self, name: &IndexName) -> Option<&ProxyIndexUpstream> {
-        if self.no_index {
+        if self.no_index() {
             return None;
         }
         self.proxy_indexes
@@ -441,11 +442,12 @@ impl IndexLocations {
         mut self,
         indexes: Vec<Index>,
         flat_index: Vec<Index>,
-        no_index: bool,
+        no_index: impl Into<Sourced<bool>>,
     ) -> Result<Self, ProxyIndexConfigError> {
         self.flat_index.extend(flat_index);
+        let no_index = no_index.into();
         // Flat indexes cannot be proxy targets.
-        if indexes.is_empty() && !no_index {
+        if indexes.is_empty() && !*no_index.value() {
             return Ok(self);
         }
         self.indexes.extend(indexes);
@@ -453,13 +455,13 @@ impl IndexLocations {
             self.indexes,
             self.proxy_indexes,
             self.flat_index,
-            self.no_index || no_index,
+            self.no_index.or(no_index),
         )
     }
 
     /// Whether the user configured package sources. Proxies only change how uv accesses them.
     pub fn has_configured_sources(&self) -> bool {
-        self.no_index || !self.indexes.is_empty() || !self.flat_index.is_empty()
+        self.no_index() || !self.indexes.is_empty() || !self.flat_index.is_empty()
     }
 }
 
@@ -470,7 +472,7 @@ impl<'a> IndexLocations {
     ///
     /// If no index is provided, use the `PyPI` index.
     pub fn default_index(&'a self) -> Option<&'a Index> {
-        if self.no_index {
+        if self.no_index() {
             None
         } else {
             self.configured_indexes()
@@ -483,7 +485,7 @@ impl<'a> IndexLocations {
     ///
     /// Default and explicit indexes are excluded.
     pub fn implicit_indexes(&'a self) -> impl Iterator<Item = &'a Index> + 'a {
-        if self.no_index {
+        if self.no_index() {
             Either::Left(std::iter::empty())
         } else {
             Either::Right(
@@ -497,7 +499,7 @@ impl<'a> IndexLocations {
     ///
     /// Explicit indexes are only used when pinned via `tool.uv.sources`.
     pub fn explicit_indexes(&'a self) -> impl Iterator<Item = &'a Index> + 'a {
-        if self.no_index {
+        if self.no_index() {
             Either::Left(std::iter::empty())
         } else {
             Either::Right(self.configured_indexes().filter(|index| index.explicit))
@@ -531,7 +533,7 @@ impl<'a> IndexLocations {
     ///
     /// If `no_index` was enabled, then this always returns an empty iterator.
     pub fn simple_indexes(&'a self) -> impl Iterator<Item = &'a Index> + 'a {
-        if self.no_index {
+        if self.no_index() {
             Either::Left(std::iter::empty())
         } else {
             Either::Right(self.configured_indexes())
@@ -545,7 +547,12 @@ impl<'a> IndexLocations {
 
     /// Return the `--no-index` flag.
     pub fn no_index(&self) -> bool {
-        self.no_index
+        *self.no_index.value()
+    }
+
+    /// Return the declarations responsible for disabling index lookups.
+    pub fn no_index_sources(&self) -> &SettingSources {
+        self.no_index.sources()
     }
 
     /// Return a vector containing all allowed [`Index`] entries.
@@ -555,7 +562,7 @@ impl<'a> IndexLocations {
     /// The indexes will be returned in the reverse of the order in which they were defined, such
     /// that the last-defined index is the first item in the vector.
     pub fn allowed_indexes(&'a self) -> Vec<&'a Index> {
-        if self.no_index {
+        if self.no_index() {
             self.flat_indexes().rev().collect()
         } else {
             let mut indexes = vec![];
@@ -594,7 +601,7 @@ impl<'a> IndexLocations {
     /// The indexes will be returned in the reverse of the order in which they were defined, such
     /// that the last-defined index is the first item in the vector.
     pub fn known_indexes(&'a self) -> impl Iterator<Item = &'a Index> {
-        if self.no_index {
+        if self.no_index() {
             Either::Left(self.flat_indexes().rev())
         } else {
             Either::Right(
@@ -615,7 +622,7 @@ impl<'a> IndexLocations {
     ///
     /// If `no_index` was enabled, then this always returns an empty iterator.
     pub fn defined_indexes(&'a self) -> impl Iterator<Item = &'a Index> + 'a {
-        if self.no_index {
+        if self.no_index() {
             return Either::Left(std::iter::empty());
         }
 
