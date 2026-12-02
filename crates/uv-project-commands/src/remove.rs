@@ -425,31 +425,20 @@ impl uv_errors::Hinted for DependencyNotFoundError {
     fn hints(&self) -> uv_errors::Hints<'_> {
         self.found_in
             .iter()
-            .map(|dep_ty| match dep_ty {
-                DependencyType::Production => {
-                    format!("`{}` is a production dependency", self.package)
-                }
-                DependencyType::Dev => {
-                    format!(
-                        "`{}` is a development dependency (try: `{}`)",
-                        self.package,
-                        format!("uv remove {} --dev", self.package).bold(),
-                    )
-                }
-                DependencyType::Optional(group) => {
-                    format!(
-                        "`{}` is an optional dependency (try: `{}`)",
-                        self.package,
-                        format!("uv remove {} --optional {group}", self.package).bold(),
-                    )
-                }
-                DependencyType::Group(group) => {
-                    format!(
-                        "`{}` is in the `{group}` group (try: `{}`)",
-                        self.package,
-                        format!("uv remove {} --group {group}", self.package).bold(),
-                    )
-                }
+            .map(|dependency_type| {
+                let target = format!("Re-run the command for `{}` alone", self.package);
+                let selector = match dependency_type {
+                    DependencyType::Production => {
+                        return format!("{target} with `UV_DEV` unset and no dependency selector");
+                    }
+                    DependencyType::Dev => "--dev".to_owned(),
+                    DependencyType::Optional(extra) => format!("--optional {extra}"),
+                    DependencyType::Group(group) => format!("--group {group}"),
+                };
+                format!(
+                    "{target} using `{}` as the dependency selector",
+                    selector.bold()
+                )
             })
             .collect()
     }

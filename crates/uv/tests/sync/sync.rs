@@ -14211,8 +14211,9 @@ fn sync_frozen_script_index_config_file_hint() -> Result<()> {
     ----- stderr -----
     Creating script environment at: [CACHE_DIR]/environments-[VERSION]/script-[HASH]
     error: Package `hatchling` references an undeclared index: `private`
+      info: Index `private` is configured in a project-level `uv.toml`
 
-    hint: Index `private` was found in a project-level `uv.toml`. To use it in `tool.uv.sources`, add a `[[tool.uv.index]]` entry to the script's inline metadata
+    hint: Add a `[[tool.uv.index]]` entry named `private` to the script's inline metadata
     ");
 
     Ok(())
