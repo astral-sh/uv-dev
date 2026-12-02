@@ -130,7 +130,7 @@ pub struct PyProjectToml {
     pub dependency_groups: Option<DependencyGroups>,
     /// The raw unserialized document.
     #[serde(skip)]
-    pub raw: String,
+    pub raw: Arc<str>,
     /// The source restored on failure of a transaction that edited this manifest.
     #[serde(skip)]
     original: Option<Arc<str>>,
@@ -148,13 +148,13 @@ impl PyProjectToml {
         edited.original = self
             .original
             .clone()
-            .or_else(|| (self.raw != edited.raw).then(|| Arc::from(self.raw.as_str())));
+            .or_else(|| (self.raw != edited.raw).then(|| self.raw.clone()));
         Ok(edited)
     }
 
     /// The manifest in which a user can locate a declaration after a failed command.
-    pub fn diagnostic_source(&self) -> &str {
-        self.original.as_deref().unwrap_or(&self.raw)
+    pub fn diagnostic_source(&self) -> &Arc<str> {
+        self.original.as_ref().unwrap_or(&self.raw)
     }
 
     /// Return whether this manifest explicitly defines a workspace root.
@@ -246,7 +246,10 @@ impl PyProjectToml {
             }
         };
 
-        Ok(Self { raw, ..pyproject })
+        Ok(Self {
+            raw: raw.into(),
+            ..pyproject
+        })
     }
 
     /// Returns `true` if the project should be considered a Python package, as opposed to a

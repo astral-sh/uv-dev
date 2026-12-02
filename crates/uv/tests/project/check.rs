@@ -3323,11 +3323,15 @@ fn check_isolated_incompatible_python() -> Result<()> {
     uv_snapshot!(context.filters(), context.check()
         .arg("--preview-features").arg("check-command")
         .arg("--isolated")
-        .arg("--python").arg("3.12"), @"
+        .arg("--python").arg("3.12"), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
     error: The requested interpreter resolved to Python 3.12.[X], which is incompatible with the project's Python requirement: `>=3.13` (from `tool.uv.dependency-groups.dev.requires-python`).
-    ");
+        --> pyproject.toml:10:27
+         |
+      10 | dev = { requires-python = ">=3.13" }
+         |                           ^^^^^^^^ group `dev` requires Python `>=3.13`
+    "#);
 
     Ok(())
 }

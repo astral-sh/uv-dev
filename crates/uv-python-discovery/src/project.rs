@@ -13,7 +13,7 @@ use uv_client::BaseClientBuilder;
 use uv_configuration::DependencyGroupsWithDefaults;
 use uv_distribution_types::RequiresPython;
 use uv_fs::Simplified;
-use uv_pep440::TildeVersionSpecifier;
+use uv_pep440::{TildeVersionSpecifier, release_specifiers_to_ranges};
 use uv_python_interpreter::{Interpreter, RequestedInterpreter};
 use uv_python_types::{
     EnvironmentPreference, PythonArchitecture, PythonDownloads, PythonPreference, PythonRequest,
@@ -286,6 +286,10 @@ fn find_workspace_python_requirement(
         Some(intersection) => Ok(Some(ProjectPythonRequirement {
             requires_python: intersection,
             source: PythonRequirementSource::Workspace {
+                manifests: crate::requirement_diagnostics::Manifests::new(
+                    workspace,
+                    &requires_python,
+                ),
                 sources: requires_python,
                 multiple_members: workspace.packages().len() > 1,
             },
@@ -302,6 +306,7 @@ fn find_workspace_python_requirement(
 #[derive(Debug)]
 pub enum PythonRequirementConflicts {
     Workspace {
+        locations: Vec<uv_errors::SourceSnippet<'static>>,
         sources: RequiresPythonSources,
         /// Whether the workspace has multiple members, so a single-conflict diagnostic names the member.
         multiple_members: bool,
@@ -318,6 +323,7 @@ impl std::fmt::Display for PythonRequirementConflicts {
             Self::Workspace {
                 sources,
                 multiple_members,
+                ..
             } => {
                 if sources.len() > 1 {
                     return write!(
@@ -388,6 +394,7 @@ impl std::fmt::Display for PythonRequirementConflicts {
 pub enum PythonRequirementSource {
     /// The requirement was derived from the workspace manifests.
     Workspace {
+        manifests: crate::requirement_diagnostics::Manifests,
         sources: RequiresPythonSources,
         multiple_members: bool,
     },
@@ -411,28 +418,31 @@ fn validate_python_requirement(
         return Ok(());
     }
 
+    let version = interpreter.python_version().only_release();
+    let conflicts = |sources: &RequiresPythonSources| {
+        sources
+            .iter()
+            .filter(|(_, specifiers)| {
+                !release_specifiers_to_ranges((*specifiers).clone()).contains(&version)
+            })
+            .map(|(key, specifiers)| (key.clone(), specifiers.clone()))
+            .collect()
+    };
     let conflicting_requires = match requirement_source {
         PythonRequirementSource::Workspace {
+            manifests,
             sources,
             multiple_members,
         } => {
-            let sources = sources
-                .iter()
-                .filter(|(.., requires)| !requires.contains(interpreter.python_version()))
-                .map(|(key, requires)| (key.clone(), requires.clone()))
-                .collect();
+            let sources = conflicts(sources);
             PythonRequirementConflicts::Workspace {
+                locations: manifests.conflicts(&sources, &version),
                 sources,
                 multiple_members: *multiple_members,
             }
         }
         PythonRequirementSource::Lockfile { locked, groups } => {
-            let version = interpreter.python_version().only_release();
-            let groups = groups
-                .iter()
-                .filter(|(_, requires)| !requires.contains(&version))
-                .map(|(key, requires)| (key.clone(), requires.clone()))
-                .collect();
+            let groups = conflicts(groups);
             PythonRequirementConflicts::Lockfile {
                 locked: (!locked.contains(interpreter.python_version())).then(|| locked.clone()),
                 groups,
@@ -450,7 +460,8 @@ fn validate_python_requirement(
         }
         PythonRequestSource::DotPythonVersion(file) => Err(
             PythonSelectionError::DotPythonVersionProjectIncompatibility {
-                python_request: file.path().user_display().to_string(),
+                pin: file.version_source().map(Box::new),
+                python_request: file.path().user_display().to_string().into_boxed_str(),
                 version: interpreter.python_version().clone(),
                 requires_python: requires_python.clone(),
                 requires_python_sources: Box::new(conflicting_requires),

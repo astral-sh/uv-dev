@@ -872,12 +872,16 @@ fn sync_lockfile_group_python_requirement() -> Result<()> {
     ");
 
     uv_snapshot!(context.filters(), context.sync()
-        .args(["--frozen", "--only-group", "newer", "--python", "3.12", "--offline"]), @"
+        .args(["--frozen", "--only-group", "newer", "--python", "3.12", "--offline"]), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
     Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
     error: The requested interpreter resolved to Python 3.12.[X], which is incompatible with the project's Python requirement: `>=3.13` (from `tool.uv.dependency-groups.newer.requires-python`).
-    ");
+        --> pyproject.toml:11:29
+         |
+      11 | newer = { requires-python = ">=3.13" }
+         |                             ^^^^^^^^ group `newer` requires Python `>=3.13`
+    "#);
 
     // Remove the manifest to enforce both direct and inherited group requirements from the lockfile.
     fs_err::remove_file(context.temp_dir.join("pyproject.toml"))?;
@@ -2200,12 +2204,16 @@ fn mixed_requires_python() -> Result<()> {
     ");
 
     // Running `uv sync` again should fail.
-    uv_snapshot!(context.filters(), context.sync().arg("-p").arg("3.9"), @"
+    uv_snapshot!(context.filters(), context.sync().arg("-p").arg("3.9"), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
     Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
     error: The requested interpreter resolved to Python 3.9.[X], which is incompatible with the project's Python requirement: `>=3.12` (from workspace member `albatross`'s `project.requires-python`).
-    ");
+       --> pyproject.toml:5:27
+        |
+      5 |         requires-python = ">=3.12"
+        |                           ^^^^^^^^ project requires Python `>=3.12`
+    "#);
 
     Ok(())
 }
@@ -2268,12 +2276,16 @@ fn non_project_group_requires_python() -> Result<()> {
     Checked in [TIME]
     Would make no changes
     ");
-    uv_snapshot!(context.filters(), context.sync().args(["--python", "3.11", "--offline", "--dry-run"]), @"
+    uv_snapshot!(context.filters(), context.sync().args(["--python", "3.11", "--offline", "--dry-run"]), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
     Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
     error: The requested interpreter resolved to Python 3.11.[X], which is incompatible with the project's Python requirement: `==3.12.*` (from the workspace root's `tool.uv.dependency-groups.docs.requires-python`).
-    ");
+        --> pyproject.toml:13:28
+         |
+      13 | test = { requires-python = ">=3.12" }
+         |                            ^^^^^^^^ group `test` requires Python `>=3.12`
+    "#);
     uv_snapshot!(context.filters(), context.sync().args(["--no-default-groups", "--python", "3.11", "--offline", "--dry-run"]), @"
     exit_code: 0 (success)
     ----- stderr -----
@@ -2286,12 +2298,16 @@ fn non_project_group_requires_python() -> Result<()> {
     ");
 
     // Explicit root groups also constrain `run` and frozen member sync.
-    uv_snapshot!(context.filters(), context.run().args(["--no-default-groups", "--group", "docs", "--python", "3.11", "--offline", "--", "python", "-V"]), @"
+    uv_snapshot!(context.filters(), context.run().args(["--no-default-groups", "--group", "docs", "--python", "3.11", "--offline", "--", "python", "-V"]), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
     Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
     error: The requested interpreter resolved to Python 3.11.[X], which is incompatible with the project's Python requirement: `==3.12.*` (from the workspace root's `tool.uv.dependency-groups.docs.requires-python`).
-    ");
+        --> pyproject.toml:13:28
+         |
+      13 | test = { requires-python = ">=3.12" }
+         |                            ^^^^^^^^ group `test` requires Python `>=3.12`
+    "#);
     uv_snapshot!(context.filters(), context.sync().args(["--frozen", "--package", "member", "--group", "docs", "--python", "3.11", "--offline", "--dry-run"]), @"
     exit_code: 2 (failure)
     ----- stderr -----
@@ -3019,12 +3035,16 @@ fn sync_frozen_member_default_groups_requires_python() -> Result<()> {
 
     // Without a selected member, Python requirements still come from the manifest.
     uv_snapshot!(context.filters(), context.sync()
-        .args(["--frozen", "--group", "docs", "--python", "3.12", "--offline", "--dry-run"]), @"
+        .args(["--frozen", "--group", "docs", "--python", "3.12", "--offline", "--dry-run"]), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
     Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
     error: The requested interpreter resolved to Python 3.12.[X], which is incompatible with the project's Python requirement: `>=3.14` (from `tool.uv.dependency-groups.docs.requires-python`).
-    ");
+        --> pyproject.toml:17:28
+         |
+      17 | docs = { requires-python = ">=3.14" }
+         |                            ^^^^^^^^ group `docs` requires Python `>=3.14`
+    "#);
 
     Ok(())
 }
@@ -3101,22 +3121,27 @@ fn sync_frozen_member_default_groups_python_sources() -> Result<()> {
     - member:test: >=3.13
     ");
 
-    // A `.python-version` request reports the requirements for the default group.
+    // The first request in a plural version file selects the interpreter.
     context
         .temp_dir
-        .child(".python-version")
-        .write_str("3.12")?;
+        .child(".python-versions")
+        .write_str("# Suggested versions\n3.12\n3.14\n")?;
 
     uv_snapshot!(context.filters(), context.sync()
         .args(["--frozen", "--package", "member", "--offline", "--dry-run"]), @"
     exit_code: 2 (failure)
     ----- stderr -----
     Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
-    error: The Python request from `.python-version` resolved to Python 3.12.[X], which is incompatible with the project's Python requirement: `>=3.14`.
+    error: The Python request from `.python-versions` resolved to Python 3.12.[X], which is incompatible with the project's Python requirement: `>=3.14`.
     The following requirements in `uv.lock` do not permit this version:
     - lockfile: >=3.13
     - member:docs: >=3.14
-    Use `uv python pin` to update the `.python-version` file to a compatible version
+       --> .python-versions:2:1
+        |
+      2 | 3.12
+        | ^^^^ Python request
+
+    hint: Update the first Python request in `.python-versions` to a version that satisfies `>=3.14`
     ");
 
     Ok(())
@@ -3195,23 +3220,31 @@ fn sync_frozen_member_default_groups_revision_4() -> Result<()> {
 
     // Frozen sync uses the current project's defaults when the member exists.
     uv_snapshot!(context.filters(), context.sync()
-        .args(["--frozen", "--package", "member", "--python", "3.12", "--offline", "--dry-run"]), @"
+        .args(["--frozen", "--package", "member", "--python", "3.12", "--offline", "--dry-run"]), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
     Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
     error: The requested interpreter resolved to Python 3.12.[X], which is incompatible with the project's Python requirement: `>=3.13` (from workspace member `root`'s `tool.uv.dependency-groups.root-group.requires-python`).
-    ");
+        --> pyproject.toml:17:34
+         |
+      17 | root-group = { requires-python = ">=3.13" }
+         |                                  ^^^^^^^^ group `root-group` requires Python `>=3.13`
+    "#);
 
     // The same defaults apply when the member manifest is missing.
     fs_err::remove_file(context.temp_dir.child("member/pyproject.toml"))?;
 
     uv_snapshot!(context.filters(), context.sync()
-        .args(["--frozen", "--package", "member", "--python", "3.12", "--offline", "--dry-run"]), @"
+        .args(["--frozen", "--package", "member", "--python", "3.12", "--offline", "--dry-run"]), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
     Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
     error: The requested interpreter resolved to Python 3.12.[X], which is incompatible with the project's Python requirement: `>=3.13` (from `tool.uv.dependency-groups.root-group.requires-python`).
-    ");
+        --> pyproject.toml:17:34
+         |
+      17 | root-group = { requires-python = ">=3.13" }
+         |                                  ^^^^^^^^ group `root-group` requires Python `>=3.13`
+    "#);
 
     // Explicitly disabling defaults allows Python 3.12.
     uv_snapshot!(context.filters(), context.sync()
@@ -11576,12 +11609,16 @@ fn sync_python_version() -> Result<()> {
     ");
 
     // Unless explicitly requested...
-    uv_snapshot!(context.filters(), context.sync().arg("--python").arg("3.10"), @"
+    uv_snapshot!(context.filters(), context.sync().arg("--python").arg("3.10"), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
     Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
     error: The requested interpreter resolved to Python 3.10.[X], which is incompatible with the project's Python requirement: `>=3.11` (from `project.requires-python`)
-    ");
+       --> pyproject.toml:4:19
+        |
+      4 | requires-python = ">=3.11"
+        |                   ^^^^^^^^ project requires Python `>=3.11`
+    "#);
 
     // But a pin should take precedence
     uv_snapshot!(context.filters(), context.python_pin().arg("3.12"), @"
@@ -11611,13 +11648,23 @@ fn sync_python_version() -> Result<()> {
     ");
 
     // We should warn on subsequent uses, but respect the pinned version?
-    uv_snapshot!(context.filters(), context.sync(), @"
+    uv_snapshot!(context.filters(), context.sync(), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
     Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
     error: The Python request from `.python-version` resolved to Python 3.10.[X], which is incompatible with the project's Python requirement: `>=3.11` (from `project.requires-python`)
-    Use `uv python pin` to update the `.python-version` file to a compatible version
-    ");
+       --> .python-version:1:1
+        |
+      1 | 3.10
+        | ^^^^ Python request
+        |
+       ::: pyproject.toml:4:19
+        |
+      4 | requires-python = ">=3.11"
+        |                   ^^^^^^^^ project requires Python `>=3.11`
+
+    hint: Select a Python version that satisfies `>=3.11` with `uv python pin <version>`
+    "#);
 
     // Unless the pin file is outside the project, in which case we should just ignore it entirely
     let child_dir = context.temp_dir.child("child");
@@ -20101,5 +20148,174 @@ fn project_build_hashes_locked_script_run_with_no_sync() -> Result<()> {
     package
         .child("backend-executed")
         .assert(predicate::path::missing());
+    Ok(())
+}
+
+#[test]
+fn sync_python_version_source_privacy() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+
+    context.temp_dir.child("pyproject.toml").write_str(indoc! {r#"
+        project = { name = "project", version = "0.1.0", requires-python = "<3.12", description = "not for diagnostics" }
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.sync().arg("--python").arg("3.12").arg("--offline"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    error: The requested interpreter resolved to Python 3.12.[X], which is incompatible with the project's Python requirement: `<3.12` (from `project.requires-python`)
+       --> pyproject.toml:1:68
+    ");
+
+    context.temp_dir.child("pyproject.toml").write_str(indoc! {r#"
+        tool = { private = 123456, uv = { dependency-groups = { dev = { requires-python = ">=3.13" } } } }
+
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [dependency-groups]
+        dev = []
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync().args(["--python", "3.12", "--offline"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    error: The requested interpreter resolved to Python 3.12.[X], which is incompatible with the project's Python requirement: `>=3.13` (from `tool.uv.dependency-groups.dev.requires-python`).
+       --> pyproject.toml:1:83
+    ");
+
+    Ok(())
+}
+
+/// Only the included group excludes Python 3.12.
+#[test]
+fn sync_python_version_source_group_intersection() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+
+        [dependency-groups]
+        parent = [{ include-group = "child" }]
+        child = []
+
+        [tool.uv.dependency-groups]
+        parent = { requires-python = ">=3.12" }
+        child = { requires-python = ">=3.13" }
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.sync().args(["--only-group", "parent", "--python", "3.12", "--offline"]), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    error: The requested interpreter resolved to Python 3.12.[X], which is incompatible with the project's Python requirement: `>=3.13` (from `tool.uv.dependency-groups.parent.requires-python`).
+        --> pyproject.toml:11:29
+         |
+      11 | child = { requires-python = ">=3.13" }
+         |                             ^^^^^^^^ group `child` requires Python `>=3.13`
+    "#);
+
+    Ok(())
+}
+
+#[test]
+fn sync_python_version_source_inherited_group() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let source = indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+
+        [dependency-groups]
+        parent = ["private @ https://user:sentinel-secret@example.com/private-1.0.0-py3-none-any.whl", { include-group = "Child.Bound" }]
+        "Child.Bound" = []
+
+        [tool.uv.dependency-groups]
+        "Child.Bound" = { requires-python = ">=3.13" }
+    "#};
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(source)?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--only-group").arg("parent")
+        .arg("--python").arg("3.12")
+        .arg("--offline"), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    error: The requested interpreter resolved to Python 3.12.[X], which is incompatible with the project's Python requirement: `>=3.13` (from `tool.uv.dependency-groups.parent.requires-python`).
+        --> pyproject.toml:10:37
+         |
+      10 | "Child.Bound" = { requires-python = ">=3.13" }
+         |                                     ^^^^^^^^ group `child-bound` requires Python `>=3.13`
+    "#);
+
+    // The authored tilde specifier belongs to the included group as well.
+    pyproject_toml.write_str(&source.replace(">=3.13", "~=3.13"))?;
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--only-group").arg("parent")
+        .arg("--python").arg("3.12")
+        .arg("--offline"), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    warning: The `requires-python` specifier (`~=3.13`) in `project:parent` uses the tilde specifier (`~=`) without a patch version. This will be interpreted as `>=3.13, <4`. Did you mean `~=3.13.0` to constrain the version as `>=3.13.0, <3.14`? We recommend only using the tilde specifier with a patch version to avoid ambiguity.
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    error: The requested interpreter resolved to Python 3.12.[X], which is incompatible with the project's Python requirement: `>=3.13, <4` (from `tool.uv.dependency-groups.parent.requires-python`).
+        --> pyproject.toml:10:37
+         |
+      10 | "Child.Bound" = { requires-python = "~=3.13" }
+         |                                     ^^^^^^^^ group `child-bound` requires Python `~=3.13`
+    "#);
+
+    Ok(())
+}
+
+/// Two of the three included groups exclude Python 3.12.
+#[test]
+fn sync_python_version_source_three_way_intersection() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+
+        [dependency-groups]
+        root = [{ include-group = "a" }, { include-group = "b" }, { include-group = "c" }]
+        a = []
+        b = []
+        c = []
+
+        [tool.uv.dependency-groups]
+        a = { requires-python = "<3.15" }
+        b = { requires-python = ">=3.13" }
+        c = { requires-python = "!=3.12.*" }
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.sync().args(["--only-group", "root", "--python", "3.12", "--offline"]), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    error: The requested interpreter resolved to Python 3.12.[X], which is incompatible with the project's Python requirement: `>=3.13, <3.15` (from `tool.uv.dependency-groups.root.requires-python`).
+        --> pyproject.toml:14:25
+         |
+      14 | c = { requires-python = "!=3.12.*" }
+         |                         ^^^^^^^^^^ group `c` requires Python `!=3.12.*`
+         |
+        ::: pyproject.toml:13:25
+         |
+      13 | b = { requires-python = ">=3.13" }
+         |                         ^^^^^^^^ group `b` requires Python `>=3.13`
+    "#);
+
     Ok(())
 }
