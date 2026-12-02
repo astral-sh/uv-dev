@@ -107,9 +107,23 @@ impl ValidatedLock {
         // Stored cutoffs can belong to packages considered during backtracking. New cutoffs for
         // packages outside the lock take effect when another change triggers resolution.
         let exclude_newer = lock.filter_exclude_newer(options.exclude_newer.clone());
-        let exclude_newer_change = lock
-            .exclude_newer()
-            .compare(&exclude_newer, index_locations);
+        let locked_exclude_newer = lock.exclude_newer();
+        let mut locked_indexes = BTreeMap::<_, Vec<_>>::new();
+        if index_locations.no_index() && !locked_exclude_newer.package.is_empty() {
+            // Lock validation can accept registry sources pinned via `tool.uv.sources` even
+            // when `--no-index` omits them from the index list.
+            for package in lock.packages() {
+                let name = package.name();
+                if locked_exclude_newer.package.contains_key(name)
+                    && !exclude_newer.package.contains_key(name)
+                    && let Some(index) = package.index(install_path)?
+                {
+                    locked_indexes.entry(name).or_default().push(index);
+                }
+            }
+        }
+        let exclude_newer_change =
+            locked_exclude_newer.compare(&exclude_newer, index_locations, &locked_indexes);
         if let Some(change) = &exclude_newer_change {
             let _ = writeln!(
                 printer.stderr(),
