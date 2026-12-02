@@ -52,6 +52,26 @@ pub enum DirectUrl {
     },
 }
 
+impl DirectUrl {
+    /// Prepare an origin record for inspection, masking sensitive URL components.
+    /// A VCS installation requires a commit ID to identify the installed revision.
+    pub fn for_report(&self) -> Option<Self> {
+        let mut record = self.clone();
+        let url = match &mut record {
+            Self::LocalDirectory { url, .. } | Self::ArchiveUrl { url, .. } => url,
+            Self::VcsUrl { url, .. } => {
+                if url.vcs_info.commit_id.as_deref()?.trim().is_empty() {
+                    return None;
+                }
+                &mut url.url
+            }
+        };
+        url.remove_credentials();
+        url.redact_sensitive_query();
+        Some(record)
+    }
+}
+
 /// The repository URL and VCS information for a `direct_url.json` source.
 ///
 /// The URL's VCS prefix matches the kind in [`VcsInfo`], for example `git+https://...`.
@@ -371,6 +391,15 @@ mod tests {
         }
         "#);
         insta::assert_snapshot!(format!("{metadata:?}"), @r#"ArchiveUrl { url: SafeUrl { scheme: "https", cannot_be_a_base: false, username: "user", password: Some("****"), host: Some(Domain("example.com")), port: None, path: "/project.whl", query: Some("sig=****&download=1"), fragment: None }, archive_info: ArchiveInfo { hash: None, hashes: None }, subdirectory: None }"#);
+        Ok(())
+    }
+
+    #[test]
+    fn vcs_origin_without_a_commit_is_omitted_from_reports() -> Result<()> {
+        let (metadata, _) = read_direct_url_json(
+            br#"{"url":"https://example.com/project.git","vcs_info":{"vcs":"git","requested_revision":"main"}}"#.as_slice(),
+        )?;
+        assert!(metadata.for_report().is_none());
         Ok(())
     }
 

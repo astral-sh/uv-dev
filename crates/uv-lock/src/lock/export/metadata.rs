@@ -5,7 +5,7 @@ use std::path::Path;
 use uv_configuration::MetadataOutputVersion;
 use uv_distribution_filename::WheelFilename;
 use uv_distribution_types::{
-    InstalledDist, Name, Requirement, RequiresPython, ResolvedDist, UrlString,
+    InstalledDist, InstalledDistKind, Name, Requirement, RequiresPython, ResolvedDist, UrlString,
 };
 use uv_fs::PortablePathBuf;
 use uv_normalize::{ExtraName, GroupName, PackageName};
@@ -110,6 +110,8 @@ struct MetadataEnvironment {
     root: PortablePathBuf,
     /// Information about the Python interpreter in the environment.
     python: PythonReport,
+    /// Locked packages selected for the inspected interpreter, by normalized name.
+    selected_packages: BTreeMap<PackageName, String>,
     /// Installed distributions, keyed by selected resolution IDs or generated IDs for unmanaged
     /// distributions.
     packages: BTreeMap<MetadataNodeIdFlat, MetadataInstalledPackage>,
@@ -126,6 +128,21 @@ struct MetadataInstalledPackage {
     path: PortablePathBuf,
     /// Whether the distribution was installed as editable.
     editable: bool,
+    /// The installation's recorded origin, when available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    direct_url: Option<uv_pypi_types::DirectUrl>,
+    #[serde(flatten)]
+    declarations: Option<InstalledDeclarations>,
+}
+
+/// Dependency declarations read from a distribution's installed metadata.
+#[derive(Debug, serde::Serialize)]
+struct InstalledDeclarations {
+    /// Dependencies with their unevaluated markers.
+    requires_dist: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    requires_python: Option<String>,
+    provides_extra: Vec<ExtraName>,
 }
 
 impl MetadataInstalledPackage {
@@ -135,6 +152,23 @@ impl MetadataInstalledPackage {
             version: dist.version().clone(),
             path: PortablePathBuf::from(dist.install_path()),
             editable: dist.is_editable(),
+            direct_url: match &dist.kind {
+                InstalledDistKind::Url(origin) => origin.direct_url.for_report(),
+                _ => None,
+            },
+            // An unmanaged distribution with incomplete core metadata can still own modules.
+            declarations: dist
+                .read_metadata()
+                .ok()
+                .map(|metadata| InstalledDeclarations {
+                    requires_dist: metadata
+                        .requires_dist
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect(),
+                    requires_python: metadata.requires_python.as_ref().map(ToString::to_string),
+                    provides_extra: metadata.provides_extra.to_vec(),
+                }),
         }
     }
 }
@@ -142,6 +176,8 @@ impl MetadataInstalledPackage {
 /// Information about the Python interpreter in an existing environment.
 #[derive(Debug, serde::Serialize)]
 pub struct PythonReport {
+    /// Interpreter installation key, as shown by `uv python list`.
+    key: String,
     /// Absolute path to the Python executable.
     path: PortablePathBuf,
     /// Full Python version.
@@ -153,6 +189,7 @@ pub struct PythonReport {
 impl From<&Interpreter> for PythonReport {
     fn from(interpreter: &Interpreter) -> Self {
         Self {
+            key: interpreter.key().to_string(),
             path: PortablePathBuf::from(interpreter.sys_executable()),
             version: interpreter.python_full_version().clone(),
             implementation: LenientImplementationName::from(interpreter.implementation_name()),
@@ -1527,8 +1564,11 @@ impl Metadata {
         mut self,
         environment: &PythonEnvironment,
         packages: impl IntoIterator<Item = (String, InstalledDist)>,
+        mut selected_packages: BTreeMap<PackageName, String>,
     ) -> Self {
+        selected_packages.retain(|_, id| self.resolution.contains_key(id));
         self.environment = Some(MetadataEnvironment {
+            selected_packages,
             root: PortablePathBuf::from(environment.root()),
             python: PythonReport::from(environment.interpreter()),
             packages: packages

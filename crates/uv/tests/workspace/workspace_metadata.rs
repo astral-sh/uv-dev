@@ -9,6 +9,7 @@ use futures::executor::block_on;
 use indoc::{formatdoc, indoc};
 
 use uv_cache::CacheBucket;
+use uv_fs::Simplified;
 use uv_redacted::SafeUrl;
 use uv_static::EnvVars;
 use uv_test::{copy_dir_ignore, uv_snapshot};
@@ -233,6 +234,7 @@ fn workspace_metadata_jsonl() {
 #[cfg(feature = "test-pypi")]
 fn workspace_metadata_jsonl_sync_progress() -> Result<()> {
     let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
         .with_filtered_python_names()
         .with_filtered_virtualenv_bin();
     context.temp_dir.child("pyproject.toml").write_str(
@@ -268,7 +270,7 @@ fn workspace_metadata_jsonl_sync_progress() -> Result<()> {
     {"type":"progress","protocol-version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":1}
     {"type":"progress","protocol-version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"iniconfig","version":"2.0.0"},"unit":"packages","completed":1,"total":1}
     {"type":"progress","protocol-version":1,"phase":"install","status":"completed","unit":"packages","completed":1,"total":1}
-    {"type":"result","protocol-version":1,"outcome":"completed","exit-code":0,"data":{"schema":{"version":"preview"},"workspace_root":"[TEMP_DIR]/","environment":{"root":"[VENV]/","python":{"path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"},"packages":{"iniconfig==2.0.0@registry+https://pypi.org/simple":{"name":"iniconfig","version":"2.0.0","path":"[SITE_PACKAGES]/iniconfig-2.0.0.dist-info","editable":false}}},"workspace":{"path":"[TEMP_DIR]/","id":"workspace+[TEMP_DIR]/"},"requires_python":">=3.12","conflicts":{"sets":[]},"modules":{"iniconfig":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"iniconfig._parse":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"iniconfig._version":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"iniconfig.exceptions":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]}},"members":[{"name":"project","path":"[TEMP_DIR]/","id":"project==0.1.0@virtual+[TEMP_DIR]/"}],"resolution":{"iniconfig==2.0.0@registry+https://pypi.org/simple":{"name":"iniconfig","version":"2.0.0","source":{"registry":{"url":"https://pypi.org/simple"}},"kind":"package","dependencies":[],"sdist":{"url":"https://files.pythonhosted.org/packages/d7/4b/cbd8e699e64a6f16ca3a8220661b5f83792b3017d0f79807cb8708d33913/iniconfig-2.0.0.tar.gz","hashes":{"sha256":"2d91e135bf72d31a410b17c16da610a82cb55f6b0477d1a902134b24a455b8b3"},"size":4646,"upload_time":"2023-01-07T11:08:11.254Z"},"wheels":[{"url":"https://files.pythonhosted.org/packages/ef/a6/62565a6e1cf69e10f5727360368e451d4b7f58beeac6173dc9db836a5b46/iniconfig-2.0.0-py3-none-any.whl","hashes":{"sha256":"b6a85871a79d2e3b22d2d1b94ac2824226a63c6b741c88f7ae975f18b6778374"},"size":5892,"upload_time":"2023-01-07T11:08:09.864Z","filename":"iniconfig-2.0.0-py3-none-any.whl"}]},"project==0.1.0@virtual+[TEMP_DIR]/":{"name":"project","version":"0.1.0","source":{"virtual":"[TEMP_DIR]/"},"kind":"package","dependencies":[{"id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"workspace+[TEMP_DIR]/":{"kind":"workspace","path":"[TEMP_DIR]/","dependencies":[]}}}}
+    {"type":"result","protocol-version":1,"outcome":"completed","exit-code":0,"data":{"schema":{"version":"preview"},"workspace_root":"[TEMP_DIR]/","environment":{"root":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"},"selected_packages":{"iniconfig":"iniconfig==2.0.0@registry+https://pypi.org/simple"},"packages":{"iniconfig==2.0.0@registry+https://pypi.org/simple":{"name":"iniconfig","version":"2.0.0","path":"[SITE_PACKAGES]/iniconfig-2.0.0.dist-info","editable":false,"requires_dist":[],"requires_python":">=3.7","provides_extra":[]}}},"workspace":{"path":"[TEMP_DIR]/","id":"workspace+[TEMP_DIR]/"},"requires_python":">=3.12","conflicts":{"sets":[]},"modules":{"iniconfig":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"iniconfig._parse":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"iniconfig._version":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"iniconfig.exceptions":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]}},"members":[{"name":"project","path":"[TEMP_DIR]/","id":"project==0.1.0@virtual+[TEMP_DIR]/"}],"resolution":{"iniconfig==2.0.0@registry+https://pypi.org/simple":{"name":"iniconfig","version":"2.0.0","source":{"registry":{"url":"https://pypi.org/simple"}},"kind":"package","dependencies":[],"sdist":{"url":"https://files.pythonhosted.org/packages/d7/4b/cbd8e699e64a6f16ca3a8220661b5f83792b3017d0f79807cb8708d33913/iniconfig-2.0.0.tar.gz","hashes":{"sha256":"2d91e135bf72d31a410b17c16da610a82cb55f6b0477d1a902134b24a455b8b3"},"size":4646,"upload_time":"2023-01-07T11:08:11.254Z"},"wheels":[{"url":"https://files.pythonhosted.org/packages/ef/a6/62565a6e1cf69e10f5727360368e451d4b7f58beeac6173dc9db836a5b46/iniconfig-2.0.0-py3-none-any.whl","hashes":{"sha256":"b6a85871a79d2e3b22d2d1b94ac2824226a63c6b741c88f7ae975f18b6778374"},"size":5892,"upload_time":"2023-01-07T11:08:09.864Z","filename":"iniconfig-2.0.0-py3-none-any.whl"}]},"project==0.1.0@virtual+[TEMP_DIR]/":{"name":"project","version":"0.1.0","source":{"virtual":"[TEMP_DIR]/"},"kind":"package","dependencies":[{"id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"workspace+[TEMP_DIR]/":{"kind":"workspace","path":"[TEMP_DIR]/","dependencies":[]}}}}
 
     ----- stderr -----
     Resolved 2 packages in [TIME]
@@ -596,6 +598,7 @@ fn workspace_metadata_lockfile() -> Result<()> {
 #[cfg(feature = "test-pypi")]
 fn workspace_metadata_script() -> Result<()> {
     let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
         .with_filtered_python_names()
         .with_filtered_virtualenv_bin();
     let script = context.temp_dir.child("script.py");
@@ -627,16 +630,23 @@ import iniconfig
       "environment": {
         "root": "[CACHE_DIR]/environments-[VERSION]/script-[HASH]",
         "python": {
+          "key": "cpython-3.12.[X]-[PLATFORM]",
           "path": "[CACHE_DIR]/environments-[VERSION]/script-[HASH]/[BIN]/[PYTHON]",
           "version": "3.12.[X]",
           "implementation": "cpython"
+        },
+        "selected_packages": {
+          "iniconfig": "iniconfig==2.0.0@registry+https://pypi.org/simple"
         },
         "packages": {
           "iniconfig==2.0.0@registry+https://pypi.org/simple": {
             "name": "iniconfig",
             "version": "2.0.0",
             "path": "[CACHE_DIR]/environments-[VERSION]/script-[HASH]/[PYTHON-LIB]/site-packages/iniconfig-2.0.0.dist-info",
-            "editable": false
+            "editable": false,
+            "requires_dist": [],
+            "requires_python": ">=3.7",
+            "provides_extra": []
           }
         }
       },
@@ -792,6 +802,7 @@ print("Hello, world!")
 #[test]
 fn workspace_metadata_script_includes_existing_environment() -> Result<()> {
     let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
         .with_filtered_python_names()
         .with_filtered_virtualenv_bin();
     let script = context.temp_dir.child("script.py");
@@ -825,10 +836,12 @@ fn workspace_metadata_script_includes_existing_environment() -> Result<()> {
           "packages": {},
           "python": {
             "implementation": "cpython",
+            "key": "cpython-3.12.[X]-[PLATFORM]",
             "path": "[CACHE_DIR]/environments-[VERSION]/script-[HASH]/[BIN]/[PYTHON]",
             "version": "3.12.[X]"
           },
-          "root": "[CACHE_DIR]/environments-[VERSION]/script-[HASH]"
+          "root": "[CACHE_DIR]/environments-[VERSION]/script-[HASH]",
+          "selected_packages": {}
         }
         "#);
     });
@@ -883,9 +896,15 @@ fn workspace_metadata_script_exact_sync_removes_extraneous_packages() -> Result<
         {
           "installed_packages": {
             "metadata-extra==0.1.0@unmanaged+[SITE_PACKAGES]/metadata_extra-0.1.0.dist-info": {
+              "direct_url": {
+                "archive_info": {},
+                "url": "file://[TEMP_DIR]/metadata_extra-0.1.0-py3-none-any.whl"
+              },
               "editable": false,
               "name": "metadata-extra",
               "path": "[SITE_PACKAGES]/metadata_extra-0.1.0.dist-info",
+              "provides_extra": [],
+              "requires_dist": [],
               "version": "0.1.0"
             }
           },
@@ -1538,6 +1557,7 @@ fn workspace_metadata_exact_sync_removes_extraneous_packages() -> Result<()> {
 #[cfg(feature = "test-python")]
 fn workspace_metadata_includes_existing_environment() -> Result<()> {
     let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
         .with_filtered_python_names()
         .with_filtered_virtualenv_bin();
 
@@ -1607,18 +1627,29 @@ dependencies = [
           "environment": {
             "packages": {
               "installed-owner==0.1.0@path+[TEMP_DIR]/installed_owner-0.1.0-py3-none-any.whl": {
+                "direct_url": {
+                  "archive_info": {},
+                  "url": "file://[TEMP_DIR]/installed_owner-0.1.0-py3-none-any.whl"
+                },
                 "editable": false,
                 "name": "installed-owner",
                 "path": "[SITE_PACKAGES]/installed_owner-0.1.0.dist-info",
+                "provides_extra": [],
+                "requires_dist": [],
                 "version": "0.1.0"
               }
             },
             "python": {
               "implementation": "cpython",
+              "key": "cpython-3.12.[X]-[PLATFORM]",
               "path": "[VENV]/[BIN]/[PYTHON]",
               "version": "3.12.[X]"
             },
-            "root": "[VENV]/"
+            "root": "[VENV]/",
+            "selected_packages": {
+              "installed-owner": "installed-owner==0.1.0@path+[TEMP_DIR]/installed_owner-0.1.0-py3-none-any.whl",
+              "missing-owner": "missing-owner==0.1.0@path+[TEMP_DIR]/missing_owner-0.1.0-py3-none-any.whl"
+            }
           },
           "modules": {
             "installed_module": {
@@ -1648,18 +1679,29 @@ dependencies = [
         {
           "packages": {
             "installed-owner==0.1.0@path+[TEMP_DIR]/installed_owner-0.1.0-py3-none-any.whl": {
+              "direct_url": {
+                "archive_info": {},
+                "url": "file://[TEMP_DIR]/installed_owner-0.1.0-py3-none-any.whl"
+              },
               "editable": false,
               "name": "installed-owner",
               "path": "[SITE_PACKAGES]/installed_owner-0.1.0.dist-info",
+              "provides_extra": [],
+              "requires_dist": [],
               "version": "0.1.0"
             }
           },
           "python": {
             "implementation": "cpython",
+            "key": "cpython-3.12.[X]-[PLATFORM]",
             "path": "[VENV]/[BIN]/[PYTHON]",
             "version": "3.12.[X]"
           },
-          "root": "[VENV]/"
+          "root": "[VENV]/",
+          "selected_packages": {
+            "installed-owner": "installed-owner==0.1.0@path+[TEMP_DIR]/installed_owner-0.1.0-py3-none-any.whl",
+            "missing-owner": "missing-owner==0.1.0@path+[TEMP_DIR]/missing_owner-0.1.0-py3-none-any.whl"
+          }
         }
         "#);
         insta::assert_json_snapshot!(lockfile_metadata["modules"], @r#"
@@ -1691,10 +1733,15 @@ dependencies = [
           "packages": {},
           "python": {
             "implementation": "cpython",
+            "key": "cpython-3.12.[X]-[PLATFORM]",
             "path": "[TEMP_DIR]/override-env/[BIN]/[PYTHON]",
             "version": "3.12.[X]"
           },
-          "root": "[TEMP_DIR]/override-env"
+          "root": "[TEMP_DIR]/override-env",
+          "selected_packages": {
+            "installed-owner": "installed-owner==0.1.0@path+[TEMP_DIR]/installed_owner-0.1.0-py3-none-any.whl",
+            "missing-owner": "missing-owner==0.1.0@path+[TEMP_DIR]/missing_owner-0.1.0-py3-none-any.whl"
+          }
         }
         "#);
         insta::assert_json_snapshot!(metadata.get("modules"), @"null");
@@ -1707,6 +1754,7 @@ dependencies = [
 #[test]
 fn workspace_metadata_lockfile_workspace_group_module_owners() -> Result<()> {
     let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
         .with_filtered_python_names()
         .with_filtered_virtualenv_bin();
     let wheel = context
@@ -1776,15 +1824,21 @@ fn workspace_metadata_lockfile_workspace_group_module_owners() -> Result<()> {
               "editable": false,
               "name": "installed-owner",
               "path": "[TEMP_DIR]/metadata-env/[PYTHON-LIB]/site-packages/installed_owner-0.1.0.dist-info",
+              "provides_extra": [],
+              "requires_dist": [],
               "version": "0.1.0"
             }
           },
           "python": {
             "implementation": "cpython",
+            "key": "cpython-3.12.[X]-[PLATFORM]",
             "path": "[TEMP_DIR]/metadata-env/[BIN]/[PYTHON]",
             "version": "3.12.[X]"
           },
-          "root": "[TEMP_DIR]/metadata-env"
+          "root": "[TEMP_DIR]/metadata-env",
+          "selected_packages": {
+            "installed-owner": "installed-owner==0.1.0@path+[TEMP_DIR]/installed_owner-0.1.0-py3-none-any.whl"
+          }
         }
         "#);
         insta::assert_json_snapshot!(metadata["modules"], @r#"
@@ -1806,6 +1860,7 @@ fn workspace_metadata_lockfile_workspace_group_module_owners() -> Result<()> {
 #[test]
 fn workspace_metadata_module_owners_from_locked_wheels() -> Result<()> {
     let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
         .with_filtered_python_names()
         .with_filtered_virtualenv_bin();
 
@@ -1867,28 +1922,40 @@ dependencies = [
       "environment": {
         "root": "[VENV]/",
         "python": {
+          "key": "cpython-3.12.[X]-[PLATFORM]",
           "path": "[VENV]/[BIN]/[PYTHON]",
           "version": "3.12.[X]",
           "implementation": "cpython"
+        },
+        "selected_packages": {
+          "gpu-a": "gpu-a==0.1.0@path+[TEMP_DIR]/gpu_a-0.1.0-py3-none-any.whl",
+          "gpu-b": "gpu-b==0.1.0@path+[TEMP_DIR]/gpu_b-0.1.0-py3-none-any.whl",
+          "typing-extensions": "typing-extensions==0.1.0@path+[TEMP_DIR]/typing_extensions-0.1.0-py3-none-any.whl"
         },
         "packages": {
           "gpu-a==0.1.0@path+[TEMP_DIR]/gpu_a-0.1.0-py3-none-any.whl": {
             "name": "gpu-a",
             "version": "0.1.0",
             "path": "[SITE_PACKAGES]/gpu_a-0.1.0.dist-info",
-            "editable": false
+            "editable": false,
+            "requires_dist": [],
+            "provides_extra": []
           },
           "gpu-b==0.1.0@path+[TEMP_DIR]/gpu_b-0.1.0-py3-none-any.whl": {
             "name": "gpu-b",
             "version": "0.1.0",
             "path": "[SITE_PACKAGES]/gpu_b-0.1.0.dist-info",
-            "editable": false
+            "editable": false,
+            "requires_dist": [],
+            "provides_extra": []
           },
           "typing-extensions==0.1.0@path+[TEMP_DIR]/typing_extensions-0.1.0-py3-none-any.whl": {
             "name": "typing-extensions",
             "version": "0.1.0",
             "path": "[SITE_PACKAGES]/typing_extensions-0.1.0.dist-info",
-            "editable": false
+            "editable": false,
+            "requires_dist": [],
+            "provides_extra": []
           }
         }
       },
@@ -2230,9 +2297,15 @@ fn workspace_metadata_module_owners_after_dependency_changes() -> Result<()> {
         {
           "installed_packages": {
             "module-owner==0.2.0@path+[TEMP_DIR]/module_owner-0.2.0-py3-none-any.whl": {
+              "direct_url": {
+                "archive_info": {},
+                "url": "file://[TEMP_DIR]/module_owner-0.1.0-py3-none-any.whl"
+              },
               "editable": false,
               "name": "module-owner",
               "path": "[SITE_PACKAGES]/module_owner-0.1.0.dist-info",
+              "provides_extra": [],
+              "requires_dist": [],
               "version": "0.1.0"
             }
           },
@@ -2270,9 +2343,15 @@ fn workspace_metadata_module_owners_after_dependency_changes() -> Result<()> {
         {
           "installed_packages": {
             "module-owner==0.1.0@unmanaged+[SITE_PACKAGES]/module_owner-0.1.0.dist-info": {
+              "direct_url": {
+                "archive_info": {},
+                "url": "file://[TEMP_DIR]/module_owner-0.1.0-py3-none-any.whl"
+              },
               "editable": false,
               "name": "module-owner",
               "path": "[SITE_PACKAGES]/module_owner-0.1.0.dist-info",
+              "provides_extra": [],
+              "requires_dist": [],
               "version": "0.1.0"
             }
           },
@@ -2367,12 +2446,22 @@ fn workspace_metadata_installed_packages_with_duplicate_names() -> Result<()> {
               "editable": false,
               "name": "module-owner",
               "path": "[SITE_PACKAGES]/module_owner-0.1.0.dist-info",
+              "provides_extra": [],
+              "requires_dist": [],
               "version": "0.1.0"
             },
             "module-owner==0.2.0@unmanaged+[SITE_PACKAGES]/module_owner-0.2.0.dist-info": {
+              "direct_url": {
+                "dir_info": {
+                  "editable": true
+                },
+                "url": "file://[TEMP_DIR]/editable-source/"
+              },
               "editable": true,
               "name": "module-owner",
               "path": "[SITE_PACKAGES]/module_owner-0.2.0.dist-info",
+              "provides_extra": [],
+              "requires_dist": [],
               "version": "0.2.0"
             }
           },
@@ -2443,12 +2532,16 @@ fn workspace_metadata_installed_packages_without_modules() -> Result<()> {
               "editable": false,
               "name": "missing-record",
               "path": "[SITE_PACKAGES]/missing_record-0.1.0.dist-info",
+              "provides_extra": [],
+              "requires_dist": [],
               "version": "0.1.0"
             },
             "stub-only==0.1.0@unmanaged+[SITE_PACKAGES]/stub_only-0.1.0.dist-info": {
               "editable": false,
               "name": "stub-only",
               "path": "[SITE_PACKAGES]/stub_only-0.1.0.dist-info",
+              "provides_extra": [],
+              "requires_dist": [],
               "version": "0.1.0"
             }
           },
@@ -3763,5 +3856,228 @@ fn workspace_metadata_various_dependency_rainbow() -> Result<()> {
     "#
     );
 
+    Ok(())
+}
+
+#[cfg(feature = "test-python")]
+#[test]
+fn workspace_metadata_reports_installed_requirements() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin()
+        .with_filtered_exe_suffix();
+    let wheel = context
+        .temp_dir
+        .child("metadata_declarations-0.1.0-py3-none-any.whl");
+    write_wheel_with_metadata(
+        wheel.path(),
+        "metadata-declarations",
+        "0.1.0",
+        "metadata_declarations-0.1.0",
+        indoc! {r#"
+            Requires-Python: >=3.9,<4
+            Requires-Dist: metadata-base >=2
+            Requires-Dist: metadata-platform >=3 ; sys_platform == "win32"
+            Requires-Dist: metadata-secure[crypto] >=4 ; extra == "security"
+            Requires-Dist: metadata-direct @ 'https://user:requires-secret@example.com/metadata_direct-1.0-py3-none-any.whl?X-Amz-Signature=signature-secret'
+            Provides-Extra: Security
+            Provides-Extra: https://user:extra-secret@example.com/private.whl?sig=extra-signature
+        "#},
+        &[("declarations_module.py", "")],
+    )?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+            [project]
+            name = "metadata-root"
+            version = "0.1.0"
+            requires-python = ">=3.12"
+            dependencies = []
+        "#})?;
+    context.lock().arg("--offline").assert().success();
+    context
+        .pip_install()
+        .arg("--no-index")
+        .arg("--no-deps")
+        .arg(wheel.path())
+        .assert()
+        .success();
+
+    let metadata_path = context
+        .site_packages()
+        .join("metadata_declarations-0.1.0.dist-info/METADATA");
+    let contents = fs_err::read(&metadata_path)?;
+    let origin_path = metadata_path.with_file_name("direct_url.json");
+    let origin = r#"{"url":"https://origin-user:origin-secret@example.com/files/project:build@nightly/package.whl?X-Amz-Signature=origin-signature&variant=release","archive_info":{}}"#;
+    uv_fs::write_atomic_sync(&origin_path, origin)?;
+
+    uv_snapshot!(context.filters(), context.workspace_metadata()
+        .args(["--frozen", "--offline"])
+        .env(EnvVars::RUST_LOG, "warn"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {
+      "schema": {
+        "version": "preview"
+      },
+      "workspace_root": "[TEMP_DIR]/",
+      "environment": {
+        "root": "[VENV]/",
+        "python": {
+          "key": "cpython-3.12.[X]-[PLATFORM]",
+          "path": "[VENV]/[BIN]/[PYTHON]",
+          "version": "3.12.[X]",
+          "implementation": "cpython"
+        },
+        "selected_packages": {},
+        "packages": {
+          "metadata-declarations==0.1.0@unmanaged+[SITE_PACKAGES]/metadata_declarations-0.1.0.dist-info": {
+            "name": "metadata-declarations",
+            "version": "0.1.0",
+            "path": "[SITE_PACKAGES]/metadata_declarations-0.1.0.dist-info",
+            "editable": false,
+            "direct_url": {
+              "url": "https://example.com/files/project:build@nightly/package.whl?X-Amz-Signature=****&variant=release",
+              "archive_info": {}
+            },
+            "requires_dist": [
+              "metadata-base>=2",
+              "metadata-platform>=3 ; sys_platform == 'win32'",
+              "metadata-secure[crypto]>=4 ; extra == 'security'",
+              "metadata-direct @ https://user:****@example.com/metadata_direct-1.0-py3-none-any.whl?X-Amz-Signature=****"
+            ],
+            "requires_python": ">=3.9, <4",
+            "provides_extra": [
+              "security"
+            ]
+          }
+        }
+      },
+      "workspace": {
+        "path": "[TEMP_DIR]/",
+        "id": "workspace+[TEMP_DIR]/"
+      },
+      "requires_python": ">=3.12",
+      "conflicts": {
+        "sets": []
+      },
+      "modules": {
+        "declarations_module": {
+          "owners": [
+            {
+              "package_id": "metadata-declarations==0.1.0@unmanaged+[SITE_PACKAGES]/metadata_declarations-0.1.0.dist-info"
+            }
+          ]
+        }
+      },
+      "members": [
+        {
+          "name": "metadata-root",
+          "path": "[TEMP_DIR]/",
+          "id": "metadata-root==0.1.0@virtual+[TEMP_DIR]/"
+        }
+      ],
+      "resolution": {
+        "metadata-root==0.1.0@virtual+[TEMP_DIR]/": {
+          "name": "metadata-root",
+          "version": "0.1.0",
+          "source": {
+            "virtual": "[TEMP_DIR]/"
+          },
+          "kind": "package",
+          "dependencies": []
+        },
+        "workspace+[TEMP_DIR]/": {
+          "kind": "workspace",
+          "path": "[TEMP_DIR]/",
+          "dependencies": []
+        }
+      }
+    }
+
+    ----- stderr -----
+    warning: The `uv workspace metadata` command is experimental and may change without warning. Pass `--preview-features workspace-metadata` to disable this warning.
+    WARN Fixing invalid requirement by removing stray quotes
+    WARN Ignoring invalid extra in metadata for `metadata-declarations`
+    "#);
+    assert_eq!(fs_err::read_to_string(&origin_path)?, origin);
+    assert_eq!(fs_err::read(&metadata_path)?, contents);
+    Ok(())
+}
+
+/// Reconstructing an installable wheel must retain the absolute spelling of its locked source.
+#[test]
+fn workspace_metadata_selected_ids_for_absolute_paths() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let project = context.temp_dir.child("project");
+    let index = context.temp_dir.child("index");
+    index.create_dir_all()?;
+    write_wheel(
+        index.child("indexed-0.1.0-py3-none-any.whl").path(),
+        "indexed",
+        "indexed-0.1.0",
+        &[("indexed.py", "")],
+    )?;
+    let direct = context.temp_dir.child("direct-0.1.0-py3-none-any.whl");
+    write_wheel(
+        direct.path(),
+        "direct",
+        "direct-0.1.0",
+        &[("direct.py", "")],
+    )?;
+    let url = SafeUrl::from_file_path(direct.path())
+        .map_err(|()| anyhow::anyhow!("failed to convert wheel path to file URL"))?;
+    project.child("pyproject.toml").write_str(&formatdoc! {r#"
+        [project]
+        name = "root"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["indexed", "direct @ {url}"]
+
+        [[tool.uv.index]]
+        name = "local"
+        url = "{}"
+        format = "flat"
+        "#,
+        index.portable_display()
+    })?;
+    let assert = context
+        .workspace_metadata()
+        .current_dir(project.path())
+        .args(["--offline", "--sync"])
+        .assert()
+        .success();
+    let metadata: serde_json::Value = serde_json::from_slice(&assert.get_output().stdout)?;
+    insta::with_settings!({ filters => context.filters() }, {
+        insta::assert_json_snapshot!(serde_json::json!({
+            "selected": metadata["environment"]["selected_packages"],
+            "modules": metadata["modules"],
+        }), @r#"
+        {
+          "modules": {
+            "direct": {
+              "owners": [
+                {
+                  "package_id": "direct==0.1.0@path+[TEMP_DIR]/direct-0.1.0-py3-none-any.whl"
+                }
+              ]
+            },
+            "indexed": {
+              "owners": [
+                {
+                  "package_id": "indexed==0.1.0@registry+[TEMP_DIR]/index"
+                }
+              ]
+            }
+          },
+          "selected": {
+            "direct": "direct==0.1.0@path+[TEMP_DIR]/direct-0.1.0-py3-none-any.whl",
+            "indexed": "indexed==0.1.0@registry+[TEMP_DIR]/index"
+          }
+        }
+        "#);
+    });
     Ok(())
 }

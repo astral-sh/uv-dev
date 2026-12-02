@@ -492,6 +492,15 @@ impl<P: SerializationPolicy> SafeUrl<P> {
         let _ = self.0.set_password(None);
     }
 
+    /// Mask known sensitive query values in the URL itself.
+    pub fn redact_sensitive_query(&mut self) {
+        if let Some(query) = self.query()
+            && let Cow::Owned(redacted) = redacted_query(query, self.query_pairs())
+        {
+            self.set_query(Some(&redacted));
+        }
+    }
+
     /// Return the URL with sensitive userinfo removed, retaining its serialization policy.
     ///
     /// The complete query is retained; display and debug formatting redact recognized credentials.

@@ -7309,10 +7309,11 @@ impl Package {
                         let filename: WheelFilename =
                             self.wheels[best_wheel_index].filename.clone();
                         let install_path = absolute_path(workspace_root, path)?;
+                        let given = path.to_str().expect("lock file paths must be UTF-8");
                         let path_dist = PathBuiltDist {
                             filename,
-                            url: verbatim_url(&install_path, &self.id)?,
-                            install_path: absolute_path(workspace_root, path)?.into_boxed_path(),
+                            url: verbatim_url(&install_path, &self.id)?.with_given(given),
+                            install_path: install_path.into_boxed_path(),
                         };
                         let built_dist = BuiltDist::Path(path_dist);
                         Dist::Built(built_dist)
@@ -7754,10 +7755,7 @@ impl Package {
                     yanked: None,
                 });
 
-                let index = IndexUrl::from(
-                    VerbatimUrl::from_absolute_path(workspace_root.join(path))
-                        .map_err(LockErrorKind::RegistryVerbatimUrl)?,
-                );
+                let index = local_index_url(workspace_root, path)?;
 
                 let reg_dist = RegistrySourceDist {
                     name: name.clone(),
@@ -7864,10 +7862,7 @@ impl Package {
                 Ok(Some(index))
             }
             Source::Registry(RegistrySource::Path(path)) => {
-                let index = IndexUrl::from(
-                    VerbatimUrl::from_absolute_path(root.join(path))
-                        .map_err(LockErrorKind::RegistryVerbatimUrl)?,
-                );
+                let index = local_index_url(root, path)?;
                 Ok(Some(index))
             }
             _ => Ok(None),
@@ -7976,6 +7971,14 @@ fn verbatim_url(path: &Path, id: &PackageId) -> Result<VerbatimUrl, LockError> {
             err,
         })?;
     Ok(url)
+}
+
+/// Construct a local index URL retaining the locked path for subsequent conversions.
+fn local_index_url(root: &Path, path: &Path) -> Result<IndexUrl, LockError> {
+    let given = path.to_str().expect("lock file paths must be UTF-8");
+    let url = VerbatimUrl::from_absolute_path(root.join(path))
+        .map_err(LockErrorKind::RegistryVerbatimUrl)?;
+    Ok(IndexUrl::from(url.with_given(given)))
 }
 
 /// Attempts to construct an absolute path from the given `Path`.
@@ -9639,10 +9642,7 @@ impl Wheel {
                     location,
                     yanked: None,
                 });
-                let index = IndexUrl::from(
-                    VerbatimUrl::from_absolute_path(root.join(index_path))
-                        .map_err(LockErrorKind::RegistryVerbatimUrl)?,
-                );
+                let index = local_index_url(root, index_path)?;
                 Ok(RegistryBuiltWheel {
                     filename,
                     file,

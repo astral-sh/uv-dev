@@ -457,3 +457,15 @@ Here is a human-readable annotated example:
   }
 }
 ```
+
+### Interpreter selection and installed declarations
+
+`environment.python.key` identifies the interpreter in the format used by `uv python list`.
+`environment.selected_packages` maps normalized names to the resolution IDs selected for that
+interpreter. Compare those IDs with `environment.packages` to inspect the installed environment.
+
+Each installed entry can include a `direct_url` from its installation record, with credentials and
+sensitive query parameters masked. VCS origins are omitted when the installation record lacks a
+commit ID. When core metadata is readable, `requires_dist` retains the dependency declarations and
+their markers, `provides_extra` lists available extras, and `requires_python` gives the declared
+Python constraint where present.

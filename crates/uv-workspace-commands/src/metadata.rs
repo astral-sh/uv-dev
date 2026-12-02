@@ -316,7 +316,11 @@ pub async fn metadata(
         .await
         .context("Failed to inspect environment")?;
         export = export
-            .with_environment(&environment, collected.packages)
+            .with_environment(
+                &environment,
+                collected.packages,
+                collected.selected_packages,
+            )
             .with_modules(collected.module_owners);
     }
 
