@@ -9,6 +9,31 @@ use uv_test::packse::PackseServer;
 use uv_test::uv_snapshot;
 
 #[test]
+fn check_missing_direct_dependencies_redacts_urls() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let metadata = ChildPath::new(context.site_packages()).child("fixture-1.0.dist-info");
+    metadata
+        .child("WHEEL")
+        .write_str("Wheel-Version: 1.0\nTag: py3-none-any\n")?;
+    metadata.child("METADATA").write_str(indoc! {r"
+        Metadata-Version: 2.1
+        Name: fixture
+        Version: 1.0
+        Requires-Dist: archive @ https://user:password@example.org/archive.tar.gz?custom=secret#private=secret
+        Requires-Dist: source[fast] @ git+https://user:password@example.org/repo.git@main?custom=secret#private=secret&subdirectory=src ; python_version >= '3.8'
+    "})?;
+    uv_snapshot!(context.filters(), context.pip_check(), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Checked 1 package in [TIME]
+    Found 2 incompatibilities
+    The package `fixture` requires `archive @ https://example.org/archive.tar.gz`, but it's not installed
+    The package `fixture` requires `source[fast] @ git+https://example.org/repo.git@main#subdirectory=src ; python_full_version >= '3.8'`, but it's not installed
+    ");
+    Ok(())
+}
+
+#[test]
 fn check_incompatible_packages_quiet() -> Result<()> {
     let index = PackseServer::from_toml(indoc! {r#"
         name = "check-quiet-policy"

@@ -16,8 +16,9 @@ use uv_distribution_filename::ExpandedTags;
 use uv_distribution_types::{
     ConfigSettings, DependencyMetadata, Diagnostic, ExtraBuildRequires, ExtraBuildVariables,
     InstalledDist, InstalledDistKind, InstalledMatch, MatchEvidence, Name,
-    NameRequirementSpecification, PackageConfigSettings, Requirement, RequirementSource,
-    RequiresPython, ResolvedDist, UnresolvedRequirement, UnresolvedRequirementSpecification,
+    NameRequirementSpecification, PackageConfigSettings, Requirement, RequirementReport,
+    RequirementSource, RequiresPython, ResolvedDist, UnresolvedRequirement,
+    UnresolvedRequirementSpecification,
 };
 use uv_fs::Simplified;
 use uv_normalize::PackageName;
@@ -840,6 +841,12 @@ impl Diagnostic for SitePackagesDiagnostic {
                 package,
                 requirement,
             } => {
+                let requirement =
+                    if matches!(requirement.version_or_url, Some(VersionOrUrl::Url(_))) {
+                        RequirementReport::from(requirement).to_string()
+                    } else {
+                        requirement.to_string()
+                    };
                 format!("The package `{package}` requires `{requirement}`, but it's not installed")
             }
             Self::IncompatibleDependency {

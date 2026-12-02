@@ -1,12 +1,14 @@
+use std::fmt::{self, Display};
 use std::path::Path;
 
+use itertools::Itertools;
 use serde::Serialize;
 use uv_fs::PortablePathBuf;
 use uv_git_types::{GitOid, GitReference, GitUrl};
 use uv_normalize::{ExtraName, GroupName, PackageName};
 use uv_pep440::VersionSpecifiers;
 use uv_pypi_types::{ConflictItem, ConflictKind, VerbatimParsedUrl};
-use uv_redacted::ReportUrl;
+use uv_redacted::{ReportUrl, SafeUrl};
 
 use crate::{Requirement, RequirementSource};
 
@@ -43,6 +45,16 @@ enum RegistryScope {
         package: PackageName,
         group: GroupName,
     },
+}
+
+impl Display for RegistryScope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Project { package } => write!(f, "{package}"),
+            Self::Extra { package, extra } => write!(f, "{package}[{extra}]"),
+            Self::Group { package, group } => write!(f, "{package}:{group}"),
+        }
+    }
 }
 
 impl From<&ConflictItem> for RegistryScope {
@@ -171,5 +183,106 @@ impl RequirementSourceReport {
             path: path.map(PortablePathBuf::from),
             lfs: git.lfs().enabled(),
         }
+    }
+}
+
+impl Display for RequirementReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.name)?;
+        if !self.extras.is_empty() {
+            write!(f, "[{}]", self.extras.iter().format(","))?;
+        }
+
+        match &self.source {
+            RequirementSourceReport::Registry {
+                specifier,
+                index,
+                scope,
+            } => {
+                write!(f, "{specifier}")?;
+                if let Some(index) = index {
+                    write!(f, " (index: {index})")?;
+                }
+                if let Some(scope) = scope {
+                    write!(f, " (for {scope})")?;
+                }
+            }
+            RequirementSourceReport::Url { url, subdirectory } => {
+                let mut url = url.as_url().clone();
+                if let Some(subdirectory) = subdirectory {
+                    url.set_fragment(Some(&format!("subdirectory={subdirectory}")));
+                }
+                write!(f, " @ {url}")?;
+            }
+            RequirementSourceReport::Git {
+                url,
+                reference,
+                commit,
+                subdirectory,
+                path,
+                lfs,
+            } => {
+                let mut url = url.as_url().clone();
+                if let Some(reference) = reference.as_url_rev() {
+                    url.set_path(&format!("{}@{reference}", url.path()));
+                }
+                let mut fields = Vec::new();
+                if let Some(subdirectory) = subdirectory {
+                    fields.push(format!("subdirectory={subdirectory}"));
+                }
+                if let Some(path) = path {
+                    fields.push(format!("path={path}"));
+                }
+                if *lfs {
+                    fields.push("lfs=true".to_string());
+                }
+                if !fields.is_empty() {
+                    url.set_fragment(Some(&fields.join("&")));
+                }
+                write!(f, " @ git+{url}")?;
+                match reference {
+                    GitReference::Branch(_) => write!(f, " (branch)")?,
+                    GitReference::Tag(_) => write!(f, " (tag)")?,
+                    GitReference::BranchOrTag(_)
+                    | GitReference::BranchOrTagOrCommit(_)
+                    | GitReference::NamedRef(_)
+                    | GitReference::Commit(_)
+                    | GitReference::DefaultBranch => {}
+                }
+                if let Some(commit) = commit {
+                    write!(f, " (commit: {commit})")?;
+                }
+            }
+            RequirementSourceReport::Path { path } => write_local_source(f, path)?,
+            RequirementSourceReport::Directory {
+                path,
+                editable,
+                r#virtual,
+            } => {
+                write_local_source(f, path)?;
+                if *editable {
+                    write!(f, " (editable)")?;
+                }
+                if *r#virtual {
+                    write!(f, " (virtual)")?;
+                }
+            }
+        }
+
+        if !self.groups.is_empty() {
+            write!(f, " (groups: {})", self.groups.iter().format(", "))?;
+        }
+        if let Some(marker) = &self.marker {
+            write!(f, " ; {marker}")?;
+        }
+        Ok(())
+    }
+}
+
+fn write_local_source(f: &mut fmt::Formatter<'_>, path: &PortablePathBuf) -> fmt::Result {
+    if let Ok(url) = SafeUrl::from_file_path(path) {
+        write!(f, " @ {url}")
+    } else {
+        write!(f, " @ {path}")
     }
 }

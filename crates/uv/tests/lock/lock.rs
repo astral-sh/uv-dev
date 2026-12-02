@@ -540,6 +540,78 @@ fn lock_equivalent_manifest_inputs() -> Result<()> {
     Ok(())
 }
 
+/// When the path and hashes stay the same, the directory mode identifies the changed input.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_check_build_constraint_directory_mode() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("child").create_dir_all()?;
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    let project = indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+
+        [tool.uv]
+        build-constraint-dependencies = [
+            { requirement = "child", hashes = ["sha256:0000000000000000000000000000000000000000000000000000000000000000"] },
+        ]
+
+        [tool.uv.sources]
+        child = { path = "child", editable = true }
+    "#};
+    pyproject.write_str(project)?;
+    context.lock().arg("--offline").assert().success();
+
+    pyproject.write_str(&project.replace("editable = true", "editable = false"))?;
+    uv_snapshot!(context.filters(), context.lock().args(["--check", "--offline"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Build constraints changed from `child @ file://[TEMP_DIR]/child (editable) (sha256:0000000000000000000000000000000000000000000000000000000000000000)` to `child @ file://[TEMP_DIR]/child (sha256:0000000000000000000000000000000000000000000000000000000000000000)`
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+    Ok(())
+}
+
+/// The declaration identifies the archive or Git source by its subdirectory and revision.
+/// Arbitrary URL components can contain credentials and are omitted from the mismatch.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_check_constraint_source_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    let project = indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+
+        [tool.uv]
+        constraint-dependencies = ["child @ https://user:secret@example.org/child.tar.gz?private=value#subdirectory=lib"]
+    "#};
+    pyproject.write_str(project)?;
+    context.lock().arg("--offline").assert().success();
+
+    pyproject.write_str(&project.replace(
+        "https://user:secret@example.org/child.tar.gz?private=value#subdirectory=lib",
+        "git+https://user:secret@example.org/repo@v2#subdirectory=packages/child",
+    ))?;
+    uv_snapshot!(context.filters(), context.lock().args(["--check", "--offline"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Constraints changed from `child @ https://example.org/child.tar.gz#subdirectory=lib` to `child @ git+https://example.org/repo@v2#subdirectory=packages/child`
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+    Ok(())
+}
+
 /// Normalization and unused-input pruning can be combined when checking an existing lock.
 #[cfg(feature = "test-universal")]
 #[test]
@@ -22925,7 +22997,7 @@ fn lock_remove_member() -> Result<()> {
     ----- stderr -----
     Resolved 5 packages in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
-      cause: Requirements for `project==0.1.0` differ; removed: leaf @ file://[TEMP_DIR]/leaf
+      cause: Requirements for `project==0.1.0` differ; removed: leaf @ file://[TEMP_DIR]/leaf (editable)
 
     hint: To update the lockfile, run `uv lock`.
     ");
@@ -50451,7 +50523,7 @@ fn lock_resolution_inputs_empty_scopes() -> Result<()> {
     ----- stderr -----
     Resolved 2 packages in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
-      cause: Dependency overrides changed from `project: []` to `project: child>=1`
+      cause: Dependency overrides changed from `project==1.0: []` to `project==1.0: child>=1`
 
     hint: To update the lockfile, run `uv lock`.
     ");

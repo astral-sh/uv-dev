@@ -547,7 +547,7 @@ fn lock_json_registry_scope_change() -> Result<()> {
     ----- stderr -----
     Resolved 2 packages in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
-      cause: Requirements for `project==0.1.0` differ; changed: ok (index: file://[TEMP_DIR]/index) ; extra == 'legacy'
+      cause: Requirements for `project==0.1.0` changed from `ok (index: file://[TEMP_DIR]/index) (for project[legacy]) ; extra == 'legacy'` to `ok (index: file://[TEMP_DIR]/index) ; extra == 'legacy'`
 
     hint: To update the lockfile, run `uv lock`.
     "#);
@@ -822,7 +822,7 @@ fn lock_json_build_constraint_changes() -> Result<()> {
         package = false
         build-constraint-dependencies = [
             "child",
-            {{ requirement = "setuptools @ https://example.org/setuptools-70.0.0.tar.gz", hashes = ["sha256:{hash}"] }},
+            {{ requirement = "setuptools @ https://example.org/setuptools-70.0.0.tar.gz?token=private-token", hashes = ["sha256:{hash}"] }},
         ]
         [tool.uv.sources]
         child = {{ path = "child", editable = true }}
@@ -907,7 +907,7 @@ fn lock_json_build_constraint_changes() -> Result<()> {
     ----- stderr -----
     Resolved 1 package in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
-      cause: Build constraints differ; added: `setuptools @ https://example.org/setuptools-70.0.0.tar.gz (sha256:1111111111111111111111111111111111111111111111111111111111111111)`; removed: `setuptools @ https://example.org/setuptools-70.0.0.tar.gz (sha256:0000000000000000000000000000000000000000000000000000000000000000)`; changed: child @ file://[TEMP_DIR]/child
+      cause: Build constraints differ; added: `child @ file://[TEMP_DIR]/child`, `setuptools @ https://example.org/setuptools-70.0.0.tar.gz (sha256:1111111111111111111111111111111111111111111111111111111111111111)`; removed: `child @ file://[TEMP_DIR]/child (editable)`, `setuptools @ https://example.org/setuptools-70.0.0.tar.gz (sha256:0000000000000000000000000000000000000000000000000000000000000000)`
 
     hint: To update the lockfile, run `uv lock`.
     "#);
@@ -1001,7 +1001,7 @@ fn lock_check_json_script_editable_source() -> Result<()> {
     ----- stderr -----
     Resolved 1 package in [TIME]
     error: The lockfile at `script.py.lock` needs to be updated, but `--check` was provided.
-      cause: Requirements differ; changed: child @ file://[TEMP_DIR]/child
+      cause: Requirements changed from `child @ file://[TEMP_DIR]/child (editable)` to `child @ file://[TEMP_DIR]/child`
 
     hint: To update the lockfile, run `uv lock`.
     "#);
