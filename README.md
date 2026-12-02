@@ -17,7 +17,8 @@ Wine, without cibuildwheel or a project.
 
 Confirmed interpreter inspection regression: uv 0.13.7 creates the venv, while uv 0.13.8 and
 0.13.10 fail before venv creation with the same GraalPy executable. The failure is in the Windows
-CPU probe, not wheel selection. Why the `ctypes` exception escapes the handler remains unconfirmed.
+CPU probe, not wheel selection. In this GraalPy build, `ctypes.ArgumentError` inherits directly
+from `BaseException`, so the probe's `except Exception` handler does not catch it.
 Initial triage found no earlier report or fix for this Windows failure; the earlier GraalPy fix
 covers a different macOS code path.
 
@@ -43,15 +44,35 @@ fresh cache, with no config, project, or preview flags):
 - **Native Linux control:** The installed uv 0.13.9 creates a venv with the Linux GraalPy 25.0.5.1
   build. That run does not exercise the Windows CPU probe.
 
-No existing test was found for this GraalPy Windows probe failure. `create_venv` in
-`crates/uv/tests/python/venv.rs` verifies creation with CPython 3.12, and
-`python_find_script_interpreter_error_chain` in `crates/uv/tests/python/python_find.rs` verifies
-error reporting for a Unix shell fixture that exits 42. Neither exercises Windows `ctypes`.
+The parent regression `create_venv_graalpy_cpu_probe` in `crates/uv/tests/python/venv.rs` uses the
+exact Windows GraalPy archive and asserts the inspection traceback and missing venv. The nearby
+`create_venv` test uses CPython, and `python_find_script_interpreter_error_chain` in
+`crates/uv/tests/python/python_find.rs` checks subprocess error reporting with a Unix shell fixture
+that exits 42. Neither covers the GraalPy CPU probe. No separate manifestation was demonstrated
+that would require extending another test module.
+
+## Fix
+
+**Not fixed.** The failure occurs in
+`crates/uv-python-interpreter/python/get_interpreter_info.py`, outside the permitted production
+paths (`crates/*/src/`). The Rust code embeds the Python script verbatim and rejects a nonzero query
+exit; it cannot use the CPU fallback without the interpreter metadata. Handling the failure at
+the Python probe avoids changing Rust's treatment of other interpreter failures. The checkout,
+including the parent regression test, was left unchanged.
+
+Focused checks under Wine 10.0 reproduced the original failure with uv 0.13.10 and the exact
+Windows GraalPy binary. A direct invocation of the checkout's probe confirmed that `Exception`
+does not catch the error but `ctypes.ArgumentError` does. The unmodified full query exited 1 with
+no JSON; a scratch copy that caught `ctypes.ArgumentError` around `VirtualAlloc` exited 0 and
+returned `result: success` with `cpu_info.unavailable`. This validates the probe behavior, not a
+patched uv binary. The Windows Cargo test harness was not run; the released uv binary reproduced
+the behavior asserted by the parent test.
 
 ## Related
 
 - astral-sh/uv#22832 (merged), Support x86-64 microarchitecture levels in wheel variants: Introduced the Windows `ctypes` CPU probe in the interpreter query and the `x86_64_v2` provider default for missing CPU data. It explains the failing path and the fallback expectation, but does not fix this failure.
 - astral-sh/uv#23089 (merged), Fix macOS CPU detection on GraalPy: An earlier compatibility fix in the same interpreter probe subsystem, shipped with 0.13.8. It handles missing Darwin `errno` constants in the `sysctl` path, not a Windows `VirtualAlloc` argument error.
+- astral-sh/uv-dev#3195 adds the Windows GraalPy regression test that captures the failure.
 
 ## Supporting evidence
 
@@ -60,7 +81,7 @@ error reporting for a Unix shell fixture that exits 42. Neither exercises Window
 - The 0.13.10 source at `crates/uv-python-interpreter/python/get_interpreter_info.py:827` types the
   second `VirtualAlloc` argument as `ctypes.c_size_t` and passes `len(code)`. The exception handler
   at `crates/uv-python-interpreter/python/get_interpreter_info.py:937` is intended to serialize
-  unavailable or failed CPU detection, but in this run the inspection subprocess instead exits.
+  unavailable or failed CPU detection, but GraalPy's exception hierarchy bypasses it.
 - `crates/uv-python-interpreter/src/interpreter.rs:1274` rejects nonzero inspection exits before
   decoding metadata. When the query does return structured metadata, an unexpected CPU probe error
   warns without the wheel-variants preview and is fatal with it

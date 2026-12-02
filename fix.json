@@ -1,0 +1,6 @@
+{
+  "outcome": "not_fixed",
+  "summary": "Confirmed that GraalPy’s `ctypes.ArgumentError` bypasses uv’s `except Exception` handler and aborts interpreter inspection before venv creation. A targeted catch in a scratch copy let the probe return valid metadata, but the Python probe is outside the permitted production paths. The checkout and parent regression test remain unchanged.",
+  "validation": [],
+  "pull_request": null
+}
