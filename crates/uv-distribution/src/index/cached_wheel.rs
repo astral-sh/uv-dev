@@ -24,7 +24,7 @@ impl ResolvedWheel {
 
         // Determine the wheel filename.
         let filename = path.file_name()?.to_str()?;
-        let filename = WheelFilename::from_stem(filename).ok()?;
+        let filename = WheelFilename::from_cache_stem(filename)?;
 
         // Convert to a cached wheel.
         let archive = cache.resolve_link(path).ok()?;
@@ -80,25 +80,7 @@ impl CachedWheel {
         let pointer = HttpArchivePointer::read_from(path).ok()??;
         let cache_info = pointer.to_cache_info();
         let build_info = pointer.to_build_info();
-        let archive = pointer.into_archive();
-
-        // Ignore stale pointers.
-        if !archive.exists(cache) {
-            return None;
-        }
-
-        let Archive { id, hashes, .. } = archive;
-        let entry = cache.entry(CacheBucket::Archive, "", id);
-
-        // Convert to a cached wheel.
-        Some(Self {
-            filename: archive.filename,
-            entry,
-            hashes,
-            cache_info,
-            build_info,
-            size: archive.size,
-        })
+        Self::from_archive(path, cache, pointer.into_archive(), cache_info, build_info)
     }
 
     /// Read a cached wheel from a `.rev` pointer
@@ -109,10 +91,19 @@ impl CachedWheel {
         let pointer = PathArchivePointer::read_from(path).ok()??;
         let cache_info = pointer.to_cache_info();
         let build_info = pointer.to_build_info();
-        let archive = pointer.into_archive();
+        Self::from_archive(path, cache, pointer.into_archive(), cache_info, build_info)
+    }
 
+    fn from_archive(
+        path: &Path,
+        cache: &Cache,
+        archive: Archive,
+        cache_info: CacheInfo,
+        build_info: Option<BuildInfo>,
+    ) -> Option<Self> {
         // Ignore stale pointers.
-        if !archive.exists(cache) {
+        let key = path.file_name()?.to_str()?;
+        if !archive.filename.matches_cache_version(key) || !archive.exists(cache) {
             return None;
         }
 

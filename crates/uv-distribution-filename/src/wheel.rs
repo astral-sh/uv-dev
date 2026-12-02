@@ -61,6 +61,8 @@ impl Display for WheelFilename {
 }
 
 impl WheelFilename {
+    const ARMV7L_CACHE_PREFIX: &str = "@1-";
+
     fn parse_filename(
         filename: &str,
         hint: Option<&PackageName>,
@@ -132,6 +134,37 @@ impl WheelFilename {
         )
     }
 
+    /// An unversioned compact `armv7l` cache entry can contain an `armv8l` wheel.
+    /// Large wheel tags retain their original spelling in the cache.
+    fn cache_prefix(&self) -> &'static str {
+        match &self.tags {
+            WheelTag::Small { small } if small.platform_tag.is_armv7l() => {
+                Self::ARMV7L_CACHE_PREFIX
+            }
+            WheelTag::Small { .. } | WheelTag::Large { .. } => "",
+        }
+    }
+
+    /// The name of an extracted wheel in the source distribution cache.
+    pub fn cache_stem(&self) -> String {
+        let mut stem = self.stem();
+        stem.insert_str(0, self.cache_prefix());
+        stem
+    }
+
+    /// Check the version prefix of a wheel cache key or stem.
+    pub fn matches_cache_version(&self, name: &str) -> bool {
+        name.starts_with(Self::ARMV7L_CACHE_PREFIX)
+            == (self.cache_prefix() == Self::ARMV7L_CACHE_PREFIX)
+    }
+
+    /// Read an extracted wheel's filename from a current cache entry.
+    pub fn from_cache_stem(stem: &str) -> Option<Self> {
+        let name = stem.strip_prefix(Self::ARMV7L_CACHE_PREFIX).unwrap_or(stem);
+        let filename = Self::from_stem(name).ok()?;
+        filename.matches_cache_version(stem).then_some(filename)
+    }
+
     /// Returns a consistent cache key with a maximum length of 64 characters.
     ///
     /// Prefers `{version}-{tags}` if such an identifier fits within the maximum allowed length;
@@ -139,7 +172,8 @@ impl WheelFilename {
     pub fn cache_key(&self) -> String {
         const CACHE_KEY_MAX_LEN: usize = 64;
 
-        let full = format!("{}-{}", self.version, self.tags);
+        let prefix = self.cache_prefix();
+        let full = format!("{prefix}{}-{}", self.version, self.tags);
 
         if full.len() <= CACHE_KEY_MAX_LEN {
             return full;
@@ -150,14 +184,14 @@ impl WheelFilename {
         let digest = cache_digest(&format!("{}", self.tags));
 
         // Truncate the version, but avoid trailing dots, plus signs, etc. to avoid ambiguity.
-        let version_width = CACHE_KEY_MAX_LEN - 1 /* dash */ - 16 /* digest */;
+        let version_width = CACHE_KEY_MAX_LEN - prefix.len() - 1 /* dash */ - 16 /* digest */;
         let mut version = self.version.to_string();
 
         // PANIC SAFETY: version strings can only contain ASCII characters.
         version.truncate(version_width);
         let version = version.trim_end_matches(['.', '+']);
 
-        format!("{version}-{digest}")
+        format!("{prefix}{version}-{digest}")
     }
 
     /// Return the wheel's variant label, if present.
@@ -789,6 +823,23 @@ mod tests {
                 *wheel_name
             );
         }
+    }
+
+    #[test]
+    fn arm_wheel_cache_names() {
+        let wheel = WheelFilename::from_str("example-1-py3-none-linux_armv7l.whl").unwrap();
+        assert!(WheelFilename::from_cache_stem(&wheel.stem()).is_none());
+        assert!(!wheel.matches_cache_version("1-py3-none-linux_armv7l.http"));
+        assert!(wheel.matches_cache_version(&wheel.cache_key()));
+        assert_eq!(
+            WheelFilename::from_cache_stem(&wheel.cache_stem()),
+            Some(wheel)
+        );
+
+        // Compressed tags retain the spelling of both architectures.
+        let wheel =
+            WheelFilename::from_str("example-1-py3-none-linux_armv7l.linux_armv8l.whl").unwrap();
+        assert_eq!(WheelFilename::from_cache_stem(&wheel.stem()), Some(wheel));
     }
 
     #[test]
