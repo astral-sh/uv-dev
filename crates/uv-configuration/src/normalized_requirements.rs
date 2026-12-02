@@ -480,7 +480,7 @@ fn simplify_specifiers(specifiers: VersionSpecifiers) -> VersionSpecifiers {
 }
 
 /// A standalone equality clause permits its version even when the index marks it as yanked.
-fn allows_yanked<'a>(mut specifiers: impl Iterator<Item = &'a VersionSpecifier>) -> bool {
+pub fn allows_yanked<'a>(mut specifiers: impl Iterator<Item = &'a VersionSpecifier>) -> bool {
     let Some(specifier) = specifiers.next() else {
         return false;
     };
