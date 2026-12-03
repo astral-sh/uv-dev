@@ -41,8 +41,8 @@ use uv_workspace::WorkspaceCache;
 use uv_lock_operations::LockValidationError;
 
 use crate::common::{
-    ToolLock, ToolPython, finalize_tool_install, refine_interpreter, remove_entrypoints,
-    tool_environment_spec,
+    ToolLock, ToolPython, ValidatedToolLock, finalize_tool_install, refine_interpreter,
+    remove_entrypoints, tool_environment_spec,
 };
 use crate::error::ToolLockError;
 use crate::requirements::resolve_names;
@@ -707,6 +707,10 @@ pub async fn install(
         EnvironmentResolution::Specific
     };
 
+    let satisfied_tool_lock = existing_tool_lock
+        .take_if(|lock| lock.is_satisfied())
+        .map(ValidatedToolLock::into_lock);
+
     // TODO(zanieb): Build the environment in the cache directory then copy into the tool directory.
     // This lets us confirm the environment is valid before removing an existing install. However,
     // entrypoints always contain an absolute path to the relevant Python interpreter, which would
@@ -715,21 +719,8 @@ pub async fn install(
         let environment = environment.into_environment();
         let (environment, tool_lock) = if tool_locks {
             let site_packages = SitePackages::from_environment(&environment)?;
-            let satisfied_tool_lock = match existing_tool_lock.take() {
-                Some(lock) if lock.is_satisfied() => Some(lock.into_lock()),
-                lock => {
-                    existing_tool_lock = lock;
-                    None
-                }
-            };
-            let (resolution, tool_lock) = if let Some(tool_lock) = satisfied_tool_lock {
-                let resolution = tool_lock.to_resolution(
-                    Some(package_name),
-                    environment.interpreter(),
-                    python_platform.as_ref(),
-                    &settings.resolver.build_options,
-                )?;
-                (resolution, tool_lock)
+            let tool_lock = if let Some(tool_lock) = satisfied_tool_lock {
+                tool_lock
             } else {
                 let resolution = match resolve_environment(
                     tool_environment_spec(
@@ -759,20 +750,19 @@ pub async fn install(
                     Ok(resolution) => resolution,
                     Err(err) => return Err(UvError::from(err).into()),
                 };
-                let tool_lock = ToolLock::from_resolution(
+                ToolLock::from_resolution(
                     &tool_dir,
                     &resolution,
                     &lock_manifest,
                     &settings.resolver.index_locations,
-                )?;
-                let resolution = tool_lock.to_resolution(
-                    Some(package_name),
-                    environment.interpreter(),
-                    python_platform.as_ref(),
-                    &settings.resolver.build_options,
-                )?;
-                (resolution, tool_lock)
+                )?
             };
+            let resolution = tool_lock.to_resolution(
+                Some(package_name),
+                environment.interpreter(),
+                python_platform.as_ref(),
+                &settings.resolver.build_options,
+            )?;
 
             let ResolverInstallerSettings {
                 resolver:
@@ -902,13 +892,6 @@ pub async fn install(
 
         (environment, tool_lock)
     } else {
-        let satisfied_tool_lock = match existing_tool_lock.take() {
-            Some(lock) if lock.is_satisfied() => Some(lock.into_lock()),
-            lock => {
-                existing_tool_lock = lock;
-                None
-            }
-        };
         let (resolution, interpreter, tool_lock) = if let Some(tool_lock) = satisfied_tool_lock {
             let resolution = tool_lock.to_resolution(
                 Some(package_name),
