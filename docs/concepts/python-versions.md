@@ -189,6 +189,31 @@ $ uv python upgrade
 After an upgrade, uv will prefer the new version, but will retain the existing version as it may
 still be used by virtual environments.
 
+For automation, `uv python upgrade --output-format json` writes a preview report to stdout. Each
+entry in `upgrades` records the selector in `request`, the matching installations before the upgrade
+in `from`, the selected key and build in `target`, and the resulting installation in `to`. For
+example, display the requested and installed versions with `jq`.
+
+```sh
+uv python upgrade 3.12 --output-format json --preview-features json-output > upgrade.json
+jq '.upgrades[] | {request, outcome, selected: .target.key, installed: .to.key}' upgrade.json
+```
+
+Check `outcome` before using `to`. A `failed` entry lists the affected stages in `errors`. For
+example, a resolution failure can leave `target` and `to` both `null`. A failed download retains the
+selected `target` with a `null` installation. A later failure can leave an installation on disk. A
+`not-completed` entry indicates that the operation stopped before that request finished. Each entry
+records affected launcher paths in `executables`, including their previous and current managed
+installations when known. An upgrade also refreshes minor-version links for other installed versions
+of Python. When this changes a launcher outside the requested upgrades, the top-level
+`additional_executables` list records the change. The top-level `errors` list records failures that
+interrupted the operation. Detailed diagnostics go to stderr.
+
+Use `--output-format jsonl --preview-features jsonl` to stream progress followed by a
+[terminal result](../reference/internals/jsonl.md). When an upgrade fails, its `data` field includes
+the report of completed changes if available. The result's `exit_code` matches the process exit
+status, including failures that occur before a report is available.
+
 Virtual environments using the Python version will be automatically upgraded to the new patch
 version.
 

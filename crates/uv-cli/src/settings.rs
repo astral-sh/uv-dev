@@ -1553,6 +1553,7 @@ impl PythonInstallSettings {
 #[expect(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone)]
 pub struct PythonUpgradeSettings {
+    pub output_format: ReportOutputFormat,
     pub install_dir: Option<PathBuf>,
     pub targets: Vec<String>,
     pub force: bool,
@@ -1592,6 +1593,7 @@ impl PythonUpgradeSettings {
         let PythonUpgradeArgs {
             install_dir,
             targets,
+            output_format,
             mirror: _,
             pypy_mirror: _,
             graalpy_mirror: _,
@@ -1604,6 +1606,7 @@ impl PythonUpgradeSettings {
         Ok(Self {
             install_dir,
             targets,
+            output_format,
             force,
             registry,
             install_mirrors,
