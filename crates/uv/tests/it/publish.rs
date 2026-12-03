@@ -149,6 +149,20 @@ async fn invalid_token() {
     );
 }
 
+#[test]
+fn publish_environment_error_redacts_invalid_url() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.publish().env(
+        EnvVars::UV_PUBLISH_URL, "https://user/name:password@example.invalid/legacy/?ticket=signature"
+    ), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: invalid value '****' for '--publish-url <PUBLISH_URL>': ambiguous credentials in URL. Percent-encode special characters in the username and password
+
+    For more information, try '--help'.
+    ");
+}
+
 /// Emulate a missing `permission` `id-token: write` situation.
 #[test]
 fn mixed_credentials() {

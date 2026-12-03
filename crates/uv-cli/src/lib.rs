@@ -1,4 +1,5 @@
-use std::ffi::OsString;
+use std::error::Error;
+use std::ffi::{OsStr, OsString};
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -6,7 +7,7 @@ use std::str::FromStr;
 use anyhow::{Result, anyhow};
 use clap::builder::styling::{AnsiColor, Effects, Style};
 use clap::builder::{PossibleValue, Styles, TypedValueParser};
-use clap::error::ErrorKind;
+use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Args, Parser, Subcommand};
 use clap::{ValueEnum, ValueHint};
 
@@ -25,10 +26,10 @@ use uv_configuration::{
 };
 use uv_distribution_types::{
     ConfigSettingEntry, ConfigSettingPackageEntry, ExcludeNewerOverride, Index, IndexName,
-    IndexSourceError, IndexUrl, Origin, PipExtraIndex, PipFindLinks, PipIndex,
+    IndexSourceError, IndexUrl, IndexUrlError, Origin, PipExtraIndex, PipFindLinks, PipIndex,
 };
 use uv_normalize::{ExtraName, GroupName, PackageName, PipGroupName};
-use uv_pep508::{MarkerTree, Requirement, VerbatimUrl};
+use uv_pep508::{MarkerTree, Requirement, VerbatimUrl, VerbatimUrlError};
 use uv_preview::{MaybePreviewFeature, PreviewFeature};
 use uv_pypi_types::VerbatimParsedUrl;
 use uv_python_types::{PythonDownloads, PythonPreference, PythonVersion};
@@ -1205,12 +1206,67 @@ where
     }
 }
 
+/// Hide `clap`'s copy of the original argument when a string parser rejects it.
+/// The parser is responsible for keeping credentials out of its own error.
+#[derive(Clone, Debug)]
+struct RedactedValueParser<F>(F);
+
+impl<F, T, E> TypedValueParser for RedactedValueParser<F>
+where
+    F: Fn(&str) -> Result<T, E> + Clone + Send + Sync + 'static,
+    T: Clone + Send + Sync,
+    E: Into<Box<dyn Error + Send + Sync>>,
+{
+    type Value = T;
+
+    fn parse_ref(
+        &self,
+        command: &clap::Command,
+        arg: Option<&clap::Arg>,
+        value: &OsStr,
+    ) -> Result<T, clap::Error> {
+        self.0.parse_ref(command, arg, value).map_err(|mut error| {
+            if error.get(ContextKind::InvalidValue).is_some() {
+                error.insert(
+                    ContextKind::InvalidValue,
+                    ContextValue::String("****".to_owned()),
+                );
+            }
+            error
+        })
+    }
+}
+
+/// An unrecognized URL scheme is also tried as a filesystem path. Both the
+/// path and the normalization error can contain the original credentials.
+fn index_argument_error(error: impl Into<IndexSourceError>) -> String {
+    match error.into() {
+        IndexSourceError::Url(IndexUrlError::VerbatimUrl(error)) => match error {
+            VerbatimUrlError::Url(error) => error.to_string(),
+            VerbatimUrlError::Normalization(..) => "index path could not be normalized".to_string(),
+            VerbatimUrlError::WorkingDirectory(_)
+            | VerbatimUrlError::UrlConversion(_)
+            | VerbatimUrlError::PathConversion(_)
+            | VerbatimUrlError::Absolute(..) => {
+                "expected a URL or a valid filesystem path".to_string()
+            }
+        },
+        error @ (IndexSourceError::IndexName(_)
+        | IndexSourceError::EmptyName
+        | IndexSourceError::Url(IndexUrlError::Io(_) | IndexUrlError::Url(_))) => error.to_string(),
+    }
+}
+
+fn parse_index_location(input: &str) -> Result<IndexUrl, String> {
+    IndexUrl::from_str(input).map_err(index_argument_error)
+}
+
 /// Parse an `--index-url` argument into an [`PipIndex`], mapping the empty string to `None`.
 fn parse_index_url(input: &str) -> Result<Maybe<PipIndex>, String> {
     if input.is_empty() {
         Ok(Maybe::None)
     } else {
-        IndexUrl::from_str(input)
+        parse_index_location(input)
             .map(Index::from_index_url)
             .map(|index| Index {
                 origin: Some(Origin::Cli),
@@ -1218,7 +1274,6 @@ fn parse_index_url(input: &str) -> Result<Maybe<PipIndex>, String> {
             })
             .map(PipIndex::from)
             .map(Maybe::Some)
-            .map_err(|err| err.to_string())
     }
 }
 
@@ -1227,7 +1282,7 @@ fn parse_extra_index_url(input: &str) -> Result<Maybe<PipExtraIndex>, String> {
     if input.is_empty() {
         Ok(Maybe::None)
     } else {
-        IndexUrl::from_str(input)
+        parse_index_location(input)
             .map(Index::from_extra_index_url)
             .map(|index| Index {
                 origin: Some(Origin::Cli),
@@ -1235,7 +1290,6 @@ fn parse_extra_index_url(input: &str) -> Result<Maybe<PipExtraIndex>, String> {
             })
             .map(PipExtraIndex::from)
             .map(Maybe::Some)
-            .map_err(|err| err.to_string())
     }
 }
 
@@ -1244,7 +1298,7 @@ fn parse_find_links(input: &str) -> Result<Maybe<PipFindLinks>, String> {
     if input.is_empty() {
         Ok(Maybe::None)
     } else {
-        IndexUrl::from_str(input)
+        parse_index_location(input)
             .map(Index::from_find_links)
             .map(|index| Index {
                 origin: Some(Origin::Cli),
@@ -1252,7 +1306,6 @@ fn parse_find_links(input: &str) -> Result<Maybe<PipFindLinks>, String> {
             })
             .map(PipFindLinks::from)
             .map(Maybe::Some)
-            .map_err(|err| err.to_string())
     }
 }
 
@@ -1374,7 +1427,7 @@ fn parse_indices(input: &str) -> Result<Vec<Maybe<IndexArg>>, String> {
     for token in input.split_whitespace() {
         match IndexArg::from_index(token) {
             Ok(index) => indices.push(Maybe::Some(index)),
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(index_argument_error(e)),
         }
     }
     Ok(indices)
@@ -1387,7 +1440,7 @@ fn parse_default_index(input: &str) -> Result<Maybe<IndexArg>, String> {
     } else {
         match IndexArg::from_default_index(input) {
             Ok(index) => Ok(Maybe::Some(index)),
-            Err(err) => Err(err.to_string()),
+            Err(err) => Err(index_argument_error(err)),
         }
     }
 }
@@ -5176,7 +5229,11 @@ pub struct AuditCommonArgs {
     ///
     /// The service needs to use the OSV protocol, unless a different
     /// format was requested by `--service-format`.
-    #[arg(long, value_hint = ValueHint::Url)]
+    #[arg(
+        long,
+        value_hint = ValueHint::Url,
+        value_parser = RedactedValueParser(str::parse::<SafeUrl>),
+    )]
     service_url: Option<SafeUrl>,
 }
 
@@ -6520,6 +6577,7 @@ pub struct PythonPinArgs {
 #[derive(Args)]
 pub struct AuthLogoutArgs {
     /// The domain or URL of the service to logout from.
+    #[arg(value_parser = RedactedValueParser(str::parse::<Service>))]
     service: Service,
 
     /// The username to logout.
@@ -6538,7 +6596,7 @@ pub struct AuthLogoutArgs {
 #[derive(Args)]
 pub struct AuthLoginArgs {
     /// The domain or URL of the service to log into.
-    #[arg(value_hint = ValueHint::Url)]
+    #[arg(value_hint = ValueHint::Url, value_parser = RedactedValueParser(str::parse::<Service>))]
     service: Service,
 
     /// The username to use for the service.
@@ -6571,7 +6629,7 @@ pub struct AuthLoginArgs {
 #[derive(Args)]
 pub struct AuthTokenArgs {
     /// The domain or URL of the service to lookup.
-    #[arg(value_hint = ValueHint::Url)]
+    #[arg(value_hint = ValueHint::Url, value_parser = RedactedValueParser(str::parse::<Service>))]
     service: Service,
 
     /// The username to lookup.
@@ -6673,7 +6731,7 @@ pub struct IndexArgs {
         long,
         env = EnvVars::UV_INDEX,
         hide_env_values = true,
-        value_parser = parse_indices,
+        value_parser = RedactedValueParser(parse_indices),
         help_heading = "Index options"
     )]
     index: Option<Vec<Vec<Maybe<IndexArg>>>>,
@@ -6692,7 +6750,7 @@ pub struct IndexArgs {
         long,
         env = EnvVars::UV_DEFAULT_INDEX,
         hide_env_values = true,
-        value_parser = parse_default_index,
+        value_parser = RedactedValueParser(parse_default_index),
         help_heading = "Index options"
     )]
     default_index: Option<Maybe<IndexArg>>,
@@ -6710,7 +6768,7 @@ pub struct IndexArgs {
         short,
         env = EnvVars::UV_INDEX_URL,
         hide_env_values = true,
-        value_parser = parse_index_url,
+        value_parser = RedactedValueParser(parse_index_url),
         help_heading = "Index options"
     )]
     index_url: Option<Maybe<PipIndex>>,
@@ -6729,7 +6787,7 @@ pub struct IndexArgs {
         env = EnvVars::UV_EXTRA_INDEX_URL,
         hide_env_values = true,
         value_delimiter = ' ',
-        value_parser = parse_extra_index_url,
+        value_parser = RedactedValueParser(parse_extra_index_url),
         help_heading = "Index options"
     )]
     extra_index_url: Option<Vec<Maybe<PipExtraIndex>>>,
@@ -6748,7 +6806,7 @@ pub struct IndexArgs {
         env = EnvVars::UV_FIND_LINKS,
         hide_env_values = true,
         value_delimiter = ',',
-        value_parser = parse_find_links,
+        value_parser = RedactedValueParser(parse_find_links),
         help_heading = "Index options"
     )]
     find_links: Option<Vec<Maybe<PipFindLinks>>>,
@@ -7663,7 +7721,12 @@ pub struct PublishArgs {
     /// and index upload.
     ///
     /// Defaults to PyPI's publish URL (<https://upload.pypi.org/legacy/>).
-    #[arg(long, env = EnvVars::UV_PUBLISH_URL, hide_env_values = true)]
+    #[arg(
+        long,
+        env = EnvVars::UV_PUBLISH_URL,
+        hide_env_values = true,
+        value_parser = RedactedValueParser(str::parse::<SafeUrl>),
+    )]
     pub publish_url: Option<SafeUrl>,
 
     /// Check an index URL for existing files to skip duplicate uploads.
@@ -7679,7 +7742,12 @@ pub struct PublishArgs {
     /// file succeeds even without `--check-url`, while most other indexes error.
     ///
     /// The index must provide one of the supported hashes (SHA-256, SHA-384, or SHA-512).
-    #[arg(long, env = EnvVars::UV_PUBLISH_CHECK_URL, hide_env_values = true)]
+    #[arg(
+        long,
+        env = EnvVars::UV_PUBLISH_CHECK_URL,
+        hide_env_values = true,
+        value_parser = RedactedValueParser(parse_index_location),
+    )]
     pub check_url: Option<IndexUrl>,
 
     #[arg(long, hide = true)]
