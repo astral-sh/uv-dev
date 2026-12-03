@@ -141,6 +141,47 @@ async fn setup_mock_update(
     Ok((receipt_dir.to_path_buf(), server))
 }
 
+/// The uv executable can be running with a different libc than the one
+/// selected for Python downloads on the host.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn update_resolves_the_compiled_target() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_current_version();
+    let version = "9.9.9";
+    let (receipt_dir, server) = setup_mock_update(&context, version).await?;
+    let target = uv_cli::version::target_triple();
+    let other_libc = if target.contains("musl") {
+        "gnu"
+    } else {
+        "musl"
+    };
+    let record = json!({
+        "version": version,
+        "date": "2026-01-01T00:00:00Z",
+        "artifacts": [{
+            "platform": target,
+            "url": format!("{}/uv-{target}.tar.gz", server.uri()),
+            "archive_format": "tar.gz",
+        }],
+    });
+    Mock::given(path("/github/versions/main/v1/uv.ndjson"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(record))
+        .expect(1)
+        .mount(&server)
+        .await;
+    uv_snapshot!(context.filters(), context.self_update()
+        .arg("--dry-run")
+        .env("AXOUPDATER_CONFIG_PATH", receipt_dir)
+        .env("UV_ASTRAL_MIRROR_URL", server.uri())
+        .env(EnvVars::UV_LIBC, other_libc), @r"
+    exit_code: 0 (success)
+    ----- stderr -----
+    info: Checking for updates...
+    Would update uv from v[CURRENT_VERSION] to v9.9.9
+    ");
+    Ok(())
+}
+
 #[test]
 fn test_self_update_help() {
     let context = uv_test::test_context_with_versions!(&[]);

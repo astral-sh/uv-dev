@@ -14,7 +14,7 @@ use tempfile::TempDir;
 use thiserror::Error;
 use tokio::process::Command;
 use tracing::{debug, warn};
-use uv_bin_install::{Binary, find_matching_version};
+use uv_bin_install::{Binary, find_matching_version_for_target};
 use uv_client::{BaseClientBuilder, RetriableError, WrappedReqwestError, fetch_with_url_fallback};
 use uv_command_support::{ExitStatus, Printer};
 use uv_fs::Simplified;
@@ -156,8 +156,9 @@ pub(crate) async fn self_update(
         let client = client_builder.clone().retries(0).build()?;
         let constraints = official_target_version_specifiers(version.as_deref())?;
 
-        let resolved = find_matching_version(
+        let resolved = find_matching_version_for_target(
             Binary::Uv,
+            uv_cli::version::target_triple(),
             constraints.as_ref(),
             None,
             &client,
