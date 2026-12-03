@@ -1,0 +1,79 @@
+{
+  "$id": "tag:astral.sh,2026:uv/schema/pip-sync/sha256/6e1aec31df407fb2154c2417f99f5a0a3cbc6288441e0b681f6812a9167940f4",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "uv pip sync JSON report",
+  "description": "Distributions added or removed to match the supplied requirements, including planned changes in a dry run.",
+  "type": "object",
+  "properties": {
+    "changes": {
+      "$ref": "#/$defs/PackageChangesReport"
+    },
+    "dry_run": {
+      "type": "boolean"
+    },
+    "schema": {
+      "$ref": "#/$defs/SchemaReport"
+    }
+  },
+  "required": ["schema", "changes", "dry_run"],
+  "$defs": {
+    "PackageChangeAction": {
+      "description": "The action taken or planned for an individual package.",
+      "type": "string",
+      "enum": ["uninstalled", "installed", "reinstalled"]
+    },
+    "PackageChangeReport": {
+      "description": "A summary of a single package change made or planned during an installation.",
+      "type": "object",
+      "properties": {
+        "action": {
+          "description": "The action that was taken for the package.",
+          "$ref": "#/$defs/PackageChangeAction"
+        },
+        "name": {
+          "description": "The normalized package name.",
+          "$ref": "#/$defs/PackageName"
+        },
+        "version": {
+          "description": "The resolved version of the package.",
+          "type": "string"
+        }
+      },
+      "required": ["name", "action"]
+    },
+    "PackageChangesReport": {
+      "description": "A summary of all package changes made or planned during an installation.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PackageChangeReport"
+      }
+    },
+    "PackageName": {
+      "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "SchemaReport": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "The version of the schema.",
+          "$ref": "#/$defs/SchemaVersion"
+        }
+      },
+      "required": ["version"]
+    },
+    "SchemaVersion": {
+      "oneOf": [
+        {
+          "description": "An unstable, experimental schema.",
+          "type": "string",
+          "const": "preview"
+        }
+      ]
+    }
+  }
+}
