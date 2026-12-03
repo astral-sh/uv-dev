@@ -138,7 +138,7 @@ pub async fn pip_list(
             requires_python: Some(&requires_python),
         };
 
-        let reporter = LatestVersionReporter::from(printer).with_length(results.len() as u64);
+        let reporter = LatestVersionReporter::new(printer, results.len() as u64);
 
         // Fetch the latest version for each package.
         let mut fetches = futures::stream::iter(&results)
@@ -152,11 +152,7 @@ pub async fn pip_list(
 
         let mut map = FxHashMap::default();
         while let Some((package, version)) = fetches.next().await.transpose()? {
-            if let Some(version) = version.as_ref() {
-                reporter.on_fetch_version(package, version.version());
-            } else {
-                reporter.on_fetch_progress();
-            }
+            reporter.on_fetch_progress(package, version.as_ref().map(DistFilename::version));
             map.insert(package, version);
         }
         reporter.on_fetch_complete();

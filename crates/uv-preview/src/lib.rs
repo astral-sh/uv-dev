@@ -482,7 +482,7 @@ pub enum PreviewFeature {
     Http2KeepAlive,
     /// Allows using [proxy indexes](./indexes.md#proxy-indexes).
     ProxyIndex,
-    /// Allows `--output-format jsonl` to emit the command outcome as a JSONL record.
+    /// Allows `--output-format jsonl` to stream progress and final JSON output.
     Jsonl,
 }
 
