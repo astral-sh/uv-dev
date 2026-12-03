@@ -30,6 +30,26 @@ const SENSITIVE_QUERY_PARAMETERS: &[&str] = &[
     "X-Goog-Signature",
 ];
 
+/// Escape control characters and Unicode line separators for single-line output.
+pub fn escape_control_characters(value: &str) -> Cow<'_, str> {
+    fn should_escape(character: char) -> bool {
+        character.is_control() || matches!(character, '\u{2028}' | '\u{2029}')
+    }
+
+    if !value.contains(should_escape) {
+        return Cow::Borrowed(value);
+    }
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        if should_escape(character) {
+            escaped.extend(character.escape_default());
+        } else {
+            escaped.push(character);
+        }
+    }
+    Cow::Owned(escaped)
+}
+
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
 pub enum SafeUrlError {
     /// Failed to parse a URL.

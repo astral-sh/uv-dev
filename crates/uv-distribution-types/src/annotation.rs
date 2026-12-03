@@ -1,8 +1,10 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use uv_fs::Simplified;
 use uv_normalize::PackageName;
 use uv_pep508::RequirementOrigin;
+use uv_redacted::escape_control_characters;
 
 /// Source of a dependency, e.g., a `-r requirements.txt` file.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -17,52 +19,31 @@ pub enum SourceAnnotation {
 
 impl std::fmt::Display for SourceAnnotation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::Requirement(origin) | Self::Constraint(origin) | Self::Override(origin)) = self;
+        let path = origin.path().portable_display().to_string();
+        // Pip joins a requirement ending in a backslash to the next line, even when
+        // the backslash is part of an inline comment.
+        let path = if path.trim_end().ends_with('\\') {
+            Cow::Owned(format!("{path:?}"))
+        } else {
+            escape_control_characters(&path)
+        };
         match self {
-            Self::Requirement(origin) => match origin {
-                RequirementOrigin::File(path) => {
-                    write!(f, "-r {}", path.portable_display())
+            Self::Constraint(_) => return write!(f, "-c {path}"),
+            Self::Override(_) => f.write_str("--override ")?,
+            Self::Requirement(RequirementOrigin::File(_)) => f.write_str("-r ")?,
+            Self::Requirement(_) => {}
+        }
+        match origin {
+            RequirementOrigin::File(_) => f.write_str(&path),
+            RequirementOrigin::Project(_, project_name) => write!(f, "{project_name} ({path})"),
+            RequirementOrigin::Group(_, project_name, group) => {
+                if let Some(project_name) = project_name {
+                    write!(f, "{project_name} ")?;
                 }
-                RequirementOrigin::Project(path, project_name) => {
-                    write!(f, "{project_name} ({})", path.portable_display())
-                }
-                RequirementOrigin::Group(path, project_name, group) => {
-                    if let Some(project_name) = project_name {
-                        write!(f, "{project_name} ({}:{group})", path.portable_display())
-                    } else {
-                        write!(f, "({}:{group})", path.portable_display())
-                    }
-                }
-                RequirementOrigin::Workspace => {
-                    write!(f, "(workspace)")
-                }
-            },
-            Self::Constraint(origin) => {
-                write!(f, "-c {}", origin.path().portable_display())
+                write!(f, "({path}:{group})")
             }
-            Self::Override(origin) => match origin {
-                RequirementOrigin::File(path) => {
-                    write!(f, "--override {}", path.portable_display())
-                }
-                RequirementOrigin::Project(path, project_name) => {
-                    // Project is not used for override
-                    write!(f, "--override {project_name} ({})", path.portable_display())
-                }
-                RequirementOrigin::Group(path, project_name, group) => {
-                    // Group is not used for override
-                    if let Some(project_name) = project_name {
-                        write!(
-                            f,
-                            "--override {project_name} ({}:{group})",
-                            path.portable_display()
-                        )
-                    } else {
-                        write!(f, "--override ({}:{group})", path.portable_display())
-                    }
-                }
-                RequirementOrigin::Workspace => {
-                    write!(f, "--override (workspace)")
-                }
-            },
+            RequirementOrigin::Workspace => f.write_str("(workspace)"),
         }
     }
 }
