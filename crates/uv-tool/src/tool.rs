@@ -1,4 +1,3 @@
-use std::fmt::{self, Display, Formatter};
 use std::path::PathBuf;
 
 use serde::Deserialize;
@@ -6,7 +5,7 @@ use toml_edit::{Array, Item, Table, Value, value};
 
 use uv_configuration::ExcludeDependency;
 use uv_distribution_types::{NameRequirementSpecification, Requirement};
-use uv_fs::{PortablePath, Simplified};
+use uv_fs::PortablePath;
 use uv_macros::DeserializeUntagged;
 use uv_pypi_types::VerbatimParsedUrl;
 use uv_python_types::PythonRequest;
@@ -116,32 +115,6 @@ pub struct ToolEntrypoint {
     pub name: String,
     pub install_path: PathBuf,
     pub from: Option<String>,
-}
-
-impl Display for ToolEntrypoint {
-    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-        cfg_select! {
-            windows => {
-                write!(
-                    f,
-                    "{} ({})",
-                    self.name,
-                    self.install_path
-                        .simplified_display()
-                        .to_string()
-                        .replace('/', "\\")
-                )
-            },
-            unix => {
-                write!(
-                    f,
-                    "{} ({})",
-                    self.name,
-                    self.install_path.simplified_display()
-                )
-            },
-        }
-    }
 }
 
 /// Format an array so that each element is on its own line and has a trailing comma.
@@ -359,6 +332,10 @@ impl Tool {
 
     pub fn requirements(&self) -> &[Requirement] {
         &self.requirements
+    }
+
+    pub fn into_requirements(self) -> Vec<Requirement> {
+        self.requirements
     }
 
     pub fn constraints(&self) -> &[Requirement] {
