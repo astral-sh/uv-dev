@@ -7717,9 +7717,9 @@ pub enum WorkspaceCommand {
 pub struct MetadataArgs {
     /// Request a specific version of the metadata schema.
     ///
-    /// If the version is omitted or unrecognized, uv uses the latest schema. The output's
-    /// `schema.version` field identifies the schema used. Currently, only `preview` is supported.
-    #[arg(long, value_name = "VERSION")]
+    /// Defaults to the latest supported version. The output's `schema.version` field
+    /// identifies the schema used.
+    #[arg(long, value_enum, value_name = "VERSION")]
     pub output_version: Option<MetadataOutputVersion>,
     /// Select the output format.
     #[arg(long, value_enum, default_value_t = MetadataOutputFormat::default())]
