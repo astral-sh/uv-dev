@@ -68,21 +68,23 @@ impl RetryableStrategy for UvRetryableStrategy {
                 Ok(response) => {
                     debug!(
                         "Transient request failure for: {}",
-                        SafeUrl::ref_cast(response.url())
+                        SafeUrl::ref_cast(response.url()).to_report_url()
                     );
                 }
                 Err(err) => {
-                    let url = request_error_url(err);
-                    let redact = |message: &str| {
-                        url.map_or_else(|| message.to_owned(), |url| url.redact_in(message))
+                    // An error can contain credentials even when reqwest didn't attach a URL.
+                    let Some(url) = request_error_url(err) else {
+                        debug!("Transient request failure, retrying");
+                        return retryable;
                     };
+                    let redact = |message: &str| redact_request_url(url, message);
                     let context = iter::successors(err.source(), |&err| err.source())
                         .map(|err| format!("  Caused by: {}", redact(&err.to_string())))
                         .join("\n");
                     let error = redact(&err.to_string());
                     debug!(
                         "Transient request failure for `{}`, retrying: {error}\n{context}",
-                        url.map_or_else(|| "unknown URL".to_owned(), ToString::to_string)
+                        url.to_report_url()
                     );
                 }
             }
@@ -201,7 +203,7 @@ impl RetryState {
     pub async fn sleep_backoff(&self, duration: Duration) {
         debug!(
             "Transient failure while handling response from `{}`; retrying after {:.1}s...",
-            self.url,
+            self.url.to_report_url(),
             duration.as_secs_f32(),
         );
         // TODO(konsti): Should we show a spinner plus a message in the CLI while
@@ -232,15 +234,13 @@ fn retryable_on_request_failure_inner(
     {
         trace!(
             "Considering retry of response HTTP {status} for `{url}`",
-            url = SafeUrl::from_url(url.clone())
+            url = SafeUrl::ref_cast(url).to_report_url()
         );
     } else if let Some(url) = request_error_url(err) {
         trace!(
             "Considering retry of error: {}",
-            url.redact_in(&format!("{err:?}"))
+            redact_request_url(url, &err.to_string())
         );
-    } else {
-        trace!("Considering retry of error: {err:?}");
     }
 
     let mut has_known_error = false;
@@ -376,6 +376,19 @@ fn is_tls_certificate_error(reqwest_err: &reqwest::Error) -> bool {
     }
 }
 
+/// Lower layers can include either the raw URL or its partially redacted display form.
+pub(crate) fn redact_request_url(url: &SafeUrl, message: &str) -> String {
+    let report_url = url.to_report_url();
+    let replacement = report_url.as_url().as_str();
+    let message = message.replace(url.as_str(), replacement);
+    let display = url.to_string();
+    if display == url.as_str() {
+        message
+    } else {
+        message.replace(&display, replacement)
+    }
+}
+
 /// Finds the request URL for diagnostics, including transparent middleware and retry wrappers.
 fn request_error_url<'a>(err: &'a (dyn Error + 'static)) -> Option<&'a SafeUrl> {
     iter::successors(Some(err), |&err| {
@@ -448,6 +461,17 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn redact_raw_and_masked_request_urls() {
+        let raw = "https://example.org/file?sig=azure-secret&token=private-token";
+        let url = SafeUrl::parse(raw).unwrap();
+        let message = format!("failed to download {url} ({raw})");
+        assert_eq!(
+            redact_request_url(&url, &message),
+            "failed to download https://example.org/file (https://example.org/file)"
+        );
+    }
+
     #[tokio::test]
     #[traced_test]
     async fn retry_logs_redact_signed_urls() -> Result<()> {
@@ -458,7 +482,7 @@ mod tests {
             .await;
         let response = Client::new()
             .get(format!(
-                "{}/wheel?sig=azure-secret&X-Amz-Signature=aws-secret",
+                "{}/wheel?sig=azure-secret&X-Amz-Signature=aws-secret&token=private-token",
                 server.uri()
             ))
             .send()
@@ -470,7 +494,7 @@ mod tests {
 
         let response = Client::new()
             .get(format!(
-                "{}/wheel?sig=azure-secret&X-Amz-Signature=aws-secret",
+                r"{}/wheel?sig=azure-secret&X-Amz-Signature=aws-secret&token=private-token&path=a\b",
                 server.uri()
             ))
             .send()
@@ -485,7 +509,7 @@ mod tests {
 
         let response = Client::new()
             .get(format!(
-                "{}/wheel?sig=azure-secret&X-Amz-Signature=aws-secret",
+                "{}/wheel?sig=azure-secret&X-Amz-Signature=aws-secret&token=private-token",
                 server.uri()
             ))
             .send()
@@ -506,12 +530,30 @@ mod tests {
             let logs = lines.join("\n");
             assert!(logs.contains("Transient request failure"));
             assert!(logs.contains("Considering retry"));
-            assert!(logs.contains("sig=****&X-Amz-Signature=****"));
+            assert!(logs.contains("/wheel"));
+            assert!(!logs.contains("private-token"));
             assert!(!logs.contains("azure-secret"));
             assert!(!logs.contains("aws-secret"));
             Ok(())
         });
         Ok(())
+    }
+
+    /// A response callback can include a signed URL in an otherwise unstructured error.
+    #[test]
+    #[traced_test]
+    fn retry_logs_omit_unstructured_error_text() {
+        let source = io::Error::new(io::ErrorKind::InvalidData, "invalid JSON");
+        let err = anyhow::Error::new(source)
+            .context("failed to read https://example.org/catalog.json?token=private-token");
+        let err = reqwest_middleware::Error::Middleware(err);
+        assert!(matches!(
+            UvRetryableStrategy(Method::GET).handle(&Err(err)),
+            Some(Retryable::Transient)
+        ));
+        assert!(logs_contain("Transient IO error"));
+        assert!(logs_contain("Transient request failure, retrying"));
+        assert!(!logs_contain("private-token"));
     }
 
     /// Enumerate which status codes we are retrying.

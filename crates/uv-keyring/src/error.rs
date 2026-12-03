@@ -59,7 +59,7 @@ pub enum Error {
     Invalid(String, String),
     /// This indicates that there is more than one credential found in the store
     /// that matches the entry.  Its value is a vector of the matching credentials.
-    #[error("Entry is matched by multiple credentials: {0:?}")]
+    #[error("Entry is matched by {} credentials", .0.len())]
     Ambiguous(Vec<Box<Credential>>),
     /// This indicates that there was no default credential builder to use;
     /// the client must set one before creating entries.
