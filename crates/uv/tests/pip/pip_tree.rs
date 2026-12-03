@@ -1073,3 +1073,70 @@ fn no_duplicate_dependencies_with_markers() {
     "
     );
 }
+
+/// Filename discovery succeeds before the tree reads the invalid field in PKG-INFO.
+#[test]
+#[cfg(feature = "test-python")]
+fn tree_invalid_versioned_legacy_metadata() -> anyhow::Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.site_packages().join("example-1.0.egg-info");
+    fs_err::create_dir_all(&directory)?;
+    fs_err::write(
+        directory.join("PKG-INFO"),
+        "Metadata-Version: 2.1\nName: https://user:sentinel-secret@example.com\nVersion: 1.0\n",
+    )?;
+    uv_snapshot!(context.filters(), context.pip_tree(), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse `PKG-INFO` file at `[SITE_PACKAGES]/example-1.0.egg-info/PKG-INFO`: invalid `Name` field
+    ");
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "test-python")]
+fn tree_invalid_versioned_legacy_requires_python() -> anyhow::Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.site_packages().join("example-1.0.egg-info");
+    fs_err::create_dir(&directory)?;
+    fs_err::write(
+        directory.join("PKG-INFO"),
+        indoc::indoc! {"
+            Metadata-Version: 2.1
+            Name: example
+            Version: 1.0
+            Requires-Python: >=private-secret
+        "},
+    )?;
+
+    uv_snapshot!(context.filters(), context.pip_tree(), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse `PKG-INFO` file at `[SITE_PACKAGES]/example-1.0.egg-info/PKG-INFO`: invalid `Requires-Python` field
+    ");
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "test-python")]
+fn tree_invalid_versioned_legacy_requires_dist() -> anyhow::Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.site_packages().join("example-1.0.egg-info");
+    fs_err::create_dir(&directory)?;
+    fs_err::write(
+        directory.join("PKG-INFO"),
+        indoc::indoc! {"
+            Metadata-Version: 2.1
+            Name: example
+            Version: 1.0
+            Requires-Dist: >=private-secret
+        "},
+    )?;
+
+    uv_snapshot!(context.filters(), context.pip_tree(), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse `PKG-INFO` file at `[SITE_PACKAGES]/example-1.0.egg-info/PKG-INFO`: invalid `Requires-Dist` field
+    ");
+    Ok(())
+}
