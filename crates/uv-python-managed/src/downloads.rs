@@ -55,7 +55,7 @@ pub enum Error {
     #[error(transparent)]
     Request(#[from] PythonDownloadRequestError),
     #[error("Expected download URL (`{0}`) to end in a supported file extension: {1}")]
-    MissingExtension(String, ExtensionError),
+    MissingExtension(ReportUrl, ExtensionError),
     #[error("Failed to download `{0}`")]
     NetworkError(ReportUrl, #[source] WrappedReqwestError),
     #[error(
@@ -85,10 +85,12 @@ pub enum Error {
     },
     #[error("Invalid download URL")]
     InvalidUrl(#[from] SafeUrlError),
+    #[error("Unsupported Python download URL scheme `{0}` (expected `http`, `https`, or `file`)")]
+    UnsupportedScheme(String),
     #[error("Invalid download URL: {0}")]
-    InvalidUrlFormat(SafeUrl),
+    InvalidUrlFormat(ReportUrl),
     #[error("Invalid path in file URL: {0}")]
-    InvalidFileUrl(String),
+    InvalidFileUrl(ReportUrl),
     #[error("Failed to create download directory")]
     DownloadDirError(#[source] io::Error),
     #[error("Failed to copy to: {0}", to.user_display())]
@@ -106,7 +108,7 @@ pub enum Error {
     #[error("No download found for request: {}", _0.green())]
     NoDownloadFound(PythonDownloadRequest),
     #[error("A mirror was provided via `{0}`, but the URL does not match the expected format: {1}")]
-    Mirror(&'static str, SafeUrl),
+    Mirror(&'static str, ReportUrl),
     #[error("Unable to parse the JSON Python download list at `{0}`")]
     InvalidPythonDownloadsJSON(CatalogSource, #[source] serde_json::Error),
     #[error("This version of uv is too old to support the JSON Python download list at `{0}`")]
@@ -120,7 +122,7 @@ pub enum Error {
     #[error("An offline Python installation was requested, but `{file}` (from `{url}`) is missing in `{}`", python_builds_dir.user_display())]
     OfflinePythonMissing {
         file: Box<PythonInstallationKey>,
-        url: Box<SafeUrl>,
+        url: Box<ReportUrl>,
         python_builds_dir: PathBuf,
     },
     #[error("No download URL found for Python")]
@@ -199,6 +201,23 @@ pub enum CatalogSource<Url = ReportUrl> {
     BuiltIn,
     Path(PathBuf),
     Http(Url),
+}
+
+impl CatalogSource<SafeUrl> {
+    fn parse(input: &str) -> Result<Self, Error> {
+        if !SafeUrl::looks_like_url(input) {
+            return Ok(Self::Path(PathBuf::from(input)));
+        }
+        let url = SafeUrl::parse(input)?;
+        match url.scheme() {
+            "http" | "https" => Ok(Self::Http(url)),
+            "file" => url
+                .to_file_path()
+                .map(Self::Path)
+                .map_err(|()| Error::InvalidUrlFormat(url.to_report_url())),
+            scheme => Err(Error::UnsupportedScheme(scheme.to_string())),
+        }
+    }
 }
 
 impl Display for CatalogSource {
@@ -293,24 +312,9 @@ impl ManagedPythonDownloadList {
         cache: &Cache,
         python_downloads_json_url: Option<&str>,
     ) -> Result<Self, Error> {
-        // file:// URLs are converted to local file reads, and we also support parsing bare
-        // filenames like "/tmp/py.json", not just "file:///tmp/py.json". Note that
-        // "C:\Temp\py.json" should be considered a filename, even though Url::parse would
-        // successfully misparse it as a URL with scheme "C".
-        let json_source = if let Some(url_or_path) = python_downloads_json_url {
-            if let Ok(url) = SafeUrl::parse(url_or_path) {
-                match url.scheme() {
-                    "http" | "https" => CatalogSource::Http(url),
-                    "file" => CatalogSource::Path(
-                        url.to_file_path().or(Err(Error::InvalidUrlFormat(url)))?,
-                    ),
-                    _ => CatalogSource::Path(PathBuf::from(url_or_path)),
-                }
-            } else {
-                CatalogSource::Path(PathBuf::from(url_or_path))
-            }
-        } else {
-            CatalogSource::BuiltIn
+        let json_source = match python_downloads_json_url {
+            Some(input) => CatalogSource::parse(input)?,
+            None => CatalogSource::BuiltIn,
         };
 
         let json_downloads = match json_source {
@@ -513,9 +517,9 @@ impl ManagedPythonDownload {
         // decodes to.
         let filename = url
             .path_segments()
-            .ok_or_else(|| Error::InvalidUrlFormat(url.clone()))?
+            .ok_or_else(|| Error::InvalidUrlFormat(url.to_report_url()))?
             .next_back()
-            .ok_or_else(|| Error::InvalidUrlFormat(url.clone()))?
+            .ok_or_else(|| Error::InvalidUrlFormat(url.to_report_url()))?
             .replace("%2B", "-");
         debug_assert!(
             filename
@@ -524,7 +528,7 @@ impl ManagedPythonDownload {
             "Unexpected char in filename: {filename}"
         );
         let ext = SourceDistExtension::from_path(&filename)
-            .map_err(|err| Error::MissingExtension(url.to_string(), err))?;
+            .map_err(|err| Error::MissingExtension(url.to_report_url(), err))?;
 
         let temp_dir = tempfile::tempdir_in(scratch_dir).map_err(Error::DownloadDirError)?;
 
@@ -561,7 +565,7 @@ impl ManagedPythonDownload {
                         if client.connectivity().is_offline() {
                             return Err(Error::OfflinePythonMissing {
                                 file: Box::new(self.key().clone()),
-                                url: Box::new(url.clone()),
+                                url: Box::new(url.to_report_url()),
                                 python_builds_dir,
                             });
                         }
@@ -838,10 +842,7 @@ impl ManagedPythonDownload {
                 if let Some(mirror) = mirrors.cpython {
                     // User-configured mirror: use it exclusively, no automatic fallback.
                     let Some(suffix) = self.url.strip_prefix(CPYTHON_DOWNLOADS_URL_PREFIX) else {
-                        return Err(Error::Mirror(
-                            EnvVars::UV_PYTHON_INSTALL_MIRROR,
-                            SafeUrl::parse(&self.url)?,
-                        ));
+                        return Err(self.invalid_mirror(EnvVars::UV_PYTHON_INSTALL_MIRROR));
                     };
                     return Ok(vec![SafeUrl::parse(
                         format!("{}/{}", mirror.trim_end_matches('/'), suffix).as_str(),
@@ -867,10 +868,7 @@ impl ManagedPythonDownload {
                 if let Some(mirror) = mirrors.pypy {
                     let Some(suffix) = self.url.strip_prefix("https://downloads.python.org/pypy/")
                     else {
-                        return Err(Error::Mirror(
-                            EnvVars::UV_PYPY_INSTALL_MIRROR,
-                            SafeUrl::parse(&self.url)?,
-                        ));
+                        return Err(self.invalid_mirror(EnvVars::UV_PYPY_INSTALL_MIRROR));
                     };
                     return Ok(vec![SafeUrl::parse(
                         format!("{}/{}", mirror.trim_end_matches('/'), suffix).as_str(),
@@ -884,10 +882,7 @@ impl ManagedPythonDownload {
                         .url
                         .strip_prefix("https://github.com/oracle/graalpython/releases/download/")
                     else {
-                        return Err(Error::Mirror(
-                            EnvVars::UV_GRAALPY_INSTALL_MIRROR,
-                            SafeUrl::parse(&self.url)?,
-                        ));
+                        return Err(self.invalid_mirror(EnvVars::UV_GRAALPY_INSTALL_MIRROR));
                     };
                     return Ok(vec![SafeUrl::parse(
                         format!("{}/{}", mirror.trim_end_matches('/'), suffix).as_str(),
@@ -901,10 +896,7 @@ impl ManagedPythonDownload {
                         .url
                         .strip_prefix("https://github.com/pyodide/pyodide/releases/download/")
                     else {
-                        return Err(Error::Mirror(
-                            EnvVars::UV_PYODIDE_INSTALL_MIRROR,
-                            SafeUrl::parse(&self.url)?,
-                        ));
+                        return Err(self.invalid_mirror(EnvVars::UV_PYODIDE_INSTALL_MIRROR));
                     };
                     return Ok(vec![SafeUrl::parse(
                         format!("{}/{}", mirror.trim_end_matches('/'), suffix).as_str(),
@@ -916,6 +908,13 @@ impl ManagedPythonDownload {
         }
 
         Ok(vec![SafeUrl::parse(&self.url)?])
+    }
+
+    fn invalid_mirror(&self, variable: &'static str) -> Error {
+        match SafeUrl::parse(&self.url) {
+            Ok(url) => Error::Mirror(variable, url.into_report_url()),
+            Err(err) => err.into(),
+        }
     }
 
     /// Whether this download satisfies the requested Python and build.
@@ -1168,7 +1167,7 @@ async fn read_url(
         // Loads downloaded distribution from the given `file://` URL.
         let path = url
             .to_file_path()
-            .map_err(|()| Error::InvalidFileUrl(url.to_string()))?;
+            .map_err(|()| Error::InvalidFileUrl(url.to_report_url()))?;
 
         let size = fs_err::tokio::metadata(&path).await?.len();
         let reader = fs_err::tokio::File::open(&path).await?;
@@ -1353,7 +1352,9 @@ mod tests {
             Error::Request(PythonDownloadRequestError::EmptyRequest),
             Error::Mirror(
                 "UV_PYTHON_INSTALL_MIRROR",
-                SafeUrl::parse("file:///mirror").expect("mirror URL should be valid"),
+                SafeUrl::parse("file:///mirror")
+                    .expect("mirror URL should be valid")
+                    .into_report_url(),
             ),
             Error::NetworkErrorWithRetries {
                 err: Box::new(Error::Request(
@@ -1553,7 +1554,7 @@ mod tests {
             )
             .expect_err("the download URL should not match the CPython mirror format");
 
-        insta::assert_snapshot!(error, @"A mirror was provided via `UV_PYTHON_INSTALL_MIRROR`, but the URL does not match the expected format: https://user:****@example.com/cpython.tar.gz?X-Amz-Signature=****&safe=value");
+        insta::assert_snapshot!(error, @"A mirror was provided via `UV_PYTHON_INSTALL_MIRROR`, but the URL does not match the expected format: https://example.com/cpython.tar.gz");
     }
 
     #[test]
