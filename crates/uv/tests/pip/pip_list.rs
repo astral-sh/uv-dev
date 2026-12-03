@@ -777,6 +777,7 @@ Version: 0.22.0
 }
 
 #[test]
+#[cfg(feature = "test-python")]
 fn list_legacy_editable_invalid_version() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_filter(("  +", " "));
 
@@ -790,7 +791,7 @@ fn list_legacy_editable_invalid_version() -> Result<()> {
         .write_str(
             "Metadata-Version: 1.0
 Name: paramiko
-Version: 0.1-bulbasaur
+Version: 0.1-https://user:legacy-secret@example.com/private.whl?sig=signature-secret
 ",
         )?;
     site_packages
@@ -802,7 +803,7 @@ Version: 0.1-bulbasaur
     exit_code: 2 (failure)
     ----- stderr -----
     error: Failed to read metadata from: [SITE_PACKAGES]/paramiko.egg-link
-     cause: after parsing `0.1-b`, found `ulbasaur`, which is not part of a valid version
+     cause: Invalid `Version` field in installed metadata: `paramiko_project/paramiko.egg-info/PKG-INFO`
     "
     );
 
