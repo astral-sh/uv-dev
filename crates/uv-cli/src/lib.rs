@@ -5957,7 +5957,8 @@ pub struct PythonListArgs {
 
     /// Show the URLs of available Python downloads.
     ///
-    /// By default, these display as `<download available>`.
+    /// By default, these display as `<download available>`. JSON output always includes
+    /// download URLs. Custom URLs can contain sensitive query parameters.
     #[arg(long)]
     show_urls: bool,
 
