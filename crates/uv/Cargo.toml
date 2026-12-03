@@ -30,6 +30,7 @@ uv-command-support = { workspace = true }
 uv-configuration = { workspace = true }
 uv-console = { workspace = true }
 uv-dispatch = { workspace = true }
+uv-dirs = { workspace = true, optional = true }
 uv-distribution = { workspace = true }
 uv-distribution-types = { workspace = true }
 uv-environment-operations = { workspace = true }
@@ -163,7 +164,7 @@ performance-memory-allocator = ["dep:uv-performance-memory-allocator"]
 
 # Adds self-update functionality. This feature is only enabled for uv's cargo-dist installer
 # and should be left unselected when building uv for package managers.
-self-update = ["axoupdater", "dep:same-file", "dep:semver", "uv-cli/self-update"]
+self-update = ["axoupdater", "dep:same-file", "dep:semver", "dep:uv-dirs", "uv-cli/self-update"]
 
 # Features for development only.
 tracing-durations-export = ["dep:tracing-durations-export", "uv-resolver/tracing-durations-export", "uv-settings/tracing-durations-export", "uv-test/tracing-durations-export"]
