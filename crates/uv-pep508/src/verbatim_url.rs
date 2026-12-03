@@ -1073,22 +1073,22 @@ mod tests {
     fn parse_url_ambiguous() {
         assert_snapshot!(
             VerbatimUrl::parse_url("https://user/name:password@domain/a/b/c").unwrap_err().to_string(),
-            @"ambiguous user/pass authority in URL (not percent-encoded?): https:***@domain/a/b/c"
+            @"ambiguous credentials in URL. Percent-encode special characters in the username and password"
         );
 
         assert_snapshot!(
             VerbatimUrl::parse_url("https://user\\name:password@domain/a/b/c").unwrap_err().to_string(),
-            @"ambiguous user/pass authority in URL (not percent-encoded?): https:***@domain/a/b/c"
+            @"ambiguous credentials in URL. Percent-encode special characters in the username and password"
         );
 
         assert_snapshot!(
             VerbatimUrl::parse_url("https://user#name:password@domain/a/b/c").unwrap_err().to_string(),
-            @"ambiguous user/pass authority in URL (not percent-encoded?): https:***@domain/a/b/c"
+            @"ambiguous credentials in URL. Percent-encode special characters in the username and password"
         );
 
         assert_snapshot!(
             VerbatimUrl::parse_url("https://user.com/name:password@domain/a/b/c").unwrap_err().to_string(),
-            @"ambiguous user/pass authority in URL (not percent-encoded?): https:***@domain/a/b/c"
+            @"ambiguous credentials in URL. Percent-encode special characters in the username and password"
         );
     }
 
