@@ -1478,6 +1478,10 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
         }) => commands::standalone::install(args, printer).await,
         #[cfg(feature = "self-update")]
         Commands::Self_(SelfNamespace {
+            command: SelfCommand::Uninstall { dry_run },
+        }) => commands::standalone::uninstall(dry_run, printer).await,
+        #[cfg(feature = "self-update")]
+        Commands::Self_(SelfNamespace {
             command:
                 SelfCommand::Update(SelfUpdateArgs {
                     target_version,
@@ -1503,6 +1507,14 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
         }) => {
             commands::self_version(short, output_format, printer)?;
             Ok(ExitStatus::Success)
+        }
+        #[cfg(not(feature = "self-update"))]
+        Commands::Self_(SelfNamespace {
+            command: SelfCommand::Install(_) | SelfCommand::Uninstall { .. },
+        }) => {
+            anyhow::bail!(
+                "This build of uv is managed externally. Use your package manager to install or uninstall uv."
+            );
         }
         #[cfg(not(feature = "self-update"))]
         Commands::Self_(_) => {

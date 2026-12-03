@@ -90,3 +90,51 @@ fn occupied_companion_path() -> Result<()> {
         .assert(predicates::path::missing());
     Ok(())
 }
+
+/// A shared receipt for a one-executable release authorizes removal of uv alone.
+#[test]
+fn uninstall_legacy_receipt() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let bin = context.temp_dir.child("bin");
+    bin.create_dir_all()?;
+    let uv = bin.child(format!("uv{}", std::env::consts::EXE_SUFFIX));
+    fs_err::copy(uv_test::get_bin!(), uv.path())?;
+    let companion = bin.child(format!("uvx{}", std::env::consts::EXE_SUFFIX));
+    companion.write_str("another tool")?;
+    let config = context.temp_dir.child("config");
+    let receipt = config.child("uv-receipt.json");
+    let mut data = serde_json::json!({
+        "install_prefix": bin.path(),
+        "version": env!("CARGO_PKG_VERSION"),
+        "provider": { "source": "cargo-dist", "version": "0.23.0" },
+        "source": { "release_type": "github", "owner": "astral-sh", "name": "uv", "app_name": "uv" },
+        "binaries": ["uv", "../outside"]
+    });
+    let uninstall = || {
+        let mut cmd = context.external_command(uv.path());
+        cmd.args(["self", "uninstall"])
+            .env("AXOUPDATER_CONFIG_PATH", config.path());
+        cmd
+    };
+    let outside = context.temp_dir.child("outside");
+    outside.write_str("other")?;
+    receipt.write_str(&data.to_string())?;
+    let failure = uninstall().output()?;
+    assert!(!failure.status.success());
+    assert!(
+        String::from_utf8(failure.stderr)?
+            .contains("Expected a filename in the executable inventory")
+    );
+    outside.assert("other");
+    data["binaries"] = serde_json::json!(["uv"]);
+    receipt.write_str(&data.to_string())?;
+    uv_snapshot!(context.filters(), uninstall(), @r"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Uninstalled uv from [TEMP_DIR]/bin
+    ");
+    receipt.assert(predicates::path::missing());
+    uv.assert(predicates::path::missing());
+    companion.assert("another tool");
+    Ok(())
+}

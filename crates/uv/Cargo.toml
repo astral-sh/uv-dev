@@ -86,6 +86,7 @@ itertools = { workspace = true }
 owo-colors = { workspace = true }
 same-file = { workspace = true, optional = true }
 semver = { workspace = true, features = ["serde"], optional = true }
+sha2 = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
@@ -160,7 +161,7 @@ performance-memory-allocator = ["dep:uv-performance-memory-allocator"]
 
 # Adds self-update functionality. This feature is only enabled for standalone uv distributions
 # and should be left unselected when building uv for package managers.
-self-update = ["dep:same-file", "dep:semver", "dep:uv-dirs", "uv-cli/self-update"]
+self-update = ["dep:sha2", "dep:same-file", "dep:semver", "dep:uv-dirs", "uv-cli/self-update"]
 
 # Features for development only.
 tracing-durations-export = ["dep:tracing-durations-export", "uv-resolver/tracing-durations-export", "uv-settings/tracing-durations-export", "uv-test/tracing-durations-export"]

@@ -19,6 +19,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import zipfile
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -260,6 +261,33 @@ def exercise(
         run_round_trip(uv, env, receipt, version)
     assert legacy.read_text() == other_receipt
 
+    unrelated = directory / "other-tool"
+    unrelated.write_text("user file")
+    subprocess.run([uv, "self", "uninstall", "--dry-run"], env=env, check=True)
+    companion = directory / ("uvx.exe" if WINDOWS else "uvx")
+    with companion.open("ab") as file:
+        file.write(b"replacement")
+    refused = subprocess.run(
+        [uv, "self", "uninstall"], env=env, capture_output=True, check=False
+    )
+    assert refused.returncode and b"changed since installation" in refused.stderr, (
+        refused
+    )
+    assert receipt.exists() and all((directory / name).exists() for name in expected)
+    subprocess.run(command, input=script, env=env, check=True)
+    launcher = directory / "uvw.exe" if WINDOWS else uv
+    subprocess.run([launcher, "self", "uninstall"], env=env, check=True)
+    if WINDOWS:
+        deadline = time.monotonic() + 20
+        while leftovers := list(directory.glob(".uv-backup-*")):
+            assert time.monotonic() < deadline, leftovers
+            time.sleep(0.1)
+    assert not receipt.exists() and not any(
+        (directory / name).exists() for name in expected
+    )
+    assert unrelated.read_text() == "user file" and legacy.read_text() == other_receipt
+
+    subprocess.run(command, input=script, env=env, check=True)
     env["UV_UNMANAGED_INSTALL"] = env.pop("UV_INSTALL_DIR")
     del env["UV_NO_MODIFY_PATH"]
     subprocess.run(command, input=script, env=env, check=True)

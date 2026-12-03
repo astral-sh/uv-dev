@@ -655,6 +655,12 @@ pub struct SelfNamespace {
 pub enum SelfCommand {
     /// Install the current standalone distribution.
     Install(SelfInstallArgs),
+    /// Remove this standalone installation of uv and its companion executables.
+    Uninstall {
+        /// Show the installation that would be removed.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Update uv.
     Update(SelfUpdateArgs),
     /// Display uv's version
@@ -669,6 +675,11 @@ pub enum SelfCommand {
 
 #[derive(Args, Debug)]
 pub struct SelfInstallArgs {
+    /// Finish removing a committed executable backup after the Windows launcher exits.
+    #[cfg(windows)]
+    #[arg(long, hide = true)]
+    pub clean_backup: bool,
+
     /// Print the receipt filename used by this distribution for standalone updates.
     #[arg(long, hide = true)]
     pub print_receipt_name: bool,
