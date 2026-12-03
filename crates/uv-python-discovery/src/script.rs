@@ -13,7 +13,7 @@ use uv_client::BaseClientBuilder;
 use uv_command_support::Printer;
 use uv_configuration::ActiveEnvironment;
 use uv_distribution_types::RequiresPython;
-use uv_fs::{CWD, Simplified};
+use uv_fs::Simplified;
 use uv_pep440::Version;
 use uv_python_interpreter::{Interpreter, PythonEnvironment, RequestedInterpreter};
 use uv_python_types::{
@@ -22,7 +22,6 @@ use uv_python_types::{
 };
 use uv_scripts::Pep723ItemRef;
 use uv_settings::PythonInstallMirrors;
-use uv_static::EnvVars;
 use uv_warnings::{warn_user, warn_user_once};
 
 use crate::PythonDownloadReporter;
@@ -130,24 +129,11 @@ impl ScriptInterpreter {
     /// If `--active` is set, the active virtual environment will be preferred.
     ///
     /// See: [`uv_workspace::Workspace::environment_selection`].
-    pub fn root(script: Pep723ItemRef<'_>, active: ActiveEnvironment, cache: &Cache) -> PathBuf {
-        /// Resolve the `VIRTUAL_ENV` variable, if any.
-        fn from_virtual_env_variable() -> Option<PathBuf> {
-            let value = std::env::var_os(EnvVars::VIRTUAL_ENV)?;
-
-            if value.is_empty() {
-                return None;
-            }
-
-            let path = PathBuf::from(value);
-            if path.is_absolute() {
-                return Some(path);
-            }
-
-            // Resolve the path relative to current directory.
-            Some(CWD.join(path))
-        }
-
+    pub fn root(
+        script: Pep723ItemRef<'_>,
+        active: ActiveEnvironment,
+        cache: &Cache,
+    ) -> std::io::Result<PathBuf> {
         // Determine the stable path to the script environment in the cache.
         let cache_env = {
             let entry = match script {
@@ -177,7 +163,7 @@ impl ScriptInterpreter {
         };
 
         // If `--active` is set, prefer the active virtual environment.
-        if let Some(from_virtual_env) = from_virtual_env_variable() {
+        if let Some(from_virtual_env) = active.path()? {
             if !uv_fs::is_same_file_allow_missing(&from_virtual_env, &cache_env).unwrap_or(false) {
                 match active {
                     ActiveEnvironment::Prefer => {
@@ -186,7 +172,7 @@ impl ScriptInterpreter {
                             from_virtual_env.user_display(),
                             cache_env.user_display()
                         );
-                        return from_virtual_env;
+                        return Ok(from_virtual_env);
                     }
                     ActiveEnvironment::Ignore => {}
                     ActiveEnvironment::Warn => {
@@ -207,7 +193,7 @@ impl ScriptInterpreter {
         }
 
         // Otherwise, use the cache root.
-        cache_env
+        Ok(cache_env)
     }
 
     /// Discover an existing script environment without selecting or downloading an interpreter.
@@ -215,16 +201,16 @@ impl ScriptInterpreter {
         script: Pep723ItemRef<'_>,
         active: ActiveEnvironment,
         cache: &Cache,
-    ) -> Option<PythonEnvironment> {
-        let root = Self::root(script, active, cache);
-        match PythonEnvironment::from_root(&root, cache) {
+    ) -> std::io::Result<Option<PythonEnvironment>> {
+        let root = Self::root(script, active, cache)?;
+        Ok(match PythonEnvironment::from_root(&root, cache) {
             Ok(environment) => Some(environment),
             Err(uv_python_interpreter::PythonEnvironmentError::MissingEnvironment(_)) => None,
             Err(err) => {
                 warn!("Ignoring existing script environment: {err}");
                 None
             }
-        }
+        })
     }
 
     /// Discover the interpreter to use for the current [`Pep723ItemRef`].
@@ -248,7 +234,7 @@ impl ScriptInterpreter {
             requires_python,
         } = ScriptPython::from_request(python_request, script, config_discovery).await?;
 
-        if let Some(environment) = Self::discover_existing(script, active, cache) {
+        if let Some(environment) = Self::discover_existing(script, active, cache)? {
             match check_environment_compatibility(
                 &environment,
                 EnvironmentKind::Script,
@@ -434,7 +420,7 @@ impl ScriptPython {
             .as_ref()
             .map(|specifiers| RequiresPython::from_specifiers(specifiers.clone()));
 
-        let project_dir = script.path().and_then(Path::parent).unwrap_or(&**CWD);
+        let project_dir = uv_fs::parent_or_cwd(script.path())?;
 
         let (source, python_request) = if let Some(request) = python_request {
             // (1) Explicit request from user

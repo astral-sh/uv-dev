@@ -38,7 +38,7 @@ pub async fn list(
     .await?;
 
     if scripts {
-        let mut scripts = find_scripts(workspace.install_path(), cache.root())
+        let mut scripts = find_scripts(workspace.install_path(), cache.root())?
             .filter_map(|script| match script {
                 Ok(script) => Some(Ok(script)),
                 Err(ScriptDiscoveryError::Parse { path, source }) => {

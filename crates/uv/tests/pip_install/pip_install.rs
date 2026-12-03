@@ -708,6 +708,32 @@ fn compile_bytecode_for_relative_install_root() {
     assert_eq!(compiled, 5);
 }
 
+/// Index options are resolved against the working directory even with an explicit project.
+#[cfg(unix)]
+#[test]
+fn install_deleted_working_directory() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let directory = context.temp_dir.child("deleted");
+    directory.create_dir_all()?;
+    let mut command = context.external_command("sh");
+    command
+        .current_dir(&directory)
+        .args(["-c", r#"rmdir ../deleted && exec "$@""#, "sh"])
+        .arg(uv_test::get_bin!())
+        .args(["--no-config", "--project"])
+        .arg(context.temp_dir.path())
+        .arg("--cache-dir")
+        .arg(context.cache_dir.path())
+        .args(["pip", "install", "anyio"]);
+    uv_snapshot!(context.filters(), &mut command, @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to determine the current working directory
+      cause: No such file or directory (os error 2)
+    ");
+    Ok(())
+}
+
 /// Install into the current directory via `--target`.
 #[test]
 fn install_target_current_directory() {

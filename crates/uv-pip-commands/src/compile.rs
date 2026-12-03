@@ -25,7 +25,7 @@ use uv_distribution_types::{
     MinimumLibcVersion, NameRequirementSpecification, Origin, PackageConfigSettings, Requirement,
     RequiresPython, Verbatim,
 };
-use uv_fs::{CWD, Simplified};
+use uv_fs::Simplified;
 use uv_git::ResolvedRepositoryReference;
 use uv_install_wheel::LinkMode;
 use uv_lock::PylockToml;
@@ -763,10 +763,7 @@ pub async fn pip_compile(
 
             // Determine the directory relative to which the output file should be written.
             let output_file = output_file.map(std::path::absolute).transpose()?;
-            let install_path = output_file
-                .as_deref()
-                .and_then(Path::parent)
-                .unwrap_or(&CWD);
+            let install_path = uv_fs::parent_or_cwd(output_file.as_deref())?;
 
             // Convert the resolution to a `pylock.toml` file.
             let mut export = PylockToml::from_resolution(
