@@ -610,7 +610,8 @@ impl ToolLock {
             &DependencyGroupsWithDefaults::none(),
             build_options,
             &InstallOptions::default(),
-        )?)
+        )?
+        .into_resolution())
     }
 }
 

@@ -79,7 +79,7 @@ pub use crate::lock::export::{
 };
 pub use crate::lock::hash_error::LockHashError;
 use crate::lock::inputs::ManifestFilter;
-pub use crate::lock::installable::{Installable, InstallableRootKind};
+pub use crate::lock::installable::{Installable, InstallableRootKind, LockedResolution};
 pub use crate::lock::map::PackageMap;
 pub use crate::lock::tree::{TreeDisplay, TreeJsonTarget};
 
