@@ -2386,6 +2386,53 @@ fn workspace_metadata_installed_packages_without_modules() -> Result<()> {
     Ok(())
 }
 
+/// An absolute path in `RECORD` can name a module under the import root or a file outside it.
+#[cfg(feature = "test-python")]
+#[test]
+fn workspace_metadata_absolute_record_paths() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let wheel = context.temp_dir.child("example-0.1.0-py3-none-any.whl");
+    write_wheel(wheel.path(), "example", "example-0.1.0", &[])?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "root"
+        version = "1.0"
+        requires-python = ">=3.12"
+        dependencies = ["example"]
+
+        [tool.uv.sources]
+        example = { path = "example-0.1.0-py3-none-any.whl" }
+    "#})?;
+    context.sync().assert().success();
+    let site_packages = ChildPath::new(context.site_packages());
+    let record = site_packages.child("example-0.1.0.dist-info/RECORD");
+    record.write_str(&format!(
+        "{},,\n/outside.py,,\n",
+        site_packages.child("installed.py").path().display(),
+    ))?;
+    let assert = context.workspace_metadata().assert().success();
+    let metadata: serde_json::Value = serde_json::from_slice(&assert.get_output().stdout)?;
+    let modules = serde_json::to_string_pretty(&metadata["modules"])?;
+    insta::with_settings!({ filters => context.filters() }, {
+        insta::assert_snapshot!(modules, @r#"
+        {
+          "installed": {
+            "owners": [
+              {
+                "package_id": "example==0.1.0@path+[TEMP_DIR]/example-0.1.0-py3-none-any.whl"
+              }
+            ]
+          }
+        }
+        "#);
+    });
+
+    Ok(())
+}
+
 #[test]
 fn workspace_metadata_module_owners_failure_is_error() -> Result<()> {
     let context = uv_test::test_context!("3.12");
