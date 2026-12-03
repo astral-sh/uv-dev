@@ -753,6 +753,90 @@ async fn python_list_only_installed_skips_download_metadata() {
     ");
 }
 
+/// A transient failure exercises the cache, retry, and authentication diagnostics.
+#[tokio::test]
+async fn python_list_catalog_logs_redact_request_url() {
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_http_retries();
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/catalog.json"))
+        .and(wiremock::matchers::query_param("token", "private-token"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/catalog.json"))
+        .and(wiremock::matchers::query_param("token", "private-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let url = format!(
+        "http://private-user:private-password@{}/catalog.json?token=private-token#private-fragment",
+        server.address()
+    );
+    uv_snapshot!(context.filters(), context.python_list()
+        .arg("--only-downloads")
+        .env("RUST_LOG", "uv_auth::middleware=trace,uv_auth::cache=trace,uv_client::cached_client=debug,uv_client::retry=debug")
+        .env(EnvVars::UV_HTTP_RETRIES, "1")
+        .env_remove(EnvVars::UV_PYTHON_DOWNLOADS)
+        .env(EnvVars::UV_PYTHON_DOWNLOADS_JSON_URL, url), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    DEBUG No cache entry for: http://[LOCALHOST]/catalog.json
+    DEBUG Sending fresh GET request for: http://[LOCALHOST]/catalog.json
+    TRACE Handling request for `http://[LOCALHOST]/catalog.json` with authentication policy auto
+    TRACE Request for `http://[LOCALHOST]/catalog.json` already contains complete authentication
+    DEBUG Transient request failure for: http://[LOCALHOST]/catalog.json
+    TRACE Handling request for `http://[LOCALHOST]/catalog.json` with authentication policy auto
+    TRACE Request for `http://[LOCALHOST]/catalog.json` already contains complete authentication
+    TRACE Updating cached credentials for `http://[LOCALHOST]/catalog.json`
+    ");
+}
+
+/// A username without a password triggers a lookup using the complete service URL.
+#[cfg(all(target_os = "linux", feature = "native-auth"))]
+#[tokio::test]
+async fn python_list_catalog_native_auth_logs_redact_request_url() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/catalog.json"))
+        .and(wiremock::matchers::query_param("token", "private-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let url = format!(
+        "http://private-user@{}/catalog.json?token=private-token#private-fragment",
+        server.address()
+    );
+    uv_snapshot!(context.filters(), context.python_list()
+        .args(["--preview-features", "native-auth", "--only-downloads"])
+        .env("RUST_LOG", "uv_auth::keyring=trace")
+        // Make the keyring unavailable even when the host has a running secret service.
+        .env("DBUS_SESSION_BUS_ADDRESS", "unavailable:")
+        .env_remove(EnvVars::UV_PYTHON_DOWNLOADS)
+        .env(EnvVars::UV_PYTHON_DOWNLOADS_JSON_URL, url), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    TRACE Checking keyring for `http://[LOCALHOST]/catalog.json`
+    warning: Unable to fetch credentials for http://[LOCALHOST]/catalog.json from system keyring
+      cause: Platform secure storage failure
+      cause: no secret service provider or dbus session found
+    TRACE Checking keyring for `[LOCALHOST]`
+    warning: Unable to fetch credentials for [LOCALHOST] from system keyring
+      cause: Platform secure storage failure
+      cause: no secret service provider or dbus session found
+    TRACE Checking keyring for `http://[LOCALHOST]`
+    warning: Unable to fetch credentials for http://[LOCALHOST] from system keyring
+      cause: Platform secure storage failure
+      cause: no secret service provider or dbus session found
+    ");
+}
+
 #[tokio::test]
 async fn python_list_catalog_error_redacts_url() {
     let context = uv_test::test_context_with_versions!(&[]);
@@ -769,10 +853,13 @@ async fn python_list_catalog_error_redacts_url() {
         .mount(&server)
         .await;
     uv_snapshot!(context.filters(), context.python_list()
+        .env("RUST_LOG", "uv_client::cached_client=debug")
         .env_remove(EnvVars::UV_PYTHON_DOWNLOADS)
         .arg("--python-downloads-json-url").arg(url), @"
     exit_code: 2 (failure)
     ----- stderr -----
+    DEBUG No cache entry for: http://[LOCALHOST]/catalog.json
+    DEBUG Sending fresh GET request for: http://[LOCALHOST]/catalog.json
     error: Error while fetching remote python downloads json from `http://[LOCALHOST]/catalog.json`
       cause: Failed to fetch: http://[LOCALHOST]/catalog.json
       cause: HTTP status client error (403 Forbidden) for url (http://[LOCALHOST]/catalog.json)
