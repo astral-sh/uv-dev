@@ -409,7 +409,7 @@ fn check_python_version() {
     ----- stderr -----
     Checked 1 package in [TIME]
     Found 1 incompatibility
-    The package `urllib3` requires Python >=3.8, but `3.12.[X]` is installed
+    The package `urllib3` requires Python >=3.8, but the target is Python `3.7.0`
     "
     );
 }

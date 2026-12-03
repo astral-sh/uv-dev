@@ -60,13 +60,13 @@ use crate::comma::CommaSeparatedRequirements;
 use crate::{
     AddArgs, AuditArgs, AuditCommonArgs, AuditOutputFormat, AuthLoginArgs, AuthLogoutArgs,
     AuthTokenArgs, ColorChoice, DependencyConstraintsArgs, ExternalCommand, GlobalArgs, InitArgs,
-    ListFormat, LockArgs, LockOutputFormat, Maybe, MetadataArgs, PipCheckArgs, PipCompileArgs,
-    PipFreezeArgs, PipInstallArgs, PipInstallFormat, PipListArgs, PipShowArgs, PipSyncArgs,
-    PipTreeArgs, PipUninstallArgs, ProjectDependencyGroupsArgs, PythonFindArgs, PythonInstallArgs,
+    ListFormat, LockArgs, Maybe, MetadataArgs, PipCheckArgs, PipCompileArgs, PipFreezeArgs,
+    PipInstallArgs, PipInstallFormat, PipListArgs, PipShowArgs, PipSyncArgs, PipTreeArgs,
+    PipUninstallArgs, ProjectDependencyGroupsArgs, PythonFindArgs, PythonInstallArgs,
     PythonListArgs, PythonListFormat, PythonPinArgs, PythonUninstallArgs, PythonUpgradeArgs,
-    RemoveArgs, RunArgs, SyncArgs, SyncFormat, ToolAuditArgs, ToolDirArgs, ToolInstallArgs,
-    ToolListArgs, ToolRunArgs, ToolUninstallArgs, TreeArgs, TreeFormat, UpgradeArgs, VenvArgs,
-    VersionArgs, VersionBumpSpec, VersionFormat,
+    RemoveArgs, ReportOutputFormat, RunArgs, SyncArgs, SyncFormat, ToolAuditArgs, ToolDirArgs,
+    ToolInstallArgs, ToolListArgs, ToolRunArgs, ToolUninstallArgs, TreeArgs, TreeFormat,
+    UpgradeArgs, VenvArgs, VersionArgs, VersionBumpSpec, VersionFormat,
 };
 use crate::{
     AuthorFrom, BuildArgs, BuildOptionsArgs, CheckArgs, ExcludeNewerArgs, ExportArgs, FormatArgs,
@@ -1972,7 +1972,7 @@ impl SyncSettings {
 #[derive(Debug, Clone)]
 pub struct LockSettings {
     pub lock_check: LockCheck,
-    pub output_format: LockOutputFormat,
+    pub output_format: ReportOutputFormat,
     pub frozen: Option<FrozenSource>,
     pub dry_run: DryRun,
     pub script: Option<PathBuf>,
@@ -4116,6 +4116,7 @@ impl PipTreeSettings {
 /// The resolved settings to use for a `pip check` invocation.
 #[derive(Debug, Clone)]
 pub struct PipCheckSettings {
+    pub output_format: ReportOutputFormat,
     pub settings: PipSettings,
 }
 
@@ -4127,6 +4128,7 @@ impl PipCheckSettings {
         environment: EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let PipCheckArgs {
+            output_format,
             python,
             system,
             no_system,
@@ -4135,6 +4137,7 @@ impl PipCheckSettings {
         } = args;
 
         Ok(Self {
+            output_format,
             settings: PipSettings::combine(
                 PipOptions {
                     python: python.and_then(Maybe::into_option),

@@ -162,13 +162,13 @@ impl From<&Interpreter> for PythonReport {
 
 impl PythonReport {
     /// Return the path to the Python executable.
-    pub fn path(&self) -> &Path {
+    fn path(&self) -> &Path {
         self.path.as_ref()
     }
 
     /// Set the path to the Python executable.
     #[must_use]
-    pub fn with_path(mut self, path: PortablePathBuf) -> Self {
+    fn with_path(mut self, path: PortablePathBuf) -> Self {
         self.path = path;
         self
     }
@@ -1552,5 +1552,39 @@ impl Metadata {
 
     pub fn write_json(&self, writer: impl std::io::Write) -> Result<(), MetadataError> {
         Ok(serde_json::to_writer_pretty(writer, self)?)
+    }
+}
+
+/// The Python environment inspected by a command.
+#[derive(serde::Serialize, Debug)]
+pub struct EnvironmentReport {
+    /// The path to the environment.
+    path: PortablePathBuf,
+    /// The Python interpreter for the environment.
+    python: PythonReport,
+}
+
+impl From<&PythonEnvironment> for EnvironmentReport {
+    fn from(env: &PythonEnvironment) -> Self {
+        Self {
+            python: PythonReport::from(env.interpreter()),
+            path: env.root().into(),
+        }
+    }
+}
+
+impl EnvironmentReport {
+    pub fn path(&self) -> &Path {
+        self.path.as_ref()
+    }
+    /// Set the path for this environment report.
+    #[must_use]
+    pub fn with_path(mut self, path: PortablePathBuf) -> Self {
+        if let Ok(python_path) = self.python.path().strip_prefix(self.path) {
+            let new_path = path.as_ref().to_path_buf().join(python_path);
+            self.python = self.python.with_path(new_path.as_path().into());
+        }
+        self.path = path;
+        self
     }
 }

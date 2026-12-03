@@ -9,7 +9,7 @@ use uv_cache::{Cache, Refresh};
 use uv_client::BaseClientBuilder;
 use uv_command_support::{ExitStatus, Printer, UvError};
 use uv_configuration::{
-    ActiveEnvironment, Concurrency, DependencyGroupsWithDefaults, DryRun, LockOutputFormat,
+    ActiveEnvironment, Concurrency, DependencyGroupsWithDefaults, DryRun, ReportOutputFormat,
 };
 use uv_dispatch::UniversalState;
 use uv_environment_operations::{
@@ -42,7 +42,7 @@ use crate::lock_report::LockReport;
 pub async fn lock(
     project_dir: &Path,
     lock_check: LockCheck,
-    output_format: LockOutputFormat,
+    output_format: ReportOutputFormat,
     frozen: Option<FrozenSource>,
     dry_run: DryRun,
     refresh: Refresh,
@@ -62,8 +62,8 @@ pub async fn lock(
     preview: Preview,
 ) -> anyhow::Result<ExitStatus> {
     let mut report = match output_format {
-        LockOutputFormat::Text => None,
-        LockOutputFormat::Json => {
+        ReportOutputFormat::Text => None,
+        ReportOutputFormat::Json => {
             if !preview.is_enabled(PreviewFeature::JsonOutput) {
                 warn_user!(
                     "The `--output-format json` option is experimental and the schema may change without warning. Pass `--preview-features {}` to disable this warning.",
