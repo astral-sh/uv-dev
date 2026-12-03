@@ -37,12 +37,15 @@ use uv_threads::min_stack_size;
 use uv_version::version;
 use uv_warnings::warn_user_once_with_chain;
 
-use crate::error::WrappedReqwestError;
+use crate::error::{WrappedReqwestError, ensure_successful_response};
 use crate::linehaul::LineHaul;
 use crate::middleware::{AzureStorageMiddleware, OfflineMiddleware, StatusCodeMiddleware};
 use crate::retry::redact_request_url;
 use crate::tls::{Certificates, read_identity};
-use crate::{Connectivity, MetadataRangeRequest, RetriableError, RetryState, UvRetryMiddleware};
+use crate::{
+    Connectivity, FileFetchError, MetadataRangeRequest, RetriableError, RetryState,
+    UvRetryMiddleware,
+};
 
 pub const DEFAULT_RETRIES: u32 = 3;
 
@@ -819,6 +822,18 @@ enum Security {
 impl BaseClient {
     pub(crate) fn cache_read_runtime(&self) -> &tokio::runtime::Runtime {
         self.cache_read_runtime.get()
+    }
+
+    /// Fetch a text file, reporting HTTP status and transfer errors with sanitized URLs.
+    pub async fn fetch_text(&self, url: &SafeUrl) -> Result<String, FileFetchError> {
+        let response = self
+            .for_host(url)
+            .get(url.clone())
+            .send()
+            .await
+            .map_err(WrappedReqwestError::with_retry_context)?;
+        ensure_successful_response(&response)?;
+        Ok(response.text().await.map_err(WrappedReqwestError::from)?)
     }
 
     /// Selects the appropriate client based on the host's trustworthiness.

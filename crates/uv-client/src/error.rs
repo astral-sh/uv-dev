@@ -641,6 +641,33 @@ impl ErrorKind {
     }
 }
 
+/// A request or status error while fetching a remote file.
+#[derive(Debug, thiserror::Error)]
+pub enum FileFetchError {
+    #[error(transparent)]
+    Request(#[from] WrappedReqwestError),
+    #[error("Unexpected HTTP status ({status}) for URL ({url})")]
+    UnexpectedStatus {
+        status: http::StatusCode,
+        url: Box<ReportUrl>,
+    },
+}
+
+/// Require a 2xx response before trusting the body of a remote file.
+/// A redirect can reach the caller when the server omits its location.
+pub(crate) fn ensure_successful_response(response: &Response) -> Result<(), FileFetchError> {
+    response
+        .error_for_status_ref()
+        .map_err(WrappedReqwestError::from)?;
+    if !response.status().is_success() {
+        return Err(FileFetchError::UnexpectedStatus {
+            status: response.status(),
+            url: Box::new(SafeUrl::ref_cast(response.url()).to_report_url()),
+        });
+    }
+    Ok(())
+}
+
 /// The cause of a failed HTTP request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequestFailureKind {
@@ -653,6 +680,9 @@ impl RequestFailureKind {
     /// Identify a request failure wrapped by the client, middleware, or a stream adapter.
     pub fn from_error(error: &(dyn std::error::Error + 'static)) -> Option<Self> {
         let error = request_cause(error);
+        if let Some(FileFetchError::UnexpectedStatus { status, .. }) = error.downcast_ref() {
+            return Some(Self::HttpStatus(*status));
+        }
         if let Some(error) = error.downcast_ref::<AsyncHttpRangeReaderError>() {
             return match error {
                 AsyncHttpRangeReaderError::ContentRangeMissing
@@ -701,6 +731,9 @@ fn is_wheel_request_error(source: &std::io::Error) -> bool {
 fn request_cause<'a>(
     error: &'a (dyn std::error::Error + 'static),
 ) -> &'a (dyn std::error::Error + 'static) {
+    if let Some(FileFetchError::Request(request)) = error.downcast_ref() {
+        return request_cause(request);
+    }
     if let Some(io) = error.downcast_ref::<std::io::Error>()
         && let Some(inner) = io.get_ref()
     {

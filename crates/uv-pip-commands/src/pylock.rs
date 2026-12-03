@@ -63,10 +63,7 @@ pub(crate) async fn read_pylock_toml(
             uv_fs::read_stdin_to_string_transcode()?,
         ),
         RequirementsInput::Remote(url) => {
-            let client = client_builder.build()?;
-            let response = client.for_host(url).get(url.clone()).send().await?;
-            response.error_for_status_ref()?;
-            let content = response.text().await?;
+            let content = client_builder.build()?.fetch_text(url).await?;
             (std::env::current_dir()?, content)
         }
         RequirementsInput::Local(path) => {
