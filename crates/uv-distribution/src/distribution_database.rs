@@ -21,7 +21,8 @@ use uv_cache::{ArchiveFileId, ArchiveId, Cache, CacheBucket, CacheEntry, WheelCa
 use uv_cache_info::{CacheInfo, Timestamp};
 use uv_client::{
     CacheControl, CachedClientError, Connectivity, DataWithCachePolicy,
-    ErrorKind as ClientErrorKind, RegistryClient, RequestBuilder, RetryState,
+    ErrorKind as ClientErrorKind, RegistryClient, RequestBuilder, RequestFailureKind, RetryState,
+    distribution_read_error,
 };
 use uv_distribution_filename::WheelFilename;
 use uv_distribution_types::{
@@ -158,22 +159,6 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             builder: self.builder.with_reporter(reporter.clone()),
             reporter: Some(reporter),
             ..self
-        }
-    }
-
-    /// Handle a specific `reqwest` error, and convert it to [`io::Error`].
-    fn handle_response_errors(&self, err: reqwest::Error) -> io::Error {
-        if err.is_timeout() {
-            // Assumption: The connect timeout with the 10s default is not the culprit.
-            io::Error::new(
-                io::ErrorKind::TimedOut,
-                format!(
-                    "Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: {}s).",
-                    self.client.unmanaged.read_timeout().as_secs()
-                ),
-            )
-        } else {
-            io::Error::other(err)
         }
     }
 
@@ -878,7 +863,9 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
 
                 let reader = response
                     .bytes_stream()
-                    .map_err(|err| self.handle_response_errors(err))
+                    .map_err(|err| {
+                        distribution_read_error(err, self.client.unmanaged.read_timeout())
+                    })
                     .into_async_read();
 
                 // Create a hasher for each hash algorithm.
@@ -1261,7 +1248,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
 
             let reader = response
                 .bytes_stream()
-                .map_err(|err| self.handle_response_errors(err))
+                .map_err(|err| distribution_read_error(err, self.client.unmanaged.read_timeout()))
                 .into_async_read();
             let mut hasher = uv_extract::hash::HashReader::new(reader.compat(), &mut hashers);
 
@@ -1274,13 +1261,9 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
                     // progress once the download is complete, before the wheel is unzipped.
                     let mut reader = ProgressReader::new(&mut hasher, progress, &**reporter);
 
-                    tokio::io::copy(&mut reader, &mut writer)
-                        .await
-                        .map_err(Error::CacheWrite)
+                    tokio::io::copy(&mut reader, &mut writer).await
                 }
-                None => tokio::io::copy(&mut hasher, &mut writer)
-                    .await
-                    .map_err(Error::CacheWrite),
+                None => tokio::io::copy(&mut hasher, &mut writer).await,
             };
 
             bytes_retrieved += hasher.bytes_read();
@@ -1319,14 +1302,16 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
                     //
                     // Observe that we don't return this error; we bind it for handling
                     // below.
-                    Error::CacheWrite(io::Error::new(
+                    Error::ReadWheelResponse(io::Error::new(
                         io::ErrorKind::UnexpectedEof,
                         "Range response did not complete the download",
                     ))
                 }
-                // Draining the response failed, potentially because the connection was interrupted.
-                // Like above, we don't return this error until we know how we want to treat it.
-                Err(err) => err,
+                // `copy` can fail on either the HTTP reader or the local file writer.
+                Err(err) => match RequestFailureKind::from_error(&err) {
+                    Some(_) => Error::ReadWheelResponse(err),
+                    None => Error::CacheWrite(err),
+                },
             };
 
             // At this point we have *some* error state: either a synthetic error (from a

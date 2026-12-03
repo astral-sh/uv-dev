@@ -62,6 +62,8 @@ pub enum Error {
     Client(#[from] uv_client::Error),
     #[error(transparent)]
     ClientBuild(#[from] uv_client::ClientBuildError),
+    #[error("Failed to read the wheel response")]
+    ReadWheelResponse(#[source] std::io::Error),
 
     // Cache writing error
     #[error("Failed to read from the distribution cache")]
@@ -343,7 +345,8 @@ impl Error {
             Self::Reqwest(error) => error.is_user_failure(),
             Self::Client(error) => error.is_user_failure(),
             Self::ClientBuild(error) => error.is_user_failure(),
-            Self::CacheRead(_)
+            Self::ReadWheelResponse(_)
+            | Self::CacheRead(_)
             | Self::CacheWrite(_)
             | Self::CacheLock(_)
             | Self::CacheDecode(_)

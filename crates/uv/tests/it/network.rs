@@ -1161,6 +1161,55 @@ async fn retry_read_timeout_index() {
     ");
 }
 
+/// A vulnerability record can be interrupted after a successful batch query.
+#[cfg(feature = "test-python")]
+#[test]
+fn audit_interrupted_vulnerability_record() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_http_retries("0");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+            [project]
+            name = "example"
+            version = "0.1.0"
+            requires-python = ">=3.12"
+            dependencies = ["simple-launcher==0.1.0"]
+        "#})?;
+
+    let (server, _guard) = streaming_server(|request| {
+        let response = hyper::Response::builder();
+        match request.uri().path() {
+            "/v1/querybatch" => {
+                let batch = json!({ "results": [{ "vulns": [{ "id": "PYSEC-2026-0001" }] }] });
+                response.body(http_body_util::Full::new(Bytes::from(batch.to_string())).boxed())
+            }
+            "/v1/vulns/PYSEC-2026-0001" => response
+                .header(CONTENT_LENGTH, "100")
+                .body(delayed_body(Bytes::from_static(b"{"), Duration::ZERO)),
+            _ => response
+                .status(StatusCode::NOT_FOUND)
+                .body(http_body_util::Empty::new().boxed()),
+        }
+    });
+
+    uv_snapshot!(context.filters(), context.audit()
+        .args(["--preview-features", "audit", "--no-index", "--find-links"])
+        .arg(context.workspace_root.join("test/links"))
+        .arg("--service-url")
+        .arg(server), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    error: Failed to download vulnerability record `PYSEC-2026-0001` from OSV
+      cause: error decoding response body for url (http://[LOCALHOST]/v1/vulns/PYSEC-2026-0001)
+      cause: request or response body error
+      cause: error reading a body from connection
+      cause: end of file before message length reached
+    ");
+    Ok(())
+}
+
 #[tokio::test]
 async fn retry_read_timeout_python_downloads_json() {
     let context = uv_test::test_context!("3.12").with_fast_http_retry();
@@ -1433,7 +1482,7 @@ fn assert_wheel_download_timeout(
         Resolved 1 package in [TIME]
         WARN Streaming failed for `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`; downloading wheel to disk (I/O operation failed during extraction)
         error: Failed to download `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`
-          cause: Failed to write to the distribution cache
+          cause: Failed to read the wheel response
           cause: Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: [TIME]).
         ");
     }
@@ -1566,7 +1615,7 @@ fn direct_url_invalid_range_does_not_bypass_retry() {
     WARN Streaming failed for `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`; downloading wheel to disk (I/O operation failed during extraction)
     WARN Invalid range request response from server that declares HTTP range request support, abandoning resumed download: http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl
     error: Failed to download `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`
-      cause: Failed to write to the distribution cache
+      cause: Failed to read the wheel response
       cause: Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: [TIME]).
     ");
     assert_eq!(requests.full.load(Ordering::Relaxed), 3);
