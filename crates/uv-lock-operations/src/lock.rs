@@ -37,8 +37,8 @@ use uv_workspace::WorkspaceCache;
 
 use crate::lock_target::find_lock_format_error;
 use crate::{
-    LockError, LockMismatchReason, LockTarget, LockValidationError, MissingLockfileSource,
-    ValidatedLock,
+    LockError, LockMismatchReason, LockReporter, LockTarget, LockValidationError,
+    MissingLockfileSource, ValidatedLock,
 };
 
 /// The result of running a lock operation.
@@ -114,6 +114,7 @@ pub struct LockOperation<'env> {
     refresh: Option<&'env Refresh>,
     allow_preview_downgrade: bool,
     check_lockfile_contents: bool,
+    reporter: Option<&'env mut dyn LockReporter>,
     settings: &'env ResolverSettings,
     client_builder: &'env BaseClientBuilder<'env>,
     state: &'env UniversalState,
@@ -146,6 +147,7 @@ impl<'env> LockOperation<'env> {
             refresh: None,
             allow_preview_downgrade: false,
             check_lockfile_contents: false,
+            reporter: None,
             settings,
             client_builder,
             state,
@@ -193,12 +195,21 @@ impl<'env> LockOperation<'env> {
         self
     }
 
+    /// Report structured diagnostics while validating the existing lockfile.
+    #[must_use]
+    pub fn with_reporter(mut self, reporter: Option<&'env mut dyn LockReporter>) -> Self {
+        self.reporter = reporter;
+        self
+    }
+
     /// Perform a [`LockOperation`].
     pub async fn execute(self, target: LockTarget<'_>) -> Result<LockResult, LockError> {
         if !matches!(&self.mode, LockMode::Frozen(_)) {
             target.validate_upgrade_groups(&self.settings.upgrade)?;
         }
 
+        let noop = &mut ();
+        let reporter = self.reporter.unwrap_or(noop);
         match self.mode {
             LockMode::Frozen(source) => {
                 // Read the existing lockfile, but don't attempt to lock the project.
@@ -234,6 +245,7 @@ impl<'env> LockOperation<'env> {
                     LockInput::Parsed(existing),
                     self.mode,
                     check_lockfile_contents,
+                    reporter,
                     self.constraints,
                     self.first_party_exclusions,
                     self.refresh,
@@ -299,6 +311,7 @@ impl<'env> LockOperation<'env> {
                     existing,
                     self.mode,
                     check_lockfile_contents,
+                    reporter,
                     self.constraints,
                     self.first_party_exclusions,
                     self.refresh,
@@ -334,6 +347,7 @@ async fn do_lock(
     input: LockInput,
     mode: LockMode<'_>,
     check_lockfile_contents: Option<String>,
+    reporter: &mut dyn LockReporter,
     external: Vec<NameRequirementSpecification>,
     first_party_exclusions: BTreeSet<PackageName>,
     refresh: Option<&Refresh>,
@@ -348,6 +362,16 @@ async fn do_lock(
     preview: Preview,
 ) -> Result<(LockResult, Option<LockMismatchReason>), LockError> {
     let start = std::time::Instant::now();
+
+    let missing = matches!(input, LockInput::Missing);
+    let existing_lock = match input {
+        LockInput::Parsed(lock) => Some(lock),
+        LockInput::Discarded => None,
+        LockInput::Missing => {
+            reporter.missing();
+            None
+        }
+    };
 
     // Extract the project settings.
     let ResolverSettings {
@@ -702,11 +726,6 @@ async fn do_lock(
         .artifact_environments(artifact_environments.clone())
         .minimum_libc_version(minimum_libc_version)
         .build();
-    let missing = matches!(input, LockInput::Missing);
-    let existing_lock = match input {
-        LockInput::Parsed(lock) => Some(lock),
-        LockInput::Missing | LockInput::Discarded => None,
-    };
 
     // Checking an existing lockfile may build metadata and install build dependencies. Verify any
     // artifacts recorded in that lockfile, including for an ordinary unlocked command.
@@ -890,6 +909,15 @@ async fn do_lock(
     } else {
         None
     };
+
+    if let Some(
+        ValidatedLock::Unusable(_, reason)
+        | ValidatedLock::Preferable(_, reason)
+        | ValidatedLock::Versions(_, reason),
+    ) = &existing_lock
+    {
+        reporter.mismatch(reason);
+    }
 
     match existing_lock {
         // A known-invalid selection can be reported in locked mode without resolving again.
@@ -1120,6 +1148,7 @@ async fn do_lock(
                     None if missing => LockResult::Created(lock),
                     None => LockResult::Replaced(lock),
                 };
+                reporter.resolved(&result);
                 Ok((result, reason))
             }
         }

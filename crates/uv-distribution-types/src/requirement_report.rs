@@ -2,6 +2,7 @@ use std::fmt::{self, Display};
 use std::path::Path;
 
 use itertools::Itertools;
+use serde::Serialize;
 use uv_fs::PortablePathBuf;
 use uv_git_types::{GitOid, GitReference, GitUrl};
 use uv_normalize::{ExtraName, GroupName, PackageName};
@@ -12,11 +13,14 @@ use uv_redacted::{ReportUrl, SafeUrl};
 use crate::{Requirement, RequirementSource};
 
 /// A requirement and its source for command output.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct RequirementReport {
     name: PackageName,
+    #[serde(skip_serializing_if = "<[ExtraName]>::is_empty")]
     extras: Box<[ExtraName]>,
+    #[serde(skip_serializing_if = "<[GroupName]>::is_empty")]
     groups: Box<[GroupName]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     marker: Option<String>,
     source: RequirementSourceReport,
 }
@@ -73,21 +77,27 @@ impl From<&Requirement> for RequirementReport {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
 enum RequirementSourceReport {
     Registry {
         specifier: VersionSpecifiers,
+        #[serde(skip_serializing_if = "Option::is_none")]
         index: Option<ReportUrl>,
     },
     Url {
         url: ReportUrl,
+        #[serde(skip_serializing_if = "Option::is_none")]
         subdirectory: Option<PortablePathBuf>,
     },
     Git {
         url: ReportUrl,
         reference: GitReference,
+        #[serde(skip_serializing_if = "Option::is_none")]
         commit: Option<GitOid>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         subdirectory: Option<PortablePathBuf>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         path: Option<PortablePathBuf>,
         lfs: bool,
     },
