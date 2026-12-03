@@ -4,13 +4,21 @@ Issue: astral-sh/uv#23465
 
 Classification: enhancement
 
+Status: closed as not planned on December 3, 2026.
+
 ## Summary
 
 The reporter asks for a targeted refresh of uv's Rust lockfile so dependency scanners stop flagging GHSA-xv35-xp83-5wrf. The uv 0.13.10 tag and `main` both still pin `aws-lc-rs` 1.18.0 and `aws-lc-sys` 0.44.0. No existing item was found that tracks this advisory or updates both crates to patched versions. The closest precedents are scanner-driven reports about other transitive dependencies, including a merged lockfile-only update for `rustls-webpki`.
 
 The reporter also requests a separate `url` 2.5.8 → 2.5.9 lockfile update for RUSTSEC-2026-0592. The Dependency Dashboard already lists that bump; the source reviewed did not show uv calling the affected API.
 
+## Maintainer decision
+
+The maintainer assessed that uv does not use the AWS-LC PKCS#7 path affected by GHSA-xv35-xp83-5wrf and recommended reporting scanner alerts to the vendor as false positives for uv. This concerns reachability in uv, not whether the pinned library versions are affected upstream. The issue was closed as not planned, and `main` still pinned `aws-lc-rs` 1.18.0 and `aws-lc-sys` 0.44.0 at the time of the status check. The reply did not address the separate `url` advisory; `main` still pinned `url` 2.5.8.
+
 ## Draft response
+
+Historical triage draft, retained for context. The maintainer decision supersedes its proposed next step.
 
 Thanks for checking reachability. uv 0.13.10 and `main` still pin `aws-lc-rs` 1.18.0 and `aws-lc-sys` 0.44.0, both listed in the advisory. The dependency code we checked does not use the affected streaming decryption path, so the scanner finding does not establish a vulnerability in uv. The next step is a routine, targeted `Cargo.lock` refresh and verification that it picks up both patched crates. A manifest change does not appear necessary, and no release is confirmed for the bump.
 
@@ -29,7 +37,7 @@ This is an enhancement: the upstream vulnerability and the affected dependency p
 - AWS's advisory GHSA-xv35-xp83-5wrf (CVE-2026-134056), published November 23, 2026, lists the pinned versions as affected and identifies `aws-lc-rs` 1.18.1 on the 1.18 line and `aws-lc-sys` 0.45.0 as patched. It concerns repeated padded-block streaming decryption, not ordinary TLS use merely because AWS-LC is present.
 - The uv 0.13.10 release was published November 24, 2026. Its tagged `Cargo.lock` and the `main` lockfile checked on November 30, 2026 list `rustls` 0.23.46, `rustls-webpki` 0.103.16, and `quinn-proto` 0.11.18 as the only direct dependents of `aws-lc-rs`. Only `aws-lc-rs` depends directly on `aws-lc-sys`.
 - The locked crates' published sources did not show use of `StreamingDecryptingKey` or direct calls to `EVP_DecryptUpdate`. Rustls's CBC ticket code uses the one-shot `PaddedBlockDecryptingKey::decrypt` API. The lockfile alone does not establish which code is compiled or reachable, and the report's claim about scanner coverage across binaries was not independently verified.
-- The published manifests allow the patched version: `rustls` and `rustls-webpki` accept `aws-lc-rs` 1.18.1 under `^1.18`, and `quinn-proto` accepts it under `^1.9`. `aws-lc-rs` 1.18.1 declares `aws-lc-sys` 0.45.0 for the non-FIPS backend. For a follow-up patch, try `cargo update -p aws-lc-rs --precise 1.18.1` and verify that both resolved versions are patched and the diff is limited to the targeted refresh. The update was not run during triage.
+- The published manifests allow the patched version: `rustls` and `rustls-webpki` accept `aws-lc-rs` 1.18.1 under `^1.18`, and `quinn-proto` accepts it under `^1.9`. `aws-lc-rs` 1.18.1 declares `aws-lc-sys` 0.45.0 for the non-FIPS backend. If a future lockfile refresh is pursued, `cargo update -p aws-lc-rs --precise 1.18.1` is a targeted starting point; verify that both resolved versions are patched and the diff is limited to the refresh. The update was not run during triage.
 
 ## Separate `url` update
 
