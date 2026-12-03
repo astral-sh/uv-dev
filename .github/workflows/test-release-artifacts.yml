@@ -3,6 +3,10 @@ name: Test release artifacts
 
 on:
   workflow_call:
+    outputs:
+      prepared-release:
+        description: Artifact ID of the generated GitHub assets and manifest.
+        value: ${{ jobs.github-assets.outputs.artifact }}
     inputs:
       assembled-artifacts:
         description: JSON outputs from release assembly. Omit to test build artifacts.

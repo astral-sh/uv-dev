@@ -162,7 +162,7 @@ native-auth = []
 performance = ["performance-memory-allocator"]
 performance-memory-allocator = ["dep:uv-performance-memory-allocator"]
 
-# Adds self-update functionality. This feature is only enabled for uv's cargo-dist installer
+# Adds self-update functionality. This feature is only enabled for standalone uv distributions
 # and should be left unselected when building uv for package managers.
 self-update = ["axoupdater", "dep:same-file", "dep:semver", "dep:uv-dirs", "uv-cli/self-update"]
 
@@ -220,9 +220,6 @@ windows-gui-bin = []
 # without building it in production.
 # The uv-publish dev-dependency enables HTTP for trusted-publishing integration tests.
 ignored = ["uv-publish", "uv-test"]
-
-[package.metadata.dist]
-dist = true
 
 [[bin]]
 name = "uvw"
