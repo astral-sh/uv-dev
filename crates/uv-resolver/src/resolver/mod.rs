@@ -1332,10 +1332,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             }
 
             let incompatible_tag = if filename.variant().is_some()
-                && (!uv_preview::is_enabled(PreviewFeature::WheelVariants)
-                    || env.marker_environment().is_none())
+                && !uv_preview::is_enabled(PreviewFeature::WheelVariants)
             {
-                // Universal lockfiles cannot yet record wheel variants from direct URLs.
                 Some(IncompatibleTag::Variant)
             } else if !python_requirement.target().matches_wheel_tag(filename) {
                 Some(IncompatibleTag::AbiPythonVersion)
@@ -1376,11 +1374,11 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
         if let Dist::Built(wheel) = dist
             && let Some(label) = wheel.wheel_filename().variant().cloned()
-            && let Some(tags) = &self.tags
             && let Some(variant) = requests.read_wheel_variant(wheel)?
         {
-            let unavailable = match variant {
-                Ok(variant) => {
+            let unavailable = match (variant, &self.tags) {
+                (Ok(_), None) => None,
+                (Ok(variant), Some(tags)) => {
                     let supported = supported_variant_properties(
                         &variant,
                         tags.python_platform(),
@@ -1395,7 +1393,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             ))
                         })
                 }
-                Err(reason) => Some(self.record_unavailable_metadata(name, version, &reason)),
+                (Err(reason), _) => Some(self.record_unavailable_metadata(name, version, &reason)),
             };
             if let Some(reason) = unavailable {
                 return Ok(Some(ResolverVersion::Unavailable(version.clone(), reason)));

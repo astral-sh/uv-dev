@@ -13,6 +13,7 @@ use wiremock::matchers::{basic_auth, body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use uv_cache::CacheBucket;
+use uv_distribution_types::PEP_825_SCHEMA;
 use uv_fs::Simplified;
 use uv_lock::Lock;
 use uv_redacted::SafeUrl;
@@ -49,6 +50,54 @@ fn sync() -> Result<()> {
 
     assert!(context.temp_dir.child("uv.lock").exists());
 
+    Ok(())
+}
+
+#[test]
+fn sync_direct_variant_wheel() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let metadata = json!({
+        "$schema": PEP_825_SCHEMA,
+        "default-priorities": { "namespace": ["x86_64"] },
+        "variants": { "null": {} }
+    })
+    .to_string();
+    let (filename, wheel) = WheelBuilder::new(&"ok".parse()?, &"1.0.0".parse()?)
+        .variant(&"null".parse()?, &metadata)
+        .build();
+    context.temp_dir.child(&filename).write_binary(&wheel)?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["ok"]
+
+        [tool.uv]
+        preview-features = ["wheel-variants"]
+        [tool.uv.sources]
+        ok = {{ path = "{filename}" }}
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.export()
+        .args(["--frozen", "--format", "pylock.toml"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Package `ok` resolved to a wheel variant, which pylock.toml export does not support
+    ");
+    uv_snapshot!(context.filters(), context.sync().arg("--frozen"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Installed 1 package in [TIME]
+     + ok==1.0.0 (from file://[TEMP_DIR]/ok-1.0.0-py3-none-any-null.whl)
+    ");
     Ok(())
 }
 

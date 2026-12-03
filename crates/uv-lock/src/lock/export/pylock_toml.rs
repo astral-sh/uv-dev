@@ -791,6 +791,19 @@ impl<'lock> PylockToml {
         for node in nodes {
             let package = node.package;
 
+            // pylock.toml cannot describe the properties required by variant wheels.
+            if package.sdist.is_none()
+                && !package.wheels.is_empty()
+                && package
+                    .wheels
+                    .iter()
+                    .all(|wheel| wheel.filename.variant().is_some())
+            {
+                return Err(PylockTomlErrorKind::WheelVariantUnsupported(
+                    package.id.name.clone(),
+                ));
+            }
+
             // Extract the `packages.wheels` field.
             //
             // This field only includes wheels from a registry. Wheels included via direct URL or

@@ -7743,8 +7743,13 @@ impl Package {
 
         let mut best: Option<(WheelPriority, usize)> = None;
         for (i, wheel) in self.wheels.iter().enumerate() {
+            if let Source::Registry(_) = &self.id.source
+                && wheel.filename.variant().is_some()
+            {
+                continue;
+            }
             let TagCompatibility::Compatible(tag_priority) =
-                wheel.filename.compatibility(tag_policy.tags())
+                wheel.filename.tag_compatibility(tag_policy.tags())
             else {
                 continue;
             };
