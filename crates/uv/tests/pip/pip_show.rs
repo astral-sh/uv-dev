@@ -12,6 +12,47 @@ use uv_static::EnvVars;
 use uv_test::copy_dir_ignore;
 use uv_test::uv_snapshot;
 
+#[test]
+#[cfg(all(unix, feature = "test-python"))]
+fn show_unreadable_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let metadata = context
+        .site_packages()
+        .join("project-1.0.dist-info/METADATA");
+    fs_err::create_dir_all(metadata)?;
+
+    uv_snapshot!(context.filters(), context.pip_show().arg("project"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: failed to read from file `[SITE_PACKAGES]/project-1.0.dist-info/METADATA`: Is a directory (os error 21)
+    ");
+    Ok(())
+}
+
+/// A second installation with the same name can also contribute to `Required-by`.
+#[test]
+#[cfg(all(unix, feature = "test-python"))]
+fn show_unreadable_consumer_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let packages = ChildPath::new(context.site_packages());
+    packages
+        .child("project-1.0.dist-info/METADATA")
+        .write_str("Metadata-Version: 2.1\nName: project\nVersion: 1.0\n")?;
+    packages
+        .child("consumer-1.0.dist-info/METADATA")
+        .write_str(
+            "Metadata-Version: 2.1\nName: consumer\nVersion: 1.0\nRequires-Dist: project\n",
+        )?;
+    fs_err::create_dir_all(packages.child("consumer-2.0.dist-info/METADATA"))?;
+
+    uv_snapshot!(context.filters(), context.pip_show().arg("project"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: failed to read from file `[SITE_PACKAGES]/consumer-2.0.dist-info/METADATA`: Is a directory (os error 21)
+    ");
+    Ok(())
+}
+
 /// Each version has its own requirements. A consumer of either version contributes once.
 #[test]
 #[cfg(feature = "test-python")]
