@@ -3288,6 +3288,44 @@ async fn lock_sdist_registry_missing_index_locked_hash_mismatch() -> Result<()> 
     Ok(())
 }
 
+/// An archive fetched with an explicit root subdirectory can be installed from its lock offline.
+#[cfg(feature = "test-universal")]
+#[tokio::test]
+async fn lock_sdist_url_root_subdirectory_round_trip() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let name = "demo-pkg".parse()?;
+    let server = PackageServer::new(&name).await;
+    let filename = "demo_pkg-1.0.0.tar.gz";
+    let archive = generate_source_archive(&name, &"1.0.0".parse()?, "", None)?;
+    server.serve(filename, &archive, None).await;
+    let url = server.file_url(filename);
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["demo-pkg @ {url}#subdirectory=."]
+    "#})?;
+    context.lock().arg("--no-index").assert().success();
+
+    uv_snapshot!(context.filters(), context.lock().args(["--check", "--offline"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.sync().args(["--frozen", "--offline"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + demo-pkg==1.0.0 (from http://[LOCALHOST]/demo_pkg-1.0.0.tar.gz#subdirectory=.)
+    ");
+    Ok(())
+}
+
 /// A root subdirectory must retain the archive's trusted hash after lockfile normalization.
 #[cfg(feature = "test-universal")]
 #[tokio::test]
