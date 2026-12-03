@@ -13,11 +13,15 @@ use wiremock::matchers::{basic_auth, header_exists, header_regex, method, path};
 use wiremock::{Match, Mock, MockServer, Request, ResponseTemplate};
 
 use uv_cache::Cache;
-use uv_client::{BaseClientBuilder, MetadataRangeRequest, RegistryClientBuilder};
+use uv_client::{BaseClientBuilder, Connectivity, MetadataRangeRequest, RegistryClientBuilder};
 use uv_distribution_filename::WheelFilename;
-use uv_distribution_types::{BuiltDist, DirectUrlBuiltDist, IndexCapabilities};
+use uv_distribution_types::{
+    BuiltDist, DirectUrlBuiltDist, FileLocation, IndexCapabilities, IndexUrl,
+};
+use uv_extract::hash::Hasher;
 use uv_git::GitResolver;
 use uv_pep508::VerbatimUrl;
+use uv_pypi_types::{HashAlgorithm, HashDigest, HashDigests};
 use uv_redacted::SafeUrl;
 
 #[tokio::test]
@@ -54,6 +58,47 @@ async fn remote_metadata_with_and_without_cache() -> Result<()> {
         assert_eq!(metadata.version.to_string(), "1.0.0");
     }
 
+    Ok(())
+}
+
+/// If the index omits the hash for `variants.json`, an offline request with the locked hash
+/// can still reuse the cached file.
+#[tokio::test]
+async fn offline_variant_metadata_with_locked_hash() -> Result<()> {
+    let server = MockServer::start().await;
+    let metadata = r#"{"variants":{"null":{}}}"#;
+    Mock::given(method("GET"))
+        .and(path("/ok-1.0.0-variants.json"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(metadata)
+                .insert_header("cache-control", "max-age=3600"),
+        )
+        .mount(&server)
+        .await;
+
+    let cache = Cache::temp()?.init().await?;
+    let name = "ok".parse()?;
+    let index = IndexUrl::from_str(&server.uri())?;
+    let url = SafeUrl::parse(&format!("{}/ok-1.0.0-variants.json", server.uri()))?;
+    let location = FileLocation::absolute(url.into());
+    let client = RegistryClientBuilder::new(BaseClientBuilder::default(), cache.clone()).build()?;
+    let bytes = client
+        .fetch_variants_json(&name, &location, &HashDigests::empty(), &index)
+        .await?;
+
+    let mut hasher = Hasher::from(HashAlgorithm::Sha256);
+    hasher.update(&bytes);
+    let hashes = HashDigests::from(HashDigest::from(hasher));
+    let offline = RegistryClientBuilder::new(
+        BaseClientBuilder::default().connectivity(Connectivity::Offline),
+        cache,
+    )
+    .build()?;
+    let cached = offline
+        .fetch_variants_json(&name, &location, &hashes, &index)
+        .await?;
+    assert_eq!(cached, metadata.as_bytes());
     Ok(())
 }
 

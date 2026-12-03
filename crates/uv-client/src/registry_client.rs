@@ -994,29 +994,27 @@ impl RegistryClient {
     pub async fn fetch_variants_json(
         &self,
         package_name: &PackageName,
-        file: &VerbatimFile,
+        location: &FileLocation,
+        hashes: &HashDigests,
         index: &IndexUrl,
     ) -> Result<Vec<u8>, Error> {
-        let url = file.location.to_url().map_err(ErrorKind::InvalidUrl)?;
+        let mut url = location.to_url().map_err(ErrorKind::InvalidUrl)?;
+        url.set_fragment(None);
 
         if url.scheme() == "file" {
             let path = url
                 .to_file_path()
                 .map_err(|()| ErrorKind::NonFileUrl(url.clone()))?;
             let bytes = fs_err::tokio::read(path).await.map_err(ErrorKind::Io)?;
-            verify_metadata_hashes(&url, &bytes, &file.hashes)?;
+            verify_metadata_hashes(&url, &bytes, hashes)?;
             return Ok(bytes);
         }
 
+        // The index may advertise different hashes (or none) for the same file that a lock
+        // pins by SHA-256. Share the response and verify it against each caller's hashes.
         let cache_key = format!(
             "variants-json-{}",
-            cache_digest(&(
-                url.as_str(),
-                file.hashes
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-            ))
+            cache_digest(&url.without_credentials().as_str())
         );
         let cache_entry = self.cache.entry(
             CacheBucket::Wheels,
@@ -1052,20 +1050,40 @@ impl RegistryClient {
             let bytes = response.bytes().await.map_err(|err| {
                 ErrorKind::from_reqwest(url.clone(), err, self.client.certificate_source())
             })?;
-            verify_metadata_hashes(&url, &bytes, &file.hashes)?;
+            verify_metadata_hashes(&url, &bytes, hashes)?;
             Ok::<Vec<u8>, Error>(bytes.to_vec())
         };
-        let request = self
-            .uncached_client(&url)
-            .get(url.clone())
-            .build()
-            .map_err(|err| {
-                ErrorKind::from_reqwest(url.clone(), err, self.client.certificate_source())
-            })?;
-        Ok(self
-            .cached_client()
-            .get_serde_with_retry(request, &cache_entry, cache_control, response_callback)
-            .await?)
+        let request = || {
+            self.uncached_client(&url)
+                .get(url.clone())
+                .build()
+                .map_err(|err| {
+                    Error::from(ErrorKind::from_reqwest(
+                        url.clone(),
+                        err,
+                        self.client.certificate_source(),
+                    ))
+                })
+        };
+        let client = self.cached_client();
+        let bytes = client
+            .get_serde_with_retry(
+                request()?,
+                &cache_entry,
+                cache_control.clone(),
+                response_callback,
+            )
+            .await?;
+        if let Err(err) = verify_metadata_hashes(&url, &bytes, hashes) {
+            if self.connectivity == Connectivity::Offline {
+                return Err(err);
+            }
+            // A different revision can still be fresh according to the HTTP cache.
+            return Ok(client
+                .skip_cache_with_retry(request()?, &cache_entry, cache_control, response_callback)
+                .await?);
+        }
+        Ok(bytes)
     }
 
     /// Fetch the metadata for a remote wheel file.

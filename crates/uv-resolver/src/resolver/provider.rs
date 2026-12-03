@@ -391,7 +391,9 @@ impl<Context: BuildContext> ResolverProvider for DefaultResolverProvider<'_, Con
         match self
             .fetcher
             .client()
-            .managed(|client| client.fetch_variants_json(package_name, file, index))
+            .managed(|client| {
+                client.fetch_variants_json(package_name, &file.location, &file.hashes, index)
+            })
             .await
         {
             Ok(contents) => Ok(VariantsJsonResponse::Found(contents)),
