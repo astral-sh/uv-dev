@@ -1480,7 +1480,7 @@ impl RegistryClient {
 
                 let metadata = read_metadata_async_stream(filename, reader)
                     .await
-                    .map_err(|err| ErrorKind::Metadata(url.to_string(), err))?;
+                    .map_err(|err| ErrorKind::from_remote_metadata(url, err))?;
                 prepare_metadata(metadata)
             }
             .instrument(info_span!("read_metadata_stream", wheel = %filename))
