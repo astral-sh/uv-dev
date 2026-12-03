@@ -373,11 +373,8 @@ impl<'lock> LockTarget<'lock> {
         if let Self::Workspace(workspace) = self {
             for package_name in workspace.packages().keys() {
                 existing
-                    .find_by_name(package_name)
-                    .map_err(|_| LockError::LockWorkspaceMismatch(package_name.clone(), source))?
-                    .ok_or_else(|| {
-                        LockError::LockWorkspaceMismatch(package_name.clone(), source)
-                    })?;
+                    .find_workspace_member(package_name)
+                    .map_err(|reason| LockError::LockWorkspaceMismatch(Box::new(reason), source))?;
             }
         }
         Ok(existing)

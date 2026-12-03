@@ -3970,6 +3970,16 @@ impl Lock {
         self.members().contains(&package.id.name) || package.id.source.is_implicit_root()
     }
 
+    /// Find the unique locked package matching a discovered workspace member.
+    pub fn find_workspace_member(
+        &self,
+        name: &PackageName,
+    ) -> Result<&Package, LockSatisfactionError> {
+        self.find_by_name(name)
+            .map_err(|_| LockSatisfactionError::AmbiguousRoot(name.clone()))?
+            .ok_or_else(|| LockSatisfactionError::MissingRoot(name.clone()))
+    }
+
     /// Returns the package with the given name. If there are multiple
     /// matching packages, then an error is returned. If there are no
     /// matching packages, then `Ok(None)` is returned.
@@ -4450,14 +4460,9 @@ impl Lock {
         // Validate that the member sources have not changed (e.g., that they've switched from
         // virtual to non-virtual or vice versa).
         for (name, member) in packages {
-            let source = match self.find_by_name(name) {
-                Ok(Some(package)) => Some(package),
-                Ok(None) => {
-                    return Ok(LockSatisfaction::Mismatch(
-                        LockSatisfactionError::MissingRoot(name.clone()),
-                    ));
-                }
-                Err(_) => None,
+            let root = match self.find_workspace_member(name) {
+                Ok(root) => root,
+                Err(reason) => return Ok(LockSatisfaction::Mismatch(reason)),
             };
 
             // Determine whether the member was required by any other member.
@@ -4467,9 +4472,8 @@ impl Lock {
 
             // Verify that the member is virtual (or not).
             let expected_virtual = !member.pyproject_toml().is_package(!is_required_member);
-            let actual_virtual =
-                source.map(|package| matches!(package.id.source, Source::Virtual(..)));
-            if actual_virtual != Some(expected_virtual) {
+            let actual_virtual = matches!(root.id.source, Source::Virtual(..));
+            if actual_virtual != expected_virtual {
                 return Ok(LockSatisfaction::Mismatch(if expected_virtual {
                     LockSatisfactionError::ExpectedVirtual(name.clone())
                 } else {
@@ -4483,14 +4487,18 @@ impl Lock {
             } else {
                 editability.unwrap_or(true)
             };
-            let actual_editable =
-                source.map(|package| matches!(package.id.source, Source::Editable(..)));
-            if actual_editable != Some(expected_editable) {
+            let actual_editable = matches!(root.id.source, Source::Editable(..));
+            if actual_editable != expected_editable {
                 return Ok(LockSatisfaction::Mismatch(if expected_editable {
                     LockSatisfactionError::ExpectedEditable(name.clone())
                 } else {
                     LockSatisfactionError::UnexpectedEditable(name.clone())
                 }));
+            }
+
+            let package_index = self.by_id[&root.id];
+            if seen.insert(package_index) {
+                queue.push_back(package_index);
             }
         }
 
@@ -4762,25 +4770,6 @@ impl Lock {
                 })
                 .collect::<BTreeSet<_>>()
         });
-
-        // Add the workspace packages to the queue.
-        for root_name in packages.keys() {
-            let root = self
-                .find_by_name(root_name)
-                .expect("found too many packages matching root");
-
-            let Some(root) = root else {
-                // The package is not in the lockfile, so it can't be satisfied.
-                return Ok(LockSatisfaction::Mismatch(
-                    LockSatisfactionError::MissingRoot(root_name.clone()),
-                ));
-            };
-
-            let package_index = self.by_id[&root.id];
-            if seen.insert(package_index) {
-                queue.push_back(package_index);
-            }
-        }
 
         // Add requirements attached directly to the target root (e.g., PEP 723 requirements or
         // dependency groups in workspaces without a `[project]` table).
@@ -6415,6 +6404,9 @@ pub enum LockSatisfactionError {
     /// The lockfile is missing a workspace member.
     #[error("Workspace member `{name}` is missing from the lockfile", name = .0.cyan())]
     MissingRoot(PackageName),
+    /// Multiple locked packages match a workspace member.
+    #[error("Multiple locked packages match workspace member `{name}`", name = .0.cyan())]
+    AmbiguousRoot(PackageName),
     /// The lockfile referenced a remote index that was not provided
     #[error(
         "The index for locked package `{package}` is no longer configured: {index}",
