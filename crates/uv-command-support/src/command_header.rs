@@ -1,6 +1,7 @@
+use std::borrow::Cow;
 use std::{env, fmt};
 
-use uv_redacted::escape_control_characters;
+use uv_redacted::{SafeUrl, escape_control_characters};
 
 /// The command comment in a generated requirements or lock file.
 pub enum CommandHeader<'a> {
@@ -23,9 +24,9 @@ impl CommandHeader<'_> {
 
     fn omit_option(&self, option: &str) -> bool {
         match option {
-            "--upgrade-package" | "-P" => true,
-            "--upgrade-group" => matches!(self, Self::Export),
-            "--index-url" | "--extra-index-url" | "--index" | "--default-index" | "-i" => {
+            "upgrade-package" | "P" => true,
+            "upgrade-group" => matches!(self, Self::Export),
+            "index-url" | "extra-index-url" | "index" | "default-index" | "i" => {
                 matches!(
                     self,
                     Self::PipCompile {
@@ -34,7 +35,7 @@ impl CommandHeader<'_> {
                     }
                 )
             }
-            "--find-links" | "-f" => matches!(
+            "find-links" | "f" => matches!(
                 self,
                 Self::PipCompile {
                     include_find_links: false,
@@ -69,29 +70,121 @@ impl fmt::Display for CommandHeader<'_> {
         f.write_str("uv")?;
         let mut args = env::args_os().skip(1);
         let mut options = true;
+        let mut next_syntax = None;
         while let Some(argument) = args.next() {
             let argument = argument.to_string_lossy();
-            if options {
+            let mut syntax = next_syntax.take();
+            let mut value = argument.as_ref();
+            if options && syntax.is_none() {
                 if self.omit_flag(&argument) {
                     continue;
                 }
-                let option = if argument.starts_with("--") {
-                    argument
-                        .split_once('=')
-                        .map_or(argument.as_ref(), |(name, _)| name)
-                } else {
-                    argument.get(..2).unwrap_or(&argument)
-                };
-                if self.omit_option(option) {
-                    if argument == option {
-                        args.next();
+                if let Some((option, attached)) = split_option(&argument) {
+                    if self.omit_option(option) {
+                        if attached.is_none() {
+                            args.next();
+                        }
+                        continue;
                     }
-                    continue;
+                    if let Some(attached) = attached {
+                        value = attached;
+                        syntax = ValueSyntax::for_option(option);
+                    } else {
+                        next_syntax = ValueSyntax::for_option(option);
+                    }
                 }
                 options = argument != "--";
             }
-            write!(f, " {}", escape_control_characters(&argument))?;
+
+            let prefix = &argument[..argument.len() - value.len()];
+            write!(f, " {}", escape_control_characters(prefix))?;
+            syntax.unwrap_or(ValueSyntax::Single).write(value, f)?;
         }
         Ok(())
     }
+}
+
+/// Identify a value-taking option and any value attached to the same argument.
+fn split_option(argument: &str) -> Option<(&str, Option<&str>)> {
+    if let Some(long) = argument.strip_prefix("--") {
+        return Some(match long.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (long, None),
+        });
+    }
+    // Both commands allow switches before the short option taking a value.
+    let short = argument
+        .strip_prefix('-')?
+        .trim_start_matches(['n', 'q', 'v', 'U']);
+    let (name, remaining) = short.split_at_checked(1)?;
+    let attached =
+        (!remaining.is_empty()).then(|| remaining.strip_prefix('=').unwrap_or(remaining));
+    Some((name, attached))
+}
+
+/// The CLI accepts individual URLs, named indexes, and lists with option-specific separators.
+#[derive(Clone, Copy)]
+enum ValueSyntax {
+    Single,
+    NamedIndex,
+    IndexList,
+    UrlList(char),
+    Path,
+}
+
+impl ValueSyntax {
+    fn for_option(option: &str) -> Option<Self> {
+        match option {
+            "index" => Some(Self::IndexList),
+            "default-index" => Some(Self::NamedIndex),
+            "extra-index-url" | "allow-insecure-host" | "trusted-host" => Some(Self::UrlList(' ')),
+            "find-links" | "f" => Some(Self::UrlList(',')),
+            "output-file" | "o" | "directory" | "project" | "cache-dir" | "config-file" => {
+                Some(Self::Path)
+            }
+            _ => None,
+        }
+    }
+
+    fn write(self, value: &str, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if matches!(self, Self::Path) {
+            return f.write_str(&escape_control_characters(value));
+        }
+        let delimiter = |c: char| match self {
+            Self::IndexList => c.is_whitespace(),
+            Self::UrlList(separator) => c == separator,
+            _ => false,
+        };
+        let named = matches!(self, Self::IndexList | Self::NamedIndex);
+        for part in value.split_inclusive(delimiter) {
+            let item = part.trim_end_matches(delimiter);
+            let separator = &part[item.len()..];
+            f.write_str(&escape_control_characters(&redact_url(item, named)))?;
+            f.write_str(&escape_control_characters(separator))?;
+        }
+        Ok(())
+    }
+}
+
+/// Render a URL argument without user information, query parameters, or a fragment.
+fn redact_url(value: &str, named: bool) -> Cow<'_, str> {
+    let Some((prefix, _)) = value.split_once(':') else {
+        return Cow::Borrowed(value);
+    };
+    let start = if named {
+        prefix.rfind('=').map_or(0, |index| index + 1)
+    } else {
+        0
+    };
+    let Ok(url) = SafeUrl::parse(&value[start..]) else {
+        return Cow::Borrowed(value);
+    };
+    if !url.has_host() || url.scheme() == "file" || url.scheme().len() == 1 {
+        return Cow::Borrowed(value);
+    }
+    let public = url.to_report_url();
+    if url.as_str() == public.as_url().as_str() {
+        return Cow::Borrowed(value);
+    }
+    Cow::Owned(format!("{}{public}", &value[..start]))
 }
