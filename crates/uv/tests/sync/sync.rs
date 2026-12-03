@@ -4,7 +4,7 @@ use assert_fs::{fixture::ChildPath, prelude::*};
 use indoc::{formatdoc, indoc};
 use insta::{allow_duplicates, assert_snapshot};
 use predicates::prelude::predicate;
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 #[cfg(feature = "test-git")]
 use std::process::Command;
@@ -13,7 +13,7 @@ use wiremock::matchers::{basic_auth, body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use uv_cache::CacheBucket;
-use uv_distribution_types::PEP_825_SCHEMA;
+use uv_distribution_types::{PEP_825_SCHEMA, PEP_850_SCHEMA};
 use uv_fs::Simplified;
 use uv_lock::Lock;
 use uv_redacted::SafeUrl;
@@ -50,6 +50,132 @@ fn sync() -> Result<()> {
 
     assert!(context.temp_dir.child("uv.lock").exists());
 
+    Ok(())
+}
+
+/// Frozen sync uses the local metadata file pinned in the lock.
+#[test]
+fn sync_locked_wheel_variants() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["ok"]
+
+        [tool.uv]
+        no-index = true
+        find-links = ["."]
+    "#})?;
+    let metadata = json!({
+        "$schema": PEP_850_SCHEMA,
+        "default-priorities": { "namespace": ["nvidia"] },
+        "providers": { "nvidia": {
+            "requires": ["nvidia-variant-provider==0.0.1"],
+            "plugin-api": "nvidia_variant_provider.plugin:NvidiaVariantPlugin"
+        }},
+        "variants": { "gpu.12": { "nvidia": { "cuda_version_lower_bound": ["12"] } } }
+    })
+    .to_string();
+    let sidecar = context.temp_dir.child("ok-1.0.0-variants.json");
+    sidecar.write_str(&metadata)?;
+    let (filename, wheel) = WheelBuilder::new(&"ok".parse()?, &"1.0.0".parse()?).build();
+    context.temp_dir.child(filename).write_binary(&wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"ok".parse()?, &"1.0.0".parse()?)
+        .variant(&"gpu.12".parse()?, &metadata)
+        .build();
+    context.temp_dir.child(filename).write_binary(&wheel)?;
+
+    context.lock().assert().success();
+    // TODO(konsti): Rediscover variants when enabling the preview on an existing lock.
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--preview-features", "wheel-variants", "--upgrade-package", "ok"])
+        .env(EnvVars::NV_VARIANT_PROVIDER_FORCE_CUDA_DRIVER_VERSION, "11"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+    let lock = context.read("uv.lock");
+    assert_eq!(Lock::from_canonical_toml(&lock)?.to_toml()?, lock);
+    insta::with_settings!({filters => context.filters()}, {
+        assert_snapshot!(lock, @r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+        requires-preview-features = ["wheel-variants"]
+
+        [options]
+        exclude-newer = "2024-03-25T00:00:00Z"
+
+        [[package]]
+        name = "ok"
+        version = "1.0.0"
+        source = { registry = "." }
+        wheels = [
+            { path = "ok-1.0.0-py3-none-any.whl" },
+            { path = "ok-1.0.0-py3-none-any-gpu.12.whl" },
+        ]
+        variant-metadata = { path = "ok-1.0.0-variants.json", hash = "sha256:f26ead61a271ef694e31504656f09c90edba6c43535c0a758282056391942cdf" }
+
+        [[package]]
+        name = "project"
+        version = "0.1.0"
+        source = { virtual = "." }
+        dependencies = [
+            { name = "ok" },
+        ]
+
+        [package.metadata]
+        requires-dist = [{ name = "ok" }]
+        "#);
+    });
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--offline", "--preview-features", "wheel-variants"])
+        .env(EnvVars::NV_VARIANT_PROVIDER_FORCE_CUDA_DRIVER_VERSION, "12"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + ok==1.0.0
+    ");
+    let installed = context
+        .site_packages()
+        .join("ok-1.0.0.dist-info/variant.json");
+    assert_eq!(context.read(&installed), metadata);
+
+    // Workspace inspection needs only package IDs, but frozen sync must reject metadata
+    // whose hash no longer matches the lock.
+    sidecar.write_str("{}")?;
+    context
+        .workspace_metadata()
+        .args([
+            "--frozen",
+            "--offline",
+            "--preview-features",
+            "workspace-metadata,wheel-variants",
+        ])
+        .assert()
+        .success();
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--offline", "--preview-features", "wheel-variants"])
+        .env(EnvVars::NV_VARIANT_PROVIDER_FORCE_CUDA_DRIVER_VERSION, "12"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to fetch wheel variant metadata from `file://[TEMP_DIR]/ok-1.0.0-variants.json`
+      cause: Hash mismatch for package metadata at `file://[TEMP_DIR]/ok-1.0.0-variants.json`
+
+             Expected:
+               sha256:f26ead61a271ef694e31504656f09c90edba6c43535c0a758282056391942cdf
+
+             Computed:
+               sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a
+    ");
+    assert_eq!(context.read("uv.lock"), lock);
     Ok(())
 }
 
@@ -101,7 +227,8 @@ fn sync_direct_variant_wheel() -> Result<()> {
     Ok(())
 }
 
-/// Pin the variant metadata even when the index omits its hash.
+/// Pin the variant metadata even when the index omits its hash. Frozen sync can then
+/// select the requested variant with an empty cache and an unavailable index.
 #[test]
 fn lock_registry_wheel_variants() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -167,8 +294,77 @@ fn lock_registry_wheel_variants() -> Result<()> {
         "#);
     });
 
+    // Make the index unavailable so a fresh cache can only use the URLs pinned in the lock.
+    context
+        .temp_dir
+        .child("uv.lock")
+        .write_str(&lock.replace("/simple/", "/missing/"))?;
+    context.temp_dir.child("target.toml").write_str(indoc! {r#"
+        [blas]
+        library = ["openblas"]
+    "#})?;
+    let context = context.with_cache_dir("fresh-cache");
     uv_snapshot!(context.filters(), context.sync()
-        .args(["--frozen", "--preview-features", "wheel-variants"]), @"
+        .args(["--frozen", "--preview-features", "wheel-variants"])
+        .args(["--variants-target", "target.toml"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + ok==1.0.0
+    ");
+    let installed = context.read(
+        context
+            .site_packages()
+            .join("ok-1.0.0.dist-info/variant.json"),
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&installed)?["variants"],
+        json!({ "openblas": { "blas": { "library": ["openblas"] } } })
+    );
+    Ok(())
+}
+
+/// Python 3.12 can install the ordinary wheel offline even when the metadata for the
+/// Python 3.13 variant is unavailable.
+#[test]
+fn sync_skips_unreachable_variant_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"ok".parse()?, &"1.0.0".parse()?).build();
+    context.temp_dir.child(filename).write_binary(&wheel)?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        dependencies = ["ok"]
+    "#})?;
+    context.temp_dir.child("uv.lock").write_str(indoc! {r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+        requires-preview-features = ["wheel-variants"]
+
+        [[package]]
+        name = "ok"
+        version = "1.0.0"
+        source = { registry = "." }
+        wheels = [
+            { path = "ok-1.0.0-py3-none-any.whl" },
+            { path = "ok-1.0.0-cp313-none-any-gpu.whl" },
+        ]
+        variant-metadata = { path = "ok-1.0.0-variants.json", hash = "sha256:0000000000000000000000000000000000000000000000000000000000000000" }
+
+        [[package]]
+        name = "project"
+        version = "0.1.0"
+        source = { virtual = "." }
+        dependencies = [{ name = "ok" }]
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--offline", "--preview-features", "wheel-variants"]), @"
     exit_code: 0 (success)
     ----- stderr -----
     Prepared 1 package in [TIME]

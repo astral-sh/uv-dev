@@ -1,7 +1,7 @@
 use itertools::Itertools;
 use rustc_hash::FxHashSet;
 use uv_cache::Cache;
-use uv_client::{BaseClientBuilder, RegistryClientBuilder};
+use uv_client::{BaseClientBuilder, ClientBuildError, RegistryClientBuilder};
 use uv_command_support::Printer;
 use uv_configuration::{
     Concurrency, DependencyGroupsWithDefaults, DryRun, EditableMode,
@@ -14,14 +14,14 @@ use uv_install_operations::editable::apply_editable_mode;
 use uv_install_operations::loggers::InstallLogger;
 use uv_install_operations::{BytecodeCompilation, Changelog, InstallationPlan};
 use uv_installer::{InstallationStrategy, SitePackages};
-use uv_lock::Installable;
+use uv_lock::{Installable, Lock, VariantContext};
 use uv_pep508::{MarkerTree, VersionOrUrl};
 use uv_preview::Preview;
 use uv_pypi_types::{ParsedArchiveUrl, ParsedGitDirectoryUrl, ParsedGitPathUrl, ParsedUrl};
-use uv_python_interpreter::PythonEnvironment;
+use uv_python_interpreter::{Interpreter, PythonEnvironment};
 use uv_resolve_operations::{resolution_markers, resolution_tags};
 use uv_resolver::FlatIndex;
-use uv_settings::InstallerSettingsRef;
+use uv_settings::{InstallerSettingsRef, ResolverSettings};
 use uv_types::{BuildIsolation, HashStrategy, SourceTreeEditablePolicy};
 use uv_workspace::pyproject::Source;
 use uv_workspace::{DiscoveryOptions, MemberDiscovery, Workspace, WorkspaceCache};
@@ -30,6 +30,32 @@ use crate::install_target::InstallTarget;
 use crate::malware::{MalwareCheckContext, maybe_check_malware};
 use crate::{EnvironmentError, detect_conflicts};
 use uv_requirements::script_extra_build_requires;
+
+/// Build the registry client only for locks that refer to external variant metadata.
+pub fn variant_context<'a>(
+    lock: &Lock,
+    interpreter: &Interpreter,
+    settings: &'a ResolverSettings,
+    client_builder: &BaseClientBuilder<'_>,
+    cache: &Cache,
+) -> Result<Option<VariantContext<'a>>, ClientBuildError> {
+    if !lock.has_variant_metadata() {
+        return Ok(None);
+    }
+    let client = RegistryClientBuilder::new(
+        client_builder.clone().keyring(settings.keyring_provider),
+        cache.clone(),
+    )
+    .index_locations(settings.index_locations.clone())
+    .index_strategy(settings.index_strategy)
+    .markers(interpreter.markers())
+    .platform(interpreter.platform())
+    .build()?;
+    Ok(Some(VariantContext {
+        client,
+        target: settings.variants_target.as_ref(),
+    }))
+}
 
 /// Install the selected packages from a lockfile into an environment.
 ///
@@ -146,9 +172,6 @@ pub async fn sync_from_lock(
     .into_inner();
 
     let client_builder = client_builder.clone().keyring(keyring_provider);
-    // Save an authenticated builder for the malware check before moving the
-    // primary builder into the registry client below.
-    let malware_check_client_builder = client_builder.clone();
 
     // Validate that the Python version is supported by the lockfile.
     if !target
@@ -200,6 +223,26 @@ pub async fn sync_from_lock(
     let tags = resolution_tags(None, python_platform, venv.interpreter())
         .map_err(EnvironmentError::from)?;
 
+    // Fetch variant metadata with the same credentials and cache as the wheels.
+    store_credentials_from_target(target, &client_builder)?;
+    let build_client = || {
+        RegistryClientBuilder::new(client_builder.clone(), cache.clone())
+            .index_locations(index_locations.clone())
+            .index_strategy(index_strategy)
+            .markers(venv.interpreter().markers())
+            .platform(venv.interpreter().platform())
+            .build()
+    };
+    let variants = target
+        .lock()
+        .has_variant_metadata()
+        .then(&build_client)
+        .transpose()?
+        .map(|client| VariantContext {
+            client,
+            target: variants_target,
+        });
+
     // Read the lockfile.
     let resolution = target
         .to_resolution(
@@ -209,6 +252,7 @@ pub async fn sync_from_lock(
             groups,
             build_options,
             &install_options,
+            variants.as_ref(),
         )
         .await?;
 
@@ -223,9 +267,6 @@ pub async fn sync_from_lock(
 
     // Extract the hashes from the lockfile.
     let hasher = HashStrategy::from_resolution(&resolution, HashCheckingMode::Verify)?;
-
-    // Populate credentials from the target.
-    store_credentials_from_target(target, &client_builder)?;
 
     let bytecode_compilation = compile_bytecode
         .is_enabled()
@@ -255,7 +296,7 @@ pub async fn sync_from_lock(
         maybe_check_malware(
             &target,
             &resolution,
-            &malware_check_client_builder,
+            &client_builder,
             concurrency,
             cache,
             preview,
@@ -273,13 +314,10 @@ pub async fn sync_from_lock(
         )?);
     }
 
-    // Initialize the registry client.
-    let client = RegistryClientBuilder::new(client_builder, cache.clone())
-        .index_locations(index_locations.clone())
-        .index_strategy(index_strategy)
-        .markers(venv.interpreter().markers())
-        .platform(venv.interpreter().platform())
-        .build()?;
+    let client = match variants {
+        Some(variants) => variants.client,
+        None => build_client()?,
+    };
 
     // Determine whether to enable build isolation.
     let build_isolation = match build_isolation {
@@ -339,7 +377,7 @@ pub async fn sync_from_lock(
     maybe_check_malware(
         &target,
         &resolution,
-        &malware_check_client_builder,
+        &client_builder,
         concurrency,
         cache,
         preview,

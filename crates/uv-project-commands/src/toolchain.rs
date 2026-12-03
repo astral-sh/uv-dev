@@ -2,7 +2,7 @@ use anyhow::Result;
 
 use uv_configuration::{BuildOptions, DependencyGroupsWithDefaults, InstallOptions};
 use uv_distribution_types::Resolution;
-use uv_lock::{Lock, SelectedDependency};
+use uv_lock::{Lock, SelectedDependency, VariantContext};
 use uv_normalize::{GroupName, PackageName};
 use uv_python_interpreter::Interpreter;
 use uv_resolve_operations::{resolution_markers, resolution_tags};
@@ -64,6 +64,7 @@ pub(super) async fn resolution_from_lock(
     tool: &LockedTool<'_>,
     interpreter: &Interpreter,
     build_options: &BuildOptions,
+    variants: Option<&VariantContext<'_>>,
 ) -> Result<Resolution> {
     let marker_environment = resolution_markers(None, None, interpreter);
     let tags = resolution_tags(None, None, interpreter)?;
@@ -76,6 +77,7 @@ pub(super) async fn resolution_from_lock(
             &tags,
             build_options,
             &InstallOptions::default(),
+            variants,
         )
         .await?)
 }

@@ -18,6 +18,7 @@ use uv_environment_operations::malware::MalwareCheckContext;
 use uv_environment_operations::{
     LinkErrorReporting, ProjectEnvironment, ProjectEnvironmentPolicy, ProjectEnvironmentTarget,
     ProjectInterpreter, ScriptEnvironment, store_credentials_from_target, sync_from_lock,
+    variant_context,
 };
 use uv_fs::normalize_path;
 use uv_install_operations::loggers::SummaryInstallLogger;
@@ -633,15 +634,23 @@ pub async fn check(
                 // locked tool is excluded from it. Install only the locked `ty` subgraph.
                 let base_interpreter =
                     CachedEnvironment::base_interpreter(lock_interpreter, cache)?;
+                store_credentials_from_target(target, &client_builder)?;
+                let variants = variant_context(
+                    result.lock(),
+                    &base_interpreter,
+                    &settings.resolver,
+                    &client_builder,
+                    cache,
+                )?;
                 let resolution = toolchain::resolution_from_lock(
                     project,
                     result.lock(),
                     &tool,
                     &base_interpreter,
                     &settings.resolver.build_options,
+                    variants.as_ref(),
                 )
                 .await?;
-                store_credentials_from_target(target, &client_builder)?;
                 let ty_state = state.fork();
                 let environment = match CachedEnvironment::from_locked_resolution(
                     &resolution,

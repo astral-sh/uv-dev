@@ -14,8 +14,8 @@ use tracing::{debug, warn};
 use uv_cache::{Cache, Refresh};
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::{
-    BuildOptions, Concurrency, Constraints, DependencyGroupsWithDefaults, ExcludeDependency,
-    ExtrasSpecification, GitLfsSetting, InstallOptions, Override, TargetTriple,
+    Concurrency, Constraints, DependencyGroupsWithDefaults, ExcludeDependency, ExtrasSpecification,
+    GitLfsSetting, InstallOptions, Override, TargetTriple,
 };
 use uv_dispatch::{BuildDispatch, PlatformState};
 use uv_distribution::{
@@ -115,7 +115,7 @@ impl Hinted for NoExecutablesError {
     }
 }
 use uv_command_support::Printer;
-use uv_environment_operations::{EnvironmentSpecification, PreferenceLocation};
+use uv_environment_operations::{EnvironmentSpecification, PreferenceLocation, variant_context};
 use uv_lock_operations::ValidatedLock;
 use uv_python_discovery::PythonDownloadReporter;
 use uv_python_discovery::PythonRequestSource;
@@ -574,7 +574,9 @@ impl ToolLock {
         project_name: Option<&PackageName>,
         interpreter: &Interpreter,
         python_platform: Option<&TargetTriple>,
-        build_options: &BuildOptions,
+        settings: &ResolverSettings,
+        client_builder: &BaseClientBuilder<'_>,
+        cache: &Cache,
     ) -> anyhow::Result<Resolution> {
         struct ToolLockInstallTarget<'lock> {
             tool_lock: &'lock ToolLock,
@@ -601,6 +603,9 @@ impl ToolLock {
 
         let markers = resolution_markers(None, python_platform, interpreter);
         let tags = resolution_tags(None, python_platform, interpreter)?;
+        // TODO(konsti): Pass these target tags to `sync_environment` too. Its host tags can
+        // reject a variant selected for `--python-platform`.
+        let variants = variant_context(&self.lock, interpreter, settings, client_builder, cache)?;
         Ok(ToolLockInstallTarget {
             tool_lock: self,
             project_name,
@@ -610,8 +615,9 @@ impl ToolLock {
             &tags,
             &ExtrasSpecification::default().with_defaults(DefaultExtras::default()),
             &DependencyGroupsWithDefaults::none(),
-            build_options,
+            &settings.build_options,
             &InstallOptions::default(),
+            variants.as_ref(),
         )
         .await?)
     }

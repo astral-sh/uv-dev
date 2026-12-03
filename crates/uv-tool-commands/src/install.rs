@@ -762,7 +762,9 @@ pub async fn install(
                     Some(package_name),
                     environment.interpreter(),
                     python_platform.as_ref(),
-                    &settings.resolver.build_options,
+                    &settings.resolver,
+                    &client_builder,
+                    &cache,
                 )
                 .await?;
 
@@ -900,7 +902,9 @@ pub async fn install(
                     Some(package_name),
                     &interpreter,
                     python_platform.as_ref(),
-                    &settings.resolver.build_options,
+                    &settings.resolver,
+                    &client_builder,
+                    &cache,
                 )
                 .await?;
             (resolution, interpreter, Some(tool_lock))
@@ -1013,7 +1017,9 @@ pub async fn install(
                         Some(package_name),
                         &interpreter,
                         python_platform.as_ref(),
-                        &settings.resolver.build_options,
+                        &settings.resolver,
+                        &client_builder,
+                        &cache,
                     )
                     .await?;
                 (resolution, interpreter, Some(tool_lock))

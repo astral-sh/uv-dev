@@ -409,7 +409,9 @@ async fn upgrade_tool(
                 Some(name),
                 target_interpreter,
                 python_platform,
-                &settings.resolver.build_options,
+                &settings.resolver,
+                client_builder,
+                cache,
             )
             .await?;
         let hash_strategy = HashStrategy::from_resolution(&resolution, HashCheckingMode::Verify)?;
