@@ -5594,6 +5594,10 @@ pub struct ToolInstallArgs {
 
 #[derive(Args)]
 pub struct ToolListArgs {
+    /// Select the output format. The JSON report includes all tool details.
+    #[arg(long, value_enum, default_value_t = ReportOutputFormat::default())]
+    output_format: ReportOutputFormat,
+
     /// Whether to display the path to each tool environment and installed executable.
     #[arg(long)]
     show_paths: bool,
