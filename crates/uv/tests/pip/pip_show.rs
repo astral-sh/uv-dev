@@ -176,6 +176,11 @@ fn show_requires_multiple() -> Result<()> {
     ----- stdout -----
     Name: requests
     Version: 2.31.0
+    Summary: Python HTTP for Humans.
+    Home-page: https://requests.readthedocs.io/
+    Author: Kenneth Reitz
+    Author-email: me@kennethreitz.org
+    License: Apache 2.0
     Location: [SITE_PACKAGES]/
     Requires: certifi, charset-normalizer, idna, urllib3
     Required-by:
@@ -222,6 +227,9 @@ fn show_python_version_marker() -> Result<()> {
     ----- stdout -----
     Name: click
     Version: 8.1.7
+    Summary: Composable command line interface toolkit
+    Home-page: https://palletsprojects.com/p/click/
+    License: BSD-3-Clause
     Location: [SITE_PACKAGES]/
     Requires:
     Required-by:
@@ -261,6 +269,8 @@ fn show_found_single_package() -> Result<()> {
     ----- stdout -----
     Name: markupsafe
     Version: 2.1.3
+    Summary: Safely add untrusted strings to HTML/XML markup.
+    License: BSD-3-Clause
     Location: [SITE_PACKAGES]/
     Requires:
     Required-by:
@@ -306,12 +316,19 @@ fn show_found_multiple_packages() -> Result<()> {
     ----- stdout -----
     Name: markupsafe
     Version: 2.1.3
+    Summary: Safely add untrusted strings to HTML/XML markup.
+    License: BSD-3-Clause
     Location: [SITE_PACKAGES]/
     Requires:
     Required-by:
     ---
     Name: pip
     Version: 21.3.1
+    Summary: The PyPA recommended tool for installing Python packages.
+    Home-page: https://pip.pypa.io/
+    Author: The pip developers
+    Author-email: distutils-sig@python.org
+    License: MIT
     Location: [SITE_PACKAGES]/
     Requires:
     Required-by:
@@ -358,6 +375,8 @@ fn show_found_one_out_of_three() -> Result<()> {
     ----- stdout -----
     Name: markupsafe
     Version: 2.1.3
+    Summary: Safely add untrusted strings to HTML/XML markup.
+    License: BSD-3-Clause
     Location: [SITE_PACKAGES]/
     Requires:
     Required-by:
@@ -476,6 +495,8 @@ fn show_editable() -> Result<()> {
     ----- stdout -----
     Name: poetry-editable
     Version: 0.1.0
+    Author: Astral Software Inc.
+    Author-email: hey@astral.sh
     Location: [SITE_PACKAGES]/
     Editable project location: [TEMP_DIR]/poetry_editable
     Requires: anyio
@@ -527,6 +548,8 @@ fn show_required_by_multiple() -> Result<()> {
     ----- stdout -----
     Name: idna
     Version: 3.6
+    Summary: Internationalized Domain Names in Applications (IDNA)
+    Author-email: Kim Davies <kim+pypi@gumleaf.org>
     Location: [SITE_PACKAGES]/
     Requires:
     Required-by: anyio, requests
@@ -596,6 +619,11 @@ fn show_files() {
     ----- stdout -----
     Name: requests
     Version: 2.31.0
+    Summary: Python HTTP for Humans.
+    Home-page: https://requests.readthedocs.io/
+    Author: Kenneth Reitz
+    Author-email: me@kennethreitz.org
+    License: Apache 2.0
     Location: [SITE_PACKAGES]/
     Requires: certifi, charset-normalizer, idna, urllib3
     Required-by:
@@ -839,6 +867,8 @@ fn show_target() -> Result<()> {
     ----- stdout -----
     Name: markupsafe
     Version: 2.1.3
+    Summary: Safely add untrusted strings to HTML/XML markup.
+    License: BSD-3-Clause
     Location: [TEMP_DIR]/target
     Requires:
     Required-by:
@@ -885,6 +915,8 @@ fn show_prefix() -> Result<()> {
     ----- stdout -----
     Name: markupsafe
     Version: 2.1.3
+    Summary: Safely add untrusted strings to HTML/XML markup.
+    License: BSD-3-Clause
     Location: [TEMP_DIR]/prefix/[PYTHON-LIB]/site-packages
     Requires:
     Required-by:
@@ -899,5 +931,73 @@ fn show_prefix() -> Result<()> {
     "
     );
 
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "test-python")]
+fn show_descriptive_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let metadata = ChildPath::new(context.site_packages()).child("project-1.0.dist-info/METADATA");
+    metadata.write_str(indoc! {"
+        Metadata-Version: 2.4
+        Name: project
+        Version: 1.0
+        Summary: Inspect \x1b[31mPython\x1b[0m packages
+        Home-page: https://user:password@example.org/?ticket=private-token#fragment
+        Project-URL: Homepage, https://example.org/other
+        Author: =?utf-8?q?Ada=0D=0ALovelace?=
+        Author-email: Ada <ada@example.org>
+        License: Other
+        License-Expression: MIT OR Apache-2.0
+        Requires-Dist: dependency
+    "})?;
+    // The printer strips ANSI escapes from piped output unless color is forced.
+    uv_snapshot!(context.filters(), context.pip_show().args(["project", "--color", "always"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Name: project
+    Version: 1.0
+    Summary: Inspect Python packages
+    Home-page: https://example.org/
+    Author: Ada Lovelace
+    Author-email: Ada <ada@example.org>
+    License-Expression: MIT OR Apache-2.0
+    Location: [SITE_PACKAGES]/
+    Requires: dependency
+    Required-by:
+    ");
+    Ok(())
+}
+
+/// Read independently usable fields when a requirement is malformed.
+#[test]
+#[cfg(feature = "test-python")]
+fn show_partial_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let metadata = ChildPath::new(context.site_packages()).child("legacy-1.0.egg-info");
+    metadata.write_str(indoc! {"
+        Metadata-Version: 1.1
+        Name: legacy
+        Version: 1.0
+        Summary: Legacy package
+        Home-page: UNKNOWN
+        Project-URL: Documentation, https://example.org/docs
+        Project-URL: Home Page, https://example.org/?ticket=private-token
+        Author:
+        License: BSD
+        Requires-Dist: ???
+    "})?;
+    uv_snapshot!(context.filters(), context.pip_show().arg("legacy"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Name: legacy
+    Version: 1.0
+    Summary: Legacy package
+    Home-page: https://example.org/
+    License: BSD
+    Location: [SITE_PACKAGES]/
+    Required-by:
+    ");
     Ok(())
 }

@@ -7152,6 +7152,7 @@ dependencies = [
 name = "uv-pip-commands"
 version = "0.0.104"
 dependencies = [
+ "anstream",
  "anyhow",
  "fs-err",
  "futures",
