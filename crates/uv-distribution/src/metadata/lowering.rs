@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use either::Either;
 use futures::future::join_all;
@@ -18,7 +18,7 @@ use uv_git_types::{GitLfs, GitReference, GitUrl, GitUrlParseError};
 use uv_macros::DebugNoInline;
 use uv_normalize::{ExtraName, GroupName, PackageName};
 use uv_pep440::VersionSpecifiers;
-use uv_pep508::{MarkerTree, VerbatimUrl, VersionOrUrl, looks_like_git_repository};
+use uv_pep508::{MarkerTree, VerbatimUrl, VersionOrUrl, looks_like_git_repository, split_scheme};
 use uv_pypi_types::{
     ConflictItem, ParsedGitDirectoryUrl, ParsedGitPathUrl, ParsedUrl, ParsedUrlError,
     VerbatimParsedUrl,
@@ -971,7 +971,15 @@ fn path_source(
     };
     let url = VerbatimUrl::from_path(path, base)?;
     let url = if preserve_given {
-        url.with_given(path.to_string_lossy())
+        let given = path.to_string_lossy();
+        // A relative path like `file:pkg` needs an anchor to disambiguate it from a URL.
+        if matches!(path.components().next(), Some(Component::Normal(_)))
+            && split_scheme(&given).is_some()
+        {
+            url.with_given(format!("./{given}"))
+        } else {
+            url.with_given(given)
+        }
     } else {
         url
     };
