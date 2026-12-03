@@ -9216,82 +9216,25 @@ impl SourceDist {
             reg_dist.file.filename.as_ref(),
         )?;
 
-        match &reg_dist.index {
-            IndexUrl::Pypi(_) | IndexUrl::Url(_) => {
+        let metadata = SourceDistMetadata {
+            hash,
+            size: reg_dist.file.size,
+            upload_time: reg_dist
+                .file
+                .upload_time_utc_ms
+                .map(Timestamp::from_millisecond)
+                .transpose()
+                .map_err(LockErrorKind::InvalidTimestamp)?,
+        };
+        Ok(Some(
+            if let Some(path) = registry_file_path(&reg_dist.index, &reg_dist.file.location)? {
+                Self::Path { path, metadata }
+            } else {
                 let url = normalize_file_location(&reg_dist.file.location)
-                    .map_err(LockErrorKind::InvalidUrl)
-                    .map_err(LockError::from)?;
-                let size = reg_dist.file.size;
-                let upload_time = reg_dist
-                    .file
-                    .upload_time_utc_ms
-                    .map(Timestamp::from_millisecond)
-                    .transpose()
-                    .map_err(LockErrorKind::InvalidTimestamp)?;
-                Ok(Some(Self::Url {
-                    url,
-                    metadata: SourceDistMetadata {
-                        hash,
-                        size,
-                        upload_time,
-                    },
-                }))
-            }
-            IndexUrl::Path(path) => {
-                let index_path = path.to_file_path().map_err(|()| LockErrorKind::UrlToPath {
-                    url: path.to_url().into_url(),
-                })?;
-                let url = reg_dist
-                    .file
-                    .location
-                    .to_url()
                     .map_err(LockErrorKind::InvalidUrl)?;
-
-                if url.scheme() == "file" {
-                    let reg_dist_path = url
-                        .to_file_path()
-                        .map_err(|()| LockErrorKind::UrlToPath { url })?;
-                    let path =
-                        try_relative_to_if(&reg_dist_path, index_path, path.prefers_relative())
-                            .map_err(LockErrorKind::DistributionRelativePath)?
-                            .into_boxed_path();
-                    let size = reg_dist.file.size;
-                    let upload_time = reg_dist
-                        .file
-                        .upload_time_utc_ms
-                        .map(Timestamp::from_millisecond)
-                        .transpose()
-                        .map_err(LockErrorKind::InvalidTimestamp)?;
-                    Ok(Some(Self::Path {
-                        path,
-                        metadata: SourceDistMetadata {
-                            hash,
-                            size,
-                            upload_time,
-                        },
-                    }))
-                } else {
-                    let url = normalize_file_location(&reg_dist.file.location)
-                        .map_err(LockErrorKind::InvalidUrl)
-                        .map_err(LockError::from)?;
-                    let size = reg_dist.file.size;
-                    let upload_time = reg_dist
-                        .file
-                        .upload_time_utc_ms
-                        .map(Timestamp::from_millisecond)
-                        .transpose()
-                        .map_err(LockErrorKind::InvalidTimestamp)?;
-                    Ok(Some(Self::Url {
-                        url,
-                        metadata: SourceDistMetadata {
-                            hash,
-                            size,
-                            upload_time,
-                        },
-                    }))
-                }
-            }
-        }
+                Self::Url { url, metadata }
+            },
+        ))
     }
 
     fn from_direct_dist(id: &PackageId, hashes: &[HashDigest]) -> Result<Self, LockError> {
