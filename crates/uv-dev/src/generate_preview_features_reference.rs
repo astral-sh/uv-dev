@@ -283,7 +283,7 @@ mod tests {
 
         ### `jsonl` {#jsonl}
 
-        Allows `--output-format jsonl` to emit the command outcome as a JSONL record.
+        Allows `--output-format jsonl` to stream progress and final JSON output.
 
         ### `lock-without-metadata` {#lock-without-metadata}
 

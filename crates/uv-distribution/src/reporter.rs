@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use uv_distribution_types::BuildableSource;
+use uv_distribution_types::{BuildableSource, BuiltDist, Name};
 use uv_normalize::PackageName;
 use uv_redacted::SafeUrl;
 
@@ -24,7 +24,7 @@ pub trait Reporter: Send + Sync {
     fn on_checkout_failed(&self, url: &SafeUrl, rev: &str, id: usize);
 
     /// Callback to invoke when a download is kicked off.
-    fn on_download_start(&self, name: &PackageName, size: Option<u64>) -> usize;
+    fn on_download_start(&self, dist: &BuiltDist, size: Option<u64>) -> usize;
 
     /// Callback to invoke when a download makes progress (i.e. some number of bytes are
     /// downloaded).
@@ -81,15 +81,11 @@ pub(crate) struct DownloadGuard<'a> {
 }
 
 impl<'a> DownloadGuard<'a> {
-    pub(crate) fn new(
-        reporter: &'a dyn Reporter,
-        name: &'a PackageName,
-        size: Option<u64>,
-    ) -> Self {
+    pub(crate) fn new(reporter: &'a dyn Reporter, dist: &'a BuiltDist, size: Option<u64>) -> Self {
         Self {
             reporter,
-            id: reporter.on_download_start(name, size),
-            name,
+            id: reporter.on_download_start(dist, size),
+            name: dist.name(),
             completed: false,
         }
     }
