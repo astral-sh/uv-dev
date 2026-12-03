@@ -15,7 +15,8 @@ use uv_distribution_filename::EggInfoFilename;
 use uv_distribution_types::{
     ConfigSettings, DependencyMetadata, Diagnostic, ExtraBuildRequires, ExtraBuildVariables,
     InstalledDist, InstalledDistKind, Name, NameRequirementSpecification, PackageConfigSettings,
-    Requirement, RequiresPython, UnresolvedRequirement, UnresolvedRequirementSpecification,
+    Requirement, RequirementReport, RequiresPython, UnresolvedRequirement,
+    UnresolvedRequirementSpecification,
 };
 use uv_fs::Simplified;
 use uv_normalize::PackageName;
@@ -771,6 +772,12 @@ impl Diagnostic for SitePackagesDiagnostic {
                 package,
                 requirement,
             } => {
+                let requirement =
+                    if matches!(requirement.version_or_url, Some(VersionOrUrl::Url(_))) {
+                        RequirementReport::from(requirement).to_string()
+                    } else {
+                        requirement.to_string()
+                    };
                 format!("The package `{package}` requires `{requirement}`, but it's not installed")
             }
             Self::IncompatibleDependency {

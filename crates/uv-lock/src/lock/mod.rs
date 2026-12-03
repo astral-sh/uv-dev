@@ -39,8 +39,8 @@ use uv_distribution_types::{
     HashValidation, Identifier, IndexLocations, IndexMetadata, IndexUrl, MetadataHashPolicy,
     MinimumLibcVersion, Name, NameRequirementSpecification, PYPI_URL, PathBuiltDist,
     PathSourceDist, RegistryBuiltDist, RegistryBuiltWheel, RegistrySourceDist, RemoteSource,
-    Requirement, RequirementSource, RequiresPython, ResolvedDist, SimplifiedMarkerTree,
-    StaticMetadata, ToUrlError, UrlString, VersionId,
+    Requirement, RequirementReport, RequirementSource, RequiresPython, ResolvedDist,
+    SimplifiedMarkerTree, StaticMetadata, ToUrlError, UrlString, VersionId,
 };
 use uv_errors::{Hinted, Hints};
 use uv_fs::{PortablePath, PortablePathBuf, Simplified, normalize_path, try_relative_to_if};
@@ -6383,10 +6383,10 @@ pub enum LockSatisfactionError {
     )]
     MismatchedVersion(PackageName, Version, Version),
     /// The lockfile uses a different set of requirements.
-    #[error("Requirements {}", set_difference(.0, .1))]
+    #[error("Requirements {}", formatted_set_difference(.0, .1, requirement_label))]
     MismatchedRequirements(BTreeSet<Requirement>, BTreeSet<Requirement>),
     /// The lockfile uses a different set of constraints.
-    #[error("Constraints {}", set_difference(.0, .1))]
+    #[error("Constraints {}", formatted_set_difference(.0, .1, requirement_label))]
     MismatchedConstraints(BTreeSet<Requirement>, BTreeSet<Requirement>),
     /// The lockfile uses a different set of overrides.
     #[error("Dependency overrides {}", override_difference(.0, .1))]
@@ -6433,7 +6433,7 @@ pub enum LockSatisfactionError {
     #[error(
         "Requirements for `{}` {}",
         package_label(.0, .1.as_ref()).cyan(),
-        set_difference(.2, .3),
+        formatted_set_difference(.2, .3, requirement_label),
     )]
     MismatchedPackageRequirements(
         PackageName,
@@ -6514,24 +6514,31 @@ impl Debug for DependencySelectionConflict {
     }
 }
 
+fn requirement_label(requirement: &Requirement) -> String {
+    RequirementReport::from(requirement).to_string()
+}
+
 fn override_difference(
     requested: &BTreeSet<Override<Requirement>>,
     locked: &BTreeSet<Override<Requirement>>,
 ) -> String {
     formatted_set_difference(requested, locked, |item| match item {
-        Override::Requirement(requirement) => requirement.to_string(),
-        Override::Package(package) if package.dependencies.is_empty() => {
-            format!("{}: []", package.package.name())
+        Override::Requirement(requirement) => requirement_label(requirement),
+        Override::Package(package) => {
+            let parent = package_label(package.package.name(), package.package.version());
+            if package.dependencies.is_empty() {
+                format!("{parent}: []")
+            } else {
+                format!(
+                    "{parent}: {}",
+                    package
+                        .dependencies
+                        .iter()
+                        .map(requirement_label)
+                        .join(", ")
+                )
+            }
         }
-        Override::Package(package) => format!(
-            "{}: {}",
-            package.package.name(),
-            package
-                .dependencies
-                .iter()
-                .map(ToString::to_string)
-                .join(", ")
-        ),
     })
 }
 
@@ -6582,11 +6589,11 @@ fn build_constraint_difference(
     locked: &BTreeSet<NameRequirementSpecification>,
 ) -> String {
     formatted_set_difference(requested, locked, |item| {
-        if item.hashes.is_empty() {
-            item.requirement.to_string()
-        } else {
-            format!("{} ({})", item.requirement, item.hashes.join(", "))
+        let mut label = requirement_label(&item.requirement);
+        if !item.hashes.is_empty() {
+            let _ = write!(label, " ({})", item.hashes.join(", "));
         }
+        label
     })
 }
 
@@ -6729,21 +6736,28 @@ fn default_groups(groups: &DefaultGroups) -> String {
 }
 
 fn remote_index_label(index: &UrlString) -> String {
-    index
-        .to_url()
-        .map_or_else(|_| "invalid URL".to_string(), |url| format!("<{url}>"))
+    index.to_url().map_or_else(
+        |_| "invalid URL".to_string(),
+        |url| format!("<{}>", url.into_report_url()),
+    )
 }
 
 fn package_label(name: &PackageName, version: Option<&Version>) -> String {
     version.map_or_else(|| name.to_string(), |version| format!("{name}=={version}"))
 }
 
-/// Use [`SafeUrl`]'s credential redaction and omit URL queries from conflict diagnostics.
+/// Identify remote selections by their location and parsed source metadata.
 fn selection_label(id: &PackageId) -> String {
-    let url = match &id.source {
-        Source::Registry(RegistrySource::Url(url))
-        | Source::Direct(url, _)
-        | Source::Git(url, _) => url,
+    let (url, fragment) = match &id.source {
+        Source::Registry(RegistrySource::Url(url)) => (url, None),
+        Source::Direct(url, source) => (
+            url,
+            source
+                .subdirectory
+                .as_deref()
+                .map(|path| format!("subdirectory={}", PortablePath::from(path))),
+        ),
+        Source::Git(url, source) => (url, Some(source.precise.to_string())),
         Source::Registry(RegistrySource::Path(_))
         | Source::Path(_)
         | Source::Directory(_)
@@ -6752,10 +6766,11 @@ fn selection_label(id: &PackageId) -> String {
     };
     let name = package_label(&id.name, id.version.as_ref());
     let kind = id.source.name();
-    let Ok(mut url) = url.to_url() else {
+    let Ok(url) = url.to_url() else {
         return format!("{name} @ {kind}");
     };
-    url.set_query(None);
+    let mut url = url.into_report_url().into_url();
+    url.set_fragment(fragment.as_deref());
     format!("{name} @ {kind}+{url}")
 }
 
@@ -11200,7 +11215,7 @@ mod tests {
         }};
     }
 
-    /// Two sources can have the same diagnostic label after their URL queries are removed.
+    /// Two registry sources can have the same diagnostic label after query and fragment removal.
     #[test]
     fn selection_conflict_retains_distinct_sources() -> Result<(), Box<dyn Error>> {
         let lock: Lock = toml::from_str(
@@ -11215,7 +11230,7 @@ requirements = [{ name = "demo" }]
 [[package]]
 name = "demo"
 version = "1.0.0"
-source = { registry = "https://example.org/simple?token=one" }
+source = { registry = "https://example.org/simple?token=one#private" }
 
 [[package]]
 name = "demo"
