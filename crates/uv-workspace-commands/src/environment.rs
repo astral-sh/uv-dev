@@ -11,13 +11,13 @@ use uv_configuration::{
     ExtrasSpecificationWithDefaults, InstallOptions, Modifications, Reinstall,
 };
 use uv_dispatch::UniversalState;
-use uv_distribution_types::{InstalledDist, Name};
+use uv_distribution_types::{InspectedDist, InstalledMatch, Name};
 use uv_environment_operations::install_target::InstallTarget;
 use uv_environment_operations::malware::MalwareCheckContext;
 use uv_environment_operations::sync_from_lock;
 use uv_install_operations::loggers::DefaultInstallLogger;
 use uv_installer::SitePackages;
-use uv_lock::Metadata;
+use uv_lock::{LockedResolution, Metadata};
 use uv_normalize::{DefaultExtras, DefaultGroups, PackageName};
 use uv_preview::Preview;
 use uv_pypi_types::ModuleName;
@@ -31,7 +31,7 @@ use uv_workspace::WorkspaceCache;
 pub(super) struct CollectedEnvironment {
     pub(super) selected_packages: BTreeMap<PackageName, String>,
     /// Installed distributions keyed by their selected or unmanaged package IDs.
-    pub(super) packages: BTreeMap<String, InstalledDist>,
+    pub(super) packages: BTreeMap<String, InspectedDist>,
     /// Maps importable module names to the IDs of their owning distributions.
     pub(super) module_owners: BTreeMap<ModuleName, Vec<String>>,
 }
@@ -55,11 +55,20 @@ pub(super) async fn collect_environment(
     printer: Printer,
 ) -> Result<CollectedEnvironment> {
     let (extras, groups) = target_selection(target);
-    let package_ids = selected_package_ids(target, venv, &extras, &groups, settings)?;
+    let marker_env = resolution_markers(None, None, venv.interpreter());
+    let tags = resolution_tags(None, None, venv.interpreter())?;
+    let resolution = target.to_resolution(
+        &marker_env,
+        &tags,
+        &extras,
+        &groups,
+        &settings.build_options,
+        &InstallOptions::default(),
+    )?;
 
     if let Some(modifications) = sync
         && match modifications {
-            Modifications::Sufficient => package_ids.is_some(),
+            Modifications::Sufficient => !resolution.is_empty(),
             Modifications::Exact => true,
         }
     {
@@ -112,58 +121,41 @@ pub(super) async fn collect_environment(
         .await?;
     }
 
-    inspect_environment(venv, package_ids.unwrap_or_default())
-}
-
-/// Select the package IDs that can own modules in the target resolution.
-fn selected_package_ids(
-    target: InstallTarget<'_>,
-    venv: &PythonEnvironment,
-    extras: &ExtrasSpecificationWithDefaults,
-    groups: &DependencyGroupsWithDefaults,
-    settings: &ResolverSettings,
-) -> Result<Option<BTreeMap<PackageName, String>>> {
-    let marker_env = resolution_markers(None, None, venv.interpreter());
-    let tags = resolution_tags(None, None, venv.interpreter())?;
-
-    let resolution = target.to_resolution(
-        &marker_env,
-        &tags,
-        extras,
-        groups,
-        &settings.build_options,
-        &InstallOptions::default(),
-    )?;
-    if resolution.is_empty() {
-        return Ok(None);
-    }
-
-    let package_ids = Metadata::selected_packages(&resolution)
-        .map(|(dist, id)| (dist.name().clone(), id))
-        .collect();
-    Ok(Some(package_ids))
+    inspect_environment(venv, &resolution)
 }
 
 /// Collect installed distributions and associate their modules with selected or unmanaged package IDs.
 fn inspect_environment(
     venv: &PythonEnvironment,
-    package_ids: BTreeMap<PackageName, String>,
+    resolution: &LockedResolution<'_>,
 ) -> Result<CollectedEnvironment> {
     let site_packages = SitePackages::from_environment(venv)?;
+    let mut selected_packages = BTreeMap::new();
+    let mut comparisons = BTreeMap::new();
+    for (dist, id) in Metadata::selected_packages(resolution) {
+        for (installed, relation) in site_packages.compare_installations(dist) {
+            comparisons.insert(installed.install_path().to_path_buf(), relation);
+        }
+        selected_packages.insert(dist.name().clone(), id);
+    }
+
     let mut packages = BTreeMap::new();
     let mut owners = BTreeMap::<ModuleName, BTreeSet<String>>::new();
     for dist in site_packages {
-        let selected_package_id = package_ids.get(dist.name());
-        let package_id = selected_package_id
-            .cloned()
-            .unwrap_or_else(|| Metadata::unmanaged_package_node_id(&dist));
+        let selection = comparisons.remove(dist.install_path());
+        let matched = matches!(selection, Some(InstalledMatch::Matched { .. }));
+        let package_id = if matched {
+            selected_packages[dist.name()].clone()
+        } else {
+            Metadata::unmanaged_package_node_id(&dist)
+        };
         let dist = match packages.entry(package_id.clone()) {
-            Entry::Vacant(entry) => entry.insert(dist),
+            Entry::Vacant(entry) => &entry.insert(InspectedDist { dist, selection }).dist,
             Entry::Occupied(entry) => {
                 warn_user!(
                     "Multiple installed distributions match package `{}`; using metadata from `{}`",
                     dist.name(),
-                    entry.get().install_path().display()
+                    entry.get().dist.install_path().display()
                 );
                 continue;
             }
@@ -172,7 +164,7 @@ fn inspect_environment(
         // need to handle them specially.
         let modules = match dist.read_modules(venv.interpreter().extension_suffixes()) {
             Ok(modules) => modules,
-            Err(err) if selected_package_id.is_none() => {
+            Err(err) if !matched => {
                 // Incomplete module metadata in an unmanaged package should not prevent
                 // inventory collection or module discovery for other packages.
                 tracing::warn!(
@@ -189,7 +181,7 @@ fn inspect_environment(
     }
 
     Ok(CollectedEnvironment {
-        selected_packages: package_ids,
+        selected_packages,
         packages,
         module_owners: owners
             .into_iter()
