@@ -6,7 +6,7 @@ use uv_audit::{VulnerabilityID, VulnerabilityServiceFormat};
 use uv_audit_operations::{AuditResults, artifact_uri, audit_lock, warn_unmatched_ignores};
 use uv_cache::Cache;
 use uv_client::BaseClientBuilder;
-use uv_command_support::{ExitStatus, Printer, UvError};
+use uv_command_support::{ExitStatus, ReportWriter, UvError};
 use uv_configuration::{
     ActiveEnvironment, AuditOutputFormat, Concurrency, DependencyGroups, ExtrasSpecification,
     TargetTriple,
@@ -49,7 +49,7 @@ pub async fn audit(
     config_discovery: ConfigDiscovery,
     cache: Cache,
     workspace_cache: &WorkspaceCache,
-    printer: Printer,
+    writer: ReportWriter<'_>,
     preview: Preview,
     output_format: AuditOutputFormat,
     service: VulnerabilityServiceFormat,
@@ -57,6 +57,7 @@ pub async fn audit(
     ignore: Vec<VulnerabilityID>,
     ignore_until_fixed: Vec<VulnerabilityID>,
 ) -> Result<ExitStatus> {
+    let printer = writer.printer();
     if client_builder.is_offline() {
         bail!("Auditing requires network access and cannot be performed in offline mode");
     }
@@ -229,7 +230,6 @@ pub async fn audit(
     );
 
     let display = AuditResults {
-        printer,
         n_packages: outcome.n_packages,
         output_format,
         findings: outcome.findings,
@@ -247,5 +247,5 @@ pub async fn audit(
             artifact_uri(artifact_path)
         },
     };
-    display.render()
+    display.render(writer)
 }

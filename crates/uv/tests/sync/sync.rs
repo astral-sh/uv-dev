@@ -2116,6 +2116,388 @@ fn sync_json_planned_replacement() -> Result<()> {
     Ok(())
 }
 
+/// A dry run can produce a plan before its locked-mode check fails.
+#[test]
+fn sync_jsonl_failed_lock_with_plan() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let project = context.temp_dir.child("pyproject.toml");
+    project.write_str("[project]\nname = 'demo'\nversion = '1'\nrequires-python = '>=3.12'\n")?;
+    context.lock().arg("--offline").assert().success();
+    let previous = context.read("uv.lock");
+    project.write_str("[project]\nname = 'demo'\nversion = '2'\nrequires-python = '>=3.12'\n")?;
+    uv_snapshot!(context.filters(), context.sync().args([
+        "--output-format", "jsonl", "--preview-features", "jsonl", "--no-progress",
+        "--offline", "--dry-run", "--locked",
+    ]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"lockfile-out-of-date","message":"The lockfile is missing or needs changes"},"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"check","changes":[]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"update"},"dry_run":true}}
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Checked in [TIME]
+    Would make no changes
+    error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
+      cause: Package `demo` has version `2`, but the lockfile records `1`
+
+    hint: To update the lockfile, run `uv lock`.
+    "#);
+    assert_eq!(context.read("uv.lock"), previous);
+    Ok(())
+}
+
+#[test]
+fn sync_jsonl_invalid_python_downloads() {
+    let context = uv_test::test_context!("3.12");
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"])
+        .env(EnvVars::UV_PYTHON_DOWNLOADS, "invalid"), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"invalid-request","message":"The request could not be satisfied"}}
+
+    ----- stderr -----
+    error: invalid value for UV_PYTHON_DOWNLOADS, expected one of 'auto', 'true', 'manual', 'never', or 'false'
+    "#);
+}
+
+#[test]
+fn sync_jsonl_project_discovery_failure() {
+    let context = uv_test::test_context!("3.12");
+    uv_snapshot!(context.filters(), context.sync().args([
+        "--output-format", "jsonl", "--preview-features", "jsonl", "--offline",
+    ]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"project-not-found","message":"No project was found"}}
+
+    ----- stderr -----
+    error: No `pyproject.toml` found in current directory or any parent directory
+    "#);
+}
+
+#[test]
+fn sync_jsonl() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["iniconfig"]
+        "#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--output-format").arg("jsonl")
+        .arg("--preview-features").arg("jsonl"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"iniconfig","version":"2.0.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"create"},"dry_run":false}}
+
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + iniconfig==2.0.0
+    "#
+    );
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--frozen")
+        .arg("--output-format").arg("jsonl"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"check","changes":[]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+
+    ----- stderr -----
+    warning: The JSONL output format is experimental and the schema may change without warning. Pass `--preview-features jsonl` to disable this warning.
+    Checked 1 package in [TIME]
+    "#
+    );
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--quiet")
+        .arg("--frozen")
+        .arg("--output-format").arg("jsonl")
+        .arg("--preview-features").arg("jsonl"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"check","changes":[]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+    "#
+    );
+
+    Ok(())
+}
+
+/// An unsatisfiable requirement set has a stable failure kind.
+#[test]
+fn sync_jsonl_unsatisfiable_resolution() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["unavailable-package"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--no-index", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"no-solution","message":"No solution found when resolving dependencies"}}
+
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because unavailable-package was not found in the provided package locations and your project depends on unavailable-package, we can conclude that your project's requirements are unsatisfiable.
+
+    hint: Packages were unavailable because index lookups were disabled and no additional package locations were provided (try: `--find-links <uri>`)
+    "#);
+    Ok(())
+}
+
+/// A missing wheel during offline resolution is an offline cache miss.
+#[test]
+fn sync_jsonl_offline_resolution() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["example @ https://example.org/example-1.0-py3-none-any.whl"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--offline", "--no-progress", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"offline-cache-miss","message":"Required data is unavailable in the offline cache"}}
+
+    ----- stderr -----
+    error: Failed to download `example @ https://example.org/example-1.0-py3-none-any.whl`
+      cause: Network connectivity is disabled, but the requested data wasn't found in the cache: https://example.org/example-1.0-py3-none-any.whl
+    "#);
+    Ok(())
+}
+
+/// A missing wheel during offline installation from a lockfile is an offline cache miss.
+#[test]
+fn sync_jsonl_offline_installation() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["example"]
+    "#})?;
+    context.temp_dir.child("uv.lock").write_str(indoc! {r#"
+        version = 1
+        requires-python = ">=3.12"
+
+        [[package]]
+        name = "example"
+        version = "1.0"
+        source = { registry = "https://example.org/simple" }
+        wheels = [{ url = "https://example.org/example-1.0-py3-none-any.whl" }]
+
+        [[package]]
+        name = "project"
+        version = "0.1.0"
+        source = { virtual = "." }
+        dependencies = [{ name = "example" }]
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--offline", "--frozen", "--no-progress", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"offline-cache-miss","message":"Required data is unavailable in the offline cache"}}
+
+    ----- stderr -----
+    error: Failed to download `example==1.0`
+      cause: Network connectivity is disabled, but the requested data wasn't found in the cache: https://example.org/example-1.0-py3-none-any.whl
+
+    hint: `example` (v1.0) was included because `project` (v0.1.0) depends on `example`
+    "#);
+    Ok(())
+}
+
+/// Interpreter selection can encounter a malformed remote catalog before resolution.
+#[tokio::test]
+async fn sync_jsonl_invalid_python_catalog() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+            [project]
+            name = "project"
+            version = "0.1.0"
+            requires-python = "==3.12.99"
+        "#})?;
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/downloads.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .env(EnvVars::UV_PYTHON_DOWNLOADS_JSON_URL, format!("{}/downloads.json", server.uri()))
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","message":"The server returned an invalid response"}}
+
+    ----- stderr -----
+    error: Unable to parse the JSON Python download list at `http://[LOCALHOST]/downloads.json`
+      cause: EOF while parsing an object at line 1 column 1
+    "#);
+    Ok(())
+}
+
+/// The status belongs to the server that answered the redirected index request.
+#[tokio::test]
+async fn sync_jsonl_rejected_redirect_status() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let index = MockServer::start().await;
+    let server = MockServer::start().await;
+    let redirect = format!("{}/private-path?ticket=private-token", server.uri());
+    Mock::given(method("GET"))
+        .and(path("/simple/unavailable-package/"))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", redirect.as_str()))
+        .expect(1)
+        .mount(&index)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/private-path"))
+        .respond_with(ResponseTemplate::new(618))
+        .expect(1)
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["unavailable-package"]
+    "#})?;
+
+    let index_url = index.uri();
+    let server_url = server.uri();
+    let mut filters = context.filters();
+    filters.insert(0, (&index_url, "http://[INDEX]"));
+    filters.insert(0, (&server_url, "http://[SERVER]"));
+    uv_snapshot!(filters, context.sync()
+        .arg("--index-url").arg(format!("{index_url}/simple"))
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl", "--no-progress"])
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","message":"The server returned an invalid response"}}
+
+    ----- stderr -----
+    error: Failed to fetch: http://[INDEX]/simple/unavailable-package/
+      cause: Invalid HTTP status code 618 from `http://[SERVER]`
+    "#);
+    Ok(())
+}
+
+/// An index failure includes the HTTP status in the terminal record.
+#[tokio::test]
+async fn sync_jsonl_failed_index_request() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/simple/unavailable-package/"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["unavailable-package"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--index-url").arg(format!("{}/simple", server.uri()))
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"])
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"http-error","http_status":500,"message":"The server returned an HTTP error"}}
+
+    ----- stderr -----
+    error: Failed to fetch: http://[LOCALHOST]/simple/unavailable-package/
+      cause: HTTP status server error (500 Internal Server Error) for url (http://[LOCALHOST]/simple/unavailable-package/)
+    "#);
+    Ok(())
+}
+
+/// Malformed simple index JSON is an invalid response even with HTTP status 200.
+#[tokio::test]
+async fn sync_jsonl_malformed_index_response() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/simple/unavailable-package/"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw("{", "application/vnd.pypi.simple.v1+json"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["unavailable-package"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--index-url").arg(format!("{}/simple", server.uri()))
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"])
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"invalid-response","message":"The server returned an invalid response"}}
+
+    ----- stderr -----
+    error: Received some unexpected JSON from `http://[LOCALHOST]/simple/unavailable-package/`
+      cause: EOF while parsing an object at line 1 column 1
+    "#);
+    Ok(())
+}
+
 #[test]
 fn sync_json_check_outdated_environment() -> Result<()> {
     let context = uv_test::test_context!("3.12")
@@ -14359,23 +14741,32 @@ fn sync_script() -> Result<()> {
      + typing-extensions==4.10.0
     ");
 
-    // `--locked` and `--frozen` should fail with helpful error messages.
-    uv_snapshot!(context.filters(), context.sync().arg("--script").arg("script.py").arg("--locked"), @"
+    // Both lock policies report the missing script lockfile to JSONL consumers.
+    uv_snapshot!(context.filters(), context.sync().args([
+        "--script", "script.py", "--locked", "--output-format", "jsonl", "--preview-features", "jsonl", "--no-progress",
+    ]), @r#"
     exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"lockfile-out-of-date","message":"The lockfile is missing or needs changes"}}
+
     ----- stderr -----
-    Using script environment at: [CACHE_DIR]/environments-[VERSION]/script-[HASH]
     error: Unable to find lockfile at `script.py.lock`, but `--locked` was provided.
 
     hint: To create the lockfile, run `uv lock --script [TEMP_DIR]/script.py --project [TEMP_DIR]/` with the same global and resolution options.
-    ");
+    "#);
 
-    uv_snapshot!(context.filters(), context.sync().arg("--script").arg("script.py").arg("--frozen"), @"
+    uv_snapshot!(context.filters(), context.sync().args([
+        "--script", "script.py", "--frozen", "--output-format", "jsonl", "--preview-features", "jsonl", "--no-progress",
+    ]), @r#"
     exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"lockfile-out-of-date","message":"The lockfile is missing or needs changes"}}
+
     ----- stderr -----
     error: Unable to find lockfile at `script.py.lock`, but `--frozen` was provided.
 
     hint: To create the lockfile, run `uv lock --script [TEMP_DIR]/script.py --project [TEMP_DIR]/` with the same global and resolution options.
-    ");
+    "#);
 
     Ok(())
 }

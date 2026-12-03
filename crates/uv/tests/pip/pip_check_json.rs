@@ -812,3 +812,31 @@ fn pip_check_json_setup_error_has_no_report() {
     error: No virtual environment or system Python installation found for path `./missing-python`; run `uv venv` to create an environment
     ");
 }
+
+#[test]
+fn pip_check_jsonl() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin()
+        .with_filtered_exe_suffix();
+    write_distribution(
+        &context,
+        "diag_values-1.0.0.dist-info",
+        indoc! {r"
+            Metadata-Version: 2.3
+            Name: diag-values
+            Version: 1.0.0
+            Requires-Dist: diag-missing
+        "},
+    )?;
+
+    uv_snapshot!(context.filters(), context.pip_check().args([
+        "--output-format", "jsonl", "--preview-features", "jsonl",
+    ]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"pip check","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":1,"data":{"schema":{"version":"preview"},"environment":{"path":"[VENV]/","python":{"path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"target":{"python_version":"3.12.[X]","python_platform":null},"packages_checked":1,"diagnostics":[{"package":"diag-values","kind":"missing-dependency","requirement":{"name":"diag-missing","source":{"kind":"registry","specifier":""}}}]}}
+    "#);
+    Ok(())
+}

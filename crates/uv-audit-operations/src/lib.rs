@@ -14,7 +14,7 @@ use uv_audit::{
 };
 use uv_cache::Cache;
 use uv_client::{BaseClientBuilder, CachedClient, RegistryClientBuilder};
-use uv_command_support::{ExitStatus, Printer};
+use uv_command_support::{ExitStatus, Printer, ReportWriter};
 use uv_configuration::{
     AuditOutputFormat, Concurrency, DependencyGroupsWithDefaults, ExtrasSpecificationWithDefaults,
     KeyringProviderType,
@@ -162,7 +162,6 @@ pub fn artifact_uri(path: &Path) -> String {
 }
 
 pub struct AuditResults {
-    pub printer: Printer,
     pub n_packages: usize,
     pub output_format: AuditOutputFormat,
     pub findings: Vec<Finding>,
@@ -170,11 +169,11 @@ pub struct AuditResults {
 }
 
 impl AuditResults {
-    pub fn render(&self) -> Result<ExitStatus> {
+    pub fn render(&self, writer: ReportWriter<'_>) -> Result<ExitStatus> {
         match self.output_format {
-            AuditOutputFormat::Text => self.render_text(),
-            AuditOutputFormat::Json => self.render_json(),
-            AuditOutputFormat::Sarif => self.render_sarif(),
+            AuditOutputFormat::Text => self.render_text(writer.printer()),
+            AuditOutputFormat::Json | AuditOutputFormat::Jsonl => self.render_json(writer),
+            AuditOutputFormat::Sarif => self.render_sarif(writer.printer()),
         }
     }
 
@@ -202,7 +201,7 @@ impl AuditResults {
         }
     }
 
-    fn render_text(&self) -> Result<ExitStatus> {
+    fn render_text(&self, printer: Printer) -> Result<ExitStatus> {
         let (vulnerabilities, statuses) = self.split_findings();
 
         let vulnerability_banner = if !vulnerabilities.is_empty() {
@@ -230,7 +229,7 @@ impl AuditResults {
         };
 
         writeln!(
-            self.printer.stderr(),
+            printer.stderr(),
             "Found {vulnerability_banner} and {status_banner} in {packages}",
             packages = format!(
                 "{npackages} {label}",
@@ -245,7 +244,7 @@ impl AuditResults {
         )?;
 
         if !vulnerabilities.is_empty() {
-            writeln!(self.printer.stdout_important(), "\nVulnerabilities:\n")?;
+            writeln!(printer.stdout_important(), "\nVulnerabilities:\n")?;
 
             // Group vulnerabilities by (dependency name, version).
             let groups = vulnerabilities.into_iter().chunk_by(|vulnerability| {
@@ -260,7 +259,7 @@ impl AuditResults {
                 let (name, version) = dependency;
 
                 writeln!(
-                    self.printer.stdout_important(),
+                    printer.stdout_important(),
                     "{name_version} has {n} known vulnerabilit{ies}:\n",
                     name_version = format!("{name} {version}").bold(),
                     n = vulnerabilities.len(),
@@ -273,7 +272,7 @@ impl AuditResults {
 
                 for vulnerability in vulnerabilities {
                     writeln!(
-                        self.printer.stdout_important(),
+                        printer.stdout_important(),
                         "- {id}: {description}",
                         id = vulnerability.best_id().as_str().bold(),
                         description = vulnerability
@@ -284,12 +283,12 @@ impl AuditResults {
 
                     if vulnerability.fix_versions.is_empty() {
                         writeln!(
-                            self.printer.stdout_important(),
+                            printer.stdout_important(),
                             "\n  No fix versions available\n"
                         )?;
                     } else {
                         writeln!(
-                            self.printer.stdout_important(),
+                            printer.stdout_important(),
                             "\n  Fixed in: {}\n",
                             vulnerability
                                 .fix_versions
@@ -302,7 +301,7 @@ impl AuditResults {
 
                     if let Some(link) = &vulnerability.link {
                         writeln!(
-                            self.printer.stdout_important(),
+                            printer.stdout_important(),
                             "  Advisory information: {link}\n",
                             link = link.as_str().blue()
                         )?;
@@ -312,7 +311,7 @@ impl AuditResults {
         }
 
         if !statuses.is_empty() {
-            writeln!(self.printer.stdout_important(), "\nAdverse statuses:\n")?;
+            writeln!(printer.stdout_important(), "\nAdverse statuses:\n")?;
 
             for status in statuses {
                 let label = match &status.status {
@@ -323,12 +322,9 @@ impl AuditResults {
                 };
                 let name = status.name.bold();
                 if let Some(reason) = &status.reason {
-                    writeln!(
-                        self.printer.stdout_important(),
-                        "- {name} is {label}: {reason}"
-                    )?;
+                    writeln!(printer.stdout_important(), "- {name} is {label}: {reason}")?;
                 } else {
-                    writeln!(self.printer.stdout_important(), "- {name} is {label}")?;
+                    writeln!(printer.stdout_important(), "- {name} is {label}")?;
                 }
             }
         }
@@ -336,22 +332,20 @@ impl AuditResults {
         Ok(self.exit_status())
     }
 
-    fn render_json(&self) -> Result<ExitStatus> {
+    fn render_json(&self, writer: ReportWriter<'_>) -> Result<ExitStatus> {
         let (vulnerabilities, statuses) = self.split_findings();
         let report = json::Report::from_findings(self.n_packages, &vulnerabilities, &statuses);
 
-        self.printer
-            .write_json(&serde_json::to_string_pretty(&report)?)?;
+        writer.write(&report)?;
 
         Ok(self.exit_status())
     }
 
-    fn render_sarif(&self) -> Result<ExitStatus> {
+    fn render_sarif(&self, printer: Printer) -> Result<ExitStatus> {
         let (vulnerabilities, statuses) = self.split_findings();
         let report = sarif::Report::from_findings(&vulnerabilities, &statuses, &self.artifact_uri);
 
-        self.printer
-            .write_json(&serde_json::to_string_pretty(&report)?)?;
+        printer.write_json(&serde_json::to_string_pretty(&report)?)?;
 
         Ok(self.exit_status())
     }
