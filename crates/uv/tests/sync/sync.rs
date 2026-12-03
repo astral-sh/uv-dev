@@ -18467,13 +18467,13 @@ fn sync_fails_ambiguous_url() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     warning: Failed to parse `pyproject.toml` during settings discovery
-      cause: ambiguous user/pass authority in URL (not percent-encoded?): https:***@domain/a/b/c
+      cause: ambiguous credentials in URL. Percent-encode special characters in the username and password
         --> pyproject.toml:10:15
          |
       10 |         url = "https:********************@domain/a/b/c"
          |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     error: Failed to parse: pyproject.toml
-      cause: ambiguous user/pass authority in URL (not percent-encoded?): https:***@domain/a/b/c
+      cause: ambiguous credentials in URL. Percent-encode special characters in the username and password
         --> pyproject.toml:10:15
          |
       10 |         url = "https:********************@domain/a/b/c"
