@@ -1,7 +1,6 @@
 use std::fmt::Write;
 
 use anyhow::Result;
-use fs_err::File;
 use itertools::{Either, Itertools};
 use owo_colors::OwoColorize;
 use rustc_hash::FxHashMap;
@@ -10,7 +9,6 @@ use tracing::debug;
 use uv_cache::Cache;
 use uv_distribution_types::{DependencyMetadata, Diagnostic, Name};
 use uv_fs::Simplified;
-use uv_install_wheel::read_record;
 use uv_installer::SitePackages;
 use uv_normalize::PackageName;
 use uv_python_discovery::find_environment;
@@ -216,11 +214,10 @@ pub fn pip_show(
 
         // If requests, show the list of installed files.
         if files {
-            let path = distribution.install_path().join("RECORD");
-            let record = read_record(&mut File::open(path)?)?;
+            let paths = distribution.read_record_paths()?;
             writeln!(printer.stdout(), "Files:")?;
-            for entry in record {
-                writeln!(printer.stdout(), "  {}", entry.path)?;
+            for path in paths {
+                writeln!(printer.stdout(), "  {path}")?;
             }
         }
     }
