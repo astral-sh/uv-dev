@@ -18,7 +18,8 @@ const GIT_REFERENCE_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'~');
 
 /// A reference to commit or commit-ish.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 pub enum GitReference {
     /// A specific commit, identified by its full object ID.
     Commit(GitOid),
