@@ -1720,6 +1720,39 @@ fn workspace_metadata_exact_requires_sync() {
 }
 
 #[test]
+#[cfg(feature = "test-python")]
+fn workspace_metadata_sync_without_installer_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let wheel = context.temp_dir.child("local-0.1.0-py3-none-any.whl");
+    write_wheel(wheel.path(), "local", "local-0.1.0", &[])?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+            [project]
+            name = "project"
+            version = "0.1.0"
+            requires-python = ">=3.12"
+            dependencies = ["local"]
+
+            [tool.uv.sources]
+            local = { path = "local-0.1.0-py3-none-any.whl" }
+        "#})?;
+
+    context
+        .workspace_metadata()
+        .args(["--sync", "--no-installer-metadata", "--offline"])
+        .assert()
+        .success();
+    let dist_info = context.site_packages().join("local-0.1.0.dist-info");
+    assert!(dist_info.join("METADATA").is_file());
+    assert!(!dist_info.join("INSTALLER").exists());
+    assert!(!dist_info.join("direct_url.json").exists());
+
+    Ok(())
+}
+
+#[test]
 fn workspace_metadata_exact_sync_removes_extraneous_packages() -> Result<()> {
     let context = uv_test::test_context!("3.12");
 
@@ -1914,7 +1947,7 @@ fn workspace_metadata_exact_sync_removes_extraneous_packages() -> Result<()> {
     uv_snapshot!(context.filters(), context.pip_freeze(), @"
     exit_code: 0 (success)
     ----- stdout -----
-    metadata-required==0.1.0
+    metadata-required @ file://[TEMP_DIR]/metadata_required-0.1.0-py3-none-any.whl
     ");
 
     Ok(())
@@ -2212,6 +2245,10 @@ fn workspace_metadata_lockfile_workspace_group_module_owners() -> Result<()> {
         {
           "packages": {
             "installed-owner==0.1.0@path+[TEMP_DIR]/installed_owner-0.1.0-py3-none-any.whl": {
+              "direct_url": {
+                "archive_info": {},
+                "url": "file://[TEMP_DIR]/installed_owner-0.1.0-py3-none-any.whl"
+              },
               "editable": false,
               "module_discovery": {
                 "kind": "record"
@@ -2223,7 +2260,8 @@ fn workspace_metadata_lockfile_workspace_group_module_owners() -> Result<()> {
               "selection": {
                 "evidence": [
                   "name",
-                  "version"
+                  "version",
+                  "origin"
                 ],
                 "kind": "matched",
                 "resolution_id": "installed-owner==0.1.0@path+[TEMP_DIR]/installed_owner-0.1.0-py3-none-any.whl"
@@ -2345,11 +2383,16 @@ dependencies = [
               "kind": "matched",
               "evidence": [
                 "name",
-                "version"
+                "version",
+                "origin"
               ]
             },
             "module_discovery": {
               "kind": "record"
+            },
+            "direct_url": {
+              "url": "file://[TEMP_DIR]/gpu_a-0.1.0-py3-none-any.whl",
+              "archive_info": {}
             },
             "requires_dist": [],
             "provides_extra": []
@@ -2364,11 +2407,16 @@ dependencies = [
               "kind": "matched",
               "evidence": [
                 "name",
-                "version"
+                "version",
+                "origin"
               ]
             },
             "module_discovery": {
               "kind": "record"
+            },
+            "direct_url": {
+              "url": "file://[TEMP_DIR]/gpu_b-0.1.0-py3-none-any.whl",
+              "archive_info": {}
             },
             "requires_dist": [],
             "provides_extra": []
@@ -2383,11 +2431,16 @@ dependencies = [
               "kind": "matched",
               "evidence": [
                 "name",
-                "version"
+                "version",
+                "origin"
               ]
             },
             "module_discovery": {
               "kind": "record"
+            },
+            "direct_url": {
+              "url": "file://[TEMP_DIR]/typing_extensions-0.1.0-py3-none-any.whl",
+              "archive_info": {}
             },
             "requires_dist": [],
             "provides_extra": []
