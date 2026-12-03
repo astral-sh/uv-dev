@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::io::BufReader;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 use std::sync::OnceLock;
 
@@ -10,7 +10,7 @@ use tracing::warn;
 
 use uv_cache_info::CacheInfo;
 use uv_distribution_filename::{EggInfoFilename, ExpandedTags};
-use uv_fs::Simplified;
+use uv_fs::{PortablePath, Simplified};
 use uv_install_wheel::{WheelFile, read_verbatim_record};
 use uv_normalize::PackageName;
 use uv_pep440::Version;
@@ -304,11 +304,12 @@ impl InstalledDist {
                 return Ok(None);
             };
 
-            // Match pip, but note setuptools only puts absolute paths in `.egg-link` files.
-            let target = path
+            // An egg-link resolves its target from the directory containing the link.
+            // The environment itself can be relative when selected with --target.
+            let parent = path
                 .parent()
-                .ok_or_else(|| InstalledDistError::InvalidEggLinkPath(path.to_path_buf()))?
-                .join(target);
+                .ok_or_else(|| InstalledDistError::InvalidEggLinkPath(path.to_path_buf()))?;
+            let target = std::path::absolute(parent.join(target))?;
 
             // Normalisation comes from `pkg_resources.to_filename`.
             let egg_info = target.join(file_stem.replace('-', "_") + ".egg-info");
@@ -459,7 +460,7 @@ impl InstalledDist {
     }
 
     /// Read the file paths as declared in the installed distribution's `RECORD`.
-    pub fn read_record_paths(&self) -> Result<Vec<String>, InstalledDistError> {
+    pub(crate) fn read_record_paths(&self) -> Result<Vec<String>, InstalledDistError> {
         let record = fs::File::open(self.install_path().join("RECORD"))?;
         read_verbatim_record(record)
             .map(|entry| Ok(entry?.path))
@@ -493,6 +494,59 @@ impl InstalledDist {
 
         let _ = self.tags_cache.set(tags);
         Ok(self.tags_cache.get().expect("tags should be set").as_ref())
+    }
+
+    /// Read the file list declared by this distribution, if available.
+    ///
+    /// Relative paths are based at the parent of its metadata directory.
+    pub fn read_file_list(&self) -> Result<Option<Vec<String>>, InstalledDistError> {
+        let directory = match &self.kind {
+            InstalledDistKind::EggInfoFile(_) => return Ok(None),
+            InstalledDistKind::Registry(_)
+            | InstalledDistKind::Url(_)
+            | InstalledDistKind::EggInfoDirectory(_)
+            | InstalledDistKind::LegacyEditable(_) => self.install_path(),
+        };
+        match self.read_record_paths() {
+            Ok(paths) => return Ok(Some(paths)),
+            Err(InstalledDistError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+
+        let contents = match fs::read_to_string(directory.join("installed-files.txt")) {
+            Ok(contents) => contents,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(err.into()),
+        };
+        let symlink = fs::symlink_metadata(directory)?.is_symlink();
+        let name = directory
+            .file_name()
+            .expect("metadata directory is not root");
+        let paths = contents
+            .split(['\n', '\r'])
+            .filter(|entry| !entry.is_empty())
+            .map(|entry| Self::legacy_file_path(Path::new(name), Path::new(entry), symlink))
+            .collect();
+        Ok(Some(paths))
+    }
+
+    /// Legacy entries start at the metadata directory, one level below the installation location.
+    /// Cancel the first parent only for a regular directory. Other parents may traverse symlinks.
+    fn legacy_file_path(metadata: &Path, entry: &Path, symlink: bool) -> String {
+        if matches!(
+            entry.components().next(),
+            Some(Component::Prefix(_) | Component::RootDir)
+        ) {
+            return PortablePath::from(entry).to_string();
+        }
+        let entry = entry.strip_prefix(".").unwrap_or(entry);
+        if !symlink && let Ok(entry) = entry.strip_prefix("..") {
+            PortablePath::from(entry).to_string()
+        } else if entry.as_os_str().is_empty() {
+            PortablePath::from(metadata).to_string()
+        } else {
+            PortablePath::from(metadata.join(entry).as_path()).to_string()
+        }
     }
 
     /// Return true if the distribution is editable.
