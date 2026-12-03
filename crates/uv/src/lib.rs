@@ -1901,6 +1901,7 @@ async fn run_inner(
                 args.targets,
                 args.reinstall,
                 args.upgrade,
+                uv_configuration::ReportOutputFormat::Text,
                 args.bin,
                 args.registry,
                 args.force,
@@ -1914,7 +1915,7 @@ async fn run_inner(
                 &globals.concurrency,
                 &cache,
                 globals.preview,
-                printer,
+                writer,
             )
             .await
         }
@@ -1935,6 +1936,7 @@ async fn run_inner(
                 args.targets,
                 args.reinstall,
                 upgrade,
+                args.output_format,
                 args.bin,
                 args.registry,
                 args.force,
@@ -1948,7 +1950,7 @@ async fn run_inner(
                 &globals.concurrency,
                 &cache,
                 globals.preview,
-                printer,
+                writer,
             )
             .await
         }

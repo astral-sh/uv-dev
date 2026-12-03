@@ -208,6 +208,28 @@ fn has_credential_like_pattern(s: &str) -> bool {
 }
 
 impl SafeUrl {
+    /// Whether to treat an input that accepts both URLs and paths as a URL.
+    pub fn looks_like_url(input: &str) -> bool {
+        // The URL parser ignores tabs and newlines throughout the input, including between
+        // the slashes introducing an authority.
+        const IGNORED: [char; 3] = ['\r', '\n', '\t'];
+        let input = input.trim_start_matches(|ch: char| ch <= ' ');
+        let input = if input.contains(IGNORED) {
+            Cow::Owned(input.replace(IGNORED, ""))
+        } else {
+            Cow::Borrowed(input)
+        };
+        let Some((scheme, rest)) = input.split_once(':') else {
+            return false;
+        };
+        // Special schemes can omit the slashes. For other schemes, distinguish the authority
+        // from a colon in a local path or a Windows drive prefix.
+        ["http", "https", "file", "ftp", "ws", "wss"]
+            .iter()
+            .any(|special| scheme.eq_ignore_ascii_case(special))
+            || (rest.starts_with("//") && scheme.len() > 1 && !scheme.contains(['/', '\\']))
+    }
+
     #[inline]
     pub fn parse(input: &str) -> Result<Self, SafeUrlError> {
         let url = Self::parse_relaxed(input)?;

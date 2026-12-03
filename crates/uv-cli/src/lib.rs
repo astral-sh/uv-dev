@@ -109,6 +109,7 @@ impl JsonlCommand {
     const PIP_CHECK: Self = Self::check("pip check");
     const TOOL_AUDIT: Self = Self::check("tool audit");
     const PYTHON_LIST: Self = Self::operation("python list");
+    const PYTHON_UPGRADE: Self = Self::operation("python upgrade");
     const SELF_VERSION: Self = Self::operation("self version");
 
     const fn check(name: &'static str) -> Self {
@@ -177,6 +178,10 @@ impl Cli {
                 command: PythonCommand::List(args),
             }) => matches!(args.output_format, PythonListFormat::Jsonl)
                 .then_some(JsonlCommand::PYTHON_LIST),
+            Commands::Python(PythonNamespace {
+                command: PythonCommand::Upgrade(args),
+            }) => matches!(args.output_format, ReportOutputFormat::Jsonl)
+                .then_some(JsonlCommand::PYTHON_UPGRADE),
             Commands::Self_(SelfNamespace {
                 command:
                     SelfCommand::Version {
@@ -6302,6 +6307,12 @@ pub struct PythonUpgradeArgs {
     /// If no target version is provided, then uv will upgrade all managed CPython versions.
     #[arg(env = EnvVars::UV_PYTHON)]
     targets: Vec<String>,
+
+    /// The format of the completed upgrade report.
+    ///
+    /// The JSON and JSONL schemas are experimental and may change without warning.
+    #[arg(long, value_enum, default_value_t = ReportOutputFormat::default())]
+    output_format: ReportOutputFormat,
 
     /// Set the URL to use as the source for downloading Python installations.
     ///
