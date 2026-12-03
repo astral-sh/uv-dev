@@ -1,4 +1,3 @@
-use std::env;
 use std::error::Error;
 use std::fmt;
 
@@ -573,7 +572,7 @@ impl IntoPipOptions for IndexArgs {
     fn into_pip_options(self, configured_indexes: &[Index]) -> anyhow::Result<PipOptions> {
         Ok(PipOptions::from(
             self.resolve(configured_indexes)?
-                .relative_to(&env::current_dir()?)?,
+                .relative_to(&uv_fs::current_dir()?)?,
         ))
     }
 }
@@ -629,7 +628,7 @@ pub(crate) fn upgrade_options(
         )?,
         ..ResolverInstallerOptions::default()
     }
-    .relative_to(&env::current_dir()?)?;
+    .relative_to(&uv_fs::current_dir()?)?;
 
     Ok((packages, exclude, options))
 }
@@ -768,6 +767,6 @@ pub(crate) fn resolver_installer_options(
         },
         torch_backend: None,
     }
-    .relative_to(&env::current_dir()?)
+    .relative_to(&uv_fs::current_dir()?)
     .map_err(Into::into)
 }

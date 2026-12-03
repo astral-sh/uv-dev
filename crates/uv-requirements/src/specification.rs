@@ -45,7 +45,7 @@ use uv_distribution_types::{
     IndexUrl, NameRequirementSpecification, UnresolvedRequirement,
     UnresolvedRequirementSpecification,
 };
-use uv_fs::{CWD, Simplified};
+use uv_fs::Simplified;
 use uv_normalize::{ExtraName, PackageName, PipGroupName};
 use uv_pypi_types::PyProjectToml;
 use uv_requirements_txt::{RequirementsTxt, RequirementsTxtRequirement, SourceCache};
@@ -272,9 +272,13 @@ impl RequirementsSpecification {
                     return Err(anyhow::anyhow!("File not found: {}", path.user_display()));
                 }
 
-                let requirements_txt =
-                    RequirementsTxt::parse_with_cache(input.clone(), &*CWD, client_builder, cache)
-                        .await?;
+                let requirements_txt = RequirementsTxt::parse_with_cache(
+                    input.clone(),
+                    uv_fs::cwd()?,
+                    client_builder,
+                    cache,
+                )
+                .await?;
 
                 if requirements_txt == RequirementsTxt::default() {
                     warn_user!(
@@ -384,7 +388,7 @@ impl RequirementsSpecification {
                     let requirements_txt = RequirementsTxt::parse_str(
                         &content,
                         input.clone(),
-                        &*CWD,
+                        uv_fs::cwd()?,
                         client_builder,
                         cache,
                     )
@@ -687,7 +691,7 @@ impl RequirementsSpecification {
 
     /// Parse an individual package requirement.
     pub fn parse_package(name: &str) -> Result<UnresolvedRequirementSpecification> {
-        let requirement = RequirementsTxtRequirement::parse(name, &*CWD, false)
+        let requirement = RequirementsTxtRequirement::parse(name, uv_fs::cwd()?, false)
             .with_context(|| format!("Failed to parse: `{name}`"))?;
         Ok(UnresolvedRequirementSpecification::from(requirement))
     }

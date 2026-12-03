@@ -23,7 +23,6 @@ use uv_environment_operations::install_target::{InstallTarget, PackageSelection}
 use uv_environment_operations::{
     ProjectEnvironmentPolicy, ProjectEnvironmentTarget, ProjectInterpreter, detect_conflicts,
 };
-use uv_fs::CWD;
 use uv_lock::{Lock, PylockToml, RequirementsTxtExport, cyclonedx_json};
 use uv_lock_operations::{DiscoveredProject, FrozenWorkspace, LockMode, LockOperation, LockTarget};
 use uv_normalize::{DefaultExtras, DefaultGroups, ExtraName, GroupName, PackageName};
@@ -676,10 +675,7 @@ async fn render_export<'output>(
         }
         ExportFormat::PylockToml => {
             let output_file = output_file.map(std::path::absolute).transpose()?;
-            let output_dir = output_file
-                .as_deref()
-                .and_then(Path::parent)
-                .unwrap_or(&CWD);
+            let output_dir = uv_fs::parent_or_cwd(output_file.as_deref())?;
             let mut export = PylockToml::from_lock(
                 &target,
                 &settings.index_locations,

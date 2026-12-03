@@ -16,7 +16,7 @@ use regex::{Captures, regex};
 use tracing::{debug, trace};
 
 use crate::{Error, Prompt};
-use uv_fs::{CWD, PythonExt, Simplified, cachedir};
+use uv_fs::{PythonExt, Simplified, cachedir};
 use uv_platform_tags::Os;
 use uv_pypi_types::Scheme;
 use uv_python_interpreter::{Interpreter, VirtualEnvironment};
@@ -104,10 +104,10 @@ pub(crate) fn create(
     );
 
     // Extract the prompt and compute the absolute path prior to validating the location; otherwise,
-    // we risk deleting (and recreating) the current working directory, which would cause the `CWD`
-    // queries to fail.
+    // we risk deleting (and recreating) the current working directory, which would cause the directory
+    // lookup to fail.
     let prompt = match prompt {
-        Prompt::CurrentDirectoryName => CWD
+        Prompt::CurrentDirectoryName => uv_fs::cwd()?
             .file_name()
             .map(|name| name.to_string_lossy().to_string()),
         Prompt::Static(value) => Some(value),
