@@ -10,11 +10,13 @@ use std::time::Duration;
 use either::Either;
 
 pub mod child;
+mod command_header;
 mod printer;
 pub mod progress;
 pub mod report;
 pub mod update_shell;
 
+pub use command_header::CommandHeader;
 pub use printer::{Printer, Stderr, Stdout};
 pub use report::ReportWriter;
 
