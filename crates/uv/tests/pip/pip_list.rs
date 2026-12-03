@@ -103,6 +103,23 @@ fn list_json_preserves_editable_path_without_color() -> Result<()> {
     Ok(())
 }
 
+/// Discovery needs the version in `PKG-INFO` when the directory name omits it.
+#[test]
+#[cfg(all(unix, feature = "test-python"))]
+fn list_unreadable_legacy_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let metadata = context.site_packages().join("legacy.egg-info/PKG-INFO");
+    fs_err::create_dir_all(metadata)?;
+
+    uv_snapshot!(context.filters(), context.pip_list(), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to read metadata from: [SITE_PACKAGES]/legacy.egg-info
+      cause: failed to read from file `[SITE_PACKAGES]/legacy.egg-info/PKG-INFO`: Is a directory (os error 21)
+    ");
+    Ok(())
+}
+
 /// An invalid direct URL emits a warning and leaves the installed distribution usable by version.
 #[test]
 #[cfg(feature = "test-python")]
