@@ -18715,14 +18715,14 @@ fn sync_fails_ambiguous_url() -> Result<()> {
          |
       10 |         url = "https://user/name:password@domain/a/b/c"
          |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-      ambiguous user/pass authority in URL (not percent-encoded?): https:***@domain/a/b/c
+      ambiguous credentials in URL. Percent-encode special characters in the username and password
 
     error: Failed to parse: pyproject.toml
       cause: TOML parse error at line 10, column 15
                 |
              10 |         url = "https://user/name:password@domain/a/b/c"
                 |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-             ambiguous user/pass authority in URL (not percent-encoded?): https:***@domain/a/b/c
+             ambiguous credentials in URL. Percent-encode special characters in the username and password
     "#);
 
     Ok(())
