@@ -6,9 +6,10 @@ use std::sync::OnceLock;
 use either::Either;
 use path_slash::PathExt;
 
+/// Context attached to the I/O error from a failed working directory lookup.
 #[derive(Debug, thiserror::Error)]
 #[error("Failed to determine the current working directory")]
-struct WorkingDirectoryError(#[source] std::io::Error);
+pub struct WorkingDirectoryError(#[source] std::io::Error);
 
 /// Look up the current working directory without caching it.
 pub fn current_dir() -> std::io::Result<PathBuf> {

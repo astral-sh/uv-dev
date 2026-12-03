@@ -131,7 +131,9 @@ pub async fn sync(
                 if frozen.is_none() {
                     for name in &package {
                         if !project.workspace().packages().contains_key(name) {
-                            return Err(anyhow::anyhow!("Package `{name}` not found in workspace"));
+                            return Err(
+                                crate::ProjectError::MissingWorkspacePackage(name.clone()).into()
+                            );
                         }
                     }
                 }
