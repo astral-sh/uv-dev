@@ -21,7 +21,7 @@ use uv_git::GitError;
 use uv_macros::DebugNoInline;
 use uv_normalize::PackageName;
 use uv_pypi_types::HashDigest;
-use uv_redacted::SafeUrl;
+use uv_redacted::{ReportUrl, SafeUrl};
 
 /// RFC 9457 Problem Details for HTTP APIs
 ///
@@ -160,6 +160,15 @@ impl std::error::Error for Error {
 }
 
 impl Error {
+    /// Return the HTTP response status, including failures during a wheel range request.
+    pub fn status(&self) -> Option<http::StatusCode> {
+        match self.kind() {
+            ErrorKind::WrappedReqwestError(_, error) => error.status(),
+            ErrorKind::ReadWheelResponse(_, error) => error.status(),
+            _ => None,
+        }
+    }
+
     /// Return whether this is an expected user-facing failure.
     pub fn is_user_failure(&self) -> bool {
         match self.kind() {
@@ -188,6 +197,7 @@ impl Error {
             ErrorKind::Git(error) => error.is_user_failure(),
             ErrorKind::WrappedReqwestError(_, error) => error.is_user_failure(),
             ErrorKind::Flat(error) => error.is_user_failure(),
+            ErrorKind::ReadWheelResponse(..) => self.status() == Some(http::StatusCode::NOT_FOUND),
             ErrorKind::AsyncHttpRangeReader(..)
             | ErrorKind::CacheWrite(_)
             | ErrorKind::CacheLock(_)
@@ -371,6 +381,7 @@ impl Error {
             // The server doesn't support range requests, but we only discovered this while
             // unzipping due to erroneous server behavior.
             ErrorKind::Zip(_, ZipError::UpstreamReadError(err))
+            | ErrorKind::ReadWheelResponse(_, WheelRequestError(err))
                 if let Some(inner) = err.get_ref()
                     && let Some(range_reader_error) =
                         inner.downcast_ref::<AsyncHttpRangeReaderError>() =>
@@ -461,6 +472,9 @@ pub enum ErrorKind {
 
     #[error("Expected an index URL, but received non-base URL: {0}")]
     CannotBeABase(SafeUrl),
+
+    #[error("Failed to read the wheel response: {0}")]
+    ReadWheelResponse(ReportUrl, #[source] WheelRequestError),
 
     #[error("Failed to read metadata: {0}")]
     Metadata(String, #[source] uv_metadata::Error),
@@ -569,6 +583,37 @@ pub enum ErrorKind {
 }
 
 impl ErrorKind {
+    /// Separate failures of the range reader from errors in the wheel itself.
+    pub(crate) fn from_remote_zip(
+        url: &SafeUrl,
+        filename: &WheelFilename,
+        error: ZipError,
+    ) -> Self {
+        match error {
+            ZipError::UpstreamReadError(source) if is_wheel_request_error(&source) => {
+                Self::from_wheel_request(url, source)
+            }
+            error => Self::Zip(filename.clone(), error),
+        }
+    }
+
+    /// Distinguish a failed HTTP transfer from a wheel the resolver can reject as malformed.
+    pub(crate) fn from_remote_metadata(url: &SafeUrl, error: uv_metadata::Error) -> Self {
+        match error {
+            uv_metadata::Error::Io(source)
+            | uv_metadata::Error::AsyncZip(ZipError::UpstreamReadError(source))
+                if is_wheel_request_error(&source) =>
+            {
+                Self::from_wheel_request(url, source)
+            }
+            error => Self::Metadata(url.to_string(), error),
+        }
+    }
+
+    fn from_wheel_request(url: &SafeUrl, source: std::io::Error) -> Self {
+        Self::ReadWheelResponse(url.to_report_url(), WheelRequestError(source))
+    }
+
     /// Create an [`ErrorKind`] from a [`reqwest::Error`].
     pub(crate) fn from_reqwest(
         url: SafeUrl,
@@ -605,8 +650,16 @@ pub enum RequestFailureKind {
 impl RequestFailureKind {
     /// Identify a request failure wrapped by the client, middleware, or a stream adapter.
     pub fn from_error(error: &(dyn std::error::Error + 'static)) -> Option<Self> {
-        if let Some(error) = error.downcast_ref::<std::io::Error>() {
-            return Self::from_error(error.get_ref()?);
+        let error = request_cause(error);
+        if let Some(error) = error.downcast_ref::<AsyncHttpRangeReaderError>() {
+            return match error {
+                AsyncHttpRangeReaderError::ContentRangeMissing
+                | AsyncHttpRangeReaderError::ContentRangeParser(_)
+                | AsyncHttpRangeReaderError::RangeMismatch { .. }
+                | AsyncHttpRangeReaderError::ResponseTooLong { .. }
+                | AsyncHttpRangeReaderError::ResponseTooShort { .. } => Some(Self::InvalidResponse),
+                _ => None,
+            };
         }
         if let Some(request) = as_reqwest_error(error) {
             return Some(Self::from(request));
@@ -633,6 +686,83 @@ impl From<&reqwest::Error> for RequestFailureKind {
             return Self::InvalidResponse;
         }
         Self::Network
+    }
+}
+
+fn is_wheel_request_error(source: &std::io::Error) -> bool {
+    source.get_ref().is_some_and(|inner| {
+        inner.is::<AsyncHttpRangeReaderError>() || RequestFailureKind::from_error(inner).is_some()
+    })
+}
+
+/// Recover a request error held by a reader adapter, including shared errors from range reads.
+fn request_cause<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> &'a (dyn std::error::Error + 'static) {
+    if let Some(io) = error.downcast_ref::<std::io::Error>()
+        && let Some(inner) = io.get_ref()
+    {
+        return request_cause(inner);
+    }
+    if let Some(wheel) = error.downcast_ref::<WheelRequestError>() {
+        return request_cause(&wheel.0);
+    }
+    if let Some(reqwest_middleware::Error::Middleware(middleware)) = error.downcast_ref()
+        && let Some(
+            reqwest_retry::RetryError::WithRetries { err, .. }
+            | reqwest_retry::RetryError::Error(err),
+        ) = middleware.downcast_ref()
+    {
+        return request_cause(err);
+    }
+    match error.downcast_ref::<AsyncHttpRangeReaderError>() {
+        Some(
+            AsyncHttpRangeReaderError::HttpError(inner)
+            | AsyncHttpRangeReaderError::TransportError(inner),
+        ) => request_cause(inner.as_ref()),
+        Some(AsyncHttpRangeReaderError::IoError(inner)) => request_cause(inner.as_ref()),
+        _ => error,
+    }
+}
+
+/// The range reader shares request errors across tasks, so we cannot strip the
+/// URL from the owned reqwest error. Render the underlying cause with a safe URL.
+pub struct WheelRequestError(std::io::Error);
+
+impl WheelRequestError {
+    fn status(&self) -> Option<http::StatusCode> {
+        as_reqwest_error(request_cause(&self.0))?.status()
+    }
+
+    pub(crate) fn retry_source(&self) -> &std::io::Error {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for WheelRequestError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        Display::fmt(self, f)
+    }
+}
+
+impl Display for WheelRequestError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        let cause = request_cause(&self.0);
+        if let Some(url) = as_reqwest_error(cause).and_then(reqwest::Error::url) {
+            let safe = SafeUrl::ref_cast(url).to_report_url();
+            return f.write_str(
+                &cause
+                    .to_string()
+                    .replace(url.as_str(), safe.as_url().as_str()),
+            );
+        }
+        Display::fmt(cause, f)
+    }
+}
+
+impl std::error::Error for WheelRequestError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        request_cause(&self.0).source()
     }
 }
 
@@ -895,6 +1025,30 @@ impl std::error::Error for WrappedReqwestError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Retry decisions inspect the original cause behind the redacted error.
+    #[test]
+    fn wheel_request_retains_middleware_retry_cause() -> anyhow::Result<()> {
+        let status = http::StatusCode::SERVICE_UNAVAILABLE;
+        let response: Response = http::Response::builder().status(status).body("")?.into();
+        let retry = reqwest_retry::RetryError::WithRetries {
+            retries: 1,
+            err: response
+                .error_for_status()
+                .expect_err("unsuccessful status")
+                .into(),
+        };
+        let source = std::io::Error::other(reqwest_middleware::Error::middleware(retry));
+        let error = WheelRequestError(std::io::Error::other(AsyncHttpRangeReaderError::from(
+            source,
+        )));
+        assert_eq!(error.status(), Some(status));
+        assert!(matches!(
+            crate::retry::retryable_on_request_failure(&error),
+            Some(reqwest_retry::Retryable::Transient)
+        ));
+        Ok(())
+    }
 
     #[test]
     fn test_problem_details_parsing() {

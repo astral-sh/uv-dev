@@ -165,8 +165,7 @@ impl<'a, Context: BuildContext> DefaultResolverProvider<'a, Context> {
         error: uv_client::Error,
         index: Option<&IndexUrl>,
     ) -> Result<MetadataUnavailable, uv_client::Error> {
-        if let uv_client::ErrorKind::WrappedReqwestError(_, http) = error.kind()
-            && let Some(status) = http.status()
+        if let Some(status) = error.status()
             && index.is_some_and(|index| {
                 self.index_locations
                     .request_policy(index)
