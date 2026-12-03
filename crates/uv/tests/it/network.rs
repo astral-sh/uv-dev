@@ -1745,6 +1745,62 @@ fn direct_url_content_length_mismatch() -> Result<()> {
     Ok(())
 }
 
+/// A continued wheel transfer can fail at a signed URL inside the retry middleware.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn redirected_wheel_continuation_error() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let destination = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/continued"))
+        .and(query_param("token", "private"))
+        .respond_with_err(connection_reset)
+        .expect(3)
+        .mount(&destination)
+        .await;
+    let location = format!("{}/continued?token=private", destination.uri());
+    let wheel = Bytes::from(
+        context.read_bytes(
+            context
+                .workspace_root
+                .join("test/links/build_tag-1.0.0-1-py2.py3-none-any.whl"),
+        ),
+    );
+    let size = wheel.len();
+    let hash = hex::encode(Sha256::digest(&wheel));
+    let (server, _guard) = streaming_server(move |request| {
+        let response = hyper::Response::builder();
+        if request.headers().contains_key(RANGE) {
+            return response
+                .status(StatusCode::FOUND)
+                .header("Location", &location)
+                .body(http_body_util::Empty::new().boxed());
+        }
+        response
+            .header(CONTENT_LENGTH, size)
+            .header(ACCEPT_RANGES, "bytes")
+            .body(delayed_body(
+                wheel.slice(..size / 2),
+                Duration::from_millis(50),
+            ))
+    });
+    write_wheel_lockfile(&context, &server, size as u64, &hash)?;
+
+    uv_snapshot!(context.filters(), context.pip_sync()
+        .args(["--preview", "pylock.toml"])
+        .env(EnvVars::UV_HTTP_RETRIES, "2")
+        .env(EnvVars::UV_INTERNAL__TEST_NO_HTTP_RETRY_DELAY, "true"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to download `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`
+      cause: Request failed after 2 retries
+      cause: error sending request for url (http://[LOCALHOST]/continued)
+      cause: client error (SendRequest)
+      cause: connection closed before message completed
+    ");
+    Ok(())
+}
+
 #[test]
 fn direct_url_range_resume() -> Result<()> {
     assert_wheel_download(RangeResponse::Supported, 1, 3, 1)
