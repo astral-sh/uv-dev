@@ -20,8 +20,8 @@ use uv_resolver_types::universal_marker::encode_conflict_item;
 
 pub use crate::lock::export::metadata::{EnvironmentReport, Metadata, PythonReport};
 pub(crate) use crate::lock::export::metadata::{
-    MetadataNode, MetadataNodeId, MetadataNodeKind, MetadataScript, MetadataWorkspace,
-    MetadataWorkspaceMember,
+    MetadataNode, MetadataNodeId, MetadataNodeKind, MetadataRoot, MetadataScript,
+    MetadataWorkspace, MetadataWorkspaceMember,
 };
 pub use crate::lock::export::pylock_toml::{PylockToml, PylockTomlError, PylockTomlErrorKind};
 pub use crate::lock::export::requirements_txt::RequirementsTxtExport;

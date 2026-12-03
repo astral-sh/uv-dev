@@ -876,3 +876,76 @@ fn metadata_schema_uses_the_published_conflict_names() -> Result<()> {
     assert!(!kind.is_valid(&json!({"Group": "dev\n"})));
     Ok(())
 }
+
+fn check_json(name: &str, command: &mut Command) -> Result<()> {
+    let output = command.assert().success();
+    let report: Value = serde_json::from_slice(&output.get_output().stdout)?;
+    jsonschema::validator_for(&schema(name)?)?
+        .validate(&report)
+        .map_err(jsonschema::ValidationError::to_owned)?;
+    Ok(())
+}
+
+#[test]
+fn pip_install_matches_report_schema() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    check_json(
+        "pip-install",
+        context
+            .pip_install()
+            .args(["--offline", "--output-format", "json"])
+            .arg(
+                context
+                    .workspace_root
+                    .join("test/links/basic_app-0.1.0-py3-none-any.whl"),
+            ),
+    )
+}
+
+#[test]
+fn pip_sync_matches_report_schema() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    context
+        .temp_dir
+        .child("requirements.txt")
+        .write_str("basic-app==0.1.0\n")?;
+    check_json(
+        "pip-sync",
+        context
+            .pip_sync()
+            .args([
+                "requirements.txt",
+                "--offline",
+                "--output-format",
+                "json",
+                "--find-links",
+            ])
+            .arg(context.workspace_root.join("test/links")),
+    )
+}
+
+#[test]
+fn pip_list_matches_report_schema() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    context
+        .pip_install()
+        .arg("--offline")
+        .arg(
+            context
+                .workspace_root
+                .join("test/links/basic_app-0.1.0-py3-none-any.whl"),
+        )
+        .assert()
+        .success();
+    check_json("pip-list", context.pip_list().args(["--format", "json"]))
+}
+
+#[test]
+fn tree_matches_report_schema() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    make_project(context.temp_dir.path(), "fixture", "")?;
+    check_json(
+        "tree",
+        context.tree().args(["--offline", "--format", "json"]),
+    )
+}
