@@ -10,8 +10,8 @@ use uv_configuration::{
     BuildOptions, Constraints, DependencyGroupsWithDefaults, ExtrasSpecification,
     ExtrasSpecificationWithDefaults, InstallOptions, InstallTarget as InstallOptionTarget,
 };
-use uv_distribution_types::{Index, RequiresPython, Resolution};
-use uv_lock::{Installable, InstallableRootKind, Lock, LockError, Package};
+use uv_distribution_types::{Index, RequiresPython};
+use uv_lock::{Installable, InstallableRootKind, Lock, LockError, LockedResolution, Package};
 use uv_normalize::{DEV_DEPENDENCIES, ExtraName, GroupName, PackageName};
 use uv_platform_tags::Tags;
 use uv_pypi_types::{
@@ -406,16 +406,16 @@ impl<'lock> InstallTarget<'lock> {
         }
     }
 
-    /// Convert the target's locked packages to a [`Resolution`].
+    /// Convert the target's locked packages to a [`LockedResolution`].
     pub fn to_resolution(
-        self,
+        &self,
         marker_env: &ResolverMarkerEnvironment,
         tags: &Tags,
         extras: &ExtrasSpecificationWithDefaults,
         groups: &DependencyGroupsWithDefaults,
         build_options: &BuildOptions,
         install_options: &InstallOptions,
-    ) -> Result<Resolution, LockError> {
+    ) -> Result<LockedResolution<'_>, LockError> {
         // Package-backed project and workspace targets without conflicts can use concrete roots.
         // Other targets need the generic path to include manifest dependencies or evaluate
         // conflict markers from project roots.
@@ -448,7 +448,7 @@ impl<'lock> InstallTarget<'lock> {
         }
 
         Installable::to_resolution(
-            &self,
+            self,
             marker_env,
             tags,
             extras,

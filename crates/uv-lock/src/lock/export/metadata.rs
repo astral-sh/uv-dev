@@ -7,7 +7,7 @@ use uv_distribution_filename::WheelFilename;
 use uv_distribution_types::{
     InstalledDist, Name, Requirement, RequiresPython, ResolvedDist, UrlString,
 };
-use uv_fs::PortablePathBuf;
+use uv_fs::{PortablePath, PortablePathBuf};
 use uv_normalize::{ExtraName, GroupName, PackageName};
 use uv_pep440::Version;
 use uv_pep508::{MarkerTree, StringVersion};
@@ -19,44 +19,11 @@ use crate::lock::{
     Dependency, DirectSource, Package, PackageId, RegistrySource, Source, SourceDist,
     SourceDistMetadata, Wheel, WheelWireSource,
 };
-use crate::{Lock, LockError};
+use crate::{Lock, LockedResolution};
 
 #[derive(Debug, thiserror::Error)]
-enum MetadataErrorKind {
-    #[error(transparent)]
-    Serialize(#[from] serde_json::error::Error),
-    #[error(transparent)]
-    Lock(#[from] LockError),
-}
-
-#[derive(Debug)]
-pub struct MetadataError {
-    kind: Box<MetadataErrorKind>,
-}
-
-impl std::error::Error for MetadataError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.kind.source()
-    }
-}
-
-impl std::fmt::Display for MetadataError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.kind)?;
-        Ok(())
-    }
-}
-
-impl<E> From<E> for MetadataError
-where
-    MetadataErrorKind: From<E>,
-{
-    fn from(err: E) -> Self {
-        Self {
-            kind: Box::new(MetadataErrorKind::from(err)),
-        }
-    }
-}
+#[error(transparent)]
+pub struct MetadataError(#[from] serde_json::Error);
 
 /// The full `uv workspace metadata` JSON object
 #[derive(Debug, serde::Serialize)]
@@ -921,10 +888,10 @@ enum MetadataSource {
         registry: MetadataRegistrySource,
     },
     Git {
-        git: UrlString,
+        git: MetadataSourceUrl,
     },
     Direct {
-        url: UrlString,
+        url: MetadataSourceUrl,
         subdirectory: Option<PortablePathBuf>,
     },
     Path {
@@ -953,7 +920,11 @@ impl Display for MetadataSource {
             }
             | Self::Git { git: url }
             | Self::Direct { url, .. } => {
-                write!(f, "{}+{}", self.name(), url)
+                if let Some(digest) = &url.digest {
+                    write!(f, "{}-hash+{digest}", self.name())
+                } else {
+                    write!(f, "{}+{}", self.name(), url.url)
+                }
             }
             Self::Registry {
                 registry: MetadataRegistrySource::Path(path),
@@ -989,7 +960,7 @@ impl MetadataSource {
         match source {
             Source::Registry(source) => match source {
                 RegistrySource::Url(url) => Self::Registry {
-                    registry: MetadataRegistrySource::Url(url),
+                    registry: MetadataRegistrySource::Url(MetadataSourceUrl::new(url, None)),
                 },
                 RegistrySource::Path(path) => Self::Registry {
                     registry: MetadataRegistrySource::Path(normalize_workspace_relative_path(
@@ -998,9 +969,11 @@ impl MetadataSource {
                     )),
                 },
             },
-            Source::Git(url, _) => Self::Git { git: url },
+            Source::Git(url, _) => Self::Git {
+                git: MetadataSourceUrl::new(url, None),
+            },
             Source::Direct(url, DirectSource { subdirectory }) => Self::Direct {
-                url,
+                url: MetadataSourceUrl::new(url, subdirectory.as_deref()),
                 subdirectory: subdirectory
                     .map(|path| normalize_workspace_relative_path(workspace_root, &path)),
             },
@@ -1038,9 +1011,42 @@ fn normalize_workspace_relative_path(
 #[serde(rename_all = "snake_case")]
 enum MetadataRegistrySource {
     /// Ex) `https://pypi.org/simple`
-    Url(UrlString),
+    Url(MetadataSourceUrl),
     /// Ex) `/path/to/local/index`
     Path(PortablePathBuf),
+}
+
+/// The locked URL used as a source address, with a digest for opaque graph references.
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(transparent)]
+struct MetadataSourceUrl {
+    url: UrlString,
+    #[serde(skip)]
+    digest: Option<Box<blake3::Hash>>,
+}
+
+impl MetadataSourceUrl {
+    fn new(url: UrlString, subdirectory: Option<&Path>) -> Self {
+        let value = url.as_ref();
+        let has_userinfo = value.contains('@')
+            && !url
+                .to_url()
+                .is_ok_and(|url| url.username().is_empty() && url.password().is_none());
+        let digest = if subdirectory.is_some() || value.contains(['?', '#']) || has_userinfo {
+            let mut hasher = blake3::Hasher::new();
+            hasher.update(value.as_bytes());
+            if let Some(subdirectory) = subdirectory {
+                // Separate the URL and archive path with a byte absent from UTF-8.
+                hasher.update(&[0xff]);
+                let path: std::path::PathBuf = subdirectory.components().collect();
+                hasher.update(PortablePath::from(path.as_path()).to_string().as_bytes());
+            }
+            Some(Box::new(hasher.finalize()))
+        } else {
+            None
+        };
+        Self { url, digest }
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -1500,18 +1506,21 @@ impl Metadata {
         }
     }
 
-    pub fn package_node_id(
-        workspace_root: &PortablePathBuf,
-        dist: &ResolvedDist,
-    ) -> Result<String, MetadataError> {
-        let source = Source::from_resolved_dist(dist, workspace_root.as_ref())?;
-        Ok(MetadataNodeId::Package(MetadataPackageNodeId {
-            name: dist.name().clone(),
-            version: dist.version().cloned(),
-            source: MetadataSource::from_source(workspace_root, source),
-            kind: MetadataNodeKind::Package,
-        })
-        .to_flat())
+    /// Pair distributions selected from this lockfile with their IDs in the metadata graph.
+    pub fn selected_packages<'r>(
+        resolution: &'r LockedResolution<'_>,
+    ) -> impl Iterator<Item = (&'r ResolvedDist, String)> {
+        let root = PortablePathBuf::from(resolution.install_path);
+        resolution
+            .distributions()
+            .filter_map(move |(package, dist)| {
+                if matches!(package.id.source, Source::Virtual(_)) {
+                    return None;
+                }
+                let id =
+                    MetadataNodeId::from_package_id(&root, &package.id, MetadataNodeKind::Package);
+                Some((dist, id.to_flat()))
+            })
     }
 
     /// Return the package node ID for an unmanaged distribution.

@@ -22,6 +22,11 @@ and `kind`. Script and workspace nodes are identified by their path. Workspace-r
 nodes are identified by their group name and the workspace path. All node ids should be treated as
 opaque.
 
+For sources distinguished by URL userinfo, a query string, a fragment, or an archive subdirectory,
+node IDs use a digest of the locked source. This lets references distinguish sources for the same
+name and version in a forked resolution. The source and artifact fields include the locked URLs,
+which can contain access tokens needed to retrieve the artifacts.
+
 There are 5 kinds of node in the graph:
 
 - `"script"` -- a PEP 723 script and its direct dependencies
