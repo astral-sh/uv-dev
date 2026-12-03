@@ -1,0 +1,4 @@
+{
+  "reproduction": "needs_more_information",
+  "reason": "The runner had no NFS mount, and an NFSv3 mount probe returned Permission denied. On local ext4, uv 0.13.12 with CPython 3.12.16 successfully ran `uv venv --clear -p 3.12 .venv` in all 10 trials, removing the nested directory of 10,000 files each time. A dependency-free `uv sync` control also recreated `.venv` and removed 7,065 placeholder headers after a `requires-python` bump forced a switch from CPython 3.12.3 to 3.12.16. Neither control can rule out the reported NFS failure, and no existing integration test was found that covers NFS `ENOTEMPTY` during environment replacement. Independent validation needs a writable directory on the affected NFSv3 export or the server implementation and version, backing filesystem, and client mount options to provision a comparable export. Updated the issue-context README with these findings."
+}
