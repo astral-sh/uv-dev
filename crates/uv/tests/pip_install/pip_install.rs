@@ -12676,12 +12676,9 @@ fn respect_no_installer_metadata_env_var() {
 
     context.assert_command("import urllib3").success();
 
-    // Assert INSTALLER file was _not_ created.
-    let installer_file = context
-        .site_packages()
-        .join("urllib3-2.2.3.dist-info")
-        .join("INSTALLER");
-    assert!(!installer_file.exists());
+    let dist_info = context.site_packages().join("urllib3-2.2.1.dist-info");
+    assert!(dist_info.join("METADATA").is_file());
+    assert!(!dist_info.join("INSTALLER").exists());
 }
 
 /// Check that we error if a source dist lies about its built wheel version.
