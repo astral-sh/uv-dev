@@ -2332,7 +2332,7 @@ fn self_version_deleted_working_directory() -> Result<()> {
     uv_snapshot!(context.filters(), command.args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
     exit_code: 1 (failure)
     ----- stdout -----
-    {"type":"result","protocol_version":1,"command":"self version","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"invalid-request","message":"The request could not be satisfied"}}
+    {"type":"result","protocol_version":1,"command":"self version","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"invalid-request","reason":{"kind":"working-directory-unavailable"},"message":"Failed to determine the current working directory"}}
 
     ----- stderr -----
     error: Failed to determine the current working directory

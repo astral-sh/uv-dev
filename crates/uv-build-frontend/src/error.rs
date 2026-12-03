@@ -49,8 +49,6 @@ pub enum Error {
     MissingHeader(#[from] Box<MissingHeaderError>),
     #[error("Failed to build PATH for build script")]
     BuildScriptPath(#[source] env::JoinPathsError),
-    #[error("Cyclic build dependency detected for `{0}`")]
-    CyclicBuildDependency(PackageName),
     #[error(
         "Extra build requirement `{0}` was declared with `match-runtime = true`, but `{1}` does not declare static metadata, making runtime-matching impossible"
     )]
@@ -69,7 +67,6 @@ impl IsBuildBackendError for Error {
             | Self::BuildBackend(_)
             | Self::MissingHeader(_)
             | Self::BuildScriptPath(_)
-            | Self::CyclicBuildDependency(_)
             | Self::UnmatchedRuntime(..)
             | Self::Lowering(_) => true,
             Self::RequirementsResolve(_, error) | Self::RequirementsInstall(_, error) => {
@@ -91,7 +88,6 @@ impl IsBuildBackendError for Error {
             | Self::RequirementsResolve(_, _)
             | Self::RequirementsInstall(_, _)
             | Self::Virtualenv(_)
-            | Self::CyclicBuildDependency(_)
             | Self::UnmatchedRuntime(_, _) => false,
             Self::CommandFailed(_, _)
             | Self::BuildBackend(_)

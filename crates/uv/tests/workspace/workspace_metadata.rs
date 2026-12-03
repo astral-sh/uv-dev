@@ -218,7 +218,7 @@ fn workspace_metadata_jsonl_installation_failure() {
         .env(EnvVars::UV_LINK_MODE, "symlink"), @r#"
     exit_code: 2 (failure)
     ----- stdout -----
-    {"type":"result","protocol_version":1,"command":"workspace metadata","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"installation-failed","message":"Package installation failed"}}
+    {"type":"result","protocol_version":1,"command":"workspace metadata","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"installation-failed","reason":{"kind":"symlink-without-cache"},"message":"Symlink installation requires a persistent cache"}}
 
     ----- stderr -----
     Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
