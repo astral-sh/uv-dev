@@ -14216,6 +14216,7 @@ fn frozen_lockfile_non_editable_root() -> Result<()> {
 #[test]
 fn frozen_lockfile_non_project_workspace() -> Result<()> {
     let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
         .with_filtered_python_names()
         .with_filtered_virtualenv_bin();
     let root = context.temp_dir.path();
@@ -14377,9 +14378,14 @@ fn frozen_lockfile_non_project_workspace() -> Result<()> {
       "environment": {
         "root": "[VENV]/",
         "python": {
+          "key": "cpython-3.12.[X]-[PLATFORM]",
           "path": "[VENV]/[BIN]/[PYTHON]",
           "version": "3.12.[X]",
           "implementation": "cpython"
+        },
+        "selected_packages": {
+          "member": "member==1.0.0@editable+[TEMP_DIR]/member",
+          "other": "other==1.0.0@editable+[TEMP_DIR]/other"
         },
         "packages": {}
       },

@@ -109,6 +109,7 @@ fn tool_list_requirement_sources() -> Result<()> {
           "environment": {
             "path": "[TEMP_DIR]/tools/fixture",
             "python": {
+              "key": "cpython-3.12.[X]-[PLATFORM]",
               "path": "[TEMP_DIR]/tools/fixture/[BIN]/[PYTHON]",
               "version": "3.12.[X]",
               "implementation": "cpython"
@@ -274,6 +275,7 @@ fn tool_list_installed_sources() -> Result<()> {
           "environment": {
             "path": "[TEMP_DIR]/tools/editable",
             "python": {
+              "key": "cpython-3.12.[X]-[PLATFORM]",
               "path": "[TEMP_DIR]/tools/editable/[BIN]/[PYTHON]",
               "version": "3.12.[X]",
               "implementation": "cpython"
@@ -302,6 +304,7 @@ fn tool_list_installed_sources() -> Result<()> {
           "environment": {
             "path": "[TEMP_DIR]/tools/legacy-tool",
             "python": {
+              "key": "cpython-3.12.[X]-[PLATFORM]",
               "path": "[TEMP_DIR]/tools/legacy-tool/[BIN]/[PYTHON]",
               "version": "3.12.[X]",
               "implementation": "cpython"
@@ -329,6 +332,7 @@ fn tool_list_installed_sources() -> Result<()> {
           "environment": {
             "path": "[TEMP_DIR]/tools/registry",
             "python": {
+              "key": "cpython-3.12.[X]-[PLATFORM]",
               "path": "[TEMP_DIR]/tools/registry/[BIN]/[PYTHON]",
               "version": "3.12.[X]",
               "implementation": "cpython"
@@ -356,6 +360,7 @@ fn tool_list_installed_sources() -> Result<()> {
           "environment": {
             "path": "[TEMP_DIR]/tools/regular",
             "python": {
+              "key": "cpython-3.12.[X]-[PLATFORM]",
               "path": "[TEMP_DIR]/tools/regular/[BIN]/[PYTHON]",
               "version": "3.12.[X]",
               "implementation": "cpython"
@@ -385,6 +390,7 @@ fn tool_list_installed_sources() -> Result<()> {
           "environment": {
             "path": "[TEMP_DIR]/tools/remote",
             "python": {
+              "key": "cpython-3.12.[X]-[PLATFORM]",
               "path": "[TEMP_DIR]/tools/remote/[BIN]/[PYTHON]",
               "version": "3.12.[X]",
               "implementation": "cpython"
@@ -633,6 +639,7 @@ fn tool_list_editable_reports_real_install() -> Result<()> {
           "environment": {
             "path": "[TEMP_DIR]/tools/editable-fixture",
             "python": {
+              "key": "cpython-3.12.[X]-[PLATFORM]",
               "path": "[TEMP_DIR]/tools/editable-fixture/[BIN]/[PYTHON]",
               "version": "3.12.[X]",
               "implementation": "cpython"
@@ -714,6 +721,7 @@ fn tool_list_json_incomplete_inventory() -> Result<()> {
           "environment": {
             "path": "[TEMP_DIR]/tools/working",
             "python": {
+              "key": "cpython-3.12.[X]-[PLATFORM]",
               "path": "[TEMP_DIR]/tools/working/[BIN]/[PYTHON]",
               "version": "3.12.[X]",
               "implementation": "cpython"
@@ -803,7 +811,7 @@ fn tool_list_jsonl() -> Result<()> {
     ]), @r#"
     exit_code: 0 (success)
     ----- stdout -----
-    {"type":"result","protocol_version":1,"command":"tool list","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"outdated_only":false,"tools":[{"name":"fixture","version":"1.0","editable_project_location":"[TEMP_DIR]/source","latest_version":null,"environment":{"path":"[TEMP_DIR]/tools/fixture","python":{"path":"[TEMP_DIR]/tools/fixture/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"commands":[{"name":"fixture","path":"[TEMP_DIR]/bin/fixture"}],"requirement":{"name":"fixture","source":{"kind":"registry","specifier":""}},"with":[]}],"skipped":[]}}
+    {"type":"result","protocol_version":1,"command":"tool list","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"outdated_only":false,"tools":[{"name":"fixture","version":"1.0","editable_project_location":"[TEMP_DIR]/source","latest_version":null,"environment":{"path":"[TEMP_DIR]/tools/fixture","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[TEMP_DIR]/tools/fixture/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"commands":[{"name":"fixture","path":"[TEMP_DIR]/bin/fixture"}],"requirement":{"name":"fixture","source":{"kind":"registry","specifier":""}},"with":[]}],"skipped":[]}}
     "#);
     Ok(())
 }
