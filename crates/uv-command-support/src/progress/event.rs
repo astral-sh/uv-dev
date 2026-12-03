@@ -171,7 +171,7 @@ impl PackageProgress {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum AttemptStatus {
+pub(super) enum AttemptStatus {
     Started,
     Completed,
     Failed,
@@ -222,7 +222,9 @@ pub enum ProgressEvent {
     Prepare(PackageProgress),
     Install(PackageProgress),
     LatestVersion(PackageProgress),
-    Audit { status: AttemptStatus },
+    /// Count packages whose vulnerability identifiers have been queried. The phase completes
+    /// when full vulnerability records and project statuses are available.
+    Audit(PackageProgress),
     Build(Attempt<BuildSubject>),
     Checkout(Attempt<CheckoutSubject>),
     Download(TransferProgress),
