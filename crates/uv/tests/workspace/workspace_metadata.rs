@@ -86,7 +86,7 @@ fn workspace_metadata_simple() {
 
     let workspace = context.temp_dir.child("foo");
 
-    let latest = uv_snapshot!(context.filters(), context.workspace_metadata().current_dir(&workspace), @r#"
+    uv_snapshot!(context.filters(), context.workspace_metadata().current_dir(&workspace), @r#"
     exit_code: 0 (success)
     ----- stdout -----
     {
@@ -134,15 +134,20 @@ fn workspace_metadata_simple() {
     "#
     );
 
-    context
-        .workspace_metadata()
-        .current_dir(&workspace)
-        .args(["--output-version", "unknown"])
-        .assert()
-        .success()
-        .stdout(latest.stdout);
-
     assert!(!workspace.child(".venv").exists());
+}
+
+#[test]
+fn workspace_metadata_unsupported_output_version() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.workspace_metadata().args(["--output-version", "unknown"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: invalid value 'unknown' for '--output-version <VERSION>'
+      [possible values: preview]
+
+    For more information, try '--help'.
+    ");
 }
 
 #[test]
