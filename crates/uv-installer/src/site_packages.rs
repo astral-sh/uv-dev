@@ -15,8 +15,9 @@ use uv_distribution_filename::EggInfoFilename;
 use uv_distribution_filename::ExpandedTags;
 use uv_distribution_types::{
     ConfigSettings, DependencyMetadata, Diagnostic, ExtraBuildRequires, ExtraBuildVariables,
-    InstalledDist, InstalledDistKind, Name, NameRequirementSpecification, PackageConfigSettings,
-    Requirement, RequiresPython, UnresolvedRequirement, UnresolvedRequirementSpecification,
+    InstalledDist, InstalledDistKind, InstalledMatch, MatchEvidence, Name,
+    NameRequirementSpecification, PackageConfigSettings, Requirement, RequirementSource,
+    RequiresPython, ResolvedDist, UnresolvedRequirement, UnresolvedRequirementSpecification,
 };
 use uv_fs::Simplified;
 use uv_normalize::PackageName;
@@ -29,7 +30,7 @@ use uv_redacted::SafeUrl;
 use uv_types::InstalledPackagesProvider;
 use uv_warnings::warn_user;
 
-use crate::satisfies::{BuildSettings, RequirementSatisfaction};
+use crate::satisfies::{BuildSettings, RequirementSatisfaction, SourceComparison};
 
 /// An index over the packages installed in an environment.
 ///
@@ -175,6 +176,63 @@ impl SitePackages {
             .iter()
             .flat_map(|&index| &self.distributions[index])
             .collect()
+    }
+
+    /// Compare installations with the selected package of the same name.
+    pub fn compare_installations(
+        &self,
+        resolved: &ResolvedDist,
+    ) -> Vec<(&InstalledDist, InstalledMatch)> {
+        let name = resolved.name();
+        let source = RequirementSource::from(resolved);
+        // A wheel filename may carry a local version suffix absent from the
+        // package metadata. Compare with the version selected from the lockfile.
+        let version = match resolved {
+            ResolvedDist::Installable { version, .. } => version.as_ref(),
+            ResolvedDist::Installed { dist } => Some(dist.version()),
+        };
+        let compare = |installed: &InstalledDist| {
+            let mut evidence = vec![MatchEvidence::Name];
+            if let Some(version) = version {
+                if installed.version() != version {
+                    return InstalledMatch::VersionMismatch;
+                }
+                evidence.push(MatchEvidence::Version);
+            }
+            // Registry installations and --no-installer-metadata can lack a direct origin.
+            if matches!(installed.kind, InstalledDistKind::Url(_)) {
+                if !matches!(
+                    RequirementSatisfaction::check_source(
+                        name,
+                        installed,
+                        &source,
+                        SourceComparison::Origin,
+                    ),
+                    RequirementSatisfaction::Satisfied
+                ) {
+                    return InstalledMatch::OriginMismatch;
+                }
+                evidence.push(MatchEvidence::Origin);
+            }
+            InstalledMatch::Matched { evidence }
+        };
+
+        let mut candidates: Vec<_> = self
+            .get_packages(name)
+            .into_iter()
+            .map(|installed| (installed, compare(installed)))
+            .collect();
+        let mut matching = candidates.iter_mut().filter_map(|(_, relation)| {
+            matches!(relation, InstalledMatch::Matched { .. }).then_some(relation)
+        });
+        if let (Some(first), Some(second)) = (matching.next(), matching.next()) {
+            *first = InstalledMatch::Ambiguous;
+            *second = InstalledMatch::Ambiguous;
+            for relation in matching {
+                *relation = InstalledMatch::Ambiguous;
+            }
+        }
+        candidates
     }
 
     /// Remove the given packages from the index, returning all installed versions, if any.

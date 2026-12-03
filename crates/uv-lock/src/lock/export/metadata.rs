@@ -5,7 +5,8 @@ use std::path::Path;
 use uv_configuration::MetadataOutputVersion;
 use uv_distribution_filename::WheelFilename;
 use uv_distribution_types::{
-    InstalledDist, InstalledDistKind, Name, Requirement, RequiresPython, ResolvedDist, UrlString,
+    InspectedDist, InstalledDist, InstalledDistKind, InstalledMatch, Name, Requirement,
+    RequiresPython, ResolvedDist, UrlString,
 };
 use uv_fs::{PortablePath, PortablePathBuf};
 use uv_normalize::{ExtraName, GroupName, PackageName};
@@ -95,11 +96,23 @@ struct MetadataInstalledPackage {
     path: PortablePathBuf,
     /// Whether the distribution was installed as editable.
     editable: bool,
+    /// Relationship to the selected package with the same name, when one exists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selection: Option<MetadataInstalledSelection>,
     /// The installation's recorded origin, when available.
     #[serde(skip_serializing_if = "Option::is_none")]
     direct_url: Option<uv_pypi_types::DirectUrl>,
     #[serde(flatten)]
     declarations: Option<InstalledDeclarations>,
+}
+
+/// Comparison with the resolution node selected for this interpreter.
+#[derive(Debug, serde::Serialize)]
+struct MetadataInstalledSelection {
+    /// The selected node's key in the resolution graph.
+    resolution_id: String,
+    #[serde(flatten)]
+    relation: InstalledMatch,
 }
 
 /// Dependency declarations read from a distribution's installed metadata.
@@ -113,8 +126,9 @@ struct InstalledDeclarations {
 }
 
 impl MetadataInstalledPackage {
-    fn from_dist(dist: &InstalledDist) -> Self {
+    fn from_dist(dist: &InstalledDist, selection: Option<MetadataInstalledSelection>) -> Self {
         Self {
+            selection,
             name: dist.name().clone(),
             version: dist.version().clone(),
             path: PortablePathBuf::from(dist.install_path()),
@@ -1576,18 +1590,27 @@ impl Metadata {
     pub fn with_environment(
         mut self,
         environment: &PythonEnvironment,
-        packages: impl IntoIterator<Item = (String, InstalledDist)>,
+        packages: impl IntoIterator<Item = (String, InspectedDist)>,
         mut selected_packages: BTreeMap<PackageName, String>,
     ) -> Self {
         selected_packages.retain(|_, id| self.resolution.contains_key(id));
+        let packages = packages
+            .into_iter()
+            .map(|(id, InspectedDist { dist, selection })| {
+                let selection = selected_packages.get(dist.name()).zip(selection).map(
+                    |(resolution_id, relation)| MetadataInstalledSelection {
+                        resolution_id: resolution_id.clone(),
+                        relation,
+                    },
+                );
+                (id, MetadataInstalledPackage::from_dist(&dist, selection))
+            })
+            .collect();
         self.environment = Some(MetadataEnvironment {
-            selected_packages,
             root: PortablePathBuf::from(environment.root()),
             python: PythonReport::from(environment.interpreter()),
-            packages: packages
-                .into_iter()
-                .map(|(package_id, dist)| (package_id, MetadataInstalledPackage::from_dist(&dist)))
-                .collect(),
+            selected_packages,
+            packages,
         });
         self
     }
