@@ -82,6 +82,7 @@ pub struct InstalledDist {
 pub struct InspectedDist {
     pub dist: InstalledDist,
     pub selection: Option<InstalledMatch>,
+    pub module_discovery: crate::ModuleDiscovery,
 }
 
 /// The result of comparing an installation with a selected distribution.

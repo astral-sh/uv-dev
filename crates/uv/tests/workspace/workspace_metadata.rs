@@ -299,7 +299,7 @@ fn workspace_metadata_jsonl_sync_progress() -> Result<()> {
     {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":1}
     {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"iniconfig","version":"2.0.0"},"unit":"packages","completed":1,"total":1}
     {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":1,"total":1}
-    {"type":"result","protocol_version":1,"command":"workspace metadata","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"workspace_root":"[TEMP_DIR]/","environment":{"root":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"},"selected_packages":{"iniconfig":"iniconfig==2.0.0@registry+https://pypi.org/simple"},"packages":{"iniconfig==2.0.0@registry+https://pypi.org/simple":{"name":"iniconfig","version":"2.0.0","path":"[SITE_PACKAGES]/iniconfig-2.0.0.dist-info","editable":false,"selection":{"resolution_id":"iniconfig==2.0.0@registry+https://pypi.org/simple","kind":"matched","evidence":["name","version"]},"requires_dist":[],"requires_python":">=3.7","provides_extra":[]}}},"workspace":{"path":"[TEMP_DIR]/","id":"workspace+[TEMP_DIR]/"},"requires_python":">=3.12","conflicts":{"sets":[]},"modules":{"iniconfig":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"iniconfig._parse":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"iniconfig._version":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"iniconfig.exceptions":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]}},"members":[{"name":"project","path":"[TEMP_DIR]/","id":"project==0.1.0@virtual+[TEMP_DIR]/"}],"resolution":{"iniconfig==2.0.0@registry+https://pypi.org/simple":{"name":"iniconfig","version":"2.0.0","source":{"registry":{"url":"https://pypi.org/simple"}},"kind":"package","dependencies":[],"sdist":{"url":"https://files.pythonhosted.org/packages/d7/4b/cbd8e699e64a6f16ca3a8220661b5f83792b3017d0f79807cb8708d33913/iniconfig-2.0.0.tar.gz","hashes":{"sha256":"2d91e135bf72d31a410b17c16da610a82cb55f6b0477d1a902134b24a455b8b3"},"size":4646,"upload_time":"2023-01-07T11:08:11.254Z"},"wheels":[{"url":"https://files.pythonhosted.org/packages/ef/a6/62565a6e1cf69e10f5727360368e451d4b7f58beeac6173dc9db836a5b46/iniconfig-2.0.0-py3-none-any.whl","hashes":{"sha256":"b6a85871a79d2e3b22d2d1b94ac2824226a63c6b741c88f7ae975f18b6778374"},"size":5892,"upload_time":"2023-01-07T11:08:09.864Z","filename":"iniconfig-2.0.0-py3-none-any.whl"}]},"project==0.1.0@virtual+[TEMP_DIR]/":{"name":"project","version":"0.1.0","source":{"virtual":"[TEMP_DIR]/"},"kind":"package","dependencies":[{"id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"workspace+[TEMP_DIR]/":{"kind":"workspace","path":"[TEMP_DIR]/","dependencies":[]}}}}
+    {"type":"result","protocol_version":1,"command":"workspace metadata","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"workspace_root":"[TEMP_DIR]/","environment":{"root":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"},"selected_packages":{"iniconfig":"iniconfig==2.0.0@registry+https://pypi.org/simple"},"packages":{"iniconfig==2.0.0@registry+https://pypi.org/simple":{"name":"iniconfig","version":"2.0.0","path":"[SITE_PACKAGES]/iniconfig-2.0.0.dist-info","editable":false,"selection":{"resolution_id":"iniconfig==2.0.0@registry+https://pypi.org/simple","kind":"matched","evidence":["name","version"]},"module_discovery":{"kind":"record"},"requires_dist":[],"requires_python":">=3.7","provides_extra":[]}}},"workspace":{"path":"[TEMP_DIR]/","id":"workspace+[TEMP_DIR]/"},"requires_python":">=3.12","conflicts":{"sets":[]},"modules":{"iniconfig":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"iniconfig._parse":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"iniconfig._version":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"iniconfig.exceptions":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]}},"members":[{"name":"project","path":"[TEMP_DIR]/","id":"project==0.1.0@virtual+[TEMP_DIR]/"}],"resolution":{"iniconfig==2.0.0@registry+https://pypi.org/simple":{"name":"iniconfig","version":"2.0.0","source":{"registry":{"url":"https://pypi.org/simple"}},"kind":"package","dependencies":[],"sdist":{"url":"https://files.pythonhosted.org/packages/d7/4b/cbd8e699e64a6f16ca3a8220661b5f83792b3017d0f79807cb8708d33913/iniconfig-2.0.0.tar.gz","hashes":{"sha256":"2d91e135bf72d31a410b17c16da610a82cb55f6b0477d1a902134b24a455b8b3"},"size":4646,"upload_time":"2023-01-07T11:08:11.254Z"},"wheels":[{"url":"https://files.pythonhosted.org/packages/ef/a6/62565a6e1cf69e10f5727360368e451d4b7f58beeac6173dc9db836a5b46/iniconfig-2.0.0-py3-none-any.whl","hashes":{"sha256":"b6a85871a79d2e3b22d2d1b94ac2824226a63c6b741c88f7ae975f18b6778374"},"size":5892,"upload_time":"2023-01-07T11:08:09.864Z","filename":"iniconfig-2.0.0-py3-none-any.whl"}]},"project==0.1.0@virtual+[TEMP_DIR]/":{"name":"project","version":"0.1.0","source":{"virtual":"[TEMP_DIR]/"},"kind":"package","dependencies":[{"id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"workspace+[TEMP_DIR]/":{"kind":"workspace","path":"[TEMP_DIR]/","dependencies":[]}}}}
 
     ----- stderr -----
     Resolved 2 packages in [TIME]
@@ -1005,6 +1005,9 @@ import iniconfig
                 "version"
               ]
             },
+            "module_discovery": {
+              "kind": "record"
+            },
             "requires_dist": [],
             "requires_python": ">=3.7",
             "provides_extra": []
@@ -1262,6 +1265,9 @@ fn workspace_metadata_script_exact_sync_removes_extraneous_packages() -> Result<
                 "url": "file://[TEMP_DIR]/metadata_extra-0.1.0-py3-none-any.whl"
               },
               "editable": false,
+              "module_discovery": {
+                "kind": "record"
+              },
               "name": "metadata-extra",
               "path": "[SITE_PACKAGES]/metadata_extra-0.1.0.dist-info",
               "provides_extra": [],
@@ -1993,6 +1999,9 @@ dependencies = [
                   "url": "file://[TEMP_DIR]/installed_owner-0.1.0-py3-none-any.whl"
                 },
                 "editable": false,
+                "module_discovery": {
+                  "kind": "record"
+                },
                 "name": "installed-owner",
                 "path": "[SITE_PACKAGES]/installed_owner-0.1.0.dist-info",
                 "provides_extra": [],
@@ -2054,6 +2063,9 @@ dependencies = [
                 "url": "file://[TEMP_DIR]/installed_owner-0.1.0-py3-none-any.whl"
               },
               "editable": false,
+              "module_discovery": {
+                "kind": "record"
+              },
               "name": "installed-owner",
               "path": "[SITE_PACKAGES]/installed_owner-0.1.0.dist-info",
               "provides_extra": [],
@@ -2201,6 +2213,9 @@ fn workspace_metadata_lockfile_workspace_group_module_owners() -> Result<()> {
           "packages": {
             "installed-owner==0.1.0@path+[TEMP_DIR]/installed_owner-0.1.0-py3-none-any.whl": {
               "editable": false,
+              "module_discovery": {
+                "kind": "record"
+              },
               "name": "installed-owner",
               "path": "[TEMP_DIR]/metadata-env/[PYTHON-LIB]/site-packages/installed_owner-0.1.0.dist-info",
               "provides_extra": [],
@@ -2333,6 +2348,9 @@ dependencies = [
                 "version"
               ]
             },
+            "module_discovery": {
+              "kind": "record"
+            },
             "requires_dist": [],
             "provides_extra": []
           },
@@ -2349,6 +2367,9 @@ dependencies = [
                 "version"
               ]
             },
+            "module_discovery": {
+              "kind": "record"
+            },
             "requires_dist": [],
             "provides_extra": []
           },
@@ -2364,6 +2385,9 @@ dependencies = [
                 "name",
                 "version"
               ]
+            },
+            "module_discovery": {
+              "kind": "record"
             },
             "requires_dist": [],
             "provides_extra": []
@@ -2713,6 +2737,9 @@ fn workspace_metadata_module_owners_after_dependency_changes() -> Result<()> {
                 "url": "file://[TEMP_DIR]/module_owner-0.1.0-py3-none-any.whl"
               },
               "editable": false,
+              "module_discovery": {
+                "kind": "record"
+              },
               "name": "module-owner",
               "path": "[SITE_PACKAGES]/module_owner-0.1.0.dist-info",
               "provides_extra": [],
@@ -2763,6 +2790,9 @@ fn workspace_metadata_module_owners_after_dependency_changes() -> Result<()> {
                 "url": "file://[TEMP_DIR]/module_owner-0.1.0-py3-none-any.whl"
               },
               "editable": false,
+              "module_discovery": {
+                "kind": "record"
+              },
               "name": "module-owner",
               "path": "[SITE_PACKAGES]/module_owner-0.1.0.dist-info",
               "provides_extra": [],
@@ -2866,6 +2896,9 @@ fn workspace_metadata_matches_installed_directory() -> Result<()> {
                 "version",
                 "origin"
               ]
+            },
+            "module_discovery": {
+              "kind": "record"
             },
             "direct_url": {
               "url": "file://[TEMP_DIR]/owner",
@@ -3037,6 +3070,9 @@ fn workspace_metadata_duplicate_selected_distributions() -> Result<()> {
                 "url": "file://[TEMP_DIR]/owner-1.0-py3-none-any.whl"
               },
               "editable": false,
+              "module_discovery": {
+                "kind": "record"
+              },
               "name": "owner",
               "path": "[SITE_PACKAGES]/owner-1.0.0.dist-info",
               "provides_extra": [],
@@ -3053,6 +3089,9 @@ fn workspace_metadata_duplicate_selected_distributions() -> Result<()> {
                 "url": "file://[TEMP_DIR]/owner-1.0-py3-none-any.whl"
               },
               "editable": false,
+              "module_discovery": {
+                "kind": "record"
+              },
               "name": "owner",
               "path": "[SITE_PACKAGES]/owner-1.0.dist-info",
               "provides_extra": [],
@@ -3102,6 +3141,9 @@ fn workspace_metadata_duplicate_selected_distributions() -> Result<()> {
               "url": "https://example.org/owner-1.0-py3-none-any.whl"
             },
             "editable": false,
+            "module_discovery": {
+              "kind": "record"
+            },
             "name": "owner",
             "path": "[SITE_PACKAGES]/owner-1.0.0.dist-info",
             "provides_extra": [],
@@ -3118,6 +3160,9 @@ fn workspace_metadata_duplicate_selected_distributions() -> Result<()> {
               "url": "file://[TEMP_DIR]/owner-1.0-py3-none-any.whl"
             },
             "editable": false,
+            "module_discovery": {
+              "kind": "record"
+            },
             "name": "owner",
             "path": "[SITE_PACKAGES]/owner-1.0.dist-info",
             "provides_extra": [],
@@ -3197,6 +3242,9 @@ fn workspace_metadata_installed_packages_with_duplicate_names() -> Result<()> {
           "installed_packages": {
             "module-owner==0.1.0@unmanaged+[SITE_PACKAGES]/module_owner-0.1.0.dist-info": {
               "editable": false,
+              "module_discovery": {
+                "kind": "record"
+              },
               "name": "module-owner",
               "path": "[SITE_PACKAGES]/module_owner-0.1.0.dist-info",
               "provides_extra": [],
@@ -3211,6 +3259,12 @@ fn workspace_metadata_installed_packages_with_duplicate_names() -> Result<()> {
                 "url": "file://[TEMP_DIR]/editable-source/"
               },
               "editable": true,
+              "module_discovery": {
+                "kind": "partial",
+                "limitations": [
+                  "editable"
+                ]
+              },
               "name": "module-owner",
               "path": "[SITE_PACKAGES]/module_owner-0.2.0.dist-info",
               "provides_extra": [],
@@ -3239,7 +3293,7 @@ fn workspace_metadata_installed_packages_with_duplicate_names() -> Result<()> {
 
 #[test]
 fn workspace_metadata_installed_packages_without_modules() -> Result<()> {
-    let context = uv_test::test_context!("3.12").with_filtered_missing_file_error();
+    let context = uv_test::test_context!("3.12");
     let pyproject = context.temp_dir.child("pyproject.toml");
     pyproject.write_str(indoc! {r#"
         [project]
@@ -3283,6 +3337,10 @@ fn workspace_metadata_installed_packages_without_modules() -> Result<()> {
           "installed_packages": {
             "missing-record==0.1.0@unmanaged+[SITE_PACKAGES]/missing_record-0.1.0.dist-info": {
               "editable": false,
+              "module_discovery": {
+                "kind": "unavailable",
+                "reason": "missing-record"
+              },
               "name": "missing-record",
               "path": "[SITE_PACKAGES]/missing_record-0.1.0.dist-info",
               "provides_extra": [],
@@ -3291,6 +3349,9 @@ fn workspace_metadata_installed_packages_without_modules() -> Result<()> {
             },
             "stub-only==0.1.0@unmanaged+[SITE_PACKAGES]/stub_only-0.1.0.dist-info": {
               "editable": false,
+              "module_discovery": {
+                "kind": "record"
+              },
               "name": "stub-only",
               "path": "[SITE_PACKAGES]/stub_only-0.1.0.dist-info",
               "provides_extra": [],
@@ -3324,14 +3385,72 @@ fn workspace_metadata_installed_packages_without_modules() -> Result<()> {
         "#
     })?;
 
-    uv_snapshot!(context.filters(), context.workspace_metadata(), @r#"
-    exit_code: 2 (failure)
-    ----- stderr -----
-    warning: The `uv workspace metadata` command is experimental and may change without warning. Pass `--preview-features workspace-metadata` to disable this warning.
-    Resolved 2 packages in [TIME]
-    error: Failed to inspect environment
-      cause: failed to open file `[SITE_PACKAGES]/missing_record-0.1.0.dist-info/RECORD`: [OS ERROR 2]
-    "#);
+    let assert = context.workspace_metadata().assert().success();
+    let metadata: serde_json::Value = serde_json::from_slice(&assert.get_output().stdout)?;
+    let selected = metadata["environment"]["selected_packages"]["missing-record"]
+        .as_str()
+        .unwrap();
+    assert_eq!(metadata["resolution"][selected]["name"], "missing-record");
+    let package = &metadata["environment"]["packages"][selected];
+    assert_eq!(package["name"], "missing-record");
+    assert_eq!(
+        package["module_discovery"],
+        serde_json::json!({
+            "kind": "unavailable",
+            "reason": "missing-record"
+        })
+    );
+
+    Ok(())
+}
+
+/// Readable rows contribute module owners even when other rows are malformed.
+#[cfg(feature = "test-python")]
+#[test]
+fn workspace_metadata_partial_record() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let wheel = context
+        .temp_dir
+        .child("partial_record-0.1.0-py3-none-any.whl");
+    write_wheel(wheel.path(), "partial-record", "partial_record-0.1.0", &[])?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "root"
+        version = "1.0"
+        requires-python = ">=3.12"
+        dependencies = ["partial-record"]
+
+        [tool.uv.sources]
+        partial-record = { path = "partial_record-0.1.0-py3-none-any.whl" }
+    "#})?;
+    context.sync().assert().success();
+    let site_packages = ChildPath::new(context.site_packages());
+    let record = site_packages.child("partial_record-0.1.0.dist-info/RECORD");
+    record.write_str(
+        "incomplete.py,\nphantom.py,,,extra\nnamespace/installed.py,,\nimport_paths.pth,,\n",
+    )?;
+    let assert = context.workspace_metadata().assert().success();
+    let metadata: serde_json::Value = serde_json::from_slice(&assert.get_output().stdout)?;
+    let selected = metadata["environment"]["selected_packages"]["partial-record"]
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        metadata["environment"]["packages"][selected]["module_discovery"],
+        serde_json::json!({
+            "kind": "partial",
+            "limitations": ["path-file", "invalid-record"]
+        })
+    );
+    assert_eq!(
+        metadata["modules"],
+        serde_json::json!({
+            "namespace": { "owners": [{ "package_id": selected }] },
+            "namespace.installed": { "owners": [{ "package_id": selected }] },
+        })
+    );
 
     Ok(())
 }
@@ -4739,6 +4858,9 @@ fn workspace_metadata_reports_installed_requirements() -> Result<()> {
             "version": "0.1.0",
             "path": "[SITE_PACKAGES]/metadata_declarations-0.1.0.dist-info",
             "editable": false,
+            "module_discovery": {
+              "kind": "record"
+            },
             "direct_url": {
               "url": "https://example.com/files/project:build@nightly/package.whl",
               "archive_info": {}
@@ -4855,7 +4977,10 @@ fn workspace_metadata_missing_installed_metadata() -> Result<()> {
             "name": "owner",
             "version": "1.0",
             "path": "[SITE_PACKAGES]/owner-1.0.dist-info",
-            "editable": false
+            "editable": false,
+            "module_discovery": {
+              "kind": "record"
+            }
           }
         }
       },

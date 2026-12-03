@@ -75,11 +75,16 @@ several installations agree with the candidate on all available attributes, each
 name for the interpreter.
 
 `modules` maps module names to objects whose `owners` array contains `package_id` references to
-`environment.packages`. uv derives ownership from `.py` files and native extensions listed in an
-installed distribution's `.dist-info/RECORD` using the interpreter's extension suffixes. This
-describes recorded runtime files. Module discovery can be incomplete for editable installations that
-use `.pth` files, namespace packages, and distributions without a wheel file inventory. Type stubs
-(`.pyi`) are excluded. The map is omitted when empty.
+`environment.packages`. A namespace package can have multiple owners. The map is omitted when empty.
+
+Each installed distribution reports `module_discovery.kind`. For `record`, uv infers module names
+and their package prefixes from `.py` files, sourceless bytecode, and extensions recognized by the
+interpreter in `.dist-info/RECORD` under the import root. Type stubs (`.pyi`) are excluded. For
+`partial`, the map still includes modules from readable entries. The `limitations` array identifies
+editable installations (`editable`), top-level `.pth` files that may add import paths or hooks
+(`path-file`), and malformed rows (`invalid-record`). For `unavailable`, `reason` is
+`missing-record`, `unreadable-record`, or `unsupported-layout`. Such distributions still appear in
+`environment.packages`.
 
 ## Handling multiple versions of a package
 
@@ -226,7 +231,8 @@ Here is a human-readable annotated example:
         "name": "idna",
         "version": "3.10",
         "path": "/workspace/.venv/lib/python3.12/site-packages/idna-3.10.dist-info",
-        "editable": false
+        "editable": false,
+        "module_discovery": { "kind": "record" }
       }
     }
   },

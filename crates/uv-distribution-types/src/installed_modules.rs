@@ -10,33 +10,130 @@
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
+use fs_err::File;
+use tracing::debug;
 use uv_fs::{Simplified, normalize_path};
+use uv_install_wheel::recover_record_entries;
 use uv_pypi_types::ModuleName;
 
-use crate::installed::{InstalledDist, InstalledDistError};
+use crate::installed::InstalledDist;
+
+/// Coverage of the installed distribution's statically discoverable modules.
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum ModuleDiscovery {
+    /// The importable file paths in the installation record were inspected.
+    Record,
+    /// The installation record gives a partial view of the distribution's modules.
+    Partial {
+        limitations: BTreeSet<ModuleDiscoveryLimitation>,
+    },
+    /// There is no usable installation record.
+    Unavailable { reason: ModuleDiscoveryFailure },
+}
+
+/// A limitation of statically inspecting an installed distribution.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ModuleDiscoveryLimitation {
+    /// An editable installation can expose modules from the source tree.
+    Editable,
+    /// A path configuration file can add import paths or install import hooks.
+    PathFile,
+    /// At least one row of the installation record could not be read.
+    InvalidRecord,
+}
+
+/// Why the distribution's recorded file paths could not be inspected.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ModuleDiscoveryFailure {
+    /// The installation uses a metadata format other than `.dist-info`.
+    UnsupportedLayout,
+    MissingRecord,
+    UnreadableRecord,
+}
+
+/// Statically discovered module names and the coverage of their file inventory.
+pub struct DiscoveredModules {
+    pub names: BTreeSet<ModuleName>,
+    pub discovery: ModuleDiscovery,
+}
+
+impl DiscoveredModules {
+    fn unavailable(reason: ModuleDiscoveryFailure) -> Self {
+        Self {
+            names: BTreeSet::new(),
+            discovery: ModuleDiscovery::Unavailable { reason },
+        }
+    }
+}
 
 impl InstalledDist {
-    /// Read the modules provided by this installed distribution.
-    pub fn read_modules(
-        &self,
-        extension_suffixes: &[Box<str>],
-    ) -> Result<BTreeSet<ModuleName>, InstalledDistError> {
+    /// Collect modules from readable entries in the distribution's installation record.
+    pub fn discover_modules(&self, extension_suffixes: &[Box<str>]) -> DiscoveredModules {
         let dist_info = self.install_path();
         let Some(root) = dist_info
             .parent()
             .filter(|_| has_extension(dist_info, "dist-info"))
         else {
-            return Ok(BTreeSet::new());
+            return DiscoveredModules::unavailable(ModuleDiscoveryFailure::UnsupportedLayout);
         };
 
-        let mut modules = BTreeSet::new();
-        for path in self.read_record_paths()? {
-            if let Some(components) = record_path_components(&path, root) {
-                add_record_components(&components, extension_suffixes, &mut modules);
+        let record_path = dist_info.join("RECORD");
+        let record = match File::open(&record_path).inspect_err(|err| {
+            debug!(
+                "Failed to open `{}`: {err}",
+                record_path.simplified_display()
+            );
+        }) {
+            Ok(record) => record,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return DiscoveredModules::unavailable(ModuleDiscoveryFailure::MissingRecord);
             }
+            Err(_) => {
+                return DiscoveredModules::unavailable(ModuleDiscoveryFailure::UnreadableRecord);
+            }
+        };
+
+        let mut names = BTreeSet::new();
+        let mut limitations = BTreeSet::new();
+        if self.is_editable() {
+            limitations.insert(ModuleDiscoveryLimitation::Editable);
+        }
+        for entry in recover_record_entries(record) {
+            let entry = match entry.inspect_err(|err| {
+                debug!(
+                    "Failed to read entry in `{}`: {err}",
+                    record_path.simplified_display()
+                );
+            }) {
+                Ok(entry) => entry,
+                Err(err) if err.is_io_error() => {
+                    return DiscoveredModules::unavailable(
+                        ModuleDiscoveryFailure::UnreadableRecord,
+                    );
+                }
+                Err(_) => {
+                    limitations.insert(ModuleDiscoveryLimitation::InvalidRecord);
+                    continue;
+                }
+            };
+            let Some(components) = record_path_components(&entry.path, root) else {
+                continue;
+            };
+            if matches!(&components[..], [file] if file.ends_with(".pth")) {
+                limitations.insert(ModuleDiscoveryLimitation::PathFile);
+            }
+            add_record_components(&components, extension_suffixes, &mut names);
         }
 
-        Ok(modules)
+        let discovery = if limitations.is_empty() {
+            ModuleDiscovery::Record
+        } else {
+            ModuleDiscovery::Partial { limitations }
+        };
+        DiscoveredModules { names, discovery }
     }
 }
 
