@@ -135,7 +135,7 @@ fn list_ambiguous_direct_url() -> Result<()> {
     project==1.0.0
 
     ----- stderr -----
-    WARN Failed to parse direct URL: ambiguous user/pass authority in URL (not percent-encoded?): git+https:***@example.com/project.git
+    WARN Failed to parse direct URL: ambiguous credentials in URL. Percent-encode special characters in the username and password
     ");
     Ok(())
 }
