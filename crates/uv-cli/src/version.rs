@@ -5,6 +5,7 @@ use std::fmt;
 use serde::Serialize;
 
 /// Information about the git repository where uv was built from.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Serialize)]
 pub(crate) struct CommitInfo {
     short_commit_hash: String,
@@ -15,6 +16,7 @@ pub(crate) struct CommitInfo {
 }
 
 /// Version information for uv itself (e.g., in `uv self version`).
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Serialize)]
 pub struct SelfVersionInfo {
     /// Name of the package (always "uv").

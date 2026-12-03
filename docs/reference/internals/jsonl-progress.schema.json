@@ -1,0 +1,584 @@
+{
+  "$id": "tag:astral.sh,2026:uv/schema/jsonl-progress/sha256/431f0817c60b9d87b73a79c4d558ff962f131c657d38bafc7f5f8125df425283",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "uv JSONL progress record",
+  "description": "A progress record emitted before a command's final JSONL result.",
+  "type": "object",
+  "properties": {
+    "protocol_version": {
+      "description": "Version of the JSONL stream protocol.",
+      "type": "integer",
+      "const": 1,
+      "maximum": 255,
+      "minimum": 0
+    },
+    "type": {
+      "type": "string",
+      "const": "progress"
+    }
+  },
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "type": "string",
+          "const": "resolve"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/ResolutionProgress"
+        }
+      ],
+      "required": ["phase"]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "type": "string",
+          "const": "prepare"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/PackageProgress"
+        }
+      ],
+      "required": ["phase"]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "type": "string",
+          "const": "install"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/PackageProgress"
+        }
+      ],
+      "required": ["phase"]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "type": "string",
+          "const": "latest-version"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/PackageProgress"
+        }
+      ],
+      "required": ["phase"]
+    },
+    {
+      "description": "Count packages whose vulnerability identifiers have been queried. The phase completes\nwhen full vulnerability records and project statuses are available.",
+      "type": "object",
+      "properties": {
+        "phase": {
+          "type": "string",
+          "const": "audit"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/PackageProgress"
+        }
+      ],
+      "required": ["phase"]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "type": "string",
+          "const": "build"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/BuildSubjectAttempt"
+        }
+      ],
+      "required": ["phase"]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "type": "string",
+          "const": "checkout"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/CheckoutSubjectAttempt"
+        }
+      ],
+      "required": ["phase"]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "type": "string",
+          "const": "download"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/TransferProgress"
+        }
+      ],
+      "required": ["phase"]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "type": "string",
+          "const": "extract"
+        },
+        "subject": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "python"
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/TransferProgress"
+        }
+      ],
+      "required": ["phase"]
+    }
+  ],
+  "required": ["type", "protocol_version"],
+  "unevaluatedProperties": false,
+  "$defs": {
+    "AttemptStatus": {
+      "type": "string",
+      "enum": ["started", "completed", "failed"]
+    },
+    "BuildSubject": {
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "package"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/PackageIdentity"
+            }
+          ],
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "source"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": ["kind", "url"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "BuildSubjectAttempt": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Opaque identifier shared by all records for this attempt in the current process.",
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "$ref": "#/$defs/AttemptStatus"
+        },
+        "subject": {
+          "$ref": "#/$defs/BuildSubject"
+        }
+      },
+      "required": ["status", "id", "subject"]
+    },
+    "CheckoutSubject": {
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "repository"
+            },
+            "revision": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": ["kind", "url", "revision"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "CheckoutSubjectAttempt": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Opaque identifier shared by all records for this attempt in the current process.",
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "$ref": "#/$defs/AttemptStatus"
+        },
+        "subject": {
+          "$ref": "#/$defs/CheckoutSubject"
+        }
+      },
+      "required": ["status", "id", "subject"]
+    },
+    "PackageIdentity": {
+      "description": "A package being processed. A direct reference may identify a source before its version is known.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/PackageName"
+        },
+        "url": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": ["name"]
+    },
+    "PackageName": {
+      "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "PackageProgress": {
+      "description": "A phase with a fixed set of packages. Each update identifies a finished package.",
+      "type": "object",
+      "properties": {
+        "completed": {
+          "description": "Number of packages processed so far in this phase.",
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        },
+        "total": {
+          "description": "Number of packages to process in this phase.",
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        },
+        "unit": {
+          "$ref": "#/$defs/PackageUnit"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "started"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "completed": {
+                "const": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "updated"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "completed": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      ],
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "started"
+            }
+          },
+          "required": ["status"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "updated"
+            },
+            "subject": {
+              "$ref": "#/$defs/PackageSubject"
+            }
+          },
+          "required": ["status", "subject"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "completed"
+            }
+          },
+          "required": ["status"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "required": ["status"]
+        }
+      ],
+      "required": ["unit", "completed", "total"]
+    },
+    "PackageSubject": {
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "package"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/PackageIdentity"
+            }
+          ],
+          "required": ["kind"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "PackageUnit": {
+      "type": "string",
+      "enum": ["packages"]
+    },
+    "ResolutionProgress": {
+      "description": "Resolver updates describe candidates. Backtracking can revisit a package.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "input_requirements": {
+              "description": "Number of requirements supplied to the resolver, when known.",
+              "type": "integer",
+              "maximum": 18446744073709551615,
+              "minimum": 0
+            },
+            "status": {
+              "type": "string",
+              "const": "started"
+            }
+          },
+          "required": ["status"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "updated"
+            },
+            "subject": {
+              "$ref": "#/$defs/PackageSubject"
+            }
+          },
+          "required": ["status", "subject"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "completed"
+            }
+          },
+          "required": ["status"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "required": ["status"]
+        }
+      ]
+    },
+    "TransferProgress": {
+      "type": "object",
+      "properties": {
+        "completed": {
+          "description": "Number of bytes transferred in this attempt.",
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        },
+        "id": {
+          "description": "Opaque identifier shared by all records for this attempt in the current process.",
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "$ref": "#/$defs/TransferStatus"
+        },
+        "subject": {
+          "$ref": "#/$defs/TransferSubject"
+        },
+        "total": {
+          "description": "Expected length of the transfer, when known.",
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        },
+        "unit": {
+          "$ref": "#/$defs/TransferUnit"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "started"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "completed": {
+                "const": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "updated"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "completed": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      ],
+      "required": ["status", "id", "subject", "unit", "completed"]
+    },
+    "TransferStatus": {
+      "type": "string",
+      "enum": ["started", "updated", "completed", "failed"]
+    },
+    "TransferSubject": {
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "package"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/PackageIdentity"
+            }
+          ],
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "implementation": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "python"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": ["kind", "key", "implementation", "version"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "TransferUnit": {
+      "type": "string",
+      "enum": ["bytes"]
+    }
+  }
+}

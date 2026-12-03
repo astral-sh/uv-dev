@@ -1,5 +1,6 @@
 //! Shared lockfile actions and machine-readable results for `uv lock`.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde::Serialize;
@@ -12,9 +13,10 @@ use uv_fs::PortablePathBuf;
 use uv_install_operations::report::SchemaReport;
 use uv_lock::LockSatisfactionError;
 use uv_lock_operations::{LockError, LockMismatchReason, LockMode, LockReporter, LockResult};
-use uv_normalize::PackageName;
+use uv_normalize::{ExtraName, PackageName};
 use uv_settings::{FrozenSource, LockCheck};
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum Status {
@@ -29,6 +31,7 @@ enum Status {
 }
 
 /// Represents the action taken during a lock.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Serialize, Debug, Clone, Copy)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum LockAction {
@@ -70,10 +73,12 @@ impl LockAction {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 pub(crate) struct LockReport {
     schema: SchemaReport,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schemars", schemars(with = "Option<String>"))]
     path: Option<PortablePathBuf>,
     /// Freshness of the lockfile on disk when the operation ended.
     status: Status,
@@ -143,6 +148,7 @@ impl LockReport {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum LockReason {
@@ -167,7 +173,7 @@ enum LockReason {
     RequiresPythonChanged(Difference<String>),
     PrereleaseChanged,
     HashAlgorithmsChanged,
-    MembersChanged(Difference<Vec<String>>),
+    MembersChanged(Difference<BTreeSet<PackageName>>),
     MemberDefaultGroupsChanged,
     WorkspaceGroupMetadataChanged,
     WorkspaceDefaultGroupsChanged,
@@ -204,12 +210,13 @@ enum LockReason {
     PackageDependencyGroupsChanged {
         package: PackageName,
     },
-    PackageExtrasChanged(PackageDifference<Vec<String>>),
+    PackageExtrasChanged(PackageDifference<BTreeSet<ExtraName>>),
     MissingVersion {
         package: PackageName,
     },
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 struct Difference<T> {
     /// The value required by the current inputs.
@@ -218,6 +225,7 @@ struct Difference<T> {
     actual: T,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 struct PackageDifference<T> {
     package: PackageName,
@@ -285,8 +293,8 @@ impl LockReason {
             }
             LockSatisfactionError::MismatchedMembers(expected, actual) => {
                 Self::MembersChanged(Difference {
-                    expected: expected.iter().map(ToString::to_string).collect(),
-                    actual: actual.iter().map(ToString::to_string).collect(),
+                    expected: expected.clone(),
+                    actual: actual.clone(),
                 })
             }
             LockSatisfactionError::MismatchedMemberDefaultGroups(..) => {
@@ -389,8 +397,8 @@ impl LockReason {
             LockSatisfactionError::MismatchedPackageProvidesExtra(package, _, expected, actual) => {
                 Self::PackageExtrasChanged(PackageDifference {
                     package: package.clone(),
-                    expected: expected.iter().map(ToString::to_string).collect(),
-                    actual: actual.iter().map(ToString::to_string).collect(),
+                    expected: expected.clone(),
+                    actual: actual.clone(),
                 })
             }
             LockSatisfactionError::MissingVersion(package) => Self::MissingVersion {
@@ -410,6 +418,7 @@ fn render_cutoff(setting: &ExcludeNewerOverride) -> String {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 struct BuildConstraintReport {
     #[serde(flatten)]
@@ -452,4 +461,10 @@ impl LockReporter for LockReport {
         };
         self.status = Status::Stale { reason };
     }
+}
+
+/// JSON report and JSONL record schemas for lock.
+#[cfg(feature = "schemars")]
+pub fn lock_schemas() -> (schemars::Schema, schemars::Schema) {
+    uv_command_support::report::report_schemas::<LockReport>()
 }

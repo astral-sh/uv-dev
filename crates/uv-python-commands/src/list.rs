@@ -31,6 +31,7 @@ enum Kind {
 
 /// An installed executable or an available download. The list format writes all three
 /// location fields, with null for fields that don't apply to the location.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 enum ListEntry {
@@ -314,4 +315,10 @@ pub async fn list(
     }
 
     Ok(ExitStatus::Success)
+}
+
+/// JSON report and JSONL record schemas for python-list.
+#[cfg(feature = "schemars")]
+pub fn python_list_schemas() -> (schemars::Schema, schemars::Schema) {
+    uv_command_support::report::report_schemas::<Vec<PythonReport<ListEntry>>>()
 }

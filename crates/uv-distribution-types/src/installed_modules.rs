@@ -19,13 +19,16 @@ use uv_pypi_types::ModuleName;
 use crate::installed::InstalledDist;
 
 /// Coverage of the installed distribution's statically discoverable modules.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
+#[cfg_attr(feature = "schemars", schemars(deny_unknown_fields))]
 pub enum ModuleDiscovery {
     /// The importable file paths in the installation record were inspected.
     Record,
     /// The installation record gives a partial view of the distribution's modules.
     Partial {
+        #[cfg_attr(feature = "schemars", schemars(extend("minItems" = 1)))]
         limitations: BTreeSet<ModuleDiscoveryLimitation>,
     },
     /// There is no usable installation record.
@@ -33,6 +36,7 @@ pub enum ModuleDiscovery {
 }
 
 /// A limitation of statically inspecting an installed distribution.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ModuleDiscoveryLimitation {
@@ -45,6 +49,7 @@ pub enum ModuleDiscoveryLimitation {
 }
 
 /// Why the distribution's recorded file paths could not be inspected.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ModuleDiscoveryFailure {

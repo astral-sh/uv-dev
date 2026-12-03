@@ -44,6 +44,7 @@ use crate::ProjectError;
 use crate::edit::{ProjectEdit, PythonTarget};
 
 /// Version information for a project (`uv version`).
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(serde::Serialize)]
 struct ProjectVersionInfo {
     /// Name of the package.
@@ -702,4 +703,10 @@ fn print_version(
         }
     }
     Ok(())
+}
+
+/// JSON report and JSONL record schemas for version.
+#[cfg(feature = "schemars")]
+pub fn version_schemas() -> (schemars::Schema, schemars::Schema) {
+    uv_command_support::report::report_schemas::<ProjectVersionInfo>()
 }

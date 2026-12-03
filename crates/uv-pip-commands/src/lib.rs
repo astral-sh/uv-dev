@@ -6,6 +6,8 @@ pub use pylock::PylockResolutionError;
 
 pub mod check;
 mod check_report;
+#[cfg(feature = "schemars")]
+pub use check_report::pip_check_schemas;
 pub mod compile;
 pub mod freeze;
 pub mod install;

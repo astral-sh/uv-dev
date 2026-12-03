@@ -93,6 +93,7 @@ pub enum TreeFormat {
 }
 
 /// The output version for workspace metadata. The default is the latest supported version.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Default, Clone, Copy, serde::Serialize)]
 #[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
 #[serde(rename_all = "snake_case")]
