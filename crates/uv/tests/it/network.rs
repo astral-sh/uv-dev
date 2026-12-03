@@ -1620,7 +1620,7 @@ fn remote_wheel_metadata_error_redacts_url() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: Failed to download `tqdm @ http://user:****@[LOCALHOST]/tqdm-1.0.0-py3-none-any.whl?sig=****&keep=value`
-      cause: Failed to read metadata: http://user:****@[LOCALHOST]/tqdm-1.0.0-py3-none-any.whl?sig=****&keep=value
+      cause: Failed to read metadata: http://[LOCALHOST]/tqdm-1.0.0-py3-none-any.whl
       cause: The .dist-info directory `build_tag-1.0.0` does not start with the normalized package name: tqdm
     ");
 }
