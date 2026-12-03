@@ -17,6 +17,7 @@ use tracing::{debug, trace};
 
 use uv_redacted::SafeUrl;
 
+use crate::error::{as_reqwest_error, find_source};
 use crate::{RequestBuilder, WrappedReqwestError};
 
 /// Passes the request method to the retry strategy.
@@ -242,23 +243,7 @@ fn retryable_on_request_failure_inner(
     // crates
     let mut current_source = Some(err);
     while let Some(source) = current_source {
-        // Handle different kinds of reqwest error nesting not accessible by downcast.
-        let reqwest_err = if let Some(reqwest_err) = source.downcast_ref::<reqwest::Error>() {
-            Some(reqwest_err)
-        } else if let Some(reqwest_err) = source
-            .downcast_ref::<WrappedReqwestError>()
-            .and_then(|err| err.inner())
-        {
-            Some(reqwest_err)
-        } else if let Some(reqwest_middleware::Error::Reqwest(reqwest_err)) =
-            source.downcast_ref::<reqwest_middleware::Error>()
-        {
-            Some(reqwest_err)
-        } else {
-            None
-        };
-
-        if let Some(reqwest_err) = reqwest_err {
+        if let Some(reqwest_err) = as_reqwest_error(source) {
             has_known_error = true;
             if is_tls_certificate_error(reqwest_err) {
                 trace!("Fatal nested reqwest TLS certificate error");
@@ -404,30 +389,6 @@ fn request_error_url<'a>(err: &'a (dyn Error + 'static)) -> Option<&'a SafeUrl> 
             })
     })
     .map(SafeUrl::ref_cast)
-}
-
-/// Find the first source error of a specific type, including errors wrapped by [`io::Error`].
-///
-/// Inspired by <https://github.com/seanmonstar/reqwest/issues/1602#issuecomment-1220996681>
-/// See <https://github.com/hyperium/h2/issues/862>
-fn find_source<E: Error + 'static>(orig: &dyn Error) -> Option<&E> {
-    let mut cause = orig.source();
-    while let Some(err) = cause {
-        if let Some(concrete_err) = err.downcast_ref() {
-            return Some(concrete_err);
-        }
-        if let Some(io_err) = err.downcast_ref::<io::Error>()
-            && let Some(inner_err) = io_err.get_ref()
-        {
-            if let Some(concrete_err) = inner_err.downcast_ref() {
-                return Some(concrete_err);
-            }
-            cause = Some(inner_err);
-            continue;
-        }
-        cause = err.source();
-    }
-    None
 }
 
 #[cfg(test)]
