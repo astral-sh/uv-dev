@@ -18,7 +18,7 @@ use tokio::process::Command;
 use tracing::{debug, trace, warn};
 
 use uv_cache::Cache;
-use uv_client::BaseClientBuilder;
+use uv_client::{BaseClientBuilder, WrappedReqwestError, ensure_successful_response};
 use uv_command_support::{
     ExitStatus, Printer, UvError, child::read_env_files, child::run_to_completion,
 };
@@ -1575,6 +1575,10 @@ impl ParsedRunCommand {
             response = client.for_host(url).get(url.clone()).send().await?;
         }
 
+        // Check the selected file after Gist resolution: the API can authorize a raw file
+        // even when the Gist page itself is inaccessible.
+        ensure_successful_response(&response)?;
+
         let file_stem = url
             .path_segments()
             .and_then(Iterator::last)
@@ -1590,7 +1594,8 @@ impl ParsedRunCommand {
         let mut reader = response.bytes_stream();
         while let Some(chunk) = reader.next().await {
             use std::io::Write;
-            writer.write_all(&chunk?)?;
+            let chunk = chunk.map_err(WrappedReqwestError::from)?;
+            writer.write_all(&chunk)?;
         }
 
         Ok(file)
@@ -1890,10 +1895,8 @@ async fn resolve_gist_url(
 
     // Make the API request.
     let response = request.send().await?;
-    response.error_for_status_ref()?;
-
-    // Parse the response
-    let gist_data: GistResponse = response.json().await?;
+    ensure_successful_response(&response)?;
+    let gist_data: GistResponse = response.json().await.map_err(WrappedReqwestError::from)?;
 
     // Get the raw URL of the first `.py` file (or just the first file).
     let raw_url = gist_data
