@@ -158,20 +158,28 @@ impl<T: Pep508Url> Requirement<T> {
 
     /// Returns a [`Display`] implementation that doesn't mask credentials.
     pub fn displayable_with_credentials(&self) -> impl Display {
-        std::fmt::from_fn(|f| fmt_requirement(self, f, true))
+        self.display_with_url(Pep508Url::displayable_with_credentials)
+    }
+
+    /// Display the requirement using the given formatter for its URL, if present.
+    pub fn display_with_url<'a, U: Display>(
+        &'a self,
+        display_url: impl Fn(&'a T) -> U,
+    ) -> impl Display {
+        std::fmt::from_fn(move |f| fmt_requirement(self, f, &display_url))
     }
 }
 
 impl<T: Pep508Url + Display> Display for Requirement<T> {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        fmt_requirement(self, f, false)
+        fmt_requirement(self, f, std::convert::identity)
     }
 }
 
-fn fmt_requirement<T: Pep508Url + Display>(
-    requirement: &Requirement<T>,
+fn fmt_requirement<'a, T: Pep508Url, U: Display>(
+    requirement: &'a Requirement<T>,
     f: &mut Formatter<'_>,
-    display_credentials: bool,
+    display_url: impl FnOnce(&'a T) -> U,
 ) -> std::fmt::Result {
     write!(f, "{}", requirement.name)?;
     if !requirement.extras.is_empty() {
@@ -184,11 +192,7 @@ fn fmt_requirement<T: Pep508Url + Display>(
             }
             VersionOrUrl::Url(url) => {
                 // We add the space for markers later if necessary
-                if display_credentials {
-                    write!(f, " @ {}", url.displayable_with_credentials())?;
-                } else {
-                    write!(f, " @ {url}")?;
-                }
+                write!(f, " @ {}", display_url(url))?;
             }
         }
     }

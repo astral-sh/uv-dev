@@ -53,6 +53,11 @@ impl ReportUrl {
     pub fn as_url(&self) -> &SafeUrl {
         self.0.as_url()
     }
+
+    /// Consume the report value to edit the URL or pass it to an external API.
+    pub fn into_url(self) -> SafeUrl {
+        self.0.into_url()
+    }
 }
 
 impl Display for ReportUrl {

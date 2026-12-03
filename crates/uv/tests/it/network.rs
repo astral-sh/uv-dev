@@ -1809,6 +1809,7 @@ fn direct_url_range_resume_success_does_not_reset_retries() {
 #[cfg(feature = "test-python")]
 fn ignored_range_restarts_jsonl_download_progress() -> Result<()> {
     let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
         .with_filtered_python_names()
         .with_filtered_virtualenv_bin();
     let (server, _guard, _, _) = wheel_server(&context, RangeResponse::Ignored, 1);
@@ -1851,7 +1852,7 @@ fn ignored_range_restarts_jsonl_download_progress() -> Result<()> {
     {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":1}
     {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"build-tag","version":"1.0.0","url":"http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl"},"unit":"packages","completed":1,"total":1}
     {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":1,"total":1}
-    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"build-tag","version":"1.0.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"create"},"dry_run":false}}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"build-tag","version":"1.0.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"create"},"dry_run":false}}
 
     ----- stderr -----
     Resolved 2 packages in [TIME]
