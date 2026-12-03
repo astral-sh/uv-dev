@@ -24,6 +24,8 @@ mod proxy_index;
 #[cfg(feature = "test-pypi")]
 mod publish;
 
+#[cfg(feature = "test-python")]
+mod report_schemas;
 mod requirements;
 
 #[cfg(unix)]
