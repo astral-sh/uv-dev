@@ -98,7 +98,7 @@ async fn setup_mock_update(
         .child("uv-receipt.json")
         .write_str(&serde_json::to_string_pretty(&json!({
             "install_prefix": install_prefix,
-            "binaries": ["uv"],
+            "binaries": ["uv", "custom-helper"],
             "cdylibs": [],
             "source": {
                 "release_type": "github",
@@ -219,7 +219,7 @@ async fn test_self_update_uses_custom_path_with_ghe_override() -> Result<()> {
         .child("uv-receipt.json")
         .write_str(&serde_json::to_string_pretty(&json!({
             "install_prefix": install_prefix,
-            "binaries": ["uv"],
+            "binaries": ["uv", "custom-helper"],
             "cdylibs": [],
             "source": {
                 "release_type": "github",

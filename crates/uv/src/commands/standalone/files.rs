@@ -15,7 +15,7 @@ const LOCK: &str = ".uv-install.lock";
 const BACKUP_PREFIX: &str = ".uv-backup-";
 
 pub(super) struct Running {
-    directory: PathBuf,
+    pub(super) directory: PathBuf,
     identity: Handle,
 }
 
@@ -120,21 +120,41 @@ impl Installation {
     /// so a cancelled task cannot release the lock with a filesystem mutation in flight.
     pub(super) fn commit(
         &self,
+        running: &Running,
         staged: &Path,
+        install: &[Executable],
+        owned: &[Executable],
         write_receipt: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
+        running.verify()?;
         let backup = tempfile::Builder::new()
             .prefix(BACKUP_PREFIX)
             .tempdir_in(&self.directory)?;
         let mut changes = Vec::new();
         let result = (|| {
             for &binary in Executable::ALL {
+                let replacing = install.contains(&binary);
+                if !replacing && !owned.contains(&binary) {
+                    continue;
+                }
                 let path = self.directory.join(binary.name());
                 let previous = backup.path().join(binary.name());
                 let replaced = back_up(&path, &previous)?;
                 if replaced {
                     changes.push((path.clone(), Some(previous)));
                 }
+                if !replacing {
+                    #[cfg(unix)]
+                    if replaced {
+                        fs_err::remove_file(path)?;
+                    }
+                    continue;
+                }
+                ensure!(
+                    !replaced || owned.contains(&binary),
+                    "The install receipt does not own `{}`",
+                    path.simplified_display()
+                );
                 fs_err::rename(staged.join(binary.name()), &path)?;
                 if !replaced {
                     changes.push((path, None));
@@ -164,7 +184,7 @@ impl Installation {
             return Err(error);
         }
         #[cfg(windows)]
-        retire_backup(backup);
+        retire_backup(backup, running);
         Ok(())
     }
 }
@@ -197,7 +217,15 @@ fn back_up(path: &Path, previous: &Path) -> Result<bool> {
 const DISCARD: &[u8] = b"uv: committed installation\n";
 
 #[cfg(windows)]
-fn retire_backup(backup: TempDir) {
+fn retire_backup(backup: TempDir, running: &Running) {
+    let executable = backup.path().join(Executable::Uv.name());
+    // self-replace launches a copy of the image for deferred deletion. Only
+    // schedule the running uv itself, whose identity we captured before replacement.
+    if Handle::from_path(&executable).is_ok_and(|file| file == running.identity)
+        && let Err(err) = self_replace::self_delete_at(&executable)
+    {
+        tracing::debug!("Could not schedule executable deletion: {err}");
+    }
     // Launchers may be waiting for this process. Retain their mapped images for
     // cleanup on the next installation. Recovery copies never get this marker.
     let path = backup.keep();
@@ -259,10 +287,20 @@ mod tests {
             fs_err::write(staged.path().join(name.name()), b"new")?;
         }
         let installation = Installation::lock(dir.path()).await?;
-        let result = installation.commit(staged.path(), || {
-            assert_eq!(fs_err::read(&uv)?, b"new");
-            anyhow::bail!("receipt unavailable");
-        });
+        let running = Running {
+            directory: dir.path().to_owned(),
+            identity: Handle::from_path(&uv)?,
+        };
+        let result = installation.commit(
+            &running,
+            staged.path(),
+            Executable::ALL,
+            &[Executable::Uv],
+            || {
+                assert_eq!(fs_err::read(&uv)?, b"new");
+                anyhow::bail!("receipt unavailable");
+            },
+        );
         assert_eq!(result.unwrap_err().to_string(), "receipt unavailable");
         assert_eq!(fs_err::read(&uv)?, b"previous");
         assert!(!dir.path().join(Executable::Uvx.name()).try_exists()?);

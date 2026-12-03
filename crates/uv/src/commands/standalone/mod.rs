@@ -11,13 +11,14 @@ use uv_fs::Simplified;
 use uv_static::{EnvVars, parse_boolish_environment_variable};
 
 use self::files::{Installation, Running};
-use self::receipt::{Receipt, SharedReceipt};
+use self::receipt::{Executable, Receipt, SharedReceipt};
 
-pub(super) use self::receipt::shared_path;
+pub(crate) use self::update::self_update;
 
 mod files;
 mod receipt;
 mod shell;
+mod update;
 
 fn env_path(key: &str) -> Option<PathBuf> {
     std::env::var_os(key)
@@ -106,22 +107,33 @@ pub(crate) async fn install(args: SelfInstallArgs, printer: Printer) -> Result<E
     fs_err::create_dir_all(&directory)?;
     let staged = running.stage(&directory).await?;
     let installation = Installation::lock(&directory).await?;
-    running.verify()?;
     if managed {
         let receipt = Receipt::new(installation.directory().simplified(), modify_path)?;
         let shared = match existing_receipt(installation.directory()).await? {
             Some(shared) => shared,
             None => SharedReceipt::for_install().await?,
         };
-        installation.commit(staged.path(), || receipt.write(shared.path()))?;
+        installation.commit(
+            &running,
+            staged.path(),
+            Executable::ALL,
+            Executable::ALL,
+            || receipt.write(shared.path()),
+        )?;
     } else {
         let shared = existing_receipt(installation.directory()).await?;
-        installation.commit(staged.path(), || {
-            if let Some(shared) = &shared {
-                fs_err::remove_file(shared.path())?;
-            }
-            Ok(())
-        })?;
+        installation.commit(
+            &running,
+            staged.path(),
+            Executable::ALL,
+            Executable::ALL,
+            || {
+                if let Some(shared) = &shared {
+                    fs_err::remove_file(shared.path())?;
+                }
+                Ok(())
+            },
+        )?;
     }
     writeln!(
         printer.stderr(),

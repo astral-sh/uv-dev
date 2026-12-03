@@ -26,6 +26,89 @@ from pathlib import Path
 WINDOWS = sys.platform == "win32"
 
 
+# This release uses cargo-dist receipts and runs the downloaded installer on update.
+LEGACY = "0.13.11"
+LEGACY_SHA256 = {
+    "aarch64-apple-darwin": "616883f2325f29ae6788147da00ad262cadd54eae17c8c79c61f848697deefbd",
+    "aarch64-pc-windows-msvc": "5713e09f307eca35e4dbf01decf0890938286837746995b43c818f2ad9930ab0",
+    "x86_64-pc-windows-msvc": "a3d41202a941be98284f1bd00dd469e9a2450e2207885b1db85b8680ba843b8b",
+    "x86_64-unknown-linux-gnu": "302504ac093f11a479d0618c2ebacd08ebeae16eb396b95a306a303a1a5ae6e3",
+}
+
+
+def prepare_round_trip(
+    mirror: Path, scripts: Path, version: str, target: str, name: str
+) -> None:
+    releases = mirror / "github/uv/releases/download"
+    current = releases / version
+    current.mkdir(parents=True)
+    shutil.copyfile(mirror / name, current / name)
+    for filename in ["uv-installer.sh", "uv-installer.ps1"]:
+        shutil.copyfile(scripts / filename, current / filename)
+
+    legacy = releases / LEGACY
+    legacy.mkdir()
+    url = f"https://releases.astral.sh/github/uv/releases/download/{LEGACY}/{name}"
+    archive = legacy / name
+    subprocess.run(
+        ["curl", "-fsSL", "--retry", "3", "--max-time", "60", url, "-o", str(archive)],
+        check=True,
+    )
+    with archive.open("rb") as file:
+        assert hashlib.file_digest(file, "sha256").hexdigest() == LEGACY_SHA256[target]
+
+    index = mirror / "github/versions/main/v1/uv.ndjson"
+    index.parent.mkdir(parents=True)
+    with index.open("w", encoding="utf-8") as out:
+        for tag in [version, LEGACY]:
+            with (releases / tag / name).open("rb") as file:
+                digest = hashlib.file_digest(file, "sha256").hexdigest()
+            artifact = {
+                "platform": target,
+                "url": f"https://github.com/astral-sh/uv/releases/download/{tag}/{name}",
+                "archive_format": "zip" if WINDOWS else "tar.gz",
+                "sha256": digest,
+            }
+            print(
+                json.dumps(
+                    {
+                        "version": tag,
+                        "date": "2026-01-01T00:00:00Z",
+                        "artifacts": [artifact],
+                    }
+                ),
+                file=out,
+            )
+
+
+def run_round_trip(
+    uv: Path, initial: dict[str, str], receipt: Path, version: str
+) -> None:
+    env = initial.copy()
+    env["UV_ASTRAL_MIRROR_URL"] = env.pop("UV_DOWNLOAD_URL")
+    del env["UV_INSTALL_DIR"]
+    before = receipt.read_bytes()
+    bad = subprocess.run(
+        [uv, "self", "update", LEGACY],
+        env={**env, "UV_DOWNLOAD_URL": f"{env['UV_ASTRAL_MIRROR_URL']}/bad"},
+        check=False,
+        capture_output=True,
+    )
+    assert bad.returncode and b"checksum mismatch" in bad.stderr, bad
+    assert receipt.read_bytes() == before
+    # Only the candidate release has an installer on the local mirror. The
+    # released updater needs it on the return trip to the candidate version.
+    for tag in [LEGACY, version]:
+        subprocess.run([uv, "self", "update", tag], env=env, check=True)
+        assert (
+            subprocess.check_output(
+                [uv, "self", "version", "--short"], env=env, text=True
+            ).strip()
+            == tag
+        )
+        assert not json.loads(receipt.read_text())["modify_path"]
+
+
 def archive_hashes(path: Path) -> dict[str, str]:
     if WINDOWS:
         with zipfile.ZipFile(path) as archive:
@@ -76,6 +159,8 @@ def exercise(
     script: bytes | None,
     expected: dict[str, str],
     version: str,
+    *,
+    round_trip: bool,
 ) -> None:
     print(f"Running {command[0]}", flush=True)
     user = root / "home"
@@ -149,6 +234,8 @@ def exercise(
         .strip()
         == version
     )
+    if round_trip:
+        run_round_trip(uv, env, receipt, version)
     assert legacy.read_text() == other_receipt
 
     env["UV_UNMANAGED_INSTALL"] = env.pop("UV_INSTALL_DIR")
@@ -190,6 +277,7 @@ def main() -> None:
     parser.add_argument("release", type=Path)
     parser.add_argument("archives", type=Path)
     parser.add_argument("target")
+    parser.add_argument("--round-trip", action="store_true")
     args = parser.parse_args()
     manifest = json.loads(
         (args.release / "dist-manifest.json").read_text(encoding="utf-8")
@@ -205,6 +293,10 @@ def main() -> None:
         (mirror / "bad").mkdir(parents=True)
         shutil.copyfile(args.archives / name, mirror / name)
         (mirror / "bad" / name).write_bytes(b"corrupt")
+        if args.round_trip:
+            prepare_round_trip(
+                mirror, scripts, manifest["announcement_tag"], args.target, name
+            )
         handler = functools.partial(SimpleHTTPRequestHandler, directory=mirror)
         with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -218,6 +310,7 @@ def main() -> None:
                         script,
                         expected,
                         manifest["announcement_tag"],
+                        round_trip=args.round_trip and index == 0,
                     )
             finally:
                 server.shutdown()

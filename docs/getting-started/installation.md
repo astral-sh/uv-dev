@@ -155,10 +155,8 @@ When uv is installed via the standalone installer, it can update itself on-deman
 $ uv self update
 ```
 
-!!! tip
-
-    Updating uv will re-run the installer and can modify your shell profiles. To disable this
-    behavior, set `UV_NO_MODIFY_PATH=1`.
+For official releases, `uv self update` verifies the release archive and replaces the installed
+executables in their current directory.
 
 When another installation method is used, self-updates are disabled. Use the package manager's
 upgrade method instead. For example, with `pip`:
