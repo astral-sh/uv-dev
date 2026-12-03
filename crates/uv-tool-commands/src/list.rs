@@ -33,11 +33,13 @@ use uv_preview::{Preview, PreviewFeature};
 
 mod requirement;
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 struct CommandReport {
     /// The installed command name.
     name: String,
     /// Absolute path to the installed command.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     path: PortablePathBuf,
 }
 
@@ -59,27 +61,36 @@ impl fmt::Display for CommandReport {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 struct ToolReport {
     /// Normalized name of the installed tool.
     name: PackageName,
     /// Installed version of the tool.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     version: Version,
     /// Local project path recorded for an editable installation, when available.
     #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[cfg_attr(feature = "schemars", schemars(with = "Option<String>"))]
     editable_project_location: Option<PortablePathBuf>,
     /// Latest available version when `--outdated` is requested, or null otherwise.
+    #[cfg_attr(feature = "schemars", schemars(with = "Option<String>"))]
     latest_version: Option<Version>,
     /// The tool environment and its Python interpreter.
     environment: EnvironmentReport,
     /// Commands installed from the tool environment.
     commands: Vec<CommandReport>,
     /// The tool target followed by its additional installation requirements.
+    #[cfg_attr(
+        feature = "schemars",
+        schemars(with = "requirement::RequirementsReport")
+    )]
     #[serde(flatten, serialize_with = "requirement::serialize")]
     requirements: Vec<Requirement>,
 }
 
 /// A tool directory that uv found but could not include in the results.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 struct SkippedTool {
     /// Normalized package name from the tool directory.
@@ -88,6 +99,7 @@ struct SkippedTool {
 }
 
 /// The part of the tool inventory or version check that could not be determined.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum SkipReason {
@@ -108,6 +120,7 @@ enum SkipReason {
 }
 
 /// The preview `uv tool list` JSON report.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Default, Serialize)]
 struct ToolListReport {
     /// Format information.
@@ -491,4 +504,10 @@ fn render_no_tools(
         }
     }
     Ok(ExitStatus::Success)
+}
+
+/// JSON report and JSONL record schemas for tool-list.
+#[cfg(feature = "schemars")]
+pub fn tool_list_schemas() -> (schemars::Schema, schemars::Schema) {
+    uv_command_support::report::report_schemas::<ToolListReport>()
 }

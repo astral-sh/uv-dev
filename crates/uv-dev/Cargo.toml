@@ -15,9 +15,15 @@ license = { workspace = true }
 workspace = true
 
 [dependencies]
+uv-audit-operations = { workspace = true, features = ["schemars"] }
+uv-cli = { workspace = true, features = ["schemars"] }
+uv-command-support = { workspace = true, features = ["schemars"] }
+uv-lock = { workspace = true, features = ["schemars"] }
+uv-pip-commands = { workspace = true, features = ["schemars"] }
+uv-project-commands = { workspace = true, features = ["schemars"] }
+uv-python-commands = { workspace = true, features = ["schemars"] }
 uv-python-types = { workspace = true }
 uv-cache = { workspace = true, features = ["clap"] }
-uv-cli = { workspace = true }
 uv-client = { workspace = true }
 uv-configuration = { workspace = true, features = ["clap"] }
 uv-distribution-filename = { workspace = true }
@@ -37,6 +43,7 @@ uv-python-discovery = { workspace = true }
 uv-settings = { workspace = true, features = ["schemars"] }
 uv-static = { workspace = true }
 uv-test = { workspace = true }
+uv-tool-commands = { workspace = true, features = ["schemars"] }
 uv-workspace = { workspace = true, features = ["schemars"] }
 
 # Any dependencies that are exclusively used in `uv-dev` should be listed as non-workspace
@@ -47,6 +54,7 @@ blake3 = { workspace = true }
 clap = { workspace = true, features = ["derive", "wrap_help"] }
 fs-err = { workspace = true, features = ["tokio"] }
 futures = { workspace = true }
+hex = { workspace = true }
 indexmap = { workspace = true, features = ["serde"] }
 itertools = { workspace = true }
 markdown = { version = "1.0.0", default-features = false }
@@ -57,6 +65,7 @@ resvg = { version = "0.49.0", default-features = false, features = ["text", "sys
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 tagu = { version = "0.1.6", default-features = false, optional = true }
 tempfile = { workspace = true }
 textwrap = { workspace = true }

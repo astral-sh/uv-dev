@@ -11,6 +11,7 @@ use uv_redacted::SafeUrl;
 use super::PythonReport;
 
 /// The managed Python upgrade results, including partial work when the command fails.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 pub(super) struct UpgradeReport {
     schema: SchemaReport,
@@ -118,10 +119,12 @@ pub(super) enum InstallationAction {
 }
 
 /// The installation selected for this request, even if its download or installation failed.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 pub(super) struct UpgradeTarget {
     /// Installation key as used by `uv python list`.
     #[serde(serialize_with = "serialize_key")]
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     pub(super) key: PythonInstallationKey,
     /// Build identifier from the catalog, when available.
     build: Option<&'static str>,
@@ -241,7 +244,9 @@ impl UpgradeEntry {
 
 /// An individual upgrade and the changes already made on its behalf.
 /// `target` identifies the selection and `to` describes the resulting installation, if any.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "schemars", schemars(extend("unevaluatedProperties" = false)))]
 struct ReportedUpgrade {
     /// Canonical selector, inferred from the installed versions when omitted on the command line.
     request: String,
@@ -249,6 +254,7 @@ struct ReportedUpgrade {
     outcome: UpgradeOutcome,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "outcome", rename_all = "kebab-case")]
 enum UpgradeOutcome {
@@ -272,7 +278,9 @@ enum UpgradeOutcome {
     },
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "schemars", schemars(inline))]
 struct CompletedChange<Previous, Executables = Vec<ExecutableChange>> {
     /// Matching installations observed before the upgrade. Older versions can remain installed.
     from: Previous,
@@ -282,7 +290,9 @@ struct CompletedChange<Previous, Executables = Vec<ExecutableChange>> {
     executables: Executables,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "schemars", schemars(inline))]
 struct PartialChange {
     /// Matching installations observed before the upgrade.
     from: Vec<InstallationReport>,
@@ -292,6 +302,7 @@ struct PartialChange {
     executables: Vec<ExecutableChange>,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 enum PartialDestination {
@@ -306,7 +317,9 @@ enum PartialDestination {
     },
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "schemars", schemars(inline, extend("minItems" = 1)))]
 struct NonEmpty<T>(Vec<T>);
 
 impl<T> NonEmpty<T> {
@@ -318,9 +331,11 @@ impl<T> NonEmpty<T> {
 pub(super) type InstallationReport = PythonReport<Installation>;
 
 /// A managed installation. The key and build together identify the distribution.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
 pub(super) struct Installation {
     /// Root directory of the managed installation.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     path: PortablePathBuf,
     /// Build identifier read from the managed installation, when available.
     build: Option<String>,
@@ -339,9 +354,11 @@ impl From<&ManagedPythonInstallation> for InstallationReport {
 }
 
 /// A change to a launcher for a managed Python installation.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize)]
 pub(super) struct ExecutableChange {
     /// Path of the launcher.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     pub(super) path: PortablePathBuf,
     /// Managed installation reached by this path before the upgrade, if any.
     pub(super) from: Option<InstallationReport>,
@@ -350,6 +367,7 @@ pub(super) struct ExecutableChange {
 }
 
 /// Stage where the upgrade encountered a problem.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub(super) enum UpgradeError {
@@ -373,4 +391,10 @@ pub(super) enum UpgradeError {
     Bytecode,
     /// The installation operation terminated with an error.
     Operation,
+}
+
+/// JSON report and JSONL record schemas for python-upgrade.
+#[cfg(feature = "schemars")]
+pub fn python_upgrade_schemas() -> (schemars::Schema, schemars::Schema) {
+    uv_command_support::report::report_schemas::<UpgradeReport>()
 }

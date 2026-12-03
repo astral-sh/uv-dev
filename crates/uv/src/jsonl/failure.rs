@@ -16,6 +16,7 @@ use uv_environment_operations::EnvironmentError;
 use uv_install_operations::Error as InstallError;
 use uv_installer::PrepareError;
 use uv_lock_operations::LockError;
+use uv_normalize::PackageName;
 use uv_project_commands::ProjectError;
 use uv_python_discovery::{Error as PythonError, PythonSelectionError};
 use uv_python_managed::downloads::{CatalogSource, Error as DownloadError};
@@ -60,35 +61,32 @@ pub(super) fn classify(error: &UvError) -> CommandFailure {
 
 fn disabled_formats<'a>(
     error: &'a (dyn Error + 'static),
-) -> Option<(&'a uv_normalize::PackageName, uv_lock::DisabledFormats)> {
+) -> Option<(&'a PackageName, uv_lock::DisabledFormats)> {
     error
         .downcast_ref::<uv_lock::LockError>()?
         .disabled_formats()
 }
 
-fn affected_package(error: &(dyn Error + 'static)) -> Option<String> {
+fn affected_package(error: &(dyn Error + 'static)) -> Option<PackageName> {
     if let Some(uv_requirements::Error::Dist(_, dist, ..)) = error.downcast_ref() {
-        return Some(dist.name().to_string());
+        return Some(dist.name().clone());
     }
     if let Some(uv_resolver::ResolveError::Dist(_, dist, ..)) = error.downcast_ref() {
-        return Some(dist.name().to_string());
+        return Some(dist.name().clone());
     }
     if let Some((package, _)) = disabled_formats(error) {
-        return Some(package.to_string());
+        return Some(package.clone());
     }
     match error.downcast_ref::<PrepareError>() {
-        Some(PrepareError::Dist(_, dist, ..)) => return Some(dist.name().to_string()),
+        Some(PrepareError::Dist(_, dist, ..)) => return Some(dist.name().clone()),
         Some(
             PrepareError::NoBuild(name)
             | PrepareError::NoBinary(name)
             | PrepareError::CyclicBuildDependency(name),
-        ) => return Some(name.to_string()),
+        ) => return Some(name.clone()),
         _ => {}
     }
-    error
-        .downcast_ref::<uv_client::Error>()?
-        .package()
-        .map(ToString::to_string)
+    error.downcast_ref::<uv_client::Error>()?.package().cloned()
 }
 
 fn request_origin(error: &(dyn Error + 'static)) -> Option<String> {
@@ -222,26 +220,18 @@ fn request_reason(error: &(dyn Error + 'static)) -> Option<InvalidRequestReason>
         .downcast_ref::<WorkspaceError>()
         .map(WorkspaceError::as_ref)
     {
-        return Some(InvalidRequestReason::MissingWorkspacePackage {
-            name: name.to_string(),
-        });
+        return Some(InvalidRequestReason::MissingWorkspacePackage { name: name.clone() });
     }
     if let Some(ProjectError::MissingWorkspacePackage(name)) = error.downcast_ref() {
-        return Some(InvalidRequestReason::MissingWorkspacePackage {
-            name: name.to_string(),
-        });
+        return Some(InvalidRequestReason::MissingWorkspacePackage { name: name.clone() });
     }
     if let Some(error) = error.downcast_ref::<DefaultGroupsError>() {
         return Some(match error {
             DefaultGroupsError::MissingGroup(name) => {
-                InvalidRequestReason::MissingDependencyGroup {
-                    name: name.to_string(),
-                }
+                InvalidRequestReason::MissingDependencyGroup { name: name.clone() }
             }
             DefaultGroupsError::MissingPackage(name) => {
-                InvalidRequestReason::MissingWorkspacePackage {
-                    name: name.to_string(),
-                }
+                InvalidRequestReason::MissingWorkspacePackage { name: name.clone() }
             }
         });
     }
@@ -251,23 +241,19 @@ fn request_reason(error: &(dyn Error + 'static)) -> Option<InvalidRequestReason>
         | LockError::MissingGroupScript(name),
     ) = error.downcast_ref()
     {
-        return Some(InvalidRequestReason::MissingDependencyGroup {
-            name: name.to_string(),
-        });
+        return Some(InvalidRequestReason::MissingDependencyGroup { name: name.clone() });
     }
     match error.downcast_ref::<EnvironmentError>()? {
         EnvironmentError::MissingGroupProject(name)
         | EnvironmentError::MissingGroupProjects(name)
         | EnvironmentError::MissingGroupScript(name) => {
-            Some(InvalidRequestReason::MissingDependencyGroup {
-                name: name.to_string(),
-            })
+            Some(InvalidRequestReason::MissingDependencyGroup { name: name.clone() })
         }
         EnvironmentError::MissingExtraProject(name, _)
         | EnvironmentError::MissingExtraProjects(name)
-        | EnvironmentError::MissingExtraScript(name) => Some(InvalidRequestReason::MissingExtra {
-            name: name.to_string(),
-        }),
+        | EnvironmentError::MissingExtraScript(name) => {
+            Some(InvalidRequestReason::MissingExtra { name: name.clone() })
+        }
         _ => None,
     }
 }

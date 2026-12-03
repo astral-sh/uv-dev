@@ -27,6 +27,8 @@ use crate::{Lock, LockedResolution};
 pub struct MetadataError(#[from] serde_json::Error);
 
 /// The full `uv workspace metadata` JSON object
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(extend("unevaluatedProperties" = false)))]
 #[derive(Debug, serde::Serialize)]
 pub struct Metadata {
     /// Format information
@@ -35,36 +37,63 @@ pub struct Metadata {
     ///
     /// Ideally absolute paths to things that are found in subdirs of this should have exactly
     /// this as a prefix so it can be stripped to get relative paths if one wants.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     workspace_root: PortablePathBuf,
     /// Information about the existing or synchronized environment, when available.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     environment: Option<MetadataEnvironment>,
-    /// Information about the script root, when metadata was requested for a script.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    script: Option<MetadataScript>,
-    /// Information about the workspace root, when metadata was requested for a workspace.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    workspace: Option<MetadataWorkspace>,
+    /// The entry point into the dependency graph.
+    #[serde(flatten)]
+    root: MetadataRoot,
     /// The version of python required by the workspace
     ///
     /// Every `marker` we emit implicitly assumes this constraint to keep things clean
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     requires_python: RequiresPython,
     /// Info about conflicting packages
     conflicts: MetadataConflicts,
     /// Information about importable modules, keyed by module name.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
+    #[cfg_attr(feature = "schemars", schemars(extend("minProperties" = 1)))]
+    #[cfg_attr(
+        feature = "schemars",
+        schemars(with = "BTreeMap<String, MetadataModule>")
+    )]
     modules: BTreeMap<ModuleName, MetadataModule>,
     /// An index of which nodes are workspace members
     ///
     /// These entries are often what you should use as the entry-points into the `resolve` graph.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    #[cfg_attr(feature = "schemars", schemars(extend("minItems" = 1)))]
     members: Vec<MetadataWorkspaceMember>,
     /// The dependency graph.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
+    #[cfg_attr(feature = "schemars", schemars(extend("minProperties" = 1)))]
     resolution: BTreeMap<MetadataNodeIdFlat, MetadataNode>,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum MetadataRoot {
+    #[cfg_attr(feature = "schemars", schemars(transform = omit_root("workspace")))]
+    Script(MetadataScript),
+    #[cfg_attr(feature = "schemars", schemars(transform = omit_root("script")))]
+    Workspace(MetadataWorkspace),
+}
+
+/// State the excluded field explicitly so generated clients can narrow the flattened
+/// root by checking for `metadata.workspace` or `metadata.script`.
+#[cfg(feature = "schemars")]
+fn omit_root(name: &'static str) -> impl Fn(&mut schemars::Schema) {
+    move |schema| {
+        schema
+            .get_mut("properties")
+            .expect("an externally tagged variant has properties")[name] = false.into();
+    }
+}
+
 /// The schema metadata for the metadata report.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(serde::Serialize, Debug, Default)]
 struct SchemaReport {
     /// The version of the schema.
@@ -72,27 +101,45 @@ struct SchemaReport {
 }
 
 /// Information about the existing or synchronized environment for the workspace.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, serde::Serialize)]
 struct MetadataEnvironment {
     /// Absolute path to the environment root.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     root: PortablePathBuf,
     /// Information about the Python interpreter in the environment.
     python: PythonReport,
     /// Locked packages selected for the inspected interpreter, by normalized name.
+    #[cfg_attr(
+        feature = "schemars",
+        schemars(schema_with = "selected_packages_schema")
+    )]
     selected_packages: BTreeMap<PackageName, String>,
     /// Installed distributions, keyed by selected resolution IDs or generated IDs for unmanaged
     /// distributions.
     packages: BTreeMap<MetadataNodeIdFlat, MetadataInstalledPackage>,
 }
 
+#[cfg(feature = "schemars")]
+fn selected_packages_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "object",
+        "propertyNames": generator.subschema_for::<PackageName>(),
+        "additionalProperties": {"type": "string"}
+    })
+}
+
 /// A distribution installed in a Python environment.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, serde::Serialize)]
 struct MetadataInstalledPackage {
     /// The normalized name of the distribution.
     name: PackageName,
     /// The installed version of the distribution.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     version: Version,
     /// The absolute path to the distribution's installed metadata.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     path: PortablePathBuf,
     /// Whether the distribution was installed as editable.
     editable: bool,
@@ -105,10 +152,24 @@ struct MetadataInstalledPackage {
     #[serde(skip_serializing_if = "Option::is_none")]
     direct_url: Option<uv_pypi_types::DirectUrl>,
     #[serde(flatten)]
+    #[cfg_attr(feature = "schemars", schemars(schema_with = "optional_declarations"))]
     declarations: Option<InstalledDeclarations>,
 }
 
+/// All declarations come from reading one installed metadata record.
+#[cfg(feature = "schemars")]
+fn optional_declarations(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "oneOf": [
+            generator.subschema_for::<InstalledDeclarations>(),
+            {"type": "object", "properties": {"requires_dist": false, "requires_python": false, "provides_extra": false}}
+        ]
+    })
+}
+
 /// Comparison with the resolution node selected for this interpreter.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(extend("unevaluatedProperties" = false)))]
 #[derive(Debug, serde::Serialize)]
 struct MetadataInstalledSelection {
     /// The selected node's key in the resolution graph.
@@ -118,6 +179,7 @@ struct MetadataInstalledSelection {
 }
 
 /// Dependency declarations read from a distribution's installed metadata.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, serde::Serialize)]
 struct InstalledDeclarations {
     /// Dependencies with their unevaluated markers.
@@ -166,15 +228,19 @@ impl MetadataInstalledPackage {
 }
 
 /// Information about the Python interpreter in an existing environment.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, serde::Serialize)]
 pub struct PythonReport {
     /// Interpreter installation key, as shown by `uv python list`.
     key: String,
     /// Absolute path to the Python executable.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     path: PortablePathBuf,
     /// Full Python version.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     version: StringVersion,
     /// Python implementation name.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     implementation: LenientImplementationName,
 }
 
@@ -213,9 +279,11 @@ impl PythonReport {
 }
 
 /// The script entry-point.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct MetadataScript {
     /// Absolute path to the script.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     path: PortablePathBuf,
     /// Key for the script's node in the `resolution` graph.
     id: MetadataNodeIdFlat,
@@ -228,9 +296,11 @@ impl MetadataScript {
 }
 
 /// The workspace entry-point.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct MetadataWorkspace {
     /// Absolute path to the workspace root.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     path: PortablePathBuf,
     /// Key for the workspace's node in the `resolution` graph.
     id: MetadataNodeIdFlat,
@@ -243,11 +313,13 @@ impl MetadataWorkspace {
 }
 
 /// Info for looking up workspace members, most information is stored in the node behind `id`
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct MetadataWorkspaceMember {
     /// Package name
     name: PackageName,
     /// Absolute path to the member
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     path: PortablePathBuf,
     /// Key for the package's node in the `resolve` graph
     id: MetadataNodeIdFlat,
@@ -279,6 +351,7 @@ impl MetadataWorkspaceMember {
 }
 
 /// Information about an importable module.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, serde::Serialize)]
 struct MetadataModule {
     /// Installed distributions that provide this module.
@@ -286,6 +359,7 @@ struct MetadataModule {
 }
 
 /// An installed distribution that provides an importable module.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, serde::Serialize)]
 struct MetadataModuleOwner {
     /// Key in `environment.packages` and, for a matched distribution, `resolution`.
@@ -374,6 +448,7 @@ struct MetadataModuleOwner {
 /// ---------
 ///
 /// Workspace nodes and script nodes
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, serde::Serialize)]
 pub(crate) struct MetadataNode {
     /// A unique id for this node that will be used to refer to it
@@ -383,12 +458,15 @@ pub(crate) struct MetadataNode {
     dependencies: Vec<MetadataDependency>,
     /// Extras
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    #[cfg_attr(feature = "schemars", schemars(extend("minItems" = 1)))]
     optional_dependencies: Vec<MetadataExtra>,
     /// Groups
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    #[cfg_attr(feature = "schemars", schemars(extend("minItems" = 1)))]
     dependency_groups: Vec<MetadataGroup>,
     /// The latest known version of this package, when requested by the caller.
     #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[cfg_attr(feature = "schemars", schemars(with = "Option<String>"))]
     latest_version: Option<Version>,
     /// Info about building the package
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -398,6 +476,7 @@ pub(crate) struct MetadataNode {
     sdist: Option<MetadataSourceDist>,
     /// Wheels we found
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    #[cfg_attr(feature = "schemars", schemars(extend("minItems" = 1)))]
     wheels: Vec<MetadataWheel>,
 }
 
@@ -522,17 +601,20 @@ impl MetadataNode {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 enum MetadataWorkspaceNodeKind {
     Workspace,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 enum MetadataWorkspaceGroupNodeKind {
     Group(GroupName),
 }
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 enum MetadataScriptNodeKind {
@@ -766,6 +848,7 @@ fn add_metadata_reachability<'lock>(
 }
 
 /// The unique key for every node in the graph.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(untagged)]
 pub(crate) enum MetadataNodeId {
@@ -778,12 +861,14 @@ pub(crate) enum MetadataNodeId {
 /// The unique key for a package-derived node.
 ///
 /// (It's not entirely clear to me that two nodes can differ only by `source` but it doesn't hurt.)
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, serde::Serialize)]
 pub(crate) struct MetadataPackageNodeId {
     /// The name of the package
     name: PackageName,
     /// The version of the package, if any could be found (source trees may have no version)
     #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[cfg_attr(feature = "schemars", schemars(with = "Option<String>"))]
     version: Option<Version>,
     /// The source of the package (directory, registry, URL...)
     source: MetadataSource,
@@ -792,26 +877,32 @@ pub(crate) struct MetadataPackageNodeId {
 }
 
 /// The unique key for a script node.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, serde::Serialize)]
 pub(crate) struct MetadataScriptNodeId {
     kind: MetadataScriptNodeKind,
     /// Absolute path to the script.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     path: PortablePathBuf,
 }
 
 /// The unique key for a workspace node.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, serde::Serialize)]
 pub(crate) struct MetadataWorkspaceNodeId {
     kind: MetadataWorkspaceNodeKind,
     /// Absolute path to the workspace root.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     path: PortablePathBuf,
 }
 
 /// The unique key for a dependency group defined on the workspace root.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, serde::Serialize)]
 pub(crate) struct MetadataWorkspaceGroupNodeId {
     kind: MetadataWorkspaceGroupNodeKind,
     /// Absolute path to the workspace root.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     path: PortablePathBuf,
 }
 
@@ -903,6 +994,7 @@ impl Display for MetadataNodeId {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 struct MetadataDependency {
     id: MetadataNodeIdFlat,
@@ -913,6 +1005,7 @@ struct MetadataDependency {
 type MetadataMarker = String;
 
 /// The kind a node can have in the dependency graph
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum MetadataNodeKind {
@@ -943,26 +1036,34 @@ impl Display for MetadataNodeKind {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(untagged, rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", schemars(deny_unknown_fields))]
 enum MetadataSource {
     Registry {
         registry: MetadataRegistrySource,
     },
     Git {
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
         git: MetadataSourceUrl,
     },
     Direct {
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
         url: MetadataSourceUrl,
+        #[cfg_attr(feature = "schemars", schemars(with = "Option<String>"))]
         subdirectory: Option<PortablePathBuf>,
     },
     Path {
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
         path: PortablePathBuf,
     },
     Directory {
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
         directory: PortablePathBuf,
     },
     Editable {
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
         editable: PortablePathBuf,
     },
     Virtual {
@@ -970,6 +1071,7 @@ enum MetadataSource {
     },
     /// An unmanaged distribution found installed in the environment, identified by its metadata path.
     Unmanaged {
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
         unmanaged: PortablePathBuf,
     },
 }
@@ -1069,11 +1171,13 @@ fn normalize_workspace_relative_path(
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", schemars(deny_unknown_fields))]
 enum MetadataRegistrySource {
     /// Ex) `https://pypi.org/simple`
-    Url(MetadataSourceUrl),
+    Url(#[cfg_attr(feature = "schemars", schemars(with = "String"))] MetadataSourceUrl),
     /// Ex) `/path/to/local/index`
     Path(PortablePathBuf),
 }
@@ -1111,15 +1215,19 @@ impl MetadataSourceUrl {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(untagged, rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", schemars(deny_unknown_fields))]
 enum MetadataSourceDist {
     Url {
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
         url: UrlString,
         #[serde(flatten)]
         metadata: MetadataSourceDistMetadata,
     },
     Path {
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
         path: PortablePathBuf,
         #[serde(flatten)]
         metadata: MetadataSourceDistMetadata,
@@ -1148,11 +1256,14 @@ impl MetadataSourceDist {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 struct MetadataSourceDistMetadata {
     /// A hash of the source distribution.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
+    #[cfg_attr(feature = "schemars", schemars(extend("minProperties" = 1)))]
+    #[cfg_attr(feature = "schemars", schemars(with = "BTreeMap<String, Hash>"))]
     hashes: BTreeMap<HashAlgorithm, Hash>,
     /// The size of the source distribution in bytes.
     ///
@@ -1161,6 +1272,7 @@ struct MetadataSourceDistMetadata {
     size: Option<u64>,
     /// The upload time of the source distribution.
     #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[cfg_attr(feature = "schemars", schemars(with = "Option<String>"))]
     upload_time: Option<jiff::Timestamp>,
 }
 
@@ -1188,20 +1300,40 @@ impl MetadataSourceDistMetadata {
         }
     }
 }
+/// A locked wheel. Its URL or path, when known, records the original location.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(deny_unknown_fields))]
 #[derive(Clone, Debug, serde::Serialize)]
-struct MetadataWheel {
-    /// A URL or file path (via `file://`) where the wheel that was locked
-    /// against was found. The location does not need to exist in the future,
-    /// so this should be treated as only a hint to where to look and/or
-    /// recording where the wheel file originally came from.
-    #[serde(flatten)]
-    source: Option<MetadataWheelWireSource>,
+#[serde(untagged)]
+enum MetadataWheel {
+    Url {
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
+        url: UrlString,
+        #[serde(flatten)]
+        metadata: MetadataWheelMetadata,
+    },
+    Path {
+        path: PortablePathBuf,
+        #[serde(flatten)]
+        metadata: MetadataWheelMetadata,
+    },
+    Filename {
+        #[serde(flatten)]
+        metadata: MetadataWheelMetadata,
+    },
+}
+
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, serde::Serialize)]
+struct MetadataWheelMetadata {
     /// A hash of the built distribution.
     ///
     /// This is only present for wheels that come from registries and direct
     /// URLs. Wheels from git or path dependencies do not have hashes
     /// associated with them.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
+    #[cfg_attr(feature = "schemars", schemars(extend("minProperties" = 1)))]
+    #[cfg_attr(feature = "schemars", schemars(with = "BTreeMap<String, Hash>"))]
     hashes: BTreeMap<HashAlgorithm, Hash>,
     /// The size of the built distribution in bytes.
     ///
@@ -1212,60 +1344,50 @@ struct MetadataWheel {
     ///
     /// This is only present for wheels that come from registries.
     #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[cfg_attr(feature = "schemars", schemars(with = "Option<String>"))]
     upload_time: Option<jiff::Timestamp>,
     /// The filename of the wheel.
-    ///
-    /// This isn't part of the wire format since it's redundant with the
-    /// URL. But we do use it for various things, and thus compute it at
-    /// deserialization time. Not being able to extract a wheel filename from a
-    /// wheel URL is thus a deserialization error.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     filename: WheelFilename,
 }
 
 impl MetadataWheel {
     fn from_wheel(workspace_root: &PortablePathBuf, wheel: &Wheel) -> Self {
-        Self {
-            source: MetadataWheelWireSource::from_wheel(workspace_root, &wheel.url),
+        let metadata = MetadataWheelMetadata {
             hashes: wheel.hash.as_ref().map(hashes_map).unwrap_or_default(),
             size: wheel.size,
             upload_time: wheel.upload_time,
             filename: wheel.filename.clone(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, serde::Serialize)]
-#[serde(untagged, rename_all = "snake_case")]
-enum MetadataWheelWireSource {
-    Url { url: UrlString },
-    Path { path: PortablePathBuf },
-}
-
-impl MetadataWheelWireSource {
-    fn from_wheel(workspace_root: &PortablePathBuf, wheel: &WheelWireSource) -> Option<Self> {
-        match wheel {
-            WheelWireSource::Url { url } => Some(Self::Url { url: url.clone() }),
-            WheelWireSource::Path { path } => Some(Self::Path {
+        };
+        match &wheel.url {
+            WheelWireSource::Url { url } => Self::Url {
+                url: url.clone(),
+                metadata,
+            },
+            WheelWireSource::Path { path } => Self::Path {
                 path: normalize_workspace_relative_path(workspace_root, path),
-            }),
-            // We guarantee this as a separate field so it's redundant
-            WheelWireSource::Filename { .. } => None,
+                metadata,
+            },
+            WheelWireSource::Filename { .. } => Self::Filename { metadata },
         }
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 struct MetadataExtra {
     name: ExtraName,
     id: MetadataNodeIdFlat,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 struct MetadataGroup {
     name: GroupName,
     id: MetadataNodeIdFlat,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, serde::Serialize)]
 struct MetadataBuildSystem {
     /// The `build-backend` specified in the pyproject.toml
@@ -1274,6 +1396,7 @@ struct MetadataBuildSystem {
 }
 
 /// Conflicts
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, serde::Serialize)]
 struct MetadataConflicts {
     sets: Vec<MetadataConflictSet>,
@@ -1294,6 +1417,7 @@ impl MetadataConflicts {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, serde::Serialize)]
 struct MetadataConflictSet {
     items: Vec<MetadataConflictItem>,
@@ -1314,13 +1438,13 @@ impl MetadataConflictSet {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, serde::Serialize)]
 struct MetadataConflictItem {
-    /// These should always be names of packages referred to in [`Metadata::members`]
+    /// Name of the workspace member involved in the conflict.
     package: PackageName,
     kind: MetadataConflictKind,
-    /// This should never be None (should be a validation error way earlier in uv)
-    /// ...but I'd rather not error if wrong.
+    /// Key of the corresponding node in `resolution`, when present.
     id: Option<MetadataNodeIdFlat>,
 }
 
@@ -1350,6 +1474,9 @@ impl MetadataConflictItem {
     }
 }
 
+/// The preview metadata format represents a project conflict as `"Project"`,
+/// a group as `{"Group": "name"}` and an extra as `{"Extra": "name"}`.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, serde::Serialize)]
 enum MetadataConflictKind {
     Group(GroupName),
@@ -1513,21 +1640,17 @@ impl Metadata {
             resolve.insert(meta_package.id.to_flat(), meta_package);
         }
 
-        let script = if let MetadataTarget::Script(path) = target {
-            let path = PortablePathBuf::from(path);
-            let node = MetadataNode::from_script(
-                path.clone(),
-                root_dependencies(&workspace_root, lock, lock.requirements()),
-            );
-            let id = node.id.to_flat();
-            resolve.insert(id.clone(), node);
-            Some(MetadataScript::new(path, id))
-        } else {
-            None
-        };
-
-        let workspace_metadata = match target {
-            MetadataTarget::Script(_) => None,
+        let root = match target {
+            MetadataTarget::Script(path) => {
+                let path = PortablePathBuf::from(path);
+                let node = MetadataNode::from_script(
+                    path.clone(),
+                    root_dependencies(&workspace_root, lock, lock.requirements()),
+                );
+                let id = node.id.to_flat();
+                resolve.insert(id.clone(), node);
+                MetadataRoot::Script(MetadataScript::new(path, id))
+            }
             MetadataTarget::Workspace(_) => {
                 let mut dependency_groups = Vec::new();
                 for (group, requirements) in lock.dependency_groups() {
@@ -1547,7 +1670,7 @@ impl Metadata {
                 let node = MetadataNode::from_workspace(workspace_root.clone(), dependency_groups);
                 let id = node.id.to_flat();
                 resolve.insert(id.clone(), node);
-                Some(MetadataWorkspace::new(workspace_root.clone(), id))
+                MetadataRoot::Workspace(MetadataWorkspace::new(workspace_root.clone(), id))
             }
         };
         let conflicts = MetadataConflicts::from_conflicts(&members, &resolve, &lock.conflicts);
@@ -1558,8 +1681,7 @@ impl Metadata {
             },
             conflicts,
             environment: None,
-            script,
-            workspace: workspace_metadata,
+            root,
             modules: BTreeMap::new(),
             workspace_root,
             requires_python: lock.requires_python.clone(),
@@ -1660,9 +1782,11 @@ impl Metadata {
 }
 
 /// The Python environment inspected by a command.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(serde::Serialize, Debug)]
 pub struct EnvironmentReport {
     /// The path to the environment.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     path: PortablePathBuf,
     /// The Python interpreter for the environment.
     python: PythonReport,

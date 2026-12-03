@@ -58,17 +58,30 @@ impl PendingReport {
 }
 
 /// Identifies the build of uv that serialized the payload.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(extend("unevaluatedProperties" = false), extend("type" = "object")))]
 #[derive(Serialize)]
 pub struct ReportProducer {
+    /// Version reported by this build of uv.
+    #[cfg_attr(feature = "schemars", schemars(length(min = 1)))]
     pub version: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "schemars",
+        schemars(regex(pattern = "^([0-9a-f]{40}|[0-9a-f]{64})$"))
+    )]
     pub commit: Option<&'static str>,
 }
 
 /// The final record of a JSONL stream.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(extend("unevaluatedProperties" = false), extend("type" = "object")))]
+#[cfg_attr(feature = "schemars", schemars(rename = "JsonlResult", transform = result_tag))]
 #[derive(Serialize)]
 #[serde(tag = "type", rename = "result")]
 struct JsonlResult<T> {
+    /// Version of the JSONL stream protocol.
+    #[cfg_attr(feature = "schemars", schemars(extend("const" = 1)))]
     protocol_version: u8,
     command: &'static str,
     producer: ReportProducer,
@@ -78,6 +91,7 @@ struct JsonlResult<T> {
 
 /// A completed check can report findings through a nonzero exit code.
 /// A failed command can still have a partial report.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Serialize)]
 #[serde(tag = "outcome", rename_all = "kebab-case")]
 pub enum JsonlOutcome<T> {
@@ -86,6 +100,7 @@ pub enum JsonlOutcome<T> {
         data: T,
     },
     Failed {
+        #[cfg_attr(feature = "schemars", schemars(range(min = 1, max = 2)))]
         exit_code: u8,
         error: CommandFailure,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -108,4 +123,33 @@ impl<T: Serialize> JsonlOutcome<T> {
         })?)?;
         Ok(())
     }
+}
+
+/// Schemars models enum tags but omits the field from a struct with a Serde tag.
+#[cfg(feature = "schemars")]
+fn result_tag(schema: &mut schemars::Schema) {
+    let schema = schema.as_object_mut().expect("the result is an object");
+    schema["properties"]["type"] = serde_json::json!({"const":"result"});
+    schema["required"]
+        .as_array_mut()
+        .expect("the protocol version is required")
+        .push("type".into());
+}
+
+/// Generate standalone schemas for a command's JSON report and its JSONL records.
+#[cfg(feature = "schemars")]
+pub fn report_schemas<T: schemars::JsonSchema>() -> (schemars::Schema, schemars::Schema) {
+    use crate::progress::JsonlProgressEvent;
+    let settings = schemars::generate::SchemaSettings::draft2020_12().for_serialize();
+    let report = settings
+        .clone()
+        .into_generator()
+        .into_root_schema_for::<T>();
+    let mut generator = settings.into_generator();
+    let record = schemars::json_schema!({
+        "$schema":"https://json-schema.org/draft/2020-12/schema",
+        "oneOf":[generator.subschema_for::<JsonlProgressEvent>(), generator.subschema_for::<JsonlResult<T>>()],
+        "$defs":generator.take_definitions(true)
+    });
+    (report, record)
 }

@@ -1,0 +1,22 @@
+{
+  "$id": "tag:astral.sh,2026:uv/schema/version/sha256/25520d6e2b6aabfd39ced08efb0612f134a63157fa9319cad37ad1bf510f6bfd",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "uv version JSON report",
+  "description": "The project version and any version change.",
+  "type": "object",
+  "properties": {
+    "commit_info": {
+      "description": "Always `null` for project versions, kept for backwards compatibility.",
+      "type": "null"
+    },
+    "package_name": {
+      "description": "Name of the package.",
+      "type": ["string", "null"]
+    },
+    "version": {
+      "description": "Version, such as \"0.5.1\".",
+      "type": "string"
+    }
+  },
+  "required": ["package_name", "version", "commit_info"]
+}

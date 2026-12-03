@@ -1,0 +1,1558 @@
+{
+  "$id": "tag:astral.sh,2026:uv/schema/pip-check.jsonl/sha256/f4c9c07ecc33bb66eb5a864a618baba3a02e68b621918b289586e6b56ff52eba",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "uv pip check JSONL record",
+  "description": "The terminal result from uv pip check. The data field contains the command's JSON report when available.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/JsonlResult"
+    }
+  ],
+  "$defs": {
+    "CheckTargetReport": {
+      "description": "The target used to check the installed distributions.",
+      "type": "object",
+      "properties": {
+        "python_platform": {
+          "description": "Explicit platform override, or null when using the installed interpreter's platform.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TargetTriple"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "python_version": {
+          "description": "Normalized, release-only full Python version used for compatibility and marker checks.",
+          "type": "string"
+        }
+      },
+      "required": ["python_version", "python_platform"]
+    },
+    "CommandFailure": {
+      "description": "The failure category and context recovered from typed errors.",
+      "type": "object",
+      "properties": {
+        "message": {
+          "description": "A summary suitable for display. Match on `kind` for programmatic decisions.",
+          "type": "string"
+        },
+        "origin": {
+          "description": "HTTP(S) scheme, host, and non-default port of the failed request.",
+          "type": "string",
+          "pattern": "^https?://[^/?#@\\s]+$"
+        },
+        "package": {
+          "description": "The normalized name of the affected package, when known.",
+          "$ref": "#/$defs/PackageName"
+        }
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "no-solution"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "http_status": {
+              "type": "integer",
+              "maximum": 999,
+              "minimum": 100
+            },
+            "kind": {
+              "type": "string",
+              "const": "http-error"
+            }
+          },
+          "required": ["kind", "http_status"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "network-error"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "git-error"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "build-failed"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "invalid-response"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "project-not-found"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "offline-cache-miss"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "lockfile-out-of-date"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "environment-out-of-date"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "installation-failed"
+            },
+            "reason": {
+              "$ref": "#/$defs/InstallationFailureReason"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "invalid-request"
+            },
+            "reason": {
+              "$ref": "#/$defs/InvalidRequestReason"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "command-failed"
+            }
+          },
+          "required": ["kind"]
+        }
+      ],
+      "required": ["message"],
+      "unevaluatedProperties": false
+    },
+    "DiagnosticReport": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "description": "Normalized name of the package with the incompatibility.",
+          "$ref": "#/$defs/PackageName"
+        }
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "duplicate-package"
+            },
+            "paths": {
+              "description": "Portable paths to the installed metadata locations, sorted lexicographically.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": ["kind", "paths"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "installed_version": {
+              "description": "Version of the dependency installed in the inspected environment.",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "incompatible-dependency"
+            },
+            "requirement": {
+              "description": "Declared dependency with a structured source.",
+              "$ref": "#/$defs/RequirementReport"
+            }
+          },
+          "required": ["kind", "requirement", "installed_version"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "incompatible-wheel"
+            },
+            "reason": {
+              "description": "The mismatch identified by the wheel tag matcher.",
+              "$ref": "#/$defs/IncompatibleTag"
+            },
+            "target_tag": {
+              "description": "The highest-priority supported tag of the checked target.",
+              "type": ["string", "null"]
+            },
+            "wheel_tags": {
+              "description": "Sorted, deduplicated rows of recognized Python, ABI, and platform tags.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": ["kind", "reason", "target_tag", "wheel_tags"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "incompatible-python-version"
+            },
+            "requires_python": {
+              "description": "Python versions required by the package.",
+              "type": "string"
+            },
+            "target_version": {
+              "description": "Python version used to evaluate the requirement.",
+              "type": "string"
+            }
+          },
+          "required": ["kind", "requires_python", "target_version"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "metadata-unavailable"
+            },
+            "path": {
+              "description": "Portable path to the installed distribution's metadata location.",
+              "type": "string"
+            }
+          },
+          "required": ["kind", "path"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-dependency"
+            },
+            "requirement": {
+              "description": "Declared dependency with a structured source.",
+              "$ref": "#/$defs/RequirementReport"
+            }
+          },
+          "required": ["kind", "requirement"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tags-unavailable"
+            },
+            "path": {
+              "description": "Portable path to the installed distribution's metadata location.",
+              "type": "string"
+            }
+          },
+          "required": ["kind", "path"]
+        }
+      ],
+      "required": ["package"]
+    },
+    "EnvironmentReport": {
+      "description": "The Python environment inspected by a command.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The path to the environment.",
+          "type": "string"
+        },
+        "python": {
+          "description": "The Python interpreter for the environment.",
+          "$ref": "#/$defs/PythonReport"
+        }
+      },
+      "required": ["path", "python"]
+    },
+    "ExtraName": {
+      "description": "The normalized name of an extra dependency.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee:\n- <https://peps.python.org/pep-0685/#specification/>\n- <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "GitReference": {
+      "description": "A reference to commit or commit-ish.",
+      "oneOf": [
+        {
+          "description": "A specific commit, identified by its full object ID.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "commit"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "value"]
+        },
+        {
+          "description": "A specific branch.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "branch"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "value"]
+        },
+        {
+          "description": "A specific tag.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tag"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "value"]
+        },
+        {
+          "description": "From a reference that's ambiguously a branch or tag.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "branch-or-tag"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "value"]
+        },
+        {
+          "description": "An ambiguous reference, including abbreviated commits and hexadecimal branch or tag names.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "branch-or-tag-or-commit"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "value"]
+        },
+        {
+          "description": "From a named reference, like `refs/pull/493/head`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "named-ref"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "value"]
+        },
+        {
+          "description": "The default branch of the repository, the reference named `HEAD`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "default-branch"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind"]
+        }
+      ]
+    },
+    "GroupName": {
+      "description": "The normalized name of a dependency group.\n\nSee:\n- <https://peps.python.org/pep-0735/>\n- <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "IncompatibleTag": {
+      "oneOf": [
+        {
+          "description": "The wheel has a variant label, which is not supported yet.",
+          "type": "string",
+          "const": "variant"
+        },
+        {
+          "description": "The tag is invalid and cannot be used.",
+          "type": "string",
+          "const": "invalid"
+        },
+        {
+          "description": "The Python implementation tag is incompatible.",
+          "type": "string",
+          "const": "python"
+        },
+        {
+          "description": "The ABI tag is incompatible.",
+          "type": "string",
+          "const": "abi"
+        },
+        {
+          "description": "The wheel uses an ABI, e.g., `abi3`, which is incompatible with free-threaded Python.",
+          "type": "string",
+          "const": "free-threaded-abi"
+        },
+        {
+          "description": "The Python version component of the ABI tag is incompatible with `requires-python`.",
+          "type": "string",
+          "const": "abi-python-version"
+        },
+        {
+          "description": "The platform tag is incompatible.",
+          "type": "string",
+          "const": "platform"
+        }
+      ]
+    },
+    "InputDocument": {
+      "description": "The source of a configuration or metadata error.",
+      "type": "string",
+      "enum": ["project", "settings", "script"]
+    },
+    "InstallationFailureReason": {
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "build-disabled"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "binary-disabled"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "build-and-binary-disabled"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "cyclic-build-dependency"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "symlink-without-cache"
+            }
+          },
+          "required": ["kind"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "InvalidRequestReason": {
+      "description": "A recognized input error. Names identify settings or normalized dependencies.",
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "invalid-environment-variable"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": ["kind", "name"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "document": {
+              "$ref": "#/$defs/InputDocument"
+            },
+            "kind": {
+              "type": "string",
+              "const": "invalid-configuration"
+            },
+            "span": {
+              "description": "Half-open byte offsets in the TOML document, when the parser identifies a span.",
+              "$ref": "#/$defs/Range_of_uint"
+            }
+          },
+          "required": ["kind", "document"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-script"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-script-metadata"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "invalid-project-path"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "working-directory-unavailable"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "interpreter-not-found"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "incompatible-interpreter"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "incompatible-uv-version"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "first": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "conflicting-settings"
+            },
+            "second": {
+              "type": "string"
+            }
+          },
+          "required": ["kind", "first", "second"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-dependency-group"
+            },
+            "name": {
+              "$ref": "#/$defs/GroupName"
+            }
+          },
+          "required": ["kind", "name"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-extra"
+            },
+            "name": {
+              "$ref": "#/$defs/ExtraName"
+            }
+          },
+          "required": ["kind", "name"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-workspace-package"
+            },
+            "name": {
+              "$ref": "#/$defs/PackageName"
+            }
+          },
+          "required": ["kind", "name"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "JsonlResult": {
+      "description": "The final record of a JSONL stream.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "pip check"
+        },
+        "producer": {
+          "$ref": "#/$defs/ReportProducer"
+        },
+        "protocol_version": {
+          "description": "Version of the JSONL stream protocol.",
+          "type": "integer",
+          "const": 1,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "type": {
+          "const": "result"
+        }
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "data": {
+              "type": "object",
+              "properties": {
+                "diagnostics": {
+                  "description": "Compatibility diagnostics, sorted by package, kind, and normalized details.",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/DiagnosticReport"
+                  },
+                  "maxItems": 0
+                }
+              },
+              "allOf": [
+                {
+                  "$ref": "#/$defs/Report"
+                }
+              ],
+              "required": ["diagnostics"]
+            },
+            "exit_code": {
+              "const": 0
+            },
+            "outcome": {
+              "type": "string",
+              "const": "completed"
+            }
+          },
+          "required": ["outcome", "exit_code", "data"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/Report"
+            },
+            "error": {
+              "$ref": "#/$defs/CommandFailure"
+            },
+            "exit_code": {
+              "type": "integer",
+              "maximum": 2,
+              "minimum": 1
+            },
+            "outcome": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "required": ["outcome", "exit_code", "error"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "data": {
+              "type": "object",
+              "properties": {
+                "diagnostics": {
+                  "description": "Compatibility diagnostics, sorted by package, kind, and normalized details.",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/DiagnosticReport"
+                  },
+                  "minItems": 1
+                }
+              },
+              "allOf": [
+                {
+                  "$ref": "#/$defs/Report"
+                }
+              ],
+              "required": ["diagnostics"]
+            },
+            "exit_code": {
+              "const": 1
+            },
+            "outcome": {
+              "type": "string",
+              "const": "completed"
+            }
+          },
+          "required": ["outcome", "exit_code", "data"]
+        }
+      ],
+      "required": ["protocol_version", "command", "producer", "type"],
+      "unevaluatedProperties": false
+    },
+    "PackageName": {
+      "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "PortablePathBuf": {
+      "type": "string"
+    },
+    "PythonReport": {
+      "description": "Information about the Python interpreter in an existing environment.",
+      "type": "object",
+      "properties": {
+        "implementation": {
+          "description": "Python implementation name.",
+          "type": "string"
+        },
+        "key": {
+          "description": "Interpreter installation key, as shown by `uv python list`.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Absolute path to the Python executable.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Full Python version.",
+          "type": "string"
+        }
+      },
+      "required": ["key", "path", "version", "implementation"]
+    },
+    "Range_of_uint": {
+      "type": "object",
+      "properties": {
+        "end": {
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        },
+        "start": {
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        }
+      },
+      "required": ["start", "end"]
+    },
+    "RegistryScope": {
+      "description": "The project, extra, or group that activates a registry source.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "package": {
+              "$ref": "#/$defs/PackageName"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["package"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "extra": {
+              "$ref": "#/$defs/ExtraName"
+            },
+            "package": {
+              "$ref": "#/$defs/PackageName"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["package", "extra"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "group": {
+              "$ref": "#/$defs/GroupName"
+            },
+            "package": {
+              "$ref": "#/$defs/PackageName"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["package", "group"]
+        }
+      ]
+    },
+    "Report": {
+      "description": "The preview `uv pip check` JSON report.",
+      "type": "object",
+      "properties": {
+        "diagnostics": {
+          "description": "Compatibility diagnostics, sorted by package, kind, and normalized details.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DiagnosticReport"
+          }
+        },
+        "environment": {
+          "description": "The installed environment being inspected.",
+          "$ref": "#/$defs/EnvironmentReport"
+        },
+        "packages_checked": {
+          "description": "Number of installed distributions examined, including duplicate distributions.",
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        },
+        "schema": {
+          "description": "Format information.",
+          "$ref": "#/$defs/SchemaReport"
+        },
+        "target": {
+          "description": "The target against which the environment was checked.",
+          "$ref": "#/$defs/CheckTargetReport"
+        }
+      },
+      "required": [
+        "schema",
+        "environment",
+        "target",
+        "packages_checked",
+        "diagnostics"
+      ]
+    },
+    "ReportProducer": {
+      "description": "Identifies the build of uv that serialized the payload.",
+      "type": "object",
+      "properties": {
+        "commit": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "version": {
+          "description": "Version reported by this build of uv.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": ["version"],
+      "unevaluatedProperties": false
+    },
+    "RequirementReport": {
+      "description": "A requirement and its source for command output.",
+      "type": "object",
+      "properties": {
+        "extras": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtraName"
+          },
+          "minItems": 1
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GroupName"
+          },
+          "minItems": 1
+        },
+        "marker": {
+          "type": "string"
+        },
+        "name": {
+          "$ref": "#/$defs/PackageName"
+        },
+        "source": {
+          "$ref": "#/$defs/RequirementSourceReport"
+        }
+      },
+      "required": ["name", "source"]
+    },
+    "RequirementSourceReport": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "index": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "registry"
+            },
+            "scope": {
+              "$ref": "#/$defs/RegistryScope"
+            },
+            "specifier": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "specifier"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "url"
+            },
+            "subdirectory": {
+              "$ref": "#/$defs/PortablePathBuf"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "url"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "git"
+            },
+            "lfs": {
+              "type": "boolean"
+            },
+            "path": {
+              "$ref": "#/$defs/PortablePathBuf"
+            },
+            "reference": {
+              "$ref": "#/$defs/GitReference"
+            },
+            "subdirectory": {
+              "$ref": "#/$defs/PortablePathBuf"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "dependentSchemas": {
+            "path": {
+              "properties": {
+                "subdirectory": false
+              }
+            }
+          },
+          "required": ["kind", "url", "reference", "lfs"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "path"
+            },
+            "path": {
+              "$ref": "#/$defs/PortablePathBuf"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "path"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "editable": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "const": "directory"
+            },
+            "path": {
+              "$ref": "#/$defs/PortablePathBuf"
+            },
+            "virtual": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "path", "editable", "virtual"]
+        }
+      ]
+    },
+    "SchemaReport": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "The version of the schema.",
+          "$ref": "#/$defs/SchemaVersion"
+        }
+      },
+      "required": ["version"]
+    },
+    "SchemaVersion": {
+      "oneOf": [
+        {
+          "description": "An unstable, experimental schema.",
+          "type": "string",
+          "const": "preview"
+        }
+      ]
+    },
+    "TargetTriple": {
+      "description": "The supported target triples. Each triple consists of an architecture, vendor, and operating\nsystem.\n\nSee: <https://doc.rust-lang.org/nightly/rustc/platform-support.html>",
+      "oneOf": [
+        {
+          "description": "An alias for `x86_64-pc-windows-msvc`, the default target for Windows.",
+          "type": "string",
+          "const": "windows"
+        },
+        {
+          "description": "An alias for `x86_64-unknown-linux-gnu`, the default target for Linux.",
+          "type": "string",
+          "const": "linux"
+        },
+        {
+          "description": "An alias for `aarch64-apple-darwin`, the default target for macOS.",
+          "type": "string",
+          "const": "macos"
+        },
+        {
+          "description": "A 64-bit x86 Windows target.",
+          "type": "string",
+          "const": "x86_64-pc-windows-msvc"
+        },
+        {
+          "description": "An ARM64 Windows target.",
+          "type": "string",
+          "const": "aarch64-pc-windows-msvc"
+        },
+        {
+          "description": "A 32-bit x86 Windows target.",
+          "type": "string",
+          "const": "i686-pc-windows-msvc"
+        },
+        {
+          "description": "An x86 Linux target. Equivalent to `x86_64-manylinux_2_28`.",
+          "type": "string",
+          "const": "x86_64-unknown-linux-gnu"
+        },
+        {
+          "description": "An ARM-based macOS target, as seen on Apple Silicon devices\n\nBy default, assumes the least-recent, non-EOL macOS version (13.0), but respects\nthe `MACOSX_DEPLOYMENT_TARGET` environment variable if set.",
+          "type": "string",
+          "const": "aarch64-apple-darwin"
+        },
+        {
+          "description": "An x86 macOS target.\n\nBy default, assumes the least-recent, non-EOL macOS version (13.0), but respects\nthe `MACOSX_DEPLOYMENT_TARGET` environment variable if set.",
+          "type": "string",
+          "const": "x86_64-apple-darwin"
+        },
+        {
+          "description": "An ARM64 Linux target. Equivalent to `aarch64-manylinux_2_28`.",
+          "type": "string",
+          "const": "aarch64-unknown-linux-gnu"
+        },
+        {
+          "description": "An ARM64 Linux target.",
+          "type": "string",
+          "const": "aarch64-unknown-linux-musl"
+        },
+        {
+          "description": "An `x86_64` Linux target.",
+          "type": "string",
+          "const": "x86_64-unknown-linux-musl"
+        },
+        {
+          "description": "An s390x Linux target. Equivalent to `s390x-manylinux_2_28`.",
+          "type": "string",
+          "const": "s390x-unknown-linux-gnu"
+        },
+        {
+          "description": "A little-endian `PowerPC64` Linux target. Equivalent to `ppc64le-manylinux_2_28`.",
+          "type": "string",
+          "const": "powerpc64le-unknown-linux-gnu"
+        },
+        {
+          "description": "A `LoongArch64` Linux target. Equivalent to `loongarch64-manylinux_2_36`.",
+          "type": "string",
+          "const": "loongarch64-unknown-linux-gnu"
+        },
+        {
+          "description": "A RISCV64 Linux target.",
+          "type": "string",
+          "const": "riscv64-unknown-linux"
+        },
+        {
+          "description": "An `x86_64` target for the `manylinux2014` platform. Equivalent to `x86_64-manylinux_2_17`.",
+          "type": "string",
+          "const": "x86_64-manylinux2014"
+        },
+        {
+          "description": "An `x86_64` target for the `manylinux_2_17` platform.",
+          "type": "string",
+          "const": "x86_64-manylinux_2_17"
+        },
+        {
+          "description": "An `x86_64` target for the `manylinux_2_28` platform.",
+          "type": "string",
+          "const": "x86_64-manylinux_2_28"
+        },
+        {
+          "description": "An `x86_64` target for the `manylinux_2_31` platform.",
+          "type": "string",
+          "const": "x86_64-manylinux_2_31"
+        },
+        {
+          "description": "An `x86_64` target for the `manylinux_2_32` platform.",
+          "type": "string",
+          "const": "x86_64-manylinux_2_32"
+        },
+        {
+          "description": "An `x86_64` target for the `manylinux_2_33` platform.",
+          "type": "string",
+          "const": "x86_64-manylinux_2_33"
+        },
+        {
+          "description": "An `x86_64` target for the `manylinux_2_34` platform.",
+          "type": "string",
+          "const": "x86_64-manylinux_2_34"
+        },
+        {
+          "description": "An `x86_64` target for the `manylinux_2_35` platform.",
+          "type": "string",
+          "const": "x86_64-manylinux_2_35"
+        },
+        {
+          "description": "An `x86_64` target for the `manylinux_2_36` platform.",
+          "type": "string",
+          "const": "x86_64-manylinux_2_36"
+        },
+        {
+          "description": "An `x86_64` target for the `manylinux_2_37` platform.",
+          "type": "string",
+          "const": "x86_64-manylinux_2_37"
+        },
+        {
+          "description": "An `x86_64` target for the `manylinux_2_38` platform.",
+          "type": "string",
+          "const": "x86_64-manylinux_2_38"
+        },
+        {
+          "description": "An `x86_64` target for the `manylinux_2_39` platform.",
+          "type": "string",
+          "const": "x86_64-manylinux_2_39"
+        },
+        {
+          "description": "An `x86_64` target for the `manylinux_2_40` platform.",
+          "type": "string",
+          "const": "x86_64-manylinux_2_40"
+        },
+        {
+          "description": "An ARM64 target for the `manylinux2014` platform. Equivalent to `aarch64-manylinux_2_17`.",
+          "type": "string",
+          "const": "aarch64-manylinux2014"
+        },
+        {
+          "description": "An ARM64 target for the `manylinux_2_17` platform.",
+          "type": "string",
+          "const": "aarch64-manylinux_2_17"
+        },
+        {
+          "description": "An ARM64 target for the `manylinux_2_28` platform.",
+          "type": "string",
+          "const": "aarch64-manylinux_2_28"
+        },
+        {
+          "description": "An ARM64 target for the `manylinux_2_31` platform.",
+          "type": "string",
+          "const": "aarch64-manylinux_2_31"
+        },
+        {
+          "description": "An ARM64 target for the `manylinux_2_32` platform.",
+          "type": "string",
+          "const": "aarch64-manylinux_2_32"
+        },
+        {
+          "description": "An ARM64 target for the `manylinux_2_33` platform.",
+          "type": "string",
+          "const": "aarch64-manylinux_2_33"
+        },
+        {
+          "description": "An ARM64 target for the `manylinux_2_34` platform.",
+          "type": "string",
+          "const": "aarch64-manylinux_2_34"
+        },
+        {
+          "description": "An ARM64 target for the `manylinux_2_35` platform.",
+          "type": "string",
+          "const": "aarch64-manylinux_2_35"
+        },
+        {
+          "description": "An ARM64 target for the `manylinux_2_36` platform.",
+          "type": "string",
+          "const": "aarch64-manylinux_2_36"
+        },
+        {
+          "description": "An ARM64 target for the `manylinux_2_37` platform.",
+          "type": "string",
+          "const": "aarch64-manylinux_2_37"
+        },
+        {
+          "description": "An ARM64 target for the `manylinux_2_38` platform.",
+          "type": "string",
+          "const": "aarch64-manylinux_2_38"
+        },
+        {
+          "description": "An ARM64 target for the `manylinux_2_39` platform.",
+          "type": "string",
+          "const": "aarch64-manylinux_2_39"
+        },
+        {
+          "description": "An ARM64 target for the `manylinux_2_40` platform.",
+          "type": "string",
+          "const": "aarch64-manylinux_2_40"
+        },
+        {
+          "description": "An s390x target for the `manylinux2014` platform. Equivalent to `s390x-manylinux_2_17`.",
+          "type": "string",
+          "const": "s390x-manylinux2014"
+        },
+        {
+          "description": "An s390x target for the `manylinux_2_17` platform.",
+          "type": "string",
+          "const": "s390x-manylinux_2_17"
+        },
+        {
+          "description": "An s390x target for the `manylinux_2_28` platform.",
+          "type": "string",
+          "const": "s390x-manylinux_2_28"
+        },
+        {
+          "description": "An s390x target for the `manylinux_2_31` platform.",
+          "type": "string",
+          "const": "s390x-manylinux_2_31"
+        },
+        {
+          "description": "An s390x target for the `manylinux_2_32` platform.",
+          "type": "string",
+          "const": "s390x-manylinux_2_32"
+        },
+        {
+          "description": "An s390x target for the `manylinux_2_33` platform.",
+          "type": "string",
+          "const": "s390x-manylinux_2_33"
+        },
+        {
+          "description": "An s390x target for the `manylinux_2_34` platform.",
+          "type": "string",
+          "const": "s390x-manylinux_2_34"
+        },
+        {
+          "description": "An s390x target for the `manylinux_2_35` platform.",
+          "type": "string",
+          "const": "s390x-manylinux_2_35"
+        },
+        {
+          "description": "An s390x target for the `manylinux_2_36` platform.",
+          "type": "string",
+          "const": "s390x-manylinux_2_36"
+        },
+        {
+          "description": "An s390x target for the `manylinux_2_37` platform.",
+          "type": "string",
+          "const": "s390x-manylinux_2_37"
+        },
+        {
+          "description": "An s390x target for the `manylinux_2_38` platform.",
+          "type": "string",
+          "const": "s390x-manylinux_2_38"
+        },
+        {
+          "description": "An s390x target for the `manylinux_2_39` platform.",
+          "type": "string",
+          "const": "s390x-manylinux_2_39"
+        },
+        {
+          "description": "An s390x target for the `manylinux_2_40` platform.",
+          "type": "string",
+          "const": "s390x-manylinux_2_40"
+        },
+        {
+          "description": "A little-endian `PowerPC64` target for the `manylinux2014` platform. Equivalent to `ppc64le-manylinux_2_17`.",
+          "type": "string",
+          "const": "ppc64le-manylinux2014"
+        },
+        {
+          "description": "A little-endian `PowerPC64` target for the `manylinux_2_17` platform.",
+          "type": "string",
+          "const": "ppc64le-manylinux_2_17"
+        },
+        {
+          "description": "A little-endian `PowerPC64` target for the `manylinux_2_28` platform.",
+          "type": "string",
+          "const": "ppc64le-manylinux_2_28"
+        },
+        {
+          "description": "A little-endian `PowerPC64` target for the `manylinux_2_31` platform.",
+          "type": "string",
+          "const": "ppc64le-manylinux_2_31"
+        },
+        {
+          "description": "A little-endian `PowerPC64` target for the `manylinux_2_32` platform.",
+          "type": "string",
+          "const": "ppc64le-manylinux_2_32"
+        },
+        {
+          "description": "A little-endian `PowerPC64` target for the `manylinux_2_33` platform.",
+          "type": "string",
+          "const": "ppc64le-manylinux_2_33"
+        },
+        {
+          "description": "A little-endian `PowerPC64` target for the `manylinux_2_34` platform.",
+          "type": "string",
+          "const": "ppc64le-manylinux_2_34"
+        },
+        {
+          "description": "A little-endian `PowerPC64` target for the `manylinux_2_35` platform.",
+          "type": "string",
+          "const": "ppc64le-manylinux_2_35"
+        },
+        {
+          "description": "A little-endian `PowerPC64` target for the `manylinux_2_36` platform.",
+          "type": "string",
+          "const": "ppc64le-manylinux_2_36"
+        },
+        {
+          "description": "A little-endian `PowerPC64` target for the `manylinux_2_37` platform.",
+          "type": "string",
+          "const": "ppc64le-manylinux_2_37"
+        },
+        {
+          "description": "A little-endian `PowerPC64` target for the `manylinux_2_38` platform.",
+          "type": "string",
+          "const": "ppc64le-manylinux_2_38"
+        },
+        {
+          "description": "A little-endian `PowerPC64` target for the `manylinux_2_39` platform.",
+          "type": "string",
+          "const": "ppc64le-manylinux_2_39"
+        },
+        {
+          "description": "A little-endian `PowerPC64` target for the `manylinux_2_40` platform.",
+          "type": "string",
+          "const": "ppc64le-manylinux_2_40"
+        },
+        {
+          "description": "A `LoongArch64` target for the `manylinux_2_36` platform.",
+          "type": "string",
+          "const": "loongarch64-manylinux_2_36"
+        },
+        {
+          "description": "A `LoongArch64` target for the `manylinux_2_37` platform.",
+          "type": "string",
+          "const": "loongarch64-manylinux_2_37"
+        },
+        {
+          "description": "A `LoongArch64` target for the `manylinux_2_38` platform.",
+          "type": "string",
+          "const": "loongarch64-manylinux_2_38"
+        },
+        {
+          "description": "A `LoongArch64` target for the `manylinux_2_39` platform.",
+          "type": "string",
+          "const": "loongarch64-manylinux_2_39"
+        },
+        {
+          "description": "A `LoongArch64` target for the `manylinux_2_40` platform.",
+          "type": "string",
+          "const": "loongarch64-manylinux_2_40"
+        },
+        {
+          "description": "An ARM64 Android target.\n\nBy default uses Android API level 24, but respects\nthe `ANDROID_API_LEVEL` environment variable if set.",
+          "type": "string",
+          "const": "aarch64-linux-android"
+        },
+        {
+          "description": "An `x86_64` Android target.\n\nBy default uses Android API level 24, but respects\nthe `ANDROID_API_LEVEL` environment variable if set.",
+          "type": "string",
+          "const": "x86_64-linux-android"
+        },
+        {
+          "description": "A wasm32 target using the Pyodide 2024 platform. Meant for use with Python 3.12.\nSee <https://pyodide.org/en/stable/development/abi/312.html>",
+          "type": "string",
+          "const": "wasm32-pyodide2024"
+        },
+        {
+          "description": "A wasm32 target using the Pyodide 2025 platform. Meant for use with Python 3.13.\nSee <https://pyodide.org/en/stable/development/abi/313.html>",
+          "type": "string",
+          "const": "wasm32-pyodide2025"
+        },
+        {
+          "description": "A wasm32 target using the `pyemscripten_2026_0` platform. Meant for use with Python 3.14.\nSee <https://pyodide.org/en/stable/development/abi/314.html>",
+          "type": "string",
+          "const": "wasm32-pyemscripten_2026_0"
+        },
+        {
+          "description": "An ARM64 target for iOS device\n\nBy default, iOS 13.0 is used, but respects the `IPHONEOS_DEPLOYMENT_TARGET`\nenvironment variable if set.",
+          "type": "string",
+          "const": "arm64-apple-ios"
+        },
+        {
+          "description": "An ARM64 target for iOS simulator\n\nBy default, iOS 13.0 is used, but respects the `IPHONEOS_DEPLOYMENT_TARGET`\nenvironment variable if set.",
+          "type": "string",
+          "const": "arm64-apple-ios-simulator"
+        },
+        {
+          "description": "An `x86_64` target for iOS simulator\n\nBy default, iOS 13.0 is used, but respects the `IPHONEOS_DEPLOYMENT_TARGET`\nenvironment variable if set.",
+          "type": "string",
+          "const": "x86_64-apple-ios-simulator"
+        }
+      ]
+    }
+  }
+}

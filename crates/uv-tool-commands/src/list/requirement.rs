@@ -1,8 +1,9 @@
 use serde::{Serialize, Serializer};
 use uv_distribution_types::{Requirement, RequirementReport};
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Serialize)]
-struct RequirementsReport {
+pub(super) struct RequirementsReport {
     requirement: Option<RequirementReport>,
     with: Vec<RequirementReport>,
 }

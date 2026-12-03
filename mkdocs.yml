@@ -272,6 +272,7 @@ nav:
           - Resolver: reference/internals/resolver.md
           - Workspace Metadata: reference/internals/metadata.md
           - JSONL output: reference/internals/jsonl.md
+          - Report schemas: reference/internals/report-schemas.md
       - Benchmarks: reference/benchmarks.md
       - Policies:
           - reference/policies/index.md

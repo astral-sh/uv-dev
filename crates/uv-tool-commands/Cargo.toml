@@ -68,6 +68,7 @@ futures = { workspace = true }
 itertools = { workspace = true }
 owo-colors = { workspace = true }
 rustc-hash = { workspace = true }
+schemars = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -76,3 +77,6 @@ tracing = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 self-replace = { workspace = true }
+
+[features]
+schemars = ["dep:schemars", "uv-distribution-types/schemars", "uv-command-support/schemars", "uv-lock/schemars", "uv-install-operations/schemars"]

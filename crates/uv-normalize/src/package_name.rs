@@ -29,7 +29,9 @@ use crate::{InvalidNameError, validate_and_normalize_ref};
 )]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[rkyv(derive(Debug))]
-pub struct PackageName(SmallString);
+pub struct PackageName(
+    #[cfg_attr(feature = "schemars", schemars(schema_with = "crate::name_schema"))] SmallString,
+);
 
 impl PackageName {
     /// Create a validated, normalized package name.
