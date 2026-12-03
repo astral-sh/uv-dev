@@ -19,8 +19,7 @@ use uv_python_types::{
 };
 use uv_settings::PythonInstallMirrors;
 
-use uv_command_support::ExitStatus;
-use uv_command_support::Printer;
+use uv_command_support::{ExitStatus, ReportWriter};
 use uv_settings::PythonListKinds;
 
 #[derive(Debug, Clone, Eq, PartialEq, PartialOrd, Ord)]
@@ -68,8 +67,9 @@ pub async fn list(
     python_downloads: PythonDownloads,
     client_builder: &BaseClientBuilder<'_>,
     cache: &Cache,
-    printer: Printer,
+    writer: ReportWriter<'_>,
 ) -> Result<ExitStatus> {
+    let printer = writer.printer();
     let python_arch = if all_platforms || all_arches {
         None
     } else {
@@ -241,7 +241,7 @@ pub async fn list(
     }
 
     match output_format {
-        PythonListFormat::Json => {
+        PythonListFormat::Json | PythonListFormat::Jsonl => {
             let data = include
                 .iter()
                 .map(|(key, uri)| -> Result<_> {
@@ -285,7 +285,11 @@ pub async fn list(
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
-            printer.write_json(&serde_json::to_string(&data)?)?;
+            if matches!(output_format, PythonListFormat::Jsonl) {
+                writer.write(&data)?;
+            } else {
+                printer.write_json(&serde_json::to_string(&data)?)?;
+            }
         }
         PythonListFormat::Text => {
             // Compute the width of the first column.

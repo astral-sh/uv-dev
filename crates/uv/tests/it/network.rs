@@ -1213,6 +1213,48 @@ fn connect_timeout_stream() {
     );
 }
 
+/// An invalid gzip stream in a complete HTTP response is a decoding failure.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn sync_jsonl_invalid_content_encoding() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Content-Encoding", "gzip")
+                .set_body_raw("invalid gzip header", "text/html"),
+        )
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["example"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--index-url").arg(server.uri())
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl", "--no-progress"])
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","message":"The server returned an invalid response"}}
+
+    ----- stderr -----
+    error: Failed to fetch: http://[LOCALHOST]/example/
+      cause: error decoding response body for url (http://[LOCALHOST]/example/)
+      cause: request or response body error
+      cause: Invalid gzip header
+    "#);
+    Ok(())
+}
+
 #[tokio::test]
 async fn retry_read_timeout_index() {
     let context = uv_test::test_context!("3.12").with_fast_http_retry();
@@ -1358,6 +1400,53 @@ fn lock_wheel_metadata_read_failure() -> Result<()> {
       cause: end of file before message length reached
     ");
     assert!(!context.temp_dir.child("uv.lock").exists());
+    Ok(())
+}
+
+/// An interrupted interpreter archive reaches the caller through extraction's I/O error.
+#[test]
+fn sync_jsonl_interrupted_python_download() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[])
+        .with_managed_python_dirs()
+        .without_python_download_cache()
+        .with_filter((r"cpython-[^\s]+\.tar\.gz", "[ARCHIVE].tar.gz"));
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+            [project]
+            name = "example"
+            version = "0.1.0"
+            requires-python = "==3.12.*"
+        "#})?;
+
+    let (server, _guard) = streaming_server(|_| {
+        hyper::Response::builder()
+            .header(CONTENT_LENGTH, "128")
+            .body(delayed_body(
+                Bytes::from_static(&[0x1f, 0x8b]),
+                Duration::ZERO,
+            ))
+    });
+
+    uv_snapshot!(context.filters(), context.sync()
+        .env(EnvVars::UV_PYTHON_INSTALL_MIRROR, server)
+        .env(EnvVars::UV_HTTP_RETRIES, "0")
+        .args(["--managed-python", "--no-progress", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"network-error","message":"A network request failed"}}
+
+    ----- stderr -----
+    error: Failed to extract archive: [ARCHIVE].tar.gz
+      cause: Invalid tar file
+      cause: at byte 0: failed to read tar data
+      cause: failed to read tar data
+      cause: error decoding response body
+      cause: request or response body error
+      cause: error reading a body from connection
+      cause: end of file before message length reached
+    "#);
     Ok(())
 }
 
@@ -1774,6 +1863,39 @@ fn direct_url_unsatisfiable_range_retries_in_full() -> Result<()> {
 #[test]
 fn direct_url_unsatisfiable_range_does_not_bypass_retry() {
     assert_wheel_download_timeout(RangeResponse::Unsatisfiable, 1, 3, 1);
+}
+
+/// The retry to a file carries the timeout through the wheel reader's I/O interface.
+#[cfg(feature = "test-python")]
+#[test]
+fn sync_jsonl_wheel_read_timeout() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (server, _guard, _, _) = wheel_server(&context, RangeResponse::NotAdvertised, 0);
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["build-tag @ {server}/build_tag-1.0.0-1-py2.py3-none-any.whl"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl", "--no-progress"])
+        .env(EnvVars::UV_HTTP_RETRIES, "0")
+        .env(EnvVars::UV_HTTP_TIMEOUT, "1"), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"network-error","message":"A network request failed"}}
+
+    ----- stderr -----
+    error: Failed to download `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`
+      cause: Failed to read the wheel response
+      cause: Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: [TIME]).
+    "#);
+    Ok(())
 }
 
 /// An invalid continuation response does not bypass regular retry handling.

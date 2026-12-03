@@ -1,6 +1,5 @@
 use std::fmt::Debug;
 
-use anyhow::anyhow;
 use http::Extensions;
 use reqwest::header::HeaderValue;
 use reqwest::{Request, Response};
@@ -16,6 +15,14 @@ use uv_redacted::{ReportUrl, SafeUrl};
 /// rejects 4xx and 5xx responses.
 pub(crate) struct StatusCodeMiddleware;
 
+/// The middleware rejected the status after any redirects completed.
+#[derive(Debug, thiserror::Error)]
+#[error("Invalid HTTP status code {status} from `{origin}`")]
+pub(crate) struct InvalidHttpStatus {
+    status: u16,
+    origin: String,
+}
+
 #[async_trait::async_trait]
 impl Middleware for StatusCodeMiddleware {
     async fn handle(
@@ -28,10 +35,13 @@ impl Middleware for StatusCodeMiddleware {
         let status = response.status().as_u16();
         if status >= 600 {
             // Redirect targets can contain credentials in the path or query string.
-            return Err(reqwest_middleware::Error::Middleware(anyhow!(
-                "Invalid HTTP status code {status} from `{}`",
-                response.url().origin().ascii_serialization()
-            )));
+            return Err(reqwest_middleware::Error::Middleware(
+                InvalidHttpStatus {
+                    status,
+                    origin: response.url().origin().ascii_serialization(),
+                }
+                .into(),
+            ));
         }
         Ok(response)
     }

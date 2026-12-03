@@ -100,6 +100,10 @@ macro_rules! get_bin {
 
 #[doc(hidden)] // Macro and test context only, don't use directly.
 pub const INSTA_FILTERS: &[(&str, &str)] = &[
+    (
+        r#""producer":\{"version":"[^"]+"(,"commit":"[[:xdigit:]]+")?\}"#,
+        r#""producer":{"version":"[VERSION]"}"#,
+    ),
     (r"--cache-dir [^\s]+", "--cache-dir [CACHE_DIR]"),
     // Operation times
     (r"(\s|\()(\d+m )?(\d+\.)?\d+(ms|s)", "$1[TIME]"),

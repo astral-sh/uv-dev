@@ -18,7 +18,7 @@ use uv_python_types::{
 };
 
 use crate::reporters::report_target_environment;
-use uv_command_support::Printer;
+use uv_command_support::ReportWriter;
 use uv_command_support::{ExitStatus, elapsed};
 use uv_resolve_operations::{resolution_markers, resolution_tags};
 
@@ -33,8 +33,9 @@ pub fn pip_check(
     python_platform: Option<&TargetTriple>,
     dependency_metadata: &DependencyMetadata,
     cache: &Cache,
-    printer: Printer,
+    writer: ReportWriter<'_>,
 ) -> Result<ExitStatus> {
+    let printer = writer.printer();
     let start = Instant::now();
 
     if matches!(output_format, ReportOutputFormat::Json)
@@ -88,6 +89,6 @@ pub fn pip_check(
         packages_checked,
         diagnostics,
     );
-    report.render(output_format, printer)?;
+    report.render(output_format, writer)?;
     Ok(report.exit_status())
 }

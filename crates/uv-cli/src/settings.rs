@@ -1,12 +1,9 @@
 //! Resolve command settings from CLI arguments, environment variables, and configuration files.
 
-use std::env::VarError;
 use std::ffi::OsString;
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::process;
-use std::str::FromStr;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
@@ -61,9 +58,9 @@ use crate::comma::CommaSeparatedRequirements;
 use crate::{
     AddArgs, AuditArgs, AuditCommonArgs, AuditOutputFormat, AuthLoginArgs, AuthLogoutArgs,
     AuthTokenArgs, ColorChoice, DependencyConstraintsArgs, ExternalCommand, GlobalArgs, InitArgs,
-    ListFormat, LockArgs, Maybe, MetadataArgs, PipCheckArgs, PipCompileArgs, PipFreezeArgs,
-    PipInstallArgs, PipInstallFormat, PipListArgs, PipShowArgs, PipSyncArgs, PipTreeArgs,
-    PipUninstallArgs, ProjectDependencyGroupsArgs, PythonFindArgs, PythonInstallArgs,
+    ListFormat, LockArgs, Maybe, MetadataArgs, MetadataOutputFormat, PipCheckArgs, PipCompileArgs,
+    PipFreezeArgs, PipInstallArgs, PipInstallFormat, PipListArgs, PipShowArgs, PipSyncArgs,
+    PipTreeArgs, PipUninstallArgs, ProjectDependencyGroupsArgs, PythonFindArgs, PythonInstallArgs,
     PythonListArgs, PythonListFormat, PythonPinArgs, PythonUninstallArgs, PythonUpgradeArgs,
     RemoveArgs, ReportOutputFormat, RunArgs, SyncArgs, SyncFormat, ToolAuditArgs, ToolDirArgs,
     ToolInstallArgs, ToolListArgs, ToolRunArgs, ToolUninstallArgs, TreeArgs, TreeFormat,
@@ -154,7 +151,7 @@ impl GlobalSettings {
                 "python-downloads",
             )?
             .map(PythonDownloads::from)
-            .combine(env(env::UV_PYTHON_DOWNLOADS))
+            .combine(python_downloads()?)
             .combine(workspace.and_then(|workspace| workspace.globals.python_downloads))
             .unwrap_or_default(),
             // Disable the progress bar with `RUST_LOG` to avoid progress fragments interleaving
@@ -2107,6 +2104,7 @@ pub struct MetadataSettings {
     pub refresh: Refresh,
     pub settings: ResolverSettings,
     pub malware_settings: MalwareCheckSettings,
+    pub output_format: MetadataOutputFormat,
 }
 
 impl MetadataSettings {
@@ -2130,6 +2128,7 @@ impl MetadataSettings {
             exact,
             active,
             python,
+            output_format,
         } = *args;
 
         let filesystem_install_mirrors = filesystem
@@ -2162,6 +2161,7 @@ impl MetadataSettings {
                 .install_mirrors
                 .combine(filesystem_install_mirrors),
             malware_settings,
+            output_format,
         })
     }
 }
@@ -5100,43 +5100,34 @@ impl AuthLoginSettings {
     }
 }
 
-// Environment variables that are not exposed as CLI arguments.
-mod env {
-    use uv_static::EnvVars;
-    pub(super) const UV_PYTHON_DOWNLOADS: (&str, &str) = (
-        EnvVars::UV_PYTHON_DOWNLOADS,
-        "one of 'auto', 'true', 'manual', 'never', or 'false'",
-    );
+/// An invalid value for the Python download policy in the environment.
+#[derive(Debug)]
+pub struct InvalidPythonDownloads;
+
+impl fmt::Display for InvalidPythonDownloads {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "invalid value for {}, expected one of 'auto', 'true', 'manual', 'never', or 'false'",
+            EnvVars::UV_PYTHON_DOWNLOADS,
+        )
+    }
 }
 
-/// Attempt to load and parse an environment variable with the given name.
-///
-/// Exits the program and prints an error message containing the expected type if
-/// parsing values.
-fn env<T>((name, expected): (&str, &str)) -> Option<T>
-where
-    T: FromStr,
-{
-    let val = match std::env::var(name) {
-        Ok(val) => val,
-        Err(VarError::NotPresent) => return None,
-        Err(VarError::NotUnicode(_)) => parse_failure(name, expected),
+impl std::error::Error for InvalidPythonDownloads {}
+
+fn python_downloads() -> Result<Option<PythonDownloads>, InvalidPythonDownloads> {
+    let Some(value) = std::env::var_os(EnvVars::UV_PYTHON_DOWNLOADS) else {
+        return Ok(None);
     };
-    Some(
-        val.parse()
-            .unwrap_or_else(|_| parse_failure(name, expected)),
-    )
-}
-
-/// Prints a parse error and exits the process.
-#[expect(clippy::exit, clippy::print_stderr)]
-fn parse_failure(name: &str, expected: &str) -> ! {
-    eprintln!("error: invalid value for {name}, expected {expected}");
-    process::exit(1)
+    let value = value.to_str().ok_or(InvalidPythonDownloads)?;
+    value.parse().map(Some).map_err(|_| InvalidPythonDownloads)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::str::FromStr;
+
     use uv_auth::AuthPolicy;
     use uv_distribution_types::ProxyIndex;
 
