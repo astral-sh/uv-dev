@@ -1,7 +1,7 @@
 //! Manage the executables in a standalone uv distribution.
 
 use std::fmt::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 
@@ -10,8 +10,8 @@ use uv_command_support::{ExitStatus, Printer};
 use uv_fs::Simplified;
 use uv_static::{EnvVars, parse_boolish_environment_variable};
 
-use self::files::{Installation, Running};
-use self::receipt::{Executable, Receipt, SharedReceipt};
+use self::files::Running;
+use self::receipt::{Executable, RECEIPT_NAME, Receipt, Receipts};
 
 pub(crate) use self::update::self_update;
 
@@ -54,13 +54,12 @@ impl Options {
     fn resolve(args: SelfInstallArgs) -> Result<Self> {
         let unmanaged_dir = env_path(EnvVars::UV_UNMANAGED_INSTALL);
         let unmanaged = args.unmanaged.is_some() || unmanaged_dir.is_some();
-        let forced = args
-            .install_dir
-            .or(args.unmanaged)
-            .or_else(|| env_path(EnvVars::UV_INSTALL_DIR))
+        let directory = if let Some(directory) = args.install_dir.or(args.unmanaged) {
+            std::path::absolute(directory)?
+        } else if let Some(directory) = env_path(EnvVars::UV_INSTALL_DIR)
             .or_else(|| env_path("CARGO_DIST_FORCE_INSTALL_DIR"))
-            .or(unmanaged_dir);
-        let directory = if let Some(directory) = forced {
+            .or(unmanaged_dir)
+        {
             let mut directory = std::path::absolute(directory)?;
             // Released updaters can supply the Cargo prefix itself.
             if let Some(prefix) = cargo_home()
@@ -88,22 +87,11 @@ impl Options {
     }
 }
 
-/// Unmanaged installations can run without a home or configuration directory.
-/// Only acquire a shared receipt lock if another install has recorded this directory.
-async fn existing_receipt(directory: &Path) -> Result<Option<SharedReceipt>> {
-    let owned = |path: &Path| Receipt::read(path).is_ok_and(|r| r.belongs_to(directory));
-    for path in receipt::shared_paths()? {
-        if owned(&path) {
-            let shared = SharedReceipt::lock(path).await?;
-            if owned(shared.path()) {
-                return Ok(Some(shared));
-            }
-        }
-    }
-    Ok(None)
-}
-
 pub(crate) async fn install(args: SelfInstallArgs, printer: Printer) -> Result<ExitStatus> {
+    if args.print_receipt_name {
+        writeln!(printer.stdout(), "{RECEIPT_NAME}")?;
+        return Ok(ExitStatus::Success);
+    }
     let Options {
         directory,
         managed,
@@ -112,35 +100,18 @@ pub(crate) async fn install(args: SelfInstallArgs, printer: Printer) -> Result<E
     let running = Running::current()?;
     fs_err::create_dir_all(&directory)?;
     let staged = running.stage(&directory).await?;
-    let installation = Installation::lock(&directory).await?;
-    if managed {
-        let receipt = Receipt::new(installation.directory().simplified(), modify_path)?;
-        let shared = match existing_receipt(installation.directory()).await? {
-            Some(shared) => shared,
-            None => SharedReceipt::for_install().await?,
-        };
-        installation.commit(
-            &running,
-            staged.path(),
-            Executable::ALL,
-            Executable::ALL,
-            || receipt.write(shared.path()),
-        )?;
-    } else {
-        let shared = existing_receipt(installation.directory()).await?;
-        installation.commit(
-            &running,
-            staged.path(),
-            Executable::ALL,
-            Executable::ALL,
-            || {
-                if let Some(shared) = &shared {
-                    fs_err::remove_file(shared.path())?;
-                }
-                Ok(())
-            },
-        )?;
-    }
+    let receipts = Receipts::lock(&directory, false).await?;
+    let installation = receipts.installation();
+    let receipt = managed
+        .then(|| Receipt::new(installation.directory().simplified(), modify_path))
+        .transpose()?;
+    installation.commit(
+        &running,
+        staged.path(),
+        Executable::ALL,
+        Executable::ALL,
+        || receipts.commit(receipt.as_ref()),
+    )?;
     writeln!(
         printer.stderr(),
         "Installed uv {} to {}",

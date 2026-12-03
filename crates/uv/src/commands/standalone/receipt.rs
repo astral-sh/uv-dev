@@ -1,4 +1,4 @@
-//! The on-disk standalone receipt shared with released versions of uv.
+//! Ownership records for standalone installations and migration from shared receipts.
 
 use std::path::{Path, PathBuf};
 
@@ -162,7 +162,7 @@ impl Receipt {
         })
     }
 
-    pub(super) fn belongs_to(&self, directory: &Path) -> bool {
+    fn belongs_to(&self, directory: &Path) -> bool {
         let same = |path: &Path| uv_fs::is_same_file_allow_missing(path, directory) == Some(true);
         match self.install_layout {
             Layout::Flat => same(&self.install_prefix),
@@ -176,52 +176,57 @@ impl Receipt {
         }
     }
 
-    pub(super) fn read(path: &Path) -> Result<Self> {
+    fn read(path: &Path) -> Result<Self> {
+        ensure!(
+            fs_err::symlink_metadata(path)?.is_file(),
+            "Expected a regular receipt at `{}`",
+            path.display()
+        );
         serde_json::from_slice(&fs_err::read(path)?)
             .with_context(|| format!("Invalid install receipt at `{}`", path.display()))
     }
-
-    pub(super) fn write(&self, path: &Path) -> Result<()> {
-        uv_fs::write_atomic_sync(path, serde_json::to_vec(self)?)?;
-        Ok(())
-    }
 }
 
-/// The shared receipt serializes writers across installation directories.
-pub(super) struct SharedReceipt {
-    path: PathBuf,
-    _lock: LockedFile,
+pub(super) const RECEIPT_NAME: &str = ".uv-receipt.json";
+
+/// Ask the verified distribution which receipt it consumes. A custom release or
+/// a downgrade can use the shared path regardless of the current uv version.
+async fn uses_shared_receipt(staged: &Path) -> Result<bool> {
+    let mut command = tokio::process::Command::new(staged.join(Executable::Uv.name()));
+    for (name, _) in std::env::vars_os() {
+        if name
+            .as_encoded_bytes()
+            .get(..3)
+            .is_some_and(|p| p.eq_ignore_ascii_case(b"UV_"))
+        {
+            command.env_remove(name);
+        }
+    }
+    let output = command
+        .args([
+            "--no-config",
+            "--no-cache",
+            "self",
+            "install",
+            "--print-receipt-name",
+        ])
+        .output()
+        .await
+        .context("Failed to run the downloaded uv")?;
+    if output.status.code() == Some(2) {
+        // Earlier versions reject the command or the option during argument parsing.
+        return Ok(true);
+    }
+    ensure!(
+        output.status.success() && output.stdout.trim_ascii_end() == RECEIPT_NAME.as_bytes(),
+        "Could not determine the downloaded uv's receipt location"
+    );
+    Ok(false)
 }
 
-impl SharedReceipt {
-    pub(super) fn path(&self) -> &Path {
-        &self.path
-    }
-
-    pub(super) async fn for_install() -> Result<Self> {
-        let path = shared_paths()?
-            .into_iter()
-            .next()
-            .context("Missing receipt directory")?;
-        Self::lock(path).await
-    }
-
-    pub(super) async fn lock(path: PathBuf) -> Result<Self> {
-        let parent = path.parent().context("Missing receipt directory")?;
-        fs_err::create_dir_all(parent)?;
-        let lock = LockedFile::acquire(
-            parent.join(".uv-receipt.lock"),
-            LockedFileMode::Exclusive,
-            "uv install receipt",
-        )
-        .await?;
-        Ok(Self { path, _lock: lock })
-    }
-}
-
-/// The first location is the default for new receipts. A user may set
+/// The first location is the default for legacy receipts. A user may set
 /// `XDG_CONFIG_HOME` after installing into the platform's default location.
-pub(super) fn shared_paths() -> Result<Vec<PathBuf>> {
+fn shared_paths() -> Result<Vec<PathBuf>> {
     const NAME: &str = "uv-receipt.json";
     if std::env::var_os("AXOUPDATER_CONFIG_WORKING_DIR").is_some() {
         return Ok(vec![std::env::current_dir()?.join(NAME)]);
@@ -244,6 +249,113 @@ pub(super) fn shared_paths() -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
+/// Receipt files for a locked installation, including any shared receipts it owns.
+pub(super) struct Receipts {
+    installation: Installation,
+    destination: PathBuf,
+    owned: Vec<PathBuf>,
+    _locks: Vec<LockedFile>,
+}
+
+impl Receipts {
+    pub(super) fn installation(&self) -> &Installation {
+        &self.installation
+    }
+
+    pub(super) async fn lock(directory: &Path, shared: bool) -> Result<Self> {
+        let installation = Installation::lock(directory).await?;
+        let dir = installation.directory();
+        let local = dir.join(RECEIPT_NAME);
+        let mut owned = Vec::new();
+        if fs_err::symlink_metadata(&local).is_ok() {
+            ensure!(
+                Receipt::read(&local)?.belongs_to(dir),
+                "Receipt at `{}` belongs to another installation",
+                local.display()
+            );
+            owned.push(local.clone());
+        }
+        let paths = shared_paths()?;
+        let shared_destination = if shared {
+            let path = paths.first().context("Missing shared receipt directory")?;
+            let parent = path.parent().context("Missing shared receipt directory")?;
+            fs_err::create_dir_all(parent)?;
+            Some(fs_err::canonicalize(parent)?.join("uv-receipt.json"))
+        } else {
+            None
+        };
+        let destination = shared_destination.unwrap_or(local);
+        let identifies_install = |path: &Path| Receipt::read(path).is_ok_and(|r| r.belongs_to(dir));
+        let mut shared_paths = std::collections::BTreeSet::new();
+        for path in paths {
+            if identifies_install(&path) {
+                shared_paths.insert(fs_err::canonicalize(&path)?);
+            }
+        }
+        if shared {
+            shared_paths.insert(destination.clone());
+        }
+        let mut locks = Vec::new();
+        for path in shared_paths {
+            locks.push(
+                LockedFile::acquire(
+                    path.with_file_name(".uv-receipt.lock"),
+                    LockedFileMode::Exclusive,
+                    "uv install receipt",
+                )
+                .await?,
+            );
+            // Another installation may have acquired the shared slot in the meantime.
+            if identifies_install(&path) {
+                owned.push(path);
+            } else if path == destination && fs_err::symlink_metadata(&path).is_ok() {
+                anyhow::bail!(
+                    "The requested version needs the shared receipt at `{}`, which belongs to another installation",
+                    path.display()
+                );
+            }
+        }
+        Ok(Self {
+            installation,
+            destination,
+            owned,
+            _locks: locks,
+        })
+    }
+
+    /// Retire obsolete records, then atomically write the destination receipt.
+    /// On error, restore the original bytes including fields from older schemas.
+    pub(super) fn commit(&self, receipt: Option<&Receipt>) -> Result<()> {
+        let mut removed = Vec::new();
+        let result: Result<()> = (|| {
+            for path in &self.owned {
+                if receipt.is_some() && path == &self.destination {
+                    continue;
+                }
+                let bytes = fs_err::read(path)?;
+                fs_err::remove_file(path)?;
+                removed.push((path, bytes));
+            }
+            if let Some(receipt) = receipt {
+                uv_fs::write_atomic_sync(&self.destination, serde_json::to_vec(receipt)?)?;
+            }
+            Ok(())
+        })();
+        if let Err(mut error) = result {
+            for (path, bytes) in removed {
+                if let Err(err) = uv_fs::write_atomic_sync(path, bytes) {
+                    error = error.context(format!(
+                        "Failed to restore receipt `{}`: {err}",
+                        path.display()
+                    ));
+                }
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
 /// The receipt and executable identity observed before resolving an update.
 pub(super) struct Managed {
     running: Running,
@@ -257,7 +369,8 @@ impl Managed {
         running.verify()?;
         let directory = &running.directory;
         let mut other = None;
-        for path in shared_paths()? {
+        let local = directory.join(RECEIPT_NAME);
+        for path in std::iter::once(local.clone()).chain(shared_paths()?) {
             if !path.exists() {
                 continue;
             }
@@ -267,6 +380,7 @@ impl Managed {
                     receipt.binaries.contains(&Executable::Uv),
                     "Install receipt does not own uv"
                 );
+                let path = fs_err::canonicalize(path)?;
                 return Ok(Self {
                     running,
                     path,
@@ -274,6 +388,9 @@ impl Managed {
                 });
             }
             other = Some(receipt.install_prefix);
+            if path == local {
+                break;
+            }
         }
         if let Some(other) = other {
             anyhow::bail!(
@@ -297,14 +414,19 @@ impl Managed {
         &self.running.directory
     }
 
+    async fn lock(&self, shared: bool) -> Result<Receipts> {
+        let receipts = Receipts::lock(self.directory(), shared).await?;
+        ensure!(
+            receipts.owned.contains(&self.path) && Receipt::read(&self.path)? == self.receipt,
+            "Installation changed while resolving the update"
+        );
+        Ok(receipts)
+    }
+
     pub(super) async fn replace(&self, staged: &Path, version: Version) -> Result<()> {
         let binaries = archive_binaries(staged)?;
-        let installation = Installation::lock(self.directory()).await?;
-        let shared = SharedReceipt::lock(self.path.clone()).await?;
-        ensure!(
-            Receipt::read(&shared.path)? == self.receipt,
-            "Installation changed during update"
-        );
+        let shared = uses_shared_receipt(staged).await?;
+        let receipts = self.lock(shared).await?;
         let receipt = Receipt {
             binaries,
             version,
@@ -314,12 +436,12 @@ impl Managed {
                 self.receipt.source.clone(),
             )?
         };
-        installation.commit(
+        receipts.installation.commit(
             &self.running,
             staged,
             &receipt.binaries,
             &self.receipt.binaries,
-            || receipt.write(&shared.path),
+            || receipts.commit(Some(&receipt)),
         )
     }
 }

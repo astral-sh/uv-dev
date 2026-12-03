@@ -1412,7 +1412,7 @@ impl EnvVars {
     #[attr_added_in("0.5.0")]
     pub const UV_INSTALLER_GHE_BASE_URL: &'static str = "UV_INSTALLER_GHE_BASE_URL";
 
-    /// The directory in which to install uv using the standalone installer and `self update` feature.
+    /// The directory in which to install uv using the standalone installer or `uv self install`.
     /// Defaults to `~/.local/bin`.
     #[attr_added_in("0.5.0")]
     pub const UV_INSTALL_DIR: &'static str = "UV_INSTALL_DIR";
@@ -1433,7 +1433,7 @@ impl EnvVars {
     pub const UV_DOWNLOAD_URL: &'static str = "UV_DOWNLOAD_URL";
 
     /// Avoid modifying the `PATH` environment variable when installing uv using the standalone
-    /// installer and `self update` feature. `INSTALLER_NO_MODIFY_PATH` is also supported as an
+    /// installer or `uv self install`. `INSTALLER_NO_MODIFY_PATH` is also supported as an
     /// alias, for backwards compatibility.
     #[attr_added_in("0.8.4")]
     pub const UV_NO_MODIFY_PATH: &'static str = "UV_NO_MODIFY_PATH";
