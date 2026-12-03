@@ -30439,14 +30439,14 @@ fn lock_invalid_index() -> Result<()> {
          |
       12 |         name = "internal proxy"
          |                ^^^^^^^^^^^^^^^^
-      Index names may only contain letters, digits, hyphens, underscores, and periods, but found unsupported character (` `) in: `internal proxy`
+      Index names may only contain letters, digits, hyphens, underscores, and periods, but found unsupported character (` `)
 
     error: Failed to parse: pyproject.toml
       cause: TOML parse error at line 9, column 31
                |
              9 |         iniconfig = { index = "internal proxy" }
                |                               ^^^^^^^^^^^^^^^^
-             Index names may only contain letters, digits, hyphens, underscores, and periods, but found unsupported character (` `) in: `internal proxy`
+             Index names may only contain letters, digits, hyphens, underscores, and periods, but found unsupported character (` `)
     "#);
 
     Ok(())
