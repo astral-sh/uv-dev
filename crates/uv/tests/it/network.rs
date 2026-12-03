@@ -21,6 +21,8 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use tokio_stream::wrappers::ReceiverStream;
 use wiremock::matchers::{any, method};
+#[cfg(feature = "test-python")]
+use wiremock::matchers::{path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 #[cfg(feature = "test-pypi")]
@@ -1274,6 +1276,101 @@ async fn retry_read_timeout_python_downloads_json() {
     ");
 }
 
+/// The diagnostic for a malformed wheel identifies the final resource after a signed redirect.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn redirected_wheel_metadata_error() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("HEAD"))
+        .respond_with(ResponseTemplate::new(405))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/ok-1.0-py3-none-any.whl"))
+        .respond_with(
+            ResponseTemplate::new(302).insert_header("Location", "/artifact?ticket=private"),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/artifact"))
+        .and(query_param("ticket", "private"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes([0; 4]))
+        .expect(1)
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str(&format!("ok @ {}/ok-1.0-py3-none-any.whl", server.uri()))?;
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to download `ok @ http://[LOCALHOST]/ok-1.0-py3-none-any.whl`
+      cause: Failed to read metadata: http://[LOCALHOST]/artifact
+      cause: Failed to read from zip file
+      cause: Encountered an unexpected header (actual: 0x0, expected: 0x4034b50).
+    ");
+    Ok(())
+}
+
+/// A failed metadata transfer for the newest wheel must not lock an older release.
+#[cfg(feature = "test-python")]
+#[test]
+fn lock_wheel_metadata_read_failure() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let links = context.workspace_root.join("test/links");
+    let older = Bytes::from(context.read_bytes(links.join("ok-1.0.0-py3-none-any.whl")));
+    let newer = Bytes::from(context.read_bytes(links.join("ok-2.0.0-py3-none-any.whl")));
+    let (server, _guard) = streaming_server(move |request| {
+        let response = hyper::Response::builder();
+        match request.uri().path() {
+            "/ok/" => response.header("Content-Type", "text/html").body(
+                http_body_util::Full::new(Bytes::from_static(
+                    br#"<a href="/ok-1.0.0-py3-none-any.whl">ok-1.0.0-py3-none-any.whl</a>
+                        <a href="/ok-2.0.0-py3-none-any.whl?ticket=private">ok-2.0.0-py3-none-any.whl</a>"#,
+                ))
+                .boxed(),
+            ),
+            "/ok-1.0.0-py3-none-any.whl" => {
+                response.body(http_body_util::Full::new(older.clone()).boxed())
+            }
+            "/ok-2.0.0-py3-none-any.whl" => response
+                .header(CONTENT_LENGTH, newer.len())
+                .body(delayed_body(newer.slice(..4), Duration::from_millis(50))),
+            _ => response
+                .status(StatusCode::NOT_FOUND)
+                .body(http_body_util::Empty::new().boxed()),
+        }
+    });
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["ok"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--index-url").arg(server)
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to read the wheel response: http://[LOCALHOST]/ok-2.0.0-py3-none-any.whl
+      cause: error decoding response body
+      cause: request or response body error
+      cause: error reading a body from connection
+      cause: end of file before message length reached
+    ");
+    assert!(!context.temp_dir.child("uv.lock").exists());
+    Ok(())
+}
+
 /// An interrupted interpreter archive identifies the server that supplied the response body.
 #[tokio::test]
 async fn sync_jsonl_interrupted_python_download() -> Result<()> {
@@ -1340,13 +1437,11 @@ async fn retry_read_timeout_stream() {
     uv_snapshot!(context.filters(), context
         .pip_install()
         .arg(format!("{server}/tqdm-0.1-py3-none-any.whl")), @"
-    exit_code: 1 (failure)
+    exit_code: 2 (failure)
     ----- stderr -----
     error: Failed to download `tqdm @ http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl`
       cause: Request failed after 1 retry in [TIME]
-      cause: Failed to read metadata: http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl
-      cause: Failed to read from zip file
-      cause: an upstream reader returned an error: Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: [TIME]).
+      cause: Failed to read the wheel response: http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl
       cause: Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: [TIME]).
     ");
 }
