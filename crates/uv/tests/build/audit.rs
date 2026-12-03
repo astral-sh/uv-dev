@@ -7,6 +7,7 @@ use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use uv_static::EnvVars;
+use uv_test::osv::mock_clean_batch;
 use uv_test::packse::PackseServer;
 use uv_test::uv_snapshot;
 
@@ -189,6 +190,35 @@ async fn audit_no_vulnerabilities() {
     ----- stderr -----
     Resolved 2 packages in [TIME]
     Found no known vulnerabilities and no adverse project statuses in 1 package
+    ");
+}
+
+/// Audit a project when OSV omits the result for a query.
+#[tokio::test]
+async fn audit_missing_batch_result() {
+    let context = uv_test::test_context!("3.12");
+    let proxy = crate::pypi_proxy::start().await;
+    write_audit_output_project(&context.temp_dir, &proxy.url("/simple"));
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/v1/querybatch"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "results": []
+        })))
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context
+        .audit()
+        .arg("--preview-features")
+        .arg("audit")
+        .arg("--frozen")
+        .arg("--service-url")
+        .arg(server.uri()), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Invalid result count from OSV at http://[LOCALHOST]/v1/querybatch (expected 1, received 0)
     ");
 }
 
@@ -865,11 +895,10 @@ async fn audit_no_dev() {
 
     let server = MockServer::start().await;
 
-    Mock::given(method("POST"))
-        .and(path("/v1/querybatch"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "results": [{"vulns": []}]
-        })))
+    mock_clean_batch(&[("iniconfig", "2.0.0")])
+        .mount(&server)
+        .await;
+    mock_clean_batch(&[("iniconfig", "2.0.0"), ("typing-extensions", "4.10.0")])
         .mount(&server)
         .await;
 
@@ -924,11 +953,10 @@ async fn audit_extras() {
 
     let server = MockServer::start().await;
 
-    Mock::given(method("POST"))
-        .and(path("/v1/querybatch"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "results": [{"vulns": []}]
-        })))
+    mock_clean_batch(&[("iniconfig", "2.0.0"), ("typing-extensions", "4.10.0")])
+        .mount(&server)
+        .await;
+    mock_clean_batch(&[("iniconfig", "2.0.0")])
         .mount(&server)
         .await;
 
@@ -986,11 +1014,20 @@ async fn audit_dependency_groups() {
 
     let server = MockServer::start().await;
 
-    Mock::given(method("POST"))
-        .and(path("/v1/querybatch"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "results": [{"vulns": []}]
-        })))
+    mock_clean_batch(&[
+        ("iniconfig", "2.0.0"),
+        ("sniffio", "1.3.1"),
+        ("typing-extensions", "4.10.0"),
+    ])
+    .mount(&server)
+    .await;
+    mock_clean_batch(&[("iniconfig", "2.0.0"), ("sniffio", "1.3.1")])
+        .mount(&server)
+        .await;
+    mock_clean_batch(&[("iniconfig", "2.0.0"), ("typing-extensions", "4.10.0")])
+        .mount(&server)
+        .await;
+    mock_clean_batch(&[("sniffio", "1.3.1")])
         .mount(&server)
         .await;
 
@@ -1079,11 +1116,14 @@ async fn audit_no_default_groups() {
 
     let server = MockServer::start().await;
 
-    Mock::given(method("POST"))
-        .and(path("/v1/querybatch"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "results": [{"vulns": []}]
-        })))
+    mock_clean_batch(&[
+        ("iniconfig", "2.0.0"),
+        ("sniffio", "1.3.1"),
+        ("typing-extensions", "4.10.0"),
+    ])
+    .mount(&server)
+    .await;
+    mock_clean_batch(&[("iniconfig", "2.0.0")])
         .mount(&server)
         .await;
 
