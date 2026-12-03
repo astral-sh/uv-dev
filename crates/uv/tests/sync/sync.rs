@@ -16833,6 +16833,44 @@ fn prune_cache_url_subdirectory() -> Result<()> {
     Ok(())
 }
 
+/// An explicit empty subdirectory in the lock can reuse an installation from `#subdirectory=.`.
+#[tokio::test]
+async fn sync_reuses_root_subdirectory() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let name = "demo-pkg".parse()?;
+    let server = PackageServer::new(&name).await;
+    let filename = "demo_pkg-1.0.0.tar.gz";
+    let archive = uv_test::archive::generate_source_archive(&name, &"1.0.0".parse()?, "", None)?;
+    server.serve(filename, &archive, None).await;
+    let url = server.file_url(filename);
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "example"
+        version = "1.0.0"
+        requires-python = ">=3.12"
+        dependencies = ["demo-pkg @ {url}#subdirectory="]
+    "#})?;
+    context.lock().arg("--no-index").assert().success();
+    context
+        .pip_install()
+        .arg("--no-index")
+        .arg(format!("demo-pkg @ {url}#subdirectory=."))
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.sync().args(["--frozen", "--check"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Would use project environment at: .venv
+    Checked 1 package in [TIME]
+    Would make no changes
+    ");
+    Ok(())
+}
+
 /// Test that incoherence in the versions in a package entry of the lockfile versions is caught.
 ///
 /// See <https://github.com/astral-sh/uv/issues/12164>
