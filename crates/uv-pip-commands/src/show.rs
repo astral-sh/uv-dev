@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
 use anyhow::Result;
-use itertools::{Either, Itertools};
+use itertools::Itertools;
 use owo_colors::OwoColorize;
 use rustc_hash::FxHashMap;
 use tracing::debug;
@@ -23,7 +23,7 @@ use uv_command_support::Printer;
 /// Show information about one or more installed packages.
 pub fn pip_show(
     python_arch: Option<PythonArchitecture>,
-    mut packages: Vec<PackageName>,
+    packages: Vec<PackageName>,
     strict: bool,
     dependency_metadata: &DependencyMetadata,
     python: Option<&str>,
@@ -80,21 +80,19 @@ pub fn pip_show(
     // Determine the markers used to evaluate dependencies.
     let markers = environment.interpreter().to_resolver_marker_environment();
 
-    // Sort and deduplicate the packages, which are keyed by name.
-    packages.sort_unstable();
-    packages.dedup();
-
-    // Map to the local distributions and collect missing packages.
-    let (missing, distributions): (Vec<_>, Vec<_>) = packages.iter().partition_map(|name| {
-        let installed = site_packages.get_packages(name);
-        if installed.is_empty() {
-            Either::Left(name)
+    let mut missing = Vec::new();
+    let mut required_by = FxHashMap::default();
+    for name in packages {
+        if site_packages.get_packages(&name).is_empty() {
+            missing.push(name);
         } else {
-            Either::Right(installed)
+            required_by.insert(name, Vec::new());
         }
-    });
+    }
 
     if !missing.is_empty() {
+        missing.sort_unstable();
+        missing.dedup();
         writeln!(
             printer.stderr(),
             "{}{} Package(s) not found for: {}",
@@ -104,56 +102,39 @@ pub fn pip_show(
         )?;
     }
 
-    let distributions = distributions.iter().flatten().collect_vec();
-
     // Like `pip`, if no packages were found, return a failure.
-    if distributions.is_empty() {
+    if required_by.is_empty() {
         return Ok(ExitStatus::Failure);
     }
 
-    // Since Requires and Required-by fields need data parsed from metadata, especially the
-    // Required-by field which needs to iterate over other installed packages' metadata.
-    // To prevent the need to parse metadata repeatedly when multiple packages need to be shown,
-    // we parse the metadata once and collect the needed data beforehand.
-    let mut requires_map = FxHashMap::default();
-    // For Requires field
-    for dist in &distributions {
-        if let Ok(metadata) = dist.read_metadata() {
-            requires_map.insert(
-                dist.name(),
-                metadata
-                    .requires_dist
-                    .iter()
-                    .filter(|req| req.evaluate_markers(&markers, &[]))
-                    .map(|req| &req.name)
-                    .sorted_unstable()
-                    .dedup()
-                    .collect_vec(),
-            );
+    // A requirement identifies a dependency by name. Each installed version can declare
+    // a different set of requirements and contribute to a requested package's consumers.
+    let mut distributions = Vec::with_capacity(required_by.len());
+    for installed in site_packages.iter() {
+        let metadata = installed.read_metadata().ok();
+        if required_by.contains_key(installed.name()) {
+            distributions.push((installed, metadata));
+        }
+        let Some(metadata) = metadata else {
+            continue;
+        };
+        for requirement in &metadata.requires_dist {
+            if &requirement.name != installed.name()
+                && let Some(consumers) = required_by.get_mut(&requirement.name)
+                && requirement.evaluate_markers(&markers, &[])
+            {
+                consumers.push(installed.name());
+            }
         }
     }
-    // For Required-by field
-    if !requires_map.is_empty() {
-        for installed in site_packages.iter() {
-            if requires_map.contains_key(installed.name()) {
-                continue;
-            }
-            if let Ok(metadata) = installed.read_metadata() {
-                let requires = metadata
-                    .requires_dist
-                    .iter()
-                    .filter(|req| req.evaluate_markers(&markers, &[]))
-                    .map(|req| &req.name)
-                    .collect_vec();
-                if !requires.is_empty() {
-                    requires_map.insert(installed.name(), requires);
-                }
-            }
-        }
+    for consumers in required_by.values_mut() {
+        consumers.sort_unstable();
+        consumers.dedup();
     }
 
-    // Print the information for each package.
-    for (i, distribution) in distributions.iter().enumerate() {
+    // Keep discovery order for versions of the same package.
+    distributions.sort_by_key(|(dist, _)| dist.name());
+    for (i, (distribution, metadata)) in distributions.iter().enumerate() {
         if i > 0 {
             // Print a separator between packages.
             writeln!(printer.stdout(), "---")?;
@@ -183,36 +164,23 @@ pub fn pip_show(
             )?;
         }
 
-        // If available, print the requirements.
-        if let Some(requires) = requires_map.get(distribution.name()) {
-            if requires.is_empty() {
-                writeln!(printer.stdout(), "Requires:")?;
-            } else {
-                writeln!(printer.stdout(), "Requires: {}", requires.iter().join(", "))?;
-            }
-
-            let required_by = requires_map
+        if let Some(metadata) = metadata {
+            let requires = metadata
+                .requires_dist
                 .iter()
-                .filter(|(name, pkgs)| {
-                    **name != distribution.name()
-                        && pkgs.iter().any(|pkg| *pkg == distribution.name())
-                })
-                .map(|(name, _)| name)
+                .filter(|req| req.evaluate_markers(&markers, &[]))
+                .map(|req| &req.name)
                 .sorted_unstable()
                 .dedup()
                 .collect_vec();
-            if required_by.is_empty() {
-                writeln!(printer.stdout(), "Required-by:")?;
-            } else {
-                writeln!(
-                    printer.stdout(),
-                    "Required-by: {}",
-                    required_by.into_iter().join(", "),
-                )?;
-            }
+            write_dependencies(&mut printer.stdout(), "Requires", &requires)?;
         }
+        write_dependencies(
+            &mut printer.stdout(),
+            "Required-by",
+            &required_by[distribution.name()],
+        )?;
 
-        // If requests, show the list of installed files.
         if files {
             let paths = distribution.read_record_paths()?;
             writeln!(printer.stdout(), "Files:")?;
@@ -237,4 +205,16 @@ pub fn pip_show(
     }
 
     Ok(ExitStatus::Success)
+}
+
+fn write_dependencies(
+    writer: &mut impl Write,
+    label: &str,
+    names: &[&PackageName],
+) -> std::fmt::Result {
+    if names.is_empty() {
+        writeln!(writer, "{label}:")
+    } else {
+        writeln!(writer, "{label}: {}", names.iter().format(", "))
+    }
 }

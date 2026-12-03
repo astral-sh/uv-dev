@@ -1,5 +1,7 @@
 use anyhow::Result;
 use assert_cmd::prelude::*;
+#[cfg(feature = "test-python")]
+use assert_fs::fixture::ChildPath;
 use assert_fs::fixture::FileWriteStr;
 use assert_fs::fixture::PathChild;
 use indoc::indoc;
@@ -9,6 +11,84 @@ use uv_static::EnvVars;
 #[cfg(feature = "test-pypi")]
 use uv_test::copy_dir_ignore;
 use uv_test::uv_snapshot;
+
+/// Each version has its own requirements. A consumer of either version contributes once.
+#[test]
+#[cfg(feature = "test-python")]
+fn show_duplicate_installed_names() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let packages = ChildPath::new(context.site_packages());
+    packages
+        .child("consumer-1.dist-info/METADATA")
+        .write_str(indoc! {"
+        Metadata-Version: 2.1
+        Name: consumer
+        Version: 1
+        Requires-Dist: first-pkg
+        Requires-Dist: consumer
+    "})?;
+    packages
+        .child("consumer-2.dist-info/METADATA")
+        .write_str(indoc! {"
+        Metadata-Version: 2.1
+        Name: consumer
+        Version: 2
+        Requires-Dist: second
+        Requires-Dist: first-pkg; python_version < '2'
+    "})?;
+    packages
+        .child("another-1.dist-info/METADATA")
+        .write_str(indoc! {"
+        Metadata-Version: 2.1
+        Name: another
+        Version: 1
+        Requires-Dist: First.Pkg
+        Requires-Dist: first_pkg
+    "})?;
+    packages
+        .child("first_pkg-1.dist-info/METADATA")
+        .write_str(indoc! {"
+        Metadata-Version: 2.1
+        Name: first_pkg
+        Version: 1
+    "})?;
+    packages
+        .child("second-1.dist-info/METADATA")
+        .write_str(indoc! {"
+        Metadata-Version: 2.1
+        Name: second
+        Version: 1
+        Requires-Dist: ???
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_show().args(["second", "consumer", "First.Pkg"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Name: consumer
+    Version: 1
+    Location: [SITE_PACKAGES]/
+    Requires: consumer, first-pkg
+    Required-by:
+    ---
+    Name: consumer
+    Version: 2
+    Location: [SITE_PACKAGES]/
+    Requires: second
+    Required-by:
+    ---
+    Name: first-pkg
+    Version: 1
+    Location: [SITE_PACKAGES]/
+    Requires:
+    Required-by: another, consumer
+    ---
+    Name: second
+    Version: 1
+    Location: [SITE_PACKAGES]/
+    Required-by: consumer
+    ");
+    Ok(())
+}
 
 #[test]
 fn show_empty() {
