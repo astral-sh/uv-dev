@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 13986,
+        "title": "uv leaves partial .venv around and then refuses to remove it",
+        "url": "https://github.com/astral-sh/uv/issues/13986",
+        "state": "closed",
+        "reason": "A locked file on Windows caused `uv sync` to leave a partial environment that uv refused to recognize on retry. The new report concerns the initial `ENOTEMPTY` failure on NFS; rerunning is reported to work."
+      },
+      {
+        "kind": "pull_request",
+        "number": 14808,
+        "title": "Update virtual environment removal to delete `pyvenv.cfg` last",
+        "url": "https://github.com/astral-sh/uv/pull/14808",
+        "state": "merged",
+        "reason": "Closed astral-sh/uv#13986 and shipped in uv 0.8.1. Keeping `pyvenv.cfg` until the end explains why the reported partial environment can still be recognized. The change does not retry recursive deletion or prevent the first failure."
+      },
+      {
+        "kind": "issue",
+        "number": 12036,
+        "title": "Build intermittently fails when uv cache is on NFS mount",
+        "url": "https://github.com/astral-sh/uv/issues/12036",
+        "state": "open",
+        "reason": "Reports NFS `ENOTEMPTY` and `EBUSY` during build temporary-directory cleanup, with a follow-up about installed wheel `.data` cleanup. That discussion centers on `.nfs` placeholders; the new report concerns whole-environment replacement and reports no such files or open handles."
+      },
+      {
+        "kind": "pull_request",
+        "number": 1438,
+        "title": "Retry transient wheel data cleanup errors",
+        "url": "https://github.com/astral-sh/uv-dev/pull/1438",
+        "state": "open",
+        "reason": "Proposes bounded retries for `ResourceBusy` and `DirectoryNotEmpty` in wheel `.data` cleanup only. The patch touches the wheel installer, not `uv_fs::remove_virtualenv` or build-backend cleanup."
+      }
+    ],
+    "search_scope": "Used authenticated `gh` to search open and closed issues and open, closed, and merged PRs. Searched `uv venv --clear` and `uv sync` recreation after a `requires-python` change separately, using `Directory not empty`, `os error 39`, `failed to remove directory`, and `ENOTEMPTY`. Broadened to environment replacement and partial deletion without package, platform, or version constraints, including `area:environments`. Separately checked NFS cleanup, `getdents64`, `remove_virtualenv`, `remove_dir_all`, `pyvenv.cfg`, and retry fixes. PR text search missed known matches, so review also used state listings, timelines, direct PR inspection, and release notes. Ruled out astral-sh/uv#22975 and astral-sh/uv#23090 (Git cache writers), astral-sh/uv#14815 and astral-sh/uv#14822 (an empty bind-mounted venv root returning `EBUSY`), astral-sh/uv#14569 (superseded partial-environment recognition proposal), astral-sh/uv#23381 (when to recreate a moved environment), and astral-sh/uv-dev#976 (replacement refactor and target validation, not a recursive deletion retry)."
+  },
+  "type": "bug",
+  "type_reason": "Both commands reach a shared cleanup helper that propagates recursive removal errors without retrying. On the reported NFSv3 setup, replacement aborts and leaves a valid environment partially deleted. The earlier Windows fix addressed recognition on a later invocation, which still works here. No existing issue or PR was found tracking this NFS virtual environment removal failure.",
+  "summary": "The earlier Windows fix explains why a rerun can recover. The NFS build and wheel cleanup reports, including the wheel-only retry proposal, do not cover virtual environment replacement.",
+  "draft_response": "Thanks for the standalone reproduction. `uv venv --clear` and `uv sync` use the same cleanup code when replacing a virtual environment, and it currently returns this error without retrying. The change in astral-sh/uv#14808 explains why a rerun can still recognize the partial environment, but it doesn't prevent the first failure. This is separate from the `.nfs` file cleanup in astral-sh/uv#12036. For now, rerun the failed command as in your reproduction. A next step is to test a bounded retry on `ENOTEMPTY` against your NFSv3 reproducer."
+}
