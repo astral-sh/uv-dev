@@ -1520,7 +1520,7 @@ async fn install_remote_requirements_txt_redacts_nested_url() -> Result<()> {
         .and(path("/requirements.txt"))
         .respond_with(
             ResponseTemplate::new(200).set_body_string(
-                "-r https://user/name:${UV_TEST_SECRET}@example.com/requirements.txt",
+                "-r https://user/name:${UV_TEST_SECRET}@example.com/requirements.txt?token=${UV_TEST_SECRET}",
             ),
         )
         .mount(&server)
@@ -1532,8 +1532,8 @@ async fn install_remote_requirements_txt_redacts_nested_url() -> Result<()> {
         .env("UV_TEST_SECRET", "super-secret"), @r"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Invalid requirements input in `http://[LOCALHOST]/requirements.txt` at position 0: ambiguous user/pass authority in URL (not percent-encoded?): https:***@example.com/requirements.txt
-      cause: ambiguous user/pass authority in URL (not percent-encoded?): https:***@example.com/requirements.txt
+    error: Invalid requirements input in `http://[LOCALHOST]/requirements.txt` at position 0: ambiguous credentials in URL. Percent-encode special characters in the username and password
+      cause: ambiguous credentials in URL. Percent-encode special characters in the username and password
     "
     );
 
