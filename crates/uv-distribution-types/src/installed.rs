@@ -14,7 +14,10 @@ use uv_fs::{PortablePath, Simplified};
 use uv_install_wheel::{WheelFile, read_verbatim_record};
 use uv_normalize::PackageName;
 use uv_pep440::Version;
-use uv_pypi_types::{DirectUrl, DirectUrlError, MetadataError, read_direct_url_json};
+use uv_pypi_types::{
+    DescriptiveMetadata, DirectUrl, DirectUrlError, MetadataError, ResolutionMetadata,
+    read_direct_url_json,
+};
 use uv_redacted::SafeUrl;
 
 use crate::{
@@ -72,7 +75,7 @@ pub struct InstalledDist {
     pub kind: InstalledDistKind,
     // Cache data that must be read from the `.dist-info` directory. These are safe to cache as
     // the `InstalledDist` is immutable after creation.
-    metadata_cache: OnceLock<uv_pypi_types::ResolutionMetadata>,
+    metadata_cache: OnceLock<ResolutionMetadata>,
     tags_cache: OnceLock<Option<ExpandedTags>>,
 }
 
@@ -414,49 +417,52 @@ impl InstalledDist {
         Ok(Some(build_info))
     }
 
-    /// Read the `METADATA` file from a `.dist-info` directory.
-    pub fn read_metadata(&self) -> Result<&uv_pypi_types::ResolutionMetadata, InstalledDistError> {
+    fn metadata_path(&self) -> Cow<'_, Path> {
+        match &self.kind {
+            InstalledDistKind::Registry(_) | InstalledDistKind::Url(_) => {
+                Cow::Owned(self.install_path().join("METADATA"))
+            }
+            InstalledDistKind::EggInfoFile(dist) => Cow::Borrowed(&dist.path),
+            InstalledDistKind::EggInfoDirectory(dist) => Cow::Owned(dist.path.join("PKG-INFO")),
+            InstalledDistKind::LegacyEditable(dist) => Cow::Owned(dist.egg_info.join("PKG-INFO")),
+        }
+    }
+
+    /// Read the resolution metadata of an installed distribution.
+    pub fn read_metadata(&self) -> Result<&ResolutionMetadata, InstalledDistError> {
         if let Some(metadata) = self.metadata_cache.get() {
             return Ok(metadata);
         }
-
-        let metadata = match &self.kind {
-            InstalledDistKind::Registry(_) | InstalledDistKind::Url(_) => {
-                let path = self.install_path().join("METADATA");
-                let contents = fs::read(&path)?;
-                // TODO(zanieb): Update this to use thiserror so we can unpack parse errors downstream
-                uv_pypi_types::ResolutionMetadata::parse_metadata(&contents).map_err(|err| {
+        let path = self.metadata_path();
+        let contents = fs::read(&path)?;
+        let metadata =
+            ResolutionMetadata::parse_metadata(&contents).map_err(|err| match &self.kind {
+                InstalledDistKind::Registry(_) | InstalledDistKind::Url(_) => {
                     InstalledDistError::MetadataParse {
-                        path: path.clone(),
+                        path: path.into_owned(),
                         err: Box::new(err),
                     }
-                })?
-            }
-            InstalledDistKind::EggInfoFile(_)
-            | InstalledDistKind::EggInfoDirectory(_)
-            | InstalledDistKind::LegacyEditable(_) => {
-                let path = match &self.kind {
-                    InstalledDistKind::EggInfoFile(dist) => Cow::Borrowed(&*dist.path),
-                    InstalledDistKind::EggInfoDirectory(dist) => {
-                        Cow::Owned(dist.path.join("PKG-INFO"))
-                    }
-                    InstalledDistKind::LegacyEditable(dist) => {
-                        Cow::Owned(dist.egg_info.join("PKG-INFO"))
-                    }
-                    _ => unreachable!(),
-                };
-                let contents = fs::read(path.as_ref())?;
-                uv_pypi_types::ResolutionMetadata::parse_metadata(&contents).map_err(|err| {
-                    InstalledDistError::PkgInfoParse {
-                        path: path.to_path_buf(),
-                        reason: legacy_metadata_failure(&err),
-                    }
-                })?
-            }
-        };
+                }
+                InstalledDistKind::EggInfoFile(_)
+                | InstalledDistKind::EggInfoDirectory(_)
+                | InstalledDistKind::LegacyEditable(_) => InstalledDistError::PkgInfoParse {
+                    path: path.into_owned(),
+                    reason: legacy_metadata_failure(&err),
+                },
+            })?;
+        Ok(self.metadata_cache.get_or_init(|| metadata))
+    }
 
-        let _ = self.metadata_cache.set(metadata);
-        Ok(self.metadata_cache.get().expect("metadata should be set"))
+    /// Read the descriptive fields and any usable resolution metadata in one pass.
+    pub fn inspect_metadata(
+        &self,
+    ) -> Result<(DescriptiveMetadata, Option<&ResolutionMetadata>), InstalledDistError> {
+        let content = fs::read(self.metadata_path())?;
+        let (description, metadata) = DescriptiveMetadata::parse(&content);
+        Ok((
+            description,
+            metadata.map(|metadata| self.metadata_cache.get_or_init(|| metadata)),
+        ))
     }
 
     /// Read the file paths as declared in the installed distribution's `RECORD`.
