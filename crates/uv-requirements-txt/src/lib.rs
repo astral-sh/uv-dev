@@ -44,9 +44,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use tracing::instrument;
 use unscanny::{Pattern, Scanner};
 
-#[cfg(feature = "http")]
-use uv_client::{BaseClient, ClientBuildError};
 use uv_client::{BaseClientBuilder, Connectivity};
+#[cfg(feature = "http")]
+use uv_client::{ClientBuildError, FileFetchError};
 use uv_configuration::{
     NoBinary, NoBuild, PackageNameSpecifier, RequirementsInput, RequirementsInputError,
 };
@@ -57,7 +57,7 @@ use uv_fs::normalize_path;
 use uv_pep508::{Pep508Error, RequirementOrigin, VerbatimUrl, expand_env_vars};
 use uv_pypi_types::VerbatimParsedUrl;
 #[cfg(feature = "http")]
-use uv_redacted::SafeUrl;
+use uv_redacted::ReportUrl;
 
 pub use crate::requirement::{MakeEditableError, RequirementsTxtRequirement};
 use crate::shquote::unquote;
@@ -289,7 +289,8 @@ impl RequirementsTxt {
                                 error: RequirementsTxtParserError::Io(io::Error::new(
                                     io::ErrorKind::InvalidInput,
                                     format!(
-                                        "Network connectivity is disabled, but a remote requirements file was requested: {url}"
+                                        "Network connectivity is disabled, but a remote requirements file was requested: {}",
+                                        url.to_report_url()
                                     ),
                                 )),
                             });
@@ -300,16 +301,20 @@ impl RequirementsTxt {
                                 .map_err(|err| RequirementsTxtFileError {
                                     file: Box::new(requirements_txt.clone()),
                                     error: RequirementsTxtParserError::ClientBuild(
-                                        url.clone(),
+                                        url.to_report_url(),
                                         Box::new(err),
                                     ),
                                 })?;
-                        read_url_to_string(url, client).await.map_err(|err| {
-                            RequirementsTxtFileError {
+                        client
+                            .fetch_text(url)
+                            .await
+                            .map_err(|err| RequirementsTxtFileError {
                                 file: Box::new(requirements_txt.clone()),
-                                error: err,
-                            }
-                        })?
+                                error: RequirementsTxtParserError::Reqwest(
+                                    url.to_report_url(),
+                                    err,
+                                ),
+                            })?
                     }
                 }
             };
@@ -1109,27 +1114,6 @@ fn parse_value<'a, T>(
     Ok(value)
 }
 
-/// Fetch the contents of a URL and return them as a string.
-#[cfg(feature = "http")]
-async fn read_url_to_string(
-    url: &SafeUrl,
-    client: BaseClient,
-) -> Result<String, RequirementsTxtParserError> {
-    let response = client
-        .for_host(url)
-        .get(url.clone())
-        .send()
-        .await
-        .map_err(|err| RequirementsTxtParserError::from_reqwest_middleware(url.clone(), err))?;
-    let text = response
-        .error_for_status()
-        .map_err(|err| RequirementsTxtParserError::from_reqwest(url.clone(), err))?
-        .text()
-        .await
-        .map_err(|err| RequirementsTxtParserError::from_reqwest(url.clone(), err))?;
-    Ok(text)
-}
-
 /// Error parsing requirements.txt, wrapper with filename
 #[derive(Debug)]
 pub struct RequirementsTxtFileError {
@@ -1218,9 +1202,9 @@ pub enum RequirementsTxtParserError {
         end: usize,
     },
     #[cfg(feature = "http")]
-    Reqwest(SafeUrl, reqwest_middleware::Error),
+    Reqwest(ReportUrl, FileFetchError),
     #[cfg(feature = "http")]
-    ClientBuild(SafeUrl, Box<ClientBuildError>),
+    ClientBuild(ReportUrl, Box<ClientBuildError>),
 }
 
 impl Display for RequirementsTxtParserError {
@@ -1331,7 +1315,7 @@ impl std::error::Error for RequirementsTxtParserError {
             Self::Subfile { source, .. } => Some(source.as_ref()),
             Self::Parser { .. } => None,
             #[cfg(feature = "http")]
-            Self::Reqwest(_, err) => err.source(),
+            Self::Reqwest(_, err) => Some(err),
             #[cfg(feature = "http")]
             Self::ClientBuild(_, err) => Some(err.as_ref()),
         }
@@ -1452,17 +1436,6 @@ impl std::error::Error for RequirementsTxtFileError {
 impl From<io::Error> for RequirementsTxtParserError {
     fn from(err: io::Error) -> Self {
         Self::Io(err)
-    }
-}
-
-#[cfg(feature = "http")]
-impl RequirementsTxtParserError {
-    fn from_reqwest(url: SafeUrl, err: reqwest::Error) -> Self {
-        Self::Reqwest(url, reqwest_middleware::Error::Reqwest(err))
-    }
-
-    fn from_reqwest_middleware(url: SafeUrl, err: reqwest_middleware::Error) -> Self {
-        Self::Reqwest(url, err)
     }
 }
 

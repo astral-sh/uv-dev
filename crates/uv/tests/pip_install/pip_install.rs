@@ -1413,7 +1413,9 @@ async fn install_remote_requirements_txt() -> Result<()> {
 
     let server_url = start_requirements_server(username, password, requirements_txt).await;
 
-    let mut requirements_url = SafeUrl::parse(&format!("{server_url}/requirements.txt"))?;
+    let mut requirements_url = SafeUrl::parse(&format!(
+        "{server_url}/requirements.txt?ticket=secret#private"
+    ))?;
 
     // Should fail without credentials
     uv_snapshot!(context.filters(), context.pip_install()
@@ -1423,6 +1425,7 @@ async fn install_remote_requirements_txt() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Error while accessing remote requirements file: http://[LOCALHOST]/requirements.txt
+      cause: HTTP status client error (401 Unauthorized) for url (http://[LOCALHOST]/requirements.txt)
     "
     );
 
@@ -1508,6 +1511,28 @@ async fn install_remote_requirements_txt_with_relative_include() -> Result<()> {
     context.assert_command("import iniconfig").success();
 
     Ok(())
+}
+
+/// A redirect without a location can return a body that parses as a requirement.
+#[tokio::test]
+async fn install_remote_requirements_txt_incomplete_redirect() {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+
+    Mock::given(method("GET"))
+        .and(path("/requirements.txt"))
+        .respond_with(ResponseTemplate::new(302).set_body_string("iniconfig"))
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("-r")
+        .arg(format!("{}/requirements.txt?ticket=secret", server.uri())), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Error while accessing remote requirements file: http://[LOCALHOST]/requirements.txt
+      cause: Unexpected HTTP status (302 Found) for URL (http://[LOCALHOST]/requirements.txt)
+    ");
 }
 
 /// Avoid exposing expanded environment variables from remote requirements files.
@@ -8094,7 +8119,7 @@ async fn install_requirements_basic_auth_from_keyring_trailing_whitespace() {
     ----- stderr -----
     Keyring request for public@http://[LOCALHOST]/requirements.txt
     Keyring request for public@[LOCALHOST]
-    warning: Requirements file `http://****@[LOCALHOST]/requirements.txt` does not contain any dependencies
+    warning: Requirements file `http://[LOCALHOST]/requirements.txt` does not contain any dependencies
     Checked in [TIME]
     ");
 }

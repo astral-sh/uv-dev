@@ -659,10 +659,41 @@ impl ErrorKind {
     }
 }
 
+/// A request or status error while fetching a remote file.
+#[derive(Debug, thiserror::Error)]
+pub enum FileFetchError {
+    #[error(transparent)]
+    Request(#[from] WrappedReqwestError),
+    #[error("Unexpected HTTP status ({status}) for URL ({url})")]
+    UnexpectedStatus {
+        status: http::StatusCode,
+        url: Box<ReportUrl>,
+    },
+}
+
+/// Require a 2xx response before trusting the body of a remote file.
+/// A redirect can reach the caller when the server omits its location.
+pub(crate) fn ensure_successful_response(response: &Response) -> Result<(), FileFetchError> {
+    response
+        .error_for_status_ref()
+        .map_err(WrappedReqwestError::from)?;
+    if !response.status().is_success() {
+        return Err(FileFetchError::UnexpectedStatus {
+            status: response.status(),
+            url: Box::new(SafeUrl::ref_cast(response.url()).to_report_url()),
+        });
+    }
+    Ok(())
+}
+
 /// Recover only the server origin of a request, including failures inside a stream reader.
 pub fn request_origin(error: &(dyn std::error::Error + 'static)) -> Option<String> {
-    if let Some(status) = request_cause(error).downcast_ref::<InvalidHttpStatus>() {
+    let cause = request_cause(error);
+    if let Some(status) = cause.downcast_ref::<InvalidHttpStatus>() {
         return Some(status.origin.clone());
+    }
+    if let Some(FileFetchError::UnexpectedStatus { url, .. }) = cause.downcast_ref() {
+        return url.as_url().http_origin();
     }
     match error.downcast_ref::<ErrorKind>() {
         // The outer URL can be the initial request before a redirect.
@@ -683,7 +714,7 @@ pub fn request_origin(error: &(dyn std::error::Error + 'static)) -> Option<Strin
             request_origin(read)
         }
         Some(ErrorKind::ReadWheelResponse(url, _)) => url.as_url().http_origin(),
-        _ => SafeUrl::ref_cast(as_reqwest_error(request_cause(error))?.url()?).http_origin(),
+        _ => SafeUrl::ref_cast(as_reqwest_error(cause)?.url()?).http_origin(),
     }
 }
 
@@ -701,6 +732,9 @@ impl RequestFailureKind {
         let error = request_cause(error);
         if error.is::<InvalidHttpStatus>() {
             return Some(Self::InvalidResponse);
+        }
+        if let Some(FileFetchError::UnexpectedStatus { status, .. }) = error.downcast_ref() {
+            return Some(Self::HttpStatus(*status));
         }
         if let Some(error) = error.downcast_ref::<AsyncHttpRangeReaderError>() {
             return match error {
@@ -752,6 +786,9 @@ fn is_wheel_request_error(source: &std::io::Error) -> bool {
 fn request_cause<'a>(
     error: &'a (dyn std::error::Error + 'static),
 ) -> &'a (dyn std::error::Error + 'static) {
+    if let Some(FileFetchError::Request(request)) = error.downcast_ref() {
+        return request_cause(request);
+    }
     if let Some(io) = error.downcast_ref::<std::io::Error>()
         && let Some(inner) = io.get_ref()
     {
@@ -1138,6 +1175,30 @@ mod tests {
 
     use super::*;
     use crate::retryable_on_request_failure;
+
+    #[test]
+    fn remote_file_error_reports_status_and_origin() -> anyhow::Result<()> {
+        for status in [StatusCode::FOUND, StatusCode::NOT_FOUND] {
+            let response = http::Response::builder()
+                .status(status)
+                .url(
+                    "https://user:secret@example.org:8443/requirements.txt?token=private"
+                        .parse()?,
+                )
+                .body("")?
+                .into();
+            let error = ensure_successful_response(&response).expect_err("unsuccessful response");
+            assert_eq!(
+                RequestFailureKind::from_error(&error),
+                Some(RequestFailureKind::HttpStatus(status))
+            );
+            assert_eq!(
+                request_origin(&error).as_deref(),
+                Some("https://example.org:8443")
+            );
+        }
+        Ok(())
+    }
 
     #[tokio::test]
     #[tracing_test::traced_test]

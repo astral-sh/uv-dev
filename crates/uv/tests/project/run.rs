@@ -5079,11 +5079,11 @@ fn run_remote_requirements_offline_redacts_credentials() -> Result<()> {
     uv_snapshot!(context.filters(), context.run()
         .arg("--offline")
         .arg("--with-requirements")
-        .arg("http://username:password@example.com/requirements.txt")
+        .arg("http://username:password@example.com/requirements.txt?ticket=secret#private")
         .arg(script.as_os_str()), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Network connectivity is disabled, but a remote requirements file was requested: http://username:****@example.com/requirements.txt
+    error: Network connectivity is disabled, but a remote requirements file was requested: http://example.com/requirements.txt
     ");
 
     Ok(())
@@ -5108,7 +5108,7 @@ async fn run_remote_pep723_requirements_fetch_error_does_not_leak_credentials() 
     script.write_str("print('hello')")?;
 
     let url = format!(
-        "http://username:password@{}/requirements.py",
+        "http://username:password@{}/requirements.py?ticket=secret#private",
         server.address()
     );
 
