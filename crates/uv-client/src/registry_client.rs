@@ -1378,6 +1378,7 @@ impl RegistryClient {
             // fetch the file from the remote zip.
             let read_metadata_range_request = |response: Response, _: &mut RetryState| {
                 async {
+                    let response_url = SafeUrl::ref_cast(response.url()).to_report_url();
                     let mut reader = AsyncHttpRangeReader::from_head_response(
                         self.uncached_client(url).clone(),
                         response,
@@ -1385,7 +1386,7 @@ impl RegistryClient {
                         headers.clone(),
                     )
                     .await
-                    .map_err(|err| ErrorKind::AsyncHttpRangeReader(url.to_report_url(), err))?;
+                    .map_err(|err| ErrorKind::AsyncHttpRangeReader(response_url, err))?;
                     trace!("Getting metadata for `{filename}` by range request");
                     let metadata =
                         wheel_metadata_from_remote_zip(filename, url, &mut reader).await?;
@@ -1452,6 +1453,7 @@ impl RegistryClient {
         // Stream the file, searching for the METADATA.
         let read_metadata_stream = |response: Response, _: &mut RetryState| {
             async {
+                let response_url = SafeUrl::from_url(response.url().clone());
                 let reader = response
                     .bytes_stream()
                     .map_err(|err| distribution_read_error(err, self.read_timeout()))
@@ -1459,7 +1461,7 @@ impl RegistryClient {
 
                 let metadata = read_metadata_async_stream(filename, reader)
                     .await
-                    .map_err(|err| ErrorKind::from_remote_metadata(url.clone(), err))?;
+                    .map_err(|err| ErrorKind::from_remote_metadata(response_url, err))?;
                 prepare_metadata(metadata)
             }
             .instrument(info_span!("read_metadata_stream", wheel = %filename))

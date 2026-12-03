@@ -7,7 +7,7 @@ pub use base_client::{
 pub use cached_client::{CacheControl, CachedClient, CachedClientError, DataWithCachePolicy};
 pub use error::{
     Error, ErrorKind, ProblemDetails, RequestFailureKind, WrappedReqwestError,
-    distribution_read_error,
+    distribution_read_error, request_origin,
 };
 pub use file_hash::FileHashError;
 pub use flat_index::{FlatIndexClient, FlatIndexEntries, FlatIndexEntry, FlatIndexError};

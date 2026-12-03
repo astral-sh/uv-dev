@@ -9,7 +9,7 @@ use uv_configuration::BuildOptions;
 use uv_distribution::{DistributionDatabase, Reporter};
 use uv_distribution_types::{
     BuiltDist, Dist, IndexCapabilities, IndexLocations, IndexMetadata, IndexMetadataRef, IndexUrl,
-    InstalledDist, MinimumLibcVersion, RequestedDist, RequiresPython, VariantsJsonContent,
+    InstalledDist, MinimumLibcVersion, Name, RequestedDist, RequiresPython, VariantsJsonContent,
     VerbatimFile,
 };
 use uv_normalize::PackageName;
@@ -321,7 +321,7 @@ impl<Context: BuildContext> ResolverProvider for DefaultResolverProvider<'_, Con
                     // resolver reject the candidate and backtrack; other client errors abort resolution.
                     match self.classify_metadata_error(client, dist.index()) {
                         Ok(reason) => Ok(MetadataResponse::Unavailable(reason)),
-                        Err(error) => Err(error.into()),
+                        Err(error) => Err(error.with_package(dist.name().clone()).into()),
                     }
                 }
                 uv_distribution::Error::WheelMetadataVersionMismatch { .. } => {
