@@ -10,18 +10,20 @@ use uv_cache_info::Timestamp;
 use uv_configuration::{BuildOptions, Reinstall};
 use uv_distribution::{
     BuiltWheelIndex, HttpArchivePointer, PathArchivePointer, RegistryWheelIndex,
-    check_supported_wheel_variant, check_wheel_variant_compatibility,
+    check_supported_wheel_variant, check_wheel_variant_compatibility, supported_variant_properties,
 };
 use uv_distribution_filename::WheelFilename;
 use uv_distribution_types::{
     BuiltDist, CachedDirectUrlDist, CachedDist, ConfigSettings, Dist, Error, ExtraBuildRequires,
     ExtraBuildVariables, Hashed, IndexLocations, InstalledDist, Name, PackageConfigSettings,
     RequirementSource, Resolution, ResolvedDist, SourceDist, SupportedVariantProperties,
+    VariantsJsonContent,
 };
 use uv_fs::Simplified;
 use uv_normalize::PackageName;
 use uv_pep508::VerbatimUrl;
 use uv_platform_tags::{AbiTag, IncompatibleTag, LanguageTag, PlatformTag, TagCompatibility, Tags};
+use uv_preview::PreviewFeature;
 use uv_pypi_types::VerbatimParsedUrl;
 use uv_python_interpreter::PythonEnvironment;
 use uv_redacted::SafeUrl;
@@ -388,10 +390,18 @@ impl<'a> Planner<'a> {
                                 );
                             }
                             RequirementSatisfaction::Satisfied => {
-                                // TODO(konsti): Reinstall if the resolver selected a different
-                                // wheel variant, even when the installed variant is compatible.
-                                debug!("Requirement already installed: {installed}");
-                                continue;
+                                if !uv_preview::is_enabled(PreviewFeature::WheelVariants)
+                                    || matches_installed_variant(
+                                        installed,
+                                        dist,
+                                        tags,
+                                        variants_target,
+                                    )
+                                {
+                                    debug!("Requirement already installed: {installed}");
+                                    continue;
+                                }
+                                debug!("Cannot reuse the installed wheel for {installed}");
                             }
                             RequirementSatisfaction::OutOfDate => {
                                 debug!("Requirement installed, but not fresh: {installed}");
@@ -573,9 +583,6 @@ impl<'a> Planner<'a> {
                                             build_info,
                                             path: cache.archive(&archive.id).into_boxed_path(),
                                         };
-                                        // TODO(konsti): Recheck installed variants too. A driver
-                                        // change can make a wheel already in the environment
-                                        // incompatible even when its platform tags still match.
                                         check_wheel_variant_compatibility(
                                             &cached_dist.filename,
                                             &cached_dist.path,
@@ -830,6 +837,37 @@ impl<'a> Planner<'a> {
             extraneous,
         })
     }
+}
+
+/// Whether the installed variant matches the selection and remains compatible with the target.
+fn matches_installed_variant(
+    installed: &InstalledDist,
+    selected: &ResolvedDist,
+    tags: &Tags,
+    variants_target: Option<&SupportedVariantProperties>,
+) -> bool {
+    let ResolvedDist::Installable { dist, .. } = selected else {
+        return true;
+    };
+    let path = installed.install_path().join("variant.json");
+    let label = match dist.as_ref() {
+        Dist::Built(wheel) => wheel.wheel_filename().variant(),
+        Dist::Source(_) => None,
+    };
+    let Some(label) = label else {
+        return !path.is_file();
+    };
+    let Ok(contents) = fs_err::read(path) else {
+        return false;
+    };
+    let Ok(metadata) = VariantsJsonContent::from_wheel(&contents, label) else {
+        return false;
+    };
+    let supported =
+        supported_variant_properties(&metadata, tags.python_platform(), variants_target);
+    metadata
+        .unsupported_variant_properties(label, &supported)
+        .is_none()
 }
 
 /// Returns `true` if the given distribution is a seed package.

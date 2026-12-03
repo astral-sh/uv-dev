@@ -53,7 +53,8 @@ fn sync() -> Result<()> {
     Ok(())
 }
 
-/// Frozen sync uses the local metadata file pinned in the lock.
+/// Frozen sync replaces the installed wheel when the lock or the target selects a different
+/// variant of the same version.
 #[test]
 fn sync_locked_wheel_variants() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -90,7 +91,30 @@ fn sync_locked_wheel_variants() -> Result<()> {
         .build();
     context.temp_dir.child(filename).write_binary(&wheel)?;
 
+    // The ordinary lock must replace even a compatible installed variant.
     context.lock().assert().success();
+    context
+        .pip_install()
+        .args(["--preview-features", "wheel-variants", "ok"])
+        .env(EnvVars::NV_VARIANT_PROVIDER_FORCE_CUDA_DRIVER_VERSION, "12")
+        .assert()
+        .success();
+    let installed = context
+        .site_packages()
+        .join("ok-1.0.0.dist-info/variant.json");
+    assert!(installed.is_file());
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--preview-features", "wheel-variants"])
+        .env(EnvVars::NV_VARIANT_PROVIDER_FORCE_CUDA_DRIVER_VERSION, "12"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Uninstalled 1 package in [TIME]
+    Installed 1 package in [TIME]
+     ~ ok==1.0.0
+    ");
+    assert!(!installed.exists());
+
     // TODO(konsti): Rediscover variants when enabling the preview on an existing lock.
     uv_snapshot!(context.filters(), context.lock()
         .args(["--preview-features", "wheel-variants", "--upgrade-package", "ok"])
@@ -139,14 +163,30 @@ fn sync_locked_wheel_variants() -> Result<()> {
         .env(EnvVars::NV_VARIANT_PROVIDER_FORCE_CUDA_DRIVER_VERSION, "12"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Prepared 1 package in [TIME]
+    Uninstalled 1 package in [TIME]
     Installed 1 package in [TIME]
-     + ok==1.0.0
+     ~ ok==1.0.0
     ");
-    let installed = context
-        .site_packages()
-        .join("ok-1.0.0.dist-info/variant.json");
     assert_eq!(context.read(&installed), metadata);
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--offline", "--preview-features", "wheel-variants"])
+        .env(EnvVars::NV_VARIANT_PROVIDER_FORCE_CUDA_DRIVER_VERSION, "12"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Checked 1 package in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--offline", "--preview-features", "wheel-variants"])
+        .env(EnvVars::NV_VARIANT_PROVIDER_FORCE_CUDA_DRIVER_VERSION, "11"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Uninstalled 1 package in [TIME]
+    Installed 1 package in [TIME]
+     ~ ok==1.0.0
+    ");
+    assert!(!installed.exists());
 
     // Workspace inspection needs only package IDs, but frozen sync must reject metadata
     // whose hash no longer matches the lock.
@@ -179,17 +219,19 @@ fn sync_locked_wheel_variants() -> Result<()> {
     Ok(())
 }
 
+/// A direct wheel stays pinned when the target changes, so sync must recheck the installed
+/// variant even though its filename and version still match.
 #[test]
 fn sync_direct_variant_wheel() -> Result<()> {
     let context = uv_test::test_context!("3.12");
     let metadata = json!({
         "$schema": PEP_825_SCHEMA,
         "default-priorities": { "namespace": ["x86_64"] },
-        "variants": { "null": {} }
+        "variants": { "v2": { "x86_64": { "level": ["v2"] } } }
     })
     .to_string();
     let (filename, wheel) = WheelBuilder::new(&"ok".parse()?, &"1.0.0".parse()?)
-        .variant(&"null".parse()?, &metadata)
+        .variant(&"v2".parse()?, &metadata)
         .build();
     context.temp_dir.child(&filename).write_binary(&wheel)?;
     context
@@ -218,11 +260,26 @@ fn sync_direct_variant_wheel() -> Result<()> {
     ----- stderr -----
     error: Package `ok` resolved to a wheel variant, which pylock.toml export does not support
     ");
-    uv_snapshot!(context.filters(), context.sync().arg("--frozen"), @"
+    let target = context.temp_dir.child("target.toml");
+    target.write_str(indoc! {r#"
+        [x86_64]
+        level = ["v2"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--variants-target", "target.toml"]), @"
     exit_code: 0 (success)
     ----- stderr -----
     Installed 1 package in [TIME]
-     + ok==1.0.0 (from file://[TEMP_DIR]/ok-1.0.0-py3-none-any-null.whl)
+     + ok==1.0.0 (from file://[TEMP_DIR]/ok-1.0.0-py3-none-any-v2.whl)
+    ");
+
+    target.write_str("")?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--variants-target", "target.toml"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to determine installation plan
+      cause: Wheel variant `v2` requires unsupported properties: `x86_64 :: level :: v2`
     ");
     Ok(())
 }
@@ -299,9 +356,10 @@ fn lock_registry_wheel_variants() -> Result<()> {
         .temp_dir
         .child("uv.lock")
         .write_str(&lock.replace("/simple/", "/missing/"))?;
-    context.temp_dir.child("target.toml").write_str(indoc! {r#"
+    let target = context.temp_dir.child("target.toml");
+    target.write_str(indoc! {r#"
         [blas]
-        library = ["openblas"]
+        library = ["openblas", "mkl"]
     "#})?;
     let context = context.with_cache_dir("fresh-cache");
     uv_snapshot!(context.filters(), context.sync()
@@ -313,14 +371,31 @@ fn lock_registry_wheel_variants() -> Result<()> {
     Installed 1 package in [TIME]
      + ok==1.0.0
     ");
-    let installed = context.read(
-        context
-            .site_packages()
-            .join("ok-1.0.0.dist-info/variant.json"),
-    );
+    let installed = context
+        .site_packages()
+        .join("ok-1.0.0.dist-info/variant.json");
     assert_eq!(
-        serde_json::from_str::<Value>(&installed)?["variants"],
+        serde_json::from_str::<Value>(&context.read(&installed))?["variants"],
         json!({ "openblas": { "blas": { "library": ["openblas"] } } })
+    );
+
+    target.write_str(indoc! {r#"
+        [blas]
+        library = ["mkl", "openblas"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--preview-features", "wheel-variants"])
+        .args(["--variants-target", "target.toml"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Uninstalled 1 package in [TIME]
+    Installed 1 package in [TIME]
+     ~ ok==1.0.0
+    ");
+    assert_eq!(
+        serde_json::from_str::<Value>(&context.read(&installed))?["variants"],
+        json!({ "mkl": { "blas": { "library": ["mkl"] } } })
     );
     Ok(())
 }
