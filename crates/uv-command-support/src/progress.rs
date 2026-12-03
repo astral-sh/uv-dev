@@ -1,8 +1,8 @@
 mod event;
 
-use event::TransferStatus;
+use event::{AttemptStatus, TransferStatus};
 pub use event::{
-    AttemptStatus, PackageIdentity, PackageProgress, PackageStatus, PackageSubject, ProgressEvent,
+    PackageIdentity, PackageProgress, PackageStatus, PackageSubject, ProgressEvent,
     ResolutionProgress, TransferSubject, emit_jsonl_progress,
 };
 use std::time::{Duration, Instant};
