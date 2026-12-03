@@ -2223,7 +2223,7 @@ fn required_version_error(
     package_version: &uv_pep440::Version,
 ) -> anyhow::Error {
     #[cfg(feature = "self-update")]
-    let hint = {
+    let hint = if commands::standalone::is_managed() {
         // If the required version range includes a lower bound that's higher than the current
         // version, suggest `uv self update`.
         let ranges = release_specifiers_to_ranges(required_version.specifiers().clone());
@@ -2246,6 +2246,8 @@ fn required_version_error(
         } else {
             String::new()
         }
+    } else {
+        String::new()
     };
     #[cfg(not(feature = "self-update"))]
     let hint = "";

@@ -309,7 +309,7 @@ impl ResolvedVersion {
             archive: ReleaseArchive {
                 urls: artifact_urls,
                 format: archive_format,
-                sha256: None,
+                checksum: None,
             },
         })
     }
@@ -344,6 +344,14 @@ pub enum Error {
 
     #[error("Expected a SHA-256 checksum in the release metadata")]
     MissingChecksum,
+
+    #[error("Invalid SHA-256 sidecar for {filename} at {url}")]
+    InvalidChecksum {
+        filename: String,
+        url: Box<SafeUrl>,
+        #[source]
+        source: Option<uv_pypi_types::HashError>,
+    },
 
     #[error("SHA-256 checksum mismatch for {url}: expected {expected}, got {actual}")]
     ChecksumMismatch {
@@ -665,7 +673,7 @@ fn check_version_match(
             archive: ReleaseArchive {
                 urls: binary.mirror_urls(canonical_url)?,
                 format: archive_format,
-                sha256: artifact.sha256.clone(),
+                checksum: artifact.sha256.clone().map(archive::Checksum::Sha256),
             },
         }));
     }
