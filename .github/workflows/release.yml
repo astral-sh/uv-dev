@@ -57,9 +57,9 @@ jobs:
     permissions:
       contents: read
     outputs:
-      val: ${{ steps.plan.outputs.manifest }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
       artifact: ${{ steps.upload.outputs.artifact-id }}
-      tag: ${{ steps.release-tag.outputs.tag }}
+      tag: ${{ steps.plan.outputs.tag }}
       tag-flag: ${{ !inputs.dry-run && format('--tag={0}', steps.release-tag.outputs.tag) || '' }}
       publishing: ${{ !inputs.dry-run }}
       assemble-release-artifacts: ${{ github.repository == 'astral-sh/uv' && github.ref == 'refs/heads/main' }}
@@ -99,7 +99,7 @@ jobs:
           uv run --only-dev dist "${dist_args[@]}" --output-format=json > plan-dist-manifest.json
           echo "dist ran successfully"
           cat plan-dist-manifest.json
-          echo "manifest=$(uv run --only-group=jaq jaq -c "." plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
+          uv run --only-group=jaq jaq -r '"tag=\(.announcement_tag)\nprerelease=\(.announcement_is_prerelease)"' plan-dist-manifest.json >> "$GITHUB_OUTPUT"
         env:
           PUBLISHING: ${{ !inputs.dry-run }}
           RELEASE_TAG: ${{ steps.release-tag.outputs.tag }}
@@ -114,8 +114,6 @@ jobs:
     needs:
       - plan
     uses: $/.github/workflows/build-release-binaries.yml
-    with:
-      plan: ${{ needs.plan.outputs.val }}
     secrets: inherit
     permissions:
       "contents": "read"
@@ -125,7 +123,8 @@ jobs:
       - plan
     uses: $/.github/workflows/build-docker.yml
     with:
-      plan: ${{ needs.plan.outputs.val }}
+      version: ${{ needs.plan.outputs.tag }}
+      dry-run: ${{ inputs.dry-run }}
     secrets: inherit
     permissions:
       "contents": "read"
@@ -138,8 +137,6 @@ jobs:
       - release-gate
     if: ${{ needs.plan.outputs.assemble-release-artifacts == 'true' }}
     uses: $/.github/workflows/sign-release-binaries.yml
-    with:
-      plan: ${{ needs.plan.outputs.val }}
     secrets: inherit
     permissions:
       contents: read
@@ -341,10 +338,9 @@ jobs:
       - finalize-dist-manifest
       - release-gate
       - assemble-release-artifacts
-    if: ${{ !fromJson(needs.plan.outputs.val).announcement_is_prerelease || fromJson(needs.plan.outputs.val).publish_prereleases }}
+    if: ${{ needs.plan.outputs.prerelease == 'false' }}
     uses: $/.github/workflows/publish-pypi.yml
     with:
-      plan: ${{ needs.plan.outputs.val }}
       uv-wheels: ${{ needs.assemble-release-artifacts.outputs.uv-wheels }}
       uv-build-wheels: ${{ needs.assemble-release-artifacts.outputs.uv-build-wheels }}
       uv-sdist: ${{ needs.assemble-release-artifacts.outputs.uv-sdist }}
@@ -361,10 +357,8 @@ jobs:
       - finalize-dist-manifest
       - release-gate
       - publish-pypi # DIRTY: see #16989
-    if: ${{ !fromJson(needs.plan.outputs.val).announcement_is_prerelease || fromJson(needs.plan.outputs.val).publish_prereleases }}
+    if: ${{ needs.plan.outputs.prerelease == 'false' }}
     uses: $/.github/workflows/publish-crates.yml
-    with:
-      plan: ${{ needs.plan.outputs.val }}
     secrets: inherit
     # publish jobs get escalated permissions
     permissions:
@@ -454,12 +448,12 @@ jobs:
       id-token: write
     uses: $/.github/workflows/publish-docs.yml
     with:
-      plan: ${{ needs.plan.outputs.val }}
+      version: ${{ needs.plan.outputs.tag }}
     secrets: inherit
 
   publish-versions:
     needs:
-      - plan
+      - finalize-dist-manifest
       - publish-github
     if: ${{ always() && needs.publish-github.result == 'success' }}
     permissions:
@@ -467,7 +461,7 @@ jobs:
       id-token: write # for the credential broker
     uses: $/.github/workflows/publish-versions.yml
     with:
-      plan: ${{ needs.plan.outputs.val }}
+      manifest: ${{ needs.finalize-dist-manifest.outputs.val }}
     secrets: inherit
 
   publish-mirror:
@@ -479,7 +473,8 @@ jobs:
     if: ${{ always() && needs.publish-github.result == 'success' && needs.assemble-release-artifacts.result == 'success' }}
     uses: $/.github/workflows/publish-mirror.yml
     with:
-      plan: ${{ needs.plan.outputs.val }}
+      version: ${{ needs.plan.outputs.tag }}
+      prerelease: ${{ fromJSON(needs.plan.outputs.prerelease) }}
       github-artifacts: ${{ needs.finalize-dist-manifest.outputs.github-artifacts }}
     secrets: inherit
     permissions:

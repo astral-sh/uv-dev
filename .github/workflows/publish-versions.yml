@@ -1,13 +1,10 @@
 # Publish uv version information to the versions repository.
-#
-# Assumed to run as a subworkflow of .github/workflows/release.yml; specifically, as a post-announce
-# job within `cargo-dist`.
 name: publish-versions
 
 on:
   workflow_call:
     inputs:
-      plan:
+      manifest:
         required: true
         type: string
 
@@ -27,7 +24,7 @@ jobs:
     environment:
       name: release
     env:
-      VERSION: ${{ fromJson(inputs.plan).announcement_tag }}
+      VERSION: ${{ fromJson(inputs.manifest).announcement_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,8 +57,8 @@ jobs:
 
       - name: "Update versions"
         env:
-          PLAN: ${{ inputs.plan }}
-        run: printf '%s' "$PLAN" | uv run astral-versions/scripts/convert-cargo-dist-plan.py | uv run astral-versions/scripts/insert-versions.py --name uv
+          MANIFEST: ${{ inputs.manifest }}
+        run: printf '%s' "$MANIFEST" | uv run astral-versions/scripts/convert-cargo-dist-plan.py | uv run astral-versions/scripts/insert-versions.py --name uv
 
       - name: "Commit versions"
         working-directory: astral-versions
@@ -92,7 +89,7 @@ jobs:
             --label "automation"
 
       - name: "Merge Pull Request"
-        if: ${{ !fromJson(inputs.plan).announcement_tag_is_implicit }}
+        if: ${{ !fromJson(inputs.manifest).announcement_tag_is_implicit }}
         working-directory: astral-versions
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}

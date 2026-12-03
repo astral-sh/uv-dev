@@ -23,6 +23,11 @@ from pathlib import Path
 PACKAGES = ("uv", "uv_build")
 
 
+def archive_name(target: str) -> str:
+    extension = "zip" if target.endswith("-pc-windows-msvc") else "tar.gz"
+    return f"uv-{target}.{extension}"
+
+
 def one_file(directory: Path, pattern: str) -> Path:
     """Return the only path matching `pattern` in `directory`.
 
@@ -80,37 +85,26 @@ def assemble(
 
     `built` contains `wheels/<target>`, `sdists/<package>`, and `github-archives`.
     `signed_wheels` contains `<system>/<target>` directories; `signed_archives`
-    is flat. The JSON values in `RELEASE_PLAN`, `RELEASE_TARGETS`, `MACOS_TARGETS`,
-    and `WINDOWS_TARGETS` identify the expected archives and signed replacements.
+    is flat. The JSON values in `RELEASE_TARGETS`, `MACOS_TARGETS`, and
+    `WINDOWS_TARGETS` identify the expected archives and signed replacements.
 
     Require complete inputs, use signed replacements for macOS and Windows, and
     copy the other distributions unchanged. Missing replacements never fall back
     to the original binaries. `output` must not exist; it receives
     `wheels/<package>`, `sdists/<package>`, and `github-archives` directories.
     """
-    plan = json.loads(os.environ["RELEASE_PLAN"])
     targets = json.loads(os.environ["RELEASE_TARGETS"])
     signed_targets = {
         platform["target"]: system
         for system in ("macos", "windows")
         for platform in json.loads(os.environ[f"{system.upper()}_TARGETS"])
     }
-    releases = [release for release in plan["releases"] if release["app_name"] == "uv"]
-    if len(releases) != 1:
-        raise ValueError("Expected one uv release in the cargo-dist plan")
     archives = {}
-    for name in releases[0]["artifacts"]:
-        artifact = plan["artifacts"][name]
-        if artifact["kind"] != "executable-zip":
-            continue
-        (target,) = artifact["target_triples"]
-        if target in archives:
-            raise ValueError(f"Multiple GitHub archives for {target}")
-        archives[target] = (name, artifact["checksum"])
-    if set(archives) != set(targets) or not signed_targets.keys() <= archives.keys():
-        raise ValueError(
-            "GitHub archive targets differ from the release target inventory"
-        )
+    for target in targets:
+        name = archive_name(target)
+        archives[target] = (name, f"{name}.sha256")
+    if not signed_targets.keys() <= archives.keys():
+        raise ValueError("Signing includes targets outside the release inventory")
 
     output.mkdir()
     selected_signed_wheels = set()
@@ -157,8 +151,7 @@ def assemble(
 def main() -> None:
     """Parse the four directory arguments and assemble the release.
 
-    The calling signing workflow supplies the release plan and target matrices
-    through the environment.
+    The calling signing workflow supplies the target matrices through the environment.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("built", type=Path)
