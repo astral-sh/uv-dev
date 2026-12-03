@@ -57,6 +57,10 @@ impl uv_installer::PrepareReporter for PrepareReporter {
         self.reporter.on_build_complete(&source.color_display(), id);
     }
 
+    fn on_build_failed(&self, _source: &BuildableSource, id: usize) {
+        self.reporter.on_abandon(id);
+    }
+
     fn on_download_start(&self, name: &PackageName, size: Option<u64>) -> usize {
         self.reporter.on_download_start(name.to_string(), size)
     }
@@ -69,12 +73,20 @@ impl uv_installer::PrepareReporter for PrepareReporter {
         self.reporter.on_download_complete(id);
     }
 
+    fn on_download_failed(&self, _name: &PackageName, id: usize) {
+        self.reporter.on_abandon(id);
+    }
+
     fn on_checkout_start(&self, url: &SafeUrl, rev: &str) -> usize {
         self.reporter.on_checkout_start(url, rev)
     }
 
     fn on_checkout_complete(&self, url: &SafeUrl, rev: &str, id: usize) {
         self.reporter.on_checkout_complete(url, rev, id);
+    }
+
+    fn on_checkout_failed(&self, _url: &SafeUrl, _rev: &str, id: usize) {
+        self.reporter.on_abandon(id);
     }
 }
 

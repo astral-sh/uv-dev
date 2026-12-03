@@ -42,6 +42,8 @@ enum ProgressBarKind {
         progress: ProgressBar,
         /// The download size in bytes, if known.
         size: Option<u64>,
+        /// The operation represented by this progress bar.
+        direction: Direction,
     },
     /// A progress spinner for a task, such as a build.
     Spinner { progress: ProgressBar },
@@ -187,6 +189,24 @@ impl ProgressReporter {
         progress.finish_with_message(message);
     }
 
+    /// Clear the progress bar for a failed or cancelled attempt.
+    pub fn on_abandon(&self, id: usize) {
+        let ProgressMode::Multi { state, .. } = &self.mode else {
+            return;
+        };
+        let progress = {
+            let mut state = state.lock().unwrap();
+            let Some(progress) = state.bars.remove(&id) else {
+                return;
+            };
+            if matches!(progress, ProgressBarKind::Spinner { .. }) {
+                state.headers -= 1;
+            }
+            progress
+        };
+        progress.finish_and_clear();
+    }
+
     pub fn on_request_start(&self, direction: Direction, name: String, size: Option<u64>) -> usize {
         let ProgressMode::Multi {
             multi_progress,
@@ -266,9 +286,14 @@ impl ProgressReporter {
         }
 
         let id = state.id();
-        state
-            .bars
-            .insert(id, ProgressBarKind::Numeric { progress, size });
+        state.bars.insert(
+            id,
+            ProgressBarKind::Numeric {
+                progress,
+                size,
+                direction,
+            },
+        );
         id
     }
 
@@ -286,7 +311,7 @@ impl ProgressReporter {
         }
     }
 
-    pub fn on_request_complete(&self, direction: Direction, id: usize) {
+    pub fn on_request_complete(&self, id: usize) {
         let ProgressMode::Multi {
             state,
             multi_progress,
@@ -296,7 +321,12 @@ impl ProgressReporter {
         };
 
         let mut state = state.lock().unwrap();
-        if let ProgressBarKind::Numeric { progress, size } = state.bars.remove(&id).unwrap() {
+        if let ProgressBarKind::Numeric {
+            progress,
+            size,
+            direction,
+        } = state.bars.remove(&id).unwrap()
+        {
             if multi_progress.is_hidden()
                 && !*HAS_UV_INTERNAL__TEST_NO_CLI_PROGRESS
                 && size.is_none_or(|size| size > 1024 * 1024)
@@ -326,7 +356,7 @@ impl ProgressReporter {
     }
 
     pub fn on_download_complete(&self, id: usize) {
-        self.on_request_complete(Direction::Download, id);
+        self.on_request_complete(id);
     }
 
     pub fn on_download_start(&self, name: String, size: Option<u64>) -> usize {
@@ -338,7 +368,7 @@ impl ProgressReporter {
     }
 
     pub fn on_upload_complete(&self, id: usize) {
-        self.on_request_complete(Direction::Upload, id);
+        self.on_request_complete(id);
     }
 
     pub fn on_upload_start(&self, name: String, size: Option<u64>) -> usize {
@@ -350,7 +380,7 @@ impl ProgressReporter {
     }
 
     pub fn on_hash_complete(&self, id: usize) {
-        self.on_request_complete(Direction::Hash, id);
+        self.on_request_complete(id);
     }
 
     pub fn on_hash_start(&self, name: String, size: Option<u64>) -> usize {
