@@ -11,7 +11,7 @@ use uv_redacted::ReportUrl;
 use crate::{Requirement, RequirementSource};
 
 /// A requirement and its source for command output.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RequirementReport {
     name: PackageName,
     #[serde(skip_serializing_if = "<[ExtraName]>::is_empty")]
@@ -24,7 +24,7 @@ pub struct RequirementReport {
 }
 
 /// The project, extra, or group that activates a registry source.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(untagged)]
 enum RegistryScope {
     Project {
@@ -112,7 +112,7 @@ impl From<&Requirement> for RequirementReport {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum RequirementSourceReport {
     Registry {

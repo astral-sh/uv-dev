@@ -1,13 +1,17 @@
+use crate::check_report::Report;
 use std::fmt::Write;
 use std::time::Instant;
+use uv_configuration::ReportOutputFormat;
+use uv_preview::{Preview, PreviewFeature};
+use uv_warnings::warn_user;
 
 use anyhow::Result;
 use owo_colors::OwoColorize;
 
 use uv_cache::Cache;
 use uv_configuration::TargetTriple;
-use uv_distribution_types::{DependencyMetadata, Diagnostic, InstalledDist};
-use uv_installer::{SitePackages, SitePackagesDiagnostic};
+use uv_distribution_types::DependencyMetadata;
+use uv_installer::SitePackages;
 use uv_python_discovery::find_environment;
 use uv_python_types::{
     EnvironmentPreference, PythonArchitecture, PythonPreference, PythonRequest, PythonVersion,
@@ -20,6 +24,8 @@ use uv_resolve_operations::{resolution_markers, resolution_tags};
 
 /// Check for incompatibilities in installed packages.
 pub fn pip_check(
+    output_format: ReportOutputFormat,
+    preview: Preview,
     python_arch: Option<PythonArchitecture>,
     python: Option<&str>,
     system: bool,
@@ -30,6 +36,15 @@ pub fn pip_check(
     printer: Printer,
 ) -> Result<ExitStatus> {
     let start = Instant::now();
+
+    if matches!(output_format, ReportOutputFormat::Json)
+        && !preview.is_enabled(PreviewFeature::JsonOutput)
+    {
+        warn_user!(
+            "The `--output-format json` option is experimental and the schema may change without warning. Pass `--preview-features {}` to disable this warning.",
+            PreviewFeature::JsonOutput
+        );
+    }
 
     // Detect the current Python interpreter.
     let environment = find_environment(
@@ -44,62 +59,35 @@ pub fn pip_check(
 
     // Build the installed index.
     let site_packages = SitePackages::from_environment(&environment)?;
-    let packages: Vec<&InstalledDist> = site_packages.iter().collect();
+    let packages_checked = site_packages.iter().count();
 
-    let s = if packages.len() == 1 { "" } else { "s" };
-    writeln!(
-        printer.stderr(),
-        "{}",
-        format!(
-            "Checked {} {}",
-            format!("{} package{}", packages.len(), s).bold(),
-            format!("in {}", elapsed(start.elapsed())).dimmed()
-        )
-        .dimmed()
-    )?;
+    if matches!(output_format, ReportOutputFormat::Text) {
+        let s = if packages_checked == 1 { "" } else { "s" };
+        writeln!(
+            printer.stderr(),
+            "{}",
+            format!(
+                "Checked {} {}",
+                format!("{packages_checked} package{s}").bold(),
+                format!("in {}", elapsed(start.elapsed())).dimmed()
+            )
+            .dimmed()
+        )?;
+    }
 
     // Determine the markers and tags to use for resolution.
     let markers = resolution_markers(python_version, python_platform, environment.interpreter());
     let tags = resolution_tags(python_version, python_platform, environment.interpreter())?;
 
     // Run the diagnostics.
-    let diagnostics: Vec<SitePackagesDiagnostic> = site_packages
-        .diagnostics(&markers, &tags, dependency_metadata)?
-        .into_iter()
-        .collect();
-
-    if diagnostics.is_empty() {
-        writeln!(
-            printer.stderr(),
-            "{}",
-            "All installed packages are compatible".to_string().dimmed()
-        )?;
-
-        Ok(ExitStatus::Success)
-    } else {
-        let incompats = if diagnostics.len() == 1 {
-            "incompatibility"
-        } else {
-            "incompatibilities"
-        };
-        writeln!(
-            printer.stderr_important(),
-            "{}",
-            format!(
-                "Found {}",
-                format!("{} {}", diagnostics.len(), incompats).bold()
-            )
-            .dimmed()
-        )?;
-
-        for diagnostic in &diagnostics {
-            writeln!(
-                printer.stderr_important(),
-                "{}",
-                diagnostic.message().bold()
-            )?;
-        }
-
-        Ok(ExitStatus::Failure)
-    }
+    let diagnostics = site_packages.diagnostics(&markers, &tags, dependency_metadata)?;
+    let report = Report::new(
+        &environment,
+        &markers,
+        python_platform,
+        packages_checked,
+        diagnostics,
+    );
+    report.render(output_format, printer)?;
+    Ok(report.exit_status())
 }

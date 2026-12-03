@@ -30,7 +30,7 @@ use uv_fs::{PortablePathBuf, Simplified};
 use uv_install_operations::Changelog;
 use uv_install_operations::loggers::DefaultInstallLogger;
 use uv_install_operations::report::{PackageChangesReport, SchemaReport};
-use uv_lock::{Installable, Lock, PythonReport};
+use uv_lock::{EnvironmentReport, Installable, Lock};
 use uv_lock_operations::{
     DiscoveredProject, FrozenWorkspace, LockError, LockMismatchReason, LockMode, LockOperation,
     LockResult, LockTarget, MissingLockfileSource,
@@ -910,23 +910,6 @@ impl SyncAction {
     }
 }
 
-#[derive(Serialize, Debug)]
-struct EnvironmentReport {
-    /// The path to the environment.
-    path: PortablePathBuf,
-    /// The Python interpreter for the environment.
-    python: PythonReport,
-}
-
-impl From<&PythonEnvironment> for EnvironmentReport {
-    fn from(env: &PythonEnvironment) -> Self {
-        Self {
-            python: PythonReport::from(env.interpreter()),
-            path: env.root().into(),
-        }
-    }
-}
-
 impl From<&SyncEnvironment> for EnvironmentReport {
     fn from(env: &SyncEnvironment) -> Self {
         let report = Self::from(&**env);
@@ -937,19 +920,6 @@ impl From<&SyncEnvironment> for EnvironmentReport {
         } else {
             report
         }
-    }
-}
-
-impl EnvironmentReport {
-    /// Set the path for this environment report.
-    #[must_use]
-    fn with_path(mut self, path: PortablePathBuf) -> Self {
-        if let Ok(python_path) = self.python.path().strip_prefix(self.path) {
-            let new_path = path.as_ref().to_path_buf().join(python_path);
-            self.python = self.python.with_path(new_path.as_path().into());
-        }
-        self.path = path;
-        self
     }
 }
 
@@ -1009,7 +979,7 @@ impl SyncReport {
 
         let message = format!(
             "{action} {target} environment at: {path}",
-            path = environment.path.user_display().cyan(),
+            path = environment.path().user_display().cyan(),
         );
         if *dry_run {
             return Some(message.dimmed().to_string());

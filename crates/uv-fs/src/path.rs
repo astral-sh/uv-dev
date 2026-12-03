@@ -546,7 +546,7 @@ pub fn verbatim_path(path: &Path) -> Cow<'_, Path> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortablePath<'a>(&'a Path);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PortablePathBuf(Box<Path>);
 
 #[cfg(feature = "schemars")]

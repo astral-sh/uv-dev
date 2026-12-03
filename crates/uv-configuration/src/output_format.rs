@@ -51,13 +51,14 @@ pub enum PipInstallFormat {
     Json,
 }
 
+/// The output format for command reports such as `uv lock` and `uv pip check`.
 #[derive(Debug, Default, Clone, Copy)]
 #[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
-pub enum LockOutputFormat {
+pub enum ReportOutputFormat {
     /// Display the result in a human-readable format.
     #[default]
     Text,
-    /// Display the lock operation result as JSON.
+    /// Display the result as JSON.
     Json,
 }
 

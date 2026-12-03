@@ -4,7 +4,7 @@ use memchr::memchr;
 use thiserror::Error;
 
 use uv_platform_tags::{
-    AbiTag, IncompatibleTag, LanguageTag, ParseAbiTagError, ParseLanguageTagError,
+    AbiTag, CompressedTags, IncompatibleTag, LanguageTag, ParseAbiTagError, ParseLanguageTagError,
     ParsePlatformTagError, PlatformTag, TagCompatibility, Tags,
 };
 
@@ -40,29 +40,42 @@ impl ExpandedTags {
             .any(|tag| compatible_tags.is_compatible(tag.compressed_tags()))
     }
 
-    /// Return the Python tags in this expanded tag set.
+    // Incomplete rows cannot establish compatibility or explain an incompatibility.
+    fn complete_tags(&self) -> impl Iterator<Item = &WheelTag> + Clone {
+        self.0.iter().filter(|tag| {
+            !tag.python_tags().is_empty()
+                && !tag.abi_tags().is_empty()
+                && !tag.platform_tags().is_empty()
+        })
+    }
+
+    /// Return only rows with a recognized Python, ABI, and platform component.
+    pub fn complete_rows(&self) -> impl Iterator<Item = CompressedTags<'_>> {
+        self.complete_tags().map(WheelTag::compressed_tags)
+    }
+
+    /// Return the Python tags from complete rows in this expanded tag set.
     pub fn python_tags(&self) -> impl Iterator<Item = &LanguageTag> {
-        self.0.iter().flat_map(WheelTag::python_tags)
+        self.complete_tags().flat_map(WheelTag::python_tags)
     }
 
-    /// Return the ABI tags in this expanded tag set.
+    /// Return the ABI tags from complete rows in this expanded tag set.
     pub fn abi_tags(&self) -> impl Iterator<Item = &AbiTag> + Clone {
-        self.0.iter().flat_map(WheelTag::abi_tags)
+        self.complete_tags().flat_map(WheelTag::abi_tags)
     }
 
-    /// Return the platform tags in this expanded tag set.
+    /// Return the platform tags from complete rows in this expanded tag set.
     pub fn platform_tags(&self) -> impl Iterator<Item = &PlatformTag> + Clone {
-        self.0.iter().flat_map(WheelTag::platform_tags)
+        self.complete_tags().flat_map(WheelTag::platform_tags)
     }
 
     /// Return the [`TagCompatibility`] of the wheel with the given tags
     pub fn compatibility(&self, compatible_tags: &Tags) -> TagCompatibility {
-        if let [tag] = self.0.as_slice() {
+        if let [tag @ WheelTag::Small { .. }] = self.0.as_slice() {
             return tag.compatibility(compatible_tags);
         }
 
-        self.0
-            .iter()
+        self.complete_tags()
             .map(|tag| tag.compatibility(compatible_tags))
             .max()
             .unwrap_or(TagCompatibility::Incompatible(IncompatibleTag::Invalid))

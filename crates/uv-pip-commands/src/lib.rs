@@ -5,6 +5,7 @@ use uv_configuration::HashCheckingMode;
 pub use pylock::PylockResolutionError;
 
 pub mod check;
+mod check_report;
 pub mod compile;
 pub mod freeze;
 pub mod install;
