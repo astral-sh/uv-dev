@@ -4,7 +4,7 @@ mod failure;
 
 use anyhow::Result;
 use uv_cli::{Cli, JsonlCommand};
-use uv_command_support::report::{FailureKind, JsonlOutcome, PendingReport, ReportProducer};
+use uv_command_support::report::{CommandFailure, JsonlOutcome, PendingReport, ReportProducer};
 use uv_command_support::{ExitStatus, Printer, UvError};
 
 pub(crate) struct Stream {
@@ -38,17 +38,13 @@ impl Stream {
             // Checks can complete with findings (e.g., incompatible packages or vulnerabilities).
             Ok(ExitStatus::Success) => (ExitStatus::Success, None),
             Ok(ExitStatus::Failure) if command.reports_findings => (ExitStatus::Failure, None),
-            Ok(status) => (*status, Some(FailureKind::CommandFailed)),
+            Ok(status) => (*status, Some(CommandFailure::unclassified())),
             Err(error) => {
                 let status = error.exit_status();
-                let kind = failure::classify(error);
-                let finding = command.reports_findings
-                    && data.is_some()
-                    && matches!(
-                        kind,
-                        FailureKind::LockfileOutOfDate | FailureKind::EnvironmentOutOfDate
-                    );
-                (status, (!finding).then_some(kind))
+                let failure = failure::classify(error);
+                let finding =
+                    command.reports_findings && data.is_some() && failure.is_out_of_date();
+                (status, (!finding).then_some(failure))
             }
         };
 
@@ -56,9 +52,11 @@ impl Stream {
         let exit_code = if missing { ExitStatus::Error } else { status }.code();
         let outcome = match (data, failure) {
             (Some(data), None) => JsonlOutcome::Completed { exit_code, data },
-            (data, kind) => {
-                JsonlOutcome::failed(exit_code, kind.unwrap_or(FailureKind::CommandFailed), data)
-            }
+            (data, error) => JsonlOutcome::Failed {
+                exit_code,
+                error: error.unwrap_or_else(CommandFailure::unclassified),
+                data,
+            },
         };
         outcome.write(
             printer,

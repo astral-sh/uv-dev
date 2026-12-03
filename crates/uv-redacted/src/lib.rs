@@ -349,6 +349,11 @@ impl<P: SerializationPolicy> SafeUrl<P> {
         self.0.as_str()
     }
 
+    /// The HTTP(S) origin for reporting a server without credentials or resource paths.
+    pub fn http_origin(&self) -> Option<String> {
+        matches!(self.scheme(), "http" | "https").then(|| self.0.origin().ascii_serialization())
+    }
+
     /// Return the scheme, without the trailing colon.
     pub fn scheme(&self) -> &str {
         self.0.scheme()

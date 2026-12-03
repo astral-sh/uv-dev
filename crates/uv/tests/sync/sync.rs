@@ -2284,7 +2284,7 @@ fn sync_jsonl_offline_resolution() -> Result<()> {
         .args(["--offline", "--no-progress", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
     exit_code: 1 (failure)
     ----- stdout -----
-    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"offline-cache-miss","message":"Required data is unavailable in the offline cache"}}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"offline-cache-miss","package":"example","message":"Required data is unavailable in the offline cache for package `example`"}}
 
     ----- stderr -----
     error: Failed to download `example @ https://example.org/example-1.0-py3-none-any.whl`
@@ -2327,7 +2327,7 @@ fn sync_jsonl_offline_installation() -> Result<()> {
         .args(["--offline", "--frozen", "--no-progress", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
     exit_code: 1 (failure)
     ----- stdout -----
-    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"offline-cache-miss","message":"Required data is unavailable in the offline cache"}}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"offline-cache-miss","package":"example","message":"Required data is unavailable in the offline cache for package `example`"}}
 
     ----- stderr -----
     error: Failed to download `example==1.0`
@@ -2365,7 +2365,7 @@ async fn sync_jsonl_invalid_python_catalog() -> Result<()> {
         .args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
     exit_code: 2 (failure)
     ----- stdout -----
-    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","message":"The server returned an invalid response"}}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","origin":"http://[LOCALHOST]","message":"The server returned an invalid response at http://[LOCALHOST]"}}
 
     ----- stderr -----
     error: Unable to parse the JSON Python download list at `http://[LOCALHOST]/downloads.json`
@@ -2415,7 +2415,7 @@ async fn sync_jsonl_rejected_redirect_status() -> Result<()> {
         .env(EnvVars::UV_HTTP_RETRIES, "0"), @r#"
     exit_code: 2 (failure)
     ----- stdout -----
-    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","message":"The server returned an invalid response"}}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","package":"unavailable-package","origin":"http://[SERVER]","message":"The server returned an invalid response at http://[SERVER] for package `unavailable-package`"}}
 
     ----- stderr -----
     error: Failed to fetch: http://[INDEX]/simple/unavailable-package/
@@ -2451,11 +2451,125 @@ async fn sync_jsonl_failed_index_request() -> Result<()> {
         .env(EnvVars::UV_HTTP_RETRIES, "0"), @r#"
     exit_code: 2 (failure)
     ----- stdout -----
-    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"http-error","http_status":500,"message":"The server returned an HTTP error"}}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"http-error","http_status":500,"package":"unavailable-package","origin":"http://[LOCALHOST]","message":"The server returned HTTP 500 at http://[LOCALHOST] for package `unavailable-package`"}}
 
     ----- stderr -----
     error: Failed to fetch: http://[LOCALHOST]/simple/unavailable-package/
       cause: HTTP status server error (500 Internal Server Error) for url (http://[LOCALHOST]/simple/unavailable-package/)
+    "#);
+    Ok(())
+}
+
+/// A failed metadata request belongs to the build dependency being resolved.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn sync_jsonl_build_dependency_metadata_request() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/simple/backend/"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"<a href="/backend-1.0-py3-none-any.whl" data-core-metadata="true">backend-1.0-py3-none-any.whl</a>"#,
+            "text/html",
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/backend-1.0-py3-none-any.whl.metadata"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [build-system]
+        requires = ["backend"]
+        build-backend = "backend"
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .arg("--index-url").arg(format!("{}/simple", server.uri()))
+        .args(["--no-progress", "--output-format", "jsonl", "--preview-features", "jsonl"])
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"http-error","http_status":503,"package":"backend","origin":"http://[LOCALHOST]","message":"The server returned HTTP 503 at http://[LOCALHOST] for package `backend`"}}
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to build `project @ file://[TEMP_DIR]/`
+      cause: Failed to resolve requirements from `build-system.requires`
+      cause: No solution found when resolving: `backend`
+      cause: Failed to fetch: http://[LOCALHOST]/backend-1.0-py3-none-any.whl.metadata
+      cause: HTTP status server error (503 Service Unavailable) for url (http://[LOCALHOST]/backend-1.0-py3-none-any.whl.metadata)
+    "#);
+    Ok(())
+}
+
+/// A nested wheel download failed after resolving the build requirements of the project.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn sync_jsonl_build_dependency_request() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/simple/backend/"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"<a href="/backend-1.0-py3-none-any.whl" data-core-metadata="true">backend-1.0-py3-none-any.whl</a>"#,
+            "text/html",
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/backend-1.0-py3-none-any.whl.metadata"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string("Metadata-Version: 2.1\nName: backend\nVersion: 1.0\n"),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/backend-1.0-py3-none-any.whl"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [build-system]
+        requires = ["backend"]
+        build-backend = "backend"
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .arg("--index-url").arg(format!("{}/simple", server.uri()))
+        .args(["--no-progress", "--output-format", "jsonl", "--preview-features", "jsonl"])
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"http-error","http_status":503,"package":"backend","origin":"http://[LOCALHOST]","message":"The server returned HTTP 503 at http://[LOCALHOST] for package `backend`"}}
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to build `project @ file://[TEMP_DIR]/`
+      cause: Failed to install requirements from `build-system.requires`
+      cause: Failed to download `backend==1.0`
+      cause: Failed to fetch: http://[LOCALHOST]/backend-1.0-py3-none-any.whl
+      cause: HTTP status server error (503 Service Unavailable) for url (http://[LOCALHOST]/backend-1.0-py3-none-any.whl)
     "#);
     Ok(())
 }
@@ -2489,7 +2603,7 @@ async fn sync_jsonl_malformed_index_response() -> Result<()> {
         .env(EnvVars::UV_HTTP_RETRIES, "0"), @r#"
     exit_code: 1 (failure)
     ----- stdout -----
-    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"invalid-response","message":"The server returned an invalid response"}}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"invalid-response","package":"unavailable-package","origin":"http://[LOCALHOST]","message":"The server returned an invalid response at http://[LOCALHOST] for package `unavailable-package`"}}
 
     ----- stderr -----
     error: Received some unexpected JSON from `http://[LOCALHOST]/simple/unavailable-package/`

@@ -19,7 +19,7 @@ use uv_pep440::{Version, VersionSpecifiers};
 use uv_platform_tags::Platform;
 use uv_pypi_types::{HashAlgorithm, HashDigest};
 use uv_python_types::PythonVariant;
-use uv_redacted::SafeUrl;
+use uv_redacted::{ReportUrl, SafeUrl};
 use uv_types::AnyErrorBuild;
 
 #[derive(Debug, Clone, Copy)]
@@ -63,7 +63,10 @@ pub enum Error {
     #[error(transparent)]
     ClientBuild(#[from] uv_client::ClientBuildError),
     #[error("Failed to read the wheel response")]
-    ReadWheelResponse(#[source] std::io::Error),
+    ReadWheelResponse {
+        url: Box<ReportUrl>,
+        source: std::io::Error,
+    },
 
     // Cache writing error
     #[error("Failed to read from the distribution cache")]
@@ -345,7 +348,7 @@ impl Error {
             Self::Reqwest(error) => error.is_user_failure(),
             Self::Client(error) => error.is_user_failure(),
             Self::ClientBuild(error) => error.is_user_failure(),
-            Self::ReadWheelResponse(_)
+            Self::ReadWheelResponse { .. }
             | Self::CacheRead(_)
             | Self::CacheWrite(_)
             | Self::CacheLock(_)
