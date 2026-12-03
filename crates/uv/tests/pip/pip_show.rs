@@ -628,6 +628,188 @@ fn show_files() {
     ");
 }
 
+/// An installation without a file list still has metadata, and other packages can have a list.
+#[test]
+#[cfg(feature = "test-python")]
+fn show_files_without_record() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let packages = ChildPath::new(context.site_packages());
+    packages
+        .child("first-1.0.dist-info/METADATA")
+        .write_str("Metadata-Version: 2.1\nName: first\nVersion: 1.0\n")?;
+    let last = packages.child("last-1.0.dist-info");
+    last.child("METADATA")
+        .write_str("Metadata-Version: 2.1\nName: last\nVersion: 1.0\n")?;
+    last.child("RECORD").write_str("last.py,,\n")?;
+    last.child("installed-files.txt")
+        .write_str("../obsolete.py\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_show().args(["first", "last", "--files"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Name: first
+    Version: 1.0
+    Location: [SITE_PACKAGES]/
+    Requires:
+    Required-by:
+    Files:
+    Cannot locate RECORD or installed-files.txt
+    ---
+    Name: last
+    Version: 1.0
+    Location: [SITE_PACKAGES]/
+    Requires:
+    Required-by:
+    Files:
+      last.py
+    ");
+    Ok(())
+}
+
+/// Quoted CSV filenames can contain line breaks that look like additional metadata fields.
+#[test]
+#[cfg(feature = "test-python")]
+fn show_files_control_characters() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let metadata = ChildPath::new(context.site_packages()).child("package-1.0.dist-info");
+    metadata
+        .child("METADATA")
+        .write_str("Metadata-Version: 2.1\nName: package\nVersion: 1.0\n")?;
+    metadata
+        .child("RECORD")
+        .write_str("ordinary.py,,\n\"file.py\nRequired-by: injected\",,\n\"before\rafter\",,\nansi-\x1b[31mred,,\n")?;
+    // Keep backslash escapes visible in the snapshot.
+    let mut filters = context.filters();
+    filters.retain(|(_, replacement)| *replacement != "/$1");
+    uv_snapshot!(filters, context.pip_show().args(["package", "--files"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Name: package
+    Version: 1.0
+    Location: [SITE_PACKAGES]/
+    Requires:
+    Required-by:
+    Files:
+      ordinary.py
+      "file.py\nRequired-by: injected"
+      "before\rafter"
+      "ansi-\u{1b}[31mred"
+    "#);
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "test-python")]
+fn show_files_single_file_egg_info() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    ChildPath::new(context.site_packages())
+        .child("legacy-1.0.egg-info")
+        .write_str("Metadata-Version: 1.1\nName: legacy\nVersion: 1.0\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_show().args(["legacy", "--files"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Name: legacy
+    Version: 1.0
+    Location: [SITE_PACKAGES]/
+    Requires:
+    Required-by:
+    Files:
+    Cannot locate RECORD or installed-files.txt
+    ");
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "test-python")]
+fn show_legacy_installed_files() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let metadata = ChildPath::new(context.site_packages()).child("legacy-1.0.egg-info");
+    metadata
+        .child("PKG-INFO")
+        .write_str("Metadata-Version: 1.1\nName: legacy\nVersion: 1.0\n")?;
+    metadata.child("installed-files.txt").write_str(
+        "PKG-INFO\r..\n\n./../legacy/__init__.py\r\n../../bin/legacy\n../legacy/link/../data.txt\n",
+    )?;
+
+    uv_snapshot!(context.filters(), context.pip_show().args(["legacy", "--files"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Name: legacy
+    Version: 1.0
+    Location: [SITE_PACKAGES]/
+    Requires:
+    Required-by:
+    Files:
+      legacy-1.0.egg-info/PKG-INFO
+      .
+      legacy/__init__.py
+      ../bin/legacy
+      legacy/link/../data.txt
+    ");
+    Ok(())
+}
+
+/// The first parent component traverses the symlink into the source directory.
+#[cfg(all(unix, feature = "test-python"))]
+#[test]
+fn show_legacy_files_symlinked_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let source = context.temp_dir.child("source/legacy.egg-info");
+    source
+        .child("PKG-INFO")
+        .write_str("Metadata-Version: 1.1\nName: legacy\nVersion: 1.0\n")?;
+    source
+        .child("installed-files.txt")
+        .write_str("../legacy.py\n")?;
+    fs_err::os::unix::fs::symlink(
+        source.path(),
+        context.site_packages().join("legacy.egg-info"),
+    )?;
+    uv_snapshot!(context.filters(), context.pip_show().args(["legacy", "--files"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Name: legacy
+    Version: 1.0
+    Location: [SITE_PACKAGES]/
+    Requires:
+    Required-by:
+    Files:
+      legacy.egg-info/../legacy.py
+    ");
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "test-python")]
+fn show_legacy_files_relative_target() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("site/legacy.egg-link")
+        .write_str("src")?;
+    let metadata = context.temp_dir.child("site/src/legacy.egg-info");
+    metadata
+        .child("PKG-INFO")
+        .write_str("Metadata-Version: 1.1\nName: legacy\nVersion: 1.0\n")?;
+    metadata
+        .child("installed-files.txt")
+        .write_str("../legacy.py\n")?;
+    uv_snapshot!(context.filters(), context.pip_show().args(["--target", "site", "legacy", "--files"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Name: legacy
+    Version: 1.0
+    Location: [TEMP_DIR]/site/src
+    Editable project location: [TEMP_DIR]/site/src
+    Requires:
+    Required-by:
+    Files:
+      legacy.py
+    ");
+    Ok(())
+}
+
 #[test]
 #[cfg(feature = "test-pypi")]
 fn show_target() -> Result<()> {
