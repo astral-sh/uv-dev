@@ -7674,7 +7674,7 @@ impl Package {
                 };
                 uv_distribution_types::SourceDist::DirectUrl(direct_dist)
             }
-            Source::Registry(RegistrySource::Url(url)) => {
+            Source::Registry(source) => {
                 let Some(ref sdist) = self.sdist else {
                     return Ok(None);
                 };
@@ -7686,82 +7686,14 @@ impl Package {
                     .as_ref()
                     .expect("version for registry source");
 
-                let file_url = sdist.url().ok_or_else(|| LockErrorKind::MissingUrl {
-                    name: name.clone(),
-                    version: version.clone(),
-                })?;
-                let filename = sdist
-                    .filename()
-                    .ok_or_else(|| LockErrorKind::MissingFilename {
-                        id: self.id.clone(),
-                    })?;
-                let ext = SourceDistExtension::from_path(filename.as_ref()).map_err(|err| {
-                    LockErrorKind::MissingExtension {
-                        id: self.id.clone(),
-                        err,
+                let url = match (source, sdist) {
+                    (_, SourceDist::Url { url, .. }) => url.clone(),
+                    (RegistrySource::Path(base), SourceDist::Path { path, .. }) => {
+                        registry_file_url(workspace_root, base, path)?
                     }
-                })?;
-                let file = Box::new(uv_distribution_types::File {
-                    dist_info_metadata: None,
-                    filename: SmallString::from(filename),
-                    hashes: sdist
-                        .hash()
-                        .map_or(HashDigests::empty(), |hash| HashDigests::from(hash.clone())),
-                    requires_python: None,
-                    size: sdist.size(),
-                    upload_time_utc_ms: sdist.upload_time().map(Timestamp::as_millisecond),
-                    location: CanonicalFileLocation::from_lockfile(file_url.clone()),
-                    yanked: None,
-                });
-
-                let index = IndexUrl::from(VerbatimUrl::from_url(
-                    url.to_url().map_err(LockErrorKind::InvalidUrl)?,
-                ));
-
-                let reg_dist = RegistrySourceDist {
-                    name: name.clone(),
-                    version: version.clone(),
-                    file,
-                    ext,
-                    index,
-                    wheels: vec![],
-                    size_is_authoritative: false,
-                };
-                uv_distribution_types::SourceDist::Registry(reg_dist)
-            }
-            Source::Registry(RegistrySource::Path(path)) => {
-                let Some(ref sdist) = self.sdist else {
-                    return Ok(None);
-                };
-
-                let name = &self.id.name;
-                let version = self
-                    .id
-                    .version
-                    .as_ref()
-                    .expect("version for registry source");
-
-                let location = match sdist {
-                    SourceDist::Url { url: file_url, .. } => {
-                        CanonicalFileLocation::from_lockfile(file_url.clone())
-                    }
-                    SourceDist::Path {
-                        path: file_path, ..
-                    } => {
-                        let file_path = workspace_root.join(path).join(file_path);
-                        let file_url = SafeUrl::from_file_path(&file_path).map_err(|()| {
-                            LockErrorKind::PathToUrl {
-                                path: file_path.into_boxed_path(),
-                            }
-                        })?;
-                        CanonicalFileLocation::from_lockfile(file_url.into())
-                    }
-                    SourceDist::Metadata { .. } => {
-                        return Err(LockErrorKind::MissingPath {
-                            name: name.clone(),
-                            version: version.clone(),
-                        }
-                        .into());
+                    (_, SourceDist::Metadata { .. })
+                    | (RegistrySource::Url(_), SourceDist::Path { .. }) => {
+                        return Err(source.missing_file(name, version));
                     }
                 };
                 let filename = sdist
@@ -7784,14 +7716,11 @@ impl Package {
                     requires_python: None,
                     size: sdist.size(),
                     upload_time_utc_ms: sdist.upload_time().map(Timestamp::as_millisecond),
-                    location,
+                    location: CanonicalFileLocation::from_lockfile(url),
                     yanked: None,
                 });
 
-                let index = IndexUrl::from(
-                    VerbatimUrl::from_absolute_path(workspace_root.join(path))
-                        .map_err(LockErrorKind::RegistryVerbatimUrl)?,
-                );
+                let index = source.index(workspace_root)?;
 
                 let reg_dist = RegistrySourceDist {
                     name: name.clone(),
@@ -7891,19 +7820,7 @@ impl Package {
     /// Returns the [`IndexUrl`] for the package, if it is a registry source.
     pub fn index(&self, root: &Path) -> Result<Option<IndexUrl>, LockError> {
         match &self.id.source {
-            Source::Registry(RegistrySource::Url(url)) => {
-                let index = IndexUrl::from(VerbatimUrl::from_url(
-                    url.to_url().map_err(LockErrorKind::InvalidUrl)?,
-                ));
-                Ok(Some(index))
-            }
-            Source::Registry(RegistrySource::Path(path)) => {
-                let index = IndexUrl::from(
-                    VerbatimUrl::from_absolute_path(root.join(path))
-                        .map_err(LockErrorKind::RegistryVerbatimUrl)?,
-                );
-                Ok(Some(index))
-            }
+            Source::Registry(source) => source.index(root).map(Some),
             _ => Ok(None),
         }
     }
@@ -8866,6 +8783,37 @@ enum RegistrySource {
     Path(Box<Path>),
 }
 
+impl RegistrySource {
+    fn index(&self, root: &Path) -> Result<IndexUrl, LockError> {
+        let url = match self {
+            Self::Url(url) => {
+                VerbatimUrl::from_url(url.to_url().map_err(LockErrorKind::InvalidUrl)?)
+            }
+            Self::Path(path) => VerbatimUrl::from_absolute_path(root.join(path))
+                .map_err(LockErrorKind::RegistryVerbatimUrl)?,
+        };
+        Ok(IndexUrl::from(url))
+    }
+
+    fn missing_file(&self, name: &PackageName, version: &Version) -> LockError {
+        let name = name.clone();
+        let version = version.clone();
+        match self {
+            Self::Url(_) => LockErrorKind::MissingUrl { name, version },
+            Self::Path(_) => LockErrorKind::MissingPath { name, version },
+        }
+        .into()
+    }
+}
+
+fn registry_file_url(root: &Path, base: &Path, path: &Path) -> Result<UrlString, LockError> {
+    let path = root.join(base).join(path);
+    let url = SafeUrl::from_file_path(&path).map_err(|()| LockErrorKind::PathToUrl {
+        path: path.into_boxed_path(),
+    })?;
+    Ok(url.into())
+}
+
 impl Display for RegistrySource {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
@@ -9554,86 +9502,32 @@ impl Wheel {
         source: &RegistrySource,
         root: &Path,
     ) -> Result<RegistryBuiltWheel, LockError> {
-        let filename: WheelFilename = self.filename.clone();
-
-        match source {
-            RegistrySource::Url(url) => {
-                let location = match &self.url {
-                    WheelWireSource::Url { url: file_url } => {
-                        CanonicalFileLocation::from_lockfile(file_url.clone())
-                    }
-                    WheelWireSource::Path { .. } | WheelWireSource::Filename { .. } => {
-                        return Err(LockErrorKind::MissingUrl {
-                            name: filename.name,
-                            version: filename.version,
-                        }
-                        .into());
-                    }
-                };
-                let file = Box::new(uv_distribution_types::File {
-                    dist_info_metadata: None,
-                    filename: SmallString::from(filename.to_string()),
-                    hashes: self.hash.iter().cloned().collect(),
-                    requires_python: None,
-                    size: self.size,
-                    upload_time_utc_ms: self.upload_time.map(Timestamp::as_millisecond),
-                    location,
-                    yanked: None,
-                });
-                let index = IndexUrl::from(VerbatimUrl::from_url(
-                    url.to_url().map_err(LockErrorKind::InvalidUrl)?,
-                ));
-                Ok(RegistryBuiltWheel {
-                    filename,
-                    file,
-                    index,
-                    size_is_authoritative: false,
-                })
+        let url = match (source, &self.url) {
+            (_, WheelWireSource::Url { url }) => url.clone(),
+            (RegistrySource::Path(base), WheelWireSource::Path { path }) => {
+                registry_file_url(root, base, path)?
             }
-            RegistrySource::Path(index_path) => {
-                let location = match &self.url {
-                    WheelWireSource::Url { url: file_url } => {
-                        CanonicalFileLocation::from_lockfile(file_url.clone())
-                    }
-                    WheelWireSource::Path { path: file_path } => {
-                        let file_path = root.join(index_path).join(file_path);
-                        let file_url = SafeUrl::from_file_path(&file_path).map_err(|()| {
-                            LockErrorKind::PathToUrl {
-                                path: file_path.into_boxed_path(),
-                            }
-                        })?;
-                        CanonicalFileLocation::from_lockfile(file_url.into())
-                    }
-                    WheelWireSource::Filename { .. } => {
-                        return Err(LockErrorKind::MissingPath {
-                            name: filename.name,
-                            version: filename.version,
-                        }
-                        .into());
-                    }
-                };
-                let file = Box::new(uv_distribution_types::File {
-                    dist_info_metadata: None,
-                    filename: SmallString::from(filename.to_string()),
-                    hashes: self.hash.iter().cloned().collect(),
-                    requires_python: None,
-                    size: self.size,
-                    upload_time_utc_ms: self.upload_time.map(Timestamp::as_millisecond),
-                    location,
-                    yanked: None,
-                });
-                let index = IndexUrl::from(
-                    VerbatimUrl::from_absolute_path(root.join(index_path))
-                        .map_err(LockErrorKind::RegistryVerbatimUrl)?,
-                );
-                Ok(RegistryBuiltWheel {
-                    filename,
-                    file,
-                    index,
-                    size_is_authoritative: false,
-                })
+            (_, WheelWireSource::Filename { .. })
+            | (RegistrySource::Url(_), WheelWireSource::Path { .. }) => {
+                return Err(source.missing_file(&self.filename.name, &self.filename.version));
             }
-        }
+        };
+        let file = Box::new(uv_distribution_types::File {
+            dist_info_metadata: None,
+            filename: SmallString::from(self.filename.to_string()),
+            hashes: self.hash.iter().cloned().collect(),
+            requires_python: None,
+            size: self.size,
+            upload_time_utc_ms: self.upload_time.map(Timestamp::as_millisecond),
+            location: CanonicalFileLocation::from_lockfile(url),
+            yanked: None,
+        });
+        Ok(RegistryBuiltWheel {
+            filename: self.filename.clone(),
+            file,
+            index: source.index(root)?,
+            size_is_authoritative: false,
+        })
     }
 }
 
