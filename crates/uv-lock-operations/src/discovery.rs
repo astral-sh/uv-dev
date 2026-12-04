@@ -3,6 +3,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use uv_cache::Cache;
+use uv_distribution_types::DependencyMetadata;
 use uv_normalize::PackageName;
 use uv_preview::Preview;
 use uv_settings::FrozenSource;
@@ -27,12 +28,14 @@ impl DiscoveredProject {
         options: &DiscoveryOptions,
         package: Option<&PackageName>,
         frozen: Option<FrozenSource>,
+        dependency_metadata: &DependencyMetadata,
         preview: Preview,
         cache: &Cache,
         workspace_cache: &WorkspaceCache,
     ) -> Result<Self> {
         if frozen.is_some()
-            && let Some(workspace) = FrozenWorkspace::discover(project_dir, preview).await?
+            && let Some(workspace) =
+                FrozenWorkspace::discover(project_dir, dependency_metadata, preview).await?
         {
             return Ok(Self::Lockfile(Box::new(workspace)));
         }

@@ -94,6 +94,7 @@ pub async fn tree(
             &DiscoveryOptions::default(),
             None,
             frozen,
+            &settings.dependency_metadata,
             preview,
             cache,
             workspace_cache,

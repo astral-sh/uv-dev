@@ -177,7 +177,8 @@ impl<P: SerializationPolicy> PartialEq for VerbatimUrl<P> {
     }
 }
 
-const HIDDEN_FILE_URL: &str = "file:///***";
+/// Fallback for a file URL whose original declaration is unavailable.
+pub const HIDDEN_FILE_URL: &str = "file:///***";
 
 impl VerbatimUrl {
     #[cfg(feature = "non-pep508-extensions")]
