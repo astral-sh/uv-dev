@@ -666,15 +666,7 @@ pub async fn add(
                 &workspace_content,
             )?;
 
-            EditTarget::Project(
-                VirtualProject::discover(
-                    project.root(),
-                    &DiscoveryOptions::default(),
-                    cache,
-                    &WorkspaceCache::default(),
-                )
-                .await?,
-            )
+            EditTarget::Project(project.reload_members(cache).await?)
         } else {
             EditTarget::Project(project)
         }
