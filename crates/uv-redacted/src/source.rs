@@ -10,7 +10,12 @@ pub fn redact_source_urls(text: &str) -> Cow<'_, str> {
 
 /// Mask credentials in one decoded value. Quotes and whitespace can belong to the URL itself.
 pub fn redact_url_value(text: &str) -> Cow<'_, str> {
-    mask_ranges(text, &redaction_ranges(text, SourceContext::Value))
+    redact_url_value_with_ranges(text, Vec::new())
+}
+
+/// Mask URL credentials and additional byte ranges identified in the original decoded value.
+pub fn redact_url_value_with_ranges(text: &str, ranges: Vec<Range<usize>>) -> Cow<'_, str> {
+    mask_ranges(text, &redaction_ranges(text, SourceContext::Value, ranges))
 }
 
 /// Mask ordered, disjoint UTF-8 byte ranges, preserving line endings and byte offsets.
@@ -49,11 +54,14 @@ pub fn mask_ranges<'a>(text: &'a str, ranges: &[Range<usize>]) -> Cow<'a, str> {
 /// normalization would remove. A second scan recognizes URL syntax hidden by source escapes
 /// and line breaks and projects its ranges back to the original byte offsets.
 pub fn url_redaction_ranges(text: &str) -> Vec<Range<usize>> {
-    redaction_ranges(text, SourceContext::Unquoted)
+    redaction_ranges(text, SourceContext::Unquoted, Vec::new())
 }
 
-fn redaction_ranges(text: &str, context: SourceContext) -> Vec<Range<usize>> {
-    let mut ranges = Vec::new();
+fn redaction_ranges(
+    text: &str,
+    context: SourceContext,
+    mut ranges: Vec<Range<usize>>,
+) -> Vec<Range<usize>> {
     collect_literal_ranges(text, context, &mut ranges);
     collect_expanded_ranges(text, context, &mut ranges);
     collect_normalized_ranges(text, context, &mut ranges);
@@ -180,7 +188,7 @@ fn collect_expanded_token(text: &str, offset: usize, ranges: &mut Vec<Range<usiz
         return;
     }
 
-    let sensitive = redaction_ranges(&expanded, SourceContext::Value);
+    let sensitive = redaction_ranges(&expanded, SourceContext::Value, Vec::new());
     let mut expanded_start = 0;
     let mut source_start = offset;
     substitutions.push((expanded.len()..expanded.len(), 0));
