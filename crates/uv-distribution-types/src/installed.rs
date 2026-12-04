@@ -126,7 +126,7 @@ pub struct InstalledRegistryDist {
     pub build_info: Option<BuildInfo>,
 }
 
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 pub struct InstalledDirectUrlDist {
     pub name: PackageName,
     pub version: Version,
@@ -137,11 +137,52 @@ pub struct InstalledDirectUrlDist {
     pub build_info: Option<BuildInfo>,
 }
 
+impl std::fmt::Debug for InstalledDirectUrlDist {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut fields = f.debug_struct("InstalledDirectUrlDist");
+        // Cache info can contain absolute directory keys derived from the source.
+        if let Some(declaration) = self.origin.url.redacted_path_url() {
+            return fields.field("url", &declaration).finish_non_exhaustive();
+        }
+        fields
+            .field("name", &self.name)
+            .field("version", &self.version)
+            .field("origin", &self.origin)
+            .field("editable", &self.editable)
+            .field("path", &self.path)
+            .field("cache_info", &self.cache_info)
+            .field("build_info", &self.build_info)
+            .finish()
+    }
+}
+
 /// An installed distribution's direct URL metadata and the location it identifies.
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 pub struct InstalledOrigin {
     pub metadata: DirectUrl,
     pub url: VerbatimUrl,
+}
+
+impl std::fmt::Debug for InstalledOrigin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut origin = f.debug_struct("InstalledOrigin");
+        if self.url.redacted_path_url().is_none() {
+            origin.field("metadata", &self.metadata);
+        }
+        origin.field("url", &self.url).finish()
+    }
+}
+
+/// Installer metadata stored in `uv_cache.json`.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct InstalledCacheInfo<T> {
+    /// Source properties used to determine whether the installation is fresh.
+    #[serde(flatten)]
+    pub cache_info: T,
+    /// A protected declaration whose credential delimiters were lost in the
+    /// local file path recorded by `direct_url.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
@@ -187,10 +228,13 @@ impl InstalledDist {
 
             let name = PackageName::from_str(name)?;
             let version = Version::from_str(version)?;
-            let cache_info = Self::read_cache_info(path)?;
+            let (cache_info, path_label) = Self::read_cache_info(path)?;
             let build_info = Self::read_build_info(path)?;
 
-            return if let Some(origin) = Self::read_direct_url(path)? {
+            return if let Some(mut origin) = Self::read_direct_url(path)? {
+                if let Some(label) = path_label {
+                    origin.url.restore_path_label(&label);
+                }
                 Ok(Some(Self::from(InstalledDistKind::Url(
                     InstalledDirectUrlDist {
                         name,
@@ -392,16 +436,21 @@ impl InstalledDist {
     }
 
     /// Read the `uv_cache.json` file from a `.dist-info` directory.
-    fn read_cache_info(path: &Path) -> Result<Option<CacheInfo>, InstalledDistError> {
+    fn read_cache_info(
+        path: &Path,
+    ) -> Result<(Option<CacheInfo>, Option<String>), InstalledDistError> {
         let path = path.join("uv_cache.json");
         let file = match fs_err::File::open(&path) {
             Ok(file) => file,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok((None, None)),
             Err(err) => return Err(err.into()),
         };
-        let cache_info =
-            serde_json::from_reader::<BufReader<fs_err::File>, CacheInfo>(BufReader::new(file))?;
-        Ok(Some(cache_info))
+        let InstalledCacheInfo {
+            cache_info,
+            path_label,
+        }: InstalledCacheInfo<CacheInfo> = serde_json::from_reader(BufReader::new(file))?;
+        let cache_info = (!cache_info.is_empty() || path_label.is_none()).then_some(cache_info);
+        Ok((cache_info, path_label))
     }
 
     /// Read the `uv_build.json` file from a `.dist-info` directory.
