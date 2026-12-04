@@ -672,7 +672,19 @@ pub enum SelfCommand {
 pub struct SelfInstallArgs {
     /// The directory in which to install the executables.
     #[arg(long, value_hint = ValueHint::DirPath)]
-    pub install_dir: PathBuf,
+    pub install_dir: Option<PathBuf>,
+
+    /// Install into the given directory without creating a receipt or modifying the shell.
+    #[arg(long, value_hint = ValueHint::DirPath, conflicts_with = "install_dir")]
+    pub unmanaged: Option<PathBuf>,
+
+    /// Skip adding the installation directory to `PATH`.
+    #[arg(long)]
+    pub no_modify_path: bool,
+
+    /// Skip creating a receipt, disabling standalone updates.
+    #[arg(long)]
+    pub no_update: bool,
 }
 
 #[derive(Args, Debug)]

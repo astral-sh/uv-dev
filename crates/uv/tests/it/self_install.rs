@@ -11,6 +11,7 @@ fn install_standalone_distribution() -> Result<()> {
     uv_snapshot!(context.filters(), context.command()
         .args(["self", "install", "--install-dir"])
         .arg(bin.path())
+        .env("UV_NO_MODIFY_PATH", "1")
         .env("AXOUPDATER_CONFIG_PATH", config.path()), @r"
     exit_code: 0 (success)
     ----- stderr -----
@@ -33,6 +34,38 @@ fn install_standalone_distribution() -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn configure_shell_profiles() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let home = context.temp_dir.child("home");
+    let bin = home.child("tool bin");
+    let config = context.temp_dir.child("config");
+    let rc = home.child(".bashrc");
+    rc.write_binary(b"# user \xff\n")?;
+    let mut cmd = context.command();
+    cmd.args(["self", "install", "--install-dir"])
+        .arg(bin.path())
+        .env("HOME", home.path())
+        .env("ZDOTDIR", home.path())
+        .env("XDG_CONFIG_HOME", config.path())
+        .env("AXOUPDATER_CONFIG_PATH", config.path())
+        .env_remove("UV_NO_MODIFY_PATH")
+        .env_remove("GITHUB_PATH");
+    for _ in 0..2 {
+        let output = cmd.output()?;
+        assert!(output.status.success(), "{output:?}");
+    }
+    assert_eq!(
+        fs_err::read(rc.path())?,
+        b"# user \xff\n\n. \"$HOME/tool bin/env\"\n"
+    );
+    config
+        .child("fish/conf.d/uv.env.fish")
+        .assert("\nsource \"$HOME/tool bin/env.fish\"\n");
+    Ok(())
+}
+
 /// Failure after replacing `uv` must restore the original executable and receipt.
 #[test]
 fn occupied_companion_path() -> Result<()> {
@@ -45,6 +78,7 @@ fn occupied_companion_path() -> Result<()> {
         .create_dir_all()?;
     uv_snapshot!(context.filters(), context.command().args(["self", "install", "--install-dir"])
         .arg(bin.path())
+        .env("UV_NO_MODIFY_PATH", "1")
         .env("AXOUPDATER_CONFIG_PATH", config.path()), @r"
     exit_code: 2 (failure)
     ----- stderr -----

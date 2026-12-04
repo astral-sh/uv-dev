@@ -5719,6 +5719,7 @@ dependencies = [
  "uv-command-support",
  "uv-configuration",
  "uv-console",
+ "uv-dirs",
  "uv-dispatch",
  "uv-distribution",
  "uv-distribution-types",
