@@ -216,7 +216,7 @@ impl PyProjectTomlMut {
             return Ok(Vec::new());
         };
 
-        let replacement = replacement.to_string();
+        let replacement = replacement.display_for_serialization().to_string();
         let mut edits = Vec::new();
         for (index, requirement) in
             find_dependencies(&existing.name, Some(&existing.marker), dependencies)
@@ -730,7 +730,7 @@ impl PyProjectTomlMut {
         req.version_or_url = Some(VersionOrUrl::VersionSpecifier(
             bound_kind.specifiers(version),
         ));
-        group.replace(index, req.to_string());
+        group.replace(index, req.display_for_serialization().to_string());
 
         Ok(())
     }
@@ -1329,7 +1329,7 @@ fn add_dependency(
             let req_string = if raw {
                 req.displayable_with_credentials().to_string()
             } else {
-                req.to_string()
+                req.display_for_serialization().to_string()
             };
             let index = match sort {
                 Sort::CaseInsensitive => deps.iter().position(|dep| {
@@ -1513,7 +1513,7 @@ fn add_dependency(
         [_] => {
             let (i, mut old_req) = to_replace.remove(0);
             update_requirement(&mut old_req, req, has_source);
-            deps.replace(i, old_req.to_string());
+            deps.replace(i, old_req.display_for_serialization().to_string());
             reformat_array_multiline(deps);
             Ok(ArrayEdit::Update(i))
         }

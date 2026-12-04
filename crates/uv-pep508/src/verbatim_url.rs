@@ -88,6 +88,11 @@ pub struct VerbatimUrl<P: SerializationPolicy = Unserializable> {
 
 impl<P: SerializationPolicy> Debug for VerbatimUrl<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.scheme() == "file"
+            && let Some(declaration) = self.redacted_source_url()
+        {
+            return f.debug_tuple("VerbatimUrl").field(&declaration).finish();
+        }
         let given = self.given.as_deref().map(|given| {
             SafeUrl::parse(given).map_or_else(
                 |_| Cow::Borrowed(given),
@@ -355,6 +360,24 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
         self.redact_source(crate::masked_source_url)
     }
 
+    /// The protected declaration when a file URL contains a sensitive path or
+    /// a fragment that may be the rest of a credential.
+    fn redacted_path_url(&self) -> Option<String> {
+        if self.scheme() != "file" {
+            return None;
+        }
+        if self.fragment().is_none() {
+            return self.redacted_source_url();
+        }
+        self.redact_source(|url| {
+            let masked = crate::masked_source_url(url)?;
+            let (location, fragment) = url.split_once('#').unwrap_or((url, ""));
+            // A literal '#' can split userinfo before '@' (file://host#user:pass@host).
+            // Otherwise a retained fragment can identify a digest or subdirectory.
+            (!masked.starts_with(location) || fragment.contains('@')).then_some(masked)
+        })
+    }
+
     fn redact_source(&self, redact: impl FnOnce(&str) -> Option<String>) -> Option<String> {
         let given = self.given()?;
         if self.expanded {
@@ -451,6 +474,12 @@ impl std::str::FromStr for VerbatimUrl {
 
 impl<P: SerializationPolicy> std::fmt::Display for VerbatimUrl<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(declaration) = self.redacted_path_url() {
+            let location = declaration
+                .split_once(['?', '#'])
+                .map_or(declaration.as_str(), |(location, _)| location);
+            return write!(f, "{}", location.escape_debug());
+        }
         std::fmt::Display::fmt(&self.url, f)
     }
 }
@@ -503,6 +532,10 @@ where
 
 impl Pep508Url for VerbatimUrl {
     type Err = VerbatimUrlError;
+
+    fn display_for_serialization(&self) -> impl Display {
+        self.raw()
+    }
 
     /// Create a [`VerbatimUrl`] to represent a PEP 508 requirement.
     ///

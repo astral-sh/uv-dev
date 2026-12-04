@@ -273,20 +273,25 @@ impl<T: Pep508Url> Requirement<T> {
 
     /// Returns a [`Display`] implementation that doesn't mask credentials.
     pub fn displayable_with_credentials(&self) -> impl Display {
-        std::fmt::from_fn(|f| fmt_requirement(self, f, true))
+        std::fmt::from_fn(|f| fmt_requirement(self, f, Pep508Url::displayable_with_credentials))
+    }
+
+    /// Format the requirement for a consumer that will parse it again.
+    pub fn display_for_serialization(&self) -> impl Display {
+        std::fmt::from_fn(|f| fmt_requirement(self, f, Pep508Url::display_for_serialization))
     }
 }
 
 impl<T: Pep508Url + Display> Display for Requirement<T> {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        fmt_requirement(self, f, false)
+        fmt_requirement(self, f, std::convert::identity)
     }
 }
 
-fn fmt_requirement<T: Pep508Url + Display>(
-    requirement: &Requirement<T>,
+fn fmt_requirement<'a, T: Pep508Url, D: Display>(
+    requirement: &'a Requirement<T>,
     f: &mut Formatter<'_>,
-    display_credentials: bool,
+    display_url: impl FnOnce(&'a T) -> D,
 ) -> std::fmt::Result {
     write!(f, "{}", requirement.name)?;
     if !requirement.extras.is_empty() {
@@ -299,11 +304,7 @@ fn fmt_requirement<T: Pep508Url + Display>(
             }
             VersionOrUrl::Url(url) => {
                 // We add the space for markers later if necessary
-                if display_credentials {
-                    write!(f, " @ {}", url.displayable_with_credentials())?;
-                } else {
-                    write!(f, " @ {url}")?;
-                }
+                write!(f, " @ {}", display_url(url))?;
             }
         }
     }
@@ -346,7 +347,7 @@ impl<T: Pep508Url> Serialize for Requirement<T> {
     where
         S: Serializer,
     {
-        serializer.collect_str(self)
+        serializer.collect_str(&self.display_for_serialization())
     }
 }
 
@@ -458,6 +459,11 @@ pub trait Pep508Url: Display + Debug + Sized {
 
     /// Returns a [`Display`] implementation that doesn't mask credentials.
     fn displayable_with_credentials(&self) -> impl Display;
+
+    /// Format the resolved URL for a serialized PEP 508 requirement.
+    fn display_for_serialization(&self) -> impl Display {
+        self
+    }
 }
 
 fn masked_source_url(url: &str) -> Option<String> {
@@ -1203,7 +1209,7 @@ impl<T: Pep508Url + Display> rkyv::Archive for Requirement<T> {
 
     #[inline]
     fn resolve(&self, resolver: Self::Resolver, out: rkyv::Place<Self::Archived>) {
-        let as_str = self.to_string();
+        let as_str = self.display_for_serialization().to_string();
         rkyv::string::ArchivedString::resolve_from_str(&as_str, resolver, out);
     }
 }
@@ -1215,7 +1221,7 @@ where
     S::Error: rkyv::rancor::Source,
 {
     fn serialize(&self, serializer: &mut S) -> Result<Self::Resolver, S::Error> {
-        let as_str = self.to_string();
+        let as_str = self.display_for_serialization().to_string();
         rkyv::string::ArchivedString::serialize_from_str(&as_str, serializer)
     }
 }
