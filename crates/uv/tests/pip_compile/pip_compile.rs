@@ -9,6 +9,8 @@ use std::io::pipe;
 use std::os::unix::fs::FileTypeExt;
 #[cfg(unix)]
 use std::os::unix::net::UnixListener;
+#[cfg(feature = "test-git")]
+use std::path::Path;
 use std::process::Command;
 use std::str::FromStr;
 #[cfg(unix)]
@@ -15068,7 +15070,7 @@ fn git_source_missing_tag() -> Result<()> {
 }
 
 #[cfg(feature = "test-git")]
-fn commit_git_repository(repository: &std::path::Path) {
+fn commit_git_repository(repository: &Path) {
     let git = |args: &[&str]| {
         Command::new("git")
             .current_dir(repository)
@@ -15089,20 +15091,15 @@ fn commit_git_repository(repository: &std::path::Path) {
     ]);
 }
 
-#[cfg(all(feature = "test-git", unix))]
-fn repository_with_question_mark() -> Result<TestContext> {
-    let context = uv_test::test_context!("3.12").with_filter((r"@[0-9a-f]{40}", "@[COMMIT]"));
-    let repository = context.temp_dir.child("repo?name.git");
-    uv_test::make_project(repository.path(), "example", "")?;
-    commit_git_repository(repository.path());
-    Ok(context)
-}
-
 /// Pinning an implicit Git file URL needs an explicit transport and an encoded filename.
 #[test]
 #[cfg(all(feature = "test-git", unix))]
 fn compile_implicit_git_file() -> Result<()> {
-    let context = repository_with_question_mark()?;
+    let context = uv_test::test_context!("3.12").with_filter((r"@[0-9a-f]{40}", "@[COMMIT]"));
+    let repository = context.temp_dir.child("repo?name.git");
+    uv_test::make_project(repository.path(), "example", "")?;
+    commit_git_repository(repository.path());
+
     let requirements = context.temp_dir.child("requirements.in");
     requirements.write_str("example @ file://${HOST}${PROJECT_ROOT}/repo?name.git")?;
     uv_snapshot!(context.filters(), context.pip_compile()
@@ -15149,7 +15146,11 @@ fn compile_git_subdirectory_in_query_variable() -> Result<()> {
 #[test]
 #[cfg(all(feature = "test-git", unix))]
 fn compile_implicit_git_file_with_delimiter_in_variable() -> Result<()> {
-    let context = repository_with_question_mark()?;
+    let context = uv_test::test_context!("3.12");
+    let repository = context.temp_dir.child("repo?name.git");
+    uv_test::make_project(repository.path(), "example", "")?;
+    commit_git_repository(repository.path());
+
     let requirements = context.temp_dir.child("requirements.in");
     requirements.write_str("example @ file://${PROJECT_ROOT}/${REPO}")?;
     uv_snapshot!(context.filters(), context.pip_compile()
