@@ -26,9 +26,10 @@ use uv_distribution::{
     ArchiveMetadata, DistributionDatabase, Metadata, supported_variant_properties,
 };
 use uv_distribution_types::{
-    BuiltDist, DerivationChain, Dist, DistErrorKind, Identifier, IndexCapabilities, IndexLocations,
-    IndexMetadata, IndexUrl, InstalledDist, Name, RemoteSource, RequestedDist, Requirement,
-    RequiresPython, ResolutionRecorder, ResolvedDist, SourceDist, VariantsJsonContent,
+    BuiltDist, DerivationChain, Dist, DistErrorKind, DistributionUrl, Identifier,
+    IndexCapabilities, IndexLocations, IndexMetadata, IndexUrl, InstalledDist, Name, RemoteSource,
+    RequestedDist, Requirement, RequiresPython, ResolutionRecorder, ResolvedDist, SourceDist,
+    VariantsJsonContent,
 };
 use uv_git::GitResolver;
 use uv_normalize::PackageName;
@@ -1233,7 +1234,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
     ) -> Result<Option<ResolverVersion>, ResolveError> {
         debug!(
             "Searching for a compatible version of {name} @ `{}` ({range})",
-            url.verbatim
+            DistributionUrl(&url.verbatim)
         );
 
         let dist = Dist::from_url(name.clone(), url.clone())?;

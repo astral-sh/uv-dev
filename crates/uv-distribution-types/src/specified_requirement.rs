@@ -8,7 +8,7 @@ use uv_normalize::ExtraName;
 use uv_pep508::{MarkerEnvironment, MarkerTree, UnnamedRequirement};
 use uv_pypi_types::{HashError, Hashes, ParsedUrl};
 
-use crate::{Requirement, RequirementSource, VerbatimParsedUrl};
+use crate::{DistributionUrl, Requirement, RequirementSource, VerbatimParsedUrl};
 
 /// A named requirement with hashes from `requirements.txt` or `pyproject.toml`.
 #[derive(
@@ -72,7 +72,9 @@ impl Display for UnresolvedRequirement {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Named(requirement) => write!(f, "{requirement}"),
-            Self::Unnamed(requirement) => write!(f, "{requirement}"),
+            Self::Unnamed(requirement) => requirement
+                .display_with_url(DistributionUrl(&requirement.url.verbatim))
+                .fmt(f),
         }
     }
 }
