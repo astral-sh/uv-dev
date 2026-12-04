@@ -22,6 +22,8 @@ use uv_test::packse::{PackseServer, WheelBuilder, scenario::Scenario};
 #[cfg(all(feature = "test-universal", feature = "test-git"))]
 use uv_test::{READ_ONLY_GITHUB_SSH_DEPLOY_KEY, READ_ONLY_GITHUB_TOKEN, decode_token};
 use uv_test::{TestContext, apply_filters, uv_snapshot};
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 /// The workspace discovered while resolving settings is reused by a normal `uv export`.
 #[test]
@@ -5874,6 +5876,57 @@ fn pep_751_missing_hashes() -> Result<()> {
     Resolved 2 packages in [TIME]
     "#);
 
+    Ok(())
+}
+
+/// Pylock requires hashes, so exporting can fetch a signed artifact from a frozen lockfile.
+#[tokio::test]
+async fn pep_751_missing_hash_download_failure() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/ok-1.0.0-py3-none-any.whl"))
+        .and(query_param("token", "private"))
+        .respond_with(ResponseTemplate::new(403))
+        .expect(1)
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "1.0"
+        requires-python = ">=3.12"
+        dependencies = ["ok"]
+    "#})?;
+    context
+        .temp_dir
+        .child("uv.lock")
+        .write_str(&formatdoc! {r#"
+        version = 1
+        requires-python = ">=3.12"
+
+        [[package]]
+        name = "project"
+        version = "1.0"
+        source = {{ virtual = "." }}
+        dependencies = [{{ name = "ok" }}]
+
+        [[package]]
+        name = "ok"
+        version = "1.0.0"
+        source = {{ registry = "{index}/simple/" }}
+        wheels = [{{ url = "{index}/ok-1.0.0-py3-none-any.whl?token=private#fragment" }}]
+    "#, index = server.uri()})?;
+
+    uv_snapshot!(context.filters(), context.export().args(["--frozen", "--format", "pylock.toml"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to download `http://[LOCALHOST]/ok-1.0.0-py3-none-any.whl` to compute missing hashes
+      cause: HTTP status client error (403 Forbidden) for url (http://[LOCALHOST]/ok-1.0.0-py3-none-any.whl)
+    ");
     Ok(())
 }
 
