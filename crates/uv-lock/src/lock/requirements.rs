@@ -118,7 +118,7 @@ pub(super) fn normalize_requirement(
         RequirementSource::GitDirectory {
             git,
             subdirectory,
-            url: _,
+            url: original,
         } => {
             // Reconstruct the Git URL.
             let git = {
@@ -148,14 +148,15 @@ pub(super) fn normalize_requirement(
             RequirementSource::GitDirectory {
                 git,
                 subdirectory,
-                url: VerbatimUrl::from_url(url),
+                url: VerbatimUrl::from_url(url)
+                    .with_file_url_reference(original.absolute_file_url_reference()),
             }
         }
         RequirementSource::GitPath {
             git,
             install_path,
             ext,
-            url: _,
+            url: original,
         } => {
             // Reconstruct the Git URL.
             let git = {
@@ -187,17 +188,19 @@ pub(super) fn normalize_requirement(
                 git,
                 install_path,
                 ext,
-                url: VerbatimUrl::from_url(url),
+                url: VerbatimUrl::from_url(url)
+                    .with_file_url_reference(original.absolute_file_url_reference()),
             }
         }
         RequirementSource::Path {
             install_path,
             ext,
-            url: _,
+            url,
         } => {
             let path = root.join(&install_path);
             let install_path = normalize_path(path).into_owned().into_boxed_path();
-            let url = VerbatimUrl::from_normalized_path(&install_path)
+            let url = url
+                .with_normalized_path(&install_path)
                 .map_err(LockErrorKind::RequirementVerbatimUrl)?;
 
             RequirementSource::Path {
@@ -210,11 +213,12 @@ pub(super) fn normalize_requirement(
             install_path,
             editable,
             r#virtual,
-            url: _,
+            url,
         } => {
             let path = root.join(&install_path);
             let install_path = normalize_path(path).into_owned().into_boxed_path();
-            let url = VerbatimUrl::from_normalized_path(&install_path)
+            let url = url
+                .with_normalized_path(&install_path)
                 .map_err(LockErrorKind::RequirementVerbatimUrl)?;
 
             RequirementSource::Directory {

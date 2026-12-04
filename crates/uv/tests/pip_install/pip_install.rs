@@ -7215,6 +7215,37 @@ fn uninstall_local_wheel_with_credentials() -> Result<()> {
     Ok(())
 }
 
+/// An updated PEP 610 record invalidates the label saved for the original installation.
+#[test]
+fn uninstall_local_wheel_with_replaced_origin() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let filename = "ok-1.0.0-py3-none-any.whl";
+    let replacement = context.workspace_root.join("test/links").join(filename);
+    let original = context.temp_dir.child(filename);
+    fs_err::copy(&replacement, &original)?;
+    let original = SafeUrl::from_file_path(&original).expect("absolute wheel path");
+    context
+        .pip_install()
+        .arg(format!("ok @ {original}#private@example.org"))
+        .assert()
+        .success();
+
+    let replacement = SafeUrl::from_file_path(&replacement).expect("absolute wheel path");
+    fs_err::write(
+        context
+            .site_packages()
+            .join("ok-1.0.0.dist-info/direct_url.json"),
+        json!({"url": replacement.as_str(), "archive_info": {}}).to_string(),
+    )?;
+    uv_snapshot!(context.filters(), context.pip_uninstall().arg("ok"), @r#"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Uninstalled 1 package in [TIME]
+     - ok==1.0.0 (from file://[WORKSPACE]/test/links/ok-1.0.0-py3-none-any.whl)
+    "#);
+    Ok(())
+}
+
 /// The installed path comes from PEP 610, and the requested path comes from the new URL.
 #[test]
 fn upgrade_local_wheel_with_credentials() -> Result<()> {

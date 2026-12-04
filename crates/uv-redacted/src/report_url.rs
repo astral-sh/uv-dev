@@ -49,6 +49,23 @@ impl<P: SerializationPolicy> SafeUrl<P> {
 }
 
 impl ReportUrl {
+    /// Describe this location relative to the given URL when both share an origin.
+    pub fn relative_to<P: SerializationPolicy>(&self, base: &SafeUrl<P>) -> String {
+        let SafeUrl(target, _) = &self.0;
+        let Some(mut reference) = base.0.make_relative(target) else {
+            return target.to_string();
+        };
+        if let Some(first) = reference.split('/').next()
+            && first.contains(':')
+        {
+            reference.insert_str(0, "./");
+        }
+        if base.0.join(&reference).as_ref().ok() == Some(target) {
+            return reference;
+        }
+        target.to_string()
+    }
+
     /// Borrow the URL to inspect its remaining components.
     pub fn as_url(&self) -> &SafeUrl {
         self.0.as_url()
