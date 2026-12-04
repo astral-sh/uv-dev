@@ -113,7 +113,15 @@ Lockfile differences, dependency diagnostics from `uv pip check`, and installed 
 use a normalized package `name` with optional `extras`, `groups` and `marker`. Read `source.kind` to
 interpret the source. Registry requirements carry a PEP 440 `specifier`, including the empty string
 for an unconstrained version. A Git source identifies the requested reference and, when known, its
-resolved commit. A directory identifies the path and its `editable` and `virtual` modes.
+resolved commit. Directory sources include their `editable` and `virtual` modes. Sources of kind
+`path` or `directory` include exactly one location. A tool’s `editable_project_location` uses the
+same `path` or `url` representation for the installed project. Typically, `path` gives the resolved
+filesystem path. When a `file:` declaration includes a query that becomes part of the filename,
+`url` gives the resolved address with the query removed. A literal `?` in a bare path or an encoded
+`%3F` in a `file:` URL remains part of the reported path. The placeholder `file:///***` indicates a
+location whose filename incorporates credentials or whose cached metadata lacks the original
+declaration. Lockfiles and tool receipts can store the sanitized URL alongside the path. For a
+lockfile or receipt with only a path, the report shows the physical filename.
 
 In a lockfile difference, `expected` describes the requested inputs and `actual` describes the
 inputs recorded in the lockfile. Build constraints also carry their `hashes`. Requirement URLs omit

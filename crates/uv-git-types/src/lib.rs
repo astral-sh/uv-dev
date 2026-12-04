@@ -1,13 +1,14 @@
 pub use crate::github::GitHubRepository;
 pub use crate::oid::{GitOid, OidParseError};
 pub use crate::reference::GitReference;
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::sync::{Arc, LazyLock};
 
 use percent_encoding::percent_decode_str;
 use thiserror::Error;
 use uv_cache_key::GitUpstreamUrl;
-use uv_redacted::SafeUrl;
+use uv_redacted::{ReportUrl, SafeUrl};
 use uv_static::EnvVars;
 
 mod github;
@@ -196,6 +197,39 @@ impl GitUrl {
         self
     }
 
+    /// Use the protected file location when reporting this source.
+    #[must_use]
+    pub fn for_report(&self, location: Option<ReportUrl>) -> Cow<'_, Self> {
+        match location {
+            Some(location) => Cow::Owned(self.with_file_url_for_report(location)),
+            None => Cow::Borrowed(self),
+        }
+    }
+
+    /// Reconstruct the repository and reference from a protected local declaration for output.
+    /// A query converted to path text can contain an `@` or follow an explicit revision.
+    #[must_use]
+    pub fn with_file_url_for_report(&self, location: ReportUrl) -> Self {
+        let mut url = location.into_url();
+        let reference = Self::take_reference(&mut url);
+        let mut git = self.clone().with_reference(reference);
+        let inner = Arc::make_mut(&mut git.0);
+        inner.repository = GitUpstreamUrl::new(url.clone());
+        inner.url = url;
+        git
+    }
+
+    /// Extract a trailing reference such as `@v1.0` from the repository URL.
+    fn take_reference(url: &mut SafeUrl) -> GitReference {
+        let Some((prefix, suffix)) = url.path().rsplit_once('@') else {
+            return GitReference::DefaultBranch;
+        };
+        let prefix = prefix.to_string();
+        let revision = percent_decode_str(suffix).decode_utf8_lossy().into_owned();
+        url.set_path(&prefix);
+        GitReference::from_rev(revision)
+    }
+
     /// Return the [`Url`] of the Git repository.
     pub fn url(&self) -> &SafeUrl {
         &self.0.url
@@ -287,18 +321,7 @@ impl TryFrom<SafeUrl> for GitUrl {
             return Err(GitUrlParseError::AmbiguousRevision(url));
         }
 
-        // If the URL ends with a reference, like `https://git.example.com/MyProject.git@v1.0`,
-        // extract it.
-        let mut reference = GitReference::DefaultBranch;
-        if let Some((prefix, suffix)) = url
-            .path()
-            .rsplit_once('@')
-            .map(|(prefix, suffix)| (prefix.to_string(), suffix.to_string()))
-        {
-            let suffix = percent_decode_str(&suffix).decode_utf8_lossy().into_owned();
-            reference = GitReference::from_rev(suffix);
-            url.set_path(&prefix);
-        }
+        let reference = Self::take_reference(&mut url);
 
         // TODO(samypr100): GitLfs::from_env() for now unless we want to support parsing lfs=true
         Self::from_reference(url, reference, GitLfs::from_env())

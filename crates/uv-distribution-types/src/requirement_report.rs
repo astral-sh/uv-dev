@@ -3,14 +3,14 @@ use std::path::Path;
 
 use itertools::Itertools;
 use serde::Serialize;
-use uv_fs::PortablePathBuf;
+use uv_fs::{PortablePathBuf, Simplified};
 use uv_git_types::{GitOid, GitReference, GitUrl};
 use uv_normalize::{ExtraName, GroupName, PackageName};
 use uv_pep440::VersionSpecifiers;
 use uv_pypi_types::VerbatimParsedUrl;
 use uv_redacted::{ReportUrl, SafeUrl};
 
-use crate::{Requirement, RequirementSource};
+use crate::{InstalledDist, InstalledDistKind, Requirement, RequirementSource};
 
 /// A requirement and its source for command output.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -57,21 +57,38 @@ impl From<&Requirement> for RequirementReport {
                     subdirectory: subdirectory.as_deref().map(PortablePathBuf::from),
                 },
                 RequirementSource::GitDirectory {
-                    git, subdirectory, ..
-                } => RequirementSourceReport::git(git, subdirectory.as_deref(), None),
+                    git,
+                    subdirectory,
+                    url,
+                } => RequirementSourceReport::git(
+                    git,
+                    url.file_url_for_report(),
+                    subdirectory.as_deref(),
+                    None,
+                ),
                 RequirementSource::GitPath {
-                    git, install_path, ..
-                } => RequirementSourceReport::git(git, None, Some(install_path)),
-                RequirementSource::Path { install_path, .. } => RequirementSourceReport::Path {
-                    path: install_path.as_ref().into(),
+                    git,
+                    install_path,
+                    url,
+                    ..
+                } => RequirementSourceReport::git(
+                    git,
+                    url.file_url_for_report(),
+                    None,
+                    Some(install_path),
+                ),
+                RequirementSource::Path {
+                    install_path, url, ..
+                } => RequirementSourceReport::Path {
+                    location: LocalSourceLocation::new(install_path, url.file_url_for_report()),
                 },
                 RequirementSource::Directory {
                     install_path,
                     editable,
                     r#virtual,
-                    ..
+                    url,
                 } => RequirementSourceReport::Directory {
-                    path: install_path.as_ref().into(),
+                    location: LocalSourceLocation::new(install_path, url.file_url_for_report()),
                     editable: editable.unwrap_or_default(),
                     r#virtual: r#virtual.unwrap_or_default(),
                 },
@@ -113,17 +130,76 @@ enum RequirementSourceReport {
         lfs: bool,
     },
     Path {
-        path: PortablePathBuf,
+        #[serde(flatten)]
+        location: LocalSourceLocation,
     },
     Directory {
-        path: PortablePathBuf,
+        #[serde(flatten)]
+        location: LocalSourceLocation,
         editable: bool,
         r#virtual: bool,
     },
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalSourceLocation {
+    /// Resolved filesystem path.
+    #[cfg_attr(feature = "schemars", schemars(transform = omit_alternative("url")))]
+    Path(PortablePathBuf),
+    /// Declared file URL with the query removed when the path would disclose its parameters.
+    #[cfg_attr(feature = "schemars", schemars(transform = omit_alternative("path")))]
+    Url(
+        #[cfg_attr(feature = "schemars", schemars(with = "String", extend("pattern" = "^file://[^?#]*$")))]
+        ReportUrl,
+    ),
+}
+
+/// Explicitly exclude the other property so generated clients can narrow a flattened
+/// externally tagged enum by checking which property is present.
+#[cfg(feature = "schemars")]
+pub fn omit_alternative(name: &'static str) -> impl Fn(&mut schemars::Schema) {
+    move |schema| {
+        schema
+            .get_mut("properties")
+            .expect("an externally tagged variant has properties")[name] = false.into();
+    }
+}
+
+impl LocalSourceLocation {
+    fn new(path: &Path, url: Option<ReportUrl>) -> Self {
+        match url {
+            Some(url) => Self::Url(url),
+            None => Self::Path(PortablePathBuf::from(path)),
+        }
+    }
+
+    /// Report the installed editable project using a protected declaration for the same directory.
+    pub fn editable_project(dist: &InstalledDist, requirements: &[Requirement]) -> Option<Self> {
+        let path = dist.as_editable()?.to_file_path().ok()?;
+        let declared = requirements.iter().find_map(|req| match &req.source {
+            RequirementSource::Directory {
+                install_path, url, ..
+            } if install_path.simplified() == path.simplified() => url.file_url_for_report(),
+            _ => None,
+        });
+        let installed = || match &dist.kind {
+            InstalledDistKind::Url(dist) => dist.origin.url.file_url_for_report(),
+            _ => None,
+        };
+        Some(Self::new(&path, declared.or_else(installed)))
+    }
+}
+
 impl RequirementSourceReport {
-    fn git(git: &GitUrl, subdirectory: Option<&Path>, path: Option<&Path>) -> Self {
+    fn git(
+        git: &GitUrl,
+        file_url: Option<ReportUrl>,
+        subdirectory: Option<&Path>,
+        path: Option<&Path>,
+    ) -> Self {
+        let git = git.for_report(file_url);
         Self::Git {
             url: git.url().to_report_url(),
             reference: git.reference().clone(),
@@ -195,13 +271,13 @@ impl Display for RequirementReport {
                     write!(f, " (commit: {commit})")?;
                 }
             }
-            RequirementSourceReport::Path { path } => write_local_source(f, path)?,
+            RequirementSourceReport::Path { location } => write!(f, " @ {location}")?,
             RequirementSourceReport::Directory {
-                path,
+                location,
                 editable,
                 r#virtual,
             } => {
-                write_local_source(f, path)?;
+                write!(f, " @ {location}")?;
                 if *editable {
                     write!(f, " (editable)")?;
                 }
@@ -221,10 +297,14 @@ impl Display for RequirementReport {
     }
 }
 
-fn write_local_source(f: &mut fmt::Formatter<'_>, path: &PortablePathBuf) -> fmt::Result {
-    if let Ok(url) = SafeUrl::from_file_path(path) {
-        write!(f, " @ {url}")
-    } else {
-        write!(f, " @ {path}")
+impl Display for LocalSourceLocation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Path(path) => match SafeUrl::from_file_path(path) {
+                Ok(url) => url.fmt(f),
+                Err(()) => path.fmt(f),
+            },
+            Self::Url(url) => url.fmt(f),
+        }
     }
 }
