@@ -59,11 +59,7 @@ pub(crate) fn write(
     };
     write_script!(
         "activate",
-        "RELOCATABLE" => if relocatable { "true" } else { "false" },
-        "VIRTUAL_ENV_DIR" => &directory(
-            r#"''"$(dirname -- "$(dirname -- "$(realpath -- "$SCRIPT_PATH")")")"''"#,
-            quote_posix,
-        ),
+        "VIRTUAL_ENV_DIR" => &directory("''", quote_posix),
         "VIRTUAL_PROMPT" => prompt,
     );
 
