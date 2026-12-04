@@ -2207,6 +2207,9 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
 
 fn map_settings_error(err: uv_settings::Error) -> anyhow::Error {
     match err {
+        err @ (uv_settings::Error::PyprojectToml { .. } | uv_settings::Error::UvToml { .. }) => {
+            UvError::argument(err.into()).into()
+        }
         uv_settings::Error::RequiredVersion {
             required_version,
             package_version,
