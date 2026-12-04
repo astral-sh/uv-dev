@@ -324,23 +324,8 @@ impl Interpreter {
             return None;
         }
 
-        let Ok(contents) = fs::read_to_string(self.stdlib.join("EXTERNALLY-MANAGED")) else {
-            return None;
-        };
-
-        let Ok(ini) = Options::default()
-            .case_sensitive(true)
-            .universal_newlines(true)
-            .parse(&contents)
-        else {
-            // If a file exists but is not a valid INI file, we assume the environment is
-            // externally managed.
-            return Some(ExternallyManaged::default());
-        };
-
-        Some(ExternallyManaged {
-            error: ini.get("externally-managed", "Error").map(str::to_owned),
-        })
+        let contents = fs::read_to_string(self.stdlib.join("EXTERNALLY-MANAGED")).ok()?;
+        Some(ExternallyManaged::parse(&contents))
     }
 
     /// Returns the `python_full_version` marker corresponding to this Python version.
@@ -927,6 +912,19 @@ pub struct ExternallyManaged {
 }
 
 impl ExternallyManaged {
+    /// A malformed marker still protects the environment, without a custom message.
+    fn parse(contents: &str) -> Self {
+        if contents.lines().any(|line| line.contains('\r')) {
+            return Self::default();
+        }
+        let Ok(ini) = Options::default().case_sensitive(true).parse(contents) else {
+            return Self::default();
+        };
+        Self {
+            error: ini.get("externally-managed", "Error").map(str::to_owned),
+        }
+    }
+
     /// Return the `EXTERNALLY-MANAGED` error message, if any.
     pub fn into_error(self) -> Option<String> {
         self.error
@@ -1812,8 +1810,18 @@ mod tests {
 
     use crate::Interpreter;
     use crate::interpreter::{
-        Error, InterpreterInfo, InterpreterInfoResult, InterpreterInfoWire, canonicalize_executable,
+        Error, ExternallyManaged, InterpreterInfo, InterpreterInfoResult, InterpreterInfoWire,
+        canonicalize_executable,
     };
+
+    #[test]
+    fn externally_managed_line_endings() {
+        let marker = ExternallyManaged::parse("[externally-managed]\r\nError=message\r\n");
+        assert_eq!(marker.into_error().as_deref(), Some("message"));
+
+        let marker = ExternallyManaged::parse("[externally-managed]\nError=message\rother=value");
+        assert_eq!(marker.into_error(), None);
+    }
 
     fn mocked_interpreter_response(executable: &Path) -> Result<InterpreterInfoWire> {
         let InterpreterInfoResult::Success(mut response) = serde_json::from_str(indoc! {r##"

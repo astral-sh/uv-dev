@@ -2721,6 +2721,24 @@ fn install_editable_bare_cli() -> Result<()> {
     Ok(())
 }
 
+/// With builds disabled, the error only names the package if uv read its static metadata.
+#[test]
+fn ignore_setup_cfg_with_bare_cr() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("project/setup.cfg")
+        .write_str("[metadata]\r\nname=example\r")?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg("--no-build").arg("./project"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Building source distributions is disabled
+    ");
+
+    Ok(())
+}
+
 #[test]
 fn install_editable_unnamed_no_build() -> Result<()> {
     let context = uv_test::test_context!("3.12");
