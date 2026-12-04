@@ -48,8 +48,12 @@ tracing = { workspace = true }
 anyhow = { workspace = true }
 indoc = { workspace = true }
 insta = { workspace = true }
+rmp-serde = { workspace = true }
 test-case = { workspace = true }
 url = { workspace = true }
+
+[target.'cfg(unix)'.dev-dependencies]
+tempfile = { workspace = true }
 
 [features]
 schemars = ["dep:schemars", "uv-normalize/schemars"]

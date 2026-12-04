@@ -6,17 +6,18 @@ use serde::de::{IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use tracing::{debug, info_span, warn};
 
-use uv_fs::{Simplified, created_time};
+use uv_fs::created_time;
 use uv_macros::DeserializeUntagged;
 
 use crate::git_info::{Commit, Tags};
 use crate::glob::cluster_globs;
 use crate::timestamp::Timestamp;
+use crate::{CacheKeyPath, CacheSource};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CacheInfoError {
     #[error("Failed to parse cache keys in `{}`", _0.user_display())]
-    PyprojectToml(PathBuf, #[source] Box<toml::de::Error>),
+    PyprojectToml(CacheKeyPath<'static>, #[source] Box<toml::de::Error>),
     #[error("Failed to parse glob patterns for `cache-keys`: {0}")]
     Glob(#[from] globwalk::GlobError),
     #[error(transparent)]
@@ -55,17 +56,20 @@ impl CacheInfo {
     }
 
     /// Compute the cache info for a given path, which may be a file or a directory.
-    pub fn from_path(path: &Path) -> Result<Self, CacheInfoError> {
-        let metadata = fs_err::metadata(path)?;
+    pub fn from_path<'a>(source: impl Into<CacheSource<'a>>) -> Result<Self, CacheInfoError> {
+        let source = source.into();
+        let metadata = source.metadata(source.path)?;
         if metadata.is_file() {
-            Ok(Self::from_file(path)?)
+            Ok(Self::from_timestamp(Timestamp::from_metadata(&metadata)))
         } else {
-            Self::from_directory(path)
+            Self::from_directory(source)
         }
     }
 
     /// Compute the cache info for a given directory.
-    pub fn from_directory(directory: &Path) -> Result<Self, CacheInfoError> {
+    pub fn from_directory<'a>(source: impl Into<CacheSource<'a>>) -> Result<Self, CacheInfoError> {
+        let source = source.into();
+        let directory = source.path;
         let mut commit = None;
         let mut tags = None;
         let mut last_changed: Option<(PathBuf, Timestamp)> = None;
@@ -76,9 +80,14 @@ impl CacheInfo {
         let pyproject_path = directory.join("pyproject.toml");
         let cache_keys = if let Ok(contents) = fs_err::read_to_string(&pyproject_path) {
             let pyproject_toml =
-                info_span!("toml::from_str cache keys", path = %pyproject_path.display())
+                info_span!("toml::from_str cache keys", path = %source.key_path(&pyproject_path))
                     .in_scope(|| toml::from_str::<PyProjectToml>(&contents))
-                    .map_err(|err| CacheInfoError::PyprojectToml(pyproject_path, Box::new(err)))?;
+                    .map_err(|err| {
+                        CacheInfoError::PyprojectToml(
+                            source.key_path(&pyproject_path).into_owned(),
+                            Box::new(err),
+                        )
+                    })?;
             pyproject_toml
                 .tool
                 .and_then(|tool| tool.uv)
@@ -129,7 +138,7 @@ impl CacheInfo {
                     if !metadata.is_file() {
                         warn!(
                             "Expected file for cache key, but found directory: {}",
-                            path.display()
+                            source.key_path(&path)
                         );
                         continue;
                     }
@@ -157,7 +166,7 @@ impl CacheInfo {
                     if !metadata.is_dir() {
                         warn!(
                             "Expected directory for cache key, but found file: {}",
-                            path.display()
+                            source.key_path(&path)
                         );
                         continue;
                     }
@@ -181,7 +190,7 @@ impl CacheInfo {
                             _ => {
                                 warn!(
                                     "Failed to read creation time for directory: `{}`",
-                                    path.display()
+                                    source.key_path(&path)
                                 );
                             },
                         }
@@ -189,7 +198,7 @@ impl CacheInfo {
                 }
                 CacheKey::Git {
                     git: GitPattern::Bool(true),
-                } => match Commit::from_repository(directory) {
+                } => match Commit::from_repository(&source) {
                     Ok(commit_info) => commit = Some(commit_info),
                     Err(err) => {
                         debug!("Failed to read the current commit: {err}");
@@ -199,7 +208,7 @@ impl CacheInfo {
                     git: GitPattern::Set(set),
                 } => {
                     if set.commit.unwrap_or(false) {
-                        match Commit::from_repository(directory) {
+                        match Commit::from_repository(&source) {
                             Ok(commit_info) => commit = Some(commit_info),
                             Err(err) => {
                                 debug!("Failed to read the current commit: {err}");
@@ -207,7 +216,7 @@ impl CacheInfo {
                         }
                     }
                     if set.tags.unwrap_or(false) {
-                        match Tags::from_repository(directory) {
+                        match Tags::from_repository(&source) {
                             Ok(tags_info) => tags = Some(tags_info),
                             Err(err) => {
                                 debug!("Failed to read the current tags: {err}");
@@ -238,13 +247,13 @@ impl CacheInfo {
                     let entry = match entry {
                         Ok(entry) => entry,
                         Err(err) => {
-                            warn!("Failed to read glob entry: {err}");
+                            warn!("Failed to read glob entry: {}", source.walk_error(&err));
                             continue;
                         }
                     };
                     let metadata = if entry.path_is_symlink() {
                         // resolve symlinks for leaf entries without following symlinks while globbing
-                        match fs_err::metadata(entry.path()) {
+                        match source.metadata(entry.path()) {
                             Ok(metadata) => metadata,
                             Err(err) => {
                                 warn!("Failed to resolve symlink for glob entry: {err}");
@@ -255,7 +264,10 @@ impl CacheInfo {
                         match entry.metadata() {
                             Ok(metadata) => metadata,
                             Err(err) => {
-                                warn!("Failed to read metadata for glob entry: {err}");
+                                warn!(
+                                    "Failed to read metadata for glob entry: {}",
+                                    source.walk_error(&err)
+                                );
                                 continue;
                             }
                         }
@@ -265,7 +277,7 @@ impl CacheInfo {
                             // don't warn if it was a symlink - it may legitimately resolve to a directory
                             warn!(
                                 "Expected file for cache key, but found directory: {}",
-                                entry.path().display()
+                                source.key_path(entry.path())
                             );
                         }
                         continue;
@@ -282,8 +294,15 @@ impl CacheInfo {
 
         let timestamp = if let Some((path, timestamp)) = last_changed {
             debug!(
-                "Computed cache info: {timestamp:?}, {commit:?}, {tags:?}, {env:?}, {directories:?}. Most recently modified: {}",
-                path.user_display()
+                "Computed cache info: {timestamp:?}, {commit:?}, {tags:?}, {env:?}, {}. Most recently modified: {}",
+                std::fmt::from_fn(|f| {
+                    let mut map = f.debug_map();
+                    for (dir, timestamp) in &directories {
+                        map.entry(&source.directory_key(Path::new(dir.as_ref())), timestamp);
+                    }
+                    map.finish()
+                }),
+                source.key_path(&path).user_display()
             );
             Some(timestamp)
         } else {

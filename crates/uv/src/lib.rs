@@ -992,7 +992,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                             {
                                 debug!(
                                     "Marking explicit source tree for reinstall: {}",
-                                    install_path.display()
+                                    url.verbatim.display_path(install_path)
                                 );
                                 args.settings.reinstall = args
                                     .settings
@@ -1007,7 +1007,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                         {
                             debug!(
                                 "Marking explicit source tree for reinstall: {}",
-                                install_path.display()
+                                requirement.url.verbatim.display_path(install_path)
                             );
                             args.settings.reinstall =
                                 args.settings.reinstall.with_path(install_path.clone());
@@ -2595,7 +2595,7 @@ async fn run_project(
                             {
                                 debug!(
                                     "Marking explicit source tree for reinstall: {}",
-                                    install_path.display()
+                                    url.verbatim.display_path(install_path)
                                 );
                                 args.settings.reinstall = args
                                     .settings
@@ -2610,7 +2610,7 @@ async fn run_project(
                         {
                             debug!(
                                 "Marking explicit source tree for reinstall: {}",
-                                install_path.display()
+                                requirement.url.verbatim.display_path(install_path)
                             );
                             args.settings.reinstall =
                                 args.settings.reinstall.with_path(install_path.clone());

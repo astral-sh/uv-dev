@@ -50,7 +50,7 @@ use memchr::memchr3;
 
 use uv_cache_key::CanonicalUrl;
 use uv_distribution_filename::{
-    DistExtension, SourceDistExtension, SourceDistFilename, WheelFilename,
+    DistExtension, SourceDistExtension, SourceDistFilename, WheelFilename, WheelSource,
 };
 use uv_fs::normalize_absolute_path;
 use uv_git_types::GitUrl;
@@ -169,7 +169,7 @@ pub enum InstalledVersion<'a> {
     Version(&'a Version),
     /// A URL, used to identify a distribution at an arbitrary location, along with the version
     /// specifier to which it resolved.
-    Url(&'a SafeUrl, &'a Version),
+    Url(&'a VerbatimUrl, &'a Version),
 }
 
 impl<'a> InstalledVersion<'a> {
@@ -292,7 +292,7 @@ pub struct DirectUrlBuiltDist {
 }
 
 /// A built distribution (wheel) that exists in a local directory.
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 pub struct PathBuiltDist {
     pub filename: WheelFilename,
     /// The absolute path to the wheel which we use for installing.
@@ -400,7 +400,7 @@ pub enum FirstParty {
 }
 
 /// A source distribution that exists in a local directory.
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 pub struct DirectorySourceDist {
     pub name: PackageName,
     /// The absolute path to the distribution which we use for installing.
@@ -413,6 +413,46 @@ pub struct DirectorySourceDist {
     pub first_party: FirstParty,
     /// The URL as it was provided by the user.
     pub url: VerbatimUrl,
+}
+
+/// Identify a rejected local archive. The source can include unexpanded variables.
+fn local_distribution_reference(url: &VerbatimUrl) -> String {
+    match url.redacted_source_url() {
+        Some(masked) => masked.escape_debug().to_string(),
+        None => url.verbatim().into_owned(),
+    }
+}
+
+/// Identify a wheel whose filename could come from a masked part of the declared URL.
+/// In particular, a query containing slashes can become the final path component.
+fn protected_wheel_source(path: &Path, url: &VerbatimUrl) -> Option<String> {
+    if url.scheme() != "file" {
+        return None;
+    }
+    let source = url.redacted_source_url()?;
+    let label = source
+        .split_once('#')
+        .map_or(source.as_str(), |(path, _)| path);
+    if path
+        .file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|filename| label.ends_with(filename))
+    {
+        return None;
+    }
+    Some(source)
+}
+
+/// Parse the filename of a wheel on disk or within a Git repository.
+pub fn wheel_filename_from_path(path: &Path, url: &VerbatimUrl) -> Result<WheelFilename, Error> {
+    let filename = path
+        .file_name()
+        .and_then(OsStr::to_str)
+        .ok_or_else(|| Error::MissingWheelFilename(path.to_owned()))?;
+    WheelFilename::from_str(filename).map_err(|error| match protected_wheel_source(path, url) {
+        Some(source) => Error::InvalidWheelSource(source),
+        None => Error::from(error),
+    })
 }
 
 impl Dist {
@@ -475,23 +515,22 @@ impl Dist {
 
         // Validate that the path exists.
         if !install_path.exists() {
-            return Err(Error::NotFound(url.to_url()));
+            return Err(Error::missing_path(&url));
         }
 
         // Determine whether the path represents a built or source distribution.
         match ext {
             DistExtension::Wheel => {
                 // Validate that the name in the wheel matches that of the requirement.
-                let filename = install_path
-                    .file_name()
-                    .and_then(OsStr::to_str)
-                    .ok_or_else(|| Error::MissingWheelFilename(install_path.clone()))?;
-                let filename = WheelFilename::from_str(filename)?;
+                let filename = wheel_filename_from_path(&install_path, &url)?;
                 if filename.name != name {
+                    if let Some(source) = protected_wheel_source(&install_path, &url) {
+                        return Err(Error::ProtectedWheelNameMismatch { name, url: source });
+                    }
                     return Err(Error::PackageNameMismatch(
                         name,
                         filename.name,
-                        url.verbatim().to_string(),
+                        local_distribution_reference(&url),
                     ));
                 }
                 Ok(Self::Built(BuiltDist::Path(PathBuiltDist {
@@ -502,7 +541,7 @@ impl Dist {
             }
             DistExtension::Source(ext) => {
                 if !ext.is_pep625_compliant() {
-                    return Err(Error::NotPep625Filename(url.verbatim().to_string()));
+                    return Err(Error::NotPep625Filename(local_distribution_reference(&url)));
                 }
 
                 // If there is a version in the filename, record it.
@@ -541,7 +580,7 @@ impl Dist {
 
         // Validate that the path exists.
         if !install_path.exists() {
-            return Err(Error::NotFound(url.to_url()));
+            return Err(Error::missing_path(&url));
         }
 
         // Determine whether the path represents an archive or a directory.
@@ -583,11 +622,7 @@ impl Dist {
         match ext {
             DistExtension::Wheel => {
                 // Validate that the name in the wheel matches that of the requirement.
-                let filename = install_path
-                    .file_name()
-                    .and_then(OsStr::to_str)
-                    .ok_or_else(|| Error::MissingWheelFilename(install_path.clone()))?;
-                let filename = WheelFilename::from_str(filename)?;
+                let filename = wheel_filename_from_path(&install_path, &url)?;
                 if filename.name != name {
                     return Err(Error::PackageNameMismatch(
                         name,
@@ -715,6 +750,16 @@ impl<'a> From<&'a BuiltDist> for DistRef<'a> {
 }
 
 impl BuiltDist {
+    /// The selected wheel and its source for diagnostics.
+    pub fn wheel_source(&self) -> WheelSource<'_> {
+        match self {
+            Self::Path(wheel) => wheel.wheel_source(),
+            Self::Registry(_) | Self::GitPath(_) | Self::DirectUrl(_) => {
+                self.wheel_filename().into()
+            }
+        }
+    }
+
     /// Return the filename of the selected wheel.
     pub fn wheel_filename(&self) -> &WheelFilename {
         match self {
@@ -872,6 +917,14 @@ impl DirectUrlBuiltDist {
 }
 
 impl PathBuiltDist {
+    /// The filename with its declared location for diagnostics.
+    pub fn wheel_source(&self) -> WheelSource<'_> {
+        WheelSource::new(
+            &self.filename,
+            protected_wheel_source(&self.install_path, &self.url),
+        )
+    }
+
     /// Return the [`ParsedUrl`] for the distribution.
     pub fn to_parsed_url(&self) -> ParsedUrl {
         ParsedUrl::Path(ParsedPathUrl::from_source(

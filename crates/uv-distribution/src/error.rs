@@ -7,7 +7,7 @@ use tokio::task::JoinError;
 use crate::metadata::MetadataError;
 use uv_cache::Error as CacheError;
 use uv_client::WrappedReqwestError;
-use uv_distribution_filename::{VariantLabel, WheelFilename, WheelFilenameError};
+use uv_distribution_filename::{VariantLabel, WheelFilename, WheelFilenameError, WheelSource};
 use uv_distribution_types::{
     InstalledDist, InstalledDistError, IsBuildBackendError, UnsupportedVariantProperties,
 };
@@ -16,6 +16,7 @@ use uv_git::GitError;
 use uv_macros::DebugNoInline;
 use uv_normalize::PackageName;
 use uv_pep440::{Version, VersionSpecifiers};
+use uv_pep508::VerbatimUrl;
 use uv_platform_tags::Platform;
 use uv_pypi_types::{HashAlgorithm, HashDigest};
 use uv_python_types::PythonVariant;
@@ -37,8 +38,14 @@ impl fmt::Display for PythonVersion {
 
 #[derive(DebugNoInline, thiserror::Error, uv_errors::TransparentError)]
 pub enum Error {
+    #[error(transparent)]
+    MissingLocalDistribution(uv_distribution_types::MissingLocalDistribution),
+
+    #[error("Failed to read `pyproject.toml` for `{declaration}`", declaration = .0.escape_debug())]
+    ReadLocalPyproject(String, #[source] std::io::Error),
+
     #[error("Wheel variant `{0}` requires `--preview-features wheel-variants`")]
-    WheelVariantsDisabled(Box<WheelFilename>),
+    WheelVariantsDisabled(Box<WheelSource<'static>>),
     #[error("Wheel variant `{label}` requires unsupported properties: {properties}")]
     IncompatibleWheelVariant {
         label: VariantLabel,
@@ -299,6 +306,14 @@ impl IsBuildBackendError for Error {
 }
 
 impl Error {
+    /// Identify a missing local distribution using its declared URL.
+    pub(crate) fn missing_path(url: &VerbatimUrl) -> Self {
+        match uv_distribution_types::MissingLocalDistribution::from_url(url) {
+            Some(error) => Self::MissingLocalDistribution(error),
+            None => Self::NotFound(url.to_url()),
+        }
+    }
+
     /// Return whether this is an expected user-facing failure.
     pub fn is_user_failure(&self) -> bool {
         match self {
@@ -327,6 +342,7 @@ impl Error {
             | Self::PyprojectToml(_)
             | Self::MetadataLowering(_)
             | Self::NotFound(_)
+            | Self::MissingLocalDistribution(_)
             | Self::RequiresPython(..)
             | Self::MismatchedHashes { .. }
             | Self::MismatchedSize { .. }
@@ -343,7 +359,8 @@ impl Error {
             Self::Reqwest(error) => error.is_user_failure(),
             Self::Client(error) => error.is_user_failure(),
             Self::ClientBuild(error) => error.is_user_failure(),
-            Self::CacheRead(_)
+            Self::ReadLocalPyproject(..)
+            | Self::CacheRead(_)
             | Self::CacheWrite(_)
             | Self::CacheLock(_)
             | Self::CacheDecode(_)

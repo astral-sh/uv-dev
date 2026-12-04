@@ -248,7 +248,7 @@ impl<'a> From<&'a GitDirectorySourceDist> for GitDirectorySourceUrl<'a> {
 
 #[derive(Debug, Clone)]
 pub struct PathSourceUrl<'a> {
-    pub url: &'a SafeUrl,
+    pub url: &'a VerbatimUrl,
     pub path: Cow<'a, Path>,
     pub ext: SourceDistExtension,
 }

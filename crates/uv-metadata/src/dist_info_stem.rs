@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
 
+use uv_distribution_filename::WheelSource;
 use uv_normalize::PackageName;
 
 use crate::Error;
@@ -16,15 +17,16 @@ impl<'a> DistInfoStem<'a> {
     ///
     /// Like `pip`, only require the normalized stem to start with the canonical package name. Some
     /// wheels use names that do not follow the current name and version rules.
-    pub(crate) fn new(
+    pub(crate) fn new<'f>(
         stem: impl Into<Cow<'a, str>>,
-        package_name: &PackageName,
+        package_name: impl Into<WheelSource<'f, PackageName>>,
     ) -> Result<Self, Error> {
         let stem = stem.into();
-        if !normalize(&stem).starts_with(package_name.as_str()) {
+        let package_name = package_name.into();
+        if !normalize(&stem).starts_with(package_name.value().as_str()) {
             return Err(Error::MissingDistInfoPackageName(
                 stem.into_owned(),
-                package_name.to_string(),
+                package_name.visible().map(ToString::to_string),
             ));
         }
         Ok(Self(stem))

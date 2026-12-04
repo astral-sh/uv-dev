@@ -22,7 +22,7 @@ use tracing::{Instrument, debug, info_span, instrument, warn};
 
 use uv_auth::CredentialsCache;
 use uv_cache::{Cache, CacheBucket, CacheEntry, CacheShard, Removal, WheelCache};
-use uv_cache_info::CacheInfo;
+use uv_cache_info::{CacheInfo, CacheSource};
 use uv_client::{
     BaseClientBuilder, CacheControl, CachedClientError, Connectivity, DataWithCachePolicy,
     RegistryClient, RetryState,
@@ -42,6 +42,7 @@ use uv_git_types::{GitHubRepository, GitOid, GitUrl};
 use uv_metadata::read_archive_metadata;
 use uv_normalize::PackageName;
 use uv_pep440::{Version, release_specifiers_to_ranges};
+use uv_pep508::VerbatimUrl;
 use uv_platform_tags::Tags;
 use uv_pypi_types::{HashDigest, HashDigests, PyProjectToml, ResolutionMetadata};
 use uv_redacted::SafeUrl;
@@ -138,16 +139,24 @@ impl<'a, 'client> StaticMetadataDatabase<'a, 'client> {
         }
     }
 
-    /// Read static [`RequiresPython`] from an already materialized source tree.
-    async fn source_tree_requires_python(
+    /// Read static [`RequiresPython`] from a direct source-tree requirement.
+    pub async fn requires_python(
         &self,
-        source_tree: &MaterializedSourceTree,
+        source: &RequirementSource,
     ) -> Result<Option<RequiresPython>, Error> {
-        let pyproject_toml = match read_pyproject_toml(source_tree.path(), None).await {
-            Ok(pyproject_toml) => pyproject_toml,
-            Err(Error::MissingPyprojectToml) => return Ok(None),
-            Err(err) => return Err(err),
+        let Some(source_tree) = self.materialize_source_tree(source).await? else {
+            return Ok(None);
         };
+        let declaration = match source {
+            RequirementSource::Directory { url, .. } => url.redacted_source_url(),
+            _ => None,
+        };
+        let pyproject_toml =
+            match read_pyproject_toml(source_tree.path(), None, declaration.as_deref()).await {
+                Ok(pyproject_toml) => pyproject_toml,
+                Err(Error::MissingPyprojectToml) => return Ok(None),
+                Err(err) => return Err(err),
+            };
 
         match pyproject_toml.requires_python() {
             Ok(Some(requires_python)) => Ok(Some(RequiresPython::from_specifiers(requires_python))),
@@ -158,17 +167,6 @@ impl<'a, 'client> StaticMetadataDatabase<'a, 'client> {
             }
             Err(err) => Err(Error::PyprojectToml(err)),
         }
-    }
-
-    /// Read static [`RequiresPython`] from a direct source-tree requirement.
-    pub async fn requires_python(
-        &self,
-        source: &RequirementSource,
-    ) -> Result<Option<RequiresPython>, Error> {
-        let Some(source_tree) = self.materialize_source_tree(source).await? else {
-            return Ok(None);
-        };
-        self.source_tree_requires_python(&source_tree).await
     }
 }
 
@@ -316,7 +314,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                         .archive(
                             source,
                             &PathSourceUrl {
-                                url: &request.url,
+                                url: &VerbatimUrl::from_url(request.url),
                                 path: Cow::Owned(path),
                                 ext: dist.ext,
                             },
@@ -488,7 +486,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                         .archive_metadata(
                             source,
                             &PathSourceUrl {
-                                url: &request.url,
+                                url: &VerbatimUrl::from_url(request.url),
                                 path: Cow::Owned(path),
                                 ext: dist.ext,
                             },
@@ -1353,7 +1351,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
     ) -> Result<LocalRevisionPointer, Error> {
         // Verify that the archive exists.
         if !resource.path.is_file() {
-            return Err(Error::NotFound(resource.url.clone()));
+            return Err(Error::missing_path(resource.url));
         }
 
         // Determine the last-modified time of the source distribution.
@@ -1739,11 +1737,14 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
     ) -> Result<LocalRevisionPointer, Error> {
         // Verify that the source tree exists.
         if !resource.install_path.is_dir() {
-            return Err(Error::NotFound(resource.url.to_url()));
+            return Err(Error::missing_path(resource.url));
         }
 
         // Determine the last-modified time of the source distribution.
-        let cache_info = CacheInfo::from_directory(resource.install_path)?;
+        let cache_info = CacheInfo::from_directory(CacheSource::new(
+            resource.install_path,
+            resource.url.redacted_path_url(),
+        ))?;
 
         // Read the existing metadata from the cache.
         let entry = cache_shard.entry(LOCAL_REVISION);
@@ -3055,7 +3056,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                         &install_path,
                         stop_discovery_at,
                         Some(&source.to_string()),
-                        source.as_dist(),
+                        Some(source),
                         &no_sources,
                         if source.is_editable() {
                             BuildKind::Editable
@@ -3189,7 +3190,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 &install_path,
                 stop_discovery_at,
                 Some(&source.to_string()),
-                source.as_dist(),
+                Some(source),
                 &no_sources,
                 build_kind,
                 if uv_flags::contains(uv_flags::EnvironmentFlags::HIDE_BUILD_OUTPUT) {
@@ -3358,15 +3359,21 @@ impl StaticMetadata {
         subdirectory: Option<&Path>,
         retain_pyproject: bool,
     ) -> Result<Self, Error> {
+        let declaration = source
+            .directory_url()
+            .and_then(VerbatimUrl::redacted_source_url);
+        let declaration = declaration.as_deref();
+
         // Attempt to read the `pyproject.toml`.
-        let pyproject_toml = match read_pyproject_toml_input(source_root, subdirectory).await {
-            Ok(pyproject_toml) => Some(pyproject_toml),
-            Err(Error::MissingPyprojectToml) => {
-                debug!("No `pyproject.toml` available for: {source}");
-                None
-            }
-            Err(err) => return Err(err),
-        };
+        let pyproject_toml =
+            match read_pyproject_toml_input(source_root, subdirectory, declaration).await {
+                Ok(pyproject_toml) => Some(pyproject_toml),
+                Err(Error::MissingPyprojectToml) => {
+                    debug!("No `pyproject.toml` available for: {source}");
+                    None
+                }
+                Err(err) => return Err(err),
+            };
 
         // Determine whether the version is static or dynamic.
         let dynamic = pyproject_toml.as_ref().is_some_and(|pyproject_toml| {
@@ -3714,10 +3721,13 @@ async fn read_pkg_info(
 async fn read_pyproject_toml(
     source_tree: &Path,
     subdirectory: Option<&Path>,
+    declaration: Option<&str>,
 ) -> Result<PyProjectToml, Error> {
-    Ok(read_pyproject_toml_input(source_tree, subdirectory)
-        .await?
-        .metadata)
+    Ok(
+        read_pyproject_toml_input(source_tree, subdirectory, declaration)
+            .await?
+            .metadata,
+    )
 }
 
 /// A parsed PEP 621 input before its exact source text is discarded or retained for diagnostics.
@@ -3730,21 +3740,34 @@ struct PyprojectTomlInput {
 async fn read_pyproject_toml_input(
     source_tree: &Path,
     subdirectory: Option<&Path>,
+    declaration: Option<&str>,
 ) -> Result<PyprojectTomlInput, Error> {
     // Read the `pyproject.toml` file.
     let pyproject_toml = match subdirectory {
         Some(subdirectory) => source_tree.join(subdirectory).join("pyproject.toml"),
         None => source_tree.join("pyproject.toml"),
     };
-    let content = match fs::read_to_string(&pyproject_toml).await {
-        Ok(content) => content,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Err(Error::MissingPyprojectToml);
+    let content = if declaration.is_some() {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "The derived path can contain credentials"
+        )]
+        tokio::fs::read_to_string(&pyproject_toml).await
+    } else {
+        fs::read_to_string(&pyproject_toml).await
+    }
+    .map_err(|err| {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            Error::MissingPyprojectToml
+        } else if let Some(declaration) = declaration {
+            Error::ReadLocalPyproject(declaration.to_owned(), err)
+        } else {
+            Error::CacheRead(err)
         }
-        Err(err) => return Err(Error::CacheRead(err)),
-    };
+    })?;
 
-    let metadata = PyProjectToml::from_toml(&content, pyproject_toml.user_display())?;
+    let metadata =
+        PyProjectToml::from_local_toml(&content, pyproject_toml.user_display(), declaration)?;
 
     Ok(PyprojectTomlInput {
         metadata,

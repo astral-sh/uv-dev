@@ -86,6 +86,10 @@ impl VerbatimParsedUrl {
 impl Pep508Url for VerbatimParsedUrl {
     type Err = ParsedUrlError;
 
+    fn display_for_serialization(&self) -> impl Display {
+        self.verbatim.display_for_serialization()
+    }
+
     fn parse_url(url: &str, working_dir: Option<&Path>) -> Result<Self, Self::Err> {
         let verbatim = <VerbatimUrl as Pep508Url>::parse_url(url, working_dir)?;
         let parsed_url = ParsedUrl::try_from(verbatim.to_url()).map_err(|error| match verbatim

@@ -3,7 +3,6 @@
 use std::str::FromStr;
 
 use itertools::Itertools;
-use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use uv_normalize::{ExtraName, PackageName};
@@ -19,22 +18,18 @@ use crate::{LenientVersionSpecifiers, MetadataError, VerbatimParsedUrl, metadata
 /// fields that are relevant to dependency resolution.
 ///
 /// Core Metadata 2.3 is specified in <https://packaging.python.org/specifications/core-metadata/>.
-#[derive(
-    Serialize, Deserialize, Debug, Clone, rkyv::Archive, rkyv::Deserialize, rkyv::Serialize,
-)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)]
 #[rkyv(derive(Debug))]
 pub struct ResolutionMetadata {
     // Mandatory fields
     pub name: PackageName,
     pub version: Version,
     // Optional fields
+    #[rkyv(with = cache::CachedRequirements)]
     pub requires_dist: Box<[Requirement<VerbatimParsedUrl>]>,
     pub requires_python: Option<VersionSpecifiers>,
-    #[serde(alias = "provides-extras")]
     pub provides_extra: Box<[ExtraName]>,
     /// Whether the version field is dynamic.
-    #[serde(default)]
     pub dynamic: bool,
 }
 
@@ -270,6 +265,205 @@ impl ResolutionMetadata {
     }
 }
 
+// Requirements in cached metadata use their resolved URLs. When resolution
+// has turned a sensitive URL component into literal path text, store its
+// diagnostic label as well.
+mod cache {
+    use super::{
+        ExtraName, PackageName, Requirement, ResolutionMetadata, VerbatimParsedUrl, Version,
+        VersionSpecifiers,
+    };
+    use serde::{Deserialize, Serialize};
+    use std::borrow::Cow;
+    use uv_pep508::{Pep508Error, Pep508ErrorSource, Pep508Url, VersionOrUrl};
+
+    type Requirements = Box<[Requirement<VerbatimParsedUrl>]>;
+    // The label and its index are captured together when the requirements are
+    // serialized, and consumed before the deserialized list is exposed.
+    type PathLabels = Vec<(usize, String)>;
+    const UNKNOWN_FILE_LABEL: &str = "file:///***";
+
+    // A list, even if empty, distinguishes a record with known local
+    // declarations from one that stored only their resolved paths.
+    fn path_labels(requirements: &[Requirement<VerbatimParsedUrl>]) -> Option<PathLabels> {
+        let mut labels = None;
+        for (index, requirement) in requirements.iter().enumerate() {
+            let Some(VersionOrUrl::Url(url)) = &requirement.version_or_url else {
+                continue;
+            };
+            if url.verbatim.scheme() != "file" {
+                continue;
+            }
+            let labels = labels.get_or_insert_with(Vec::new);
+            if let Some(label) = url.verbatim.redacted_path_url() {
+                labels.push((index, label));
+            }
+        }
+        labels
+    }
+
+    #[derive(rkyv::Archive, rkyv::Serialize)]
+    #[rkyv(remote = Requirements, derive(Debug))]
+    pub struct CachedRequirements {
+        #[rkyv(getter = std::convert::identity)]
+        requirements: Requirements,
+        #[rkyv(getter = path_labels)]
+        labels: Option<PathLabels>,
+    }
+
+    impl From<CachedRequirements> for Requirements {
+        fn from(mut cached: CachedRequirements) -> Self {
+            let Some(labels) = cached.labels else {
+                // A legacy cache record has only the resolved file URL. Any
+                // part of its path could have originated in a sensitive field.
+                for requirement in &mut cached.requirements {
+                    if let Some(VersionOrUrl::Url(url)) = &mut requirement.version_or_url {
+                        url.verbatim.restore_path_label(UNKNOWN_FILE_LABEL);
+                    }
+                }
+                return cached.requirements;
+            };
+            for (index, label) in labels {
+                if let Some(requirement) = cached.requirements.get_mut(index)
+                    && let Some(VersionOrUrl::Url(url)) = &mut requirement.version_or_url
+                {
+                    url.verbatim.restore_path_label(&label);
+                }
+            }
+            cached.requirements
+        }
+    }
+
+    // A cached directory may disappear before the next read. A resolved filename that looks
+    // like an unsupported archive can then surface in both the error and its source excerpt.
+    fn parse_requirements<'a>(
+        requirements: impl Iterator<Item = &'a str>,
+        labels: Option<PathLabels>,
+    ) -> Result<Requirements, Pep508Error<VerbatimParsedUrl>> {
+        let requirements = requirements
+            .enumerate()
+            .map(|(index, input)| input.parse().map_err(|error| (index, error)))
+            .collect::<Result<Requirements, _>>()
+            .map_err(|(index, mut error)| {
+                let label = match &labels {
+                    None => Some(UNKNOWN_FILE_LABEL),
+                    Some(labels) => labels
+                        .iter()
+                        .find_map(|(i, label)| (*i == index).then_some(label.as_str())),
+                };
+                if let Some(label) = label
+                    && error.input[error.start..].starts_with("file:")
+                    && let Pep508ErrorSource::UrlError(source) = error.message
+                {
+                    let masked =
+                        VerbatimParsedUrl::with_redacted_url(*source, label.to_owned(), true);
+                    error.message = Pep508ErrorSource::UrlError(Box::new(masked));
+                    error
+                        .input
+                        .replace_range(error.start..error.start + error.len, label);
+                    error.len = label.len();
+                }
+                error
+            })?;
+        Ok(CachedRequirements {
+            requirements,
+            labels,
+        }
+        .into())
+    }
+
+    impl<D> rkyv::with::DeserializeWith<ArchivedCachedRequirements, Requirements, D>
+        for CachedRequirements
+    where
+        D: rkyv::rancor::Fallible + ?Sized,
+        D::Error: rkyv::rancor::Source,
+    {
+        fn deserialize_with(
+            field: &ArchivedCachedRequirements,
+            deserializer: &mut D,
+        ) -> Result<Requirements, D::Error> {
+            let labels = rkyv::Deserialize::deserialize(&field.labels, deserializer)?;
+            parse_requirements(
+                field
+                    .requirements
+                    .iter()
+                    .map(rkyv::string::ArchivedString::as_str),
+                labels,
+            )
+            .map_err(rkyv::rancor::Source::new)
+        }
+    }
+
+    #[derive(Deserialize)]
+    #[serde(transparent)]
+    struct CachedRequirement<'a>(#[serde(borrow)] Cow<'a, str>);
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename = "ResolutionMetadata", rename_all = "kebab-case")]
+    struct MetadataFields<'a, R> {
+        name: Cow<'a, PackageName>,
+        version: Cow<'a, Version>,
+        requires_dist: R,
+        requires_python: Option<Cow<'a, VersionSpecifiers>>,
+        #[serde(alias = "provides-extras")]
+        provides_extra: Cow<'a, [ExtraName]>,
+        #[serde(default)]
+        dynamic: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path_labels: Option<PathLabels>,
+    }
+
+    impl<'de> Deserialize<'de> for ResolutionMetadata {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            let human_readable = deserializer.is_human_readable();
+            let mut fields: MetadataFields<'_, Vec<CachedRequirement<'_>>> =
+                MetadataFields::deserialize(deserializer)?;
+            if human_readable && fields.path_labels.is_none() {
+                fields.path_labels = Some(Vec::new());
+            }
+            Ok(Self {
+                name: fields.name.into_owned(),
+                version: fields.version.into_owned(),
+                requires_dist: parse_requirements(
+                    fields.requires_dist.iter().map(|r| r.0.as_ref()),
+                    fields.path_labels,
+                )
+                .map_err(serde::de::Error::custom)?,
+                requires_python: fields.requires_python.map(Cow::into_owned),
+                provides_extra: fields.provides_extra.into_owned().into_boxed_slice(),
+                dynamic: fields.dynamic,
+            })
+        }
+    }
+
+    impl Serialize for ResolutionMetadata {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            // A MessagePack sequence is positional. Write named fields when
+            // extending the record so older readers can skip the labels.
+            #[derive(Serialize)]
+            struct Named<'a> {
+                #[serde(flatten)]
+                fields: MetadataFields<'a, &'a [Requirement<VerbatimParsedUrl>]>,
+            }
+
+            let fields = MetadataFields {
+                name: Cow::Borrowed(&self.name),
+                version: Cow::Borrowed(&self.version),
+                requires_dist: self.requires_dist.as_ref(),
+                requires_python: self.requires_python.as_ref().map(Cow::Borrowed),
+                provides_extra: Cow::Borrowed(&self.provides_extra),
+                dynamic: self.dynamic,
+                path_labels: path_labels(&self.requires_dist),
+            };
+            if fields.path_labels.is_none() {
+                return fields.serialize(serializer);
+            }
+
+            Named { fields }.serialize(serializer)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
@@ -282,6 +476,124 @@ mod tests {
 
     use super::*;
     use crate::MetadataError;
+
+    fn legacy_record(path: &str) -> Result<Vec<u8>, rmp_serde::encode::Error> {
+        rmp_serde::to_vec(&(
+            "parent",
+            "1",
+            [path],
+            None::<&str>,
+            Vec::<&str>::new(),
+            false,
+        ))
+    }
+
+    /// A directory with a dotted query looks like an unsupported archive after it disappears.
+    #[cfg(unix)]
+    #[test]
+    fn removed_cached_directory() -> anyhow::Result<()> {
+        let directory = tempfile::Builder::new()
+            .suffix("?flavor=one.two")
+            .tempdir()?;
+        let url = uv_redacted::SafeUrl::from_file_path(directory.path()).unwrap();
+        let literal = format!("demo @ {url}");
+        let prefix = url.as_str().strip_suffix("%3Fflavor=one.two").unwrap();
+        let declaration = format!("demo @ {prefix}?flavor=one.two");
+        let mut metadata = ResolutionMetadata::parse_metadata(
+            format!(
+                "Metadata-Version: 2.3\nName: parent\nVersion: 1\nRequires-Dist: other\nRequires-Dist: {declaration}\n"
+            )
+            .as_bytes(),
+        )?;
+        let cached = rmp_serde::to_vec(&metadata)?;
+        let archived = rkyv::to_bytes::<rkyv::rancor::Error>(&metadata)?;
+        metadata.requires_dist[1] = literal.parse()?;
+        let ordinary = rmp_serde::to_vec(&metadata)?;
+        let legacy = legacy_record(&literal)?;
+        directory.close()?;
+
+        let error = |bytes: &[u8]| {
+            rmp_serde::from_slice::<ResolutionMetadata>(bytes)
+                .unwrap_err()
+                .to_string()
+        };
+        let message = error(&cached);
+        // Replace only the temporary directory and its part of the underline.
+        let location = "file:///demo";
+        let displayed = message.replace(prefix, location).replacen(
+            &"^".repeat(prefix.len()),
+            &"^".repeat(location.len()),
+            1,
+        );
+        insta::assert_snapshot!(displayed, @"
+        Expected path (`file:///demo?**************`) to end in a supported file extension: `.whl`, `.tar.gz`, `.zip`, `.tar.bz2`, `.tar.lz`, `.tar.lzma`, `.tar.xz`, `.tar.zst`, `.tar`, `.tbz`, `.tgz`, `.tlz`, or `.txz`
+        demo @ file:///demo?**************
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        ");
+        let archived = rkyv::from_bytes::<ResolutionMetadata, rkyv::rancor::BoxedError>(&archived)
+            .unwrap_err();
+        assert_eq!(archived.to_string(), message);
+        assert!(error(&ordinary).contains(&literal));
+        insta::assert_snapshot!(error(&legacy), @"
+        Expected path (`file:///***`) to end in a supported file extension: `.whl`, `.tar.gz`, `.zip`, `.tar.bz2`, `.tar.lz`, `.tar.lzma`, `.tar.xz`, `.tar.zst`, `.tar`, `.tbz`, `.tgz`, `.tlz`, or `.txz`
+        demo @ file:///***
+               ^^^^^^^^^^^
+        ");
+        Ok(())
+    }
+
+    /// The same cached filename can come from a query or a literal path.
+    #[test]
+    fn legacy_file_requirement() -> anyhow::Result<()> {
+        let path = "demo @ file:///C:/tmp/demo%3Fflavor=1";
+        let record = legacy_record(path)?;
+        let cached: ResolutionMetadata = rmp_serde::from_slice(&record)?;
+        let requirement = &cached.requires_dist[0];
+        assert_eq!(requirement.to_string(), "demo @ file:///***");
+        assert_eq!(requirement.display_for_serialization().to_string(), path);
+
+        // A current record explicitly identifies the filename as literal.
+        let mut literal = cached;
+        literal.requires_dist[0] = path.parse()?;
+        let record = rmp_serde::to_vec(&literal)?;
+        let cached: ResolutionMetadata = rmp_serde::from_slice(&record)?;
+        assert_eq!(cached.requires_dist[0].to_string(), path);
+        Ok(())
+    }
+
+    /// A query in a local requirement can become part of the resolved filename.
+    #[test]
+    fn cached_local_requirement_with_query() -> anyhow::Result<()> {
+        let metadata = ResolutionMetadata::parse_metadata(
+            indoc! {"
+                Metadata-Version: 2.3
+                Name: parent
+                Version: 1
+                Requires-Dist: demo @ file:///C:/tmp/demo?flavor=1
+            "}
+            .as_bytes(),
+        )?;
+        assert_eq!(
+            metadata.requires_dist[0].to_string(),
+            "demo @ file:///C:/tmp/demo"
+        );
+        let encoded = serde_json::to_value(&metadata)?;
+        let decoded: ResolutionMetadata = serde_json::from_value(encoded)?;
+        assert_eq!(decoded.requires_dist, metadata.requires_dist);
+        assert_eq!(
+            decoded.requires_dist[0].to_string(),
+            "demo @ file:///C:/tmp/demo"
+        );
+
+        let archived = rkyv::to_bytes::<rkyv::rancor::Error>(&metadata)?;
+        let restored = rkyv::from_bytes::<ResolutionMetadata, rkyv::rancor::Error>(&archived)?;
+        assert_eq!(restored.requires_dist, metadata.requires_dist);
+        assert_eq!(
+            restored.requires_dist[0].to_string(),
+            "demo @ file:///C:/tmp/demo"
+        );
+        Ok(())
+    }
 
     #[test]
     fn test_parse_metadata() {
