@@ -14,7 +14,7 @@ anstream = { workspace = true }
 owo-colors = { workspace = true }
 terminal_size = { workspace = true }
 textwrap = { workspace = true }
-unicode-width = { workspace = true }
+annotate-snippets = { workspace = true }
 uv-redacted = { workspace = true }
 uv-static = { workspace = true }
 
