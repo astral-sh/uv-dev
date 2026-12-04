@@ -100,40 +100,16 @@ impl Binary {
         format: ArchiveFormat,
         astral_mirror_url: Option<&str>,
     ) -> Result<Vec<SafeUrl>, Error> {
-        let astral_mirror_url = custom_astral_mirror_url(astral_mirror_url);
-        match self {
-            Self::Ruff => {
-                let suffix = format!("{version}/ruff-{platform}.{}", format.extension());
-                let mirror_base = astral_mirror_base_url(astral_mirror_url);
-                let mirror = format!("{mirror_base}{RUFF_MIRROR_SUFFIX}{suffix}");
-                let mut urls = vec![parse_url(mirror)?];
-                // When using the default mirror, also fall back to GitHub.
-                if astral_mirror_url.is_none() {
-                    let canonical = format!("{RUFF_GITHUB_URL_PREFIX}{suffix}");
-                    urls.push(parse_url(canonical)?);
-                }
-                Ok(urls)
-            }
-            Self::Ty => {
-                let suffix = format!("{version}/ty-{platform}.{}", format.extension());
-                let mirror_base = astral_mirror_base_url(astral_mirror_url);
-                let mirror = format!("{mirror_base}{TY_MIRROR_SUFFIX}{suffix}");
-                let mut urls = vec![parse_url(mirror)?];
-                // When using the default mirror, also fall back to GitHub.
-                if astral_mirror_url.is_none() {
-                    let canonical = format!("{TY_GITHUB_URL_PREFIX}{suffix}");
-                    urls.push(parse_url(canonical)?);
-                }
-                Ok(urls)
-            }
-            Self::Uv => {
-                let canonical = format!(
-                    "{UV_GITHUB_URL_PREFIX}{version}/uv-{platform}.{}",
-                    format.extension()
-                );
-                Ok(vec![parse_url(canonical)?])
-            }
-        }
+        let canonical = format!(
+            "{}{version}/{self}-{platform}.{}",
+            self.github_prefix(),
+            format.extension(),
+        );
+        self.mirror_urls_with_astral_mirror(parse_url(canonical)?, astral_mirror_url)
+    }
+
+    fn github_prefix(self) -> String {
+        format!("https://github.com/astral-sh/{self}/releases/download/")
     }
 
     /// Return the ordered list of manifest URLs to try for this binary.
@@ -171,34 +147,17 @@ impl Binary {
         canonical_url: SafeUrl,
         astral_mirror_url: Option<&str>,
     ) -> Result<Vec<SafeUrl>, Error> {
-        let astral_mirror_url = custom_astral_mirror_url(astral_mirror_url);
-        match self {
-            Self::Ruff => {
-                if let Some(suffix) = canonical_url.as_str().strip_prefix(RUFF_GITHUB_URL_PREFIX) {
-                    let mirror_base = astral_mirror_base_url(astral_mirror_url);
-                    let mirror = format!("{mirror_base}{RUFF_MIRROR_SUFFIX}{suffix}");
-                    let mirror_url = parse_url(mirror)?;
-                    if astral_mirror_url.is_some() {
-                        return Ok(vec![mirror_url]);
-                    }
-                    return Ok(vec![mirror_url, canonical_url]);
-                }
-                Ok(vec![canonical_url])
-            }
-            Self::Ty => {
-                if let Some(suffix) = canonical_url.as_str().strip_prefix(TY_GITHUB_URL_PREFIX) {
-                    let mirror_base = astral_mirror_base_url(astral_mirror_url);
-                    let mirror = format!("{mirror_base}{TY_MIRROR_SUFFIX}{suffix}");
-                    let mirror_url = parse_url(mirror)?;
-                    if astral_mirror_url.is_some() {
-                        return Ok(vec![mirror_url]);
-                    }
-                    return Ok(vec![mirror_url, canonical_url]);
-                }
-                Ok(vec![canonical_url])
-            }
-            Self::Uv => Ok(vec![canonical_url]),
-        }
+        let Some(suffix) = canonical_url.as_str().strip_prefix(&self.github_prefix()) else {
+            return Ok(vec![canonical_url]);
+        };
+        let custom = custom_astral_mirror_url(astral_mirror_url);
+        let base = astral_mirror_base_url(custom);
+        let mirror = parse_url(format!("{base}/github/{self}/releases/download/{suffix}"))?;
+        Ok(if custom.is_some() {
+            vec![mirror]
+        } else {
+            vec![mirror, canonical_url]
+        })
     }
 
     /// Get the executable name
@@ -280,21 +239,6 @@ impl fmt::Display for BinVersion {
     }
 }
 
-/// The canonical GitHub URL prefix for Ruff releases.
-const RUFF_GITHUB_URL_PREFIX: &str = "https://github.com/astral-sh/ruff/releases/download/";
-
-/// The canonical GitHub URL prefix for ty releases.
-const TY_GITHUB_URL_PREFIX: &str = "https://github.com/astral-sh/ty/releases/download/";
-
-/// The canonical GitHub URL prefix for uv releases.
-const UV_GITHUB_URL_PREFIX: &str = "https://github.com/astral-sh/uv/releases/download/";
-
-/// The suffix appended to the Astral mirror base for Ruff releases.
-const RUFF_MIRROR_SUFFIX: &str = "/github/ruff/releases/download/";
-
-/// The suffix appended to the Astral mirror base for ty releases.
-const TY_MIRROR_SUFFIX: &str = "/github/ty/releases/download/";
-
 /// The suffix appended to the Astral mirror base for the versions manifest.
 const VERSIONS_MANIFEST_MIRROR_SUFFIX: &str = "/github/versions/main/v1";
 
@@ -333,6 +277,7 @@ struct BinArtifact {
 /// A resolved version with its artifact information.
 #[derive(Debug)]
 pub struct ResolvedVersion {
+    platform: String,
     /// The version number.
     pub version: Version,
     /// The ordered list of download URLs to try for this version and current platform.
@@ -354,6 +299,7 @@ impl ResolvedVersion {
         };
         let artifact_urls = binary.download_urls(&version, &platform_name, archive_format)?;
         Ok(Self {
+            platform: platform_name,
             version,
             artifact_urls,
             archive_format,
@@ -519,9 +465,28 @@ pub async fn find_matching_version(
     client: &BaseClient,
     retry_policy: &ExponentialBackoff,
 ) -> Result<ResolvedVersion, Error> {
-    let platform = Platform::from_env()?;
-    let platform_name = platform.as_cargo_dist_triple();
+    let platform = Platform::from_env()?.as_cargo_dist_triple();
+    find_matching_version_for_target(
+        binary,
+        &platform,
+        constraints,
+        exclude_newer,
+        client,
+        retry_policy,
+    )
+    .await
+}
 
+/// Find a matching version for a specific release target. Updating an installed
+/// binary can require a different ABI from the one inferred from the host.
+pub async fn find_matching_version_for_target(
+    binary: Binary,
+    platform_name: &str,
+    constraints: Option<&VersionSpecifiers>,
+    exclude_newer: Option<jiff::Timestamp>,
+    client: &BaseClient,
+    retry_policy: &ExponentialBackoff,
+) -> Result<ResolvedVersion, Error> {
     let manifest_urls = binary.manifest_urls()?;
 
     fetch_with_url_fallback(
@@ -533,7 +498,7 @@ pub async fn find_matching_version(
                 binary,
                 constraints,
                 exclude_newer,
-                &platform_name,
+                platform_name,
                 url,
                 client,
             )
@@ -672,6 +637,7 @@ fn check_version_match(
         };
 
         return Ok(Some(ResolvedVersion {
+            platform: platform_name.to_string(),
             version: version_info.version.clone(),
             artifact_urls: binary.mirror_urls(canonical_url)?,
             archive_format,
@@ -690,15 +656,12 @@ pub async fn bin_install(
     cache: &Cache,
     reporter: &dyn Reporter,
 ) -> Result<PathBuf, Error> {
-    let platform = Platform::from_env()?;
-    let platform_name = platform.as_cargo_dist_triple();
-
     bin_install_from_urls(
         binary,
         &resolved.version,
         &resolved.artifact_urls,
         resolved.archive_format,
-        &platform_name,
+        &resolved.platform,
         client,
         retry_policy,
         cache,
@@ -1008,10 +971,11 @@ mod tests {
     #[test]
     fn test_uv_download_urls() {
         let urls = Binary::Uv
-            .download_urls(
+            .download_urls_with_astral_mirror(
                 &Version::new([0, 6, 0]),
                 "x86_64-unknown-linux-gnu",
                 ArchiveFormat::TarGz,
+                None,
             )
             .expect("uv download URLs should be valid");
 
@@ -1022,6 +986,7 @@ mod tests {
         assert_eq!(
             urls,
             vec![
+                "https://releases.astral.sh/github/uv/releases/download/0.6.0/uv-x86_64-unknown-linux-gnu.tar.gz".to_string(),
                 "https://github.com/astral-sh/uv/releases/download/0.6.0/uv-x86_64-unknown-linux-gnu.tar.gz"
                     .to_string(),
             ]

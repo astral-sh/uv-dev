@@ -99,7 +99,7 @@ pub fn uv_self_version() -> SelfVersionInfo {
     });
 
     // Set by `uv-cli/build.rs`
-    let target_triple = env!("RUST_HOST_TARGET").to_string();
+    let target_triple = target_triple().to_string();
 
     SelfVersionInfo {
         package_name: "uv".to_owned(),
@@ -107,6 +107,11 @@ pub fn uv_self_version() -> SelfVersionInfo {
         commit_info,
         target_triple,
     }
+}
+
+/// The Rust target of this executable, including its ABI.
+pub const fn target_triple() -> &'static str {
+    env!("RUST_HOST_TARGET")
 }
 
 #[cfg(test)]
