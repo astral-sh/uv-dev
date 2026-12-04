@@ -1665,7 +1665,6 @@ fn init_workspace() -> Result<()> {
         );
     });
 
-    // Put the members on their own lines.
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(indoc! {
         r#"
@@ -1678,7 +1677,7 @@ fn init_workspace() -> Result<()> {
         [tool.uv.workspace]
         members = [
             "foo",
-            "bar",
+            "bar"  # existing member
         ]
         "#,
     })?;
@@ -1709,12 +1708,20 @@ fn init_workspace() -> Result<()> {
         [tool.uv.workspace]
         members = [
             "foo",
-            "bar",
+            "bar",  # existing member
             "baz",
         ]
         "#
         );
     });
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 7 packages in [TIME]
+    Added bar v0.1.0
+    Added baz v0.1.0
+    ");
 
     Ok(())
 }

@@ -9640,7 +9640,6 @@ fn sorted_dependencies_new_dependency_after_include_group() -> Result<()> {
 
     let pyproject_toml = context.read("pyproject.toml");
 
-    // Appending moves the include-group's comment to the opening bracket (astral-sh/uv#23556).
     insta::with_settings!({
         filters => context.filters(),
     }, {
@@ -9652,8 +9651,8 @@ fn sorted_dependencies_new_dependency_after_include_group() -> Result<()> {
         requires-python = ">=3.12"
 
         [dependency-groups]
-        dev = [  # needed for coverage
-            { include-group = "coverage" },
+        dev = [
+            { include-group = "coverage" },  # needed for coverage
             "pytest>=8.1.1",
         ]
         coverage = [
@@ -12065,7 +12064,7 @@ fn add_preserves_end_of_line_comment_on_non_last_deps() -> Result<()> {
 }
 
 #[test]
-fn add_moves_end_of_line_comment_when_appending() -> Result<()> {
+fn add_preserves_end_of_line_comment_when_appending() -> Result<()> {
     let context = uv_test::test_context!("3.12");
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
@@ -12086,7 +12085,6 @@ fn add_moves_end_of_line_comment_when_appending() -> Result<()> {
 
     let pyproject_toml = context.read("pyproject.toml");
 
-    // Without a trailing comma, appending moves the comment from iniconfig to idna (astral-sh/uv#23556).
     insta::with_settings!({
         filters => context.filters(),
     }, {
@@ -12097,8 +12095,8 @@ fn add_moves_end_of_line_comment_when_appending() -> Result<()> {
         version = "0.1.0"
         requires-python = ">=3.9"
         dependencies = [
-            "idna",  # needed for config
-            "iniconfig",
+            "idna",
+            "iniconfig",  # needed for config
             "sniffio",
         ]
         "#
