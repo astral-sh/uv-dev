@@ -9002,6 +9002,58 @@ fn fail_to_edit_revert_project() -> Result<()> {
     Ok(())
 }
 
+/// Adding a member can shift the root project name before discovery fails.
+#[test]
+fn add_member_with_root_name() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let root = context.temp_dir.child("pyproject.toml");
+    let original = indoc! {r#"
+        [tool.uv.workspace]
+        members = ["child"]
+
+        [project]
+        name = "parent"
+        version = "1.0"
+        requires-python = ">=3.12"
+    "#};
+    root.write_str(original)?;
+    let child = context.temp_dir.child("child");
+    child.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "child"
+        version = "1.0"
+        requires-python = ">=3.12"
+    "#})?;
+    context
+        .temp_dir
+        .child("dep")
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "parent"
+        version = "2.0"
+        requires-python = ">=3.12"
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.add().current_dir(&child).arg("../dep").arg("--workspace"), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Added `dep` to workspace members
+    error: Two workspace members are both named `parent`
+       --> [TEMP_DIR]/dep/pyproject.toml:2:8
+        |
+      2 | name = "parent"
+        |        ^^^^^^^^ duplicate name
+        |
+       ::: [TEMP_DIR]/pyproject.toml:5:8
+        |
+      5 | name = "parent"
+        |        -------- first declared here
+    "#);
+    root.assert(original);
+    Ok(())
+}
+
 /// Revert changes to the root `pyproject.toml` and `uv.lock` when the `add` operation fails.
 #[test]
 fn fail_to_add_revert_workspace_root() -> Result<()> {

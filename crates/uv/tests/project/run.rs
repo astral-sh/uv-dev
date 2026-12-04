@@ -281,6 +281,53 @@ fn run_no_args() -> Result<()> {
     Ok(())
 }
 
+/// Lowering an unlocked script can surface an error from its external workspace.
+#[test]
+fn run_pep723_duplicate_workspace_members() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("script.py").write_str(indoc! {r#"
+        # /// script
+        # requires-python = ">=3.12"
+        # dependencies = ["member"]
+        #
+        # [tool.uv.sources]
+        # member = { workspace = "external" }
+        # ///
+    "#})?;
+    let workspace = context.temp_dir.child("external");
+    workspace.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "1.0"
+
+        [tool.uv.workspace]
+        members = ["other"]
+    "#})?;
+    workspace
+        .child("other/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "1.0"
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.run().arg("script.py"), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Two workspace members are both named `member`
+       --> external/other/pyproject.toml:2:8
+        |
+      2 | name = "member"
+        |        ^^^^^^^^ duplicate name
+        |
+       ::: external/pyproject.toml:2:8
+        |
+      2 | name = "member"
+        |        -------- first declared here
+    "#);
+    Ok(())
+}
+
 /// Run a PEP 723-compatible script. The script should take precedence over the workspace
 /// dependencies.
 #[test]
