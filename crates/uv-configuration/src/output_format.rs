@@ -94,20 +94,12 @@ pub enum TreeFormat {
 
 /// The output version for workspace metadata. The default is the latest supported version.
 #[derive(Debug, Default, Clone, Copy, serde::Serialize)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
 #[serde(rename_all = "snake_case")]
 pub enum MetadataOutputVersion {
     /// An unstable, experimental schema.
     #[default]
     Preview,
-}
-
-impl From<&str> for MetadataOutputVersion {
-    fn from(version: &str) -> Self {
-        match version {
-            "preview" => Self::Preview,
-            _ => Self::default(),
-        }
-    }
 }
 
 #[derive(Debug, Default, Clone)]
