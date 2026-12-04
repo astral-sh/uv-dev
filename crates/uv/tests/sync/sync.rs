@@ -2369,6 +2369,106 @@ fn sync_jsonl() -> Result<()> {
     Ok(())
 }
 
+/// The query becomes part of the physical wheel path. Both the resolver and
+/// a later install from the lockfile should identify the declared location.
+#[test]
+#[cfg(unix)]
+fn sync_jsonl_local_wheel_with_query() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let (filename, wheel) = WheelBuilder::new(&"example".parse()?, &"1.0.0".parse()?).build();
+    context
+        .temp_dir
+        .child("wheels?key=private")
+        .child(&filename)
+        .write_binary(&wheel)?;
+    let directory =
+        SafeUrl::from_directory_path(context.temp_dir.path()).expect("absolute project path");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["example @ {directory}wheels?key=private/{filename}"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"started"}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"project","version":"0.1.0","url":"file://[TEMP_DIR]/"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"example","version":"1.0.0","url":"file://[TEMP_DIR]/wheels"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"completed"}
+    {"type":"result","protocol_version":1,"command":"lock","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"path":"[TEMP_DIR]/uv.lock","status":{"kind":"fresh"},"previous_status":{"kind":"stale","reason":{"kind":"missing-lockfile"}},"action":"create","dry_run":false}}
+
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    "#);
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"example","version":"1.0.0","url":"file://[TEMP_DIR]/wheels"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"example","version":"1.0.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+
+    ----- stderr -----
+    Installed 1 package in [TIME]
+     + example==1.0.0 (from file://[TEMP_DIR]/wheels)
+    "#);
+    Ok(())
+}
+
+/// A metadata-free lock supplies the protected location from the package itself.
+#[test]
+fn sync_jsonl_frozen_package_file_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let (filename, wheel) = WheelBuilder::new(&"ok".parse()?, &"1.0.0".parse()?).build();
+    context.temp_dir.child(&filename).write_binary(&wheel)?;
+    let directory =
+        SafeUrl::from_directory_path(context.temp_dir.path()).expect("absolute project path");
+    let manifest = context.temp_dir.child("pyproject.toml");
+    manifest.write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["ok @ {directory}visible?key=/../{filename}"]
+    "#})?;
+    context
+        .lock()
+        .args(["--preview-features", "lock-without-metadata"])
+        .assert()
+        .success();
+    fs_err::remove_file(manifest.path())?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--output-format", "jsonl", "--preview-features", "jsonl,frozen-lockfile,lock-without-metadata"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"ok","version":"1.0.0","url":"file://[TEMP_DIR]/visible"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"ok","version":"1.0.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+
+    ----- stderr -----
+    Installed 1 package in [TIME]
+     + ok==1.0.0 (from file://[TEMP_DIR]/visible)
+    "#);
+    Ok(())
+}
+
 /// An unsatisfiable resolution ends the JSONL resolve phase with its failed outcome.
 #[test]
 fn sync_jsonl_unsatisfiable_resolution() -> Result<()> {

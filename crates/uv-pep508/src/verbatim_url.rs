@@ -468,7 +468,14 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
         self
     }
 
-    /// Return the sanitized location when a URL component becomes path text.
+    /// Prepare a URL for command output, using the declared location for a local file
+    /// whose resolved path contains the query.
+    pub fn to_report_url(&self) -> ReportUrl {
+        self.file_url_for_report()
+            .unwrap_or_else(|| self.raw().to_report_url())
+    }
+
+    /// Return the declaration's protected location when a URL component becomes path text.
     pub fn file_url_for_report(&self) -> Option<ReportUrl> {
         let Source::Protected(source) = &self.source else {
             return None;
