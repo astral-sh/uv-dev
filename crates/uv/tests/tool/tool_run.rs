@@ -185,6 +185,44 @@ fn tool_run_no_binary_package_env_var() {
 }
 
 #[test]
+fn tool_run_url_shorthand_logs() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .arg("--offline")
+        .arg("--from")
+        .arg("https://user:secret@example.invalid/demo-1.0-py3-none-any.whl?ticket=private-query")
+        .arg("demo")
+        .env(EnvVars::RUST_LOG, "uv_tool_commands=debug"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    DEBUG Ignoring non-package name in command
+    error: Failed to resolve tool requirement
+      cause: Failed to download `demo @ https://user:****@example.invalid/demo-1.0-py3-none-any.whl`
+      cause: Network connectivity is disabled, but the requested data wasn't found in the cache: https://example.invalid/demo-1.0-py3-none-any.whl
+    ");
+}
+
+#[test]
+fn tool_run_named_url_shorthand_logs() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .arg("--offline")
+        .arg("--from")
+        .arg("demo@https://user:secret@example.invalid/demo-1.0-py3-none-any.whl?ticket=private-query")
+        .arg("demo")
+        .env(EnvVars::RUST_LOG, "uv_tool_commands=debug"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    DEBUG Ignoring invalid version request in command
+    error: Failed to resolve tool requirement
+      cause: Failed to download `demo @ https://user:****@example.invalid/demo-1.0-py3-none-any.whl`
+      cause: Network connectivity is disabled, but the requested data wasn't found in the cache: https://example.invalid/demo-1.0-py3-none-any.whl
+    ");
+}
+
+#[test]
 fn tool_run_from_version() {
     let context = uv_test::test_context!("3.12").with_tool_dirs();
 
