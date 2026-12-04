@@ -415,13 +415,44 @@ pub struct DirectorySourceDist {
     pub url: VerbatimUrl,
 }
 
+/// Identify a rejected local archive. The source can include unexpanded variables.
+fn local_distribution_reference(url: &VerbatimUrl) -> String {
+    match url.redacted_source_url() {
+        Some(masked) => masked.escape_debug().to_string(),
+        None => url.verbatim().into_owned(),
+    }
+}
+
+/// Identify a wheel whose filename could come from a masked part of the declared URL.
+/// In particular, a query containing slashes can become the final path component.
+fn protected_wheel_source(path: &Path, url: &VerbatimUrl) -> Option<String> {
+    if url.scheme() != "file" {
+        return None;
+    }
+    let source = url.redacted_source_url()?;
+    let label = source
+        .split_once('#')
+        .map_or(source.as_str(), |(path, _)| path);
+    if path
+        .file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|filename| label.ends_with(filename))
+    {
+        return None;
+    }
+    Some(source)
+}
+
 /// Parse the filename of a wheel on disk or within a Git repository.
-pub fn wheel_filename_from_path(path: &Path) -> Result<WheelFilename, Error> {
+pub fn wheel_filename_from_path(path: &Path, url: &VerbatimUrl) -> Result<WheelFilename, Error> {
     let filename = path
         .file_name()
         .and_then(OsStr::to_str)
         .ok_or_else(|| Error::MissingWheelFilename(path.to_owned()))?;
-    Ok(WheelFilename::from_str(filename)?)
+    WheelFilename::from_str(filename).map_err(|error| match protected_wheel_source(path, url) {
+        Some(source) => Error::InvalidWheelSource(source),
+        None => Error::from(error),
+    })
 }
 
 impl Dist {
@@ -491,12 +522,15 @@ impl Dist {
         match ext {
             DistExtension::Wheel => {
                 // Validate that the name in the wheel matches that of the requirement.
-                let filename = wheel_filename_from_path(&install_path)?;
+                let filename = wheel_filename_from_path(&install_path, &url)?;
                 if filename.name != name {
+                    if let Some(source) = protected_wheel_source(&install_path, &url) {
+                        return Err(Error::ProtectedWheelNameMismatch { name, url: source });
+                    }
                     return Err(Error::PackageNameMismatch(
                         name,
                         filename.name,
-                        url.verbatim().to_string(),
+                        local_distribution_reference(&url),
                     ));
                 }
                 Ok(Self::Built(BuiltDist::Path(PathBuiltDist {
@@ -507,7 +541,7 @@ impl Dist {
             }
             DistExtension::Source(ext) => {
                 if !ext.is_pep625_compliant() {
-                    return Err(Error::NotPep625Filename(url.verbatim().to_string()));
+                    return Err(Error::NotPep625Filename(local_distribution_reference(&url)));
                 }
 
                 // If there is a version in the filename, record it.
@@ -588,7 +622,7 @@ impl Dist {
         match ext {
             DistExtension::Wheel => {
                 // Validate that the name in the wheel matches that of the requirement.
-                let filename = wheel_filename_from_path(&install_path)?;
+                let filename = wheel_filename_from_path(&install_path, &url)?;
                 if filename.name != name {
                     return Err(Error::PackageNameMismatch(
                         name,
