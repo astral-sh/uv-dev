@@ -137,7 +137,12 @@ impl PyProjectTomlMut {
 
         // Workspace members are glob patterns, so escape the literal project path.
         let path = PortablePath::from(path.as_ref()).to_string();
-        members.push(Pattern::escape(&path));
+        let mut member = Value::from(Pattern::escape(&path));
+        if move_final_item_comment_to_trailing(members) {
+            member.decor_mut().set_prefix(members.trailing().clone());
+            members.set_trailing("");
+        }
+        members.push_formatted(member);
 
         reformat_array_multiline(members);
 
@@ -1386,6 +1391,7 @@ fn add_dependency(
                     //     "flask",
                     // ]
                     // ```
+                    move_final_item_comment_to_trailing(deps);
                     decor.set_prefix(deps.trailing().clone());
                     deps.set_trailing("");
                 }
@@ -1677,6 +1683,24 @@ fn try_parse_requirement(req: &str) -> Option<Requirement> {
     Requirement::from_str(req).ok()
 }
 
+/// Without a trailing comma, `toml_edit` stores comments after the final item in its suffix.
+/// Once we add a comma after the item, those comments must follow the comma instead.
+fn move_final_item_comment_to_trailing(array: &mut Array) -> bool {
+    if !array.trailing_comma()
+        && let Some(last) = array.iter_mut().last()
+        && let Some(suffix) = last.decor().suffix().and_then(RawString::as_str)
+        && suffix.contains('#')
+    {
+        let suffix = suffix.to_string();
+        last.decor_mut().set_suffix("");
+        let trailing = array.trailing().as_str().unwrap_or_default();
+        array.set_trailing(format!("{suffix}{trailing}"));
+        true
+    } else {
+        false
+    }
+}
+
 /// Reformats a TOML array to multi line while trying to preserve all comments
 /// and move them around. This also formats the array to have a trailing comma.
 fn reformat_array_multiline(deps: &mut Array) {
@@ -1727,18 +1751,7 @@ fn reformat_array_multiline(deps: &mut Array) {
         Box::new(iter)
     }
 
-    // Without a trailing comma, `toml_edit` stores comments after the final item in its
-    // suffix. Once we add a trailing comma, those comments must follow the comma instead.
-    if !deps.trailing_comma()
-        && let Some(last) = deps.iter_mut().last()
-        && let Some(suffix) = last.decor().suffix().and_then(RawString::as_str)
-        && suffix.contains('#')
-    {
-        let suffix = suffix.to_string();
-        last.decor_mut().set_suffix("");
-        let trailing = deps.trailing().as_str().unwrap_or_default();
-        deps.set_trailing(format!("{suffix}{trailing}"));
-    }
+    move_final_item_comment_to_trailing(deps);
 
     let mut indentation_prefix = None;
 
