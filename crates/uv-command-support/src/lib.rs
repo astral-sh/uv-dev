@@ -41,7 +41,7 @@ pub enum UvError {
     #[error(transparent)]
     User(anyhow::Error),
 
-    /// An error caused by invalid command-line arguments.
+    /// An error caused by invalid command options or configuration.
     #[error(transparent)]
     Argument(anyhow::Error),
 
