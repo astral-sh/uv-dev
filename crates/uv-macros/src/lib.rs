@@ -1,6 +1,7 @@
 mod debug_no_inline;
 mod deserialize_untagged;
 mod options_metadata;
+mod transparent_error;
 
 use proc_macro::TokenStream;
 use quote::{quote, quote_spanned};
@@ -15,6 +16,17 @@ pub fn derive_debug_no_inline(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
 
     debug_no_inline::derive_impl(input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Expose the error inside each `#[error(transparent)]` variant through
+/// `transparent_error`. A diagnostic belongs to that inner error, which
+/// `std::error::Error::source` skips when its wrapper is transparent.
+#[proc_macro_derive(TransparentError)]
+pub fn derive_transparent_error(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    transparent_error::derive_impl(input)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

@@ -1,3 +1,9 @@
+#[doc(hidden)]
+pub mod transparent;
+
+pub use transparent::TransparentError;
+pub use uv_macros::TransparentError;
+
 mod diagnostic;
 mod line_wrap;
 mod report;
