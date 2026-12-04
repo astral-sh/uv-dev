@@ -15,10 +15,13 @@ name: "Build Docker images"
 on:
   workflow_call:
     inputs:
-      plan:
+      version:
         required: false
         type: string
         default: ""
+      dry-run:
+        type: boolean
+        default: true
       push-dev:
         required: false
         type: boolean
@@ -59,10 +62,10 @@ jobs:
     steps:
       - name: Plan images
         env:
-          DRY_RUN: ${{ inputs.plan == '' || fromJson(inputs.plan).announcement_tag_is_implicit }}
+          DRY_RUN: ${{ inputs.version == '' || inputs.dry-run }}
           # Release dry-runs also exercise the Depot Registry handoff.
-          RELEASE_BUILD: ${{ inputs.plan != '' }}
-          TAG: ${{ inputs.plan != '' && fromJson(inputs.plan).announcement_tag }}
+          RELEASE_BUILD: ${{ inputs.version != '' }}
+          TAG: ${{ inputs.version }}
           PUSH_DEV: ${{ inputs.push-dev }}
           IS_LOCAL_PR: ${{ github.repository == 'astral-sh/uv' && github.event.pull_request.head.repo.full_name == github.repository }}
           IS_UV_DEV_PR: ${{ github.repository == 'astral-sh/uv-dev' && github.event.pull_request.head.repo.full_name == github.repository }}
