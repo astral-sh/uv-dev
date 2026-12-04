@@ -41,6 +41,25 @@ pub fn escape_posix_for_single_quotes(string: &str) -> Cow<'_, str> {
     }
 }
 
+/// Quote a literal word for csh and tcsh.
+pub fn quote_csh(value: &str) -> String {
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('\'');
+    for character in value.chars() {
+        match character {
+            // Escape these outside single quotes. History expansion applies even
+            // inside quotes, and tcsh's `backslash_quote` changes how it reads
+            // backslashes inside quotes.
+            '\'' => quoted.push_str(r"'\''"),
+            '\\' => quoted.push_str(r"'\\'"),
+            '!' => quoted.push_str(r"'\!'"),
+            character => quoted.push(character),
+        }
+    }
+    quoted.push('\'');
+    quoted
+}
+
 /// Fish recognizes backslash escapes even inside single quotes.
 pub fn quote_fish(value: &str) -> String {
     let mut quoted = String::with_capacity(value.len() + 2);

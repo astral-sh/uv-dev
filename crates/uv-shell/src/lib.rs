@@ -7,7 +7,7 @@ mod windows;
 pub use configuration::{ConfigurationUpdate, update_configuration_file};
 pub use runnable::WindowsRunnable;
 pub use shlex::{
-    escape_posix_for_single_quotes, quote_fish, quote_posix, shlex_posix, shlex_windows,
+    escape_posix_for_single_quotes, quote_csh, quote_fish, quote_posix, shlex_posix, shlex_windows,
 };
 #[cfg(windows)]
 pub use windows::prepend_path;

@@ -23,29 +23,37 @@
 # You cannot run it directly.
 # Created by Davide Di Blasi <davidedb@gmail.com>.
 
+# History expansion applies even inside single quotes. Use the default
+# history character that the embedded strings escape.
+if ( $?histchars ) then
+    set _OLD_VIRTUAL_HISTCHARS=$histchars:q
+    unset histchars
+endif
+
+set _uv_dir={{ VIRTUAL_ENV_DIR }}
+if ( $_uv_dir:q =~ *:* ) goto uv_done
+
 set newline='\
 '
 
-alias deactivate 'test $?_OLD_VIRTUAL_PATH != 0 && setenv PATH "$_OLD_VIRTUAL_PATH:q" && unset _OLD_VIRTUAL_PATH; rehash; test $?_OLD_VIRTUAL_PROMPT != 0 && set prompt="$_OLD_VIRTUAL_PROMPT:q" && unset _OLD_VIRTUAL_PROMPT; unsetenv VIRTUAL_ENV; unsetenv VIRTUAL_ENV_PROMPT; test "\!:*" != "nondestructive" && unalias deactivate && unalias pydoc'
+alias deactivate 'test $?_OLD_VIRTUAL_PATH != 0 && setenv PATH $_OLD_VIRTUAL_PATH:q && unset _OLD_VIRTUAL_PATH; rehash; test $?_OLD_VIRTUAL_PROMPT != 0 && set prompt=$_OLD_VIRTUAL_PROMPT:q && unset _OLD_VIRTUAL_PROMPT; unsetenv VIRTUAL_ENV; unsetenv VIRTUAL_ENV_PROMPT; test "\!:*" != "nondestructive" && unalias deactivate && unalias pydoc'
 
 # Unset irrelevant variables.
 deactivate nondestructive
 
-setenv VIRTUAL_ENV {{ VIRTUAL_ENV_DIR }}
+setenv VIRTUAL_ENV $_uv_dir:q
+unset _uv_dir
 
-set _OLD_VIRTUAL_PATH="$PATH:q"
-setenv PATH "$VIRTUAL_ENV:q/{{ BIN_NAME }}:$PATH:q"
+set _OLD_VIRTUAL_PATH=$PATH:q
+setenv PATH $VIRTUAL_ENV:q/{{ BIN_NAME }}:$PATH:q
 
-
-
-if ('{{ VIRTUAL_PROMPT }}' != "") then
-    setenv VIRTUAL_ENV_PROMPT '{{ VIRTUAL_PROMPT }}'
-else
-    setenv VIRTUAL_ENV_PROMPT "$VIRTUAL_ENV:t:q"
+setenv VIRTUAL_ENV_PROMPT {{ VIRTUAL_PROMPT }}
+if ( "$VIRTUAL_ENV_PROMPT:q" == "" ) then
+    setenv VIRTUAL_ENV_PROMPT $VIRTUAL_ENV:t:q
 endif
 
 if ( $?VIRTUAL_ENV_DISABLE_PROMPT ) then
-    if ( $VIRTUAL_ENV_DISABLE_PROMPT == "" ) then
+    if ( "$VIRTUAL_ENV_DISABLE_PROMPT:q" == "" ) then
         set do_prompt = "1"
     else
         set do_prompt = "0"
@@ -59,18 +67,34 @@ if ( $do_prompt == "1" ) then
     # in which case, $prompt is undefined and we wouldn't
     # care about the prompt anyway.
     if ( $?prompt ) then
-        set _OLD_VIRTUAL_PROMPT="$prompt:q"
-        if ( "$prompt:q" =~ *"$newline:q"* ) then
+        set _OLD_VIRTUAL_PROMPT=$prompt:q
+        if ( $prompt:q =~ *"$newline:q"* ) then
             :
-        else
-            set prompt = '('"$VIRTUAL_ENV_PROMPT:q"') '"$prompt:q"
+        else if ( $?tcsh ) then
+            # Expand the value when displaying the prompt so tcsh treats prompt
+            # escapes in the environment name (such as %n) as literal text.
+            set prompt = '(%$VIRTUAL_ENV_PROMPT) '$prompt:q
+        else if ( ! $?_OLD_VIRTUAL_HISTCHARS && x$VIRTUAL_ENV_PROMPT:q !~ *%m* && \
+                  x$VIRTUAL_ENV_PROMPT:q !~ *\!* ) then
+            # Classic csh has no literal escape for every prompt sequence.
+            set prompt = '('$VIRTUAL_ENV_PROMPT:q') '$prompt:q
         endif
     endif
 endif
 
-unset env_name
 unset do_prompt
 
 alias pydoc python -m pydoc
 
 rehash
+
+uv_done:
+if ( $?_OLD_VIRTUAL_HISTCHARS ) then
+    set histchars=$_OLD_VIRTUAL_HISTCHARS:q
+    unset _OLD_VIRTUAL_HISTCHARS
+endif
+if ( $?_uv_dir ) then
+    unset _uv_dir
+    /bin/sh -c 'echo "Cannot activate a directory containing a colon in PATH." >&2'
+    exit 1
+endif

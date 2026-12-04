@@ -2290,6 +2290,41 @@ fn activate_zsh_prompt() {
     ");
 }
 
+/// Csh expands history even in single quotes. Tcsh can also interpret
+/// backslashes inside quotes when `backslash_quote` is set.
+#[test]
+#[cfg(unix)]
+fn activate_csh_quoting() {
+    let Ok(tcsh) = which::which("tcsh") else {
+        return;
+    };
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    let venv = context.temp_dir.child("team!env");
+    context
+        .venv()
+        .arg(venv.path())
+        .args(["--no-relocatable", "--prompt"])
+        .arg(r"O'Brien! \\ `echo literal` %n")
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.external_command(tcsh)
+        .current_dir(venv.path())
+        .arg("-fc")
+        .arg(indoc! {r#"
+            set backslash_quote
+            set prompt = "> "
+            source bin/activate.csh
+            printenv VIRTUAL_ENV
+            printenv VIRTUAL_ENV_PROMPT
+        "#}), @r"
+    exit_code: 0 (success)
+    ----- stdout -----
+    [TEMP_DIR]/team!env
+    O'Brien! \\ `echo literal` %n
+    ");
+}
+
 /// Fish treats backslashes specially inside single quotes, including immediately
 /// before an apostrophe in an otherwise ordinary environment path.
 #[test]

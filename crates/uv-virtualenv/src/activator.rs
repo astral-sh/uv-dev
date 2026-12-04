@@ -9,7 +9,7 @@ use regex::{Captures, regex};
 
 use uv_fs::{PythonExt, Simplified};
 use uv_pypi_types::Scheme;
-use uv_shell::{quote_fish, quote_posix};
+use uv_shell::{quote_csh, quote_fish, quote_posix};
 
 use crate::batch;
 
@@ -67,8 +67,8 @@ pub(crate) fn write(
     if !relocatable {
         write_script!(
             "activate.csh",
-            "VIRTUAL_ENV_DIR" => &quote_posix(location),
-            "VIRTUAL_PROMPT" => prompt,
+            "VIRTUAL_ENV_DIR" => &quote_csh(location),
+            "VIRTUAL_PROMPT" => &quote_csh(prompt),
         );
     }
 
