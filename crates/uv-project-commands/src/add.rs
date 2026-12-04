@@ -1133,6 +1133,7 @@ async fn lock_and_sync(
         }
         EditTarget::Script(..) => BTreeSet::new(),
     };
+    let mut discoveries = WorkspaceCache::from_member_origins(member_origins);
     let mut lock = Box::pin(
         LockOperation::new(
             if let LockCheck::Enabled(lock_check) = lock_check {
@@ -1148,7 +1149,7 @@ async fn lock_and_sync(
             Box::new(DefaultResolveLogger),
             concurrency,
             cache,
-            &WorkspaceCache::from_member_origins(member_origins),
+            &discoveries,
             printer,
             preview,
         )
@@ -1263,6 +1264,7 @@ async fn lock_and_sync(
 
             // If the file was modified, we have to lock again, though the only expected change is
             // the addition of the minimum version specifiers.
+            discoveries = discoveries.into_next_phase();
             lock = Box::pin(
                 LockOperation::new(
                     if let LockCheck::Enabled(lock_check) = lock_check {
@@ -1278,7 +1280,7 @@ async fn lock_and_sync(
                     Box::new(SummaryResolveLogger),
                     concurrency,
                     cache,
-                    &WorkspaceCache::from_member_origins(member_origins),
+                    &discoveries,
                     printer,
                     preview,
                 )
@@ -1323,7 +1325,7 @@ async fn lock_and_sync(
         installer_metadata,
         concurrency,
         cache,
-        &WorkspaceCache::from_member_origins(member_origins),
+        &discoveries.into_next_phase(),
         DryRun::Disabled,
         printer,
         preview,

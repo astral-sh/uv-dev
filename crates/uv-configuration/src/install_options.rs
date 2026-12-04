@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use tracing::debug;
 
 use uv_normalize::PackageName;
+use uv_pep508::DirectoryOrigins;
 
 /// Minimal view of a package used to apply install filters.
 #[derive(Debug, Clone, Copy)]
@@ -15,6 +16,8 @@ pub struct InstallTarget<'a> {
 
 #[derive(Debug, Clone, Default)]
 pub struct InstallOptions {
+    /// Local declarations used when installing a provisional workspace edit.
+    directory_origins: Option<DirectoryOrigins>,
     /// Omit the project itself from the resolution.
     no_install_project: bool,
     /// Include only the project itself in the resolution.
@@ -46,6 +49,7 @@ impl InstallOptions {
         only_install_package: Vec<PackageName>,
     ) -> Self {
         Self {
+            directory_origins: None,
             no_install_project,
             only_install_project,
             no_install_workspace,
@@ -55,6 +59,18 @@ impl InstallOptions {
             no_install_package,
             only_install_package,
         }
+    }
+
+    /// Preserve the declarations of added members throughout installation.
+    #[must_use]
+    pub fn with_directory_origins(mut self, origins: Option<DirectoryOrigins>) -> Self {
+        self.directory_origins = origins;
+        self
+    }
+
+    /// The declarations of members added by a workspace edit.
+    pub fn directory_origins(&self) -> Option<&DirectoryOrigins> {
+        self.directory_origins.as_ref()
     }
 
     /// Returns `true` if a package passes the install filters.
