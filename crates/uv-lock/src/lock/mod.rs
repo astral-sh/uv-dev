@@ -8729,17 +8729,21 @@ impl Source {
 }
 
 #[derive(Clone, Debug, serde::Deserialize)]
-#[serde(untagged, rename_all = "kebab-case")]
+#[serde(untagged, rename_all = "kebab-case", rename_all_fields = "kebab-case")]
 enum SourceWire {
     Registry {
         registry: RegistrySourceWire,
     },
     Git {
         git: String,
+        #[serde(default)]
+        subdirectory_verbatim: bool,
     },
     Direct {
         url: UrlString,
-        subdirectory: Option<PortablePathBuf>,
+        subdirectory: Option<String>,
+        #[serde(default)]
+        subdirectory_verbatim: bool,
     },
     Path {
         path: PortablePathBuf,
@@ -8763,7 +8767,10 @@ impl TryFrom<SourceWire> for Source {
 
         match wire {
             Registry { registry } => Ok(Self::Registry(registry.into())),
-            Git { git } => {
+            Git {
+                git,
+                subdirectory_verbatim: verbatim,
+            } => {
                 let url = SafeUrl::parse(&git)
                     .map_err(|err| SourceParseError::InvalidUrl {
                         given: git.clone(),
@@ -8771,7 +8778,7 @@ impl TryFrom<SourceWire> for Source {
                     })
                     .map_err(LockErrorKind::InvalidGitSourceUrl)?;
 
-                let git_source = GitSource::from_url(&url).map_err(|err| match err {
+                let git_source = GitSource::from_url(&url, verbatim).map_err(|err| match err {
                     GitSourceError::InvalidSha => {
                         LockErrorKind::InvalidGitSourceUrl(SourceParseError::InvalidSha {
                             given: git,
@@ -8807,10 +8814,17 @@ impl TryFrom<SourceWire> for Source {
 
                 Ok(Self::Git(UrlString::from(url), git_source))
             }
-            Direct { url, subdirectory } => Ok(Self::Direct(
+            Direct {
+                url,
+                subdirectory,
+                subdirectory_verbatim,
+            } => Ok(Self::Direct(
                 url,
                 DirectSource {
-                    subdirectory: subdirectory.map(Box::<std::path::Path>::from),
+                    subdirectory: subdirectory.map(|value| {
+                        uv_distribution_types::read_subdirectory(&value, subdirectory_verbatim)
+                            .into()
+                    }),
                 },
             )),
             Path { path } => Ok(Self::Path(path.into())),
@@ -8926,7 +8940,7 @@ enum GitSourceError {
 impl GitSource {
     /// Extracts a Git source reference from the query pairs and the hash
     /// fragment in the given URL.
-    fn from_url(url: &SafeUrl) -> Result<Self, GitSourceError> {
+    fn from_url(url: &SafeUrl, subdirectory_verbatim: bool) -> Result<Self, GitSourceError> {
         let mut kind = GitSourceKind::DefaultBranch;
         let mut subdirectory = None;
         let mut lfs = GitLfs::Disabled;
@@ -8936,7 +8950,12 @@ impl GitSource {
                 "tag" => kind = GitSourceKind::Tag(val.into_owned()),
                 "branch" => kind = GitSourceKind::Branch(val.into_owned()),
                 "rev" => kind = GitSourceKind::Rev(val.into_owned()),
-                "subdirectory" => subdirectory = Some(PortablePathBuf::from(val.as_ref()).into()),
+                "subdirectory" => {
+                    subdirectory = Some(
+                        uv_distribution_types::read_subdirectory(&val, subdirectory_verbatim)
+                            .into(),
+                    );
+                }
                 "lfs" => lfs = GitLfs::from(val.eq_ignore_ascii_case("true")),
                 "path" => {
                     path = Some(PathBuf::from(Box::<Path>::from(PortablePathBuf::from(
@@ -11158,6 +11177,41 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn git_root_subdirectory_spelling() {
+        let git = "https://example.com/repo?subdirectory=.";
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        for (flag, expected) in [("", ""), (", subdirectory-verbatim = true", ".")] {
+            let input = indoc::formatdoc! {r#"
+                version = 1
+                revision = 5
+                requires-python = ">=3.12"
+
+                [[package]]
+                name = "dependency"
+                version = "1.0"
+                source = {{ git = "{git}#{commit}"{flag} }}
+
+                [[package]]
+                name = "project"
+                version = "1.0"
+                source = {{ virtual = "." }}
+                dependencies = [
+                    {{ name = "dependency" }},
+                ]
+
+                [package.metadata]
+                requires-dist = [{{ name = "dependency", git = "{git}"{flag} }}]
+            "#};
+            let lock = Lock::from_toml(&input).expect("valid lock");
+            let Source::Git(_, source) = &lock.packages()[0].id.source else {
+                panic!("expected a Git source");
+            };
+            assert_eq!(source.subdirectory.as_deref(), Some(Path::new(expected)));
+            assert_eq!(lock.to_toml().expect("encodable lock"), input);
+        }
+    }
+
     /// The disjunctions retain an impossible platform combination across decision branches.
     /// Removing the extra must still leave that combination unreachable.
     #[test]
@@ -11270,7 +11324,7 @@ source = { registry = "https://example.org/simple?token=two" }
             "https://example.com/repository?rev=0dacfd662c64cb4ceb16e6cf65a157a8b715b979#b270df1a2fb5d012294e9aaf05e7e0bab1e6a389",
         )?;
         assert_eq!(
-            GitSource::from_url(&url),
+            GitSource::from_url(&url, false),
             Err(GitSourceError::RevisionMismatch {
                 revision: "0dacfd662c64cb4ceb16e6cf65a157a8b715b979".to_string(),
                 precise: GitOid::from_str("b270df1a2fb5d012294e9aaf05e7e0bab1e6a389")?,
@@ -11280,17 +11334,17 @@ source = { registry = "https://example.org/simple?token=two" }
         let url = SafeUrl::parse(
             "https://example.com/repository?rev=0DACFD662C64CB4CEB16E6CF65A157A8B715B979#0dacfd662c64cb4ceb16e6cf65a157a8b715b979",
         )?;
-        assert!(GitSource::from_url(&url).is_ok());
+        assert!(GitSource::from_url(&url, false).is_ok());
 
         let url = SafeUrl::parse(
             "https://example.com/repository?rev=0dacfd6#b270df1a2fb5d012294e9aaf05e7e0bab1e6a389",
         )?;
-        assert!(GitSource::from_url(&url).is_ok());
+        assert!(GitSource::from_url(&url, false).is_ok());
 
         let url = SafeUrl::parse(
             "https://example.com/repository?branch=0dacfd662c64cb4ceb16e6cf65a157a8b715b979#b270df1a2fb5d012294e9aaf05e7e0bab1e6a389",
         )?;
-        assert!(GitSource::from_url(&url).is_ok());
+        assert!(GitSource::from_url(&url, false).is_ok());
 
         Ok(())
     }
