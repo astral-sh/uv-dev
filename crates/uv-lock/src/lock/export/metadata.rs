@@ -74,7 +74,7 @@ pub struct Metadata {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
-enum MetadataRoot {
+pub(crate) enum MetadataRoot {
     #[cfg_attr(feature = "schemars", schemars(transform = omit_root("workspace")))]
     Script(MetadataScript),
     #[cfg_attr(feature = "schemars", schemars(transform = omit_root("script")))]
