@@ -392,6 +392,17 @@ async fn audit_malformed_vulnerability_record() {
 
     Mock::given(method("GET"))
         .and(path("/v1/vulns/PYSEC-2023-0001"))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("Location", "/record.json?token=fake-token#fake-fragment"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/record.json"))
+        .and(wiremock::matchers::query_param("token", "fake-token"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "id": "PYSEC-2023-0001",
             "modified": "2026-01-01T00:00:00Z",
@@ -424,7 +435,7 @@ async fn audit_malformed_vulnerability_record() {
     ----- stderr -----
     Resolved 2 packages in [TIME]
     error: OSV returned a malformed vulnerability record for `PYSEC-2023-0001`
-      cause: error decoding response body for url (http://[LOCALHOST]/v1/vulns/PYSEC-2023-0001)
+      cause: error decoding response body for url (http://[LOCALHOST]/record.json)
       cause: expected value at line 1 column 56
     ");
 }

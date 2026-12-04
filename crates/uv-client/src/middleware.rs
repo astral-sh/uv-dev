@@ -8,7 +8,7 @@ use reqwest_middleware::{Middleware, Next};
 
 use uv_auth::AzureEndpointProvider;
 use uv_preview::Preview;
-use uv_redacted::SafeUrl;
+use uv_redacted::{ReportUrl, SafeUrl};
 
 /// Reject invalid HTTP status codes ([RFC 9110 §15](https://www.rfc-editor.org/rfc/rfc9110.html#section-15)).
 ///
@@ -71,12 +71,12 @@ impl Middleware for AzureStorageMiddleware {
 /// A custom error type for the offline middleware.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OfflineError {
-    url: SafeUrl,
+    url: ReportUrl,
 }
 
 impl OfflineError {
     /// Returns the URL that caused the error.
-    pub(crate) fn url(&self) -> &SafeUrl {
+    pub(crate) fn url(&self) -> &ReportUrl {
         &self.url
     }
 }
@@ -106,7 +106,7 @@ impl Middleware for OfflineMiddleware {
     ) -> reqwest_middleware::Result<Response> {
         Err(reqwest_middleware::Error::Middleware(
             OfflineError {
-                url: SafeUrl::from_url(req.url().clone()),
+                url: SafeUrl::ref_cast(req.url()).to_report_url(),
             }
             .into(),
         ))
