@@ -1,0 +1,10 @@
+{
+  "outcome": "fixed",
+  "summary": "Appending to a TOML array could move the final item’s inline comment to the previous line when the item had no trailing comma. The editor now moves the comment before appending so it stays on the item it describes. The parent regression tests verify this for dependencies and include-group entries, and the workspace test verifies it when adding a member and then locking the workspace.",
+  "validation": [
+    "24 focused debug-profile project integration tests passed, including both parent regressions and the workspace init-to-lock round trip.",
+    "Formatting passed with `RUSTUP_TOOLCHAIN=stable cargo fmt --all -- --check`.",
+    "`git diff --check` passed."
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3323"
+}
