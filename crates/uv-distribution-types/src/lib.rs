@@ -169,7 +169,7 @@ pub enum InstalledVersion<'a> {
     Version(&'a Version),
     /// A URL, used to identify a distribution at an arbitrary location, along with the version
     /// specifier to which it resolved.
-    Url(&'a SafeUrl, &'a Version),
+    Url(&'a VerbatimUrl, &'a Version),
 }
 
 impl<'a> InstalledVersion<'a> {
