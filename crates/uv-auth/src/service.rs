@@ -8,8 +8,8 @@ use uv_redacted::{SafeUrl, SafeUrlError};
 pub enum ServiceParseError {
     #[error(transparent)]
     InvalidUrl(#[from] SafeUrlError),
-    #[error("Unsupported scheme: {0}")]
-    UnsupportedScheme(String),
+    #[error("Expected HTTPS, or HTTP for a local host")]
+    UnsupportedScheme,
     #[error("HTTPS is required for non-local hosts")]
     HttpsRequired,
 }
@@ -34,7 +34,7 @@ impl Service {
             "https" => Ok(()),
             "http" if matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) => Ok(()),
             "http" => Err(ServiceParseError::HttpsRequired),
-            value => Err(ServiceParseError::UnsupportedScheme(value.to_string())),
+            _ => Err(ServiceParseError::UnsupportedScheme),
         }
     }
 }
