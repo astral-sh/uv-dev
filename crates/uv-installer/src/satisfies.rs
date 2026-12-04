@@ -37,6 +37,15 @@ pub(crate) enum RequirementSatisfaction {
     CacheInvalid,
 }
 
+/// Paths derived from a declaration may contain credentials as literal filenames.
+/// Use the protected declaration when logging a comparison of these sources.
+fn debug_location(value: &impl Debug, label: Option<String>) -> impl Debug + '_ {
+    std::fmt::from_fn(move |f| match &label {
+        Some(label) => Debug::fmt(label, f),
+        None => Debug::fmt(value, f),
+    })
+}
+
 impl RequirementSatisfaction {
     /// Returns true if a requirement is satisfied by an installed distribution.
     ///
@@ -354,7 +363,8 @@ impl RequirementSatisfaction {
                 {
                     trace!(
                         "Path mismatch: {:?} vs. {:?}",
-                        requested_path, installed_path,
+                        debug_location(requested_path, url.redacted_path_url()),
+                        debug_location(&installed_path, origin.url.redacted_path_url()),
                     );
                     return Self::Mismatch;
                 }
@@ -419,7 +429,8 @@ impl RequirementSatisfaction {
                 {
                     trace!(
                         "Path mismatch: {:?} vs. {:?}",
-                        requested_path, installed_path,
+                        debug_location(requested_path, url.redacted_path_url()),
+                        debug_location(&installed_path, origin.url.redacted_path_url()),
                     );
                     return Self::Mismatch;
                 }

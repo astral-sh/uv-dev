@@ -7154,6 +7154,85 @@ fn path_name_version_change() {
     );
 }
 
+/// Removal in a later process can only recover the original declaration from installed metadata.
+#[cfg(unix)]
+#[test]
+fn uninstall_local_wheel_with_credentials() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let filename = "ok-1.0.0-py3-none-any.whl";
+    let directory = context.temp_dir.child("user:secret@example.org");
+    directory.create_dir_all()?;
+    fs_err::copy(
+        context.workspace_root.join("test/links").join(filename),
+        directory.child(filename),
+    )?;
+
+    context
+        .pip_install()
+        .arg("ok @ file://user:secret@example.org/ok-1.0.0-py3-none-any.whl")
+        .assert()
+        .success();
+
+    // A generated requirement identifies the file another installation needs.
+    uv_snapshot!(context.filters(), context.pip_freeze(), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    ok @ file://[TEMP_DIR]/user:secret@example.org/ok-1.0.0-py3-none-any.whl
+    "#);
+    uv_snapshot!(context.filters(), context.pip_uninstall().arg("ok"), @r#"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Uninstalled 1 package in [TIME]
+     - ok==1.0.0 (from file://user:******@example.org/ok-1.0.0-py3-none-any.whl)
+    "#);
+
+    Ok(())
+}
+
+/// The installed path comes from PEP 610, and the requested path comes from the new URL.
+#[test]
+fn upgrade_local_wheel_with_credentials() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let name = "demo".parse()?;
+    let (_, initial) = WheelBuilder::new(&name, &"1.0".parse()?).build();
+    let (_, upgrade) = WheelBuilder::new(&name, &"2.0".parse()?).build();
+    let directory = context.temp_dir.child("private@example.org");
+    directory
+        .child("demo-1.0-py3-none-any.whl")
+        .write_binary(&initial)?;
+    directory
+        .child("demo-2.0-py3-none-any.whl")
+        .write_binary(&upgrade)?;
+
+    context
+        .pip_install()
+        .arg("demo @ file://private@example.org/demo-1.0-py3-none-any.whl")
+        .assert()
+        .success();
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("demo @ file://private@example.org/demo-2.0-py3-none-any.whl")
+        .env(EnvVars::RUST_LOG, "uv_installer::plan=debug,uv_installer::satisfies=trace"), @r#"
+    exit_code: 0 (success)
+    ----- stderr -----
+    TRACE Comparing installed with source: InstalledDist { kind: Url(InstalledDirectUrlDist { url: "file://*******@example.org/demo-1.0-py3-none-any.whl", .. }), metadata_cache: OnceLock(<uninit>), tags_cache: OnceLock(<uninit>) } Path { ext: Wheel, url: VerbatimUrl("file://*******@example.org/demo-2.0-py3-none-any.whl") }
+    TRACE Path mismatch: "file://*******@example.org/demo-2.0-py3-none-any.whl" vs. "file://*******@example.org/demo-1.0-py3-none-any.whl"
+    Resolved 1 package in [TIME]
+    TRACE Comparing installed with source: InstalledDist { kind: Url(InstalledDirectUrlDist { url: "file://*******@example.org/demo-1.0-py3-none-any.whl", .. }), metadata_cache: OnceLock(<uninit>), tags_cache: OnceLock(<uninit>) } Path { ext: Wheel, url: VerbatimUrl("file://*******@example.org/demo-2.0-py3-none-any.whl") }
+    TRACE Path mismatch: "file://*******@example.org/demo-2.0-py3-none-any.whl" vs. "file://*******@example.org/demo-1.0-py3-none-any.whl"
+    DEBUG Requirement installed, but mismatched:
+      Installed: InstalledDist { kind: Url(InstalledDirectUrlDist { url: "file://*******@example.org/demo-1.0-py3-none-any.whl", .. }), metadata_cache: OnceLock(<uninit>), tags_cache: OnceLock(<uninit>) }
+      Requested: Path { ext: Wheel, url: VerbatimUrl("file://*******@example.org/demo-2.0-py3-none-any.whl") }
+    DEBUG Identified uncached distribution: demo @ file://*******@example.org/demo-2.0-py3-none-any.whl
+    Prepared 1 package in [TIME]
+    Uninstalled 1 package in [TIME]
+    Installed 1 package in [TIME]
+     - demo==1.0 (from file://*******@example.org/demo-1.0-py3-none-any.whl)
+     + demo==2.0 (from file://*******@example.org/demo-2.0-py3-none-any.whl)
+    "#);
+
+    Ok(())
+}
+
 /// Install from a direct path (wheel) with the same name at a different path.
 #[test]
 fn path_changes_with_same_name() -> Result<()> {
