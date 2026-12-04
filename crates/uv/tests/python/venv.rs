@@ -2215,30 +2215,58 @@ fn create_venv_apostrophe() {
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(stdout.trim(), venv_dir.to_string_lossy());
-
-    let activate_bat = fs_err::read_to_string(venv_dir.join("bin/activate.bat")).unwrap();
-    assert!(activate_bat.contains(venv_dir.to_string_lossy().as_ref()));
-    assert!(!activate_bat.contains("'\"'\"'"));
 }
 
-/// Check that the Windows activate script preserves apostrophes in the venv path.
+/// cmd expands percent signs even in quotes. The prompt also has its own dollar escapes.
 #[test]
 #[cfg(windows)]
-fn create_venv_apostrophe_bat() {
+fn create_venv_apostrophe_bat() -> Result<()> {
     let context = uv_test::test_context_with_versions!(&["3.12"]);
-    let venv_dir = context.temp_dir.join("Testing's");
+    let venv_dir = context.temp_dir.child("Sam's %USERNAME% & tools");
 
     context
         .venv()
-        .arg(&venv_dir)
-        .arg("--python")
-        .arg("3.12")
+        .arg(venv_dir.path())
+        .args(["--no-relocatable", "--prompt"])
+        .arg("a\" & echo unexpected & rem \" %USERNAME% ! ^ $P")
         .assert()
         .success();
 
-    let activate_bat = fs_err::read_to_string(venv_dir.join("Scripts/activate.bat")).unwrap();
-    assert!(activate_bat.contains(venv_dir.to_string_lossy().as_ref()));
-    assert!(!activate_bat.contains("'\"'\"'"));
+    let scripts = venv_dir.child("Scripts");
+    scripts
+        .child("activate.bat")
+        .assert(predicates::str::contains("Sam's %%USERNAME%% & tools"));
+    scripts.child("check.bat").write_str(indoc! {r"
+        @echo off
+        call activate.bat
+        set VIRTUAL_ENV
+        set PROMPT
+        call deactivate.bat
+        set PROMPT
+        set PYTHONHOME
+        setlocal EnableDelayedExpansion
+        echo(!PATH!
+    "})?;
+
+    uv_snapshot!(context.filters(), context.external_command("cmd.exe")
+        .args(["/d", "/v:off", "/c", "check.bat"])
+        .current_dir(scripts.path())
+        .env(EnvVars::PATH, r#""build ^ & tools!""#)
+        .env(EnvVars::PYTHONHOME, "home ^ & tools!")
+        .env("PROMPT", "$G")
+        .env_remove("_OLD_VIRTUAL_PATH")
+        .env_remove("_OLD_VIRTUAL_PYTHONHOME")
+        .env_remove("_OLD_VIRTUAL_PROMPT"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    VIRTUAL_ENV=[TEMP_DIR]/Sam's %USERNAME% & tools
+    VIRTUAL_ENV_PROMPT=a" & echo unexpected & rem " %USERNAME% ! ^ $P
+    PROMPT=(a" & echo unexpected & rem " %USERNAME% ! ^ $$P) $G
+    PROMPT=$G
+    PYTHONHOME=home ^ & tools!
+    "build ^ & tools!"
+    "#);
+    Ok(())
 }
 
 /// Xonsh expands variables when it reads PATH, even if the path was quoted on assignment.
@@ -2258,6 +2286,51 @@ fn activate_xonsh_variable_in_path() {
         .assert()
         .failure()
         .stderr(predicates::str::contains("Xonsh may expand"));
+}
+
+/// With delayed expansion enabled, cmd also interprets exclamation marks and carets
+/// in the path it derives from the relocated script.
+#[test]
+#[cfg(windows)]
+fn activate_bat_relocated_delayed_expansion() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&["3.12"]).with_filtered_virtualenv_bin();
+    context
+        .venv()
+        .args(["--relocatable", "env"])
+        .assert()
+        .success();
+
+    let moved = context.temp_dir.child("moved ^!USERNAME! $P");
+    fs_err::rename(context.temp_dir.join("env"), moved.path())?;
+    let scripts = moved.child("Scripts");
+    scripts.child("check.bat").write_str(indoc! {r"
+        @echo off
+        call activate.bat
+        set VIRTUAL_ENV
+        set PROMPT
+        echo(!PATH!
+        call deactivate.bat
+        set PROMPT
+        echo(!PATH!
+    "})?;
+
+    uv_snapshot!(context.filters(), context.external_command("cmd.exe")
+        .args(["/d", "/v:on", "/c", "check.bat"])
+        .current_dir(scripts.path())
+        .env(EnvVars::PATH, "tools ^!USERNAME!")
+        .env("PROMPT", "!USERNAME!$G")
+        .env_remove("_OLD_VIRTUAL_PATH")
+        .env_remove("_OLD_VIRTUAL_PROMPT"), @r"
+    exit_code: 0 (success)
+    ----- stdout -----
+    VIRTUAL_ENV=[TEMP_DIR]/moved ^!USERNAME! $P
+    VIRTUAL_ENV_PROMPT=moved ^!USERNAME! $P
+    PROMPT=(moved ^!USERNAME! $$P) !USERNAME!$G
+    [TEMP_DIR]/moved ^!USERNAME! $P/[BIN];tools ^!USERNAME!
+    PROMPT=!USERNAME!$G
+    tools ^!USERNAME!
+    ");
+    Ok(())
 }
 
 /// A placeholder in the venv path or prompt should survive template substitution literally.

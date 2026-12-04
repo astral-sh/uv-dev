@@ -11,6 +11,8 @@ use uv_fs::{PythonExt, Simplified};
 use uv_pypi_types::Scheme;
 use uv_shell::quote_posix;
 
+use crate::batch;
+
 /// Replace `{{ NAME }}` placeholders.
 fn render_template<'a>(template: &'a str, replacements: &[(&str, &str)]) -> Cow<'a, str> {
     regex!(r"\{\{ ([A-Z0-9_]+) \}\}").replace_all(template, |captures: &Captures<'_>| {
@@ -95,11 +97,21 @@ pub(crate) fn write(
         "PATH_SEP" => if cfg!(windows) { ";" } else { ":" },
     );
 
-    write_script!(
-        "activate.bat",
-        "VIRTUAL_ENV_DIR" => if relocatable { "%~dp0.." } else { location },
-        "VIRTUAL_PROMPT" => prompt,
+    let batch = render_template(
+        include_str!("activator/activate.bat"),
+        &[
+            ("BIN_NAME", bin_name),
+            ("VIRTUAL_ENV_DIR", &batch::path(location, relocatable)),
+            ("VIRTUAL_PROMPT", &batch::prompt(prompt)),
+        ],
     );
+    // cmd can parse the remainder of an overlong line as a separate command.
+    let batch = if batch.lines().any(|line| line.len() > 8191) {
+        "@echo The activation script exceeds the cmd line length limit. >&2\r\n@exit /b 1\r\n"
+    } else {
+        &batch
+    };
+    fs_err::write(scripts.join("activate.bat"), batch)?;
     write_script!("deactivate.bat");
     write_script!("pydoc.bat");
 

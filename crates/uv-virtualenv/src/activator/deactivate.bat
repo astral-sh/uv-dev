@@ -22,18 +22,22 @@
 @set VIRTUAL_ENV=
 @set VIRTUAL_ENV_PROMPT=
 
-@REM Don't use () to avoid problems with them in %PATH%
-@if not defined _OLD_VIRTUAL_PROMPT @goto ENDIFVPROMPT
-    @set "PROMPT=%_OLD_VIRTUAL_PROMPT%"
-    @set _OLD_VIRTUAL_PROMPT=
-:ENDIFVPROMPT
+@REM Substitute inherited values after cmd parses operators and quotes. If
+@REM delayed expansion is off, pass the assignment across endlocal using FOR.
+@for %%v in (PROMPT PYTHONHOME PATH) do @call :restore %%v
+@exit /b 0
 
-@if not defined _OLD_VIRTUAL_PYTHONHOME @goto ENDIFVHOME
-    @set "PYTHONHOME=%_OLD_VIRTUAL_PYTHONHOME%"
-    @set _OLD_VIRTUAL_PYTHONHOME=
-:ENDIFVHOME
-
-@if not defined _OLD_VIRTUAL_PATH @goto ENDIFVPATH
-    @set "PATH=%_OLD_VIRTUAL_PATH%"
-    @set _OLD_VIRTUAL_PATH=
-:ENDIFVPATH
+:restore
+@if not defined _OLD_VIRTUAL_%1 exit /b 0
+@if "!"=="" (
+    @set "%1=!_OLD_VIRTUAL_%1!"
+) else (
+    @setlocal EnableDelayedExpansion
+    @for /f "delims=" %%a in ("%1=!_OLD_VIRTUAL_%1!") do (
+        @endlocal
+        @set "%%a"
+        @goto :clear
+    )
+)
+:clear
+@set "_OLD_VIRTUAL_%1="
