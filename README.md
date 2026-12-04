@@ -12,6 +12,10 @@ The reporter encountered this during interactive use of `uvx plasmite follow`: C
 
 This is classified as a correctness bug: if the SIGINT handler receives `ESRCH` from the child process-group lookup, it returns an internal error instead of waiting for the child's exit status. Prior fixes addressed different signal-delivery or status-reporting behavior. No upstream duplicate or prior fix for this lookup failure was found in the issue search.
 
+## Fix status
+
+EliteTK invited the reporter to submit the proposed patch and offered to review it. The patch would let `wait()` collect the child's exit status when `getpgid` returns `ESRCH`. EliteTK was open to this as an interim fix and raised broader reconsideration of the signal-handling code as a separate possibility, not a prerequisite. The invitation is not approval of the patch.
+
 ## Reproduction
 
 **Outcome: `not_reproducible` on the available Linux runner; unverified on macOS.**
