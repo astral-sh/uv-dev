@@ -10,7 +10,7 @@ use uv_normalize::{ExtraName, GroupName};
 use uv_resolver::{NoSolutionError, NoSolutionHeader, ResolveError};
 
 /// An error while reading requirements or resolving dependencies.
-#[derive(thiserror::Error, DebugNoInline)]
+#[derive(thiserror::Error, DebugNoInline, uv_errors::TransparentError)]
 pub enum Error {
     #[error("{header}")]
     NoSolution {

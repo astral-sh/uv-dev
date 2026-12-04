@@ -9,7 +9,7 @@ use uv_fs::Simplified;
 use crate::Changelog;
 
 /// An error while preparing or installing distributions.
-#[derive(thiserror::Error, Debug)]
+#[derive(thiserror::Error, Debug, uv_errors::TransparentError)]
 pub enum Error {
     #[error("Failed to determine installation plan")]
     Plan(#[source] uv_installer::PlanError),
