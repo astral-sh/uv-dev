@@ -11,9 +11,9 @@ use url::Host;
 use uv_distribution::{DistributionDatabase, Reporter};
 use uv_distribution_filename::{DistExtension, SourceDistFilename, WheelFilename};
 use uv_distribution_types::{
-    BuildableSource, DirectSourceUrl, DirectorySourceUrl, GitDirectorySourceUrl, GitPathSourceUrl,
-    Identifier, PathSourceUrl, RemoteSource, Requirement, SourceUrl, UnresolvedRequirement,
-    UnresolvedRequirementSpecification,
+    BuildableSource, DirectSourceUrl, DirectorySourceUrl, DistributionUrl, GitDirectorySourceUrl,
+    GitPathSourceUrl, Identifier, PathSourceUrl, RemoteSource, Requirement, SourceUrl,
+    UnresolvedRequirement, UnresolvedRequirementSpecification,
 };
 use uv_fs::Simplified;
 use uv_normalize::PackageName;
@@ -129,7 +129,7 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
             {
                 debug!(
                     "Rejecting inferred name from GitHub archive: {}",
-                    requirement.url.verbatim
+                    DistributionUrl(&requirement.url.verbatim)
                 );
             } else {
                 return Ok(uv_pep508::Requirement {
