@@ -89,7 +89,7 @@ jobs:
           path: archives
           merge-multiple: true
       - name: Install from the generated scripts
-        run: python scripts/test-standalone-installer.py prepared archives ${{ matrix.target }}
+        run: python scripts/test-standalone-installer.py prepared archives ${{ matrix.target }} ${{ github.event_name == 'pull_request' && '--round-trip' || '' }}
 
   # Assembly copies source distributions and Linux wheels unchanged. Test their
   # build artifacts in both CI and releases; release callers wait for assembly.

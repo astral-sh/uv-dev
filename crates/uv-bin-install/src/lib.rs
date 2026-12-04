@@ -34,6 +34,9 @@ use uv_pep440::{Version, VersionSpecifier, VersionSpecifiers};
 use uv_platform::Platform;
 use uv_redacted::SafeUrl;
 
+mod archive;
+pub use archive::ReleaseArchive;
+
 /// Binary tools that can be installed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Binary {
@@ -253,17 +256,18 @@ fn parse_url(url: String) -> Result<SafeUrl, Error> {
 #[derive(Debug, Deserialize)]
 struct BinVersionInfo {
     #[serde(deserialize_with = "deserialize_version")]
-    version: Version,
+    version: (Version, String),
     date: jiff::Timestamp,
     artifacts: Vec<BinArtifact>,
 }
 
-fn deserialize_version<'de, D>(deserializer: D) -> Result<Version, D::Error>
+fn deserialize_version<'de, D>(deserializer: D) -> Result<(Version, String), D::Error>
 where
     D: serde::Deserializer<'de>,
 {
     let s = String::deserialize(deserializer)?;
-    Version::from_str(&s).map_err(serde::de::Error::custom)
+    let version = Version::from_str(&s).map_err(serde::de::Error::custom)?;
+    Ok((version, s))
 }
 
 /// Binary artifact information.
@@ -272,6 +276,7 @@ struct BinArtifact {
     platform: String,
     url: String,
     archive_format: String,
+    sha256: Option<uv_pypi_types::Digest<32>>,
 }
 
 /// A resolved version with its artifact information.
@@ -280,10 +285,9 @@ pub struct ResolvedVersion {
     platform: String,
     /// The version number.
     pub version: Version,
-    /// The ordered list of download URLs to try for this version and current platform.
-    artifact_urls: Vec<SafeUrl>,
-    /// The archive format.
-    archive_format: ArchiveFormat,
+    /// The release version before PEP 440 normalization.
+    pub tag: String,
+    pub archive: ReleaseArchive,
 }
 
 impl ResolvedVersion {
@@ -300,9 +304,13 @@ impl ResolvedVersion {
         let artifact_urls = binary.download_urls(&version, &platform_name, archive_format)?;
         Ok(Self {
             platform: platform_name,
+            tag: version.to_string(),
             version,
-            artifact_urls,
-            archive_format,
+            archive: ReleaseArchive {
+                urls: artifact_urls,
+                format: archive_format,
+                sha256: None,
+            },
         })
     }
 }
@@ -329,6 +337,19 @@ pub enum Error {
         url: String,
         #[source]
         source: uv_redacted::SafeUrlError,
+    },
+
+    #[error("Invalid local archive URL: {0}")]
+    InvalidFileUrl(Box<SafeUrl>),
+
+    #[error("Expected a SHA-256 checksum in the release metadata")]
+    MissingChecksum,
+
+    #[error("SHA-256 checksum mismatch for {url}: expected {expected}, got {actual}")]
+    ChecksumMismatch {
+        url: Box<SafeUrl>,
+        expected: String,
+        actual: String,
     },
 
     #[error("Failed to extract archive")]
@@ -612,9 +633,10 @@ fn check_version_match(
         return Ok(None);
     }
 
+    let (version, tag) = &version_info.version;
     // Skip versions that don't match the constraints
     if let Some(constraints) = constraints
-        && !constraints.contains(&version_info.version)
+        && !constraints.contains(version)
     {
         return Ok(None);
     }
@@ -638,9 +660,13 @@ fn check_version_match(
 
         return Ok(Some(ResolvedVersion {
             platform: platform_name.to_string(),
-            version: version_info.version.clone(),
-            artifact_urls: binary.mirror_urls(canonical_url)?,
-            archive_format,
+            version: version.clone(),
+            tag: tag.clone(),
+            archive: ReleaseArchive {
+                urls: binary.mirror_urls(canonical_url)?,
+                format: archive_format,
+                sha256: artifact.sha256.clone(),
+            },
         }));
     }
 
@@ -659,8 +685,8 @@ pub async fn bin_install(
     bin_install_from_urls(
         binary,
         &resolved.version,
-        &resolved.artifact_urls,
-        resolved.archive_format,
+        &resolved.archive.urls,
+        resolved.archive.format,
         &resolved.platform,
         client,
         retry_policy,
@@ -741,33 +767,26 @@ async fn bin_install_from_urls(
     Ok(path)
 }
 
-/// Download and unpack a binary from a single URL.
-///
-/// Use [`bin_install_from_urls`] (via [`fetch_with_url_fallback`]) to get URL-fallback and retry.
-async fn download_and_unpack(
-    binary: Binary,
-    version: &Version,
+async fn download(
     client: &BaseClient,
-    cache: &Cache,
-    reporter: &dyn Reporter,
-    platform_name: &str,
-    format: ArchiveFormat,
-    download_url: SafeUrl,
-    cache_entry: &CacheEntry,
-    tar_backend: TarBackend,
-) -> Result<PathBuf, Error> {
-    // Create a temporary directory for extraction
-    let temp_dir = tempfile::tempdir_in(cache.bucket(CacheBucket::Binaries))?;
-
-    let response = client
-        .for_host(&download_url)
+    download_url: &SafeUrl,
+    authorization: Option<(&SafeUrl, &str)>,
+) -> Result<reqwest::Response, Error> {
+    let mut request = client
+        .for_host(download_url)
         .get(download_url.clone())
-        .send()
-        .await
-        .map_err(|err| Error::Download {
-            url: download_url.clone(),
-            source: err,
-        })?;
+        .header("Accept", "application/octet-stream");
+    if let Some((origin, token)) = authorization
+        && download_url.scheme() == origin.scheme()
+        && download_url.host_str() == origin.host_str()
+        && download_url.port() == origin.port()
+    {
+        request = request.header("Authorization", format!("Bearer {token}"));
+    }
+    let response = request.send().await.map_err(|err| Error::Download {
+        url: download_url.clone(),
+        source: err,
+    })?;
 
     let inner_retries = response
         .extensions()
@@ -789,6 +808,29 @@ async fn download_and_unpack(
         }
         return Err(err);
     }
+
+    Ok(response)
+}
+
+/// Download and unpack a binary from a single URL.
+///
+/// Use [`bin_install_from_urls`] (via [`fetch_with_url_fallback`]) to get URL-fallback and retry.
+async fn download_and_unpack(
+    binary: Binary,
+    version: &Version,
+    client: &BaseClient,
+    cache: &Cache,
+    reporter: &dyn Reporter,
+    platform_name: &str,
+    format: ArchiveFormat,
+    download_url: SafeUrl,
+    cache_entry: &CacheEntry,
+    tar_backend: TarBackend,
+) -> Result<PathBuf, Error> {
+    // Create a temporary directory for extraction
+    let temp_dir = tempfile::tempdir_in(cache.bucket(CacheBucket::Binaries))?;
+
+    let response = download(client, &download_url, None).await?;
 
     // Get the download size from headers if available
     let size = response
