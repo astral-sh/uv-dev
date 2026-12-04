@@ -3723,6 +3723,34 @@ fn update_ref_git_public_https() {
     context.assert_installed("uv_public_pypackage", "0.1.0");
 }
 
+/// A bare `file:` URL is normalized as a path. The trailing `.git` makes uv infer Git,
+/// so the `@` in the query separates the `repo?token=` repository from the private revision.
+#[test]
+#[cfg(all(unix, feature = "test-git"))]
+fn install_git_local_protected_reference() {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION)
+        .with_filter((r"/db/[0-9a-f]{16}", "/db/[HASH]"));
+    let repository = context.temp_dir.child("repo?token=");
+    Command::new("git")
+        .args(["init", "--bare"])
+        .arg(repository.path())
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .env("RUST_LOG", "uv_git::git=debug")
+        .arg("dep @ file:./repo?token=@private.git"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    DEBUG Performing a Git fetch for: file://[TEMP_DIR]/repo
+    error: Failed to download and build `dep @ file://[TEMP_DIR]/repo`
+      cause: Git operation failed
+      cause: failed to clone into: [CACHE_DIR]/git-[VERSION]/db/[HASH]
+      cause: failed to fetch requested branch or tag
+      cause: Git exited with status 128 while checking out `file://[TEMP_DIR]/repo`
+    ");
+}
+
 /// Install a package from a public GitHub repository at a ref that does not exist
 #[test]
 #[cfg(feature = "test-git")]
