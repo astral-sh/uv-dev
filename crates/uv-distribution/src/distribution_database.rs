@@ -538,8 +538,9 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
         let fetch = self
             .build_context
             .git()
-            .fetch(
+            .fetch_with_location(
                 &wheel.git,
+                wheel.url.file_url_for_report(),
                 self.client.unmanaged.git_http_settings(wheel.git.url()),
                 self.build_context.cache().bucket(CacheBucket::Git),
                 self.reporter.clone().map(<dyn Reporter>::into_git_reporter),
