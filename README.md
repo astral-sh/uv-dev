@@ -53,7 +53,16 @@ that would require extending another test module.
 
 ## Fix
 
-**Not fixed.** The failure occurs in
+**No uv-side fix.** The follow-up reports that GraalPy 25.1 fixes the upstream issue and recommends
+upgrading GraalPy rather than adding a workaround in uv. Oracle's `graal-25.1.3` release provides
+`graalpy3.12-25.1.3-windows-amd64.zip`. In that tag, `_ctypes.c` creates `ctypes.ArgumentError`
+with `PyErr_NewException` and no explicit base; `errors.c` defaults the base to `Exception`.
+That addresses the exception hierarchy that bypassed uv's handler in 25.0.5.1, but does not by
+itself establish whether the `VirtualAlloc` call succeeds. The newer build has not been tested
+with uv here. Next, rerun the cibuildwheel job with GraalPy 25.1.x and the same uv 0.13.10 to
+confirm that interpreter inspection completes and the venv is created.
+
+For GraalPy 25.0.5.1, the failure occurs in
 `crates/uv-python-interpreter/python/get_interpreter_info.py`, outside the permitted production
 paths (`crates/*/src/`). The Rust code embeds the Python script verbatim and rejects a nonzero query
 exit; it cannot use the CPU fallback without the interpreter metadata. Handling the failure at
