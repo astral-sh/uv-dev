@@ -17,7 +17,9 @@ use uv_command_support::Printer;
 fn diagnostic_for_error<'a>(
     error: &'a (dyn std::error::Error + 'static),
 ) -> Option<uv_errors::Diagnostic<'a>> {
-    uv_command_support::diagnostic_for_error(error)
+    downcast::<uv_lock_operations::LockError>(error)
+        .and_then(uv_lock_operations::diagnostic_for_error)
+        .or_else(|| uv_command_support::diagnostic_for_error(error))
         .or_else(|| transparent_error(error).and_then(diagnostic_for_error))
 }
 

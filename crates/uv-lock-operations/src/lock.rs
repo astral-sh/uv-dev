@@ -1,12 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use itertools::Itertools;
 use rustc_hash::FxHashSet;
 use tracing::debug;
 
 use uv_cache::{Cache, Refresh};
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
-use uv_command_support::{Printer, diagnostic_for_error};
+use uv_command_support::Printer;
 use uv_configuration::{
     Concurrency, ExtrasSpecification, Override, PackageOverride, Reinstall, Upgrade,
 };
@@ -16,7 +17,6 @@ use uv_distribution_types::{
     HashOutput, NameRequirementSpecification, RequiresPython, ResolutionRecorder,
     UnresolvedRequirementSpecification,
 };
-use uv_errors::{ErrorOptions, Hints};
 use uv_git::ResolvedRepositoryReference;
 use uv_lock::{GroupMetadata, Lock, LockSatisfactionError, ResolverManifest};
 use uv_normalize::PackageName;
@@ -34,8 +34,9 @@ use uv_resolver::{
 use uv_settings::{LockedSource, ResolverSettings};
 use uv_types::{BuildIsolation, HashStrategy, SourceTreeEditablePolicy};
 use uv_warnings::{warn_user, warn_user_once, warn_user_with_chain};
-use uv_workspace::WorkspaceCache;
+use uv_workspace::{MarkerLabel, MarkerReplacement, WorkspaceCache};
 
+use crate::environment_markers::EnvironmentMarkersKind;
 use crate::lock_target::find_lock_format_error;
 use crate::{
     LockError, LockMismatchReason, LockTarget, LockValidationError, MissingLockfileSource,
@@ -507,66 +508,63 @@ async fn do_lock(
         );
     }
 
-    // Collect the list of supported environments.
-    let environments = {
-        let environments = target.environments();
+    let requires_python = target.requires_python()?;
+    let default_python =
+        || RequiresPython::greater_than_equal_version(&interpreter.python_minor_version());
 
-        // Ensure that the environments are disjoint.
-        if let Some(environments) = &environments {
-            for [lhs, rhs] in environments.as_markers().array_windows() {
-                if !lhs.is_disjoint(*rhs) {
-                    let hint = lhs.negate().and(*rhs);
-
-                    let lhs = lhs
-                        .contents()
-                        .map(|contents| contents.to_string())
-                        .unwrap_or_else(|| "true".to_string());
-                    let rhs = rhs
-                        .contents()
-                        .map(|contents| contents.to_string())
-                        .unwrap_or_else(|| "true".to_string());
-                    let hint = hint
-                        .contents()
-                        .map(|contents| contents.to_string())
-                        .unwrap_or_else(|| "true".to_string());
-
-                    return Err(LockError::OverlappingMarkers(lhs, rhs, hint));
+    // Each list must be internally disjoint. Supported and required environments may overlap.
+    let environments = target.environments();
+    let required_environments = target.required_environments();
+    for (kind, list) in [
+        (EnvironmentMarkersKind::Supported, environments),
+        (EnvironmentMarkersKind::Required, required_environments),
+    ] {
+        let Some(list) = list else { continue };
+        for ((left_index, lhs), (right_index, rhs)) in list
+            .as_markers()
+            .iter()
+            .copied()
+            .enumerate()
+            .tuple_combinations()
+        {
+            if !lhs.is_disjoint(rhs) {
+                let supported = requires_python.unwrap_or_else(default_python);
+                let mut replacement = MarkerReplacement::for_overlap(
+                    left_index,
+                    right_index,
+                    list.as_markers(),
+                    supported.specifiers(),
+                );
+                let (related, primary) = if replacement
+                    .as_ref()
+                    .is_some_and(|r| r.index() == left_index)
+                {
+                    (right_index, left_index)
+                } else {
+                    (left_index, right_index)
+                };
+                let diagnostic = match target {
+                    LockTarget::Workspace(workspace) => {
+                        crate::environment_markers::EnvironmentMarkersDiagnostic::new(
+                            workspace, kind, list, related, primary,
+                        )
+                        .map(Box::new)
+                    }
+                    LockTarget::Script(_) => None,
+                };
+                if let (Some(diagnostic), Some(replacement)) = (&diagnostic, &mut replacement) {
+                    diagnostic.locate(replacement);
                 }
+                return Err(LockError::OverlappingMarkers {
+                    diagnostic,
+                    kind,
+                    lhs: MarkerLabel(lhs),
+                    rhs: MarkerLabel(rhs),
+                    replacement: replacement.map(Box::new),
+                });
             }
         }
-
-        environments
-    };
-
-    // Collect the list of required platforms.
-    let required_environments = if let Some(required_environments) = target.required_environments()
-    {
-        // Ensure that the environments are disjoint.
-        for [lhs, rhs] in required_environments.as_markers().array_windows() {
-            if !lhs.is_disjoint(*rhs) {
-                let hint = lhs.negate().and(*rhs);
-
-                let lhs = lhs
-                    .contents()
-                    .map(|contents| contents.to_string())
-                    .unwrap_or_else(|| "true".to_string());
-                let rhs = rhs
-                    .contents()
-                    .map(|contents| contents.to_string())
-                    .unwrap_or_else(|| "true".to_string());
-                let hint = hint
-                    .contents()
-                    .map(|contents| contents.to_string())
-                    .unwrap_or_else(|| "true".to_string());
-
-                return Err(LockError::OverlappingMarkers(lhs, rhs, hint));
-            }
-        }
-
-        Some(required_environments)
-    } else {
-        None
-    };
+    }
 
     let minimum_libc_version = target.minimum_libc_version();
     if minimum_libc_version.is_some() && !preview.is_enabled(PreviewFeature::MinimumLibcVersion) {
@@ -578,12 +576,9 @@ async fn do_lock(
 
     // Determine the supported Python range. If no range is defined, and warn and default to the
     // current minor version.
-    let requires_python = target.requires_python()?;
-
     let requires_python = if let Some(requires_python) = requires_python {
         if requires_python.is_unbounded() {
-            let default =
-                RequiresPython::greater_than_equal_version(&interpreter.python_minor_version());
+            let default = default_python();
             warn_user_once!(
                 "The workspace `requires-python` value (`{requires_python}`) does not contain a lower bound. Add a lower bound to indicate the minimum compatible Python version (e.g., `{default}`)."
             );
@@ -594,8 +589,7 @@ async fn do_lock(
         }
         requires_python
     } else {
-        let default =
-            RequiresPython::greater_than_equal_version(&interpreter.python_minor_version());
+        let default = default_python();
         warn_user_once!(
             "No `requires-python` value found in the workspace. Defaulting to `{default}`."
         );
@@ -854,8 +848,9 @@ async fn do_lock(
                     anyhow::Error::from(err)
                         .context("Failed to validate existing lockfile")
                         .as_ref(),
-                    Hints::none(),
-                    ErrorOptions::default().with_diagnostic(diagnostic_for_error),
+                    uv_errors::Hints::none(),
+                    uv_errors::ErrorOptions::default()
+                        .with_diagnostic(uv_command_support::diagnostic_for_error),
                 );
                 None
             }

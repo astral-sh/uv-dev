@@ -7,7 +7,10 @@ use serde::Serialize;
 use crate::diagnostic::is_layout_control;
 use crate::report::{ResolvedError, resolve_error_chain};
 use crate::source::{SourcePosition, SourceView, SourceViewKind, SourceWindowView, source_view};
-use crate::{Diagnostic, DiagnosticFn, HintOrdering, Hints, Info, SourceSnippet};
+use crate::{
+    Diagnostic, DiagnosticFn, HintOrdering, Hints, Info, SourceSnippet, SourceSuggestion,
+    SuggestionApplicability,
+};
 
 /// An experimental, serializable presentation of an error and its actual source chain.
 ///
@@ -29,7 +32,7 @@ impl ErrorReport {
     /// Resolve the presentation of each actual error in the chain.
     ///
     /// Explicit report hints belong to the outer error. Merge them before serialization so their
-    /// priority follows the same ordering as in the terminal renderer.
+    /// priority and exact source-suggestion identity use the same rules as the terminal renderer.
     pub(crate) fn new(
         error: &(dyn Error + 'static),
         resolver: Option<DiagnosticFn>,
@@ -124,6 +127,8 @@ impl From<Info<'_>> for ReportInfo {
 struct ReportHint {
     message: String,
     ordering: ReportHintOrdering,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    suggestion: Option<ReportSuggestion>,
 }
 
 #[derive(Serialize)]
@@ -147,9 +152,61 @@ fn report_hints(hints: &Hints<'_>) -> Vec<ReportHint> {
                         HintOrdering::Any => ReportHintOrdering::Any,
                         HintOrdering::Last => ReportHintOrdering::Last,
                     },
+                    suggestion: hint.suggestion.as_ref().and_then(report_suggestion),
                 })
         })
         .collect()
+}
+
+#[derive(Serialize)]
+struct ReportSuggestion {
+    applicability: ReportSuggestionApplicability,
+    source: ReportSource,
+    edits: Vec<ReportEdit>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum ReportSuggestionApplicability {
+    DisplayOnly,
+    Unsafe,
+    Safe,
+}
+
+#[derive(Serialize)]
+struct ReportEdit {
+    range: ReportRange,
+    replacement: String,
+}
+
+fn report_suggestion(suggestion: &SourceSuggestion) -> Option<ReportSuggestion> {
+    let snippet = suggestion.snippet();
+    let source = source_view(&snippet)?.into();
+    let positions = suggestion.source().position_index();
+    let edits = suggestion
+        .edits()
+        .iter()
+        .map(|edit| {
+            Some(ReportEdit {
+                range: ReportRange {
+                    start: positions.position(edit.range.start)?.into(),
+                    end: positions.position(edit.range.end)?.into(),
+                },
+                // Replacement contents are exact decoded text, just like retained source. The
+                // JSON transport escapes terminal controls without changing the edit itself.
+                replacement: edit.replacement.clone(),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(ReportSuggestion {
+        applicability: match suggestion.applicability() {
+            SuggestionApplicability::DisplayOnly => ReportSuggestionApplicability::DisplayOnly,
+            SuggestionApplicability::Unsafe => ReportSuggestionApplicability::Unsafe,
+            SuggestionApplicability::Safe => ReportSuggestionApplicability::Safe,
+        },
+        source,
+        edits,
+    })
 }
 
 #[derive(Serialize)]
@@ -307,7 +364,8 @@ mod tests {
     use insta::assert_json_snapshot;
 
     use crate::{
-        Diagnostic, Hint, HintOrdering, Hints, Info, SourceAnnotation, SourceFile, SourceSnippet,
+        Diagnostic, Hint, HintOrdering, Hints, Info, SourceAnnotation, SourceEdit, SourceFile,
+        SourceSnippet, SourceSuggestion, SuggestionApplicability,
     };
 
     use super::{ErrorReport, write_report};
@@ -639,9 +697,18 @@ mod tests {
         let source = SourceFile::new("uv.toml", text).with_line_start(7);
         let range = range_of(text, "safe=yes");
         let error = InputError(vec![
-            SourceSnippet::new(source.clone()).with_annotation(SourceAnnotation::primary(range)),
+            SourceSnippet::new(source.clone())
+                .with_annotation(SourceAnnotation::primary(range.clone())),
         ]);
-        let hints = Hints::none();
+        let suggestion = SourceSuggestion::new(
+            source.clone(),
+            [SourceEdit::new(range, "safe=no")],
+            SuggestionApplicability::DisplayOnly,
+        )
+        .ok_or("the edit has a valid source range")?;
+        let hints = Hint::new("Replace the option")
+            .with_suggestion(suggestion)
+            .into();
         let report =
             serde_json::to_value(ErrorReport::new(&error, Some(input_diagnostic), &hints))?;
         assert_json_snapshot!(report["errors"][0]["sources"], @r#"
@@ -673,6 +740,44 @@ mod tests {
           }
         ]
         "#);
+        let edit = &report["errors"][0]["hints"][0]["suggestion"]["edits"][0];
+        assert_eq!(edit["replacement"], "safe=no");
+        assert_eq!(
+            edit["range"],
+            serde_json::json!({
+                "start": {"line": 8, "byte-column": 52},
+                "end": {"line": 8, "byte-column": 60},
+            })
+        );
+        assert_eq!(source.text(), text);
+        Ok(())
+    }
+
+    #[test]
+    fn source_url_masks_do_not_change_exact_edits() -> Result<(), Box<dyn Error>> {
+        let text = "url = 'https://user:original-secret@example.invalid'; marker = 'old'\n";
+        let source = SourceFile::new("pyproject.toml", text);
+        let range = range_of(text, "'old'");
+        let replacement = "'https://user:replacement-secret@example.invalid'";
+        let suggestion = SourceSuggestion::new(
+            source.clone(),
+            [SourceEdit::new(range.clone(), replacement)],
+            SuggestionApplicability::DisplayOnly,
+        )
+        .ok_or("the edit has a valid source range")?;
+        let hints = Hint::new("Replace the marker")
+            .with_suggestion(suggestion)
+            .into();
+        let report = serde_json::to_value(ErrorReport::new(&Inner, None, &hints))?;
+        let edit = &report["errors"][0]["hints"][0]["suggestion"]["edits"][0];
+        assert_eq!(edit["replacement"], replacement);
+        assert_eq!(
+            edit["range"],
+            serde_json::json!({
+                "start": {"line": 1, "byte-column": range.start},
+                "end": {"line": 1, "byte-column": range.end},
+            })
+        );
         assert_eq!(source.text(), text);
         Ok(())
     }
