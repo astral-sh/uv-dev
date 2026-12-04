@@ -53,8 +53,20 @@ that would require extending another test module.
 
 ## Fix
 
-**No uv-side fix.** The follow-up reports that GraalPy 25.1 fixes the upstream issue and recommends
-upgrading GraalPy rather than adding a workaround in uv. Oracle's `graal-25.1.3` release provides
+**uv-side fix proposed, not merged.** astral-sh/uv#23506 catches `ctypes.ArgumentError` and
+`NotImplementedError` at `VirtualAlloc` and reports CPU data as unavailable. This lets interpreter
+inspection continue and allows the x86-64 wheel provider to use its v2 default. The PR attributes
+the argument failure to GraalPy 25.0 on Windows lacking the `c_ulonglong` setter used by
+`ctypes.c_size_t`. The reviewer who suggested upgrading GraalPy also found this targeted
+workaround acceptable in the inline review; that feedback is not a formal PR approval.
+
+The PR adds a Windows test that injects a `VirtualAlloc` argument error and asserts that a v2 wheel
+installs with the wheel-variants preview enabled. It does not exercise venv creation with the actual
+GraalPy binary. An end-to-end check of a PR build with GraalPy 25.0.5.1 on native Windows is not
+recorded in this handoff.
+
+**Upstream upgrade option.** The issue discussion reports that GraalPy 25.1 fixes the upstream
+issue and recommends upgrading. Oracle's `graal-25.1.3` release provides
 `graalpy3.12-25.1.3-windows-amd64.zip`. In that tag, `_ctypes.c` creates `ctypes.ArgumentError`
 with `PyErr_NewException` and no explicit base; `errors.c` defaults the base to `Exception`.
 That addresses the exception hierarchy that bypassed uv's handler in 25.0.5.1, but does not by
@@ -63,11 +75,11 @@ with uv here. Next, rerun the cibuildwheel job with GraalPy 25.1.x and the same 
 confirm that interpreter inspection completes and the venv is created.
 
 For GraalPy 25.0.5.1, the failure occurs in
-`crates/uv-python-interpreter/python/get_interpreter_info.py`, outside the permitted production
-paths (`crates/*/src/`). The Rust code embeds the Python script verbatim and rejects a nonzero query
-exit; it cannot use the CPU fallback without the interpreter metadata. Handling the failure at
-the Python probe avoids changing Rust's treatment of other interpreter failures. The checkout,
-including the parent regression test, was left unchanged.
+`crates/uv-python-interpreter/python/get_interpreter_info.py`. The earlier local fix investigation
+could not change this file because it was outside its permitted production paths (`crates/*/src/`).
+The Rust code embeds the Python script verbatim and rejects a nonzero query exit; it cannot use
+the CPU fallback without the interpreter metadata. Handling the failure at the Python probe
+avoids changing Rust's treatment of other interpreter failures.
 
 Focused checks under Wine 10.0 reproduced the original failure with uv 0.13.10 and the exact
 Windows GraalPy binary. A direct invocation of the checkout's probe confirmed that `Exception`
@@ -79,6 +91,7 @@ the behavior asserted by the parent test.
 
 ## Related
 
+- astral-sh/uv#23506 (open), Fixes for GraalPy: Proposes the uv-side Windows probe fallback and a test that checks v2 wheel selection when `VirtualAlloc` raises a `ctypes` argument error.
 - astral-sh/uv#22832 (merged), Support x86-64 microarchitecture levels in wheel variants: Introduced the Windows `ctypes` CPU probe in the interpreter query and the `x86_64_v2` provider default for missing CPU data. It explains the failing path and the fallback expectation, but does not fix this failure.
 - astral-sh/uv#23089 (merged), Fix macOS CPU detection on GraalPy: An earlier compatibility fix in the same interpreter probe subsystem, shipped with 0.13.8. It handles missing Darwin `errno` constants in the `sysctl` path, not a Windows `VirtualAlloc` argument error.
 - astral-sh/uv-dev#3195 adds the Windows GraalPy regression test that captures the failure.
