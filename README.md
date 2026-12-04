@@ -10,6 +10,8 @@ On uv 0.13.12 (released December 1, 2026), the reporter enables the preview malw
 
 The original implementation intentionally made OSV errors fatal. Related work covers the check's configuration, checking locked tools before cache reuse, and the separate `uv audit` command's offline policy, but none tracks the requested change to project sync.
 
+A maintainer tentatively favors handling `--offline` in the automatic malware check so a blocked OSV lookup does not stop `uv run`. Offline mode already prevents network access; the open question is what the check should do in that mode. No decision was made about warnings, online lookup failures, or no-op syncs generally.
+
 ## Draft response
 
 When the preview malware check is enabled, `uv run` checks the locked dependencies during sync even if nothing needs installing. A failed OSV lookup is intentionally fatal in preview. `--offline` prevents network access, but it doesn't skip the check, so the blocked lookup still stops the run.
