@@ -103,7 +103,7 @@ impl<P: SerializationPolicy> Verbatim for VerbatimUrl<P> {
         if let Some(given) = self.given() {
             Cow::Borrowed(given)
         } else {
-            Cow::Owned(self.to_string())
+            Cow::Owned(self.raw().to_string())
         }
     }
 }
