@@ -63,16 +63,19 @@ if ([ "${OSTYPE-}" = cygwin ] || [ "${OSTYPE-}" = msys ]) &&
     fi
 fi
 
-# A colon splits PATH. In dash, %func can load shell code from a different directory.
+# A colon splits PATH. Even when activating in another shell, a child dash
+# process can interpret %func as an instruction to source shell functions.
 case "$_UV_ACTIVATE_PATH" in
-    *:*) echo "Cannot activate a directory containing ':' in PATH." >&2
-         unset _UV_ACTIVATE_PATH
-         return 1 ;;
-    *%*) if [ -z "${BASH_VERSION-}${ZSH_VERSION-}${KSH_VERSION-}" ]; then
-             echo "This shell may interpret '%' in PATH. Use the environment's Python directly." >&2
-             unset _UV_ACTIVATE_PATH
-             return 1
-         fi ;;
+    *:*|*%func*)
+        echo "Cannot safely add a directory containing ':' or '%func' to PATH." >&2
+        unset _UV_ACTIVATE_PATH
+        return 1 ;;
+    *%*)
+        if [ -z "${BASH_VERSION-}${ZSH_VERSION-}${KSH_VERSION-}" ]; then
+            echo "This shell may interpret '%' in PATH. Use the environment's Python directly." >&2
+            unset _UV_ACTIVATE_PATH
+            return 1
+        fi ;;
 esac
 
 deactivate () {

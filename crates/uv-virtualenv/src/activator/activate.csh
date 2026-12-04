@@ -31,7 +31,7 @@ if ( $?histchars ) then
 endif
 
 set _uv_dir={{ VIRTUAL_ENV_DIR }}
-if ( $_uv_dir:q =~ *:* ) goto uv_done
+if ( $_uv_dir:q =~ *:* || $_uv_dir:q =~ *%func* ) goto uv_done
 
 set newline='\
 '
@@ -95,6 +95,6 @@ if ( $?_OLD_VIRTUAL_HISTCHARS ) then
 endif
 if ( $?_uv_dir ) then
     unset _uv_dir
-    /bin/sh -c 'echo "Cannot activate a directory containing a colon in PATH." >&2'
+    /bin/sh -c 'echo "Cannot safely add a directory containing a colon or %func to PATH." >&2'
     exit 1
 endif

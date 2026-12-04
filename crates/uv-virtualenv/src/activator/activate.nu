@@ -70,8 +70,10 @@ export-env {
     }
 
     const virtual_env = {{ VIRTUAL_ENV_DIR }}
-    if ($virtual_env | str contains (char esep)) {
-        error make { msg: "Cannot activate a directory containing the PATH separator." }
+    let separator = char esep
+    if (($virtual_env | str contains $separator) or
+        ($separator == ':' and ($virtual_env | str contains '%func'))) {
+        error make { msg: "Cannot safely add this directory to PATH." }
     }
     let bin = '{{ BIN_NAME }}'
     let path_name = if (has-env 'Path') { 'Path' } else { 'PATH' }

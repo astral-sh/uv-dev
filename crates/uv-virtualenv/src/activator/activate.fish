@@ -95,8 +95,8 @@ begin
         or return 1
     end
 end
-if string match -q '*:*' -- "$virtual_env"
-    echo "Cannot activate a directory containing ':' in PATH." >&2
+if string match -qr ':|%func' -- "$virtual_env"
+    echo "Cannot safely add a directory containing ':' or '%func' to PATH." >&2
     return 1
 end
 

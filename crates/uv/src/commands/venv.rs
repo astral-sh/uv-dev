@@ -389,6 +389,14 @@ pub(crate) async fn venv(
     };
 
     // Determine the appropriate activation command.
+    // The activators reject directories that a shell can split or interpret
+    // as a function search path. Check the full path even for relative hints.
+    let directory = venv.scripts().to_string_lossy();
+    if (cfg!(windows) && directory.contains(';'))
+        || (cfg!(unix) && (directory.contains(':') || directory.contains("%func")))
+    {
+        return Ok(ExitStatus::Success);
+    }
     if let Some(shell) = Shell::from_env() {
         if let Some(command) = shell.activation_command(&scripts) {
             writeln!(printer.stderr(), "Activate with: {}", command.green())?;

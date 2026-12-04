@@ -38,8 +38,8 @@ class _VirtualEnvActivator:
 
         self.env = __xonsh__.env
         path = dirname(dirname(realpath(__file__)))
-        if pathsep in path:
-            raise ValueError(f"Cannot add {path!r} to PATH because it contains {pathsep!r}")
+        if pathsep in path or (pathsep == ":" and "%func" in path):
+            raise ValueError(f"Cannot safely add {path!r} to PATH")
         # Xonsh expands variables and assignment tildes whenever it reads PATH.
         # There is no literal quoting for an individual entry.
         if POSIX_ENVVAR_REGEX.search(path) or path.partition("=")[2].startswith("~"):

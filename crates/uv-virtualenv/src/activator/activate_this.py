@@ -41,8 +41,8 @@ except NameError as exc:
     raise AssertionError(msg) from exc
 
 bin_dir = os.path.dirname(abs_file)
-if os.pathsep in bin_dir:
-    raise ValueError(f"Cannot add {bin_dir!r} to PATH because it contains {os.pathsep!r}")
+if os.pathsep in bin_dir or (os.pathsep == ":" and "%func" in bin_dir):
+    raise ValueError(f"Cannot safely add {bin_dir!r} to PATH")
 base = bin_dir[: -len("{{ BIN_NAME }}") - 1]  # strip away the bin part from the __file__, plus the path separator
 
 # prepend bin to PATH (this file is inside the bin directory)

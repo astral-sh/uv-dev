@@ -21,8 +21,9 @@
 
 $script:THIS_PATH = $myinvocation.mycommand.path
 $script:BASE_DIR = [IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($THIS_PATH))
-if ($BASE_DIR.Contains([IO.Path]::PathSeparator)) {
-    throw "Cannot add '$BASE_DIR' to PATH because it contains the path separator."
+if ($BASE_DIR.Contains([IO.Path]::PathSeparator) -or
+    ([IO.Path]::PathSeparator -eq ':' -and $BASE_DIR.Contains('%func'))) {
+    throw "Cannot safely add '$BASE_DIR' to PATH."
 }
 
 function global:deactivate([switch] $NonDestructive) {

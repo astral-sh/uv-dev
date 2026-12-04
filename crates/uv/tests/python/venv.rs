@@ -2411,6 +2411,26 @@ fn create_venv_apostrophe_nushell() {
     activate.assert(predicates::str::contains(r#""It's \"quoted\"\\here""#));
 }
 
+/// A child running dash can source functions from the directory before `%func`,
+/// even when the parent shell treats the whole path literally.
+#[test]
+#[cfg(unix)]
+fn activate_dash_function_path() {
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    uv_snapshot!(context.filters(), context.venv().arg("env%func"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Creating virtual environment at: env%func
+    ");
+
+    context
+        .external_command("bash")
+        .args(["-c", "source env%func/bin/activate"])
+        .assert()
+        .failure();
+}
+
 /// Xonsh expands variables when it reads PATH, even if the path was quoted on assignment.
 #[test]
 #[cfg(unix)]
