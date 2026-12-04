@@ -167,6 +167,47 @@ fn build_basic() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn build_missing_dependency_with_dynamic_version() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let project = context.temp_dir.child("checkout");
+    project.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "real-package"
+        dynamic = ["version"]
+
+        [build-system]
+        requires = []
+        build-backend = "backend"
+        backend-path = ["."]
+    "#})?;
+    project.child("backend.py").write_str("import missing\n")?;
+
+    uv_snapshot!(context.filters(), context.build().args(["--wheel", "checkout"]), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Building wheel...
+    Traceback (most recent call last):
+      File "<string>", line 8, in <module>
+      File "[TEMP_DIR]/checkout/backend.py", line 1, in <module>
+        import missing
+    ModuleNotFoundError: No module named 'missing'
+    error: Failed to build `[TEMP_DIR]/checkout`
+      cause: The build backend returned an error
+      info: This error likely indicates that `real-package` depends on `missing`, but doesn't declare it as a build dependency
+      cause: Call to `backend.get_requires_for_build_wheel` failed (exit status: 1)
+
+    hint: If `real-package` is a first-party package, add `missing` to its `build-system.requires`. Otherwise, add it to the project's `pyproject.toml` or the script's inline metadata under:
+
+    [tool.uv.extra-build-dependencies]
+    real-package = ["missing"]
+
+    Alternatively, install `missing` into the environment used by the original command and re-run that command with `--no-build-isolation`.
+    "#);
+
+    Ok(())
+}
+
 /// Global lazy imports are opt-in on supported build interpreters.
 #[test]
 fn build_lazy_imports() -> Result<()> {
@@ -840,9 +881,8 @@ fn build_fail() -> Result<()> {
     IndentationError: unexpected indent
     error: Failed to build `[TEMP_DIR]/project`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `setuptools.build_meta.get_requires_for_build_sdist` failed (exit status: 1)
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     "#);
 
     Ok(())
@@ -1193,9 +1233,8 @@ fn build_all_with_failure() -> Result<()> {
     Successfully built dist/member_a-0.1.0-py3-none-any.whl
     error: Failed to build `member-b @ [TEMP_DIR]/project/packages/member_b`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `setuptools.build_meta.get_requires_for_build_sdist` failed (exit status: 1)
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     Successfully built dist/project-0.1.0.tar.gz
     Successfully built dist/project-0.1.0-py3-none-any.whl
     ");
@@ -2444,9 +2483,8 @@ fn build_hide_build_output_on_failure() -> Result<()> {
     Building source distribution...
     error: Failed to build `[TEMP_DIR]/project`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `setuptools.build_meta.get_requires_for_build_sdist` failed (exit status: 1)
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     ");
 
     Ok(())
@@ -3795,9 +3833,8 @@ fn force_pep517() -> Result<()> {
     Error: Missing module directory for `does_not_exist` in `src`. Found: `temp`
     error: Failed to build `[TEMP_DIR]/`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `uv_build.build_sdist` failed (exit status: 1)
-
-    hint: Build failures usually indicate a problem with the package or the build environment
     ");
 
     Ok(())

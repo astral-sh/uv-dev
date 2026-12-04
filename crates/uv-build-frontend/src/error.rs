@@ -104,10 +104,14 @@ impl IsBuildBackendError for Error {
 impl Hinted for Error {
     fn hints(&self) -> Hints<'_> {
         match self {
-            Self::BuildBackend(_) => Hints::from(
+            Self::BuildBackend(_) => Hints::explanation(
                 "Build failures usually indicate a problem with the package or the build environment",
             ),
-            Self::MissingHeader(err) => Hints::from(err.cause.to_string()),
+            Self::MissingHeader(err) => {
+                let mut hints = Hints::explanation(err.cause.context_message());
+                hints.push(err.cause.hint_message());
+                hints
+            }
             Self::Lowering(err) => err.hints(),
             Self::RequirementsResolve(_, err) | Self::RequirementsInstall(_, err) => err.hints(),
             _ => Hints::none(),
@@ -131,162 +135,125 @@ pub struct MissingHeaderCause {
     version_id: Option<String>,
 }
 
-/// Extract the package name from a version specifier string.
-/// Uses PEP 508 naming rules but more lenient for hinting purposes.
-fn extract_package_name(version_id: &str) -> &str {
-    // https://peps.python.org/pep-0508/#names
-    // ^([A-Z0-9]|[A-Z0-9][A-Z0-9._-]*[A-Z0-9])$ with re.IGNORECASE
-    // Since we're only using this for a hint, we're more lenient than what we would be doing if this was used for parsing
-    let end = version_id
-        .char_indices()
-        .take_while(|(_, char)| matches!(char, 'A'..='Z' | 'a'..='z' | '0'..='9' | '.' | '-' | '_'))
-        .last()
-        .map_or(0, |(i, c)| i + c.len_utf8());
+impl MissingHeaderCause {
+    fn display_name(&self) -> Option<String> {
+        if let Some(package_name) = &self.package_name {
+            Some(if let Some(package_version) = &self.package_version {
+                format!("{package_name}@{package_version}")
+            } else {
+                package_name.to_string()
+            })
+        } else {
+            self.version_id.clone()
+        }
+    }
 
-    if end == 0 {
-        version_id
-    } else {
-        &version_id[..end]
+    fn context_message(&self) -> String {
+        let display_name = self.display_name();
+        match &self.missing_library {
+            MissingLibrary::Header(header) => format!(
+                "The build could not find the \"{}\" header{}",
+                header.cyan(),
+                display_name.map_or_else(String::new, |name| { format!(" for `{}`", name.cyan()) }),
+            ),
+            MissingLibrary::Linker(library) => format!(
+                "The linker could not find the `{}` library{}",
+                library.cyan(),
+                display_name.map_or_else(String::new, |name| { format!(" for `{}`", name.cyan()) }),
+            ),
+            MissingLibrary::BuildDependency(package) => {
+                let subject = display_name.map_or_else(
+                    || "a package".to_owned(),
+                    |name| format!("`{}`", name.cyan()),
+                );
+                format!(
+                    "This error likely indicates that {subject} depends on `{}`, but doesn't declare it as a build dependency",
+                    package.cyan(),
+                )
+            }
+            MissingLibrary::DeprecatedModule(package, version) => format!(
+                "`{}` was removed from the standard library in Python {version}",
+                package.cyan(),
+            ),
+        }
+    }
+
+    fn hint_message(&self) -> String {
+        match &self.missing_library {
+            MissingLibrary::Header(header) => format!(
+                "Install the development package that provides `{}`",
+                header.cyan()
+            ),
+            MissingLibrary::Linker(library) => format!(
+                "Install the development package for `{}` (e.g., `{}`)",
+                library.cyan(),
+                format!("lib{library}-dev").cyan(),
+            ),
+            MissingLibrary::BuildDependency(package) => {
+                hint_build_dependency(self.package_name.as_ref(), package)
+            }
+            MissingLibrary::DeprecatedModule(package, _) => match &self.package_name {
+                Some(package_name) => {
+                    let example =
+                        self.package_version
+                            .as_ref()
+                            .map_or_else(String::new, |version| {
+                                format!(
+                                    " (like `{}`)",
+                                    format!("{package_name} >{version}").green()
+                                )
+                            });
+                    format!(
+                        "Consider adding a constraint{example} to avoid building a version of `{}` that depends on `{}`.",
+                        package_name.cyan(),
+                        package.cyan(),
+                    )
+                }
+                None => format!(
+                    "Consider adding a constraint to avoid building a package that depends on `{}`.",
+                    package.cyan(),
+                ),
+            },
+        }
     }
 }
 
-/// Write a hint about missing build dependencies.
-fn hint_build_dependency(
-    f: &mut std::fmt::Formatter<'_>,
-    display_name: &str,
-    package_name: &str,
-    package: &str,
-) -> std::fmt::Result {
-    let table_key = if package_name.contains('.') {
-        format!("\"{package_name}\"")
-    } else {
-        package_name.to_string()
-    };
-    write!(
-        f,
-        "This error likely indicates that `{}` depends on `{}`, but doesn't declare it as a build dependency. \
-        If `{}` is a first-party package, consider adding `{}` to its `{}`. \
-        Otherwise, either add it to your `pyproject.toml` under:\n\
-        \n\
-            [tool.uv.extra-build-dependencies]\n\
-            {} = [\"{}\"]\n\
-        \n\
-        or `{}` into the environment and re-run with `{}`.",
-        display_name.cyan(),
-        package.cyan(),
-        package_name.cyan(),
+/// Suggest a build dependency without deriving configuration keys from a display identifier.
+fn hint_build_dependency(package_name: Option<&PackageName>, package: &str) -> String {
+    let first_party = package_name.map_or_else(
+        || "the package".to_owned(),
+        |name| format!("`{}`", name.cyan()),
+    );
+    let message = format!(
+        "If {first_party} is a first-party package, add `{}` to its `{}`.",
         package.cyan(),
         "build-system.requires".green(),
-        table_key.cyan(),
-        package.cyan(),
-        format!("uv pip install {package}").green(),
-        "--no-build-isolation".green(),
-    )
+    );
+    if let Some(package_name) = package_name {
+        format!(
+            "{message} Otherwise, add it to the project's `pyproject.toml` or the script's inline metadata under:\n\
+            \n\
+                [tool.uv.extra-build-dependencies]\n\
+                {} = [\"{}\"]\n\
+            \n\
+            Alternatively, install `{}` into the environment used by the original command and re-run that command with `{}`.",
+            package_name.cyan(),
+            package.cyan(),
+            package.cyan(),
+            "--no-build-isolation".green(),
+        )
+    } else {
+        format!(
+            "{message} Otherwise, install `{}` into the environment used by the original command and re-run that command with `{}`.",
+            package.cyan(),
+            "--no-build-isolation".green(),
+        )
+    }
 }
 
 impl Display for MissingHeaderCause {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        match &self.missing_library {
-            MissingLibrary::Header(header) => {
-                if let (Some(package_name), Some(package_version)) =
-                    (&self.package_name, &self.package_version)
-                {
-                    write!(
-                        f,
-                        "This error likely indicates that you need to install a library that provides `{}` for `{}`",
-                        header.cyan(),
-                        format!("{package_name}@{package_version}").cyan(),
-                    )
-                } else if let Some(version_id) = &self.version_id {
-                    write!(
-                        f,
-                        "This error likely indicates that you need to install a library that provides `{}` for `{}`",
-                        header.cyan(),
-                        version_id.cyan(),
-                    )
-                } else {
-                    write!(
-                        f,
-                        "This error likely indicates that you need to install a library that provides `{}`",
-                        header.cyan(),
-                    )
-                }
-            }
-            MissingLibrary::Linker(library) => {
-                if let (Some(package_name), Some(package_version)) =
-                    (&self.package_name, &self.package_version)
-                {
-                    write!(
-                        f,
-                        "This error likely indicates that you need to install the library that provides a shared library for `{}` for `{}` (e.g., `{}`)",
-                        library.cyan(),
-                        format!("{package_name}@{package_version}").cyan(),
-                        format!("lib{library}-dev").cyan(),
-                    )
-                } else if let Some(version_id) = &self.version_id {
-                    write!(
-                        f,
-                        "This error likely indicates that you need to install the library that provides a shared library for `{}` for `{}` (e.g., `{}`)",
-                        library.cyan(),
-                        version_id.cyan(),
-                        format!("lib{library}-dev").cyan(),
-                    )
-                } else {
-                    write!(
-                        f,
-                        "This error likely indicates that you need to install the library that provides a shared library for `{}` (e.g., `{}`)",
-                        library.cyan(),
-                        format!("lib{library}-dev").cyan(),
-                    )
-                }
-            }
-            MissingLibrary::BuildDependency(package) => {
-                if let (Some(package_name), Some(package_version)) =
-                    (&self.package_name, &self.package_version)
-                {
-                    hint_build_dependency(
-                        f,
-                        &format!("{package_name}@{package_version}"),
-                        package_name.as_str(),
-                        package,
-                    )
-                } else if let Some(version_id) = &self.version_id {
-                    let package_name = extract_package_name(version_id);
-                    hint_build_dependency(f, package_name, package_name, package)
-                } else {
-                    write!(
-                        f,
-                        "This error likely indicates that a package depends on `{}`, but doesn't declare it as a build dependency. If the package is a first-party package, consider adding `{}` to its `{}`. Otherwise, `{}` into the environment and re-run with `{}`.",
-                        package.cyan(),
-                        package.cyan(),
-                        "build-system.requires".green(),
-                        format!("uv pip install {package}").green(),
-                        "--no-build-isolation".green(),
-                    )
-                }
-            }
-            MissingLibrary::DeprecatedModule(package, version) => {
-                if let (Some(package_name), Some(package_version)) =
-                    (&self.package_name, &self.package_version)
-                {
-                    write!(
-                        f,
-                        "`{}` was removed from the standard library in Python {version}. Consider adding a constraint (like `{}`) to avoid building a version of `{}` that depends on `{}`.",
-                        package.cyan(),
-                        format!("{package_name} >{package_version}").green(),
-                        package_name.cyan(),
-                        package.cyan(),
-                    )
-                } else {
-                    write!(
-                        f,
-                        "`{}` was removed from the standard library in Python {version}. Consider adding a constraint to avoid building a package that depends on `{}`.",
-                        package.cyan(),
-                        package.cyan(),
-                    )
-                }
-            }
-        }
+        write!(f, "{}. {}", self.context_message(), self.hint_message())
     }
 }
 
@@ -543,7 +510,8 @@ mod test {
         compilation terminated.
         error: command '/usr/bin/gcc' failed with exit code 1
 
-        hint: This error likely indicates that you need to install a library that provides `graphviz/cgraph.h` for `pygraphviz-1.11`
+        info: The build could not find the "graphviz/cgraph.h" header for `pygraphviz-1.11`
+        hint: Install the development package that provides `graphviz/cgraph.h`
         "#);
     }
 
@@ -585,7 +553,8 @@ mod test {
         collect2: error: ld returned 1 exit status
         error: command '/usr/bin/x86_64-linux-gnu-gcc' failed with exit code 1
 
-        hint: This error likely indicates that you need to install the library that provides a shared library for `ncurses` for `pygraphviz-1.11` (e.g., `libncurses-dev`)
+        info: The linker could not find the `ncurses` library for `pygraphviz-1.11`
+        hint: Install the development package for `ncurses` (e.g., `libncurses-dev`)
         ");
     }
 
@@ -618,7 +587,7 @@ mod test {
         );
         assert_matches!(err, Error::MissingHeader { .. });
         let formatted = format_error_with_hints(&err);
-        insta::assert_snapshot!(formatted, @r#"
+        insta::assert_snapshot!(formatted, @"
         Failed building wheel through setup.py (exit code: 0)
 
         [stderr]
@@ -629,13 +598,9 @@ mod test {
 
         error: invalid command 'bdist_wheel'
 
-        hint: This error likely indicates that `pygraphviz-1.11` depends on `wheel`, but doesn't declare it as a build dependency. If `pygraphviz-1.11` is a first-party package, consider adding `wheel` to its `build-system.requires`. Otherwise, either add it to your `pyproject.toml` under:
-
-        [tool.uv.extra-build-dependencies]
-        "pygraphviz-1.11" = ["wheel"]
-
-        or `uv pip install wheel` into the environment and re-run with `--no-build-isolation`.
-        "#);
+        info: This error likely indicates that `pygraphviz-1.11` depends on `wheel`, but doesn't declare it as a build dependency
+        hint: If the package is a first-party package, add `wheel` to its `build-system.requires`. Otherwise, install `wheel` into the environment used by the original command and re-run that command with `--no-build-isolation`.
+        ");
     }
 
     #[test]
@@ -671,7 +636,8 @@ mod test {
         import distutils.core
         ModuleNotFoundError: No module named 'distutils'
 
-        hint: `distutils` was removed from the standard library in Python 3.12. Consider adding a constraint (like `pygraphviz >1.11`) to avoid building a version of `pygraphviz` that depends on `distutils`.
+        info: `distutils` was removed from the standard library in Python 3.12
+        hint: Consider adding a constraint (like `pygraphviz >1.11`) to avoid building a version of `pygraphviz` that depends on `distutils`.
         ");
     }
 }

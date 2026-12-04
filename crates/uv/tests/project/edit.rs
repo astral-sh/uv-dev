@@ -8998,6 +8998,7 @@ fn fail_to_add_revert_project() -> Result<()> {
     error: Failed to add dependencies
       cause: Failed to build `child @ file://[TEMP_DIR]/child`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `setuptools.build_meta.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
@@ -9014,8 +9015,6 @@ fn fail_to_add_revert_project() -> Result<()> {
              ZeroDivisionError: division by zero
 
     hint: `child` was included because `parent` (v0.1.0) depends on `child`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
 
     hint: If you want to add the package regardless of the failed resolution, provide the `--frozen` flag to skip locking and syncing
     "#);
@@ -9098,6 +9097,7 @@ fn fail_to_edit_revert_project() -> Result<()> {
     error: Failed to add dependencies
       cause: Failed to build `child @ file://[TEMP_DIR]/child`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `setuptools.build_meta.get_requires_for_build_wheel` failed (exit status: 1)
 
              [stderr]
@@ -9114,8 +9114,6 @@ fn fail_to_edit_revert_project() -> Result<()> {
              ZeroDivisionError: division by zero
 
     hint: `child` was included because `parent` (v0.1.0) depends on `child`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
 
     hint: If you want to add the package regardless of the failed resolution, provide the `--frozen` flag to skip locking and syncing
     "#);
@@ -9261,6 +9259,7 @@ fn fail_to_add_revert_workspace_root() -> Result<()> {
     error: Failed to add dependencies
       cause: Failed to build `broken @ file://[TEMP_DIR]/broken`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `setuptools.build_meta.get_requires_for_build_editable` failed (exit status: 1)
 
              [stderr]
@@ -9280,8 +9279,6 @@ fn fail_to_add_revert_workspace_root() -> Result<()> {
              ZeroDivisionError: division by zero
 
     hint: `broken` was included because `parent` (v0.1.0) depends on `broken`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
 
     hint: If you want to add the package regardless of the failed resolution, provide the `--frozen` flag to skip locking and syncing
     "#);
@@ -9377,6 +9374,7 @@ fn fail_to_add_revert_workspace_member() -> Result<()> {
     error: Failed to add dependencies
       cause: Failed to build `broken @ file://[TEMP_DIR]/broken`
       cause: The build backend returned an error
+      info: Build failures usually indicate a problem with the package or the build environment
       cause: Call to `setuptools.build_meta.get_requires_for_build_editable` failed (exit status: 1)
 
              [stderr]
@@ -9396,8 +9394,6 @@ fn fail_to_add_revert_workspace_member() -> Result<()> {
              ZeroDivisionError: division by zero
 
     hint: `broken` was included because `child` (v0.1.0) depends on `broken`
-
-    hint: Build failures usually indicate a problem with the package or the build environment
 
     hint: If you want to add the package regardless of the failed resolution, provide the `--frozen` flag to skip locking and syncing
     "#);
