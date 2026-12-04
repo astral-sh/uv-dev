@@ -327,6 +327,7 @@ pub async fn pip_compile(
         .await
     }?
     .into_interpreter();
+    interpreter.warn_if_emudhra_vulnerable();
 
     debug!(
         "Using Python {} interpreter at `{}` for builds",

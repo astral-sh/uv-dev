@@ -16,6 +16,8 @@ pub(crate) fn report_target_environment(
     cache: &Cache,
     printer: Printer,
 ) -> fmt::Result {
+    env.interpreter().warn_if_emudhra_vulnerable();
+
     // Resolve minor-version link directories (e.g., `cpython-3.12` → `cpython-3.12.12`).
     // On Windows, junction points aren't resolved by the interpreter's `sys.prefix`, so we
     // use the target directory from the minor-version link to display the actual installation.

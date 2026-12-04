@@ -643,6 +643,7 @@ async fn determine_requires_python(
                     )
                     .await?
                     .into_interpreter();
+                    interpreter.warn_if_emudhra_vulnerable();
 
                     Some(PythonRequest::Version(VersionRequest::MajorMinor(
                         interpreter.python_major(),
@@ -670,6 +671,7 @@ async fn determine_requires_python(
                 )
                 .await?
                 .into_interpreter();
+                interpreter.warn_if_emudhra_vulnerable();
 
                 let requires_python =
                     RequiresPython::greater_than_equal_version(&interpreter.python_minor_version());
@@ -694,6 +696,7 @@ async fn determine_requires_python(
     } else if let Some(virtualenv) = find_existing_environment(path, cache) {
         // (2) An existing Python environment in the target directory
         let interpreter = virtualenv.into_interpreter();
+        interpreter.warn_if_emudhra_vulnerable();
 
         let requires_python =
             RequiresPython::greater_than_equal_version(&interpreter.python_minor_version());
@@ -740,6 +743,7 @@ async fn determine_requires_python(
             )
             .await?
             .into_interpreter();
+            interpreter.warn_if_emudhra_vulnerable();
 
             Some(PythonRequest::Version(VersionRequest::MajorMinor(
                 interpreter.python_major(),
@@ -769,6 +773,7 @@ async fn determine_requires_python(
         )
         .await?
         .into_interpreter();
+        interpreter.warn_if_emudhra_vulnerable();
 
         let requires_python =
             RequiresPython::greater_than_equal_version(&interpreter.python_minor_version());

@@ -203,6 +203,10 @@ pub async fn pin(
         }
     }
 
+    if let Some(python) = &python {
+        python.interpreter().warn_if_emudhra_vulnerable();
+    }
+
     let request = if resolved {
         // SAFETY: We exit early if Python is not found and resolved is `true`
         // TODO(zanieb): Maybe avoid reparsing here?

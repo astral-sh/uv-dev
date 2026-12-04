@@ -2712,6 +2712,7 @@ fn init_requires_python_specifiers() -> Result<()> {
     uv_snapshot!(context.filters(), context.init().arg(&child).arg("--python").arg("==3.9.*"), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Adding `foo` as member of workspace `[TEMP_DIR]/`
     Initialized project `foo` at `[TEMP_DIR]/foo`
     ");
@@ -2917,6 +2918,7 @@ fn init_existing_environment_parent() {
     uv_snapshot!(context.filters(), context.init().arg(child.as_os_str()), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Initialized project `foo` at `[TEMP_DIR]/foo`
     ");
 

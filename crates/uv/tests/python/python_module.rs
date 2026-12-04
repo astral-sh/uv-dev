@@ -444,6 +444,7 @@ fn find_uv_bin_py38() -> anyhow::Result<()> {
         .arg(fake_uv(&context)?), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: CPython 3.8.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -480,6 +481,7 @@ fn find_uv_bin_py39() -> anyhow::Result<()> {
         .arg(fake_uv(&context)?), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -516,6 +518,7 @@ fn find_uv_bin_py310() -> anyhow::Result<()> {
         .arg(fake_uv(&context)?), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]

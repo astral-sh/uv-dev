@@ -536,11 +536,13 @@ pub async fn install(
             })
     };
 
-    let validation_interpreter = existing_environment
-        .as_ref()
-        .map_or(&interpreter, |environment| {
-            environment.environment().interpreter()
-        });
+    let validation_interpreter = if let Some(environment) = &existing_environment {
+        let interpreter = environment.environment().interpreter();
+        interpreter.warn_if_emudhra_vulnerable();
+        interpreter
+    } else {
+        &interpreter
+    };
     let mut existing_tool_lock = if tool_locks {
         if let Some(lock) = ToolLock::read(&tool_dir).map_err(UvError::user)? {
             match Box::pin(lock.validate(
@@ -1036,6 +1038,7 @@ pub async fn install(
         } else {
             HashStrategy::default()
         };
+        interpreter.warn_if_emudhra_vulnerable();
         let environment = installed_tools.create_environment(package_name, interpreter)?;
 
         // At this point, we removed any existing environment, so we should remove any of its

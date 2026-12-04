@@ -905,6 +905,7 @@ fn reject_sdist_archive_type_bz2() -> Result<()> {
         .arg("--strict"), @"
     exit_code: 1 (failure)
     ----- stderr -----
+    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     error: Source distribution `[WORKSPACE]/test/links/bz2-1.0.0.tar.bz2` has a non-PEP 625-compliant filename; only `.tar.gz` and `.zip` archives are accepted
     "
     );
@@ -1030,6 +1031,7 @@ fn install_numpy_py38() -> Result<()> {
         .arg("--strict"), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: CPython 3.8.20 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -5688,6 +5690,7 @@ fn incompatible_build_constraint() -> Result<()> {
         .arg("build_constraints.txt"), @"
     exit_code: 1 (failure)
     ----- stderr -----
+    warning: CPython 3.9.25 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     error: Failed to download and build `requests==1.2.0`
       cause: Failed to resolve requirements from `setup.py` build
@@ -5719,6 +5722,7 @@ fn compatible_build_constraint() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+    warning: CPython 3.9.25 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     error: In `--require-hashes` mode, all requirements must have their versions pinned with `==`, but found: setuptools[foo]>=40
     ");
 
@@ -5729,6 +5733,7 @@ fn compatible_build_constraint() -> Result<()> {
         .arg("build_constraints.txt"), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: CPython 3.9.25 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -5751,6 +5756,7 @@ fn sync_seed() -> Result<()> {
         .arg("pip"), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -5763,6 +5769,7 @@ fn sync_seed() -> Result<()> {
         .arg("requirements.txt"), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Uninstalled 1 package in [TIME]
@@ -5778,6 +5785,7 @@ fn sync_seed() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
+    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment with seed packages at: .venv
      + pip==24.0
      + setuptools==69.2.0
@@ -5791,6 +5799,7 @@ fn sync_seed() -> Result<()> {
         .arg("requirements.txt"), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     Installed 1 package in [TIME]
      + requests==1.2.0

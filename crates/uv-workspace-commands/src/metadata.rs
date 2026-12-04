@@ -290,6 +290,7 @@ pub async fn metadata(
     };
 
     if let Some(environment) = environment {
+        environment.interpreter().warn_if_emudhra_vulnerable();
         let _lock = environment
             .lock()
             .await
