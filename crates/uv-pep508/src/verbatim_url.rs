@@ -19,6 +19,13 @@ use uv_redacted::{SafeUrl, SafeUrlError, expand_env_vars_with, redact_url_value}
 
 use crate::Pep508Url;
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum SourceKind {
+    Declaration,
+    Expanded,
+    CachedLabel,
+}
+
 /// A wrapper around [`SafeUrl`] that preserves the original string.
 ///
 /// The `From<url::Url>` implementation requires the `unsafe-url` feature.
@@ -75,13 +82,9 @@ let _: VerbatimUrl = url.into();
 pub struct VerbatimUrl<P: SerializationPolicy = Unserializable> {
     /// The parsed URL.
     url: SafeUrl<P>,
-    /// The URL as it was provided by the user.
-    ///
-    /// This is [`None`] when the URL is deserialized.
-    given: Option<ArcStr>,
-    /// Given value is a [`Pep508Url`] which contained variable references which were successfully
-    /// expanded.
-    expanded: bool,
+    /// The source declaration, or its masked label for a cached local requirement.
+    source: Option<ArcStr>,
+    source_kind: SourceKind,
     /// Whether this URL should be represented by a relative path regardless of its input.
     force_relative: bool,
 }
@@ -93,7 +96,7 @@ impl<P: SerializationPolicy> Debug for VerbatimUrl<P> {
         {
             return f.debug_tuple("VerbatimUrl").field(&declaration).finish();
         }
-        let given = self.given.as_deref().map(|given| {
+        let given = self.source.as_deref().map(|given| {
             SafeUrl::parse(given).map_or_else(
                 |_| Cow::Borrowed(given),
                 |url| {
@@ -110,7 +113,7 @@ impl<P: SerializationPolicy> Debug for VerbatimUrl<P> {
         f.debug_struct("VerbatimUrl")
             .field("url", &self.url)
             .field("given", &given)
-            .field("expanded", &self.expanded)
+            .field("expanded", &(self.source_kind == SourceKind::Expanded))
             .field("force_relative", &self.force_relative)
             .finish()
     }
@@ -142,8 +145,8 @@ impl VerbatimUrl {
 
         Ok(Self {
             url,
-            given: None,
-            expanded: false,
+            source: None,
+            source_kind: SourceKind::Declaration,
             force_relative: false,
         })
     }
@@ -216,8 +219,8 @@ impl VerbatimUrl {
 
         Ok(Self {
             url,
-            given: None,
-            expanded: false,
+            source: None,
+            source_kind: SourceKind::Declaration,
             force_relative: false,
         })
     }
@@ -258,8 +261,8 @@ impl VerbatimUrl {
 
         Ok(Self {
             url,
-            given: None,
-            expanded: false,
+            source: None,
+            source_kind: SourceKind::Declaration,
             force_relative: false,
         })
     }
@@ -283,8 +286,8 @@ impl VerbatimUrl {
 
         Ok(Self {
             url,
-            given: None,
-            expanded: false,
+            source: None,
+            source_kind: SourceKind::Declaration,
             force_relative: false,
         })
     }
@@ -295,8 +298,8 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     pub fn from_url(url: SafeUrl<P>) -> Self {
         Self {
             url,
-            given: None,
-            expanded: false,
+            source: None,
+            source_kind: SourceKind::Declaration,
             force_relative: false,
         }
     }
@@ -306,8 +309,8 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     pub fn with_policy<Q: SerializationPolicy>(self, policy: Q) -> VerbatimUrl<Q> {
         VerbatimUrl {
             url: self.url.with_policy(policy),
-            given: self.given,
-            expanded: self.expanded,
+            source: self.source,
+            source_kind: self.source_kind,
             force_relative: self.force_relative,
         }
     }
@@ -326,7 +329,12 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     #[must_use]
     pub fn with_given(self, given: impl AsRef<str>) -> Self {
         Self {
-            given: Some(ArcStr::from(given.as_ref())),
+            source: Some(ArcStr::from(given.as_ref())),
+            source_kind: if self.source_kind == SourceKind::CachedLabel {
+                SourceKind::Declaration
+            } else {
+                self.source_kind
+            },
             ..self
         }
     }
@@ -347,9 +355,13 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
         self.force_relative
     }
 
-    /// Return the original string as given by the user, if available.
+    /// Return the URL spelling provided as input. For a requirement read
+    /// from the metadata cache the input is the resolved URL.
     pub fn given(&self) -> Option<&str> {
-        self.given.as_deref()
+        match self.source_kind {
+            SourceKind::Declaration | SourceKind::Expanded => self.source.as_deref(),
+            SourceKind::CachedLabel => Some(self.url.as_str()),
+        }
     }
 
     /// Return the masked source spelling if the original URL contains sensitive components.
@@ -378,6 +390,15 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
         })
     }
 
+    /// Restore a [`Self::redacted_path_url`] from cached metadata.
+    /// Generated requirements continue to identify the resolved file.
+    pub fn restore_path_label(&mut self, label: &str) {
+        if self.scheme() == "file" {
+            self.source = Some(ArcStr::from(label));
+            self.source_kind = SourceKind::CachedLabel;
+        }
+    }
+
     /// Display a derived path using its declaration when normalization has erased sensitive
     /// URL components.
     pub fn display_path<'a>(&'a self, path: &'a Path) -> impl std::fmt::Display + 'a {
@@ -388,11 +409,11 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     }
 
     fn redact_source(&self, redact: impl FnOnce(&str) -> Option<String>) -> Option<String> {
-        let given = self.given()?;
-        if self.expanded {
-            redact_expanded_source(given, redact)
-        } else {
-            redact(given)
+        let source = self.source.as_deref()?;
+        match self.source_kind {
+            SourceKind::Declaration => redact(source),
+            SourceKind::Expanded => redact_expanded_source(source, redact),
+            SourceKind::CachedLabel => Some(source.to_owned()),
         }
     }
 
@@ -402,10 +423,10 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     /// expanded, this function returns true to preserve existing usecases which may rely on
     /// things like `${PWD}` or `${PROJECT_ROOT}`.
     pub fn prefers_relative(&self) -> bool {
-        let Some(given) = &self.given else {
+        let Some(given) = self.given() else {
             return true;
         };
-        if self.expanded || self.force_relative {
+        if self.source_kind == SourceKind::Expanded || self.force_relative {
             return true;
         }
 
@@ -415,7 +436,7 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
             return !parsed_scheme.is_file();
         }
 
-        !Path::new(given.as_str()).is_absolute()
+        !Path::new(given).is_absolute()
     }
 
     /// Set the "given value contained variables which were expanded" flag.
@@ -423,7 +444,14 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     /// Intended to only be used by the URL parser implementations.
     #[must_use]
     pub(crate) fn with_expanded(self, expanded: bool) -> Self {
-        Self { expanded, ..self }
+        Self {
+            source_kind: if expanded {
+                SourceKind::Expanded
+            } else {
+                SourceKind::Declaration
+            },
+            ..self
+        }
     }
 
     /// Return the underlying [`SafeUrl`].
