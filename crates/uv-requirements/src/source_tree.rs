@@ -15,6 +15,7 @@ use uv_distribution_types::{
 use uv_fs::Simplified;
 use uv_normalize::{ExtraName, PackageName};
 use uv_pep508::RequirementOrigin;
+use uv_pep508::VerbatimUrl;
 use uv_pypi_types::PyProjectToml;
 use uv_redacted::SafeUrl;
 use uv_resolver::{InMemoryIndex, MetadataResponse};
@@ -197,6 +198,7 @@ impl<'a, Context: BuildContext> SourceTreeResolver<'a, Context> {
         let Ok(url) = SafeUrl::from_directory_path(path) else {
             return Err(anyhow::anyhow!("Failed to convert path to URL"));
         };
+        let url = VerbatimUrl::from_url(url);
         let source = SourceUrl::Directory(DirectorySourceUrl {
             url: &url,
             install_path: path,

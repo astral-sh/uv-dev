@@ -14779,6 +14779,51 @@ fn no_version_for_direct_dependency() -> Result<()> {
     Ok(())
 }
 
+/// On Unix, a relative path starting with `file:` still inherits its parent directory.
+#[cfg(unix)]
+#[test]
+fn no_version_in_local_source_with_credentials() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.temp_dir.child("user:secret@example.org/demo");
+    directory.child("file:child").create_dir_all()?;
+    directory.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "demo"
+        version = "1.0"
+        dependencies = ["child"]
+
+        [tool.uv.sources]
+        child = { path = "file:child" }
+    "#})?;
+    directory
+        .child("file:child/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "child"
+        version = "1.0"
+        dependencies = ["foo>2,<1"]
+    "#})?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("file://user:secret@example.org/demo")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in").arg("--offline"), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because only child==1.0 is available and child==1.0 depends on foo<1 and foo>2, which are incompatible, we can conclude that all versions of child cannot be used.
+             And because demo==1.0 depends on child, we can conclude that demo==1.0 cannot be used.
+             And because only demo==1.0 is available and you require demo, we can conclude that your requirements are unsatisfiable.
+       --> file:child/pyproject.toml for file://user:******@example.org/demo:4:17
+        |
+      4 | dependencies = ["foo>2,<1"]
+        |                 ^^^^^^^^^^ no version can satisfy this requirement
+    "#);
+
+    Ok(())
+}
+
 #[test]
 fn no_version_before_first_dev_release() -> Result<()> {
     let context = uv_test::test_context!("3.12");
