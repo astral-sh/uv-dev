@@ -234,6 +234,7 @@ pub async fn pip_compile(
         &client_builder,
     )
     .await?;
+    let index_url = index_url.map(|index| index.url);
 
     override_dependencies.extend(overrides_from_workspace);
 

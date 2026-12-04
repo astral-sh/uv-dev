@@ -29,6 +29,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use rustc_hash::FxHashSet;
@@ -48,8 +49,8 @@ use uv_distribution_types::{
 use uv_fs::{CWD, Simplified};
 use uv_normalize::{ExtraName, PackageName, PipGroupName};
 use uv_pypi_types::PyProjectToml;
-use uv_requirements_txt::{NamedInput, RequirementsTxt, SourceCache};
-use uv_scripts::{OverrideDependency, Pep723Metadata};
+use uv_requirements_txt::{DeclaredIndex, IndexConflict, NamedInput, RequirementsTxt, SourceCache};
+use uv_scripts::{OverrideDependency, ScriptTag};
 use uv_warnings::warn_user;
 
 use crate::sources::parse_requirement;
@@ -80,7 +81,7 @@ pub struct RequirementsSpecification {
     /// The extras used to collect requirements.
     pub extras: FxHashSet<ExtraName>,
     /// The index URL to use for fetching packages.
-    pub index_url: Option<IndexUrl>,
+    pub index_url: Option<DeclaredIndex>,
     /// The extra index URLs to use for fetching packages.
     pub extra_index_urls: Vec<IndexUrl>,
     /// Whether to disallow index usage.
@@ -107,7 +108,12 @@ impl RequirementsSpecification {
     }
 
     /// Create a [`RequirementsSpecification`] from PEP 723 script metadata.
-    fn from_pep723_metadata(metadata: &Pep723Metadata) -> Self {
+    fn from_script(input: &RequirementsInput, content: &str) -> Result<Option<Self>> {
+        let Some(tag) = ScriptTag::parse(content.as_bytes())? else {
+            return Ok(None);
+        };
+        let name = script_source_name(input);
+        let metadata = tag.parse_metadata(content.as_bytes(), name.as_str())?;
         let requirements = metadata
             .dependencies
             .iter()
@@ -116,7 +122,9 @@ impl RequirementsSpecification {
             })
             .collect::<Vec<_>>();
 
-        if let Some(tool_uv) = metadata.tool.as_ref().and_then(|tool| tool.uv.as_ref()) {
+        let specification = if let Some(tool_uv) =
+            metadata.tool.as_ref().and_then(|tool| tool.uv.as_ref())
+        {
             let constraints = tool_uv
                 .constraint_dependencies
                 .as_ref()
@@ -158,11 +166,10 @@ impl RequirementsSpecification {
                 constraints,
                 override_dependencies,
                 excludes: tool_uv.exclude_dependencies.clone().unwrap_or_default(),
-                index_url: tool_uv
-                    .top_level
-                    .index_url
-                    .as_ref()
-                    .map(|index| Index::from(index.clone()).url),
+                index_url: tool_uv.top_level.index_url.as_ref().map(|index| {
+                    let (source, range) = tag.index_location(content.as_bytes(), &name);
+                    DeclaredIndex::new(Index::from(index.clone()).url, source, range)
+                }),
                 extra_index_urls: tool_uv
                     .top_level
                     .extra_index_url
@@ -201,7 +208,8 @@ impl RequirementsSpecification {
                 requirements,
                 ..Self::default()
             }
-        }
+        };
+        Ok(Some(specification))
     }
 
     /// Create a [`RequirementsSpecification`] from a parsed `requirements.txt` file.
@@ -224,7 +232,7 @@ impl RequirementsSpecification {
                 .map(Requirement::from)
                 .map(NameRequirementSpecification::from)
                 .collect(),
-            index_url: requirements_txt.index_url.map(IndexUrl::from),
+            index_url: requirements_txt.index_url,
             extra_index_urls: requirements_txt
                 .extra_index_urls
                 .into_iter()
@@ -319,26 +327,17 @@ impl RequirementsSpecification {
                 let content = if let Some(content) = cache.get(input) {
                     content.clone()
                 } else {
-                    let content = read_file(input, client_builder).await?;
+                    let content = Arc::<str>::from(read_file(input, client_builder).await?);
                     cache.insert(input.clone(), content.clone());
                     content
                 };
 
-                let metadata = match Pep723Metadata::parse_with_name(
-                    content.as_bytes(),
-                    script_source_name(input),
-                ) {
-                    Ok(Some(script)) => script,
-                    Ok(None) => {
-                        return Err(anyhow::anyhow!(
-                            "`{}` does not contain inline script metadata",
-                            input.user_display(),
-                        ));
-                    }
-                    Err(err) => return Err(err.into()),
-                };
-
-                Self::from_pep723_metadata(&metadata)
+                Self::from_script(input, &content)?.ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "`{}` does not contain inline script metadata",
+                        input.user_display()
+                    )
+                })?
             }
             RequirementsSource::SetupPy(path) => {
                 if !path.is_file() {
@@ -382,20 +381,18 @@ impl RequirementsSpecification {
                 let content = if let Some(content) = cache.get(input) {
                     content.clone()
                 } else {
-                    let content = read_file(input, client_builder).await?;
+                    let content = Arc::<str>::from(read_file(input, client_builder).await?);
                     cache.insert(input.clone(), content.clone());
                     content
                 };
 
                 // Detect if it's a PEP 723 script.
-                if let Some(metadata) =
-                    Pep723Metadata::parse_with_name(content.as_bytes(), script_source_name(input))?
-                {
-                    Self::from_pep723_metadata(&metadata)
+                if let Some(specification) = Self::from_script(input, &content)? {
+                    specification
                 } else {
                     // If it's not a PEP 723 script, assume it's a `requirements.txt` file.
                     let requirements_txt = RequirementsTxt::parse_str(
-                        &content,
+                        content,
                         input.clone(),
                         &*CWD,
                         client_builder,
@@ -591,17 +588,7 @@ impl RequirementsSpecification {
                 spec.project = source.project;
             }
 
-            if let Some(index_url) = source.index_url {
-                if let Some(existing) = spec.index_url
-                    && CanonicalUrl::new(index_url.url().clone())
-                        != CanonicalUrl::new(existing.url().clone())
-                {
-                    return Err(anyhow::anyhow!(
-                        "Multiple index URLs specified: `{existing}` vs. `{index_url}`",
-                    ));
-                }
-                spec.index_url = Some(index_url);
-            }
+            spec.merge_index(source.index_url)?;
             spec.no_index |= source.no_index;
             spec.extra_index_urls.extend(source.extra_index_urls);
             spec.find_links.extend(source.find_links);
@@ -637,17 +624,7 @@ impl RequirementsSpecification {
             }
             spec.constraints.extend(source.constraints);
 
-            if let Some(index_url) = source.index_url {
-                if let Some(existing) = spec.index_url
-                    && CanonicalUrl::new(index_url.url().clone())
-                        != CanonicalUrl::new(existing.url().clone())
-                {
-                    return Err(anyhow::anyhow!(
-                        "Multiple index URLs specified: `{existing}` vs. `{index_url}`",
-                    ));
-                }
-                spec.index_url = Some(index_url);
-            }
+            spec.merge_index(source.index_url)?;
             spec.no_index |= source.no_index;
             spec.extra_index_urls.extend(source.extra_index_urls);
             spec.find_links.extend(source.find_links);
@@ -666,17 +643,7 @@ impl RequirementsSpecification {
             spec.override_dependencies
                 .extend(source.override_dependencies);
 
-            if let Some(index_url) = source.index_url {
-                if let Some(existing) = spec.index_url
-                    && CanonicalUrl::new(index_url.url().clone())
-                        != CanonicalUrl::new(existing.url().clone())
-                {
-                    return Err(anyhow::anyhow!(
-                        "Multiple index URLs specified: `{existing}` vs. `{index_url}`",
-                    ));
-                }
-                spec.index_url = Some(index_url);
-            }
+            spec.merge_index(source.index_url)?;
             spec.no_index |= source.no_index;
             spec.extra_index_urls.extend(source.extra_index_urls);
             spec.find_links.extend(source.find_links);
@@ -711,6 +678,19 @@ impl RequirementsSpecification {
         }
 
         Ok(spec)
+    }
+
+    fn merge_index(&mut self, index: Option<DeclaredIndex>) -> Result<()> {
+        if let Some(index) = index {
+            if let Some(previous) = &self.index_url
+                && CanonicalUrl::new(previous.url.url().clone())
+                    != CanonicalUrl::new(index.url.url().clone())
+            {
+                return Err(IndexConflict::new(previous, &index).into());
+            }
+            self.index_url = Some(index);
+        }
+        Ok(())
     }
 
     /// Parse an individual package requirement.
