@@ -117,7 +117,7 @@ impl<'a> Target<'a> {
 
         // e.g., ignore `git+https://github.com/astral-sh/ruff.git@main`
         let Ok(name) = PackageName::from_str(executable) else {
-            debug!("Ignoring non-package name `{name}` in command");
+            debug!("Ignoring non-package name in command");
             return Self::Unspecified(target);
         };
 
@@ -129,7 +129,7 @@ impl<'a> Target<'a> {
             .map(ExtraName::from_str)
             .collect::<Result<Box<_>, _>>()
         else {
-            debug!("Ignoring invalid extras `{extras}` in command");
+            debug!("Ignoring invalid extras in command");
             return Self::Unspecified(target);
         };
 
@@ -140,9 +140,9 @@ impl<'a> Target<'a> {
             version if let Ok(version) = Version::from_str(version) => {
                 Self::Version(executable, name, extras, version)
             }
-            version => {
+            _ => {
                 // e.g. `ruff@invalid`, warn and treat the whole thing as the command
-                debug!("Ignoring invalid version request `{version}` in command");
+                debug!("Ignoring invalid version request in command");
                 Self::Unspecified(target)
             }
         }
