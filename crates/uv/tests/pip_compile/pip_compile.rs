@@ -6155,6 +6155,34 @@ fn generate_hashes_unnamed_url() -> Result<()> {
     Ok(())
 }
 
+/// A directory can have the same name as a source archive.
+#[test]
+fn directory_named_like_an_archive() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.temp_dir.child("other-1.0.zip");
+    directory.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "example"
+        version = "1.0"
+    "#})?;
+    let url = SafeUrl::from_file_path(directory.path()).unwrap();
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str(url.as_str())?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in").args(["--no-header", "--no-annotate"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    example @ file://[TEMP_DIR]/other-1.0.zip
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
 /// Given a local directory, include hashes for its dependencies, but not the directory itself.
 #[test]
 fn generate_hashes_local_directory() -> Result<()> {
