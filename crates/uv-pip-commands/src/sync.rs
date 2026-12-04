@@ -148,6 +148,7 @@ pub async fn pip_sync(
         &client_builder,
     )
     .await?;
+    let index_url = index_url.map(|index| index.url);
 
     let hash_checking = HashCheckingMode::from_requirements_txt(hash_checking, require_hashes);
     let build_hash_checking = resolve_build_hash_checking(hash_checking, build_hash_checking);

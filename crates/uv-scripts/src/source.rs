@@ -2,10 +2,10 @@ use std::error::Error;
 use std::ops::Range;
 use std::sync::Arc;
 
-use uv_errors::{Diagnostic, SourceFile};
-use uv_toml::ParseError;
+use uv_errors::{Diagnostic, SourceFile, SourceSnippet};
+use uv_toml::{ParseError, SourceMap, SourcePathSegment::Key};
 
-use crate::Pep723Error;
+use crate::{Pep723Error, ScriptTag};
 
 /// Resolve presentation for a PEP 723 metadata error without changing its source chain.
 pub fn diagnostic_for_error<'a>(error: &'a (dyn Error + 'static)) -> Option<Diagnostic<'a>> {
@@ -24,6 +24,42 @@ pub fn diagnostic_for_error<'a>(error: &'a (dyn Error + 'static)) -> Option<Diag
         | Pep723Error::Io(_)
         | Pep723Error::Utf8(_)
         | Pep723Error::InvalidFilename(_) => None,
+    }
+}
+
+impl ScriptTag {
+    /// Locate the default index in the original commented metadata block.
+    pub fn index_location(
+        &self,
+        contents: &[u8],
+        name: &str,
+    ) -> (SourceSnippet<'static>, Option<Range<usize>>) {
+        self.locate_index(contents, name).map_or_else(
+            || (SourceSnippet::new(SourceFile::new(name, "")), None),
+            |(source, range)| (source, Some(range)),
+        )
+    }
+
+    fn locate_index(
+        &self,
+        contents: &[u8],
+        name: &str,
+    ) -> Option<(SourceSnippet<'static>, Range<usize>)> {
+        let map = SourceMap::parse(&self.metadata).ok()?;
+        let path = [Key("tool"), Key("uv"), Key("index-url")];
+        let range = map.span(&path)?;
+        let source = self.source.file(&self.metadata, contents, name)?;
+        let mut snippet = SourceSnippet::new(source);
+        // Check the unprefixed TOML, where comments and adjacent keys are visible
+        // to the TOML lexer, before showing the physical script line.
+        if map.string(&path)?.contains(['@', '?', '#', '$'])
+            || !map
+                .declaration_scope(&path)
+                .can_show(&SourceFile::new(name, self.metadata.as_str()), &range)
+        {
+            snippet = snippet.without_source_text();
+        }
+        Some((snippet, self.source.map_span(&self.metadata, range)?))
     }
 }
 
@@ -93,20 +129,20 @@ impl MetadataSourceMap {
         name: impl Into<Arc<str>>,
     ) -> ParseError<toml::de::Error> {
         let span = error.span().and_then(|span| self.map_span(metadata, span));
-        let text = script
-            .get(self.source_range.clone())
-            .and_then(|source| std::str::from_utf8(source).ok());
-        let source = text.and_then(|text| {
-            SourceFile::new(name, text)
-                .with_line_start(self.line_start)
-                .with_mapped_url_redactions(metadata, |range| self.map_span(metadata, range))
-        });
+        let source = self.file(metadata, script, name);
         if let (Some(span), Some(source)) = (span, source) {
             let message = uv_toml::redact_message(error.message(), metadata).into_owned();
             ParseError::new_with_span(error, source, span, message.into_boxed_str())
         } else {
             error.into()
         }
+    }
+
+    fn file(&self, metadata: &str, script: &[u8], name: impl Into<Arc<str>>) -> Option<SourceFile> {
+        let text = std::str::from_utf8(script.get(self.source_range.clone())?).ok()?;
+        SourceFile::new(name, text)
+            .with_line_start(self.line_start)
+            .with_mapped_url_redactions(metadata, |range| self.map_span(metadata, range))
     }
 
     fn map_span(&self, metadata: &str, span: Range<usize>) -> Option<Range<usize>> {

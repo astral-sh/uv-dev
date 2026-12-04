@@ -2237,6 +2237,7 @@ fn warn_on_requirements_txt_setting(spec: &RequirementsSpecification, settings: 
         );
     } else {
         if let Some(index_url) = index_url {
+            let index_url = &index_url.url;
             if settings.index_locations.default_index().map(Index::url) != Some(index_url) {
                 warn_user_once!(
                     "Ignoring `--index-url` value `{index_url}` from requirements file. Instead, use the `--index-url` command-line argument, or set `index-url` in a `uv.toml` or `pyproject.toml` file."

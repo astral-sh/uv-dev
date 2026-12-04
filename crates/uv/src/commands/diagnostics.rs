@@ -24,6 +24,7 @@ fn diagnostic_for_error<'a>(
                 .and_then(uv_python_discovery::PythonSelectionError::diagnostic)
         })
         .or_else(|| uv_distribution::diagnostic_for_error(error))
+        .or_else(|| uv_resolver::diagnostic_for_error(error))
         .or_else(|| uv_command_support::diagnostic_for_error(error))
         .or_else(|| transparent_error(error).and_then(diagnostic_for_error))
 }

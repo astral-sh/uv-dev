@@ -148,6 +148,7 @@ impl<'a> RequirementExpander<'a> {
                             source: requirement.source.clone(),
                             scope: requirement.scope.clone(),
                             origin: requirement.origin.clone(),
+                            provenance: requirement.provenance.clone(),
                             marker: marker.simplify_extras(slice::from_ref(&extra)),
                         }
                     }
@@ -192,6 +193,7 @@ impl<'a> RequirementExpander<'a> {
                     source: req.source.clone(),
                     scope: req.scope.clone(),
                     origin: req.origin.clone(),
+                    provenance: req.provenance.clone(),
                     marker: req.marker,
                 });
             }

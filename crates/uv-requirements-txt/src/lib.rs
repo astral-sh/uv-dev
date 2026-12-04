@@ -36,9 +36,12 @@
 
 use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
+use std::hash::{Hash, Hasher};
 use std::io;
+use std::ops::Range;
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use tracing::instrument;
@@ -51,17 +54,18 @@ use uv_configuration::{
     NoBinary, NoBuild, PackageNameSpecifier, RequirementsInput, RequirementsInputError,
 };
 use uv_distribution_types::{
-    Requirement, UnresolvedRequirement, UnresolvedRequirementSpecification,
+    IndexUrl, Requirement, RequirementProvenance, UnresolvedRequirement,
+    UnresolvedRequirementSpecification,
 };
-use uv_errors::SourceFile;
+use uv_errors::{SourceFile, SourceSnippet};
 use uv_fs::normalize_path;
 use uv_pep508::redact_expanded_url;
-use uv_pep508::{Pep508Error, RequirementOrigin, VerbatimUrl, expand_env_vars};
+use uv_pep508::{Pep508Error, RequirementOrigin, VerbatimUrl, VersionOrUrl, expand_env_vars};
 use uv_pypi_types::VerbatimParsedUrl;
 #[cfg(feature = "http")]
 use uv_redacted::SafeUrl;
 
-pub use crate::diagnostics::diagnostic_for_error;
+pub use crate::diagnostics::{IndexConflict, diagnostic_for_error};
 pub use crate::requirement::{MakeEditableError, RequirementsTxtRequirement};
 use crate::shquote::unquote;
 
@@ -70,7 +74,7 @@ mod requirement;
 mod shquote;
 
 /// A cache of file contents, keyed by input, to avoid re-reading local or remote files.
-pub type SourceCache = FxHashMap<RequirementsInput, String>;
+pub type SourceCache = FxHashMap<RequirementsInput, Arc<str>>;
 
 /// Inputs in which each requirement must identify a package by name.
 #[derive(Debug, Clone, Copy)]
@@ -114,7 +118,7 @@ enum RequirementsTxtStatement {
         end: usize,
     },
     /// `--index-url`
-    IndexUrl { url: VerbatimUrl, start: usize },
+    IndexUrl(DeclaredIndex),
     /// `--extra-index-url`
     ExtraIndexUrl(VerbatimUrl),
     /// `--find-links`
@@ -133,12 +137,44 @@ enum RequirementsTxtStatement {
 
 /// A [Requirement] with additional metadata from the `requirements.txt`, currently only hashes but in
 /// the future also editable and similar information.
-#[derive(Debug, Clone, Eq, PartialEq, Hash)]
+#[derive(Clone)]
 pub struct RequirementEntry {
     /// The actual PEP 508 requirement.
     pub requirement: RequirementsTxtRequirement,
     /// Hashes of the downloadable packages.
     pub hashes: Vec<String>,
+    /// The exact named-registry occurrence, retained only for diagnostics.
+    pub provenance: Option<RequirementProvenance>,
+}
+
+impl std::fmt::Debug for RequirementEntry {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            requirement,
+            hashes,
+            provenance: _,
+        } = self;
+        formatter
+            .debug_struct("RequirementEntry")
+            .field("requirement", requirement)
+            .field("hashes", hashes)
+            .finish()
+    }
+}
+
+impl PartialEq for RequirementEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.requirement == other.requirement && self.hashes == other.hashes
+    }
+}
+
+impl Eq for RequirementEntry {}
+
+impl Hash for RequirementEntry {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.requirement.hash(state);
+        self.hashes.hash(state);
+    }
 }
 
 // We place the impl here instead of next to `UnresolvedRequirementSpecification` because
@@ -146,16 +182,24 @@ pub struct RequirementEntry {
 // depends on `distribution-types`.
 impl From<RequirementEntry> for UnresolvedRequirementSpecification {
     fn from(value: RequirementEntry) -> Self {
+        let RequirementEntry {
+            requirement,
+            hashes,
+            provenance,
+        } = value;
         Self {
-            requirement: match value.requirement {
+            requirement: match requirement {
                 RequirementsTxtRequirement::Named(named) => {
-                    UnresolvedRequirement::Named(Requirement::from(named))
+                    UnresolvedRequirement::Named(Requirement {
+                        provenance,
+                        ..Requirement::from(named)
+                    })
                 }
                 RequirementsTxtRequirement::Unnamed(unnamed) => {
                     UnresolvedRequirement::Unnamed(unnamed)
                 }
             },
-            hashes: value.hashes,
+            hashes,
         }
     }
 }
@@ -165,9 +209,101 @@ impl From<RequirementsTxtRequirement> for UnresolvedRequirementSpecification {
         Self::from(RequirementEntry {
             requirement: value,
             hashes: vec![],
+            provenance: None,
         })
     }
 }
+
+/// A named requirement included as a constraint, with presentation-only source provenance.
+#[derive(Clone)]
+pub struct ConstraintEntry {
+    /// The actual PEP 508 requirement.
+    requirement: uv_pep508::Requirement<VerbatimParsedUrl>,
+    /// The exact named-registry occurrence, retained only for diagnostics.
+    provenance: Option<RequirementProvenance>,
+}
+
+impl std::fmt::Debug for ConstraintEntry {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            requirement,
+            provenance: _,
+        } = self;
+        std::fmt::Debug::fmt(requirement, formatter)
+    }
+}
+
+impl Display for ConstraintEntry {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        Display::fmt(&self.requirement, formatter)
+    }
+}
+
+impl PartialEq for ConstraintEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.requirement == other.requirement
+    }
+}
+
+impl Eq for ConstraintEntry {}
+
+impl Hash for ConstraintEntry {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.requirement.hash(state);
+    }
+}
+
+impl From<ConstraintEntry> for Requirement {
+    fn from(value: ConstraintEntry) -> Self {
+        let ConstraintEntry {
+            requirement,
+            provenance,
+        } = value;
+        Self {
+            provenance,
+            ..Self::from(requirement)
+        }
+    }
+}
+
+/// A default index and its declaration in a requirements file or script.
+#[derive(Clone)]
+pub struct DeclaredIndex {
+    /// The URL used to fetch packages.
+    pub url: IndexUrl,
+    location: Arc<IndexLocation>,
+}
+
+#[derive(Debug)]
+struct IndexLocation {
+    source: SourceSnippet<'static>,
+    range: Option<Range<usize>>,
+}
+
+impl DeclaredIndex {
+    /// Retain a source name even when the exact range is unavailable.
+    pub fn new(url: IndexUrl, source: SourceSnippet<'static>, range: Option<Range<usize>>) -> Self {
+        Self {
+            url,
+            location: Arc::new(IndexLocation { source, range }),
+        }
+    }
+}
+
+impl std::fmt::Debug for DeclaredIndex {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        let Self { url, location: _ } = self;
+        std::fmt::Debug::fmt(url, f)
+    }
+}
+
+impl PartialEq for DeclaredIndex {
+    fn eq(&self, other: &Self) -> bool {
+        self.url == other.url
+    }
+}
+
+impl Eq for DeclaredIndex {}
 
 /// Parsed and flattened requirements.txt with requirements and constraints
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -175,11 +311,11 @@ pub struct RequirementsTxt {
     /// The actual requirements with the hashes.
     pub requirements: Vec<RequirementEntry>,
     /// Constraints included with `-c`.
-    pub constraints: Vec<uv_pep508::Requirement<VerbatimParsedUrl>>,
+    pub constraints: Vec<ConstraintEntry>,
     /// Editables with `-e`.
     pub editables: Vec<RequirementEntry>,
     /// The index URL, specified with `--index-url`.
-    pub index_url: Option<VerbatimUrl>,
+    pub index_url: Option<DeclaredIndex>,
     /// The extra index URLs, specified with `--extra-index-url`.
     pub extra_index_urls: Vec<VerbatimUrl>,
     /// The find links locations, specified with `--find-links`.
@@ -232,6 +368,7 @@ impl RequirementsTxt {
             client_builder,
             &mut visited,
             cache,
+            None,
         )
         .await
     }
@@ -239,7 +376,7 @@ impl RequirementsTxt {
     /// Parse requirements from a string, using the given input for error messages and resolving
     /// relative inputs.
     pub async fn parse_str(
-        content: &str,
+        content: impl Into<Arc<str>>,
         requirements_txt: impl Into<RequirementsInput>,
         working_dir: impl AsRef<Path>,
         client_builder: &BaseClientBuilder<'_>,
@@ -255,19 +392,21 @@ impl RequirementsTxt {
             constraints: &mut FxHashSet::default(),
         };
 
+        let source_file = diagnostics::source_file(&requirements_txt, content);
         Self::parse_inner(
-            content,
+            &source_file,
             working_dir,
             client_builder,
             &requirements_txt,
             &mut visited,
             source_contents,
+            None,
         )
         .await
         .map_err(|err| RequirementsTxtFileError {
-            source_file: Some(diagnostics::source_file(&requirements_txt, content)),
             file: Box::new(requirements_txt),
             error: Box::new(err),
+            source_file: Some(source_file),
         })
     }
 
@@ -279,6 +418,7 @@ impl RequirementsTxt {
         client_builder: &BaseClientBuilder<'_>,
         visited: &mut ParseContext<'_>,
         cache: &mut SourceCache,
+        inherited_index: Option<&DeclaredIndex>,
     ) -> Result<Self, RequirementsTxtFileError> {
         let working_dir = working_dir.as_ref();
 
@@ -353,23 +493,26 @@ impl RequirementsTxt {
                     }
                 }
             };
+            let content = Arc::<str>::from(content);
             cache.insert(requirements_txt.clone(), content.clone());
             content
         };
 
+        let source_file = diagnostics::source_file(requirements_txt, content);
         let data = Self::parse_inner(
-            &content,
+            &source_file,
             working_dir,
             client_builder,
             requirements_txt,
             visited,
             cache,
+            inherited_index,
         )
         .await
         .map_err(|err| RequirementsTxtFileError {
             file: Box::new(requirements_txt.clone()),
             error: Box::new(err),
-            source_file: Some(diagnostics::source_file(requirements_txt, content)),
+            source_file: Some(source_file),
         })?;
 
         Ok(data)
@@ -382,17 +525,20 @@ impl RequirementsTxt {
     /// are resolved against the directory of the containing `requirements.txt` file, to match
     /// `pip`'s behavior.
     async fn parse_inner(
-        content: &str,
+        source_file: &SourceFile,
         working_dir: &Path,
         client_builder: &BaseClientBuilder<'_>,
         requirements_txt: &RequirementsInput,
         visited: &mut ParseContext<'_>,
         cache: &mut SourceCache,
+        inherited_index: Option<&DeclaredIndex>,
     ) -> Result<Self, RequirementsTxtParserError> {
+        let content = source_file.text();
         let mut s = Scanner::new(content);
 
         let mut data = Self::default();
-        while let Some(statement) = parse_entry(&mut s, content, working_dir, requirements_txt)? {
+        while let Some(statement) = parse_entry(&mut s, source_file, working_dir, requirements_txt)?
+        {
             match statement {
                 RequirementsTxtStatement::Requirements {
                     filename,
@@ -428,6 +574,7 @@ impl RequirementsTxt {
                         client_builder,
                         visited,
                         cache,
+                        data.index_url.as_ref().or(inherited_index),
                     ))
                     .await
                     .map_err(|err| RequirementsTxtParserError::Subfile {
@@ -435,21 +582,6 @@ impl RequirementsTxt {
                         start,
                         end,
                     })?;
-
-                    // Disallow conflicting `--index-url` in nested `requirements` files.
-                    if sub_requirements.index_url.is_some()
-                        && data.index_url.is_some()
-                        && sub_requirements.index_url != data.index_url
-                    {
-                        let (line, column) = calculate_row_column(content, s.cursor());
-                        return Err(RequirementsTxtParserError::Parser {
-                            message:
-                                "Nested `requirements` file contains conflicting `--index-url`"
-                                    .to_string(),
-                            line,
-                            column,
-                        });
-                    }
 
                     // Add each to the correct category.
                     data.update_from(sub_requirements);
@@ -484,6 +616,7 @@ impl RequirementsTxt {
                         client_builder,
                         &mut visited,
                         cache,
+                        None,
                     ))
                     .await
                     .map_err(|err| RequirementsTxtParserError::Subfile {
@@ -526,7 +659,10 @@ impl RequirementsTxt {
                         }
                         match entry.requirement {
                             RequirementsTxtRequirement::Named(requirement) => {
-                                entries.push(requirement);
+                                entries.push(ConstraintEntry {
+                                    requirement,
+                                    provenance: entry.provenance,
+                                });
                             }
                             RequirementsTxtRequirement::Unnamed(_) => {
                                 return Err(RequirementsTxtParserError::UnnamedRequirement {
@@ -538,16 +674,19 @@ impl RequirementsTxt {
                         }
                     }
                 },
-                RequirementsTxtStatement::IndexUrl { url, start } => {
-                    if data.index_url.is_some() {
-                        let (line, column) = calculate_row_column(content, start);
-                        return Err(RequirementsTxtParserError::Parser {
-                            message: "Multiple `--index-url` values provided".to_string(),
-                            line,
-                            column,
-                        });
+                RequirementsTxtStatement::IndexUrl(index) => {
+                    // A file can repeat an ancestor's index once. Once it has
+                    // declared or included an index, it can't declare one again.
+                    if let Some(first) = data
+                        .index_url
+                        .as_ref()
+                        .or_else(|| inherited_index.filter(|ancestor| ancestor.url != index.url))
+                    {
+                        return Err(RequirementsTxtParserError::MultipleIndexes(
+                            IndexConflict::new(first, &index),
+                        ));
                     }
-                    data.index_url = Some(url);
+                    data.index_url = Some(index);
                 }
                 RequirementsTxtStatement::ExtraIndexUrl(url) => {
                     data.extra_index_urls.push(url);
@@ -709,10 +848,12 @@ fn eat_option(s: &mut Scanner, option: &str) -> bool {
 /// the end of file.
 fn parse_entry(
     s: &mut Scanner,
-    content: &str,
+    source_file: &SourceFile,
     working_dir: &Path,
     requirements_txt: &RequirementsInput,
 ) -> Result<Option<RequirementsTxtStatement>, RequirementsTxtParserError> {
+    let content = source_file.text();
+
     // Eat all preceding whitespace, this may run us to the end of file
     eat_wrappable_whitespace(s);
     while s.at(['\n', '\r', '#']) {
@@ -761,7 +902,7 @@ fn parse_entry(
             });
         }
 
-        parse_requirement_and_hashes(s, content, requirements_txt, working_dir, Some(start))?
+        parse_requirement_and_hashes(s, source_file, requirements_txt, working_dir, Some(start))?
     } else if s.eat_if("-i") || s.eat_if("--index-url") {
         let given = parse_value("--index-url", content, s, |c: char| !is_terminal(c))?;
         let given = unquote(given)
@@ -792,10 +933,13 @@ fn parse_entry(
                 }
             })?
         };
-        RequirementsTxtStatement::IndexUrl {
-            url: url.with_given(given),
-            start,
-        }
+        let range = start..s.cursor();
+        let snippet = diagnostics::index_snippet(source_file, &range, &given);
+        RequirementsTxtStatement::IndexUrl(DeclaredIndex::new(
+            IndexUrl::from(url.with_given(given)),
+            snippet,
+            Some(range),
+        ))
     } else if s.eat_if("--extra-index-url") {
         let given = parse_value("--extra-index-url", content, s, |c: char| !is_terminal(c))?;
         let given = unquote(given)
@@ -923,7 +1067,7 @@ fn parse_entry(
         })?;
         RequirementsTxtStatement::OnlyBinary(NoBuild::from_pip_arg(specifier))
     } else if s.at(char::is_ascii_alphanumeric) || s.at(|char| matches!(char, '.' | '/' | '$')) {
-        parse_requirement_and_hashes(s, content, requirements_txt, working_dir, None)?
+        parse_requirement_and_hashes(s, source_file, requirements_txt, working_dir, None)?
     } else if let Some(char) = s.peek() {
         // Identify an unsupported option, like `--trusted-host`.
         if let Some(option) = UnsupportedOption::iter().find(|option| eat_option(s, option.name()))
@@ -987,11 +1131,13 @@ fn eat_trailing_line(content: &str, s: &mut Scanner) -> Result<(), RequirementsT
 /// Parse a PEP 508 requirement with optional trailing hashes
 fn parse_requirement_and_hashes(
     s: &mut Scanner,
-    content: &str,
+    source_file: &SourceFile,
     source: &RequirementsInput,
     working_dir: &Path,
     editable_start: Option<usize>,
 ) -> Result<RequirementsTxtStatement, RequirementsTxtParserError> {
+    let content = source_file.text();
+
     // PEP 508 requirement
     let start = s.cursor();
     // Termination: s.eat() eventually becomes None
@@ -1070,6 +1216,17 @@ fn parse_requirement_and_hashes(
     } else {
         Vec::new()
     };
+    let provenance = match &requirement {
+        RequirementsTxtRequirement::Named(requirement) => match &requirement.version_or_url {
+            Some(VersionOrUrl::VersionSpecifier(specifiers))
+                if RequirementProvenance::is_contradiction(specifiers) =>
+            {
+                Some(diagnostics::requirement_provenance(source_file, start..end))
+            }
+            _ => None,
+        },
+        RequirementsTxtRequirement::Unnamed(_) => None,
+    };
     if let Some(start) = editable_start {
         requirement
             .make_editable()
@@ -1085,6 +1242,7 @@ fn parse_requirement_and_hashes(
         entry: RequirementEntry {
             requirement,
             hashes,
+            provenance,
         },
         editable: editable_start.is_some(),
         start: editable_start.unwrap_or(start),
@@ -1253,6 +1411,7 @@ pub enum RequirementsTxtParserError {
         start: usize,
         end: usize,
     },
+    MultipleIndexes(IndexConflict),
     UnnamedRequirement {
         kind: NamedInput,
         start: usize,
@@ -1339,6 +1498,7 @@ impl Display for RequirementsTxtParserError {
             Self::OnlyBinary { specifier, .. } => {
                 write!(f, "Invalid specifier for `--only-binary`: {specifier}")
             }
+            Self::MultipleIndexes(error) => write!(f, "{error}"),
             Self::UnnamedRequirement { kind, .. } => {
                 write!(f, "Unnamed requirements are not allowed as {kind}")
             }
@@ -1390,6 +1550,7 @@ impl std::error::Error for RequirementsTxtParserError {
             Self::MissingRequirementPrefix(_) => None,
             Self::NoBinary { source, .. } => Some(source),
             Self::OnlyBinary { source, .. } => Some(source),
+            Self::MultipleIndexes(_) => None,
             Self::UnnamedRequirement { .. } => None,
             Self::EditableConstraint { .. } => None,
             Self::UnsupportedRequirement { source, .. } => Some(source),
@@ -1462,7 +1623,8 @@ impl Display for RequirementsTxtFileError {
                     "Invalid specifier for `--only-binary` in `{file}`: {specifier}",
                 )
             }
-            RequirementsTxtParserError::UnnamedRequirement { .. }
+            RequirementsTxtParserError::MultipleIndexes(_)
+            | RequirementsTxtParserError::UnnamedRequirement { .. }
             | RequirementsTxtParserError::EditableConstraint { .. } => {
                 write!(f, "{} in `{file}`", self.error)
             }
@@ -1541,7 +1703,7 @@ enum ParseContext<'a> {
     /// constraints.
     Constraints {
         /// Plain requirements from this file and its `-r` includes precede nested `-c` constraints.
-        entries: &'a mut Vec<uv_pep508::Requirement<VerbatimParsedUrl>>,
+        entries: &'a mut Vec<ConstraintEntry>,
         constraints: &'a mut FxHashSet<RequirementsInput>,
     },
 }
@@ -1600,6 +1762,7 @@ fn calculate_row_column(content: &str, position: usize) -> (usize, usize) {
 #[cfg(test)]
 mod test {
     use std::collections::BTreeSet;
+    use std::hash::{DefaultHasher, Hash, Hasher};
     use std::path::{Path, PathBuf};
 
     use anyhow::Result;
@@ -1612,9 +1775,66 @@ mod test {
     use test_case::test_case;
     use unscanny::Scanner;
 
+    use uv_distribution_types::{Requirement, RequirementProvenance};
+    use uv_errors::SourceFile;
     use uv_fs::Simplified;
+    use uv_pep508::RequirementOrigin;
+    use uv_pypi_types::VerbatimParsedUrl;
 
-    use crate::{RequirementsTxt, calculate_row_column, eat_option};
+    use crate::{ConstraintEntry, RequirementsTxt, calculate_row_column, eat_option};
+
+    #[test]
+    fn constraint_provenance_is_not_requirement_identity() -> Result<()> {
+        let requirement = "pypyp==1,>=1.2"
+            .parse::<uv_pep508::Requirement<VerbatimParsedUrl>>()?
+            .with_origin(RequirementOrigin::File(PathBuf::from("first.in")));
+        let provenance =
+            RequirementProvenance::new(SourceFile::new("first.in", "pypyp==1,>=1.2\n"), 0..14);
+        let first = ConstraintEntry {
+            requirement: requirement.clone(),
+            provenance: Some(provenance.clone()),
+        };
+        let second = ConstraintEntry {
+            requirement: requirement.clone(),
+            provenance: Some(RequirementProvenance::new(
+                SourceFile::new("second.in", "pypyp==1,>=1.2\n"),
+                0..14,
+            )),
+        };
+        let plain = ConstraintEntry {
+            requirement: requirement.clone(),
+            provenance: None,
+        };
+        assert_eq!(first, second);
+        assert_eq!(first, plain);
+
+        let mut expected_hash = DefaultHasher::new();
+        requirement.hash(&mut expected_hash);
+        for entry in [&first, &second, &plain] {
+            let mut hash = DefaultHasher::new();
+            entry.hash(&mut hash);
+            assert_eq!(hash.finish(), expected_hash.finish());
+        }
+
+        let other_origin = ConstraintEntry {
+            requirement: requirement
+                .clone()
+                .with_origin(RequirementOrigin::File(PathBuf::from("other.in"))),
+            provenance: None,
+        };
+        assert_ne!(plain, other_origin);
+
+        let converted = Requirement::from(first);
+        assert_eq!(converted, Requirement::from(requirement));
+        assert!(
+            converted
+                .provenance
+                .as_ref()
+                .and_then(|converted| converted.unambiguous_with(&provenance))
+                .is_some()
+        );
+        Ok(())
+    }
 
     fn workspace_test_data_dir() -> PathBuf {
         Path::new("./test-data").simple_canonicalize().unwrap()
@@ -2372,13 +2592,14 @@ mod test {
             .unwrap_err();
         let errors = anyhow::Error::new(error).chain().join("\n");
 
-        let requirement_txt = regex::escape(&requirements_txt.path().user_display().to_string());
-        let filters = vec![(requirement_txt.as_str(), "<REQUIREMENTS_TXT>")];
-        insta::with_settings!({
-            filters => filters
-        }, {
-            insta::assert_snapshot!(errors, @"Nested `requirements` file contains conflicting `--index-url`: <REQUIREMENTS_TXT>:2:13");
-        });
+        let errors = errors
+            .replace(&temp_dir.path().user_display().to_string(), "[DIR]")
+            .replace('\\', "/");
+        insta::assert_snapshot!(errors, @"
+        Error parsing included file in `[DIR]/requirements.txt` at position 41
+        Error parsing included file in `[DIR]/child.txt` at position 0
+        Multiple `--index-url` values provided in `[DIR]/grandchild.txt`
+        ");
 
         Ok(())
     }
@@ -2563,28 +2784,30 @@ mod test {
                 constraints: [],
                 editables: [],
                 index_url: Some(
-                    VerbatimUrl {
-                        url: SafeUrl {
-                            scheme: "https",
-                            cannot_be_a_base: false,
-                            username: "",
-                            password: None,
-                            host: Some(
-                                Domain(
-                                    "test.pypi.org",
+                    Url(
+                        VerbatimUrl {
+                            url: SafeUrl {
+                                scheme: "https",
+                                cannot_be_a_base: false,
+                                username: "",
+                                password: None,
+                                host: Some(
+                                    Domain(
+                                        "test.pypi.org",
+                                    ),
                                 ),
+                                port: None,
+                                path: "/simple/",
+                                query: None,
+                                fragment: None,
+                            },
+                            given: Some(
+                                "https://test.pypi.org/simple/",
                             ),
-                            port: None,
-                            path: "/simple/",
-                            query: None,
-                            fragment: None,
+                            expanded: false,
+                            force_relative: false,
                         },
-                        given: Some(
-                            "https://test.pypi.org/simple/",
-                        ),
-                        expanded: false,
-                        force_relative: false,
-                    },
+                    ),
                 ),
                 extra_index_urls: [],
                 find_links: [],
