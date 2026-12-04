@@ -12,9 +12,11 @@ use either::Either;
 pub mod child;
 mod printer;
 pub mod progress;
+pub mod report;
 pub mod update_shell;
 
 pub use printer::{Printer, Stderr, Stdout};
+pub use report::ReportWriter;
 
 /// The process status for a command that completed without a final error to render.
 #[derive(Copy, Clone)]
@@ -49,6 +51,13 @@ pub enum UvError {
 }
 
 impl UvError {
+    pub fn exit_status(&self) -> ExitStatus {
+        match self {
+            Self::User(_) => ExitStatus::Failure,
+            Self::Argument(_) | Self::Unexpected(_) => ExitStatus::Error,
+        }
+    }
+
     /// Create a user-facing error.
     pub fn user(error: impl Into<anyhow::Error>) -> Self {
         Self::User(error.into())
@@ -75,14 +84,20 @@ impl UvError {
     }
 }
 
+impl ExitStatus {
+    pub fn code(self) -> u8 {
+        match self {
+            Self::Success => 0,
+            Self::Failure => 1,
+            Self::Error => 2,
+            Self::External(code) => code,
+        }
+    }
+}
+
 impl From<ExitStatus> for ExitCode {
     fn from(status: ExitStatus) -> Self {
-        match status {
-            ExitStatus::Success => Self::from(0),
-            ExitStatus::Failure => Self::from(1),
-            ExitStatus::Error => Self::from(2),
-            ExitStatus::External(code) => Self::from(code),
-        }
+        Self::from(status.code())
     }
 }
 

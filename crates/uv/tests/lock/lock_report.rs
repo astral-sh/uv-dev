@@ -68,6 +68,22 @@ fn lock_json_replaces_unusable_lockfile() -> Result<()> {
 
     uv_snapshot!(context.filters(), context.lock()
         .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .args(["--dry-run", "--no-progress", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"lock","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"path":"[TEMP_DIR]/uv.lock","status":{"kind":"stale","reason":{"kind":"unusable-lockfile"}},"action":"update","dry_run":true}}
+
+    ----- stderr -----
+    warning: Failed to validate existing lockfile
+      cause: Could not parse absolute URL `https://[invalid/simple` as a valid URL
+      cause: invalid IPv6 address
+    Resolved 1 package in [TIME]
+    Add project v0.1.0
+    "#);
+    assert_eq!(fs_err::read_to_string(&lock)?, unusable);
+
+    uv_snapshot!(context.filters(), context.lock()
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
         .args(["--output-format", "json"]), @r#"
     exit_code: 0 (success)
     ----- stdout -----
@@ -245,6 +261,20 @@ fn lock_json_actions() -> Result<()> {
         version = "0.1.0"
         requires-python = ">=3.12"
     "#})?;
+
+    uv_snapshot!(context.filters(), context.lock().args([
+        "--check", "--output-format", "jsonl", "--preview-features", "jsonl", "--offline",
+    ]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"lock","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":1,"data":{"schema":{"version":"preview"},"path":"[TEMP_DIR]/uv.lock","status":{"kind":"stale","reason":{"kind":"missing-lockfile"}},"action":"check","dry_run":false}}
+
+    ----- stderr -----
+    error: Unable to find lockfile at `uv.lock`, but `--check` was provided.
+
+    hint: To create the lockfile, run `uv lock --project [TEMP_DIR]/` with the same global and resolution options.
+    "#);
+    assert!(!context.temp_dir.child("uv.lock").exists());
 
     uv_snapshot!(context.filters(), context.lock().args([
         "--dry-run", "--output-format", "json", "--preview-features", "json-output", "--offline",

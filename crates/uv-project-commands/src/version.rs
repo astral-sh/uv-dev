@@ -8,7 +8,7 @@ use tracing::debug;
 
 use uv_cache::Cache;
 use uv_client::BaseClientBuilder;
-use uv_command_support::{ExitStatus, Printer, UvError};
+use uv_command_support::{ExitStatus, Printer, ReportWriter, UvError};
 use uv_configuration::{
     ActiveEnvironment, Concurrency, DependencyGroups, DryRun, ExtrasSpecification, InstallOptions,
     Modifications, VersionBump, VersionBumpSpec, VersionFormat,
@@ -98,10 +98,11 @@ pub async fn project_version(
     config_discovery: ConfigDiscovery,
     cache: &Cache,
     workspace_cache: &WorkspaceCache,
-    printer: Printer,
+    writer: ReportWriter<'_>,
     preview: Preview,
     malware_settings: MalwareCheckSettings,
 ) -> Result<ExitStatus> {
+    let printer = writer.printer();
     // Read the metadata
     let project = find_target(
         project_dir,
@@ -131,7 +132,7 @@ pub async fn project_version(
                 frozen_source,
                 short,
                 output_format,
-                printer,
+                writer,
             )
             .await;
         }
@@ -378,7 +379,7 @@ pub async fn project_version(
     // Report the results
     let old_version = ProjectVersionInfo::new(Some(&name), &old_version);
     let new_version = new_version.map(|version| ProjectVersionInfo::new(Some(&name), &version));
-    print_version(old_version, new_version, short, output_format, printer)?;
+    print_version(old_version, new_version, short, output_format, writer)?;
 
     Ok(status)
 }
@@ -465,7 +466,7 @@ async fn print_frozen_version(
     frozen_source: FrozenSource,
     short: bool,
     output_format: VersionFormat,
-    printer: Printer,
+    writer: ReportWriter<'_>,
 ) -> Result<ExitStatus> {
     let target = LockTarget::Workspace(project.workspace());
     let lock = target
@@ -491,7 +492,7 @@ async fn print_frozen_version(
 
     // Finally, print!
     let old_version = ProjectVersionInfo::new(Some(name), version);
-    print_version(old_version, None, short, output_format, printer)?;
+    print_version(old_version, None, short, output_format, writer)?;
 
     Ok(ExitStatus::Success)
 }
@@ -670,8 +671,9 @@ fn print_version(
     new_version: Option<ProjectVersionInfo>,
     short: bool,
     output_format: VersionFormat,
-    printer: Printer,
+    writer: ReportWriter<'_>,
 ) -> Result<()> {
+    let printer = writer.printer();
     match output_format {
         VersionFormat::Text => {
             if let Some(name) = &old_version.package_name {
@@ -694,10 +696,9 @@ fn print_version(
                 writeln!(printer.stdout(), "{}", old_version.cyan())?;
             }
         }
-        VersionFormat::Json => {
+        VersionFormat::Json | VersionFormat::Jsonl => {
             let final_version = new_version.unwrap_or(old_version);
-            let string = serde_json::to_string_pretty(&final_version)?;
-            printer.write_json(&string)?;
+            writer.write(&final_version)?;
         }
     }
     Ok(())
