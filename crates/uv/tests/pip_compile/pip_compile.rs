@@ -9,6 +9,8 @@ use std::io::pipe;
 use std::os::unix::fs::FileTypeExt;
 #[cfg(unix)]
 use std::os::unix::net::UnixListener;
+#[cfg(feature = "test-git")]
+use std::path::Path;
 use std::process::Command;
 use std::str::FromStr;
 #[cfg(unix)]
@@ -17,7 +19,7 @@ use std::thread;
 use anyhow::Result;
 #[cfg(all(feature = "test-git", feature = "test-universal"))]
 use anyhow::{Context, anyhow};
-#[cfg(feature = "test-universal")]
+#[cfg(any(feature = "test-universal", feature = "test-git"))]
 use assert_cmd::assert::OutputAssertExt;
 use assert_fs::prelude::*;
 use fs_err::{File, read};
@@ -15067,6 +15069,101 @@ fn git_source_missing_tag() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "test-git")]
+fn commit_git_repository(repository: &Path) {
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .current_dir(repository)
+            .args(args)
+            .assert()
+            .success();
+    };
+    git(&["init"]);
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=ferris",
+        "-c",
+        "user.email=ferris@example.com",
+        "commit",
+        "-m",
+        "Initial commit",
+    ]);
+}
+
+/// Pinning an implicit Git file URL needs an explicit transport and an encoded filename.
+#[test]
+#[cfg(all(feature = "test-git", unix))]
+fn compile_implicit_git_file() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_filter((r"@[0-9a-f]{40}", "@[COMMIT]"));
+    let repository = context.temp_dir.child("repo?name.git");
+    uv_test::make_project(repository.path(), "example", "")?;
+    commit_git_repository(repository.path());
+
+    let requirements = context.temp_dir.child("requirements.in");
+    requirements.write_str("example @ file://${HOST}${PROJECT_ROOT}/repo?name.git")?;
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .env("HOST", "localhost").arg("requirements.in").arg("--no-header").arg("--no-annotate"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    example @ git+file://${HOST}${PROJECT_ROOT}/repo%3Fname.git@[COMMIT]
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// When a variable supplies a query and a subdirectory, the pin must select the subdirectory.
+#[test]
+#[cfg(feature = "test-git")]
+fn compile_git_subdirectory_in_query_variable() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_filter((r"@[0-9a-f]{40}", "@[COMMIT]"));
+    let repository = context.temp_dir.child("repository");
+    uv_test::make_project(repository.child("child").path(), "child", "")?;
+    commit_git_repository(repository.path());
+
+    let url = SafeUrl::from_file_path(repository.path()).expect("absolute repository path");
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str(&format!("child @ git+{url}${{SUFFIX}}"))?;
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .env("SUFFIX", "?ignored#subdirectory=child").arg("requirements.in").arg("--no-header").arg("--no-annotate"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    child @ git+file://[TEMP_DIR]/repository@[COMMIT]#subdirectory=child
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// A question mark supplied by a filename variable would move the Git pin into the query.
+#[test]
+#[cfg(all(feature = "test-git", unix))]
+fn compile_implicit_git_file_with_delimiter_in_variable() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let repository = context.temp_dir.child("repo?name.git");
+    uv_test::make_project(repository.path(), "example", "")?;
+    commit_git_repository(repository.path());
+
+    let requirements = context.temp_dir.child("requirements.in");
+    requirements.write_str("example @ file://${PROJECT_ROOT}/${REPO}")?;
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in").env("REPO", "repo?name.git"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Cannot pin the repository for `example` in `requirements.txt` with the supplied environment variables. Use an explicit Git URL and percent-encode delimiters in the repository path.
+    ");
+
+    Ok(())
+}
+
 /// Checkout readiness must not overwrite a repository's own `.ok` file.
 #[test]
 #[cfg(all(feature = "test-git", feature = "test-universal"))]
@@ -15079,31 +15176,7 @@ fn git_source_checkout_marker() -> Result<()> {
         version = "0.1.0"
     "#})?;
     repository.child(".ok").write_str("repository content\n")?;
-    Command::new("git")
-        .arg("init")
-        .arg(repository.path())
-        .assert()
-        .success();
-    Command::new("git")
-        .arg("-C")
-        .arg(repository.path())
-        .args(["add", "."])
-        .assert()
-        .success();
-    Command::new("git")
-        .arg("-C")
-        .arg(repository.path())
-        .args([
-            "-c",
-            "user.name=ferris",
-            "-c",
-            "user.email=ferris@example.com",
-            "commit",
-            "-m",
-            "Initial commit",
-        ])
-        .assert()
-        .success();
+    commit_git_repository(repository.path());
 
     let repository_url = SafeUrl::from_directory_path(repository.path())
         .map_err(|()| anyhow!("failed to convert repository path to file URL"))?;

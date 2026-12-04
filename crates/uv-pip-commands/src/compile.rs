@@ -63,6 +63,11 @@ use uv_resolve_operations::locked_requirements::{
 use uv_resolve_operations::loggers::DefaultResolveLogger;
 use uv_resolve_operations::{resolution_markers, resolution_tags};
 
+enum CompileOutput<'a> {
+    RequirementsTxt(DisplayResolutionGraph<'a>),
+    PylockToml,
+}
+
 /// Resolve a set of requirements into a set of pinned versions.
 #[expect(clippy::fn_params_excessive_bools)]
 pub async fn pip_compile(
@@ -600,6 +605,24 @@ pub async fn pip_compile(
         resolution.retain_allowed_distribution_hashes(&build_options);
     }
 
+    // Prepare the requirements renderer before publishing any output.
+    let output = match format {
+        PipCompileFormat::RequirementsTxt => {
+            CompileOutput::RequirementsTxt(DisplayResolutionGraph::new(
+                &resolution,
+                &resolver_env,
+                &no_emit_packages,
+                generate_hashes,
+                include_extras,
+                include_markers || universal,
+                include_annotations,
+                include_index_annotation,
+                annotation_style,
+            )?)
+        }
+        PipCompileFormat::PylockToml => CompileOutput::PylockToml,
+    };
+
     // Write the resolved dependencies to the output channel.
     let mut writer = OutputWriter::new(!quiet || output_file.is_none(), output_file);
 
@@ -624,8 +647,8 @@ pub async fn pip_compile(
         )?;
     }
 
-    match format {
-        PipCompileFormat::RequirementsTxt => {
+    match output {
+        CompileOutput::RequirementsTxt(requirements) => {
             if include_marker_expression {
                 if let Some(marker_env) = resolver_env.marker_environment() {
                     let relevant_markers =
@@ -701,23 +724,9 @@ pub async fn pip_compile(
                 writeln!(writer)?;
             }
 
-            write!(
-                writer,
-                "{}",
-                DisplayResolutionGraph::new(
-                    &resolution,
-                    &resolver_env,
-                    &no_emit_packages,
-                    generate_hashes,
-                    include_extras,
-                    include_markers || universal,
-                    include_annotations,
-                    include_index_annotation,
-                    annotation_style,
-                )
-            )?;
+            write!(writer, "{requirements}")?;
         }
-        PipCompileFormat::PylockToml => {
+        CompileOutput::PylockToml => {
             if include_marker_expression {
                 warn_user!(
                     "The `--emit-marker-expression` option is not supported for `pylock.toml` output"
