@@ -11,7 +11,6 @@ use uv_pep440::Version;
 ///
 /// Either an already-installed distribution or a distribution that can be installed.
 #[derive(Debug, Clone)]
-#[expect(clippy::large_enum_variant)]
 pub enum RequestedDist {
     Installed(InstalledDist),
     Installable(Dist),
