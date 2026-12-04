@@ -471,6 +471,41 @@ mod tests {
         Ok(())
     }
 
+    /// The cache stores the resolved URL separately from its masked declaration.
+    #[test]
+    fn cached_local_requirement_protects_nested_labels() -> anyhow::Result<()> {
+        use uv_pep508::{VerbatimUrl, VersionOrUrl};
+
+        let metadata = ResolutionMetadata::parse_metadata(
+            indoc! {"
+                Metadata-Version: 2.3
+                Name: top
+                Version: 1
+                Requires-Dist: parent @ file:///C:/tmp/file://private@example.org/parent
+            "}
+            .as_bytes(),
+        )?;
+        let encoded = rmp_serde::to_vec(&metadata)?;
+        let archived = rkyv::to_bytes::<rkyv::rancor::Error>(&metadata)?;
+        let child = "file:///C:/tmp/file:/private@example.org/parent/leaf#tag";
+        for metadata in [
+            metadata,
+            rmp_serde::from_slice(&encoded)?,
+            rkyv::from_bytes::<ResolutionMetadata, rkyv::rancor::Error>(&archived)?,
+        ] {
+            let Some(VersionOrUrl::Url(parent)) = &metadata.requires_dist[0].version_or_url else {
+                unreachable!("expected a URL requirement");
+            };
+            let mut url = VerbatimUrl::parse_url(child)?.with_given(child);
+            url.inherit_directory_origin(&parent.verbatim.directory_origin().unwrap());
+            assert_eq!(
+                url.redacted_source_url().unwrap(),
+                "file:///C:/tmp/file:/*******************/parent/leaf#***"
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn test_parse_metadata() {
         let s = "Metadata-Version: 1.0";
