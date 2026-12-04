@@ -6,6 +6,8 @@ use std::sync::Arc;
 use annotate_snippets::renderer::{AnsiColor, Effects};
 use annotate_snippets::{AnnotationKind, Element, Group, Level, Origin, Renderer, Snippet};
 
+use crate::SourceSuggestion;
+
 /// Immutable source text retained when an error is produced.
 ///
 /// Ranges refer to the exact bytes in [`Self::text`]. Any producer-side decoding or transformation
@@ -86,7 +88,7 @@ impl SourceFile {
     }
 
     /// The one-based starting line of this source snapshot in its original input.
-    fn line_start(&self) -> usize {
+    pub(crate) fn line_start(&self) -> usize {
         self.line_start
     }
 
@@ -108,7 +110,7 @@ impl SourceFile {
     }
 
     /// Reuse this retained snapshot's line index when resolving source positions.
-    fn position_index(&self) -> SourcePositionIndex<'_> {
+    pub(crate) fn position_index(&self) -> SourcePositionIndex<'_> {
         SourcePositionIndex {
             lines: self.lines(),
             line_start: self.line_start(),
@@ -255,6 +257,7 @@ pub(crate) enum SourceLevel {
     Error,
     Warning,
     Info,
+    Hint,
 }
 
 impl SourceLevel {
@@ -271,6 +274,7 @@ impl SourceLevel {
             Self::Error => Level::ERROR,
             Self::Warning => Level::WARNING,
             Self::Info => Level::INFO,
+            Self::Hint => Level::HELP,
         }
     }
 }
@@ -289,6 +293,37 @@ pub(crate) fn write_snippets(
     for snippet in snippets {
         group = group.elements(source_elements(snippet));
     }
+    write_group(stream, group, width)
+}
+
+/// Render the source location for each edit in a suggestion.
+pub(crate) fn write_suggestion(
+    stream: &mut impl Write,
+    suggestion: &SourceSuggestion,
+    width: Option<usize>,
+) -> fmt::Result {
+    let source = suggestion.source();
+    let name = normalize_single_line(source.name());
+    if name.is_empty() {
+        return Ok(());
+    }
+    let positions = source.position_index();
+    let locations = suggestion.edits().iter().filter_map(|edit| {
+        let position = positions.position(edit.range.start)?;
+        Some(
+            Origin::path(name.clone())
+                .line(position.line)
+                .char_column(position.character_column + 1),
+        )
+    });
+    write_group(
+        stream,
+        Group::with_level(SourceLevel::Hint.level()).elements(locations),
+        width,
+    )
+}
+
+fn write_group(stream: &mut impl Write, group: Group<'_>, width: Option<usize>) -> fmt::Result {
     if group.is_empty() {
         return Ok(());
     }
@@ -396,7 +431,7 @@ pub(crate) struct SourcePosition {
 }
 
 pub(crate) struct SourceWindowView<'a> {
-    /// The original decoded bytes, used to resolve annotation coordinates.
+    /// The original decoded bytes, used to resolve annotation and edit coordinates.
     text: &'a str,
     pub(crate) line_start: usize,
     pub(crate) annotations: Vec<SourceAnnotationView<'a>>,

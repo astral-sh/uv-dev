@@ -1,4 +1,5 @@
 pub use diagnostics::diagnostic_for_error;
+pub use marker_replacement::{MarkerLabel, MarkerReplacement};
 pub use workspace::{
     DefaultGroupsError, DiscoveryOptions, Editability, MemberDiscovery,
     ProjectEnvironmentSelection, ProjectWorkspace, RequiresPythonDeclaration,
@@ -8,5 +9,6 @@ pub use workspace::{
 
 pub mod dependency_groups;
 mod diagnostics;
+mod marker_replacement;
 pub mod pyproject;
 mod workspace;

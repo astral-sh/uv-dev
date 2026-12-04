@@ -9,6 +9,7 @@ mod line_wrap;
 mod report;
 mod source;
 mod structured;
+mod suggestion;
 
 use std::borrow::Cow;
 use std::error::Error;
@@ -24,6 +25,7 @@ use report::resolve_error_chain;
 pub use source::{SourceAnnotation, SourceFile, SourceSnippet};
 use source::{SourceLevel, write_snippets};
 use structured::ErrorReport;
+pub use suggestion::{SourceEdit, SourceSuggestion, SuggestionApplicability};
 
 /// An error that may carry user-facing hints.
 ///
@@ -54,6 +56,7 @@ pub enum HintOrdering {
 pub struct Hint<'a> {
     message: Cow<'a, str>,
     ordering: HintOrdering,
+    suggestion: Option<SourceSuggestion>,
 }
 
 impl<'a> Hint<'a> {
@@ -62,6 +65,7 @@ impl<'a> Hint<'a> {
         Self {
             message: message.into(),
             ordering: HintOrdering::default(),
+            suggestion: None,
         }
     }
 
@@ -72,11 +76,19 @@ impl<'a> Hint<'a> {
         self
     }
 
+    /// Attach exact source edits owned by this hint.
+    #[must_use]
+    pub fn with_suggestion(mut self, suggestion: SourceSuggestion) -> Self {
+        self.suggestion = Some(suggestion);
+        self
+    }
+
     /// Convert a borrowed hint to owned, extending its lifetime to `'static`.
     fn into_owned(self) -> Hint<'static> {
         Hint {
             message: Cow::Owned(self.message.into_owned()),
             ordering: self.ordering,
+            suggestion: self.suggestion,
         }
     }
 }
@@ -147,7 +159,8 @@ impl<'a> Hints<'a> {
 
     /// Extend with another set of hints, converting borrowed hints to owned.
     ///
-    /// Duplicate messages retain their first insertion position and earliest ordering.
+    /// Duplicate messages retain their first insertion position and earliest ordering. Exact
+    /// edits are retained only when every duplicate refers to the same source suggestion.
     pub fn extend(&mut self, other: Hints<'_>) {
         for hint in other.0 {
             if let Some(existing) = self
@@ -156,6 +169,11 @@ impl<'a> Hints<'a> {
                 .find(|existing| existing.message == hint.message)
             {
                 existing.ordering = existing.ordering.min(hint.ordering);
+                existing.suggestion = existing
+                    .suggestion
+                    .as_ref()
+                    .zip(hint.suggestion.as_ref())
+                    .and_then(|(existing, incoming)| existing.unambiguous_with(incoming));
             } else {
                 self.0.push(hint.into_owned());
             }
