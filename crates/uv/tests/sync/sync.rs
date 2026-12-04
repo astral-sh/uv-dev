@@ -2150,6 +2150,82 @@ fn sync_jsonl_failed_lock_with_plan() -> Result<()> {
 }
 
 #[test]
+fn sync_jsonl_missing_workspace_package() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "demo"
+        version = "1"
+        requires-python = ">=3.12"
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--package", "missing", "--offline", "--no-progress"])
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-request","reason":{"kind":"missing-workspace-package","name":"missing"},"message":"Package `missing` was not found in the workspace"}}
+
+    ----- stderr -----
+    error: The workspace does not have a member missing: [TEMP_DIR]/
+    "#);
+    Ok(())
+}
+
+#[test]
+fn sync_jsonl_missing_group() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "demo"
+        version = "1"
+        requires-python = ">=3.12"
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--group", "missing", "--offline", "--no-progress"])
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-request","reason":{"kind":"missing-dependency-group","name":"missing"},"message":"Dependency group `missing` was not found"}}
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Group `missing` is not defined in the project's `dependency-groups` table
+    "#);
+    Ok(())
+}
+
+/// Report where the settings failed to parse without copying the setting's value into stdout.
+#[test]
+fn sync_jsonl_invalid_settings_span() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str(r#"index-url = "https://user:secret@example.com"#)?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-request","reason":{"kind":"invalid-configuration","document":"settings","span":{"start":44,"end":44}},"message":"Invalid uv settings"}}
+
+    ----- stderr -----
+    error: Failed to parse: uv.toml
+      cause: TOML parse error at line 1, column 45
+               |
+             1 | index-url = "https://user:secret@example.com
+               |                                             ^
+             invalid basic string, expected `"`
+    "#);
+    Ok(())
+}
+
+#[test]
 fn sync_jsonl_invalid_python_downloads() {
     let context = uv_test::test_context!("3.12");
     uv_snapshot!(context.filters(), context.sync()
@@ -2157,7 +2233,7 @@ fn sync_jsonl_invalid_python_downloads() {
         .env(EnvVars::UV_PYTHON_DOWNLOADS, "invalid"), @r#"
     exit_code: 1 (failure)
     ----- stdout -----
-    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"invalid-request","message":"The request could not be satisfied"}}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"invalid-request","reason":{"kind":"invalid-environment-variable","name":"UV_PYTHON_DOWNLOADS"},"message":"Invalid value for `UV_PYTHON_DOWNLOADS`"}}
 
     ----- stderr -----
     error: invalid value for UV_PYTHON_DOWNLOADS, expected one of 'auto', 'true', 'manual', 'never', or 'false'
@@ -2456,6 +2532,65 @@ async fn sync_jsonl_failed_index_request() -> Result<()> {
     ----- stderr -----
     error: Failed to fetch: http://[LOCALHOST]/simple/unavailable-package/
       cause: HTTP status server error (500 Internal Server Error) for url (http://[LOCALHOST]/simple/unavailable-package/)
+    "#);
+    Ok(())
+}
+
+/// The build requires the project itself, so preparing its build environment recurses.
+#[test]
+fn sync_jsonl_cyclic_build_dependency() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let project =
+        SafeUrl::from_directory_path(context.temp_dir.path()).expect("absolute project path");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [build-system]
+        requires = ["project @ {project}"]
+        build-backend = "project"
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--no-index", "--no-progress", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"installation-failed","reason":{"kind":"cyclic-build-dependency"},"package":"project","message":"Cyclic build dependency detected for package `project`"}}
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to build `project @ file://[TEMP_DIR]/`
+      cause: Failed to install requirements from `build-system.requires`
+      cause: Cyclic build dependency detected for `project`
+    "#);
+    Ok(())
+}
+
+/// The initial script parser rejects the metadata before any synchronization work begins.
+#[test]
+fn sync_jsonl_invalid_script_metadata() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    context
+        .temp_dir
+        .child("broken.py")
+        .write_str("# /// script\n# dependencies = !\n# ///\n")?;
+    uv_snapshot!(context.filters(), context.sync().args([
+        "--script", "broken.py", "--output-format", "jsonl", "--preview-features", "jsonl",
+    ]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-request","reason":{"kind":"invalid-configuration","document":"script"},"message":"Invalid inline script metadata"}}
+
+    ----- stderr -----
+    error: TOML parse error at line 1, column 16
+      |
+    1 | dependencies = !
+      |                ^
+    string values must be quoted, expected literal string
     "#);
     Ok(())
 }
@@ -10699,6 +10834,17 @@ fn no_binary_error() -> Result<()> {
     error: Distribution `odrive==0.6.8 @ registry+https://pypi.org/simple` can't be installed because it is marked as `--no-binary` but has no source distribution
     ");
 
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--no-binary-package", "odrive"])
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"installation-failed","reason":{"kind":"binary-disabled"},"package":"odrive","message":"Using pre-built wheels is disabled for package `odrive`"}}
+
+    ----- stderr -----
+    error: Distribution `odrive==0.6.8 @ registry+https://pypi.org/simple` can't be installed because it is marked as `--no-binary` but has no source distribution
+    "#);
+
     assert!(context.temp_dir.child("uv.lock").exists());
 
     Ok(())
@@ -10774,6 +10920,17 @@ fn no_build_error() -> Result<()> {
     Resolved 2 packages in [TIME]
     error: Distribution `a==1.0.0 @ registry+http://[LOCALHOST]/simple/` can't be installed because it is marked as `--no-build` but has no binary distribution
     ");
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--no-build-package", "a"])
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"installation-failed","reason":{"kind":"build-disabled"},"package":"a","message":"Building source distributions is disabled for package `a`"}}
+
+    ----- stderr -----
+    error: Distribution `a==1.0.0 @ registry+http://[LOCALHOST]/simple/` can't be installed because it is marked as `--no-build` but has no binary distribution
+    "#);
 
     uv_snapshot!(context.filters(), context.sync().arg("--index-url").arg(server.index_url()).arg("--no-build"), @"
     exit_code: 2 (failure)
