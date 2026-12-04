@@ -2772,9 +2772,9 @@ fn add_workspace_member_from_url_reuses_supplied_metadata() -> Result<()> {
         .success();
     manifest.write_str(parent)?;
 
-    uv_snapshot!(context.filters(), context.add().env("MEMBER", member.path()).args(args).arg("--no-sync")
+    uv_snapshot!(context.filters(), context.add().env("MEMBER", member.path()).args(args).arg("--no-build")
         .env("RUST_LOG", "uv_distribution::source=debug,uv_lock_operations::validated_lock=debug"), @r#"
-    exit_code: 0 (success)
+    exit_code: 2 (failure)
     ----- stderr -----
     Added `file://user:******@example.org/member` to workspace members
     DEBUG No static `requires-dist` available for: file://user:******@example.org/member (DynamicField("dependencies"))
@@ -2782,6 +2782,7 @@ fn add_workspace_member_from_url_reuses_supplied_metadata() -> Result<()> {
     DEBUG Found static `requires-dist` for: file://${MEMBER}/leaf?*******
     DEBUG Existing `uv.lock` satisfies workspace requirements
     Resolved 3 packages in [TIME]
+    error: Distribution `leaf==0.1.0 @ directory+file://${MEMBER}/leaf?*******` can't be installed because it is marked as `--no-build` but has no binary distribution
     "#);
     Ok(())
 }
@@ -2868,9 +2869,9 @@ fn add_workspace_member_from_url_reuses_direct_declaration() -> Result<()> {
 
     uv_snapshot!(context.filters(), context.add()
         .env("MEMBER", member.path())
-        .args(["--offline", "--no-sync", "member @ file:./member"])
+        .args(["--offline", "--no-build", "member @ file:./member"])
         .env("RUST_LOG", "uv_distribution::source=debug,uv_lock_operations::validated_lock=debug"), @"
-    exit_code: 0 (success)
+    exit_code: 2 (failure)
     ----- stderr -----
     Added `member` to workspace members
     DEBUG Found static `requires-dist` for: [TEMP_DIR]/member
@@ -2878,6 +2879,96 @@ fn add_workspace_member_from_url_reuses_direct_declaration() -> Result<()> {
     DEBUG Found static `requires-dist` for: file://${MEMBER}/leaf?*******
     DEBUG Existing `uv.lock` satisfies workspace requirements
     Resolved 3 packages in [TIME]
+    error: Distribution `leaf==0.1.0 @ directory+file://${MEMBER}/leaf?*******` can't be installed because it is marked as `--no-build` but has no binary distribution
+    ");
+    Ok(())
+}
+
+/// An installation from a filesystem path records the location in `direct_url.json`.
+/// The workspace declaration identifies that location in both lines of an upgrade.
+#[cfg(unix)]
+#[test]
+fn add_workspace_member_from_url_replaces_installed_version() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "parent"
+        version = "1"
+        requires-python = ">=3.12"
+    "#})?;
+    let member = context.temp_dir.child("user:secret@example.org/member");
+    let leaf = member.child("http:/user:private@example.org/leaf");
+    member.child("src/member/__init__.py").touch()?;
+    member.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "1"
+
+        [build-system]
+        requires = ["uv_build>=0.7,<10000"]
+        build-backend = "uv_build"
+    "#})?;
+    leaf.child("src/leaf/__init__.py").touch()?;
+    leaf.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "leaf"
+        version = "1"
+
+        [build-system]
+        requires = ["uv_build>=0.7,<10000"]
+        build-backend = "uv_build"
+    "#})?;
+    context
+        .pip_install()
+        .arg("--offline")
+        .arg(member.path())
+        .arg(leaf.path())
+        .assert()
+        .success();
+
+    uv_test::make_project(context.temp_dir.child("neighbor").path(), "neighbor", "")?;
+    member.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "2"
+        dependencies = ["leaf", "neighbor"]
+
+        [tool.uv.sources]
+        leaf = { path = "./http://user:private@example.org/leaf" }
+        neighbor = { path = "../../neighbor" }
+
+        [build-system]
+        requires = ["uv_build>=0.7,<10000"]
+        build-backend = "uv_build"
+    "#})?;
+    leaf.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "leaf"
+        version = "2"
+
+        [build-system]
+        requires = ["uv_build>=0.7,<10000"]
+        build-backend = "uv_build"
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.add().args([
+        "--offline", "member @ file://user:secret@example.org/member"
+    ]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Added `file://user:******@example.org/member` to workspace members
+    Resolved 4 packages in [TIME]
+    Prepared 3 packages in [TIME]
+    Uninstalled 2 packages in [TIME]
+    Installed 3 packages in [TIME]
+     - leaf==1 (from ./http://user:*******@example.org/leaf)
+     + leaf==2 (from ./http://user:*******@example.org/leaf)
+     - member==1 (from file://user:******@example.org/member)
+     + member==2 (from file://user:******@example.org/member)
+     + neighbor==0.1.0 (from file://[TEMP_DIR]/neighbor)
     ");
     Ok(())
 }
@@ -3369,6 +3460,266 @@ fn add_workspace_member_from_url_validates_backend_requirement() -> Result<()> {
 
     hint: To update the lockfile, run `uv lock`.
     ");
+    Ok(())
+}
+
+/// A locked path dependency of a promoted member can be rejected before installation.
+#[cfg(unix)]
+#[test]
+fn add_workspace_member_from_url_no_build() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    uv_test::make_project(context.temp_dir.path(), "parent", "")?;
+    let member = context.temp_dir.child("user:secret@example.org/member");
+    uv_test::make_project(
+        member.path(),
+        "member",
+        indoc! {r#"
+            dependencies = ["leaf"]
+
+            [tool.uv.sources]
+            leaf = { path = "leaf" }
+        "#},
+    )?;
+    uv_test::make_project(member.child("leaf").path(), "leaf", "")?;
+
+    let input = "member @ file://user:secret@example.org/member";
+    uv_snapshot!(context.filters(), context.add().args(["--offline", "--quiet", "--no-build", input]), @r"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Distribution `leaf==0.1.0 @ directory+leaf for file://user:******@example.org/member` can't be installed because it is marked as `--no-build` but has no binary distribution
+    ");
+    Ok(())
+}
+
+/// Excluding a promoted member still installs its local dependency from its locked path.
+/// That dependency needs a build backend from a sibling directory with the same declared origin.
+#[cfg(unix)]
+#[test]
+fn add_workspace_member_from_url_unavailable_backend() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "parent"
+        version = "0.1"
+        requires-python = ">=3.12"
+    "#})?;
+    let directory = context.temp_dir.child("user:secret@example.org");
+    let child = directory.child("child");
+    let backend = directory.child("backend");
+    backend.create_dir_all()?;
+    let leaf = child.child("leaf");
+    leaf.create_dir_all()?;
+    child.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "child"
+        version = "1"
+        dependencies = ["leaf"]
+
+        [tool.uv]
+        package = false
+
+        [tool.uv.sources]
+        leaf = { path = "leaf" }
+    "#})?;
+    let url = SafeUrl::from_file_path(backend.path()).unwrap();
+    leaf.child("pyproject.toml").write_str(&formatdoc! {r#"
+        [project]
+        name = "leaf"
+        version = "1"
+
+        [build-system]
+        requires = ["backend @ {url}"]
+        build-backend = "backend"
+    "#})?;
+    backend.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "backend"
+        version = "1"
+
+        [build-system]
+        requires = ["unknown-backend"]
+        build-backend = "example_backend"
+    "#})?;
+
+    let input = "child @ file://user:secret@example.org/child";
+    uv_snapshot!(context.filters(), context.add().args(["--offline", "--quiet", "--no-install-package", "child", input]), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to add dependencies
+      cause: Failed to build `leaf @ leaf for file://user:******@example.org/child`
+      cause: Failed to install requirements from `build-system.requires`
+      cause: Failed to build `backend @ ../backend for file://user:******@example.org/child`
+      cause: Failed to resolve requirements from `build-system.requires`
+      cause: No solution found when resolving: `unknown-backend`
+      cause: Because unknown-backend was not found in the cache and you require unknown-backend, we can conclude that your requirements are unsatisfiable.
+      info: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+
+    hint: `leaf` was included because `parent` (v0.1) depends on `child` (v1) which depends on `leaf`
+
+    hint: If you want to add the package regardless of the failed resolution, provide the `--frozen` flag to skip locking and syncing
+    "#);
+
+    Ok(())
+}
+
+/// The member's direct build requirement has an unsatisfied dependency.
+#[cfg(unix)]
+#[test]
+fn add_workspace_member_from_url_unresolvable_build_requirement() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "parent"
+        version = "0.1"
+        requires-python = ">=3.12"
+    "#})?;
+    let directory = context.temp_dir.child("user:secret@example.org");
+    let member = directory.child("member");
+    member.create_dir_all()?;
+    let backend = directory.child("backend");
+    backend.create_dir_all()?;
+    let url = SafeUrl::from_file_path(backend.path()).unwrap();
+    member.child("pyproject.toml").write_str(&formatdoc! {r#"
+        [project]
+        name = "member"
+        version = "1"
+
+        [build-system]
+        requires = ["backend @ {url}"]
+        build-backend = "backend"
+    "#})?;
+    backend.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "backend"
+        version = "1"
+        dependencies = ["unknown-backend"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.add().args(["--offline", "--quiet", "member @ file://user:secret@example.org/member"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to add dependencies
+      cause: Failed to build `member @ file://user:******@example.org/member`
+      cause: Failed to resolve requirements from `build-system.requires`
+      cause: No solution found when resolving: `backend @ ../backend for file://user:******@example.org/member`
+      cause: Because unknown-backend was not found in the cache and backend==1 depends on unknown-backend, we can conclude that backend==1 cannot be used.
+             And because only backend==1 is available and you require backend, we can conclude that your requirements are unsatisfiable.
+      info: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+
+    hint: `member` was included because `parent` (v0.1) depends on `member`
+
+    hint: If you want to add the package regardless of the failed resolution, provide the `--frozen` flag to skip locking and syncing
+    ");
+
+    Ok(())
+}
+
+/// Both the manifest warning and the installed package identify the declared member.
+#[cfg(unix)]
+#[test]
+fn add_workspace_member_from_url_with_deprecated_setting() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "parent"
+        version = "0.1"
+        requires-python = ">=3.12"
+    "#})?;
+    let member = context.temp_dir.child("user:secret@example.org/member");
+    member.child("src/member").create_dir_all()?;
+    member.child("src/member/__init__.py").touch()?;
+    member.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "1"
+
+        [build-system]
+        requires = ["uv_build"]
+        build-backend = "uv_build"
+
+        [tool.uv]
+        dev-dependencies = []
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.add().args(["--offline", "member @ file://user:secret@example.org/member"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Added `file://user:******@example.org/member` to workspace members
+    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml for file://user:******@example.org/member`) is deprecated and will be removed in a future release; use `dependency-groups.dev` instead
+    Resolved 2 packages in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + member==1 (from file://user:******@example.org/member)
+    ");
+
+    Ok(())
+}
+
+/// Static archive metadata allows locking to succeed before the build requirement is checked.
+#[cfg(unix)]
+#[test]
+fn add_workspace_member_from_url_unavailable_archive_backend() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "parent"
+        version = "0.1"
+        requires-python = ">=3.12"
+    "#})?;
+    let member = context.temp_dir.child("user:secret@example.org/member");
+    member.create_dir_all()?;
+    member.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "1"
+        dependencies = ["leaf"]
+
+        [tool.uv]
+        package = false
+
+        [tool.uv.sources]
+        leaf = { path = "leaf-1.tar.gz" }
+    "#})?;
+    let manifest = indoc! {r#"
+        [project]
+        name = "leaf"
+        version = "1"
+
+        [build-system]
+        requires = ["unknown-backend"]
+        build-backend = "backend"
+    "#};
+    let mut archive = Vec::new();
+    uv_test::archive::write_tar_gz(&mut archive, &[("leaf-1/pyproject.toml", manifest)])?;
+    member.child("leaf-1.tar.gz").write_binary(&archive)?;
+
+    uv_snapshot!(context.filters(), context.add().args(["--offline", "--quiet", "member @ file://user:secret@example.org/member"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to add dependencies
+      cause: Failed to build `leaf @ leaf-1.tar.gz for file://user:******@example.org/member`
+      cause: Failed to resolve requirements from `build-system.requires`
+      cause: No solution found when resolving: `unknown-backend`
+      cause: Because unknown-backend was not found in the cache and you require unknown-backend, we can conclude that your requirements are unsatisfiable.
+      info: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+
+    hint: `leaf` was included because `parent` (v0.1) depends on `member` (v1) which depends on `leaf`
+
+    hint: If you want to add the package regardless of the failed resolution, provide the `--frozen` flag to skip locking and syncing
+    ");
+
     Ok(())
 }
 

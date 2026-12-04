@@ -4348,7 +4348,7 @@ impl Lock {
     /// Register local dependencies that repeat protected components of workspace members.
     /// A shorter chain can reach a shared dependency before the manifests connecting
     /// it to another member are read. A lock provides all the referring chains.
-    fn register_member_dependencies(
+    pub fn register_member_dependencies(
         &self,
         root: &Path,
         members: &BTreeMap<PackageName, WorkspaceMember>,

@@ -15,6 +15,7 @@ use uv_configuration::{
 };
 use uv_distribution_types::{Edge, FirstParty, Node, Resolution, ResolvedDist};
 use uv_normalize::{DefaultExtras, ExtraName, GroupName, PackageName};
+use uv_pep508::DirectoryOrigins;
 use uv_platform_tags::Tags;
 use uv_pypi_types::{ConflictKind, ConflictSet, ResolverMarkerEnvironment};
 
@@ -181,6 +182,7 @@ pub trait Installable<'lock> {
         tags: &Tags,
         marker_env: &ResolverMarkerEnvironment,
         build_options: &BuildOptions,
+        origins: Option<&DirectoryOrigins>,
     ) -> Result<Node, LockError> {
         let tag_policy = TagPolicy::Required(tags);
         let HashedDist { dist, hashes } = package.to_dist(
@@ -193,7 +195,7 @@ pub trait Installable<'lock> {
             } else {
                 FirstParty::No
             },
-            None,
+            origins,
         )?;
         let version = package.version().cloned();
         let dist = ResolvedDist::Installable {
@@ -217,7 +219,13 @@ pub trait Installable<'lock> {
             self.project_name(),
             self.lock().members(),
         ) {
-            self.installable_node(package, tags, marker_env, build_options)
+            self.installable_node(
+                package,
+                tags,
+                marker_env,
+                build_options,
+                install_options.directory_origins(),
+            )
         } else {
             Ok(excluded_node(package))
         }
