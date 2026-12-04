@@ -21,7 +21,8 @@ use tracing::{debug, trace, warn};
 use uv_cache::Cache;
 use uv_configuration::{ActiveEnvironment, DependencyGroupsWithDefaults, ExcludeDependency};
 use uv_distribution_types::{
-    BuildableSource, Dist, Index, MinimumLibcVersion, Requirement, RequirementSource,
+    BuildableSource, BuiltDist, Dist, Index, MinimumLibcVersion, Requirement, RequirementSource,
+    SourceDist, SourceUrl,
 };
 use uv_errors::Diagnostic;
 use uv_fs::{CWD, Simplified, normalize_path, read_venv_redirect};
@@ -230,16 +231,28 @@ impl WorkspaceCache {
     }
 
     /// Read dependencies in the context of the local distribution that declares them.
+    /// A dependency path can contain a protected component of the archive's own path.
     pub fn for_distribution(&self, dist: &Dist) -> Cow<'_, Self> {
         match dist {
             Dist::Source(source) => self.for_source(&BuildableSource::Dist(source)),
+            Dist::Built(BuiltDist::Path(wheel)) => {
+                self.for_metadata(Some(&wheel.install_path), wheel.url.directory_origin())
+            }
             Dist::Built(_) => Cow::Borrowed(self),
         }
     }
 
     /// Identify local requirements using the declaration of the source being read or built.
     pub fn for_source(&self, source: &BuildableSource<'_>) -> Cow<'_, Self> {
-        self.for_metadata(source.source_tree(), source.directory_origin())
+        match source {
+            BuildableSource::Dist(SourceDist::Path(archive)) => {
+                self.for_metadata(Some(&archive.install_path), archive.url.directory_origin())
+            }
+            BuildableSource::Url(SourceUrl::Path(archive)) => {
+                self.for_metadata(Some(&archive.path), archive.url.directory_origin())
+            }
+            _ => self.for_metadata(source.source_tree(), source.directory_origin()),
+        }
     }
 
     /// Lower a source's requirements with the components its referrers conceal.
@@ -334,21 +347,36 @@ impl WorkspaceCache {
                 url, install_path, ..
             } = &mut requirement.source
             {
-                self.inherit_url_origin(install_path, url);
+                self.inherit_origin(install_path, url, false);
             }
         }
     }
 
-    /// Associate a local source with the declaration used to discover the workspace.
-    pub fn inherit_url_origin(&self, path: &Path, url: &mut VerbatimUrl) {
-        if let Some(parent) = &self.metadata_origin {
-            self.add_referrer(path, parent);
-        }
-        if let Some(origin) = self.manifest_origin(path) {
+    /// Identify a lowered path in the context of the manifest that declared it.
+    pub fn inherit_path_origin(&self, path: &Path, url: &mut VerbatimUrl) {
+        self.inherit_origin(path, url, self.directory.is_some());
+    }
+
+    fn inherit_origin(&self, path: &Path, url: &mut VerbatimUrl, relative_to_manifest: bool) {
+        let current = self
+            .metadata_origin
+            .as_ref()
+            .or_else(|| self.directory_origin());
+        let location = self.registered_origin(path, current).or_else(|| {
+            let current = current?;
+            if relative_to_manifest {
+                Some(current.clone())
+            } else {
+                current.location_for(path)
+            }
+        });
+        if let Some(origin) = location {
             url.inherit_directory_origin(&origin);
         }
-        if let Some(declared) = url.directory_origin() {
-            self.collected_origins().insert_dependency(path, &declared);
+        let declared = url.directory_origin();
+        if declared.is_some() || current.is_some() {
+            self.collected_origins()
+                .insert_dependency(path, declared.as_ref(), current);
         }
     }
 
@@ -372,6 +400,15 @@ impl WorkspaceCache {
     }
 
     fn manifest_origin(&self, path: &Path) -> Option<Arc<DirectoryOrigin>> {
+        self.registered_origin(path, self.directory_origin())
+            .or_else(|| self.directory_origin().cloned())
+    }
+
+    fn registered_origin(
+        &self,
+        path: &Path,
+        current: Option<&Arc<DirectoryOrigin>>,
+    ) -> Option<Arc<DirectoryOrigin>> {
         let repeated = self
             .discoveries
             .collected_origins
@@ -379,11 +416,11 @@ impl WorkspaceCache {
             .and_then(|origins| origins.lock().unwrap().find_repeated(path));
         // A dependency can share a protected path with another promoted member or
         // have its own declaration within a promoted member's directory.
-        let member = repeated.or_else(|| self.discoveries.member_origins.as_ref()?.find(path));
-        match (member, self.directory_origin()) {
-            (Some(member), Some(current)) => Some(current.closest_for(path, &member)),
-            (member, current) => member.or_else(|| current.cloned()),
-        }
+        let member = repeated.or_else(|| self.discoveries.member_origins.as_ref()?.find(path))?;
+        Some(match current {
+            Some(current) => current.closest_for(path, &member),
+            None => member,
+        })
     }
 
     fn display_path<'a>(&'a self, path: &'a impl AsRef<Path>) -> impl Display + 'a {

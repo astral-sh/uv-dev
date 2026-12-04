@@ -454,7 +454,7 @@ impl<'lock> LockTarget<'lock> {
         workspace_cache: &WorkspaceCache,
         credentials_cache: &CredentialsCache,
     ) -> Result<Vec<Requirement>, uv_distribution::MetadataError> {
-        match self {
+        let mut lowered = match self {
             Self::Workspace(workspace) => {
                 let name = workspace
                     .pyproject_toml()
@@ -478,11 +478,11 @@ impl<'lock> LockTarget<'lock> {
                 )
                 .await?;
 
-                Ok(metadata
+                metadata
                     .requires_dist
                     .into_iter()
                     .map(|requirement| requirement.with_origin(RequirementOrigin::Workspace))
-                    .collect::<Vec<_>>())
+                    .collect::<Vec<_>>()
             }
             Self::Script(script) => {
                 // Collect any `tool.uv.index` from the script.
@@ -538,9 +538,11 @@ impl<'lock> LockTarget<'lock> {
                         .collect::<Result<Vec<_>, _>>()?,
                     );
                 }
-                Ok(lowered)
+                lowered
             }
-        }
+        };
+        workspace_cache.inherit_requirement_origins(&mut lowered);
+        Ok(lowered)
     }
 }
 

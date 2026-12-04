@@ -139,15 +139,25 @@ impl DirectoryOrigins {
 
     /// Index a declared dependency. An inherited location can cover a repeated
     /// protected component in a different part of the tree.
-    pub fn insert_dependency(&mut self, path: &Path, origin: &Arc<DirectoryOrigin>) {
+    pub fn insert_dependency(
+        &mut self,
+        path: &Path,
+        origin: Option<&Arc<DirectoryOrigin>>,
+        referrer: Option<&Arc<DirectoryOrigin>>,
+    ) {
         let path = uv_fs::normalize_path(path);
-        for scope in std::iter::once(origin.directory.as_path())
-            .chain(origin.mask.prefix.as_deref())
-            .chain(origin.repeated_prefix(&path))
-        {
-            self.register(scope, origin, false);
+        if let Some(origin) = origin {
+            for scope in std::iter::once(origin.directory.as_path())
+                .chain(origin.mask.prefix.as_deref())
+                .chain(origin.repeated_prefix(&path))
+            {
+                self.register(scope, origin, false);
+            }
+            self.index_names(origin);
         }
-        self.index_names(origin);
+        for source in origin.into_iter().chain(referrer) {
+            self.add_referrer(&path, source);
+        }
     }
 
     /// Remember a referring source when later components of its protected
@@ -387,6 +397,16 @@ impl DirectoryOrigin {
         path.ancestors().nth(names.count())
     }
 
+    /// Use a path relative to the declaration within its directory. Elsewhere,
+    /// a dependency can repeat a protected component but has its own location.
+    pub fn location_for(self: &Arc<Self>, path: &Path) -> Option<Arc<Self>> {
+        if uv_fs::normalize_path(path).starts_with(&self.directory) {
+            Some(self.clone())
+        } else {
+            self.mask.repeated_in(path, None).location(path)
+        }
+    }
+
     /// Identify the file in a diagnostic for this source.
     pub fn file_label(&self, path: &Path) -> String {
         if self.named
@@ -600,6 +620,9 @@ impl DirectoryMask {
     /// Identify a local dependency by its own URL when it falls outside the
     /// declaring directory but repeats a protected component.
     fn location(self, path: &Path) -> Option<Arc<DirectoryOrigin>> {
+        if self.components.is_empty() {
+            return None;
+        }
         let url = SafeUrl::from_file_path(path).ok()?;
         let declaration = self.apply(url.as_str().to_owned());
         Some(Arc::new(DirectoryOrigin {

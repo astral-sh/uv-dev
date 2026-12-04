@@ -882,6 +882,81 @@ fn non_project_default_groups_in_lockfile() -> Result<()> {
     Ok(())
 }
 
+/// Validation reads supplied dependency locations before loading their local metadata.
+#[cfg(unix)]
+#[test]
+fn metadata_free_local_supplied_requirement() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    uv_test::make_project(
+        context.temp_dir.path(),
+        "parent",
+        indoc! {r#"
+            dependencies = ["member @ file://${PROJECT_ROOT}/tree?owner/member"]
+
+            [[tool.uv.dependency-metadata]]
+            name = "member"
+            version = "0.1.0"
+            requires-dist = ["leaf @ file://${PROJECT_ROOT}/other/tree%3Fowner/leaf?private"]
+        "#},
+    )?;
+    uv_test::make_project(
+        context.temp_dir.child("tree?owner/member").path(),
+        "member",
+        r#"dynamic = ["dependencies"]"#,
+    )?;
+    uv_test::make_project(
+        context
+            .temp_dir
+            .child("other/tree?owner/leaf?private")
+            .path(),
+        "leaf",
+        "",
+    )?;
+    let args = ["--offline", "--preview-features", "lock-without-metadata"];
+    context.lock().args(args).assert().success();
+
+    uv_snapshot!(context.filters(), context.lock().args(args).arg("--locked")
+        .env("RUST_LOG", "uv_distribution::source=debug,uv_lock_operations::validated_lock=debug"), @r#"
+    exit_code: 0 (success)
+    ----- stderr -----
+    DEBUG Found static `requires-dist` for: [TEMP_DIR]/
+    DEBUG No static `requires-dist` available for: file://${PROJECT_ROOT}/tree?************ (DynamicField("dependencies"))
+    DEBUG Found static `requires-dist` for: file://${PROJECT_ROOT}/other/************/leaf?*******
+    DEBUG Existing `uv.lock` satisfies workspace requirements
+    Resolved 3 packages in [TIME]
+    "#);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn supplied_local_requirement_removed_from_lock() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    uv_test::make_project(
+        context.temp_dir.path(),
+        "parent",
+        indoc! {r#"
+            [[tool.uv.dependency-metadata]]
+            name = "parent"
+            version = "0.1.0"
+            requires-dist = ["leaf @ file://${PROJECT_ROOT}/leaf?private"]
+        "#},
+    )?;
+    uv_test::make_project(context.temp_dir.child("leaf?private").path(), "leaf", "")?;
+    context.lock().arg("--offline").assert().success();
+
+    uv_snapshot!(context.filters(), context.lock().args(["--offline", "--locked"]), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
+      cause: Requirements for `parent==0.1.0` differ; removed: leaf @ file://${PROJECT_ROOT}/leaf
+
+    hint: To update the lockfile, run `uv lock`.
+    "#);
+    Ok(())
+}
+
 /// A metadata-free lock records group requirements without an explicit manifest parent table.
 #[test]
 fn metadata_free_group_python_requirements_in_lockfile() -> Result<()> {

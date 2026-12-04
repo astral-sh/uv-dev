@@ -265,7 +265,13 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
         hashes: MetadataHashPolicy<'_>,
     ) -> Result<ArchiveMetadata, Error> {
         match dist {
-            Dist::Built(built) => self.get_wheel_metadata(built, hashes).await,
+            Dist::Built(built) => {
+                let mut archive = self.get_wheel_metadata(built, hashes).await?;
+                archive.metadata = archive
+                    .metadata
+                    .with_requirement_origins(&self.workspace_cache().for_distribution(dist));
+                Ok(archive)
+            }
             Dist::Source(source) => {
                 self.build_wheel_metadata(&BuildableSource::Dist(source), hashes)
                     .await
@@ -769,6 +775,8 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
         source: &BuildableSource<'_>,
         hashes: MetadataHashPolicy<'_>,
     ) -> Result<ArchiveMetadata, Error> {
+        let workspace_cache = self.workspace_cache().for_source(source);
+
         // If the metadata was provided by the user directly, prefer it.
         if let Some(dist) = source.as_dist() {
             if let Some(metadata) = self.dependency_metadata(dist.name(), dist.version()) {
@@ -776,7 +784,9 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
                 // commits.
                 self.builder.resolve_revision(source, &self.client).await?;
 
-                return Ok(Metadata::from_dependency_metadata(metadata).into());
+                return Ok(Metadata::from_dependency_metadata(metadata)
+                    .with_requirement_origins(&workspace_cache)
+                    .into());
             }
         }
 
@@ -806,8 +816,6 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             .download_and_build_metadata(source, build_hash_policy, &self.client)
             .boxed_local()
             .await?;
-
-        let workspace_cache = self.workspace_cache().for_source(source);
 
         // This also handles external dependencies, so force relative paths by default.
         // For explicit inputs and current project/workspace metadata, this is later overridden with
