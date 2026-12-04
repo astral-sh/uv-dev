@@ -161,6 +161,15 @@ impl From<&Interpreter> for PythonReport {
 }
 
 impl PythonReport {
+    /// The version reported by the interpreter.
+    pub fn version(&self) -> &StringVersion {
+        &self.version
+    }
+    /// The implementation reported by the interpreter.
+    pub fn implementation(&self) -> &LenientImplementationName {
+        &self.implementation
+    }
+
     /// Return the path to the Python executable.
     fn path(&self) -> &Path {
         self.path.as_ref()
@@ -1574,6 +1583,11 @@ impl From<&PythonEnvironment> for EnvironmentReport {
 }
 
 impl EnvironmentReport {
+    /// The interpreter in this environment.
+    pub fn python(&self) -> &PythonReport {
+        &self.python
+    }
+
     pub fn path(&self) -> &Path {
         self.path.as_ref()
     }
