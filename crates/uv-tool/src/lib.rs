@@ -10,8 +10,8 @@ use tracing::{debug, warn};
 
 use uv_cache::Cache;
 use uv_dirs::user_executable_directory;
-use uv_fs::{LockedFile, LockedFileError, LockedFileMode, Simplified};
-use uv_install_wheel::read_record;
+use uv_fs::{LockedFile, LockedFileError, LockedFileMode, Simplified, normalize_path_under};
+use uv_install_wheel::read_verbatim_record;
 use uv_installer::SitePackages;
 use uv_normalize::PackageName;
 use uv_pep440::Version;
@@ -430,33 +430,21 @@ pub fn entrypoint_paths(
     );
 
     // Read the RECORD file.
-    let record = read_record(File::open(dist_info_path.join("RECORD"))?)?;
-
-    // The RECORD file uses relative paths, so we're looking for the relative path to be a prefix.
-    let layout = site_packages.interpreter().layout();
-    let script_relative = pathdiff::diff_paths(&layout.scheme.scripts, &layout.scheme.purelib)
-        .ok_or_else(|| {
-            io::Error::other(format!(
-                "Could not find relative path for: {}",
-                layout.scheme.scripts.simplified_display()
-            ))
-        })?;
+    let record = read_verbatim_record(File::open(dist_info_path.join("RECORD"))?);
 
     // Identify any installed binaries (both entrypoints and scripts from the `.data` directory).
+    let layout = site_packages.interpreter().layout();
     let mut entrypoints = vec![];
     for entry in record {
-        let relative_path = PathBuf::from(&entry.path);
-        let Ok(path_in_scripts) = relative_path.strip_prefix(&script_relative) else {
+        // Installed paths can be absolute or relative to the site-packages directory.
+        let path = layout.scheme.purelib.join(entry?.path);
+        let Some(path) = normalize_path_under(path, &layout.scheme.scripts) else {
             continue;
         };
-
-        let absolute_path = layout.scheme.scripts.join(path_in_scripts);
-        let script_name = relative_path
-            .file_name()
-            .and_then(|filename| filename.to_str())
-            .map(ToString::to_string)
-            .unwrap_or(entry.path);
-        entrypoints.push((script_name, absolute_path));
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        entrypoints.push((name.to_owned(), path));
     }
 
     Ok(entrypoints)
