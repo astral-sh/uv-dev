@@ -25,7 +25,7 @@ impl RequirementsInput {
         std::fmt::from_fn(|f| match self {
             Self::Stdin => f.write_str("-"),
             Self::Local(path) => path.user_display().fmt(f),
-            Self::Remote(url) => url.fmt(f),
+            Self::Remote(url) => url.to_report_url().fmt(f),
         })
     }
 

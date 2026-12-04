@@ -16,6 +16,7 @@ use uv_distribution_types::{
     Index, IndexLocations, IndexUrl, IndexUrlError, MinimumLibcVersion, Origin,
     PackageConfigSettings, PipExtraIndex, PipFindLinks, PipIndex, ProxyIndex, StaticMetadata,
 };
+use uv_distribution_types::{RequirementsInput, SettingSource, Sourced};
 use uv_install_wheel::LinkMode;
 use uv_macros::{CombineOptions, DeserializeUntagged, OptionsMetadata};
 use uv_normalize::{ExtraName, PackageName, PipGroupName};
@@ -238,6 +239,30 @@ impl Options {
                 for index_url in extra_index_urls {
                     index_url.try_set_origin(origin);
                 }
+            }
+        }
+        self
+    }
+
+    /// Attach configuration locations before options from different files are combined.
+    #[must_use]
+    pub fn with_config_source(mut self, input: &RequirementsInput, prefix: &str) -> Self {
+        let source = |key: &str| SettingSource::Configuration {
+            input: input.clone(),
+            key: format!("{prefix}{key}"),
+        };
+        if let Some(no_index) = &mut self.top_level.no_index {
+            no_index.set_source(source("no-index"));
+        }
+        if let Some(pip) = &mut self.pip {
+            if let Some(no_index) = &mut pip.no_index {
+                no_index.set_source(source("pip.no-index"));
+            }
+            if let Some(require_hashes) = &mut pip.require_hashes {
+                require_hashes.set_source(source("pip.require-hashes"));
+            }
+            if let Some(verify_hashes) = &mut pip.verify_hashes {
+                verify_hashes.set_source(source("pip.verify-hashes"));
             }
         }
         self
@@ -563,7 +588,7 @@ pub struct InstallerOptions {
     proxy_index: Option<Vec<ProxyIndex>>,
     index_url: Option<PipIndex>,
     extra_index_url: Option<Vec<PipExtraIndex>>,
-    no_index: Option<bool>,
+    no_index: Option<Sourced<bool>>,
     find_links: Option<Vec<PipFindLinks>>,
     index_strategy: Option<IndexStrategy>,
     keyring_provider: Option<KeyringProviderType>,
@@ -591,7 +616,7 @@ pub struct IndexOptions {
     pub saved_proxy_index: Option<Vec<ProxyIndex>>,
     pub index_url: Option<PipIndex>,
     pub extra_index_url: Option<Vec<PipExtraIndex>>,
-    pub no_index: Option<bool>,
+    pub no_index: Option<Sourced<bool>>,
     pub find_links: Option<Vec<PipFindLinks>>,
 }
 
@@ -631,7 +656,7 @@ impl IndexOptions {
             .chain(index_url.into_iter().map(Index::from))
             .chain(requirements)
             .collect();
-        if !no_index {
+        if !*no_index.value() {
             apply_artifact_base_urls(&mut indexes)?;
         }
         if default_index_is_proxy()? {
@@ -943,7 +968,7 @@ pub struct ResolverInstallerSchema {
             no-index = true
         "#
     )]
-    pub no_index: Option<bool>,
+    pub no_index: Option<Sourced<bool>>,
     /// Locations to search for candidate distributions, in addition to those found in the registry
     /// indexes.
     ///
@@ -1607,7 +1632,7 @@ pub struct PipOptions {
             no-index = true
         "#
     )]
-    pub no_index: Option<bool>,
+    pub no_index: Option<Sourced<bool>>,
     /// Locations to search for candidate distributions, in addition to those found in the registry
     /// indexes.
     ///
@@ -2208,7 +2233,7 @@ pub struct PipOptions {
             require-hashes = true
         "#
     )]
-    pub require_hashes: Option<bool>,
+    pub require_hashes: Option<Sourced<bool>>,
     /// Validate any hashes provided in the requirements file.
     ///
     /// Unlike `--require-hashes`, `--verify-hashes` does not require that all requirements have
@@ -2221,7 +2246,7 @@ pub struct PipOptions {
             verify-hashes = true
         "#
     )]
-    pub verify_hashes: Option<bool>,
+    pub verify_hashes: Option<Sourced<bool>>,
     /// Ignore the `tool.uv.sources` table when resolving dependencies. Used to lock against the
     /// standards-compliant, publishable package metadata, as opposed to using any local or Git
     /// sources.
@@ -2368,7 +2393,7 @@ pub struct ToolOptions {
     proxy_index: Option<Vec<ProxyIndex>>,
     index_url: Option<PipIndex>,
     extra_index_url: Option<Vec<PipExtraIndex>>,
-    no_index: Option<bool>,
+    no_index: Option<Sourced<bool>>,
     find_links: Option<Vec<PipFindLinks>>,
     index_strategy: Option<IndexStrategy>,
     keyring_provider: Option<KeyringProviderType>,
@@ -2404,7 +2429,7 @@ pub struct ToolOptionsWire {
     proxy_index: Option<Vec<ProxyIndex>>,
     index_url: Option<PipIndex>,
     extra_index_url: Option<Vec<PipExtraIndex>>,
-    no_index: Option<bool>,
+    no_index: Option<Sourced<bool>>,
     find_links: Option<Vec<PipFindLinks>>,
     index_strategy: Option<IndexStrategy>,
     keyring_provider: Option<KeyringProviderType>,
@@ -2670,7 +2695,7 @@ struct OptionsWire {
     proxy_index: Option<Vec<ProxyIndex>>,
     index_url: Option<PipIndex>,
     extra_index_url: Option<Vec<PipExtraIndex>>,
-    no_index: Option<bool>,
+    no_index: Option<Sourced<bool>>,
     find_links: Option<Vec<PipFindLinks>>,
     index_strategy: Option<IndexStrategy>,
     keyring_provider: Option<KeyringProviderType>,

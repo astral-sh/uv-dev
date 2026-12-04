@@ -3,7 +3,7 @@ use std::env;
 
 use thiserror::Error;
 use uv_distribution_types::{
-    Index, IndexLocations, IndexName, IndexUrl, Origin, ProxyIndex, ProxyIndexConfigError,
+    Index, IndexLocations, IndexName, IndexUrl, Origin, ProxyIndex, ProxyIndexConfigError, Sourced,
 };
 use uv_pep508::VerbatimUrl;
 use uv_redacted::policy::Stripped;
@@ -111,7 +111,7 @@ impl PipIndexOptions {
         index_url: Option<IndexUrl>,
         extra_index_urls: Vec<IndexUrl>,
         find_links: Vec<IndexUrl>,
-        no_index: bool,
+        no_index: impl Into<Sourced<bool>>,
     ) -> Result<IndexLocations, IndexSettingsError> {
         let indexes: Vec<_> = extra_index_urls
             .into_iter()
@@ -130,7 +130,7 @@ impl PipIndexOptions {
                 .find_links
                 .get_or_insert_default()
                 .extend(flat_index.map(Into::into));
-            options.no_index = Some(options.no_index.unwrap_or_default() || no_index);
+            options.no_index = Some(options.no_index.unwrap_or_default().or(no_index.into()));
             return options.into_index_locations(indexes);
         }
         Ok(self
