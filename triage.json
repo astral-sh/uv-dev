@@ -1,0 +1,67 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 8217,
+        "title": "Notify users when a new Python patch version is available",
+        "url": "https://github.com/astral-sh/uv/issues/8217",
+        "state": "open",
+        "reason": "The motivating example is a CPython security patch, but the requested trigger is a newer patch release becoming available, not whether the interpreter selected for a command is affected by a specific advisory."
+      },
+      {
+        "kind": "issue",
+        "number": 23224,
+        "title": "Audit installed Python version(s) for vulnerabilities",
+        "url": "https://github.com/astral-sh/uv/issues/23224",
+        "state": "open",
+        "reason": "The same eMudhra incident prompted this proposal to audit the current or installed managed interpreters on demand. It does not ask for an automatic warning during ordinary interpreter selection."
+      },
+      {
+        "kind": "issue",
+        "number": 16616,
+        "title": "Add a hint when a stable version of Python is available",
+        "url": "https://github.com/astral-sh/uv/issues/16616",
+        "state": "closed",
+        "reason": "Asks for a hint when a command such as uv run uses a prerelease and a stable build is available. It is a precedent for a selection-time warning, not a security check."
+      },
+      {
+        "kind": "pull_request",
+        "number": 16619,
+        "title": "Warn on managed prerelease interpreters when a stable build is available",
+        "url": "https://github.com/astral-sh/uv/pull/16619",
+        "state": "merged",
+        "reason": "Implements astral-sh/uv#16616 in interpreter discovery. It warns only about managed prereleases with a matching stable build, not affected stable releases."
+      },
+      {
+        "kind": "pull_request",
+        "number": 22938,
+        "title": "Sync latest Python releases, Python 3.11.18, 3.12.16, 3.13.18, 3.14.10, 3.15.2",
+        "url": "https://github.com/astral-sh/uv/pull/22938",
+        "state": "merged",
+        "reason": "Added the CPython releases that block the compromised intermediates to uv’s managed download catalog in 0.13.6. It did not add a warning when an older interpreter is selected."
+      },
+      {
+        "kind": "pull_request",
+        "number": 22777,
+        "title": "Update rustls-webpki after the eMudhra incident",
+        "url": "https://github.com/astral-sh/uv/pull/22777",
+        "state": "merged",
+        "reason": "Rejects certificate chains containing the compromised keys in uv’s own Rust TLS stack. It does not change the selected interpreter’s ssl behavior or add a warning about it."
+      },
+      {
+        "kind": "issue",
+        "number": 1171,
+        "title": "Warn the user when they select an eMudhra-able uv version",
+        "url": "https://github.com/astral-sh/setup-uv/issues/1171",
+        "state": "open",
+        "reason": "The companion request targets the uv executable selected by the GitHub Action, not the Python interpreter selected by uv."
+      }
+    ],
+    "search_scope": "Used authenticated gh to search astral-sh/uv’s open and closed issues and open, closed, and merged pull requests. Literal searches covered eMudhra, intermediate CAs, CPython patch versions, CVE-2026-115557, and the upstream tracker identifier. Conceptual searches covered interpreter selection warnings, patch and stable-release notifications, on-demand interpreter audits, and blocking affected versions. Fix-oriented checks covered managed-build updates, bundled roots, and Rust TLS certificate rejection. Checked the recent pull request index, release notes, candidate comments, and linked fixes. Ruled out astral-sh/uv#22789 (Docker base-image CA bundle), astral-sh/uv#23269 and astral-sh/uv#23302 (additional eMudhra certificates in uv’s bundle), and astral-sh/uv#18506 (dependency-audit roadmap)."
+  },
+  "type": "enhancement",
+  "type_reason": "The issue requests a new non-blocking security warning after uv selects an interpreter. It does not establish incorrect selection, a failure in uv’s own TLS validation, or a regression in an existing warning. Patch-availability notices, on-demand audits, and managed-prerelease hints have different triggers and do not already track this advisory-specific warning.",
+  "summary": "The closest work covers patch notifications, on-demand interpreter audits, and an existing selection-time hint for managed prereleases. uv already offers managed builds with the CPython fix, but no existing item tracks warning when a command selects an affected interpreter.",
+  "draft_response": "uv 0.13.6 added managed builds for the CPython releases that block the compromised intermediates (astral-sh/uv#22938), but that doesn’t warn when a command selects an affected interpreter. I’d start with a non-blocking warning after selection. The next step is to define which builds we can reliably identify as affected, including how to handle fixes backported by system distributors. In the meantime, you can use `uv python upgrade` for managed CPython and update any exact patch pin separately."
+}
