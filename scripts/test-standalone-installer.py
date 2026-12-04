@@ -96,6 +96,20 @@ def run_round_trip(
     )
     assert bad.returncode and b"checksum mismatch" in bad.stderr, bad
     assert receipt.read_bytes() == before
+    shared = Path(env["XDG_CONFIG_HOME"]) / "uv" / "uv-receipt.json"
+    shared.parent.mkdir(parents=True, exist_ok=True)
+    other = json.loads(before)
+    other["install_prefix"] = str(uv.parent.parent / "other install")
+    shared.write_text(json.dumps(other))
+    blocked = subprocess.run(
+        [uv, "self", "update", LEGACY], env=env, capture_output=True, check=False
+    )
+    assert (
+        blocked.returncode and b"belongs to another installation" in blocked.stderr
+    ), blocked
+    assert json.loads(shared.read_text()) == other and receipt.read_bytes() == before
+    shared.unlink()
+
     # Only the candidate release has an installer on the local mirror. The
     # released updater needs it on the return trip to the candidate version.
     enterprise = {**env, "UV_INSTALLER_GHE_BASE_URL": env["UV_ASTRAL_MIRROR_URL"]}
@@ -112,7 +126,9 @@ def run_round_trip(
             ).strip()
             == tag
         )
-        assert not json.loads(receipt.read_text())["modify_path"]
+        active, obsolete = (shared, receipt) if tag == LEGACY else (receipt, shared)
+        assert not json.loads(active.read_text())["modify_path"]
+        assert not obsolete.exists()
 
 
 def archive_hashes(path: Path) -> dict[str, str]:
@@ -190,7 +206,7 @@ def exercise(
     legacy.write_text(other_receipt)
     config = root / "config"
     directory = root / "user's binaries"
-    receipt = config / "uv" / "uv-receipt.json"
+    receipt = directory / ".uv-receipt.json"
     env = {
         k: v
         for k, v in os.environ.items()

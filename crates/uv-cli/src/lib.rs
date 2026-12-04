@@ -654,7 +654,6 @@ pub struct SelfNamespace {
 #[derive(Subcommand)]
 pub enum SelfCommand {
     /// Install the current standalone distribution.
-    #[command(hide = true)]
     Install(SelfInstallArgs),
     /// Update uv.
     Update(SelfUpdateArgs),
@@ -670,6 +669,10 @@ pub enum SelfCommand {
 
 #[derive(Args, Debug)]
 pub struct SelfInstallArgs {
+    /// Print the receipt filename used by this distribution for standalone updates.
+    #[arg(long, hide = true)]
+    pub print_receipt_name: bool,
+
     /// The directory in which to install the executables.
     #[arg(long, value_hint = ValueHint::DirPath)]
     pub install_dir: Option<PathBuf>,

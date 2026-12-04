@@ -11,6 +11,7 @@ fn install_standalone_distribution() -> Result<()> {
     uv_snapshot!(context.filters(), context.command()
         .args(["self", "install", "--install-dir"])
         .arg(bin.path())
+        .env("CARGO_HOME", bin.path())
         .env("UV_NO_MODIFY_PATH", "1")
         .env("AXOUPDATER_CONFIG_PATH", config.path()), @r"
     exit_code: 0 (success)
@@ -27,7 +28,7 @@ fn install_standalone_distribution() -> Result<()> {
         .assert(predicates::path::is_file());
     #[cfg(windows)]
     bin.child("uvw.exe").assert(predicates::path::is_file());
-    let receipt: serde_json::Value = serde_json::from_str(&context.read("config/uv-receipt.json"))?;
+    let receipt: serde_json::Value = serde_json::from_str(&context.read("bin/.uv-receipt.json"))?;
     assert_eq!(receipt["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(receipt["provider"]["source"], "uv");
     assert_eq!(receipt["modify_path"], false);
@@ -85,8 +86,7 @@ fn occupied_companion_path() -> Result<()> {
     error: Cannot replace `[TEMP_DIR]/bin/uvx`: expected an executable file
     ");
     uv.assert("previous");
-    config
-        .child("uv-receipt.json")
+    bin.child(".uv-receipt.json")
         .assert(predicates::path::missing());
     Ok(())
 }
