@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use fs_err as fs;
@@ -9,7 +9,7 @@ use itertools::Itertools;
 use rustc_hash::FxHashMap;
 use tracing::{debug, instrument};
 
-use uv_distribution_filename::WheelFilename;
+use uv_distribution_filename::WheelSource;
 use uv_fs::Simplified;
 use uv_fs::link::{CopyLocks, LinkOptions, OnExistingDirectory, link_dir};
 use uv_preview::{Preview, PreviewFeature};
@@ -20,6 +20,9 @@ use crate::wheel::ValidatedWheel;
 
 pub use uv_fs::link::LinkMode;
 
+/// One source shared by all of the wheel's registered paths.
+type SharedWheel = Arc<WheelSource<'static>>;
+
 /// Shared state for concurrent wheel installations.
 #[derive(Debug, Default)]
 pub struct InstallState {
@@ -27,7 +30,7 @@ pub struct InstallState {
     locks: CopyLocks,
     /// Top level files and directories in site-packages, stored as relative path, and wheels they
     /// are from, with the absolute paths in the unpacked wheel.
-    site_packages_paths: Mutex<FxHashMap<PathBuf, BTreeSet<(WheelFilename, PathBuf)>>>,
+    site_packages_paths: Mutex<FxHashMap<PathBuf, BTreeSet<(SharedWheel, PathBuf)>>>,
     /// Preview settings for feature flags.
     preview: Preview,
 }
@@ -53,7 +56,7 @@ impl InstallState {
     ///
     /// The first non-self argument is the target path relative to site-packages, the second is the
     /// source path in the unpacked wheel.
-    fn register_installed_path(&self, relative: &Path, absolute: &Path, wheel: &WheelFilename) {
+    fn register_installed_path(&self, relative: &Path, absolute: &Path, wheel: &SharedWheel) {
         debug_assert!(!relative.is_absolute());
         debug_assert!(absolute.is_absolute());
 
@@ -128,7 +131,7 @@ impl InstallState {
             if file_type.is_file() {
                 // Handle conflicts between files directly in site-packages without a module
                 // directory enclosing them.
-                let files: BTreeSet<(&WheelFilename, u64)> = wheels
+                let files: BTreeSet<(&SharedWheel, u64)> = wheels
                     .iter()
                     .map(|(wheel, absolute)| Ok((wheel, absolute.metadata()?.len())))
                     .collect::<Result<_, io::Error>>()?;
@@ -157,14 +160,14 @@ impl InstallState {
     /// Returns `true` if a warning was emitted.
     fn warn_directory_conflict(
         directory: &Path,
-        wheels: &BTreeSet<(WheelFilename, PathBuf)>,
+        wheels: &BTreeSet<(SharedWheel, PathBuf)>,
     ) -> Result<bool, io::Error> {
         // The files in the directory, as paths relative to the site-packages, with their origin and
         // size.
-        let mut files: BTreeMap<PathBuf, BTreeSet<(&WheelFilename, u64)>> = BTreeMap::default();
+        let mut files: BTreeMap<PathBuf, BTreeSet<(&SharedWheel, u64)>> = BTreeMap::default();
         // The directories in the directory, as paths relative to the site-packages, with their
         // origin and absolute path.
-        let mut subdirectories: BTreeMap<PathBuf, BTreeSet<(WheelFilename, PathBuf)>> =
+        let mut subdirectories: BTreeMap<PathBuf, BTreeSet<(SharedWheel, PathBuf)>> =
             BTreeMap::default();
 
         // Read the shared directory in each unpacked wheel.
@@ -215,7 +218,7 @@ impl InstallState {
     /// It's unlikely that two modules overlap with different contents but their files all have
     /// the same length, so we use this heuristic in this performance critical path to avoid
     /// reading potentially large files.
-    fn warn_file_conflict(file: &Path, file_wheels: &BTreeSet<(&WheelFilename, u64)>) -> bool {
+    fn warn_file_conflict(file: &Path, file_wheels: &BTreeSet<(&SharedWheel, u64)>) -> bool {
         let Some((_, file_len)) = file_wheels.first() else {
             debug_assert!(false, "Always at least one element");
             return false;
@@ -229,8 +232,9 @@ impl InstallState {
 
         let packages = file_wheels
             .iter()
-            .map(|(wheel_filename, _file_len)| {
-                format!("* {} ({})", wheel_filename.name, wheel_filename)
+            .map(|(source, _file_len)| match source.visible() {
+                Some(filename) => format!("* {} ({filename})", filename.name),
+                None => format!("* {source}"),
             })
             .join("\n");
         warn_user!(
@@ -255,7 +259,7 @@ pub(crate) fn link_wheel_files(
     site_packages: impl AsRef<Path>,
     wheel: &ValidatedWheel<'_>,
     state: &InstallState,
-    filename: &WheelFilename,
+    filename: WheelSource<'_>,
 ) -> Result<(), Error> {
     let wheel = wheel.as_path();
     let site_packages = site_packages.as_ref();
@@ -305,13 +309,14 @@ fn update_site_packages_mtime(site_packages: &Path) {
 fn register_installed_paths(
     wheel: &Path,
     state: &InstallState,
-    filename: &WheelFilename,
+    filename: WheelSource<'_>,
 ) -> Result<(), Error> {
+    let filename = Arc::new(filename.into_owned());
     for entry in fs::read_dir(wheel)? {
         let entry = entry?;
         let path = entry.path();
         let relative = PathBuf::from(entry.file_name());
-        state.register_installed_path(&relative, &path, filename);
+        state.register_installed_path(&relative, &path, &filename);
     }
     Ok(())
 }
