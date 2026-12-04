@@ -2164,55 +2164,45 @@ fn create_venv_powershell_unc() -> Result<()> {
     Ok(())
 }
 
-/// Check that the activate script still works with the path contains an apostrophe.
+/// Bash must preserve quotes when sourcing the script and command substitutions
+/// when drawing the prompt, even if prompt expansion is enabled after activation.
 #[test]
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "linux")] // ${PS1@P} requires Bash 4.4 or newer.
 fn create_venv_apostrophe() {
-    use std::env;
-    use std::ffi::OsString;
-    use std::io::Write;
-    use std::process::Command;
-    use std::process::Stdio;
-
     let context = uv_test::test_context_with_versions!(&["3.12"]);
 
     let venv_dir = context.temp_dir.join("Testing's");
 
     uv_snapshot!(context.filters(), context.venv()
         .arg(&venv_dir)
-        .arg("--python")
-        .arg("3.12"), @"
+        .args(["--prompt", r#"Sam's "env" \$ $(printf expanded) `printf expanded`"#]), @"
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
     Creating virtual environment at: Testing's
     Activate with: source 'Testing'\"'\"'s/[BIN]/activate'
-    "
-    );
+    ");
 
-    // One of them should be commonly available on a linux developer machine, if not, we have to
-    // extend the fallbacks.
-    let shell = env::var_os(EnvVars::SHELL).unwrap_or(OsString::from("bash"));
-    let mut child = Command::new(shell)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+    uv_snapshot!(context.filters(), context.external_command("bash")
         .current_dir(&venv_dir)
-        .spawn()
-        .expect("Failed to spawn shell script");
-
-    let mut stdin = child.stdin.take().expect("Failed to open stdin");
-    std::thread::spawn(move || {
-        stdin
-            .write_all(". bin/activate && python -c 'import sys; print(sys.prefix)'".as_bytes())
-            .expect("Failed to write to stdin");
-    });
-
-    let output = child.wait_with_output().expect("Failed to read stdout");
-
-    assert!(output.status.success(), "{output:?}");
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(stdout.trim(), venv_dir.to_string_lossy());
+        .arg("-c")
+        .arg(indoc! {r#"
+            PS1=original
+            shopt -u promptvars
+            . bin/activate
+            python -c 'import sys; print(sys.prefix)'
+            shopt -s promptvars
+            printf '%s\n' "$VIRTUAL_ENV_PROMPT" "${PS1@P}"
+            deactivate
+            printf '%s\n' "$PS1"
+        "#}), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    [TEMP_DIR]/Testing's
+    Sam's "env" \$ $(printf expanded) `printf expanded`
+    (Sam's "env" \$ $(printf expanded) `printf expanded`) original
+    original
+    "#);
 }
 
 /// cmd expands percent signs even in quotes. The prompt also has its own dollar escapes.
@@ -2265,6 +2255,41 @@ fn create_venv_apostrophe_bat() -> Result<()> {
     "build ^ & tools!"
     "#);
     Ok(())
+}
+
+/// zsh can evaluate glob qualifiers in assignments and expand the prompt again
+/// each time it is displayed.
+#[test]
+#[cfg(target_os = "macos")] // zsh ships with macOS.
+fn activate_zsh_prompt() {
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    context
+        .venv()
+        .args(["--no-relocatable", "--prompt", "%n!$(printf expanded)"])
+        .arg(".(e[print expanded])")
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.external_command("zsh")
+        .arg("-fc")
+        .arg(indoc! {r#"
+            psvar=(original)
+            PS1='%-1v'
+            setopt globassign globsubst
+            . './.(e[print expanded])/bin/activate'
+            print -r -- "${(%%)PS1}"
+            psvar=(updated)
+            setopt promptsubst promptbang
+            print -r -- "${(%%)PS1}"
+            deactivate
+            print -r -- "${(%%)PS1}" "${psvar[@]}"
+        "#}), @r"
+    exit_code: 0 (success)
+    ----- stdout -----
+    (%n!$(printf expanded)) original
+    (%n!$(printf expanded)) updated
+    updated updated
+    ");
 }
 
 /// Xonsh expands variables when it reads PATH, even if the path was quoted on assignment.

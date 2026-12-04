@@ -101,6 +101,7 @@ deactivate () {
         export PS1
         unset _OLD_VIRTUAL_PS1
     fi
+    unset _VIRTUAL_PS1_PROMPT
     unset VIRTUAL_ENV
     unset VIRTUAL_ENV_PROMPT
     if [ ! "${1-}" = "nondestructive" ] ; then
@@ -120,9 +121,8 @@ _OLD_VIRTUAL_PATH="$PATH"
 PATH="$VIRTUAL_ENV/{{ BIN_NAME }}:$PATH"
 export PATH
 
-if [ "x{{ VIRTUAL_PROMPT }}" != x ] ; then
-    VIRTUAL_ENV_PROMPT="{{ VIRTUAL_PROMPT }}"
-else
+VIRTUAL_ENV_PROMPT={{ VIRTUAL_PROMPT }}
+if [ -z "$VIRTUAL_ENV_PROMPT" ]; then
     # Command substitution would strip trailing newlines from the name.
     VIRTUAL_ENV_PROMPT="${VIRTUAL_ENV%/}"
     VIRTUAL_ENV_PROMPT="${VIRTUAL_ENV_PROMPT##*/}"
@@ -137,7 +137,32 @@ fi
 
 if [ -z "${VIRTUAL_ENV_DISABLE_PROMPT-}" ] ; then
     _OLD_VIRTUAL_PS1="${PS1-}"
-    PS1="(${VIRTUAL_ENV_PROMPT}) ${PS1-}"
+    # Shells can expand PS1 again each time they display it. Keep substitutions
+    # out of the prompt source even if expansion is currently disabled.
+    if [ -n "${ZSH_VERSION-}" ] && [[ -o promptpercent ]]; then
+        # zsh expands percent escapes after optional substitution and history
+        # number expansion. %1<<...%<< keeps the last character whether or not
+        # the earlier pass consumed its escape. Leave the theme's psvar alone.
+        _UV_PROMPT="${VIRTUAL_ENV_PROMPT//\%/%%}"
+        _UV_PROMPT="${_UV_PROMPT//!/%1<<!!%<<}"
+        _UV_PROMPT="${_UV_PROMPT//\\/%1<<\\\\%<<}"
+        _UV_PROMPT="${_UV_PROMPT//\$/%1<<\\\$%<<}"
+        _UV_PROMPT="${_UV_PROMPT//\`/%1<<\\\`%<<}"
+        PS1="($_UV_PROMPT) ${PS1-}"
+        unset _UV_PROMPT
+    elif [ -n "${KSH_VERSION-}" ] && [ "${KSH_VERSION#*93}" != "$KSH_VERSION" ]; then
+        # ksh93 expands ! to the history number after parameter expansion.
+        _VIRTUAL_PS1_PROMPT="${VIRTUAL_ENV_PROMPT//!/!!}"
+        PS1='(${_VIRTUAL_PS1_PROMPT-${VIRTUAL_ENV_PROMPT}}) '"${PS1-}"
+    elif [ -n "${BASH_VERSION-}" ] && [[ "$VIRTUAL_ENV_PROMPT" != *['$\`']* ]]; then
+        # Bash expands ! in POSIX mode. Its octal escape also works with promptvars off.
+        PS1="(${VIRTUAL_ENV_PROMPT//!/\\041}) ${PS1-}"
+    else
+        case "$VIRTUAL_ENV_PROMPT" in
+            *['$\`!']*) PS1='(${VIRTUAL_ENV_PROMPT}) '"${PS1-}" ;;
+            *) PS1="(${VIRTUAL_ENV_PROMPT}) ${PS1-}" ;;
+        esac
+    fi
     export PS1
 fi
 

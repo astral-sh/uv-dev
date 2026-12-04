@@ -60,7 +60,7 @@ pub(crate) fn write(
     write_script!(
         "activate",
         "VIRTUAL_ENV_DIR" => &directory("''", quote_posix),
-        "VIRTUAL_PROMPT" => prompt,
+        "VIRTUAL_PROMPT" => &quote_posix(prompt),
     );
 
     // csh has no way to determine its own script location.
