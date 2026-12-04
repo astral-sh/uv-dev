@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "On Linux x86-64 with the installed uv 0.13.12 and CPython 3.12.3, I created a standalone pyproject.toml with requires-python = \">=3.9\" and a multiline [project].dependencies array containing \"idna\", followed by \"iniconfig\"  # needed for config with no final comma. With configuration disabled, a temporary cache, and offline mode, `uv add --frozen --verbose sniffio` exited 0 and appended sniffio, but moved the comment from iniconfig to idna. This matches the reported result on macOS arm64 with uv 0.13.13. Adding a comma after iniconfig before appending, or prepending anyio instead, kept the comment on iniconfig. Updating an existing final optional dependency without a comma also kept its comment, distinguishing this append bug from astral-sh/uv#21006. The issue-context README records the fixture, results, and nearby test coverage."
+}
