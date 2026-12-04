@@ -3091,6 +3091,22 @@ fn install_git_public_https() {
     context.assert_installed("uv_public_pypackage", "0.1.0");
 }
 
+#[test]
+#[cfg(feature = "test-git")]
+fn install_unnamed_git_wheel() {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION);
+    let url = "git+https://github.com/astral-sh/archive-in-git-test.git@bb7ce6abf9f90544767701de5b7b0c7802dc642b#path=archives/iniconfig-2.0.0-py3-none-any.whl";
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(url), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + iniconfig==2.0.0 (from git+https://github.com/astral-sh/archive-in-git-test.git@bb7ce6abf9f90544767701de5b7b0c7802dc642b#path=archives/iniconfig-2.0.0-py3-none-any.whl)
+    ");
+}
+
 /// Install a package from a Git workspace subdirectory with a workspace build requirement.
 #[test]
 #[cfg(feature = "test-git")]
