@@ -7,7 +7,7 @@ use rustc_hash::FxHashMap;
 use tracing::debug;
 
 use uv_cache::Cache;
-use uv_distribution_types::{DependencyMetadata, Diagnostic, Name};
+use uv_distribution_types::{DependencyMetadata, Diagnostic, InstalledDistError, Name};
 use uv_fs::Simplified;
 use uv_installer::SitePackages;
 use uv_normalize::PackageName;
@@ -111,7 +111,7 @@ pub fn pip_show(
     // a different set of requirements and contribute to a requested package's consumers.
     let mut distributions = Vec::with_capacity(required_by.len());
     for installed in site_packages.iter() {
-        let metadata = installed.read_metadata().ok();
+        let metadata = optional_metadata(installed.read_metadata())?;
         if required_by.contains_key(installed.name()) {
             distributions.push((installed, metadata));
         }
@@ -205,6 +205,20 @@ pub fn pip_show(
     }
 
     Ok(ExitStatus::Success)
+}
+
+/// A distribution can be discoverable by its filename even when its metadata is absent or invalid.
+fn optional_metadata<T>(
+    metadata: Result<T, InstalledDistError>,
+) -> Result<Option<T>, InstalledDistError> {
+    match metadata {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(InstalledDistError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(InstalledDistError::MetadataParse { .. } | InstalledDistError::PkgInfoParse { .. }) => {
+            Ok(None)
+        }
+        Err(err) => Err(err),
+    }
 }
 
 fn write_dependencies(
