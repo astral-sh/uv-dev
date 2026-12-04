@@ -1802,7 +1802,10 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         // Attempt to read static metadata from the `pyproject.toml`.
         match uv_pypi_types::RequiresDist::from_pyproject_toml(pyproject_toml.clone()) {
             Ok(requires_dist) => {
-                debug!("Found static `requires-dist` for: {}", path.display());
+                debug!(
+                    "Found static `requires-dist` for: {}",
+                    self.build_context.workspace_cache().rejected_path(path)
+                );
                 let requires_dist = RequiresDist::from_project_maybe_workspace(
                     requires_dist,
                     None,
@@ -1828,7 +1831,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
             ) => {
                 debug!(
                     "No static `requires-dist` available for: {} ({err:?})",
-                    path.display()
+                    self.build_context.workspace_cache().rejected_path(path)
                 );
                 Ok(None)
             }
@@ -3750,24 +3753,17 @@ async fn read_pyproject_toml_input(
         Some(subdirectory) => source_tree.join(subdirectory).join("pyproject.toml"),
         None => source_tree.join("pyproject.toml"),
     };
-    let content = if origin.is_some() {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "The derived path can contain credentials"
-        )]
-        tokio::fs::read_to_string(&pyproject_toml).await
-    } else {
-        fs::read_to_string(&pyproject_toml).await
-    }
-    .map_err(|err| {
-        if err.kind() == std::io::ErrorKind::NotFound {
-            Error::MissingPyprojectToml
-        } else if let Some(origin) = origin {
-            Error::ReadLocalPyproject(origin.label(source_tree), err)
-        } else {
-            Error::CacheRead(err)
-        }
-    })?;
+    let content = uv_workspace::read_manifest(&pyproject_toml, origin)
+        .await
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                Error::MissingPyprojectToml
+            } else if let Some(origin) = origin {
+                Error::ReadLocalPyproject(origin.label(source_tree), err)
+            } else {
+                Error::CacheRead(err)
+            }
+        })?;
 
     let metadata = if let Some(origin) = origin {
         PyProjectToml::from_toml(&content, origin.file_label(&pyproject_toml))?

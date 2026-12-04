@@ -27,7 +27,7 @@ use uv_macros::DebugNoInline;
 use uv_normalize::{DEV_DEPENDENCIES, DefaultGroups, GroupName, PackageName};
 use uv_once_map::OnceMap;
 use uv_pep440::VersionSpecifiers;
-use uv_pep508::{DirectoryOrigin, MarkerTree, RejectedPath, VerbatimUrl};
+use uv_pep508::{DirectoryOrigin, DirectoryOrigins, MarkerTree, RejectedPath, VerbatimUrl};
 use uv_pypi_types::{ConflictError, Conflicts, SupportedEnvironments, VerbatimParsedUrl};
 use uv_static::EnvVars;
 use uv_warnings::warn_user_once;
@@ -179,6 +179,8 @@ type WorkspacePaths = FxOnceMap<PathBuf, CachedWorkspaceResult>;
 /// Each distinct directory declaration can produce different labels for the same files.
 #[derive(Debug, Default)]
 struct WorkspaceDiscoveries {
+    /// Member declarations shared by all discoveries during the same workspace edit.
+    member_origins: Option<DirectoryOrigins>,
     paths: WorkspacePaths,
     directories: Mutex<FxHashMap<Arc<DirectoryOrigin>, Arc<DirectoryWorkspaces>>>,
 }
@@ -190,6 +192,18 @@ struct DirectoryWorkspaces {
 }
 
 impl WorkspaceCache {
+    /// Start a fresh discovery for the current edit with the declarations of added members.
+    pub fn from_member_origins(origins: Option<&DirectoryOrigins>) -> Self {
+        Self {
+            directory: None,
+            previous: None,
+            discoveries: Arc::new(WorkspaceDiscoveries {
+                member_origins: origins.cloned(),
+                ..WorkspaceDiscoveries::default()
+            }),
+        }
+    }
+
     /// Scope workspace metadata to the directory being resolved or built.
     /// A workspace cached for another declaration can carry its original filename.
     pub fn with_directory_origin(&self, origin: Option<Arc<DirectoryOrigin>>) -> Cow<'_, Self> {
@@ -233,40 +247,62 @@ impl WorkspaceCache {
         &self,
         requirements: impl IntoIterator<Item = &'r mut Requirement>,
     ) {
-        if self.directory.is_none() {
+        if self.directory.is_none() && self.directory_origins().is_none() {
             return;
         }
         for requirement in requirements {
-            if let RequirementSource::Directory { url, .. } | RequirementSource::Path { url, .. } =
-                &mut requirement.source
+            if let RequirementSource::Directory {
+                url, install_path, ..
+            }
+            | RequirementSource::Path {
+                url, install_path, ..
+            } = &mut requirement.source
             {
-                self.inherit_url_origin(url);
+                self.inherit_url_origin(install_path, url);
             }
         }
     }
 
     /// Associate a local source with the declaration used to discover the workspace.
-    pub fn inherit_url_origin(&self, url: &mut VerbatimUrl) {
-        if let Some(origin) = self.directory_origin() {
-            url.inherit_directory_origin(origin);
+    pub fn inherit_url_origin(&self, path: &Path, url: &mut VerbatimUrl) {
+        if let Some(origin) = self.manifest_origin(path) {
+            url.inherit_directory_origin(&origin);
         }
     }
 
     /// Retain a filesystem path on an error and use the declared location when displaying it.
     pub fn rejected_path(&self, path: &Path) -> RejectedPath {
-        RejectedPath::with_origin(path, self.directory_origin().map(AsRef::as_ref))
+        RejectedPath::with_origin(path, self.manifest_origin(path).as_deref())
+    }
+
+    /// Shared declarations of members added during the current edit.
+    fn directory_origins(&self) -> Option<&DirectoryOrigins> {
+        self.discoveries.member_origins.as_ref()
+    }
+
+    fn manifest_origin(&self, path: &Path) -> Option<Arc<DirectoryOrigin>> {
+        // A dependency can share a protected path with another promoted member or
+        // have its own declaration within a promoted member's directory.
+        let member = self
+            .directory_origins()
+            .and_then(|origins| origins.find(path));
+        match (member, self.directory_origin()) {
+            (Some(member), Some(current)) => Some(current.closest_for(path, &member)),
+            (member, current) => member.or_else(|| current.cloned()),
+        }
     }
 
     fn display_path<'a>(&'a self, path: &'a impl AsRef<Path>) -> impl Display + 'a {
         DirectoryOrigin::label_or(
-            self.directory_origin().map(AsRef::as_ref),
+            self.manifest_origin(path.as_ref()),
             path.as_ref(),
             path.simplified_display(),
         )
     }
 
     async fn read_manifest(&self, path: &Path) -> Result<String, WorkspaceError> {
-        let origin = self.directory_origin().map(AsRef::as_ref);
+        let origin = self.manifest_origin(path);
+        let origin = origin.as_deref();
         read_manifest(path, origin)
             .await
             .map_err(|err| manifest_io_error(path, origin, err))
@@ -278,16 +314,16 @@ impl WorkspaceCache {
         contents: String,
         path: &Path,
     ) -> Result<PyProjectToml, WorkspaceError> {
-        let origin = self.directory_origin();
+        let origin = self.manifest_origin(path);
         let manifest = match self.previous.as_ref() {
             Some(previous) if path.parent() == Some(previous.install_path().as_path()) => {
                 previous.pyproject_toml().parse_edit(contents, path)
             }
-            _ => PyProjectToml::parse_member(contents, path, origin.cloned()),
+            _ => PyProjectToml::parse_member(contents, path, origin.clone()),
         };
         manifest.map_err(|err| {
             WorkspaceErrorKind::Toml(
-                RejectedPath::with_origin(path, origin.map(AsRef::as_ref)),
+                RejectedPath::with_origin(path, origin.as_deref()),
                 Box::new(err),
             )
             .into()
@@ -444,7 +480,11 @@ impl WorkspaceError {
     }
 }
 
-async fn read_manifest(path: &Path, origin: Option<&DirectoryOrigin>) -> std::io::Result<String> {
+/// Read the text of a manifest, including its path in I/O errors when it is safe to display.
+pub async fn read_manifest(
+    path: &Path,
+    origin: Option<&DirectoryOrigin>,
+) -> std::io::Result<String> {
     if origin.is_some() {
         #[expect(
             clippy::disallowed_methods,
@@ -1490,7 +1530,8 @@ impl Workspace {
             {
                 let member_root = member_root
                     .map_err(|err| WorkspaceErrorKind::GlobWalk(absolute_glob.clone(), err))?;
-                let origin = workspace_cache.directory_origin().map(AsRef::as_ref);
+                let origin = workspace_cache.manifest_origin(&member_root);
+                let origin = origin.as_deref();
                 let name = DirectoryOrigin::label_or(
                     origin,
                     &member_root,
@@ -2513,14 +2554,18 @@ impl VirtualProject {
     }
 
     /// Rediscover from the selected project after a provisional edit to the workspace members.
-    pub async fn reload_members(&self, cache: &Cache) -> Result<Self, WorkspaceError> {
+    pub async fn reload_members(
+        &self,
+        cache: &Cache,
+        member_origins: Option<&DirectoryOrigins>,
+    ) -> Result<Self, WorkspaceError> {
         let previous = match self {
             Self::Project(project) => &project.workspace,
             Self::NonProject(workspace) => workspace,
         };
         let workspace_cache = WorkspaceCache {
             previous: Some(Arc::clone(previous)),
-            ..WorkspaceCache::default()
+            ..WorkspaceCache::from_member_origins(member_origins)
         };
         Self::discover(
             self.root(),
