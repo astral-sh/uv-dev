@@ -1,0 +1,147 @@
+# Download a release archive, verify it, and let uv install its own distribution.
+[CmdletBinding()]
+param(
+    [switch]$NoModifyPath,
+    [switch]$Quiet,
+    [switch]$Help,
+    [switch]$PrintTarget
+)
+
+# Keep temporary variables and preferences local when invoked with irm | iex.
+& {
+    $ErrorActionPreference = 'Stop'
+    $Version = '@VERSION@'
+    $Repository = '@REPOSITORY@'
+    $DownloadUrl = '@DOWNLOAD_URL@'
+    $Checksums = @{
+@CHECKSUMS@
+    }
+
+    function Get-Target {
+        # An emulated x64 process has AMD64 in its process environment on ARM64 Windows.
+        try { $Architecture = [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE', 'Machine') }
+        catch { $Architecture = $null }
+        if (!$Architecture) { $Architecture = $env:PROCESSOR_ARCHITEW6432 }
+        if (!$Architecture) {
+            try { $Architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() }
+            catch { $Architecture = $env:PROCESSOR_ARCHITECTURE }
+        }
+        switch ($Architecture) {
+            { $_ -in 'AMD64', 'X64' } { return 'x86_64-pc-windows-msvc' }
+            'X86' { return 'i686-pc-windows-msvc' }
+            'ARM64' { return 'aarch64-pc-windows-msvc' }
+            default { throw "Unsupported Windows architecture: $Architecture" }
+        }
+    }
+
+    function Save-Archive([string]$Base, [string]$Destination) {
+        $Uri = [Uri]("$($Base.TrimEnd('/'))/$Filename")
+        if ($Uri.Scheme -notin 'https', 'http', 'file') { throw 'Expected a release download URL' }
+        # Windows PowerShell 5.1 uses .NET Framework and its system proxy settings.
+        $Client = New-Object Net.WebClient
+        try {
+            $ProxyUrl = $env:HTTPS_PROXY
+            if (!$ProxyUrl) { $ProxyUrl = $env:ALL_PROXY }
+            if ($ProxyUrl -and !$Uri.IsLoopback) {
+                $ProxyUri = [Uri]$ProxyUrl
+                $Proxy = [Net.WebProxy]::new($ProxyUri)
+                if ($ProxyUri.UserInfo) {
+                    $User, $Password = $ProxyUri.UserInfo -split ':', 2
+                    $Proxy.Credentials = [Net.NetworkCredential]::new(
+                        [Uri]::UnescapeDataString($User), [Uri]::UnescapeDataString([string]$Password))
+                }
+                $Client.Proxy = $Proxy
+            }
+            if ($env:UV_GITHUB_TOKEN -and $Uri.Scheme -eq 'https') {
+                $Origin = $Uri.GetLeftPart([UriPartial]::Authority)
+                if ($Origin -eq 'https://github.com' -or
+                    ($GitHubBase -and $Origin -eq ([Uri]$GitHubBase).GetLeftPart([UriPartial]::Authority))) {
+                    $Client.Headers['Authorization'] = "Bearer $env:UV_GITHUB_TOKEN"
+                }
+            }
+            $Client.DownloadFile($Uri, $Destination)
+        } finally {
+            $Client.Dispose()
+        }
+    }
+
+    if ($Help) {
+        "Install uv $Version into the user executable directory."
+        'Usage: uv-installer.ps1 [-NoModifyPath] [-Quiet] [-Verbose] [-PrintTarget] [-Help]'
+        'Set UV_INSTALL_DIR to choose a directory or UV_UNMANAGED_INSTALL to skip PATH configuration and self-updates.'
+        return
+    }
+    $Target = Get-Target
+    if (!$Checksums.ContainsKey($Target)) { throw "uv $Version has no compatible archive for $Target" }
+    if ($PrintTarget) { $Target; return }
+    $Filename = "uv-$Target.zip"
+    $Canonical = "https://github.com/$Repository/releases/download/$Version"
+    $GitHubBase = $env:UV_INSTALLER_GHE_BASE_URL
+    if (!$GitHubBase) { $GitHubBase = $env:UV_INSTALLER_GITHUB_BASE_URL }
+    $Fallback = $null
+    if ($env:UV_DOWNLOAD_URL) { $Base = $env:UV_DOWNLOAD_URL }
+    elseif ($env:INSTALLER_DOWNLOAD_URL) { $Base = $env:INSTALLER_DOWNLOAD_URL }
+    elseif ($GitHubBase) { $Base = "$($GitHubBase.TrimEnd('/'))/$Repository/releases/download/$Version" }
+    elseif ($Repository -eq 'astral-sh/uv' -and $env:UV_ASTRAL_MIRROR_URL -and $env:UV_ASTRAL_MIRROR_URL.TrimEnd('/') -ne 'https://releases.astral.sh') {
+        $Base = "$($env:UV_ASTRAL_MIRROR_URL.TrimEnd('/'))/github/uv/releases/download/$Version"
+    } else {
+        $Base = $DownloadUrl
+        if ($Canonical -ne $Base) { $Fallback = $Canonical }
+    }
+
+    $Arguments = @('--no-config', '--no-cache', 'self', 'install')
+    if ($NoModifyPath) { $Arguments += '--no-modify-path' }
+    if ($Quiet -or $env:UV_PRINT_QUIET -eq '1' -or (!$env:UV_PRINT_QUIET -and $env:INSTALLER_PRINT_QUIET -eq '1')) {
+        $Arguments += '--quiet'
+    } elseif ($VerbosePreference -eq 'Continue' -or $env:UV_PRINT_VERBOSE -eq '1' -or (!$env:UV_PRINT_VERBOSE -and $env:INSTALLER_PRINT_VERBOSE -eq '1')) {
+        $Arguments += '--verbose'
+    }
+
+    $Protocol = [Net.ServicePointManager]::SecurityProtocol
+    $Directory = Join-Path ([IO.Path]::GetTempPath()) ("uv-install-" + [Guid]::NewGuid().ToString('N'))
+    $null = New-Item -ItemType Directory -Path $Directory
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = $Protocol -bor [Net.SecurityProtocolType]::Tls12
+        $Archive = Join-Path $Directory $Filename
+        try { Save-Archive $Base $Archive }
+        catch {
+            if (!$Fallback) { throw }
+            Save-Archive $Fallback $Archive
+        }
+        # Windows PowerShell can inherit an incompatible module path from pwsh.
+        $Hasher = [Security.Cryptography.SHA256]::Create()
+        try {
+            $Stream = [IO.File]::OpenRead($Archive)
+            try { $Hash = [BitConverter]::ToString($Hasher.ComputeHash($Stream)).Replace('-', '') }
+            finally { $Stream.Dispose() }
+        } finally {
+            $Hasher.Dispose()
+        }
+        if ($Hash -ne $Checksums[$Target]) {
+            throw "SHA-256 checksum mismatch for $Filename"
+        }
+        if (!('System.IO.Compression.ZipFile' -as [type])) {
+            $null = [Reflection.Assembly]::LoadWithPartialName('System.IO.Compression.FileSystem')
+        }
+        [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $Directory)
+        $Start = [Diagnostics.ProcessStartInfo]::new((Join-Path $Directory 'uv.exe'), ($Arguments -join ' '))
+        $Start.UseShellExecute = $false
+        $Start.WorkingDirectory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath
+        $InstallSettings = @INSTALL_SETTINGS@
+        foreach ($Name in @($Start.EnvironmentVariables.Keys)) {
+            if ($Name -like 'UV_*' -and $Name -notin $InstallSettings) {
+                $Start.EnvironmentVariables.Remove($Name)
+            }
+        }
+        $Process = [Diagnostics.Process]::Start($Start)
+        try {
+            $Process.WaitForExit()
+            if ($Process.ExitCode -ne 0) { throw "uv self install failed with exit code $($Process.ExitCode)" }
+        } finally {
+            $Process.Dispose()
+        }
+    } finally {
+        [Net.ServicePointManager]::SecurityProtocol = $Protocol
+        Remove-Item -LiteralPath $Directory -Recurse -Force
+    }
+}
