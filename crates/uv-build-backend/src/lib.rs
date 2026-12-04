@@ -130,6 +130,16 @@ trait DirectoryWriter {
     fn close(self, dist_info_dir: &str) -> Result<(), Error>;
 }
 
+/// Identify an input file within the project being built.
+fn display_source(source_tree: &Path, path: &Path) -> impl std::fmt::Display {
+    let relative = path.strip_prefix(source_tree).unwrap_or(path);
+    if relative.as_os_str().is_empty() {
+        Path::new(".").display()
+    } else {
+        relative.display()
+    }
+}
+
 fn write_directory_once(
     writer: &mut impl DirectoryWriter,
     directories: &mut FxHashSet<PathBuf>,
@@ -325,7 +335,7 @@ fn find_roots(
     if !normalize_path(&src_root).starts_with(normalize_path(source_tree)) {
         return Err(Error::InvalidModuleRoot(relative_module_root.to_path_buf()));
     }
-    debug!("Source root: {}", src_root.user_display());
+    debug!("Source root: {}", display_source(source_tree, &src_root));
 
     if namespace {
         // `namespace = true` disables module structure checks.
