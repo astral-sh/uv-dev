@@ -638,6 +638,8 @@ async fn tool_audit_jsonl() {
         .env(EnvVars::UV_PREVIEW_FEATURES, "audit,tool-install-locks,jsonl"), @r#"
     exit_code: 0 (success)
     ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"started"}
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"completed"}
     {"type":"result","protocol_version":1,"command":"tool audit","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"tools":[{"name":"simple-launcher","summary":{"audited_packages":1,"vulnerabilities":0,"adverse_statuses":0},"vulnerabilities":[],"adverse_statuses":[]}]}}
     "#
     );

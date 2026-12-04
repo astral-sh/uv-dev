@@ -1,9 +1,15 @@
+use std::sync::Mutex;
 use std::time::Duration;
 
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
-use uv_command_support::{Printer, progress::ProgressReporter};
-use uv_distribution_types::BuildableSource;
+use uv_command_support::{
+    Printer,
+    progress::{
+        PackageProgress, PackageStatus, ProgressEvent, ProgressReporter, emit_jsonl_progress,
+    },
+};
 use uv_distribution_types::CachedDist;
+use uv_distribution_types::{BuildableSource, BuiltDist};
 use uv_normalize::PackageName;
 use uv_redacted::SafeUrl;
 
@@ -12,8 +18,8 @@ pub(super) struct PrepareReporter {
     reporter: ProgressReporter,
 }
 
-impl From<Printer> for PrepareReporter {
-    fn from(printer: Printer) -> Self {
+impl PrepareReporter {
+    pub(super) fn new(printer: Printer, length: u64) -> Self {
         let multi_progress = MultiProgress::with_draw_target(printer.target());
         let root = multi_progress.add(ProgressBar::with_draw_target(None, printer.target()));
         root.enable_steady_tick(Duration::from_millis(200));
@@ -24,45 +30,60 @@ impl From<Printer> for PrepareReporter {
         );
         root.set_message("Preparing packages...");
 
+        root.set_length(length);
         let reporter = ProgressReporter::new(root, multi_progress, printer);
+        let event =
+            ProgressEvent::Prepare(PackageProgress::new(PackageStatus::Started, &reporter.root));
+        reporter.emit_progress(event);
         Self { reporter }
     }
-}
 
-impl PrepareReporter {
-    #[must_use]
-    pub(super) fn with_length(self, length: u64) -> Self {
-        self.reporter.root.set_length(length);
-        self
+    pub(super) fn on_failed(&self) {
+        self.finish(PackageStatus::Failed);
+    }
+
+    fn finish(&self, status: PackageStatus) {
+        // Need an extra call to `set_message` here to fully clear avoid leaving ghost output
+        // in Jupyter notebooks.
+        self.reporter.root.set_message("");
+        if self.reporter.printer.emits_jsonl_progress() {
+            let event = ProgressEvent::Prepare(PackageProgress::new(status, &self.reporter.root));
+            self.reporter.emit_progress(event);
+        }
+        self.reporter.root.finish_and_clear();
     }
 }
 
 impl uv_installer::PrepareReporter for PrepareReporter {
-    fn on_progress(&self, _dist: &CachedDist) {
+    fn on_progress(&self, dist: &CachedDist) {
         self.reporter.root.inc(1);
+        if self.reporter.printer.emits_jsonl_progress() {
+            let event = ProgressEvent::Prepare(PackageProgress::new(
+                PackageStatus::updated(dist.into()),
+                &self.reporter.root,
+            ));
+            self.reporter.emit_progress(event);
+        }
     }
 
     fn on_complete(&self) {
-        // Need an extra call to `set_message` here to fully clear avoid leaving ghost output
-        // in Jupyter notebooks.
-        self.reporter.root.set_message("");
-        self.reporter.root.finish_and_clear();
+        self.finish(PackageStatus::Completed);
     }
 
     fn on_build_start(&self, source: &BuildableSource) -> usize {
-        self.reporter.on_build_start(&source.color_display())
+        self.reporter.on_build_start(source)
     }
 
     fn on_build_complete(&self, source: &BuildableSource, id: usize) {
-        self.reporter.on_build_complete(&source.color_display(), id);
+        self.reporter.on_build_complete(source, id);
     }
 
-    fn on_build_failed(&self, _source: &BuildableSource, id: usize) {
-        self.reporter.on_abandon(id);
+    fn on_build_failed(&self, source: &BuildableSource, id: usize) {
+        self.reporter.on_build_failed(source, id);
     }
 
-    fn on_download_start(&self, name: &PackageName, size: Option<u64>) -> usize {
-        self.reporter.on_download_start(name.to_string(), size)
+    fn on_download_start(&self, dist: &BuiltDist, size: Option<u64>) -> usize {
+        self.reporter.on_download_start(dist, size)
     }
 
     fn on_download_progress(&self, id: usize, bytes: u64) {
@@ -74,7 +95,7 @@ impl uv_installer::PrepareReporter for PrepareReporter {
     }
 
     fn on_download_failed(&self, _name: &PackageName, id: usize) {
-        self.reporter.on_abandon(id);
+        self.reporter.on_download_failed(id);
     }
 
     fn on_checkout_start(&self, url: &SafeUrl, rev: &str) -> usize {
@@ -85,43 +106,65 @@ impl uv_installer::PrepareReporter for PrepareReporter {
         self.reporter.on_checkout_complete(url, rev, id);
     }
 
-    fn on_checkout_failed(&self, _url: &SafeUrl, _rev: &str, id: usize) {
-        self.reporter.on_abandon(id);
+    fn on_checkout_failed(&self, url: &SafeUrl, rev: &str, id: usize) {
+        self.reporter.on_checkout_failed(url, rev, id);
     }
 }
 
 #[derive(Debug)]
 pub(super) struct InstallReporter {
+    printer: Printer,
     progress: ProgressBar,
+    progress_lock: Mutex<()>,
 }
 
-impl From<Printer> for InstallReporter {
-    fn from(printer: Printer) -> Self {
+impl InstallReporter {
+    pub(super) fn new(printer: Printer, length: u64) -> Self {
         let progress = ProgressBar::with_draw_target(None, printer.target());
         progress.set_style(
             ProgressStyle::with_template("{bar:20} [{pos}/{len}] {wide_msg:.dim}").unwrap(),
         );
         progress.set_message("Installing wheels...");
-        Self { progress }
+        progress.set_length(length);
+        let event = ProgressEvent::Install(PackageProgress::new(PackageStatus::Started, &progress));
+        emit_jsonl_progress(printer, event);
+        Self {
+            printer,
+            progress,
+            progress_lock: Mutex::new(()),
+        }
     }
-}
 
-impl InstallReporter {
-    #[must_use]
-    pub(super) fn with_length(self, length: u64) -> Self {
-        self.progress.set_length(length);
-        self
+    pub(super) fn on_failed(&self) {
+        self.finish(PackageStatus::Failed);
+    }
+
+    fn finish(&self, status: PackageStatus) {
+        let _guard = self.progress_lock.lock().unwrap();
+        self.progress.set_message("");
+        if self.printer.emits_jsonl_progress() {
+            let event = ProgressEvent::Install(PackageProgress::new(status, &self.progress));
+            emit_jsonl_progress(self.printer, event);
+        }
+        self.progress.finish_and_clear();
     }
 }
 
 impl uv_installer::InstallReporter for InstallReporter {
     fn on_install_progress(&self, wheel: &CachedDist) {
+        let _guard = self.progress_lock.lock().unwrap();
         self.progress.set_message(format!("{wheel}"));
         self.progress.inc(1);
+        if self.printer.emits_jsonl_progress() {
+            let event = ProgressEvent::Install(PackageProgress::new(
+                PackageStatus::updated(wheel.into()),
+                &self.progress,
+            ));
+            emit_jsonl_progress(self.printer, event);
+        }
     }
 
     fn on_install_complete(&self) {
-        self.progress.set_message("");
-        self.progress.finish_and_clear();
+        self.finish(PackageStatus::Completed);
     }
 }

@@ -7,7 +7,7 @@ pub enum PythonListFormat {
     Text,
     /// JSON (for computers).
     Json,
-    /// Display the command outcome as newline-delimited JSON.
+    /// Newline-delimited JSON, including progress updates.
     Jsonl,
 }
 
@@ -20,7 +20,7 @@ pub enum AuditOutputFormat {
     Text,
     /// Display the result in JSON format.
     Json,
-    /// Display the command outcome as newline-delimited JSON.
+    /// Stream progress updates and the result as newline-delimited JSON.
     Jsonl,
     /// Display the result in SARIF format.
     Sarif,
@@ -33,7 +33,7 @@ pub enum VersionFormat {
     Text,
     /// Display the version as JSON.
     Json,
-    /// Display the command outcome as newline-delimited JSON.
+    /// Stream progress updates and the version as newline-delimited JSON.
     Jsonl,
 }
 
@@ -45,7 +45,7 @@ pub enum SyncFormat {
     Text,
     /// Display the result in JSON format.
     Json,
-    /// Display the command outcome as newline-delimited JSON.
+    /// Stream progress updates and the result as newline-delimited JSON.
     Jsonl,
 }
 
@@ -55,7 +55,7 @@ pub enum MetadataOutputFormat {
     /// Display workspace metadata as JSON.
     #[default]
     Json,
-    /// Display the command outcome as newline-delimited JSON.
+    /// Stream progress updates and workspace metadata as newline-delimited JSON.
     Jsonl,
 }
 

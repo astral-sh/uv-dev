@@ -242,6 +242,9 @@ fn workspace_metadata_jsonl() {
         .arg("--preview-features").arg("workspace-metadata,jsonl"), @r#"
     exit_code: 0 (success)
     ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"started"}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"foo","version":"0.1.0","url":"file://[TEMP_DIR]/foo"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"completed"}
     {"type":"result","protocol_version":1,"command":"workspace metadata","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"workspace_root":"[TEMP_DIR]/foo","workspace":{"path":"[TEMP_DIR]/foo","id":"workspace+[TEMP_DIR]/foo"},"requires_python":">=3.12","conflicts":{"sets":[]},"members":[{"name":"foo","path":"[TEMP_DIR]/foo","id":"foo==0.1.0@editable+[TEMP_DIR]/foo"}],"resolution":{"foo==0.1.0@editable+[TEMP_DIR]/foo":{"name":"foo","version":"0.1.0","source":{"editable":"[TEMP_DIR]/foo"},"kind":"package","dependencies":[]},"workspace+[TEMP_DIR]/foo":{"kind":"workspace","path":"[TEMP_DIR]/foo","dependencies":[]}}}}
 
     ----- stderr -----
@@ -249,6 +252,85 @@ fn workspace_metadata_jsonl() {
     Resolved 1 package in [TIME]
     "#
     );
+}
+
+/// Internal workspace synchronization must stream its otherwise-silenced progress.
+#[test]
+#[cfg(all(feature = "test-pypi", feature = "test-python"))]
+fn workspace_metadata_jsonl_sync_progress() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["iniconfig"]
+        "#,
+    )?;
+
+    let mut filters = context.filters();
+    filters.push((
+        r#"(?m)^\{"type":"progress","protocol_version":1,"phase":"download","status":"updated",[^\n]*\}\n"#,
+        "",
+    ));
+    let output = uv_snapshot!(filters, context.workspace_metadata()
+        .arg("--sync")
+        .arg("--output-format").arg("jsonl")
+        .arg("--preview-features").arg("workspace-metadata,jsonl"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"started"}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"project","version":"0.1.0","url":"file://[TEMP_DIR]/"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"iniconfig","version":"2.0.0"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"completed"}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"download","status":"started","id":"1","subject":{"kind":"package","name":"iniconfig","version":"2.0.0"},"unit":"bytes","completed":0,"total":5892}
+    {"type":"progress","protocol_version":1,"phase":"download","status":"completed","id":"1","subject":{"kind":"package","name":"iniconfig","version":"2.0.0"},"unit":"bytes","completed":5892,"total":5892}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"updated","subject":{"kind":"package","name":"iniconfig","version":"2.0.0"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"iniconfig","version":"2.0.0"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"result","protocol_version":1,"command":"workspace metadata","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"workspace_root":"[TEMP_DIR]/","environment":{"root":"[VENV]/","python":{"path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"},"packages":{"iniconfig==2.0.0@registry+https://pypi.org/simple":{"name":"iniconfig","version":"2.0.0","path":"[SITE_PACKAGES]/iniconfig-2.0.0.dist-info","editable":false}}},"workspace":{"path":"[TEMP_DIR]/","id":"workspace+[TEMP_DIR]/"},"requires_python":">=3.12","conflicts":{"sets":[]},"modules":{"iniconfig":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"iniconfig._parse":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"iniconfig._version":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"iniconfig.exceptions":{"owners":[{"package_id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]}},"members":[{"name":"project","path":"[TEMP_DIR]/","id":"project==0.1.0@virtual+[TEMP_DIR]/"}],"resolution":{"iniconfig==2.0.0@registry+https://pypi.org/simple":{"name":"iniconfig","version":"2.0.0","source":{"registry":{"url":"https://pypi.org/simple"}},"kind":"package","dependencies":[],"sdist":{"url":"https://files.pythonhosted.org/packages/d7/4b/cbd8e699e64a6f16ca3a8220661b5f83792b3017d0f79807cb8708d33913/iniconfig-2.0.0.tar.gz","hashes":{"sha256":"2d91e135bf72d31a410b17c16da610a82cb55f6b0477d1a902134b24a455b8b3"},"size":4646,"upload_time":"2023-01-07T11:08:11.254Z"},"wheels":[{"url":"https://files.pythonhosted.org/packages/ef/a6/62565a6e1cf69e10f5727360368e451d4b7f58beeac6173dc9db836a5b46/iniconfig-2.0.0-py3-none-any.whl","hashes":{"sha256":"b6a85871a79d2e3b22d2d1b94ac2824226a63c6b741c88f7ae975f18b6778374"},"size":5892,"upload_time":"2023-01-07T11:08:09.864Z","filename":"iniconfig-2.0.0-py3-none-any.whl"}]},"project==0.1.0@virtual+[TEMP_DIR]/":{"name":"project","version":"0.1.0","source":{"virtual":"[TEMP_DIR]/"},"kind":"package","dependencies":[{"id":"iniconfig==2.0.0@registry+https://pypi.org/simple"}]},"workspace+[TEMP_DIR]/":{"kind":"workspace","path":"[TEMP_DIR]/","dependencies":[]}}}}
+
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + iniconfig==2.0.0
+    "#);
+
+    let stdout = String::from_utf8(output.stdout)?;
+    let items = stdout
+        .lines()
+        .map(serde_json::from_str::<serde_json::Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    let Some((_metadata, progress)) = items.split_last() else {
+        anyhow::bail!("expected JSONL progress and a final metadata report");
+    };
+
+    let total = progress
+        .iter()
+        .find(|event| event["phase"] == "download" && event["status"] == "started")
+        .unwrap()["total"]
+        .as_u64()
+        .unwrap();
+    let mut previous = 0;
+    for event in progress
+        .iter()
+        .filter(|event| event["phase"] == "download" && event["status"] == "updated")
+    {
+        let completed = event["completed"].as_u64().unwrap();
+        assert!(completed > previous && completed <= total);
+        assert_eq!(event["total"].as_u64(), Some(total));
+        previous = completed;
+    }
+    assert!(previous > 0);
+
+    Ok(())
 }
 
 #[test]
