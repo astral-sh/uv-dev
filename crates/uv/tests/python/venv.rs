@@ -1905,14 +1905,12 @@ fn verify_pyvenv_cfg_relocatable() {
 
     let activate_fish = scripts.child("activate.fish");
     activate_fish.assert(predicates::path::is_file());
-    activate_fish.assert(predicates::str::contains(
-        r"set -gx VIRTUAL_ENV ''(dirname -- (dirname -- (realpath -- (status -f))))''",
-    ));
+    activate_fish.assert(predicates::str::contains("set -l virtual_env ''"));
     activate_fish.assert(predicates::str::contains(
         "if string match -qr 'CYGWIN|MSYS|MINGW' (uname); and command -s cygpath >/dev/null",
     ));
     activate_fish.assert(predicates::str::contains(
-        r#"set -gx VIRTUAL_ENV (cygpath -u "$VIRTUAL_ENV")"#,
+        r#"set virtual_env (cygpath -u "$virtual_env")"#,
     ));
 
     let activate_nu = scripts.child("activate.nu");
@@ -2289,6 +2287,34 @@ fn activate_zsh_prompt() {
     (%n!$(printf expanded)) original
     (%n!$(printf expanded)) updated
     updated updated
+    ");
+}
+
+/// Fish treats backslashes specially inside single quotes, including immediately
+/// before an apostrophe in an otherwise ordinary environment path.
+#[test]
+#[cfg(unix)]
+fn activate_fish_quoting() {
+    let Ok(fish) = which::which("fish") else {
+        return;
+    };
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    let venv = context.temp_dir.child(r"Sam\'s env");
+    context
+        .venv()
+        .arg(venv.path())
+        .args(["--no-relocatable", "--prompt", r"Sam's \\"])
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.external_command(fish)
+        .current_dir(venv.path())
+        .args(["--no-config", "-c"])
+        .arg(r#"source bin/activate.fish; printf '%s\n' "$VIRTUAL_ENV" "$VIRTUAL_ENV_PROMPT""#), @r"
+    exit_code: 0 (success)
+    ----- stdout -----
+    [TEMP_DIR]/Sam\'s env
+    Sam's \\
     ");
 }
 

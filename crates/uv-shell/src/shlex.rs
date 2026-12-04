@@ -41,6 +41,20 @@ pub fn escape_posix_for_single_quotes(string: &str) -> Cow<'_, str> {
     }
 }
 
+/// Fish recognizes backslash escapes even inside single quotes.
+pub fn quote_fish(value: &str) -> String {
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('\'');
+    for character in value.chars() {
+        if matches!(character, '\\' | '\'') {
+            quoted.push('\\');
+        }
+        quoted.push(character);
+    }
+    quoted.push('\'');
+    quoted
+}
+
 /// Quote a path, if necessary, for safe use in `PowerShell` and `cmd`.
 pub fn shlex_windows(executable: impl AsRef<Path>, shell: Shell) -> String {
     // Convert to a display path.

@@ -9,7 +9,7 @@ use regex::{Captures, regex};
 
 use uv_fs::{PythonExt, Simplified};
 use uv_pypi_types::Scheme;
-use uv_shell::quote_posix;
+use uv_shell::{quote_fish, quote_posix};
 
 use crate::batch;
 
@@ -74,11 +74,8 @@ pub(crate) fn write(
 
     write_script!(
         "activate.fish",
-        "VIRTUAL_ENV_DIR" => &directory(
-            "''(dirname -- (dirname -- (realpath -- (status -f))))''",
-            quote_posix,
-        ),
-        "VIRTUAL_PROMPT" => prompt,
+        "VIRTUAL_ENV_DIR" => &directory("''", quote_fish),
+        "VIRTUAL_PROMPT" => &quote_fish(prompt),
     );
 
     write_script!(
