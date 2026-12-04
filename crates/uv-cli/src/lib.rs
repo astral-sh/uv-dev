@@ -653,6 +653,9 @@ pub struct SelfNamespace {
 
 #[derive(Subcommand)]
 pub enum SelfCommand {
+    /// Install the current standalone distribution.
+    #[command(hide = true)]
+    Install(SelfInstallArgs),
     /// Update uv.
     Update(SelfUpdateArgs),
     /// Display uv's version
@@ -663,6 +666,13 @@ pub enum SelfCommand {
         #[arg(long, value_enum, default_value = "text")]
         output_format: VersionFormat,
     },
+}
+
+#[derive(Args, Debug)]
+pub struct SelfInstallArgs {
+    /// The directory in which to install the executables.
+    #[arg(long, value_hint = ValueHint::DirPath)]
+    pub install_dir: PathBuf,
 }
 
 #[derive(Args, Debug)]
