@@ -10,6 +10,7 @@ use tracing::debug;
 use uv_cache_key::{GitUpstreamUrl, cache_digest};
 use uv_fs::{LockedFile, LockedFileError, LockedFileMode};
 use uv_git_types::{GitHubRepository, GitOid, GitReference, GitUrl};
+use uv_redacted::ReportUrl;
 use uv_static::EnvVars;
 use uv_version::version;
 
@@ -211,7 +212,22 @@ impl GitResolver {
         cache: PathBuf,
         reporter: Option<Arc<dyn Reporter>>,
     ) -> Result<Fetch, GitResolverError> {
-        debug!("Fetching source distribution from Git: {url}");
+        self.fetch_with_location(url, None, http_settings, cache, reporter)
+            .await
+    }
+
+    /// Fetch a Git repository using a protected local declaration to identify the checkout.
+    pub async fn fetch_with_location(
+        &self,
+        url: &GitUrl,
+        location: Option<ReportUrl>,
+        http_settings: GitHttpSettings,
+        cache: PathBuf,
+        reporter: Option<Arc<dyn Reporter>>,
+    ) -> Result<Fetch, GitResolverError> {
+        let report = location.map(|location| url.with_file_url_for_report(location));
+        let label = report.as_ref().unwrap_or(url);
+        debug!("Fetching source distribution from Git: {label}");
 
         // Serialize the checkout and its precise commit cache lookup and insertion.
         let lock_dir = cache.join("locks");
@@ -220,7 +236,7 @@ impl GitResolver {
         let checkout_lock = LockedFile::acquire(
             lock_dir.join(cache_digest(&repository_url)),
             LockedFileMode::Exclusive,
-            &repository_url,
+            label.repository(),
         )
         .await?;
 
@@ -231,7 +247,7 @@ impl GitResolver {
                 .with_precise(precise)
                 .map_err(|error| GitResolverError::Git(error.into()))?;
         }
-        let source = GitSource::new(url, cache, http_settings.offline);
+        let source = GitSource::new(url, report, cache, http_settings.offline);
         let (source, start) = if let Some(reporter) = reporter {
             let (sender, receiver) = tokio::sync::oneshot::channel();
             (source.with_reporter(sender), Some((reporter, receiver)))

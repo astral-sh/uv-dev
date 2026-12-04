@@ -55,7 +55,7 @@ pub(crate) fn url_to_precise(url: VerbatimParsedUrl, git: &GitResolver) -> Verba
 /// Given a [`VerbatimUrl`] and a redirect, apply the redirect to the URL while preserving as much
 /// of the verbatim representation as possible.
 fn apply_redirect(url: &VerbatimUrl, redirect: SafeUrl) -> VerbatimUrl {
-    let redirect = VerbatimUrl::from_url(redirect);
+    let redirect = url.derive_git_url(redirect);
 
     // The redirect should be the "same" URL, but with a specific commit hash added after the `@`.
     // We take advantage of this to preserve as much of the verbatim representation as possible.
