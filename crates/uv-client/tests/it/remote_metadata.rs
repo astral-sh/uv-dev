@@ -9,11 +9,13 @@ use async_zip::{Compression, ZipEntryBuilder};
 use reqwest::header::{
     ACCEPT_RANGES, AUTHORIZATION, CONTENT_LENGTH, CONTENT_RANGE, HeaderName, LOCATION, RANGE,
 };
-use wiremock::matchers::{basic_auth, header_exists, header_regex, method, path};
+use wiremock::matchers::{basic_auth, header_exists, header_regex, method, path, query_param};
 use wiremock::{Match, Mock, MockServer, Request, ResponseTemplate};
 
 use uv_cache::Cache;
-use uv_client::{BaseClientBuilder, MetadataRangeRequest, RegistryClientBuilder};
+use uv_client::{
+    BaseClientBuilder, MetadataRangeRequest, RegistryClientBuilder, RequestFailureKind,
+};
 use uv_distribution_filename::WheelFilename;
 use uv_distribution_types::{BuiltDist, DirectUrlBuiltDist, IndexCapabilities};
 use uv_git::GitResolver;
@@ -54,6 +56,71 @@ async fn remote_metadata_with_and_without_cache() -> Result<()> {
         assert_eq!(metadata.version.to_string(), "1.0.0");
     }
 
+    Ok(())
+}
+
+/// A failed range request reports its HTTP status and omits the signed query from its causes.
+#[tokio::test]
+async fn remote_metadata_range_error_redacts_signed_url() -> Result<()> {
+    use std::error::Error as _;
+
+    let server = MockServer::start().await;
+    let url = format!("{}/artifact?sig=secret&ticket=private", server.uri());
+    Mock::given(method("HEAD"))
+        .and(path("/artifact"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header(ACCEPT_RANGES, "bytes")
+                .insert_header(CONTENT_LENGTH, "8192"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/artifact"))
+        .and(header_exists(RANGE.as_str()))
+        .and(query_param("sig", "secret"))
+        .and(query_param("ticket", "private"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    let cache = Cache::temp()?.init().await?;
+    let client = RegistryClientBuilder::new(
+        BaseClientBuilder::default().retries(1).no_retry_delay(true),
+        cache,
+    )
+    .build()?;
+    let dist = BuiltDist::DirectUrl(DirectUrlBuiltDist {
+        filename: WheelFilename::from_str("ok-1.0.0-py3-none-any.whl")?,
+        location: Box::new(SafeUrl::parse(&url)?),
+        url: VerbatimUrl::from_str(&url)?,
+        size: None,
+    });
+    let error = client
+        .wheel_metadata(
+            &dist,
+            &GitResolver::default(),
+            &IndexCapabilities::default(),
+            None,
+        )
+        .await
+        .expect_err("the range request should fail");
+    let status = http::StatusCode::SERVICE_UNAVAILABLE;
+    assert_eq!(error.status(), Some(status));
+    let source = error.source().expect("wheel request error");
+    assert_eq!(
+        RequestFailureKind::from_error(source),
+        Some(RequestFailureKind::HttpStatus(status))
+    );
+    assert!(!format!("{error:?}").contains("secret"));
+    assert!(!format!("{error:?}").contains("private"));
+    let error = anyhow::Error::from(error);
+    insta::assert_snapshot!(
+        format!("{error:#}").replace(&server.uri(), "[HOST]"),
+        @"Failed to read the wheel response: [HOST]/artifact: HTTP status server error (503 Service Unavailable) for url ([HOST]/artifact)"
+    );
     Ok(())
 }
 
