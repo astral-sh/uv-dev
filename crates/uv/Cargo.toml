@@ -130,7 +130,7 @@ filetime = { workspace = true }
 flate2 = { workspace = true, default-features = false }
 hex = { workspace = true }
 http-body-util = { workspace = true }
-hyper = { workspace = true }
+hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true }
 indoc = { workspace = true }
 insta = { workspace = true }
