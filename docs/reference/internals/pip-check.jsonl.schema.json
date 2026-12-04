@@ -1,5 +1,5 @@
 {
-  "$id": "tag:astral.sh,2026:uv/schema/pip-check.jsonl/sha256/6d76f4ab6a901e537f868ae5c3ac6806d701409237585d9d4b4248720eaedc3b",
+  "$id": "tag:astral.sh,2026:uv/schema/pip-check.jsonl/sha256/3cde67f06527cf6b5015bd6602942a1ab347e3ed36071df28833bffb62a12617",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "uv pip check JSONL record",
   "description": "The terminal result from uv pip check. The data field contains the command's JSON report when available.",
@@ -1228,16 +1228,41 @@
             "kind": {
               "type": "string",
               "const": "path"
-            },
-            "path": {
-              "$ref": "#/$defs/PortablePathBuf"
             }
           },
-          "additionalProperties": false,
+          "oneOf": [
+            {
+              "description": "Resolved filesystem path.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "$ref": "#/$defs/PortablePathBuf"
+                },
+                "url": false
+              },
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "description": "Declared file URL with the query removed when the path would disclose its parameters.",
+              "type": "object",
+              "properties": {
+                "path": false,
+                "url": {
+                  "type": "string",
+                  "pattern": "^file://[^?#]*$"
+                }
+              },
+              "required": [
+                "url"
+              ]
+            }
+          ],
           "required": [
-            "kind",
-            "path"
-          ]
+            "kind"
+          ],
+          "unevaluatedProperties": false
         },
         {
           "type": "object",
@@ -1249,20 +1274,45 @@
               "type": "string",
               "const": "directory"
             },
-            "path": {
-              "$ref": "#/$defs/PortablePathBuf"
-            },
             "virtual": {
               "type": "boolean"
             }
           },
-          "additionalProperties": false,
+          "oneOf": [
+            {
+              "description": "Resolved filesystem path.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "$ref": "#/$defs/PortablePathBuf"
+                },
+                "url": false
+              },
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "description": "Declared file URL with the query removed when the path would disclose its parameters.",
+              "type": "object",
+              "properties": {
+                "path": false,
+                "url": {
+                  "type": "string",
+                  "pattern": "^file://[^?#]*$"
+                }
+              },
+              "required": [
+                "url"
+              ]
+            }
+          ],
           "required": [
             "kind",
-            "path",
             "editable",
             "virtual"
-          ]
+          ],
+          "unevaluatedProperties": false
         }
       ]
     },

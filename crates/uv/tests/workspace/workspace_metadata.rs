@@ -4841,6 +4841,8 @@ fn workspace_metadata_reports_installed_requirements() -> Result<()> {
             Requires-Dist: metadata-secure[crypto] >=4 ; extra == "security"
             Requires-Dist: metadata-direct @ 'https://user:requires-secret@example.com/metadata_direct-1.0.tar.gz?X-Amz-Signature=signature-secret&token=requires-token#subdirectory=python&token=fragment-token'
             Requires-Dist: metadata-git @ git+https://user:git-secret@example.com/package.git@dev%401?token=git-token#subdirectory=python
+            Requires-Dist: metadata-local @ file:///C:/sources/pkg?token=private-file-query
+            Requires-Dist: metadata-local-git @ file:///C:/sources/repo@dev?token=private.git#subdirectory=python
             Provides-Extra: Security
             Provides-Extra: https://user:extra-secret@example.com/private.whl?sig=extra-signature
         "#},
@@ -4875,7 +4877,7 @@ fn workspace_metadata_reports_installed_requirements() -> Result<()> {
 
     uv_snapshot!(context.filters(), context.workspace_metadata()
         .args(["--frozen", "--offline"])
-        .env(EnvVars::RUST_LOG, "warn"), @r#"
+        .env(EnvVars::RUST_LOG, "uv_pypi_types=warn"), @r#"
     exit_code: 0 (success)
     ----- stdout -----
     {
@@ -4910,7 +4912,9 @@ fn workspace_metadata_reports_installed_requirements() -> Result<()> {
               "metadata-platform>=3 ; sys_platform == 'win32'",
               "metadata-secure[crypto]>=4 ; extra == 'security'",
               "metadata-direct @ https://example.com/metadata_direct-1.0.tar.gz#subdirectory=python",
-              "metadata-git @ git+https://example.com/package.git@dev%401#subdirectory=python"
+              "metadata-git @ git+https://example.com/package.git@dev%401#subdirectory=python",
+              "metadata-local @ file://C:/sources/pkg",
+              "metadata-local-git @ git+file://C:/sources/repo@dev#subdirectory=python"
             ],
             "requires_python": ">=3.9, <4",
             "provides_extra": [

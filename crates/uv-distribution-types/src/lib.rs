@@ -91,7 +91,9 @@ pub use crate::pip_index::*;
 pub use crate::proxy_index::*;
 pub use crate::requested::*;
 pub use crate::requirement::*;
-pub use crate::requirement_report::RequirementReport;
+#[cfg(feature = "schemars")]
+pub use crate::requirement_report::omit_alternative;
+pub use crate::requirement_report::{LocalSourceLocation, RequirementReport};
 pub use crate::requires_python::*;
 pub use crate::resolution::*;
 pub use crate::resolution_recorder::*;
