@@ -7,7 +7,7 @@ use std::path::Path;
 use itertools::Itertools;
 use regex::{Captures, regex};
 
-use uv_fs::Simplified;
+use uv_fs::{PythonExt, Simplified};
 use uv_pypi_types::Scheme;
 use uv_shell::quote_posix;
 
@@ -113,14 +113,12 @@ pub(crate) fn write(
             pathdiff::diff_paths(path, &scheme.scripts)
                 .expect("Failed to calculate relative path to site-packages")
                 .simplified()
-                .to_str()
-                .unwrap()
-                .replace('\\', "\\\\")
+                .escape_for_python()
         })
-        .join(if cfg!(windows) { ";" } else { ":" });
+        .join(", ");
     write_script!(
         "activate_this.py",
-        "VIRTUAL_PROMPT" => prompt,
+        "VIRTUAL_PROMPT" => &python_prompt,
         "RELATIVE_SITE_PACKAGES" => &relative_site_packages,
     );
     Ok(())

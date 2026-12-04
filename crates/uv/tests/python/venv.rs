@@ -1866,16 +1866,10 @@ fn verify_pyvenv_cfg() {
 
 #[test]
 fn verify_pyvenv_cfg_relocatable() {
-    let context = uv_test::test_context!("3.12");
-    let prompt = "résumé \"quoted\"\\path";
-
-    // Create a virtual environment at `.venv`.
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    let prompt = "résumé \"quoted\"\\path\\\\";
     context
         .venv()
-        .arg(context.venv.as_os_str())
-        .arg("--clear")
-        .arg("--python")
-        .arg("3.12")
         .arg("--prompt")
         .arg(prompt)
         .arg("--relocatable")
@@ -1940,8 +1934,22 @@ fn verify_pyvenv_cfg_relocatable() {
         r"dirname(dirname(realpath(__file__)))",
     ));
     activate_xsh.assert(predicates::str::contains(
-        r#"self.embedded_virtual_prompt = b"r\xc3\xa9sum\xc3\xa9 \"quoted\"\\path".decode("utf-8")"#,
+        r#"self.embedded_virtual_prompt = b"r\xc3\xa9sum\xc3\xa9 \"quoted\"\\path\\\\".decode("utf-8")"#,
     ));
+
+    context
+        .python_command()
+        .current_dir(scripts.path())
+        .arg("-c")
+        .arg(indoc! {r"
+            import os, runpy, sys
+
+            runpy.run_path('activate_this.py')
+            assert os.environ['VIRTUAL_ENV_PROMPT'] == sys.argv[1]
+        "})
+        .arg(prompt)
+        .assert()
+        .success();
 }
 
 /// With `UV_VENV_RELOCATABLE=1`, the virtual environment is relocatable.
