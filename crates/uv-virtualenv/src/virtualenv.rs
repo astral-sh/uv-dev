@@ -73,8 +73,7 @@ pub(crate) fn create(
         base_python.display()
     );
 
-    // Compute the absolute path before potentially clearing the current working directory.
-    let absolute = std::path::absolute(location)?;
+    let absolute = crate::validate_venv(location, prompt.as_deref())?;
 
     // Validate the path before creating the virtual environment, since some filesystems, e.g.,
     // APFS, reject non-UTF-8 paths before the activation scripts are generated.

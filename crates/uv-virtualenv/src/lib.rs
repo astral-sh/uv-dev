@@ -39,6 +39,8 @@ pub enum Error {
         /// The non-UTF-8 virtual environment path.
         path: PathBuf,
     },
+    #[error("Virtual environment {field} contains a control character (U+{code:04X})")]
+    ControlCharacter { field: &'static str, code: u32 },
 }
 
 impl uv_errors::Hinted for Error {
@@ -53,6 +55,27 @@ impl uv_errors::Hinted for Error {
             _ => uv_errors::Hints::none(),
         }
     }
+}
+
+/// Resolve the absolute path and check both activation script inputs before
+/// printing the path or removing an existing environment.
+pub fn validate_venv(location: &Path, prompt: Option<&str>) -> Result<PathBuf, Error> {
+    let absolute = std::path::absolute(location)?;
+    for (field, value) in [
+        // Windows resolves parent components, but we also display the path as supplied.
+        #[cfg(windows)]
+        ("path", location.to_string_lossy().as_ref()),
+        ("path", absolute.to_string_lossy().as_ref()),
+        ("prompt", prompt.unwrap_or_default()),
+    ] {
+        if let Some(character) = value.chars().find(|c| c.is_control()) {
+            return Err(Error::ControlCharacter {
+                field,
+                code: u32::from(character),
+            });
+        }
+    }
+    Ok(absolute)
 }
 
 /// Create a virtualenv.

@@ -209,6 +209,8 @@ pub(crate) async fn venv(
         warn_user!("{err}");
     }
 
+    uv_virtualenv::validate_venv(&path, prompt.as_deref()).map_err(VenvError::Creation)?;
+
     let with_seed = match seed {
         Seed::Enabled => " with seed packages",
         Seed::Disabled => "",

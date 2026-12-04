@@ -1570,6 +1570,37 @@ fn file_exists() -> Result<()> {
 }
 
 #[test]
+fn control_character_in_path() {
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+
+    uv_snapshot!(context.filters(), context.venv().arg("bad\npath/../env"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    error: Failed to create virtual environment
+      cause: Virtual environment path contains a control character (U+000A)
+    ");
+}
+
+#[test]
+fn control_character_in_prompt() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let marker = context.venv.child("keep");
+    marker.touch()?;
+
+    uv_snapshot!(context.filters(), context.venv().args(["--clear", "--prompt", "bad\u{9b}prompt"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    error: Failed to create virtual environment
+      cause: Virtual environment prompt contains a control character (U+009B)
+    ");
+
+    marker.assert(predicates::path::is_file());
+    Ok(())
+}
+
+#[test]
 fn non_utf8_path() {
     let context = uv_test::test_context_with_versions!(&["3.12"]);
     let path = PathBuf::from(cfg_select! {
@@ -1836,7 +1867,7 @@ fn verify_pyvenv_cfg() {
 #[test]
 fn verify_pyvenv_cfg_relocatable() {
     let context = uv_test::test_context!("3.12");
-    let prompt = "résumé \"quoted\"\\path\n";
+    let prompt = "résumé \"quoted\"\\path";
 
     // Create a virtual environment at `.venv`.
     context
@@ -1909,7 +1940,7 @@ fn verify_pyvenv_cfg_relocatable() {
         r"dirname(dirname(realpath(__file__)))",
     ));
     activate_xsh.assert(predicates::str::contains(
-        r#"self.embedded_virtual_prompt = b"r\xc3\xa9sum\xc3\xa9 \"quoted\"\\path\n".decode("utf-8")"#,
+        r#"self.embedded_virtual_prompt = b"r\xc3\xa9sum\xc3\xa9 \"quoted\"\\path".decode("utf-8")"#,
     ));
 }
 

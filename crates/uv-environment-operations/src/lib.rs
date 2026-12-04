@@ -1099,6 +1099,8 @@ impl ProjectEnvironment {
                         .map(|f| f.to_string_lossy().to_string())
                 });
 
+                uv_virtualenv::validate_venv(&root, prompt.as_deref())?;
+
                 // Under `--dry-run`, avoid modifying the environment.
                 if dry_run.enabled() {
                     let temp_dir = cache.venv_dir()?;
@@ -1336,6 +1338,8 @@ impl ScriptEnvironment {
                     .path()
                     .and_then(|path| path.file_name())
                     .map(|f| f.to_string_lossy().to_string());
+
+                uv_virtualenv::validate_venv(&root, prompt.as_deref())?;
 
                 // Under `--dry-run`, avoid modifying the environment.
                 if dry_run.enabled() {
