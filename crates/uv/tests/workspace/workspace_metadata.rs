@@ -435,6 +435,280 @@ fn workspace_metadata_lockfile_requires_revision() -> Result<()> {
     Ok(())
 }
 
+/// A fork can select different sources for the same package name and version.
+#[cfg(feature = "test-python")]
+#[test]
+fn workspace_metadata_forked_url_sources() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    context.temp_dir.child("uv.lock").write_str(indoc! {r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.11"
+        resolution-markers = ["python_full_version >= '3.13'", "python_full_version < '3.13'"]
+
+        [[package]]
+        name = "root"
+        version = "1.0"
+        source = { virtual = "." }
+        dependencies = [
+            { name = "authenticated" },
+            { name = "example", version = "1.0", source = { url = "https://example.org/example-1.0-py3-none-any.whl?token=first" }, marker = "python_full_version < '3.13'" },
+            { name = "example", version = "1.0", source = { url = "https://example.org/example-1.0-py3-none-any.whl?token=second" }, marker = "python_full_version >= '3.13'" },
+            { name = "nested", version = "1.0", source = { url = "https://example.org/bundle.tar.gz", subdirectory = "first/" }, marker = "python_full_version < '3.13'" },
+            { name = "nested", version = "1.0", source = { url = "https://example.org/bundle.tar.gz", subdirectory = "second" }, marker = "python_full_version >= '3.13'" },
+        ]
+
+        [[package]]
+        name = "authenticated"
+        version = "1.0"
+        source = { url = "https://user:password@example.org/authenticated.tar.gz" }
+        sdist = { hash = "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789" }
+
+        [[package]]
+        name = "example"
+        version = "1.0"
+        source = { url = "https://example.org/example-1.0-py3-none-any.whl?token=first" }
+        resolution-markers = ["python_full_version < '3.13'"]
+        wheels = [{ url = "https://example.org/example-1.0-py3-none-any.whl?token=first", hash = "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789" }]
+
+        [[package]]
+        name = "example"
+        version = "1.0"
+        source = { url = "https://example.org/example-1.0-py3-none-any.whl?token=second" }
+        resolution-markers = ["python_full_version >= '3.13'"]
+        wheels = [{ url = "https://example.org/example-1.0-py3-none-any.whl?token=second", hash = "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789" }]
+
+        [[package]]
+        name = "nested"
+        version = "1.0"
+        source = { url = "https://example.org/bundle.tar.gz", subdirectory = "first" }
+        resolution-markers = ["python_full_version < '3.13'"]
+        sdist = { hash = "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789" }
+
+        [[package]]
+        name = "nested"
+        version = "1.0"
+        source = { url = "https://example.org/bundle.tar.gz", subdirectory = "second" }
+        resolution-markers = ["python_full_version >= '3.13'"]
+        sdist = { hash = "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789" }
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.workspace_metadata()
+        .args(["--frozen", "--offline", "--preview-features", "frozen-lockfile"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {
+      "schema": {
+        "version": "preview"
+      },
+      "workspace_root": "[TEMP_DIR]/",
+      "workspace": {
+        "path": "[TEMP_DIR]/",
+        "id": "workspace+[TEMP_DIR]/"
+      },
+      "requires_python": ">=3.11",
+      "conflicts": {
+        "sets": []
+      },
+      "members": [
+        {
+          "name": "root",
+          "path": "[TEMP_DIR]/",
+          "id": "root==1.0@virtual+[TEMP_DIR]/"
+        }
+      ],
+      "resolution": {
+        "authenticated==1.0@direct-hash+59a193c71a411b4c3bf962fa1162eb6dc3d324a2079a11617d239fab31eda9d9": {
+          "name": "authenticated",
+          "version": "1.0",
+          "source": {
+            "url": "https://user:password@example.org/authenticated.tar.gz",
+            "subdirectory": null
+          },
+          "kind": "package",
+          "dependencies": [],
+          "sdist": {
+            "hashes": {
+              "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+            }
+          }
+        },
+        "example==1.0@direct-hash+9880e892468e02a129356c4fcbb42a390f9781668f650692e6ec9c296952e76c": {
+          "name": "example",
+          "version": "1.0",
+          "source": {
+            "url": "https://example.org/example-1.0-py3-none-any.whl?token=second",
+            "subdirectory": null
+          },
+          "kind": "package",
+          "dependencies": [],
+          "wheels": [
+            {
+              "url": "https://example.org/example-1.0-py3-none-any.whl?token=second",
+              "hashes": {
+                "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+              },
+              "filename": "example-1.0-py3-none-any.whl"
+            }
+          ]
+        },
+        "example==1.0@direct-hash+e3a98da8ddef04f4b601c9e2da5cceefc55fc69fdaa610b1e30141bcbf88f411": {
+          "name": "example",
+          "version": "1.0",
+          "source": {
+            "url": "https://example.org/example-1.0-py3-none-any.whl?token=first",
+            "subdirectory": null
+          },
+          "kind": "package",
+          "dependencies": [],
+          "wheels": [
+            {
+              "url": "https://example.org/example-1.0-py3-none-any.whl?token=first",
+              "hashes": {
+                "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+              },
+              "filename": "example-1.0-py3-none-any.whl"
+            }
+          ]
+        },
+        "nested==1.0@direct-hash+59f54634abf0cffee269e9193be11bf674e07f641d8ecf55d0a8c9c0f5f571bc": {
+          "name": "nested",
+          "version": "1.0",
+          "source": {
+            "url": "https://example.org/bundle.tar.gz",
+            "subdirectory": "[TEMP_DIR]/first"
+          },
+          "kind": "package",
+          "dependencies": [],
+          "sdist": {
+            "hashes": {
+              "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+            }
+          }
+        },
+        "nested==1.0@direct-hash+975de3668632f5da6b25948c5fdde1ca6b0ea0e105ddab10c41a7d8719d72bfa": {
+          "name": "nested",
+          "version": "1.0",
+          "source": {
+            "url": "https://example.org/bundle.tar.gz",
+            "subdirectory": "[TEMP_DIR]/second"
+          },
+          "kind": "package",
+          "dependencies": [],
+          "sdist": {
+            "hashes": {
+              "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+            }
+          }
+        },
+        "root==1.0@virtual+[TEMP_DIR]/": {
+          "name": "root",
+          "version": "1.0",
+          "source": {
+            "virtual": "[TEMP_DIR]/"
+          },
+          "kind": "package",
+          "dependencies": [
+            {
+              "id": "authenticated==1.0@direct-hash+59a193c71a411b4c3bf962fa1162eb6dc3d324a2079a11617d239fab31eda9d9"
+            },
+            {
+              "id": "example==1.0@direct-hash+e3a98da8ddef04f4b601c9e2da5cceefc55fc69fdaa610b1e30141bcbf88f411",
+              "marker": "python_full_version < '3.13'"
+            },
+            {
+              "id": "example==1.0@direct-hash+9880e892468e02a129356c4fcbb42a390f9781668f650692e6ec9c296952e76c",
+              "marker": "python_full_version >= '3.13'"
+            },
+            {
+              "id": "nested==1.0@direct-hash+59f54634abf0cffee269e9193be11bf674e07f641d8ecf55d0a8c9c0f5f571bc",
+              "marker": "python_full_version < '3.13'"
+            },
+            {
+              "id": "nested==1.0@direct-hash+975de3668632f5da6b25948c5fdde1ca6b0ea0e105ddab10c41a7d8719d72bfa",
+              "marker": "python_full_version >= '3.13'"
+            }
+          ]
+        },
+        "workspace+[TEMP_DIR]/": {
+          "kind": "workspace",
+          "path": "[TEMP_DIR]/",
+          "dependencies": []
+        }
+      }
+    }
+
+    ----- stderr -----
+    warning: The `uv workspace metadata` command is experimental and may change without warning. Pass `--preview-features workspace-metadata` to disable this warning.
+    "#);
+    Ok(())
+}
+
+/// Older lockfiles can include a hash fragment in the source of a direct wheel.
+#[cfg(feature = "test-python")]
+#[test]
+fn workspace_metadata_locked_id_for_legacy_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let wheel = "https://example.org/example-1.0-py3-none-any.whl";
+    let digest = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+    let legacy_url = format!("{wheel}#sha256={digest}");
+    let dist_info = ChildPath::new(context.site_packages()).child("example-1.0.dist-info");
+    dist_info.create_dir_all()?;
+    dist_info
+        .child("METADATA")
+        .write_str("Metadata-Version: 2.1\nName: example\nVersion: 1.0\n")?;
+    dist_info.child("RECORD").write_str("example.py,,\n")?;
+    dist_info.child("direct_url.json").write_str(
+        &serde_json::json!({
+            "url": &legacy_url,
+            "archive_info": {}
+        })
+        .to_string(),
+    )?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "root"
+        version = "1.0"
+        requires-python = ">=3.11"
+    "#})?;
+    let lock = formatdoc! {r#"
+        version = 1
+        requires-python = ">=3.11"
+
+        [[package]]
+        name = "example"
+        version = "1.0"
+        source = {{ url = "{legacy_url}" }}
+        wheels = [
+            {{ url = "{wheel}", hash = "sha256:{digest}" }},
+        ]
+
+        [[package]]
+        name = "root"
+        version = "1.0"
+        source = {{ editable = "." }}
+        dependencies = [{{ name = "example" }}]
+    "#};
+    context.temp_dir.child("uv.lock").write_str(&lock)?;
+    let result = context
+        .workspace_metadata()
+        .args(["--frozen", "--offline"])
+        .assert()
+        .success();
+    let report: serde_json::Value = serde_json::from_slice(&result.get_output().stdout)?;
+    let id = report["modules"]["example"]["owners"][0]["package_id"]
+        .as_str()
+        .expect("the installed module has an owner");
+    insta::assert_snapshot!(id, @"example==1.0@direct-hash+f460e4de546c7f0ce383936358f9301533fa9846f7c50266c34b4434ba383127");
+    assert_eq!(report["resolution"][id]["source"]["url"], legacy_url);
+    assert_eq!(report["resolution"][id]["name"], "example");
+    assert_eq!(report["environment"]["packages"][id]["name"], "example");
+    Ok(())
+}
+
 /// Frozen metadata retains locked member paths when workspace manifests move those members.
 #[test]
 fn workspace_metadata_lockfile_keeps_stale_member_path() -> Result<()> {
