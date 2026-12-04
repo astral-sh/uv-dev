@@ -37,7 +37,7 @@ class _VirtualEnvActivator:
         self.env = __xonsh__.env
         self.embedded_virtual_env = dirname(dirname(realpath(__file__)))
         self.embedded_virtual_prompt = {{ VIRTUAL_PROMPT }}
-        self.embedded_bin_name = {{ BIN_NAME }}
+        self.embedded_bin_name = "{{ BIN_NAME }}"
         self.managed_vars = ("PATH", "PYTHONHOME")
 
     def _backup_name(self, name):

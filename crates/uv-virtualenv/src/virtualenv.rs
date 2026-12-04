@@ -16,7 +16,7 @@ use regex::{Captures, regex};
 use tracing::{debug, trace};
 
 use crate::{Error, Prompt};
-use uv_fs::{CWD, PythonExt, Simplified, cachedir};
+use uv_fs::{CWD, Simplified, cachedir};
 use uv_platform_tags::Os;
 use uv_pypi_types::Scheme;
 use uv_python_interpreter::{Interpreter, VirtualEnvironment};
@@ -532,17 +532,12 @@ pub(crate) fn create(
             _ => Cow::Borrowed(virtual_prompt),
         };
 
-        let bin_name = match *name {
-            "activate.xsh" => Cow::Owned(bin_name.escape_for_python()),
-            _ => Cow::Borrowed(bin_name),
-        };
-
         let activator = render_template(
             template,
             &[
                 ("RELOCATABLE", if relocatable { "true" } else { "false" }),
                 ("VIRTUAL_ENV_DIR", &virtual_env_dir),
-                ("BIN_NAME", &bin_name),
+                ("BIN_NAME", bin_name),
                 ("VIRTUAL_PROMPT", &virtual_prompt),
                 ("PATH_SEP", path_sep),
                 ("RELATIVE_SITE_PACKAGES", &relative_site_packages),
