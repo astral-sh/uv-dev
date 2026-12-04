@@ -29,6 +29,7 @@ use uv_settings::{FrozenSource, LockedSource};
 use uv_types::HashStrategyError;
 use uv_workspace::dependency_groups::DependencyGroupError;
 use uv_workspace::{DefaultGroupsError, WorkspaceError};
+use uv_workspace::{MarkerLabel, MarkerReplacement};
 
 /// The source of a missing lockfile error.
 #[derive(Debug, Clone, Copy)]
@@ -161,9 +162,15 @@ pub enum LockError {
     LockSerialization(#[from] toml_edit::ser::Error),
 
     #[error(
-        "Supported environments must be disjoint, but the following markers overlap: `{0}` and `{1}`"
+        "{kind} environments must be disjoint, but the following markers overlap: `{lhs}` and `{rhs}`"
     )]
-    OverlappingMarkers(String, String, String),
+    OverlappingMarkers {
+        diagnostic: Option<Box<crate::environment_markers::EnvironmentMarkersDiagnostic>>,
+        kind: crate::environment_markers::EnvironmentMarkersKind,
+        lhs: MarkerLabel,
+        rhs: MarkerLabel,
+        replacement: Option<Box<MarkerReplacement>>,
+    },
 
     #[error("Environment markers `{0}` don't overlap with Python requirement `{1}`")]
     DisjointEnvironment(MarkerTreeContents, VersionSpecifiers),
@@ -267,7 +274,7 @@ impl From<LockError> for UvError {
             error @ (LockError::UnsupportedLockVersion(..)
             | LockError::UnparsableLockVersion(..)
             | LockError::LockSerialization(_)
-            | LockError::OverlappingMarkers(..)
+            | LockError::OverlappingMarkers { .. }
             | LockError::DisjointEnvironment(..)
             | LockError::EmptyEnvironment
             | LockError::UvLockParse(_)
@@ -304,9 +311,13 @@ impl Hinted for LockError {
             Self::LockFormat(..) => Hints::from(
                 "To regenerate the lockfile, run `uv lock --refresh --preview-features lockfile-format-check`.",
             ),
-            Self::OverlappingMarkers(_, rhs, replacement) => {
-                Hints::from(format!("replace `{rhs}` with `{replacement}`"))
-            }
+            Self::OverlappingMarkers {
+                replacement: Some(replacement),
+                ..
+            } => replacement.hint().into(),
+            Self::OverlappingMarkers { .. } => uv_errors::Hints::from(
+                "make the environment markers disjoint, or remove one of the overlapping environments",
+            ),
             Self::Preview(error) => error.hints(),
             Self::Lowering(error) => error.hints(),
             Self::Metadata(error) => error.hints(),

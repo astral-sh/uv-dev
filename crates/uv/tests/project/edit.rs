@@ -8779,6 +8779,99 @@ fn edit_interrupt_reverts_project(args: &[&str], locked: bool) -> Result<()> {
     Ok(())
 }
 
+/// Adding a member can move declarations in the workspace root before the lock fails.
+#[test]
+fn add_workspace_conflicting_environments_restores_locations() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let manifest = context.temp_dir.child("pyproject.toml");
+    let original = indoc! {r#"
+        [tool.uv.workspace]
+        members = ["child"]
+
+        [tool.uv]
+        environments = [
+            "sys_platform == 'linux'",
+            "sys_platform == 'linux' or sys_platform == 'win32'",
+        ]
+    "#};
+    manifest.write_str(original)?;
+    let child = context.temp_dir.child("child");
+    child.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "child"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+    "#})?;
+    context
+        .temp_dir
+        .child("dep")
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "dep"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.add().current_dir(&child).arg("../dep").arg("--workspace").arg("--no-sync"), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Added `dep` to workspace members
+    error: Supported environment markers overlap
+       --> [TEMP_DIR]/pyproject.toml:7:5
+        |
+      6 |     "sys_platform == 'linux'",
+        |     ------------------------- conflicts with this marker
+      7 |     "sys_platform == 'linux' or sys_platform == 'win32'",
+        |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ overlapping marker
+
+    hint: restrict this marker to `sys_platform == 'win32'`
+       --> [TEMP_DIR]/pyproject.toml:7:5
+    "#);
+    manifest.assert(original);
+    Ok(())
+}
+
+/// Removing a dependency can move the environment list before the lock fails.
+#[test]
+fn remove_conflicting_environments_restores_locations() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let manifest = context.temp_dir.child("pyproject.toml");
+    let original = indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = [
+            "idna",
+        ]
+
+        [tool.uv]
+        environments = [
+            "sys_platform == 'linux'",
+            "sys_platform == 'linux' or sys_platform == 'win32'",
+        ]
+    "#};
+    manifest.write_str(original)?;
+
+    uv_snapshot!(context.filters(), context.remove().arg("idna").arg("--no-sync"), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Supported environment markers overlap
+        --> pyproject.toml:12:5
+         |
+      11 |     "sys_platform == 'linux'",
+         |     ------------------------- conflicts with this marker
+      12 |     "sys_platform == 'linux' or sys_platform == 'win32'",
+         |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ overlapping marker
+
+    hint: restrict this marker to `sys_platform == 'win32'`
+       --> pyproject.toml:12:5
+    "#);
+    manifest.assert(original);
+    Ok(())
+}
+
 /// A group include can move when a provisional edit shortens the dependency list.
 #[test]
 fn remove_with_missing_group_include() -> Result<()> {

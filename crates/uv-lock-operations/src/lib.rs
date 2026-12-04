@@ -13,3 +13,6 @@ pub use lock::{LockMode, LockOperation, LockResult};
 pub use lock_target::LockTarget;
 pub use lockfile::FrozenWorkspace;
 pub use validated_lock::ValidatedLock;
+
+mod environment_markers;
+pub use environment_markers::diagnostic_for_error;
