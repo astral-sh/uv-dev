@@ -105,7 +105,7 @@ pub async fn upgrade(
 
     let interpreter = if python_request.is_some() {
         Some(
-            PythonInstallation::find_or_download(
+            PythonInstallation::find_or_download_candidate(
                 python_request.as_ref(),
                 EnvironmentPreference::OnlySystem,
                 python_preference,
@@ -384,9 +384,9 @@ async fn upgrade_tool(
     // requested tool.
     let requested_interpreter =
         interpreter.filter(|interpreter| !environment.environment().uses(interpreter));
-    let target_interpreter =
-        requested_interpreter.unwrap_or_else(|| environment.environment().interpreter());
-    target_interpreter.warn_if_emudhra_vulnerable();
+    let target_interpreter = Interpreter::select(
+        requested_interpreter.unwrap_or_else(|| environment.environment().interpreter()),
+    );
     let tool_dir = installed_tools.tool_dir(name);
     // TODO(zanieb): When updating an existing environment, build it in the cache directory then
     // copy it into the tool directory.

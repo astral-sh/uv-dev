@@ -335,8 +335,7 @@ fn discover_project_environment(
         }
     }
 
-    environment.interpreter().warn_if_emudhra_vulnerable();
-    Ok(Some(environment))
+    Ok(Some(environment.select()))
 }
 
 /// Return whether to use centralized project environments for this invocation.
@@ -797,7 +796,7 @@ impl ProjectInterpreter {
         let reporter = PythonDownloadReporter::single(printer);
 
         // Locate the Python interpreter to use in the environment.
-        let python = PythonInstallation::find_or_download(
+        let python = PythonInstallation::find_or_download_candidate(
             python_request,
             EnvironmentPreference::OnlySystem,
             python_preference,

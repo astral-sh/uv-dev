@@ -77,7 +77,6 @@ pub async fn init_script_python_requirement(
     .await?
     .into_interpreter();
 
-    interpreter.warn_if_emudhra_vulnerable();
     Ok(RequiresPython::greater_than_equal_version(
         &interpreter.python_minor_version(),
     ))
@@ -259,17 +258,13 @@ impl ScriptInterpreter {
                 requires_python.as_ref(),
                 cache,
             ) {
-                Ok(()) => {
-                    environment.interpreter().warn_if_emudhra_vulnerable();
-                    return Ok(Self::Environment(environment));
-                }
+                Ok(()) => return Ok(Self::Environment(environment.select())),
                 Err(err) if keep_incompatible => {
                     warn_user!(
                         "Using incompatible environment (`{}`) due to `--no-sync` ({err})",
                         environment.root().user_display().cyan(),
                     );
-                    environment.interpreter().warn_if_emudhra_vulnerable();
-                    return Ok(Self::Environment(environment));
+                    return Ok(Self::Environment(environment.select()));
                 }
                 Err(err) => {
                     debug!("{err}");
@@ -279,7 +274,7 @@ impl ScriptInterpreter {
 
         let reporter = PythonDownloadReporter::single(printer);
 
-        let interpreter = PythonInstallation::find_or_download(
+        let interpreter = PythonInstallation::find_or_download_candidate(
             python_request.as_ref(),
             EnvironmentPreference::Any,
             python_preference,
@@ -301,7 +296,6 @@ impl ScriptInterpreter {
             warn_user!("{err}");
         }
 
-        interpreter.warn_if_emudhra_vulnerable();
         Ok(Self::Interpreter(RequestedInterpreter::new(
             interpreter,
             python_request.unwrap_or_default(),

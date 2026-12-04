@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 use std::collections::{BTreeSet, HashMap};
 use std::env::consts::ARCH;
 use std::fmt::{Display, Formatter};
@@ -351,8 +351,15 @@ impl Interpreter {
         &self.markers.python_full_version().version
     }
 
-    /// Warn if the selected interpreter predates CPython's eMudhra distrust fix.
-    pub fn warn_if_emudhra_vulnerable(&self) {
+    /// Accept an interpreter for an operation and return the same owned or borrowed handle.
+    #[must_use]
+    pub fn select<T: Borrow<Self>>(interpreter: T) -> T {
+        interpreter.borrow().report_selection();
+        interpreter
+    }
+
+    /// Report warnings for an interpreter selected for an operation.
+    pub(crate) fn report_selection(&self) {
         let version = self.python_version();
         if let Some(fixed_version) =
             emudhra_fixed_version(self.implementation_name(), self.os(), version)

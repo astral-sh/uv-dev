@@ -141,7 +141,7 @@ pub async fn pin(
 
     let reporter = PythonDownloadReporter::single(printer);
 
-    let python = match PythonInstallation::find_or_download(
+    let python = match PythonInstallation::find_or_download_candidate(
         Some(&request),
         EnvironmentPreference::OnlySystem,
         python_preference,
@@ -203,9 +203,7 @@ pub async fn pin(
         }
     }
 
-    if let Some(python) = &python {
-        python.interpreter().warn_if_emudhra_vulnerable();
-    }
+    let python = python.map(PythonInstallation::select);
 
     let request = if resolved {
         // SAFETY: We exit early if Python is not found and resolved is `true`
@@ -290,7 +288,7 @@ fn warn_if_existing_pin_incompatible_with_project(
 
     // If the request itself didn't prove an incompatibility, resolve the pin into an
     // interpreter to check the concrete version on the current system.
-    match PythonInstallation::find(
+    match PythonInstallation::find_candidate(
         pin,
         EnvironmentPreference::OnlySystem,
         python_preference,

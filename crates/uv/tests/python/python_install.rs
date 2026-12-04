@@ -3102,7 +3102,6 @@ fn install_multiple_patches() {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.12.11
-    warning: CPython 3.12.11 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.12.16 or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -3113,9 +3112,6 @@ fn install_multiple_patches() {
     exit_code: 0 (success)
     ----- stdout -----
     Python 3.12.11
-
-    ----- stderr -----
-    warning: CPython 3.12.11 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.12.16 or a newer patched release, or check whether your distributor backported the fix.
     "
     );
 
@@ -3138,7 +3134,6 @@ fn install_multiple_patches() {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.10.17
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -3149,9 +3144,6 @@ fn install_multiple_patches() {
     exit_code: 0 (success)
     ----- stdout -----
     Python 3.10.17
-
-    ----- stderr -----
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     "
     );
 }
@@ -3402,7 +3394,6 @@ fn uninstall_last_patch() {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.10.17
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -3412,9 +3403,6 @@ fn uninstall_last_patch() {
     exit_code: 0 (success)
     ----- stdout -----
     Python 3.10.17
-
-    ----- stderr -----
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     "
     );
 

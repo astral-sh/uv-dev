@@ -93,21 +93,15 @@ pub async fn find(
         python_preference,
         python_arch,
         cache,
-    )?;
-    python
-        .download_and_warn_if_outdated_prerelease(
-            python_request,
-            client_builder,
-            cache,
-            python_downloads_json_url,
-        )
-        .await?;
+        client_builder,
+        python_downloads_json_url,
+    )
+    .await?;
 
     // Warn if the discovered Python version is incompatible with the current workspace
     if let Err(err) = project_python.check(python.interpreter()) {
         warn_user!("{err}");
     }
-    python.interpreter().warn_if_emudhra_vulnerable();
 
     if show_version {
         writeln!(

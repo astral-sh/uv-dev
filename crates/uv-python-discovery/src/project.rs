@@ -201,7 +201,6 @@ impl ProjectPythonRequest {
         interpreter: Interpreter,
     ) -> Result<CompatibleProjectPython, PythonSelectionError> {
         self.check(&interpreter)?;
-        interpreter.warn_if_emudhra_vulnerable();
         Ok(CompatibleProjectPython(RequestedInterpreter::new(
             interpreter,
             self.python_request.clone().unwrap_or_default(),
@@ -222,7 +221,7 @@ impl ProjectPythonRequest {
         reporter: &PythonDownloadReporter,
         install_mirrors: &PythonInstallMirrors,
     ) -> Result<CompatibleProjectPython, PythonSelectionError> {
-        let interpreter = PythonInstallation::find_or_download(
+        let interpreter = PythonInstallation::find_or_download_candidate(
             self.python_request.as_ref(),
             environment_preference,
             python_preference,

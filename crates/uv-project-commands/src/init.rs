@@ -53,7 +53,9 @@ use crate::ProjectError;
 /// Find an existing environment in the directory being initialized, including a `.venv` redirect.
 fn find_existing_environment(path: &Path, cache: &Cache) -> Option<PythonEnvironment> {
     let root = resolve_project_env(&path.join(".venv"), cache).ok()?;
-    PythonEnvironment::from_root(root.discovery_path()?, cache).ok()
+    PythonEnvironment::from_root(root.discovery_path()?, cache)
+        .ok()
+        .map(PythonEnvironment::select)
 }
 
 /// Add one or more packages to the project requirements.
@@ -643,7 +645,6 @@ async fn determine_requires_python(
                     )
                     .await?
                     .into_interpreter();
-                    interpreter.warn_if_emudhra_vulnerable();
 
                     Some(PythonRequest::Version(VersionRequest::MajorMinor(
                         interpreter.python_major(),
@@ -671,7 +672,6 @@ async fn determine_requires_python(
                 )
                 .await?
                 .into_interpreter();
-                interpreter.warn_if_emudhra_vulnerable();
 
                 let requires_python =
                     RequiresPython::greater_than_equal_version(&interpreter.python_minor_version());
@@ -696,7 +696,6 @@ async fn determine_requires_python(
     } else if let Some(virtualenv) = find_existing_environment(path, cache) {
         // (2) An existing Python environment in the target directory
         let interpreter = virtualenv.into_interpreter();
-        interpreter.warn_if_emudhra_vulnerable();
 
         let requires_python =
             RequiresPython::greater_than_equal_version(&interpreter.python_minor_version());
@@ -743,7 +742,6 @@ async fn determine_requires_python(
             )
             .await?
             .into_interpreter();
-            interpreter.warn_if_emudhra_vulnerable();
 
             Some(PythonRequest::Version(VersionRequest::MajorMinor(
                 interpreter.python_major(),
@@ -773,7 +771,6 @@ async fn determine_requires_python(
         )
         .await?
         .into_interpreter();
-        interpreter.warn_if_emudhra_vulnerable();
 
         let requires_python =
             RequiresPython::greater_than_equal_version(&interpreter.python_minor_version());

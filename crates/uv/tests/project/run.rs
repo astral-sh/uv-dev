@@ -1122,7 +1122,6 @@ fn run_pep723_script_build_constraints() -> Result<()> {
     uv_snapshot!(context.filters(), context.run().arg("main.py"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     error: Failed to download and build `requests==1.2.0`
       cause: Failed to resolve requirements from `setup.py` build
       cause: No solution found when resolving: `setuptools>=40.8.0`
@@ -1149,7 +1148,6 @@ fn run_pep723_script_build_constraints() -> Result<()> {
     uv_snapshot!(context.filters(), context.run().arg("main.py"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 6 packages in [TIME]
     Prepared 6 packages in [TIME]
     Installed 6 packages in [TIME]
@@ -2052,7 +2050,6 @@ fn run_with_build_constraints() -> Result<()> {
     uv_snapshot!(context.filters(), context.run().arg("--with").arg("requests==1.2").arg("main.py"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 6 packages in [TIME]
     Prepared 5 packages in [TIME]
     Installed 5 packages in [TIME]
@@ -2083,7 +2080,6 @@ fn run_with_build_constraints() -> Result<()> {
     uv_snapshot!(context.filters(), context.run().arg("--with").arg("requests==1.2").arg("main.py"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 6 packages in [TIME]
     Checked 5 packages in [TIME]
     Resolved 1 package in [TIME]
@@ -2890,13 +2886,50 @@ fn run_no_sync_emudhra_warning() -> Result<()> {
             requires-python = ">=3.13"
         "#})?;
 
-    uv_snapshot!(context.filters(), context.run().arg("--no-sync").arg("--offline").arg("--").arg("python").arg("--version"), @"
+    uv_snapshot!(context.filters_with_emudhra_warnings(), context.run().arg("--no-sync").arg("--offline").arg("--").arg("python").arg("--version"), @"
     exit_code: 0 (success)
     ----- stdout -----
     Python 3.13.0
 
     ----- stderr -----
     warning: CPython 3.13.0 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.13.18 or a newer patched release, or check whether your distributor backported the fix.
+    ");
+
+    Ok(())
+}
+
+/// A project environment rejected during discovery should stay silent.
+#[test]
+#[cfg(feature = "test-python-patch")]
+fn run_replaces_emudhra_affected_environment() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&["3.13.0", "3.13.18"]);
+    context
+        .venv()
+        .arg("--python")
+        .arg("3.13.0")
+        .assert()
+        .success();
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+            [project]
+            name = "project"
+            version = "0.1.0"
+            requires-python = ">=3.13.18"
+        "#})?;
+
+    uv_snapshot!(context.filters_with_emudhra_warnings(), context.run().arg("--offline").arg("--python").arg("3.13.18").arg("--").arg("python").arg("--version"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Python 3.13.18
+
+    ----- stderr -----
+    Using CPython 3.13.18 interpreter at: [PYTHON-3.13.18]
+    Removed virtual environment at: .venv
+    Creating virtual environment at: .venv
+    Resolved 1 package in [TIME]
+    Checked in [TIME]
     ");
 
     Ok(())
@@ -3416,7 +3449,6 @@ fn run_from_directory() -> Result<()> {
     ----- stderr -----
     warning: `VIRTUAL_ENV=.venv` does not match the project environment path `[PROJECT_VENV]/` and will be ignored; use `--active` to target the active environment instead
     Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[X] or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: [PROJECT_VENV]/
     Resolved 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -3432,7 +3464,6 @@ fn run_from_directory() -> Result<()> {
     ----- stderr -----
     warning: `VIRTUAL_ENV=[VENV]/` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
     Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[X] or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     Resolved 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -3529,7 +3560,6 @@ fn run_isolated_python_version() -> Result<()> {
 
     ----- stderr -----
     Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     Resolved 6 packages in [TIME]
     Prepared 6 packages in [TIME]
@@ -3548,7 +3578,6 @@ fn run_isolated_python_version() -> Result<()> {
     (3, 9)
 
     ----- stderr -----
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 6 packages in [TIME]
     Installed 6 packages in [TIME]
      + anyio==4.3.0

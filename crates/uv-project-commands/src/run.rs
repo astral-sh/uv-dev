@@ -838,9 +838,7 @@ pub async fn run(
                 )
                 .await?;
 
-                let interpreter = python.into_interpreter();
-                interpreter.warn_if_emudhra_vulnerable();
-                interpreter
+                python.into_interpreter()
             };
 
             if isolated {

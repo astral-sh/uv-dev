@@ -463,9 +463,6 @@ fn python_pin_compatible_with_requires_python() -> Result<()> {
     exit_code: 0 (success)
     ----- stdout -----
     Pinned `.python-version` to `cpython@3.10`
-
-    ----- stderr -----
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[X] or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // And, as an alias, workspace discovery
@@ -473,9 +470,6 @@ fn python_pin_compatible_with_requires_python() -> Result<()> {
     exit_code: 0 (success)
     ----- stdout -----
     Pinned `.python-version` to `cpython@3.10`
-
-    ----- stderr -----
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[X] or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // Request a complex version range that resolves to an incompatible version
@@ -486,7 +480,6 @@ fn python_pin_compatible_with_requires_python() -> Result<()> {
 
     ----- stderr -----
     warning: The requested Python version `>3.8, <3.11` resolves to `3.10.[X]` which  is incompatible with the project `requires-python` value of `>=3.11`.
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[X] or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // Request a version that is compatible
@@ -548,7 +541,6 @@ fn python_pin_compatible_with_requires_python() -> Result<()> {
 
     ----- stderr -----
     warning: The requested Python version `cpython` resolves to `3.10.[X]` which  is incompatible with the project `requires-python` value of `>=3.12`.
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[X] or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     uv_snapshot!(context.filters(), context.python_pin(), @"
@@ -568,7 +560,6 @@ fn python_pin_compatible_with_requires_python() -> Result<()> {
 
     ----- stderr -----
     warning: The requested Python version `>3.8, <3.12` resolves to `3.10.[X]` which  is incompatible with the project `requires-python` value of `>=3.12`.
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[X] or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     uv_snapshot!(context.filters(), context.python_pin(), @"
