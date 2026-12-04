@@ -11,6 +11,7 @@ use std::env::current_dir;
 use std::path::Path;
 use std::process::Command;
 use test_case::test_case;
+use uv_fs::Simplified;
 use uv_redacted::SafeUrl;
 use uv_static::EnvVars;
 use uv_test::package_server::PackageServer;
@@ -2887,6 +2888,76 @@ fn build_fast_path_require_hashes() -> Result<()> {
       cause: Hash-checking is required, but no trusted hash was provided for: `uv-build`
     ");
 
+    Ok(())
+}
+
+fn build_json_path_pattern(context: &TestContext) -> Result<String> {
+    // JSON escapes native Windows separators inside the quoted source path.
+    let directory = serde_json::to_string(&format!("`{}`", context.temp_dir.simplified_display()))?;
+    Ok(regex::escape(directory.trim_matches('"')))
+}
+
+/// A wheel compatibility hint belongs to the wheel error inside the build dependency failure.
+#[cfg(feature = "test-python")]
+#[test]
+fn build_json_incompatible_backend_wheel_hint() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let path_pattern = build_json_path_pattern(&context)?;
+    let mut filters = context.filters();
+    filters.insert(0, (&path_pattern, "`[TEMP_DIR]/`"));
+    let (filename, bytes) = WheelBuilder::new(&"backend".parse()?, &"1.0".parse()?)
+        .tag("cp312-cp312d-any")
+        .build();
+    let wheel = context.temp_dir.child(filename);
+    fs_err::write(&wheel, bytes)?;
+    let url = SafeUrl::from_file_path(&wheel).unwrap();
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [build-system]
+        requires = ["backend @ {url}"]
+        build-backend = "backend"
+    "#})?;
+
+    uv_snapshot!(filters, context.build().args(["--sdist", "--error-format", "json"]), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Building source distribution...
+    {"schema-version":1,"coordinates":{"line-base":1,"column-base":0,"column-encoding":"utf-8"},"level":"error","errors":[{"message":"Failed to build `[TEMP_DIR]/`"},{"message":"Failed to install requirements from `build-system.requires`"},{"message":"A path (backend-1.0-cp312-cp312d-any.whl) dependency is incompatible with the current platform","hints":[{"message":"The wheel is compatible with CPython 3.12 (`cp312d`), but you're using CPython 3.12 (`cp312`)","ordering":"any"}]}]}
+    "#);
+    Ok(())
+}
+
+#[test]
+fn build_json_portable_glob_hint() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let path_pattern = build_json_path_pattern(&context)?;
+    let mut filters = context.filters();
+    filters.insert(0, (&path_pattern, "`[TEMP_DIR]/`"));
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+
+        [build-system]
+        requires = ["uv-build<10000"]
+        build-backend = "uv_build"
+
+        [tool.uv.build-backend]
+        source-include = ["**/@test"]
+    "#})?;
+    context.temp_dir.child("src/project/__init__.py").touch()?;
+
+    uv_snapshot!(filters, context.build().args(["--sdist", "--error-format", "json"]), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Building source distribution...
+    {"schema-version":1,"coordinates":{"line-base":1,"column-base":0,"column-encoding":"utf-8"},"level":"error","errors":[{"message":"Failed to build `[TEMP_DIR]/`"},{"message":"Unsupported glob expression in: tool.uv.build-backend.source-include"},{"message":"Invalid character `@` at position 3 in glob `**/@test`","hints":[{"message":"Characters can be escaped with a backslash","ordering":"any"}]}]}
+    "#);
     Ok(())
 }
 
