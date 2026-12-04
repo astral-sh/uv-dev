@@ -1244,7 +1244,7 @@ async fn sync_jsonl_invalid_content_encoding() -> Result<()> {
         .env(EnvVars::UV_HTTP_RETRIES, "0"), @r#"
     exit_code: 2 (failure)
     ----- stdout -----
-    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","message":"The server returned an invalid response"}}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","package":"example","origin":"http://[LOCALHOST]","message":"The server returned an invalid response at http://[LOCALHOST] for package `example`"}}
 
     ----- stderr -----
     error: Failed to fetch: http://[LOCALHOST]/example/
@@ -1347,6 +1347,45 @@ async fn retry_read_timeout_python_downloads_json() {
     ");
 }
 
+/// The diagnostic for a malformed wheel identifies the final resource after a signed redirect.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn redirected_wheel_metadata_error() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("HEAD"))
+        .respond_with(ResponseTemplate::new(405))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/ok-1.0-py3-none-any.whl"))
+        .respond_with(
+            ResponseTemplate::new(302).insert_header("Location", "/artifact?ticket=private"),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/artifact"))
+        .and(query_param("ticket", "private"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes([0; 4]))
+        .expect(1)
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str(&format!("ok @ {}/ok-1.0-py3-none-any.whl", server.uri()))?;
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to download `ok @ http://[LOCALHOST]/ok-1.0-py3-none-any.whl`
+      cause: Failed to read metadata: http://[LOCALHOST]/artifact
+      cause: Failed to read from zip file
+      cause: Encountered an unexpected header (actual: 0x0, expected: 0x4034b50).
+    ");
+    Ok(())
+}
+
 /// A failed metadata transfer for the newest wheel must not lock an older release.
 #[cfg(feature = "test-python")]
 #[test]
@@ -1403,9 +1442,9 @@ fn lock_wheel_metadata_read_failure() -> Result<()> {
     Ok(())
 }
 
-/// An interrupted interpreter archive reaches the caller through extraction's I/O error.
-#[test]
-fn sync_jsonl_interrupted_python_download() -> Result<()> {
+/// An interrupted interpreter archive identifies the server that supplied the response body.
+#[tokio::test]
+async fn sync_jsonl_interrupted_python_download() -> Result<()> {
     let context = uv_test::test_context_with_versions!(&[])
         .with_managed_python_dirs()
         .without_python_download_cache()
@@ -1429,13 +1468,23 @@ fn sync_jsonl_interrupted_python_download() -> Result<()> {
             ))
     });
 
-    uv_snapshot!(context.filters(), context.sync()
-        .env(EnvVars::UV_PYTHON_INSTALL_MIRROR, server)
+    let mut filters = context.filters();
+    filters.insert(0, (&server, "http://[ARTIFACT]"));
+    let redirect = MockServer::start().await;
+    Mock::given(any())
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("Location", format!("{server}/archive?token=secret")),
+        )
+        .mount(&redirect)
+        .await;
+    uv_snapshot!(filters, context.sync()
+        .env(EnvVars::UV_PYTHON_INSTALL_MIRROR, redirect.uri())
         .env(EnvVars::UV_HTTP_RETRIES, "0")
         .args(["--managed-python", "--no-progress", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
     exit_code: 2 (failure)
     ----- stdout -----
-    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"network-error","message":"A network request failed"}}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"network-error","origin":"http://[ARTIFACT]","message":"A network request failed at http://[ARTIFACT]"}}
 
     ----- stderr -----
     error: Failed to extract archive: [ARCHIVE].tar.gz
@@ -1865,12 +1914,22 @@ fn direct_url_unsatisfiable_range_does_not_bypass_retry() {
     assert_wheel_download_timeout(RangeResponse::Unsatisfiable, 1, 3, 1);
 }
 
-/// The retry to a file carries the timeout through the wheel reader's I/O interface.
+/// The wheel reader reports a timeout from the server that received the redirected request.
 #[cfg(feature = "test-python")]
-#[test]
-fn sync_jsonl_wheel_read_timeout() -> Result<()> {
+#[tokio::test]
+async fn sync_jsonl_wheel_read_timeout() -> Result<()> {
     let context = uv_test::test_context!("3.12");
     let (server, _guard, _, _) = wheel_server(&context, RangeResponse::NotAdvertised, 0);
+    let mut filters = context.filters();
+    filters.insert(0, (&server, "http://[ARTIFACT]"));
+    let redirect = MockServer::start().await;
+    Mock::given(any())
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("Location", format!("{server}/archive?token=secret")),
+        )
+        .mount(&redirect)
+        .await;
     context
         .temp_dir
         .child("pyproject.toml")
@@ -1880,15 +1939,15 @@ fn sync_jsonl_wheel_read_timeout() -> Result<()> {
         version = "0.1.0"
         requires-python = ">=3.12"
         dependencies = ["build-tag @ {server}/build_tag-1.0.0-1-py2.py3-none-any.whl"]
-    "#})?;
+    "#, server = redirect.uri()})?;
 
-    uv_snapshot!(context.filters(), context.sync()
+    uv_snapshot!(filters, context.sync()
         .args(["--output-format", "jsonl", "--preview-features", "jsonl", "--no-progress"])
         .env(EnvVars::UV_HTTP_RETRIES, "0")
         .env(EnvVars::UV_HTTP_TIMEOUT, "1"), @r#"
     exit_code: 2 (failure)
     ----- stdout -----
-    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"network-error","message":"A network request failed"}}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"network-error","package":"build-tag","origin":"http://[ARTIFACT]","message":"A network request failed at http://[ARTIFACT] for package `build-tag`"}}
 
     ----- stderr -----
     error: Failed to download `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`

@@ -316,7 +316,7 @@ async fn audit_jsonl_service_error() {
         .env(EnvVars::UV_INTERNAL__TEST_NO_HTTP_RETRY_DELAY, "true"), @r#"
     exit_code: 2 (failure)
     ----- stdout -----
-    {"type":"result","protocol_version":1,"command":"audit","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"http-error","http_status":500,"message":"The server returned an HTTP error"}}
+    {"type":"result","protocol_version":1,"command":"audit","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"http-error","http_status":500,"origin":"http://[LOCALHOST]","message":"The server returned HTTP 500 at http://[LOCALHOST]"}}
 
     ----- stderr -----
     error: HTTP status server error (500 Internal Server Error) for url (http://[LOCALHOST]/v1/querybatch)
@@ -341,7 +341,7 @@ async fn audit_jsonl_malformed_response() {
         .arg(server.uri()), @r#"
     exit_code: 2 (failure)
     ----- stdout -----
-    {"type":"result","protocol_version":1,"command":"audit","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","message":"The server returned an invalid response"}}
+    {"type":"result","protocol_version":1,"command":"audit","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","origin":"http://[LOCALHOST]","message":"The server returned an invalid response at http://[LOCALHOST]"}}
 
     ----- stderr -----
     error: error decoding response body for url (http://[LOCALHOST]/v1/querybatch)
@@ -366,7 +366,7 @@ async fn audit_jsonl_extra_batch_result() {
         .arg(server.uri()), @r#"
     exit_code: 2 (failure)
     ----- stdout -----
-    {"type":"result","protocol_version":1,"command":"audit","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","message":"The server returned an invalid response"}}
+    {"type":"result","protocol_version":1,"command":"audit","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","origin":"http://[LOCALHOST]","message":"The server returned an invalid response at http://[LOCALHOST]"}}
 
     ----- stderr -----
     error: Invalid result count from OSV at http://[LOCALHOST]/v1/querybatch (expected 1, received 2)

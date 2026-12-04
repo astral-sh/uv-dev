@@ -20,7 +20,7 @@ pub(crate) struct StatusCodeMiddleware;
 #[error("Invalid HTTP status code {status} from `{origin}`")]
 pub(crate) struct InvalidHttpStatus {
     status: u16,
-    origin: String,
+    pub(crate) origin: String,
 }
 
 #[async_trait::async_trait]

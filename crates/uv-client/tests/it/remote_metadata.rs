@@ -124,6 +124,60 @@ async fn remote_metadata_range_error_redacts_signed_url() -> Result<()> {
     Ok(())
 }
 
+/// A client that follows redirects can receive a malformed range from a different server.
+#[tokio::test]
+async fn remote_metadata_redirected_range_error() -> Result<()> {
+    use std::error::Error as _;
+
+    let source = MockServer::start().await;
+    let target = MockServer::start().await;
+    Mock::given(method("HEAD"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header(ACCEPT_RANGES, "bytes")
+                .insert_header(CONTENT_LENGTH, "8192"),
+        )
+        .mount(&source)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(302).insert_header(LOCATION, target.uri()))
+        .mount(&source)
+        .await;
+    Mock::given(method("GET"))
+        .and(header_exists(RANGE.as_str()))
+        .respond_with(ResponseTemplate::new(206).insert_header(CONTENT_RANGE, "broken"))
+        .expect(1)
+        .mount(&target)
+        .await;
+
+    let cache = Cache::temp()?.init().await?;
+    let client = RegistryClientBuilder::new(BaseClientBuilder::default(), cache)
+        .with_reqwest_client(reqwest::Client::new())
+        .build()?;
+    let url = format!("{}/artifact", source.uri());
+    let dist = BuiltDist::DirectUrl(DirectUrlBuiltDist {
+        filename: WheelFilename::from_str("ok-1.0.0-py3-none-any.whl")?,
+        location: Box::new(SafeUrl::parse(&url)?),
+        url: VerbatimUrl::from_str(&url)?,
+        size: None,
+    });
+    let error = client
+        .wheel_metadata(
+            &dist,
+            &GitResolver::default(),
+            &IndexCapabilities::default(),
+            None,
+        )
+        .await
+        .expect_err("the range request should fail");
+    assert_eq!(
+        RequestFailureKind::from_error(error.source().expect("wheel request error")),
+        Some(RequestFailureKind::InvalidResponse)
+    );
+    assert_eq!(uv_client::request_origin(error.kind()), None);
+    Ok(())
+}
+
 #[tokio::test]
 async fn remote_metadata_requires_range_requests() -> Result<()> {
     let server = MockServer::start().await;

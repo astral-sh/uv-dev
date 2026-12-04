@@ -71,8 +71,12 @@ pub enum Error {
         retries: u32,
         duration: Duration,
     },
-    #[error("Failed to extract archive: {0}")]
-    ExtractError(String, #[source] uv_extract::Error),
+    #[error("Failed to extract archive: {filename}")]
+    ExtractError {
+        filename: String,
+        url: Option<Box<ReportUrl>>,
+        source: Box<uv_extract::Error>,
+    },
     #[error("Failed to hash installation")]
     HashExhaustion(#[source] io::Error),
     #[error("Hash mismatch for `{installation}`\n\nExpected:\n{expected}\n\nComputed:\n{actual}")]
@@ -410,11 +414,12 @@ async fn fetch_downloads_from_url(
         .map_err(|err| Error::network(url, err))?;
 
     let response_callback = async |response: Response, _: &mut RetryState| {
+        let response_url = SafeUrl::from_url(response.url().clone());
         let bytes = response
             .bytes()
             .await
-            .map_err(|err| Error::network(url, err))?;
-        parse_downloads_json(&bytes, CatalogSource::Http(url.to_report_url()))
+            .map_err(|err| Error::network(&response_url, err))?;
+        parse_downloads_json(&bytes, CatalogSource::Http(response_url.into_report_url()))
     };
 
     client
@@ -593,7 +598,7 @@ impl ManagedPythonDownload {
                 ext,
                 size,
                 reporter,
-                Direction::Extract,
+                None,
                 tar_backend,
             )
             .await?
@@ -605,7 +610,7 @@ impl ManagedPythonDownload {
                 temp_dir.path().simplified_display()
             );
 
-            let (reader, size) = read_url(&url, client).await?;
+            let (reader, size, response_url) = read_url(&url, client).await?;
             self.extract_reader(
                 reader,
                 temp_dir,
@@ -613,7 +618,7 @@ impl ManagedPythonDownload {
                 ext,
                 size,
                 reporter,
-                Direction::Download,
+                Some(&response_url),
                 tar_backend,
             )
             .await?
@@ -623,7 +628,13 @@ impl ManagedPythonDownload {
         let mut extracted = match uv_extract::strip_component(temp_dir.path()) {
             Ok(top_level) => top_level,
             Err(uv_extract::Error::NonSingularArchive(_)) => temp_dir.path().to_path_buf(),
-            Err(err) => return Err(Error::ExtractError(filename, err)),
+            Err(err) => {
+                return Err(Error::ExtractError {
+                    filename,
+                    url: None,
+                    source: Box::new(err),
+                });
+            }
         };
 
         // If the distribution is a `full` archive, the Python installation is in the `install` directory.
@@ -706,7 +717,7 @@ impl ManagedPythonDownload {
             target_cache_file.simplified_display()
         );
 
-        let (mut reader, size) = read_url(url, client).await?;
+        let (mut reader, size, _) = read_url(url, client).await?;
         let temp_dir = tempfile::tempdir_in(python_builds_dir)?;
         let temp_file = temp_dir.path().join("download");
 
@@ -748,9 +759,14 @@ impl ManagedPythonDownload {
         ext: SourceDistExtension,
         size: Option<u64>,
         reporter: Option<&dyn Reporter>,
-        direction: Direction,
+        download: Option<&SafeUrl>,
         tar_backend: TarBackend,
     ) -> Result<TempDir, Error> {
+        let direction = if download.is_some() {
+            Direction::Download
+        } else {
+            Direction::Extract
+        };
         let mut hashers = self
             .sha256
             .as_ref()
@@ -762,13 +778,21 @@ impl ManagedPythonDownload {
             let mut reader = ProgressReader::new(&mut hasher, progress_key, reporter);
             let (target, _) = uv_extract::stream::archive(&mut reader, ext, target, tar_backend)
                 .await
-                .map_err(|err| Error::ExtractError(filename.to_owned(), err))?;
+                .map_err(|err| Error::ExtractError {
+                    filename: filename.to_owned(),
+                    url: download.map(|url| Box::new(url.to_report_url())),
+                    source: Box::new(err),
+                })?;
             reporter.on_request_complete(direction, progress_key);
             target
         } else {
             let (target, _) = uv_extract::stream::archive(&mut hasher, ext, target, tar_backend)
                 .await
-                .map_err(|err| Error::ExtractError(filename.to_owned(), err))?;
+                .map_err(|err| Error::ExtractError {
+                    filename: filename.to_owned(),
+                    url: download.map(|url| Box::new(url.to_report_url())),
+                    source: Box::new(err),
+                })?;
             target
         };
         hasher.finish().await.map_err(Error::HashExhaustion)?;
@@ -1136,7 +1160,7 @@ where
 async fn read_url(
     url: &SafeUrl,
     client: &BaseClient,
-) -> Result<(impl AsyncRead + Unpin, Option<u64>), Error> {
+) -> Result<(impl AsyncRead + Unpin, Option<u64>, SafeUrl), Error> {
     if url.scheme() == "file" {
         // Loads downloaded distribution from the given `file://` URL.
         let path = url
@@ -1146,7 +1170,7 @@ async fn read_url(
         let size = fs_err::tokio::metadata(&path).await?.len();
         let reader = fs_err::tokio::File::open(&path).await?;
 
-        Ok((Either::Left(reader), Some(size)))
+        Ok((Either::Left(reader), Some(size), url.clone()))
     } else {
         let start = Instant::now();
         let response = client
@@ -1166,13 +1190,14 @@ async fn read_url(
             .error_for_status()
             .map_err(|err| Error::from_reqwest(url, err, retry_count, start))?;
 
+        let response_url = SafeUrl::from_url(response.url().clone());
         let size = response.content_length();
         let stream = response
             .bytes_stream()
             .map_err(io::Error::other)
             .into_async_read();
 
-        Ok((Either::Right(stream.compat()), size))
+        Ok((Either::Right(stream.compat()), size, response_url))
     }
 }
 
@@ -1504,10 +1529,14 @@ mod tests {
     /// a network failure — a different URL would produce the same outcome.
     #[test]
     fn test_should_try_next_url_extract_error_filesystem() {
-        let err = Error::ExtractError(
-            "archive.tar.gz".to_string(),
-            uv_extract::Error::Io(io::Error::new(io::ErrorKind::PermissionDenied, "")),
-        );
+        let err = Error::ExtractError {
+            filename: "archive.tar.gz".to_string(),
+            url: None,
+            source: Box::new(uv_extract::Error::Io(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "",
+            ))),
+        };
         assert!(!err.should_try_next_url());
     }
 
