@@ -3751,6 +3751,93 @@ fn install_git_local_protected_reference() {
     ");
 }
 
+#[test]
+#[cfg(all(unix, feature = "test-git"))]
+fn install_git_local_invalid_command_argument() {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION);
+    let repository =
+        SafeUrl::from_file_path(context.temp_dir.join("repo")).expect("absolute repository path");
+    context
+        .pip_install()
+        .env(EnvVars::RUST_LOG, "uv=trace,uv_=off")
+        .arg(format!(
+            "dep @ {repository}?token=@private-reference%00.git"
+        ))
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("TRACE Error chain:"))
+        .stderr(predicate::str::contains("GitDirectorySourceDist"))
+        .stderr(predicate::str::contains("reference: DefaultBranch"))
+        .stderr(predicate::str::contains(format!(
+            "path: {:?}",
+            repository.path()
+        )))
+        .stderr(predicate::str::contains("nul byte"))
+        .stderr(predicate::str::contains("private-reference").count(0));
+}
+
+/// The build installation span describes the repository through its declared location.
+#[test]
+#[cfg(all(unix, feature = "test-git"))]
+fn install_git_local_build_context() -> Result<()> {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION);
+    let repository = context.temp_dir.child("repo?token=private.git");
+    repository.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "ok"
+        version = "1.0.0"
+
+        [build-system]
+        requires = []
+        build-backend = "backend"
+        backend-path = ["."]
+    "#})?;
+    let wheel = "ok-1.0.0-py3-none-any.whl";
+    fs::copy(
+        context.workspace_root.join("test/links").join(wheel),
+        repository.child(wheel),
+    )?;
+    repository.child("backend.py").write_str(&formatdoc! {r#"
+        import shutil
+
+        def build_wheel(wheel_directory, *args, **kwargs):
+            shutil.copy("{wheel}", wheel_directory)
+            return "{wheel}"
+    "#})?;
+    Command::new("git")
+        .arg("init")
+        .arg(repository.path())
+        .assert()
+        .success();
+    Command::new("git")
+        .current_dir(repository.path())
+        .args(["add", "."])
+        .assert()
+        .success();
+    Command::new("git")
+        .current_dir(repository.path())
+        .args([
+            "-c",
+            "user.name=Example",
+            "-c",
+            "user.email=example@example.com",
+        ])
+        .args(["commit", "-m", "Initial commit"])
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--quiet", "--no-index", "ok @ file:./repo?token=private.git"])
+        .env(EnvVars::UV_LOG_CONTEXT, "1")
+        .env(EnvVars::RUST_LOG, "uv_dispatch=info"), @r#"
+    exit_code: 0 (success)
+    ----- stderr -----
+     uv_dispatch::setup_build version_id="ok @ file://[TEMP_DIR]/repo", subdirectory=None
+       uv_dispatch::install resolution="", venv="[CACHE_DIR]/builds-[VERSION]/[TMP]"
+    "#);
+    Ok(())
+}
+
 /// Install a package from a public GitHub repository at a ref that does not exist
 #[test]
 #[cfg(feature = "test-git")]

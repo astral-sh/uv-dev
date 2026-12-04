@@ -3,7 +3,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
-use tracing::debug;
 
 use uv_cache::{Cache, Refresh};
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
@@ -990,7 +989,6 @@ async fn do_lock(
 
             // Populate the Git resolver.
             for ResolvedRepositoryReference { reference, sha } in git {
-                debug!("Inserting Git reference into resolver: `{reference:?}` at `{sha}`");
                 state.git().insert(reference, sha);
             }
 

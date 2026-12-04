@@ -307,7 +307,7 @@ pub struct PathBuiltDist {
 }
 
 /// A built distribution (wheel) that exists in a Git repository.
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 pub struct GitPathBuiltDist {
     pub filename: WheelFilename,
     /// The URL without the revision and path fragment.
@@ -358,7 +358,7 @@ pub struct DirectUrlSourceDist {
 }
 
 /// A source distribution that exists at the root or in a subdirectory of a Git repository.
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 pub struct GitDirectorySourceDist {
     pub name: PackageName,
     /// The URL without the revision and subdirectory fragment.
@@ -371,7 +371,7 @@ pub struct GitDirectorySourceDist {
 
 /// A source distribution that exists in a local archive (e.g., a `.tar.gz` file) within a Git
 /// repository.
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 pub struct GitPathSourceDist {
     pub name: PackageName,
     /// The URL without the revision and subdirectory fragment.
