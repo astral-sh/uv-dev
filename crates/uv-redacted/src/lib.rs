@@ -145,6 +145,9 @@ pub enum SafeUrlError {
 /// serde_json::to_string(&url)?;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// The alternate display (`{:#}`) renders the scheme, redacted authority and path,
+/// omitting the query and fragment.
 #[derive(Clone, Eq, PartialEq, PartialOrd, Ord, Hash, RefCast)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(
@@ -751,6 +754,9 @@ fn display_with_redacted_credentials(
     }
 
     write!(f, "{}", url.path())?;
+    if f.alternate() {
+        return Ok(());
+    }
     if let Some(query) = url.query() {
         write!(f, "?{}", redacted_query(query, url.query_pairs()))?;
     }
@@ -780,6 +786,13 @@ mod tests {
             url::ParseError::EmptyHost
         );
         Ok(())
+    }
+
+    #[test]
+    fn alternate_display_location() {
+        let url = SafeUrl::parse("https://user:password@example.org:123/project?ticket=x#fragment")
+            .unwrap();
+        insta::assert_snapshot!(format!("{url:#}"), @"https://user:****@example.org:123/project");
     }
 
     #[test]
