@@ -46,6 +46,30 @@ fn gpu_variant() -> Value {
     })
 }
 
+/// The variant label in a local wheel's filename can come from a protected URL query.
+#[cfg(unix)]
+#[test]
+fn local_variant_label_in_query() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let variant = null_variant().to_string();
+    let (_, wheel) = WheelBuilder::new(&"ok".parse()?, &"1.0.0".parse()?)
+        .files(&[("ok-1.0.0.dist-info/variant.json", &variant)])
+        .build();
+    let path = "example.org/?sig=/ok-1.0.0-py3-none-any-private.whl";
+    context.temp_dir.child(path).write_binary(&wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--preview-features").arg("wheel-variants")
+        .arg(format!("ok @ file://{path}")), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to read `ok @ file://example.org/`
+      cause: Failed to read metadata: file://example.org/?**************************************
+      cause: Expected `variant.json` to describe only the variant from the wheel filename, found ["null"]
+    "#);
+    Ok(())
+}
+
 /// Recheck a local wheel's hardware requirements when compiling after a driver change.
 #[test]
 fn install_local_variant_wheel() -> Result<()> {

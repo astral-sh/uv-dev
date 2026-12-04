@@ -492,9 +492,9 @@ pub enum ErrorKind {
     },
 
     /// The metadata file could not be parsed.
-    #[error("Couldn't parse metadata of `{0}` from `{1}`")]
+    #[error("Couldn't parse metadata{filename} from `{1}`", filename = .0.as_ref().map(|name| format!(" of `{name}`")).unwrap_or_default())]
     MetadataParseError(
-        WheelFilename,
+        Option<WheelFilename>,
         String,
         #[source] Box<uv_pypi_types::MetadataError>,
     ),
