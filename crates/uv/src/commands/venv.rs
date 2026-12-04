@@ -77,7 +77,7 @@ pub(crate) async fn venv(
     dependency_metadata: DependencyMetadata,
     keyring_provider: KeyringProviderType,
     client_builder: &BaseClientBuilder<'_>,
-    prompt: uv_virtualenv::Prompt,
+    prompt: Option<String>,
     system_site_packages: bool,
     seed: Seed,
     on_existing: OnExisting,

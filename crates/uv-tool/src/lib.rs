@@ -352,7 +352,7 @@ impl InstalledTools {
         let venv = uv_virtualenv::create_venv(
             &environment_path,
             interpreter,
-            uv_virtualenv::Prompt::None,
+            None,
             false,
             uv_virtualenv::OnExisting::Remove(uv_virtualenv::RemovalReason::ManagedEnvironment),
             false,

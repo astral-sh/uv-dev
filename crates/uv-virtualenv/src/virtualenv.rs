@@ -13,8 +13,8 @@ use owo_colors::OwoColorize;
 
 use tracing::{debug, trace};
 
-use crate::{Error, Prompt, activator};
-use uv_fs::{CWD, Simplified, cachedir};
+use crate::{Error, activator};
+use uv_fs::{Simplified, cachedir};
 use uv_platform_tags::Os;
 use uv_pypi_types::Scheme;
 use uv_python_interpreter::{Interpreter, VirtualEnvironment};
@@ -45,7 +45,7 @@ fn write_cfg(f: &mut impl Write, data: &[(String, String)]) -> io::Result<()> {
 pub(crate) fn create(
     location: &Path,
     interpreter: &Interpreter,
-    prompt: Prompt,
+    prompt: Option<String>,
     system_site_packages: bool,
     on_existing: OnExisting,
     relocatable: bool,
@@ -73,16 +73,7 @@ pub(crate) fn create(
         base_python.display()
     );
 
-    // Extract the prompt and compute the absolute path prior to validating the location; otherwise,
-    // we risk deleting (and recreating) the current working directory, which would cause the `CWD`
-    // queries to fail.
-    let prompt = match prompt {
-        Prompt::CurrentDirectoryName => CWD
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string()),
-        Prompt::Static(value) => Some(value),
-        Prompt::None => None,
-    };
+    // Compute the absolute path before potentially clearing the current working directory.
     let absolute = std::path::absolute(location)?;
 
     // Validate the path before creating the virtual environment, since some filesystems, e.g.,
