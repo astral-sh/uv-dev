@@ -283,6 +283,32 @@ mod tests {
     use super::*;
     use crate::MetadataError;
 
+    /// A query in a local requirement can become part of the resolved filename.
+    #[test]
+    fn cached_local_requirement_with_query() -> Result<(), Box<dyn std::error::Error>> {
+        let metadata = ResolutionMetadata::parse_metadata(
+            indoc! {"
+                Metadata-Version: 2.3
+                Name: parent
+                Version: 1
+                Requires-Dist: demo @ file:///C:/tmp/demo?flavor=1
+            "}
+            .as_bytes(),
+        )?;
+        assert_eq!(
+            metadata.requires_dist[0].to_string(),
+            "demo @ file:///C:/tmp/demo"
+        );
+        let encoded = serde_json::to_value(&metadata)?;
+        let decoded: ResolutionMetadata = serde_json::from_value(encoded)?;
+        assert_eq!(decoded.requires_dist, metadata.requires_dist);
+
+        let archived = rkyv::to_bytes::<rkyv::rancor::Error>(&metadata)?;
+        let restored = rkyv::from_bytes::<ResolutionMetadata, rkyv::rancor::Error>(&archived)?;
+        assert_eq!(restored.requires_dist, metadata.requires_dist);
+        Ok(())
+    }
+
     #[test]
     fn test_parse_metadata() {
         let s = "Metadata-Version: 1.0";
