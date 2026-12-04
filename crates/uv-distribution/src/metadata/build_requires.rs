@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use uv_auth::CredentialsCache;
@@ -8,7 +7,7 @@ use uv_distribution_types::{
     ExtraBuildRequirement, ExtraBuildRequires, IndexLocations, Requirement,
 };
 use uv_normalize::PackageName;
-use uv_workspace::pyproject::{ExtraBuildDependencies, ExtraBuildDependency, ToolUvSources};
+use uv_workspace::pyproject::{ExtraBuildDependencies, ExtraBuildDependency};
 use uv_workspace::{
     DiscoveryOptions, MemberDiscovery, ProjectWorkspace, Workspace, WorkspaceCache,
 };
@@ -92,37 +91,6 @@ impl BuildRequires {
         workspace_cache: &WorkspaceCache,
         credentials_cache: &CredentialsCache,
     ) -> Result<Self, MetadataError> {
-        // Collect any `tool.uv.index` entries.
-        let empty = vec![];
-        let project_indexes = if sources.all() {
-            &empty
-        } else {
-            project_workspace
-                .current_project()
-                .pyproject_toml()
-                .tool
-                .as_ref()
-                .and_then(|tool| tool.uv.as_ref())
-                .and_then(|uv| uv.index.as_deref())
-                .unwrap_or(&empty)
-        };
-
-        // Collect any `tool.uv.sources` and `tool.uv.dev_dependencies` from `pyproject.toml`.
-        let empty = BTreeMap::default();
-        let project_sources = if sources.all() {
-            &empty
-        } else {
-            project_workspace
-                .current_project()
-                .pyproject_toml()
-                .tool
-                .as_ref()
-                .and_then(|tool| tool.uv.as_ref())
-                .and_then(|uv| uv.sources.as_ref())
-                .map(ToolUvSources::inner)
-                .unwrap_or(&empty)
-        };
-
         // Lower the requirements.
         let mut requires_dist = Vec::new();
         for requirement in metadata.requires_dist {
@@ -138,8 +106,7 @@ impl BuildRequires {
                     requirement,
                     metadata.name.as_ref(),
                     project_workspace.project_root(),
-                    project_sources,
-                    project_indexes,
+                    project_workspace.current_project().pyproject_toml(),
                     extra.as_deref(),
                     None,
                     locations,
@@ -178,27 +145,6 @@ impl BuildRequires {
         workspace_cache: &WorkspaceCache,
         credentials_cache: &CredentialsCache,
     ) -> Result<Self, MetadataError> {
-        // Collect any `tool.uv.index` entries.
-        let empty = vec![];
-        let project_indexes = workspace
-            .pyproject_toml()
-            .tool
-            .as_ref()
-            .and_then(|tool| tool.uv.as_ref())
-            .and_then(|uv| uv.index.as_deref())
-            .unwrap_or(&empty);
-
-        // Collect any `tool.uv.sources` and `tool.uv.dev_dependencies` from `pyproject.toml`.
-        let empty = BTreeMap::default();
-        let project_sources = workspace
-            .pyproject_toml()
-            .tool
-            .as_ref()
-            .and_then(|tool| tool.uv.as_ref())
-            .and_then(|uv| uv.sources.as_ref())
-            .map(ToolUvSources::inner)
-            .unwrap_or(&empty);
-
         // Lower the requirements.
         let mut requires_dist = Vec::new();
         for requirement in metadata.requires_dist {
@@ -214,8 +160,7 @@ impl BuildRequires {
                     requirement,
                     None,
                     workspace.install_path(),
-                    project_sources,
-                    project_indexes,
+                    workspace.pyproject_toml(),
                     extra.as_deref(),
                     None,
                     locations,
@@ -271,24 +216,6 @@ impl LoweredExtraBuildDependencies {
         match source_strategy {
             NoSources::None => {
                 // Collect project sources and indexes
-                let project_indexes = workspace
-                    .pyproject_toml()
-                    .tool
-                    .as_ref()
-                    .and_then(|tool| tool.uv.as_ref())
-                    .and_then(|uv| uv.index.as_deref())
-                    .unwrap_or(&[]);
-
-                let empty_sources = BTreeMap::default();
-                let project_sources = workspace
-                    .pyproject_toml()
-                    .tool
-                    .as_ref()
-                    .and_then(|tool| tool.uv.as_ref())
-                    .and_then(|uv| uv.sources.as_ref())
-                    .map(ToolUvSources::inner)
-                    .unwrap_or(&empty_sources);
-
                 // Lower each package's extra build dependencies
                 let mut build_requires = ExtraBuildRequires::default();
                 for (package_name, requirements) in extra_build_dependencies {
@@ -305,8 +232,7 @@ impl LoweredExtraBuildDependencies {
                                 requirement,
                                 None,
                                 workspace.install_path(),
-                                project_sources,
-                                project_indexes,
+                                workspace.pyproject_toml(),
                                 extra.as_deref(),
                                 None,
                                 index_locations,

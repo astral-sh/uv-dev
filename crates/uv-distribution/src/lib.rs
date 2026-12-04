@@ -1,4 +1,5 @@
 pub use diagnostics::dist_hints;
+mod source_diagnostics;
 pub use distribution_database::{DistributionDatabase, HttpArchivePointer, PathArchivePointer};
 pub use download::{LocalWheel, check_supported_wheel_variant, check_wheel_variant_compatibility};
 pub use error::Error;
@@ -11,6 +12,7 @@ pub use metadata::{
 };
 pub use reporter::Reporter;
 pub use source::{StaticMetadataDatabase, prune};
+pub use source_diagnostics::diagnostic_for_error;
 pub use variant::supported_variant_properties;
 
 mod archive;

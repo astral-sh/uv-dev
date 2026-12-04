@@ -7,7 +7,7 @@ use uv_configuration::NoSources;
 use uv_distribution_types::{IndexLocations, Requirement};
 use uv_normalize::{GroupName, PackageName};
 use uv_workspace::dependency_groups::FlatDependencyGroups;
-use uv_workspace::pyproject::{Sources, ToolUvSources};
+use uv_workspace::pyproject::Sources;
 use uv_workspace::{
     DiscoveryOptions, MemberDiscovery, VirtualProject, WorkspaceCache, WorkspaceError,
     WorkspaceErrorKind,
@@ -115,30 +115,11 @@ impl SourcedDependencyGroups {
             });
         }
 
-        // Collect any `tool.uv.index` entries.
-        let empty = vec![];
-        let project_indexes = project
-            .pyproject_toml()
-            .tool
-            .as_ref()
-            .and_then(|tool| tool.uv.as_ref())
-            .and_then(|uv| uv.index.as_deref())
-            .unwrap_or(&empty);
-
-        // Collect any `tool.uv.sources` and `tool.uv.dev_dependencies` from `pyproject.toml`.
-        let empty = BTreeMap::default();
-        let project_sources = project
-            .pyproject_toml()
-            .tool
-            .as_ref()
-            .and_then(|tool| tool.uv.as_ref())
-            .and_then(|uv| uv.sources.as_ref())
-            .map(ToolUvSources::inner)
-            .unwrap_or(&empty);
-
         // Now that we've resolved the dependency groups, we can validate that each source references
         // a valid extra or group, if present.
-        Self::validate_sources(project_sources, &dependency_groups)?;
+        if let Some(sources) = project.pyproject_toml().sources() {
+            Self::validate_sources(sources, &dependency_groups)?;
+        }
 
         // Lower the dependency groups.
         let mut lowered_dependency_groups = BTreeMap::new();
@@ -156,8 +137,7 @@ impl SourcedDependencyGroups {
                         requirement,
                         project.project_name(),
                         project.root(),
-                        project_sources,
-                        project_indexes,
+                        project.pyproject_toml(),
                         None,
                         Some(&name),
                         locations,

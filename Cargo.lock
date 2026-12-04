@@ -6476,6 +6476,7 @@ dependencies = [
 name = "uv-distribution"
 version = "0.0.104"
 dependencies = [
+ "anstream",
  "anyhow",
  "astral-reqwest-middleware",
  "astral-version-ranges",
@@ -6526,6 +6527,7 @@ dependencies = [
  "uv-redacted",
  "uv-static",
  "uv-threads",
+ "uv-toml",
  "uv-torch",
  "uv-types",
  "uv-workspace",
@@ -8310,6 +8312,7 @@ dependencies = [
 name = "uv-workspace"
 version = "0.0.104"
 dependencies = [
+ "anstream",
  "anyhow",
  "assert_fs",
  "fs-err",

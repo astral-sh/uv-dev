@@ -19,6 +19,7 @@ fn diagnostic_for_error<'a>(
 ) -> Option<uv_errors::Diagnostic<'a>> {
     downcast::<uv_lock_operations::LockError>(error)
         .and_then(uv_lock_operations::diagnostic_for_error)
+        .or_else(|| uv_distribution::diagnostic_for_error(error))
         .or_else(|| uv_command_support::diagnostic_for_error(error))
         .or_else(|| transparent_error(error).and_then(diagnostic_for_error))
 }
@@ -153,7 +154,7 @@ mod tests {
     use uv_lock_operations::LockError;
     use uv_project_commands::ProjectError;
     use uv_settings::{FilesystemOptions, LockedFlag, LockedSource};
-    use uv_workspace::pyproject::{PyProjectToml, PyprojectTomlError, SourceError};
+    use uv_workspace::pyproject::PyProjectToml;
 
     use super::{diagnostic_for_error, hints_for_error};
 
@@ -227,16 +228,22 @@ mod tests {
 
     #[test]
     fn collects_source_hints_through_pyproject_errors() {
-        let err = anyhow::Error::new(PyprojectTomlError::Source(SourceError::OverlappingMarkers(
-            "sys_platform == 'win32'".to_string(),
-            "python_version == '3.12'".to_string(),
-            "python_version != '3.12'".to_string(),
-        )));
+        let document = r#"
+            [tool.uv.sources]
+            demo = [
+              { index = "windows", marker = "sys_platform == 'win32'" },
+              { index = "default", marker = "python_version == '3.12'" },
+            ]
+        "#;
+        let err = anyhow::Error::new(
+            PyProjectToml::from_string(document.to_owned(), "pyproject.toml")
+                .expect_err("overlapping markers"),
+        );
 
         let hints = hints_for_error(&err);
         assert_debug_snapshot!(hints.iter().collect::<Vec<_>>(), @r#"
         [
-            "replace `python_version == '3.12'` with `python_version != '3.12'`",
+            "restrict this marker to `python_full_version == '3.12.*' and sys_platform != 'win32'`",
         ]
         "#);
     }

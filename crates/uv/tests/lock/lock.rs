@@ -14361,8 +14361,11 @@ fn lock_relative_lock_deserialization() -> Result<()> {
     ----- stderr -----
     Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
     error: Failed to generate package metadata for `child==0.1.0 @ editable+.`
-      cause: Failed to parse entry: `member`
-      cause: `member` references a workspace in `tool.uv.sources` (e.g., `member = { workspace = true }`), but is not a workspace member
+      cause: The referenced workspace has no member named `member`
+        --> pyproject.toml:13:32
+         |
+      13 |         member = { workspace = true }
+         |                                ^^^^ unknown workspace member
     ");
 
     Ok(())
@@ -31038,13 +31041,16 @@ fn lock_named_index_cli() -> Result<()> {
     )?;
 
     // The package references a non-existent index.
-    uv_snapshot!(context.filters(), context.lock(), @"
+    uv_snapshot!(context.filters(), context.lock(), @r#"
     exit_code: 1 (failure)
     ----- stderr -----
     error: Failed to build `project @ file://[TEMP_DIR]/`
-      cause: Failed to parse entry: `jinja2`
       cause: Package `jinja2` references an undeclared index: `pytorch`
-    ");
+       --> pyproject.toml:9:28
+        |
+      9 |         jinja2 = { index = "pytorch" }
+        |                            ^^^^^^^^^ undeclared index
+    "#);
 
     // But it's fine if it comes from the CLI.
     uv_snapshot!(context.filters(), context.lock().arg("--index").arg("pytorch=https://astral-sh.github.io/pytorch-mirror/whl/cu121"), @"
@@ -31103,6 +31109,76 @@ fn lock_named_index_cli() -> Result<()> {
     Ok(())
 }
 
+/// A member source takes precedence over the root, retaining its occurrence before scope filtering.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_named_index_source_locations() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["member"]
+
+        [tool.uv.workspace]
+        members = ["packages/*"]
+
+        [tool.uv.sources]
+        member = { workspace = true }
+        "Demo.Pkg" = { index = "root-missing" }
+    "#})?;
+
+    let member_project = indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["demo-pkg"]
+
+        [project.optional-dependencies]
+        unused = ["demo-pkg"]
+    "#};
+    let member_sources = indoc! {r#"
+        [tool.uv.sources]
+        "Demo_Pkg" = [
+            { index = "member-missing", extra = "unused" },
+            { index = "member-missing", marker = "sys_platform != 'sentinel-secret'" }, { url = "https://user:sentinel-secret@example.com/demo_pkg-1.0.0-py3-none-any.whl", marker = "sys_platform == 'sentinel-secret'" },
+        ]
+    "#};
+    let member_pyproject = context.temp_dir.child("packages/member/pyproject.toml");
+    member_pyproject.write_str(&format!("{member_project}\n{member_sources}"))?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--offline"), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `member @ file://[TEMP_DIR]/packages/member`
+      cause: Package `demo-pkg` references an undeclared index: `member-missing`
+        --> packages/member/pyproject.toml:13:15
+         |
+      13 |     { index = "member-missing", marker = "sys_platform != 'sentinel-secret'" }, { url = "https://user:***************@example.com/demo_pkg-1.0.0-py3-none-any.whl", marker = "sys_platform == 'sentinel-secret'" },
+         |               ^^^^^^^^^^^^^^^^ undeclared index
+    "#);
+
+    // Without the member override, the root declaration is the source of the missing index.
+    member_pyproject.write_str(member_project)?;
+    uv_snapshot!(context.filters(), context.lock().arg("--offline"), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `member @ file://[TEMP_DIR]/packages/member`
+      cause: Package `demo-pkg` references an undeclared index: `root-missing`
+        --> pyproject.toml:12:24
+         |
+      12 | "Demo.Pkg" = { index = "root-missing" }
+         |                        ^^^^^^^^^^^^^^ undeclared index
+    "#);
+
+    Ok(())
+}
+
 /// If a named index is referenced in `tool.uv.sources` but only defined in `uv.toml`, we should
 /// provide a hint that the index was found in a configuration file.
 #[cfg(feature = "test-universal")]
@@ -31135,15 +31211,18 @@ fn lock_named_index_config_file_hint() -> Result<()> {
     )?;
 
     // The index is defined in `uv.toml`, which should produce a hint.
-    uv_snapshot!(context.filters(), context.lock(), @"
+    uv_snapshot!(context.filters(), context.lock(), @r#"
     exit_code: 1 (failure)
     ----- stderr -----
     error: Failed to build `project @ file://[TEMP_DIR]/`
-      cause: Failed to parse entry: `jinja2`
       cause: Package `jinja2` references an undeclared index: `pytorch`
+       --> pyproject.toml:9:28
+        |
+      9 |         jinja2 = { index = "pytorch" }
+        |                            ^^^^^^^^^ undeclared index
 
     hint: Index `pytorch` was found in a project-level `uv.toml`, but indexes referenced via `tool.uv.sources` must be defined in the project's `pyproject.toml`
-    ");
+    "#);
 
     Ok(())
 }
@@ -31189,15 +31268,18 @@ fn lock_named_index_user_config_file_hint() -> Result<()> {
 
     // The index is defined in a user-level `uv.toml`, which should produce a hint.
     uv_snapshot!(context.filters(), context.lock()
-        .env(EnvVars::XDG_CONFIG_HOME, xdg.path()), @"
+        .env(EnvVars::XDG_CONFIG_HOME, xdg.path()), @r#"
     exit_code: 1 (failure)
     ----- stderr -----
     error: Failed to build `project @ file://[TEMP_DIR]/`
-      cause: Failed to parse entry: `jinja2`
       cause: Package `jinja2` references an undeclared index: `pytorch`
+       --> pyproject.toml:9:28
+        |
+      9 |         jinja2 = { index = "pytorch" }
+        |                            ^^^^^^^^^ undeclared index
 
     hint: Index `pytorch` was found in a user-level `uv.toml`, but indexes referenced via `tool.uv.sources` must be defined in the project's `pyproject.toml`
-    ");
+    "#);
 
     Ok(())
 }
@@ -34528,15 +34610,20 @@ fn lock_multiple_sources_conflict() -> Result<()> {
         "#,
     )?;
 
-    uv_snapshot!(context.filters(), context.lock(), @"
+    uv_snapshot!(context.filters(), context.lock(), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Failed to parse: pyproject.toml
-      cause: Failed to parse `tool.uv.sources`
-      cause: Source markers must be disjoint, but the following markers overlap: `python_full_version == '3.12.*' and sys_platform == 'win32'` and `sys_platform == 'win32'`.
+    error: Overlapping source markers for `iniconfig`
+        --> pyproject.toml:11:163
+         |
+      10 |             { url = "https://files.pythonhosted.org/packages/ef/a6/62565a6e1cf69e10f5727360368e451d4b7f58beeac6173dc9db836a5b46/iniconfig-2.0.0-py3-none-any.whl", marker = "sys_platform == 'win32' and python_version == '3.12'" },
+         |                                                                                                                                                                             ------------------------------------------------------ conflicts with this marker
+      11 |             { url = "https://files.pythonhosted.org/packages/d7/4b/cbd8e699e64a6f16ca3a8220661b5f83792b3017d0f79807cb8708d33913/iniconfig-2.0.0.tar.gz", marker = "sys_platform == 'win32'" },
+         |                                                                                                                                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^ overlapping marker
 
-    hint: replace `sys_platform == 'win32'` with `python_full_version != '3.12.*' and sys_platform == 'win32'`
-    ");
+    hint: restrict this marker to `python_full_version != '3.12.*' and sys_platform == 'win32'`
+       --> pyproject.toml:11:163
+    "#);
 
     Ok(())
 }
@@ -34566,9 +34653,13 @@ fn lock_multiple_sources_no_marker() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Failed to parse: pyproject.toml
-      cause: Failed to parse `tool.uv.sources`
-      cause: When multiple sources are provided, each source must include a platform marker (e.g., `marker = "sys_platform == 'linux'"`)
+    error: Each source for `iniconfig` needs a marker (e.g., `marker = "sys_platform == 'linux'"`)
+        --> pyproject.toml:10:13
+         |
+      10 |             { url = "https://files.pythonhosted.org/packages/ef/a6/62565a6e1cf69e10f5727360368e451d4b7f58beeac6173dc9db836a5b46/iniconfig-2.0.0-py3-none-any.whl" },
+         |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing marker
+      11 |             { url = "https://files.pythonhosted.org/packages/d7/4b/cbd8e699e64a6f16ca3a8220661b5f83792b3017d0f79807cb8708d33913/iniconfig-2.0.0.tar.gz" },
+         |             --------------------------------------------------------------------------------------------------------------------------------------------- other source
     "#);
 
     Ok(())
