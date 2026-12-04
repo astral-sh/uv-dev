@@ -36,7 +36,7 @@ use uv_git::store_credentials;
 use uv_install_operations::loggers::DefaultInstallLogger;
 use uv_lock_operations::{LockError, LockMode, LockOperation, LockTarget};
 use uv_normalize::{DEV_DEPENDENCIES, DefaultExtras, DefaultGroups, ExtraName, PackageName};
-use uv_pep508::{MarkerTree, VersionOrUrl};
+use uv_pep508::{DirectoryOrigin, DirectoryOrigins, MarkerTree, VersionOrUrl};
 use uv_preview::Preview;
 use uv_project_edit::{ArrayEdit, DependencyTarget, PyProjectTomlMut};
 use uv_python_discovery::ConfigDiscovery;
@@ -608,8 +608,9 @@ pub async fn add(
 
     // If workspace mode is enabled, add any members to the `workspace` section of the
     // `pyproject.toml` file.
+    let mut member_origins: Option<DirectoryOrigins> = None;
     if use_workspace {
-        let mut modified = false;
+        let mut added_members = Vec::new();
         let EditTarget::Project(project) = target else {
             unreachable!("`--workspace` and `--script` are conflicting options");
         };
@@ -621,7 +622,10 @@ pub async fn add(
 
         // Check each requirement to see if it's a path dependency
         for requirement in &requirements {
-            if let RequirementSource::Directory { install_path, .. } = &requirement.source {
+            if let RequirementSource::Directory {
+                install_path, url, ..
+            } = &requirement.source
+            {
                 let absolute_path = if install_path.is_absolute() {
                     install_path.to_path_buf()
                 } else {
@@ -637,36 +641,48 @@ pub async fn add(
                     continue;
                 }
 
-                // If the project is already a member of the workspace, skip it.
-                if project.workspace().includes(&absolute_path)? {
-                    continue;
+                if let Some(origin) = url.directory_origin() {
+                    member_origins
+                        .get_or_insert_default()
+                        .insert(&absolute_path, &origin);
                 }
-
-                let relative_path = absolute_path
-                    .strip_prefix(project.workspace().install_path())
-                    .unwrap_or(&absolute_path);
-
-                toml.add_workspace(relative_path)?;
-                modified |= true;
-
-                writeln!(
-                    printer.stderr(),
-                    "Added `{}` to workspace members",
-                    relative_path.user_display().cyan()
-                )?;
+                if !project.workspace().includes(&absolute_path)? {
+                    added_members.push(absolute_path);
+                }
             }
+        }
+
+        // A sibling's declaration can identify a protected location shared by both paths.
+        for path in &added_members {
+            let relative_path = path
+                .strip_prefix(project.workspace().install_path())
+                .unwrap_or(path);
+            toml.add_workspace(relative_path)?;
+            let origin = member_origins
+                .as_ref()
+                .and_then(|origins| origins.find(path));
+            let name = DirectoryOrigin::label_or(origin, path, relative_path.user_display());
+            writeln!(
+                printer.stderr(),
+                "Added `{}` to workspace members",
+                name.cyan()
+            )?;
         }
 
         // If we modified the workspace root, we need to reload it entirely, since this can impact
         // the discovered members, etc.
-        target = if modified {
+        target = if !added_members.is_empty() {
             let workspace_content = toml.to_string();
             fs_err::write(
                 project.workspace().install_path().join("pyproject.toml"),
                 &workspace_content,
             )?;
 
-            EditTarget::Project(project.reload_members(cache).await?)
+            EditTarget::Project(
+                project
+                    .reload_members(cache, member_origins.as_ref())
+                    .await?,
+            )
         } else {
             EditTarget::Project(project)
         }
@@ -777,6 +793,7 @@ pub async fn add(
     let python_minor = python_target.interpreter().python_minor();
 
     match Box::pin(lock_and_sync(
+        member_origins.as_ref(),
         target,
         &python_target,
         &mut toml,
@@ -1065,6 +1082,7 @@ fn edits(
 /// Re-lock and re-sync the project after a series of edits.
 #[expect(clippy::fn_params_excessive_bools)]
 async fn lock_and_sync(
+    member_origins: Option<&DirectoryOrigins>,
     mut target: EditTarget,
     python_target: &PythonTarget,
     toml: &mut PyProjectTomlMut,
@@ -1130,7 +1148,7 @@ async fn lock_and_sync(
             Box::new(DefaultResolveLogger),
             concurrency,
             cache,
-            &WorkspaceCache::default(),
+            &WorkspaceCache::from_member_origins(member_origins),
             printer,
             preview,
         )
@@ -1260,7 +1278,7 @@ async fn lock_and_sync(
                     Box::new(SummaryResolveLogger),
                     concurrency,
                     cache,
-                    &WorkspaceCache::default(),
+                    &WorkspaceCache::from_member_origins(member_origins),
                     printer,
                     preview,
                 )
@@ -1305,7 +1323,7 @@ async fn lock_and_sync(
         installer_metadata,
         concurrency,
         cache,
-        &WorkspaceCache::default(),
+        &WorkspaceCache::from_member_origins(member_origins),
         DryRun::Disabled,
         printer,
         preview,

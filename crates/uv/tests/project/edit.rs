@@ -2590,6 +2590,185 @@ fn add_workspace_path() -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn add_invalid_workspace_member_from_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let manifest = context.temp_dir.child("pyproject.toml");
+    let original = indoc! {r#"
+        [project]
+        name = "parent"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+    "#};
+    manifest.write_str(original)?;
+    let child = context.temp_dir.child("user:secret@example.org/child");
+    child.create_dir_all()?;
+    child.child("pyproject.toml").write_str("[project\n")?;
+
+    uv_snapshot!(context.filters(), context.add().args([
+        "--offline", "child @ file://user:secret@example.org/child"
+    ]), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Added `file://user:******@example.org/child` to workspace members
+    error: Failed to parse: pyproject.toml for file://user:******@example.org/child
+      cause: unclosed table, expected `]`
+       --> pyproject.toml for file://user:******@example.org/child:1:9
+        |
+      1 | [project
+        |         ^
+    "#);
+    assert_eq!(fs_err::read_to_string(manifest.path())?, original);
+    Ok(())
+}
+
+/// A promoted member's dependency can have its own protected declaration.
+#[cfg(unix)]
+#[test]
+fn add_workspace_member_from_url_nested_declaration() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "root"
+        version = "1"
+        requires-python = ">=3.12"
+    "#})?;
+    let member = context.temp_dir.child("one:pass@example.org/member");
+    let leaf = member.child("http:/user:secret@example.org/leaf");
+    leaf.create_dir_all()?;
+    member.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "1"
+        dependencies = ["leaf"]
+
+        [tool.uv.sources]
+        leaf = { path = "./http://user:secret@example.org/leaf" }
+    "#})?;
+    leaf.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "leaf"
+        version = "1"
+
+        [tool.uv]
+        sources = false
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.add().args([
+        "--offline", "--quiet",
+        "member @ file://one:pass@example.org/member",
+    ]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to add dependencies
+      cause: Failed to build `leaf @ ./http://user:******@example.org/leaf`
+      cause: Failed to parse: pyproject.toml
+      cause: invalid type: boolean `false`, expected a map with unique keys
+       --> pyproject.toml:6:11
+        |
+      6 | sources = false
+        |           ^^^^^
+
+    hint: If you want to add the package regardless of the failed resolution, provide the `--frozen` flag to skip locking and syncing
+    ");
+    Ok(())
+}
+
+/// Both member announcements can share a protected prefix from the last argument.
+#[test]
+fn add_workspace_member_from_url_announces_sibling() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    let parent = context.temp_dir.child("private@example.org");
+    uv_test::make_project(parent.child("first").path(), "first", "")?;
+    uv_test::make_project(parent.child("second").path(), "second", "")?;
+
+    uv_snapshot!(context.filters(), context.add().args([
+        "--offline", "--frozen",
+        "first @ ./private@example.org/first",
+        "second @ file://private@example.org/second",
+    ]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Added `../first for file://*******@example.org/second` to workspace members
+    Added `file://*******@example.org/second` to workspace members
+    ");
+    Ok(())
+}
+
+/// A dependency reached through `first` repeats its protected component under the
+/// prefix shared by `second` and `third`, including a component concealed by `third`.
+#[cfg(unix)]
+#[test]
+fn add_workspace_member_from_url_cross_member_dependency() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "root"
+        version = "1"
+        requires-python = ">=3.12"
+    "#})?;
+    let first = context.temp_dir.child("one:pass@example.org/first");
+    first.create_dir_all()?;
+    first.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "first"
+        version = "1"
+        dependencies = ["leaf"]
+
+        [tool.uv.sources]
+        leaf = { path = "../../two:secret@example.org/one:pass@example.org/third?key/leaf" }
+    "#})?;
+    let second = context.temp_dir.child("two:secret@example.org/second");
+    second.create_dir_all()?;
+    let third = context.temp_dir.child("two:secret@example.org/third?key");
+    uv_test::make_project(third.path(), "third", "")?;
+    let leaf = context
+        .temp_dir
+        .child("two:secret@example.org/one:pass@example.org/third?key/leaf");
+    leaf.create_dir_all()?;
+    second.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "second"
+        version = "1"
+    "#})?;
+    leaf.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "leaf"
+        version = "1"
+        requires-python = 42
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.add().args([
+        "--offline", "--quiet",
+        "first @ file://one:pass@example.org/first",
+        "second @ file://two:secret@example.org/second",
+        "third @ file://two:secret@example.org/third?key",
+    ]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to add dependencies
+      cause: Failed to build `leaf @ ../********************/*********/leaf for file://two:******@example.org/second`
+      cause: Failed to parse metadata from built wheel
+      cause: invalid type: integer `42`, expected a string
+       --> ../********************/*********/leaf/pyproject.toml:4:19
+        |
+      4 | requires-python = 42
+        |                   ^^
+
+    hint: If you want to add the package regardless of the failed resolution, provide the `--frozen` flag to skip locking and syncing
+    ");
+
+    Ok(())
+}
+
 /// Add a path dependency, which should be implicitly added to the workspace.
 #[test]
 fn add_path_implicit_workspace() -> Result<()> {
