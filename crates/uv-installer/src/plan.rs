@@ -76,6 +76,7 @@ pub struct IncompatibleWheelError {
 enum IncompatibleWheelKind {
     Url(SafeUrl),
     Path(PathBuf),
+    DeclaredPath(String),
 }
 
 impl fmt::Display for IncompatibleWheelKind {
@@ -83,6 +84,7 @@ impl fmt::Display for IncompatibleWheelKind {
         match self {
             Self::Url(url) => write!(f, "URL ({url})"),
             Self::Path(path) => write!(f, "path ({})", path.user_display()),
+            Self::DeclaredPath(declaration) => write!(f, "path ({})", declaration.escape_debug()),
         }
     }
 }
@@ -529,10 +531,16 @@ impl<'a> Planner<'a> {
                     if !wheel.filename.tag_compatibility(tags).is_compatible() {
                         return Err(PlanError::IncompatibleWheel(Box::new(
                             IncompatibleWheelError {
-                                kind: IncompatibleWheelKind::Path(wheel.install_path.to_path_buf()),
-                                compatibility_hint: generate_wheel_compatibility_hint(
-                                    &wheel.filename,
-                                    tags,
+                                kind: match wheel.url.redacted_path_url() {
+                                    Some(declaration) => {
+                                        IncompatibleWheelKind::DeclaredPath(declaration)
+                                    }
+                                    None => IncompatibleWheelKind::Path(
+                                        wheel.install_path.to_path_buf(),
+                                    ),
+                                },
+                                compatibility_hint: wheel.wheel_source().visible().and_then(
+                                    |filename| generate_wheel_compatibility_hint(filename, tags),
                                 ),
                             },
                         )));

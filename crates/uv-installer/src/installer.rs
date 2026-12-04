@@ -20,12 +20,23 @@ pub enum InstallError {
     SymlinkWithoutCache,
     #[error("`install_blocking` task panicked")]
     WorkerPanicked,
-    #[error("Failed to install: {} ({wheel})", wheel.filename())]
+    #[error("Failed to install: {}", install_label(wheel))]
     Wheel {
         wheel: Box<CachedDist>,
         #[source]
         source: uv_install_wheel::Error,
     },
+}
+
+fn install_label(wheel: &CachedDist) -> impl std::fmt::Display {
+    let source = wheel.wheel_source();
+    std::fmt::from_fn(move |f| {
+        write!(f, "{source}")?;
+        if source.visible().is_some() {
+            write!(f, " ({wheel})")?;
+        }
+        Ok(())
+    })
 }
 
 pub struct Installer<'a> {
@@ -186,7 +197,7 @@ fn install(
             layout,
             relocatable,
             wheel.path(),
-            wheel.filename(),
+            wheel.wheel_source(),
             wheel
                 .parsed_url()
                 .map(uv_pypi_types::DirectUrl::from)

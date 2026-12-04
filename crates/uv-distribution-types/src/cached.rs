@@ -29,7 +29,7 @@ pub struct CachedRegistryDist {
     pub build_info: Option<BuildInfo>,
 }
 
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 pub struct CachedDirectUrlDist {
     pub filename: WheelFilename,
     pub url: VerbatimParsedUrl,
@@ -51,7 +51,32 @@ impl CachedDirectUrlDist {
     }
 }
 
+impl std::fmt::Debug for CachedDirectUrlDist {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut fields = f.debug_struct("CachedDirectUrlDist");
+        if let Some(declaration) = self.url.verbatim.redacted_path_url() {
+            return fields.field("url", &declaration).finish_non_exhaustive();
+        }
+        fields
+            .field("filename", &self.filename)
+            .field("url", &self.url)
+            .field("path", &self.path)
+            .field("hashes", &self.hashes)
+            .field("cache_info", &self.cache_info)
+            .field("build_info", &self.build_info)
+            .finish()
+    }
+}
+
 impl CachedDist {
+    /// The cached wheel and its source for diagnostics.
+    pub fn wheel_source(&self) -> WheelSource<'_> {
+        match self {
+            Self::Registry(dist) => (&dist.filename).into(),
+            Self::Url(dist) => dist.wheel_source(),
+        }
+    }
+
     /// Initialize a [`CachedDist`] from a [`Dist`].
     pub fn from_remote(
         remote: Dist,

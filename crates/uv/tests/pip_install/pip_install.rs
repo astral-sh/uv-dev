@@ -12933,6 +12933,87 @@ fn local_wheel_metadata_filename_in_query() -> Result<()> {
     Ok(())
 }
 
+/// The installer validates the metadata against the original version even when the filename
+/// containing that version is part of a protected query.
+#[cfg(unix)]
+#[test]
+fn local_wheel_install_filename_in_query() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (_, wheel) = WheelBuilder::new(&"demo".parse()?, &"1.0.0".parse()?).build();
+    let path = "example.org/?sig=/demo-2.0+private-py3-none-any.whl";
+    context.temp_dir.child(path).write_binary(&wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(format!("demo @ file://{path}")), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: file://example.org/?**************************************
+      cause: Wheel version does not match filename (metadata declares 1.0.0), which indicates a malformed wheel. If this is intentional, set `UV_SKIP_WHEEL_FILENAME_CHECK=1`.
+    ");
+    Ok(())
+}
+
+/// Supplied metadata and disabled filename checks allow the filename and the installed
+/// metadata to name different packages when reporting a module conflict.
+#[test]
+#[cfg(unix)]
+fn local_wheel_conflict_filename_in_query() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let version = "1.0".parse()?;
+    let (filename, wheel) = WheelBuilder::new(&"alt".parse()?, &version)
+        .files(&[("overlap.py", "one")])
+        .build();
+    context.temp_dir.child(&filename).write_binary(&wheel)?;
+
+    let path = "example.org/?sig=/expected-1.0-py3-none-any.whl";
+    let (_, wheel) = WheelBuilder::new(&"demo".parse()?, &version)
+        .files(&[("overlap.py", "second")])
+        .build();
+    context.temp_dir.child(path).write_binary(&wheel)?;
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("[[dependency-metadata]]\nname = 'expected'\nversion = '1.0'\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--config-file", "uv.toml", "--preview-features", "detect-module-conflicts"])
+        .env(EnvVars::UV_SKIP_WHEEL_FILENAME_CHECK, "1")
+        .arg(filename)
+        .arg(format!("file://{path}")), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Prepared 2 packages in [TIME]
+    warning: The file `overlap.py` is provided by more than one package, which causes an install race condition and can result in a broken module. Packages containing the file:
+    * alt (alt-1.0-py3-none-any.whl)
+    * file://example.org/?**********************************
+    Installed 2 packages in [TIME]
+     + alt==1.0 (from file://[TEMP_DIR]/alt-1.0-py3-none-any.whl)
+     + expected==1.0 (from file://example.org/)
+    ");
+
+    Ok(())
+}
+
+#[test]
+#[cfg(unix)]
+fn local_wheel_platform_in_query() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (_, wheel) = WheelBuilder::new(&"demo".parse()?, &"1.0".parse()?).build();
+    let path = "example.org/?sig=/demo-1.0-py3-none-freebsd_private.whl";
+    context.temp_dir.child(path).write_binary(&wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(format!("demo @ file://{path}")), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to determine installation plan
+      cause: A path (file://example.org/?******************************************) dependency is incompatible with the current platform
+    ");
+    Ok(())
+}
+
 #[test]
 fn missing_subdirectory_url() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_filtered_http_retries();
