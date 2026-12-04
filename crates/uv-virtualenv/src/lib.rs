@@ -9,6 +9,7 @@ pub use uv_python_managed::UpgradePolicy;
 
 pub use virtualenv::{ClearNonVirtualenv, OnExisting, RemovalReason, Seed};
 
+mod activator;
 mod virtualenv;
 
 #[derive(Debug, Error)]
