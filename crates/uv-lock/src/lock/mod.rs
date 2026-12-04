@@ -4950,6 +4950,20 @@ impl Lock {
                 continue;
             }
 
+            // Recorded dependencies can come from supplied metadata even when validation
+            // reads the current source tree. Metadata-free validation collects the
+            // declarations during its reachability check.
+            if !allow_missing_package_metadata {
+                let mut requirements = dependency_metadata
+                    .local_requirements(package.name(), package.version())
+                    .collect::<Vec<_>>();
+                if !requirements.is_empty() {
+                    package
+                        .metadata_cache(root, database.workspace_cache())
+                        .inherit_requirement_origins(&mut requirements);
+                }
+            }
+
             if allow_missing_package_metadata
                 && !package.has_metadata()
                 && matches!(package.id.source, Source::Direct(..))
@@ -5555,12 +5569,12 @@ impl Lock {
                 .unwrap_or(DependencyContext::Production);
             // Configured declarations supersede source-tree and immutable package metadata.
             let refreshed_declarations = if let Some(metadata) = configured_metadata {
+                let metadata =
+                    package.configured_metadata(metadata, root, database.workspace_cache());
                 Some((
                     Some(metadata.version),
-                    Box::into_iter(metadata.requires_dist)
-                        .map(Requirement::from)
-                        .collect::<Vec<_>>(),
-                    BTreeMap::<GroupName, Box<[Requirement]>>::new(),
+                    metadata.requires_dist.into_vec(),
+                    metadata.dependency_groups,
                 ))
             } else if let Some(SourceTreeRequiresDist {
                 version, metadata, ..
@@ -6061,12 +6075,12 @@ impl Lock {
             let (package_version, direct_requirements, dependency_groups) = if let Some(metadata) =
                 dependency_metadata.get(&package.id.name, package.id.version.as_ref())
             {
+                let metadata =
+                    package.configured_metadata(metadata, root, database.workspace_cache());
                 (
                     Some(metadata.version),
-                    Box::into_iter(metadata.requires_dist)
-                        .map(Requirement::from)
-                        .collect(),
-                    BTreeMap::new(),
+                    metadata.requires_dist,
+                    metadata.dependency_groups,
                 )
             } else if matches!(package.id.source, Source::Direct(..) | Source::Git(..)) {
                 // Remote artifacts and Git checkouts may be unavailable during an offline,
@@ -7278,6 +7292,28 @@ pub struct Package {
 }
 
 impl Package {
+    /// Lower the supplied metadata and associate its dependencies with their declaring package.
+    fn configured_metadata(
+        &self,
+        metadata: uv_pypi_types::ResolutionMetadata,
+        root: &Path,
+        cache: &WorkspaceCache,
+    ) -> DistributionMetadata {
+        DistributionMetadata::from_dependency_metadata(metadata)
+            .with_requirement_origins(&self.metadata_cache(root, cache))
+    }
+
+    fn metadata_cache<'cache>(
+        &self,
+        root: &Path,
+        cache: &'cache WorkspaceCache,
+    ) -> Cow<'cache, WorkspaceCache> {
+        let Some(path) = self.id.source.local_path() else {
+            return Cow::Borrowed(cache);
+        };
+        cache.for_locked_source(&root.join(path))
+    }
+
     /// Identify a local package by its declaration when its path contains protected components.
     fn protected_location(
         &self,
