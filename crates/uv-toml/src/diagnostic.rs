@@ -44,7 +44,8 @@ impl DeclarationScope {
         }
     }
 
-    fn can_show(&self, source: &SourceFile, range: &Range<usize>) -> bool {
+    /// Whether the complete displayed lines belong to this declaration and are safe to render.
+    pub fn can_show(&self, source: &SourceFile, range: &Range<usize>) -> bool {
         // A table or array of tables has separate assignments. Use the annotated field
         // itself when the enclosing declaration has no single value span.
         let declaration = self.0.as_ref().unwrap_or(range);

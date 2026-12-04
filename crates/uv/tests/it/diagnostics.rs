@@ -34,13 +34,13 @@ fn json_resolution_error_keeps_failure_status() -> Result<()> {
     context
         .temp_dir
         .child("requirements.in")
-        .write_str("pypyp==1,>=1.2\n")?;
+        .write_str("pypyp==1,>=1.2")?;
 
     uv_test::uv_snapshot!(context.filters(), context.pip_compile()
         .args(["requirements.in", "--offline", "--error-format=json"]), @r#"
     exit_code: 1 (failure)
     ----- stderr -----
-    {"schema-version":1,"coordinates":{"line-base":1,"column-base":0,"column-encoding":"utf-8"},"level":"error","errors":[{"message":"No solution found when resolving dependencies"},{"message":"you require pypyp==1 and pypyp>=1.2, which are incompatible"}]}
+    {"schema-version":1,"coordinates":{"line-base":1,"column-base":0,"column-encoding":"utf-8"},"level":"error","errors":[{"message":"No solution found when resolving dependencies"},{"message":"you require pypyp==1 and pypyp>=1.2, which are incompatible","sources":[{"name":"requirements.in","kind":"snippet","windows":[{"line-start":1,"text":"pypyp==1,>=1.2","annotations":[{"kind":"primary","range":{"start":{"line":1,"byte-column":0},"end":{"line":1,"byte-column":14}},"label":"no version can satisfy this requirement"}]}]}]}]}
     "#);
 
     Ok(())

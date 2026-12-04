@@ -7779,30 +7779,40 @@ fn index_url_requirements_txt() -> Result<()> {
     Ok(())
 }
 
-/// Raise an error when multiple `requirements.txt` files include different `--index-url` flags.
+/// Locate conflicting default indexes in script metadata and requirements files.
 #[test]
-fn conflicting_index_urls_requirements_txt() -> Result<()> {
+fn conflicting_index_urls_script_and_requirements() -> Result<()> {
     let context = uv_test::test_context!("3.12");
-    let requirements_in = context.temp_dir.child("requirements.in");
-    requirements_in.write_str(indoc! {r"
-        --index-url https://google.com
-        tqdm
-    "})?;
+    context.temp_dir.child("script.py").write_str(indoc! {r#"
+        #!/usr/bin/env python3
+        # /// script
+        # dependencies = ["tqdm"]
+        # [tool.uv]
+        # index-url = "https://example.com/simple"
+        # ///
+    "#})?;
 
     let constraints_in = context.temp_dir.child("constraints.in");
     constraints_in.write_str(indoc! {r"
-        --index-url https://wikipedia.org
+        --index-url '$'{INDEX_ROOT}sentinel-secret
         flask
     "})?;
 
     uv_snapshot!(context.filters(), context.pip_compile()
-            .arg("requirements.in")
+            .env("INDEX_ROOT", "https://example.org/simple?token=")
+            .arg("script.py")
             .arg("--constraint")
-            .arg("constraints.in"), @"
+            .arg("constraints.in"), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Multiple index URLs specified: `https://google.com/` vs. `https://wikipedia.org/`
-    "
+    error: Multiple `--index-url` values provided
+       --> constraints.in:1:1
+        |
+       ::: script.py:5:15
+        |
+      5 | # index-url = "https://example.com/simple"
+        |               ---------------------------- previous declaration
+    "#
     );
 
     Ok(())
@@ -7824,7 +7834,16 @@ fn conflicting_index_urls_git_suffix() -> Result<()> {
             .arg("constraints.in"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Multiple index URLs specified: `https://example.com/simple/` vs. `https://example.com/simple.git/`
+    error: Multiple `--index-url` values provided
+       --> constraints.in:1:1
+        |
+      1 | --index-url https://example.com/simple.git/
+        | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ conflicting index
+        |
+       ::: requirements.in:1:1
+        |
+      1 | --index-url https://example.com/simple/
+        | --------------------------------------- previous declaration
     "
     );
 
@@ -14750,8 +14769,260 @@ fn no_version_for_direct_dependency() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: you require pypyp==1 and pypyp>=1.2, which are incompatible
+       --> requirements.in:1:1
+        |
+      1 | pypyp==1,>=1.2
+        | ^^^^^^^^^^^^^^ no version can satisfy this requirement
     "
     );
+
+    Ok(())
+}
+
+#[test]
+fn no_version_before_first_dev_release() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("pkg<0.dev0\n")?;
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in").arg("--offline"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: you require pkg<0.dev0, which does not allow any versions
+       --> requirements.in:1:1
+        |
+      1 | pkg<0.dev0
+        | ^^^^^^^^^^ no version can satisfy this requirement
+    ");
+    Ok(())
+}
+
+#[test]
+fn no_version_between_consecutive_post_releases() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("pkg>1.0.post0,<1.0.post1.dev0\n")?;
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in").arg("--offline"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: you require pkg>1.0.post0 and pkg<1.0.post1.dev0, which are incompatible
+       --> requirements.in:1:1
+        |
+      1 | pkg>1.0.post0,<1.0.post1.dev0
+        | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ no version can satisfy this requirement
+    ");
+    Ok(())
+}
+
+/// An inactive declaration with the same specifiers must not supply the error's location.
+#[test]
+fn no_version_for_direct_dependency_active_occurrence() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("requirements.in").write_str(
+        "# café\r\npypyp==1,>=1.2 ; python_version < '3.12'\r\npypyp==1,>=1.2 ; python_version >= '3.12'\r\n",
+    )?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--offline"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: you require pypyp==1 and pypyp>=1.2, which are incompatible
+       --> requirements.in:3:1
+        |
+      3 | pypyp==1,>=1.2 ; python_version >= '3.12'
+        | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ no version can satisfy this requirement
+    ");
+
+    Ok(())
+}
+
+/// Equal requirements from distinct occurrences do not have one unambiguous source location.
+#[test]
+fn no_version_for_direct_dependency_duplicate_occurrences() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("pypyp==1,>=1.2\n# another declaration\npypyp==1,>=1.2\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--offline"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: you require pypyp==1 and pypyp>=1.2, which are incompatible
+    ");
+
+    Ok(())
+}
+
+/// Overrides replace both the semantic requirement and the occurrence that can explain it.
+#[test]
+fn no_version_for_direct_dependency_override() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("pypyp==1,>=1.2\n")?;
+    let overrides = context.temp_dir.child("overrides.in");
+    overrides.write_str("# replacement\npypyp==2,>=2.2\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--override").arg("overrides.in")
+        .arg("--offline"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: you require pypyp==2 and pypyp>=2.2, which are incompatible
+       --> overrides.in:2:1
+        |
+      2 | pypyp==2,>=2.2
+        | ^^^^^^^^^^^^^^ no version can satisfy this requirement
+    ");
+
+    // An inactive override removes the original requirement without rejecting its specifiers.
+    overrides.write_str("pypyp==2,>=2.2 ; python_version < '3.12'\n")?;
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--override").arg("overrides.in")
+        .arg("--offline"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    # This file was autogenerated by uv via the following command:
+    #    uv pip compile --cache-dir [CACHE_DIR] requirements.in --override overrides.in --offline
+
+    ----- stderr -----
+    Resolved in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// A source location must not reveal URL credentials elsewhere on the same physical line.
+#[test]
+fn no_version_for_direct_dependency_source_privacy() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("pypyp==1,>=1.2 # https://user:sentinel-secret@example.com/private\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--offline"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: you require pypyp==1 and pypyp>=1.2, which are incompatible
+       --> requirements.in:1:1
+    ");
+
+    Ok(())
+}
+
+/// A nested constraint points to the active declaration, not the file that included it.
+#[test]
+fn no_version_for_nested_constraint() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let constraints = context.temp_dir.child("constraints");
+    constraints.create_dir_all()?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("pypyp\n-c constraints/outer.in\n")?;
+    constraints
+        .child("outer.in")
+        .write_str("# nested constraints\n-c inner.in\n")?;
+    constraints.child("inner.in").write_str(
+        "# authored constraints\npypyp==1,>=1.2 ; python_version < '3.12'\npypyp==1,>=1.2 ; python_version >= '3.12'\n",
+    )?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--offline"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: you require pypyp==1 and pypyp>=1.2, which are incompatible
+       --> constraints/inner.in:3:1
+        |
+      3 | pypyp==1,>=1.2 ; python_version >= '3.12'
+        | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ no version can satisfy this requirement
+    ");
+
+    Ok(())
+}
+
+/// Repeated includes of the same constraint file retain its one authored occurrence.
+#[test]
+fn no_version_for_nested_constraint_repeated_include() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let constraints = context.temp_dir.child("constraints");
+    constraints.create_dir_all()?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("pypyp\n-c constraints/left.in\n-c constraints/right.in\n")?;
+    constraints.child("left.in").write_str("-c shared.in\n")?;
+    constraints
+        .child("right.in")
+        .write_str("-r ./shared.in\n")?;
+    constraints
+        .child("shared.in")
+        .write_str("# shared constraint\npypyp==1,>=1.2\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--offline"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: you require pypyp==1 and pypyp>=1.2, which are incompatible
+       --> constraints/shared.in:2:1
+        |
+      2 | pypyp==1,>=1.2
+        | ^^^^^^^^^^^^^^ no version can satisfy this requirement
+    ");
+
+    Ok(())
+}
+
+/// Equal-looking declarations in different constraint files do not have one source location.
+#[test]
+fn no_version_for_nested_constraint_duplicate_occurrences() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let constraints = context.temp_dir.child("constraints");
+    constraints.create_dir_all()?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("pypyp\n-c constraints/left.in\n-c constraints/right.in\n")?;
+    constraints
+        .child("left.in")
+        .write_str("# constraint\npypyp==1,>=1.2\n")?;
+    constraints
+        .child("right.in")
+        .write_str("# constraint\npypyp==1,>=1.2\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--offline"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: you require pypyp==1 and pypyp>=1.2, which are incompatible
+    ");
 
     Ok(())
 }
@@ -20695,14 +20966,29 @@ fn overrides_preserve_alternative_optional_extras() -> Result<()> {
 #[cfg(feature = "test-python")]
 fn duplicate_index_noncanonical_credentials() -> Result<()> {
     let context = uv_test::test_context!("3.12");
-    context.temp_dir.child("requirements.in").write_str(
-        "--index-url https://example.com/simple\r--index-url https:user:sentinel-secret@example.com/simple\r"
-    )?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("--index-url https://example.com/simple\r-r child.txt\r")?;
+    context
+        .temp_dir
+        .child("child.txt")
+        .write_str("# Dependencies\r--index-url https:user:sentinel-secret@example.org/simple\r")?;
     uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
     exit_code: 2 (failure)
     ----- stderr -----
     error: Multiple `--index-url` values provided
-       --> requirements.in:2:1
+       --> child.txt:2:1
+        |
+       ::: requirements.in:1:1
+        |
+      1 | --index-url https://example.com/simple
+        | -------------------------------------- previous declaration
+        |
+       ::: requirements.in:2:1
+        |
+      2 | -r child.txt
+        | ------------ included here
     ");
     Ok(())
 }
@@ -20719,6 +21005,47 @@ fn duplicate_index_with_tabs_in_credentials() -> Result<()> {
     ----- stderr -----
     error: Multiple `--index-url` values provided
        --> requirements.in:2:1
+        |
+       ::: requirements.in:1:1
+        |
+      1 | --index-url https://example.com/simple
+        | -------------------------------------- previous declaration
+    ");
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "test-python")]
+fn duplicate_index_in_child() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let index = "--index-url https://example.com/simple";
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str(&format!("{index}\n-r child.txt\n"))?;
+    context
+        .temp_dir
+        .child("child.txt")
+        .write_str(&format!("-r leaf.txt\n{index}\n"))?;
+    context.temp_dir.child("leaf.txt").write_str(index)?;
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Multiple `--index-url` values provided
+       --> child.txt:2:1
+        |
+      2 | --index-url https://example.com/simple
+        | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ conflicting index
+        |
+       ::: leaf.txt:1:1
+        |
+      1 | --index-url https://example.com/simple
+        | -------------------------------------- previous declaration
+        |
+       ::: requirements.in:2:1
+        |
+      2 | -r child.txt
+        | ------------ included here
     ");
     Ok(())
 }

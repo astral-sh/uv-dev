@@ -3,15 +3,58 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use uv_configuration::RequirementsInput;
+use uv_distribution_types::RequirementProvenance;
 use uv_errors::{Diagnostic, SourceAnnotation, SourceFile, SourceSnippet};
 use uv_fs::Simplified;
 use uv_pep508::{Pep508Error, Pep508ErrorSource, redact_expanded_url};
 use uv_pypi_types::VerbatimParsedUrl;
 
-use crate::{MakeEditableError, RequirementsTxtFileError, RequirementsTxtParserError};
+use crate::{
+    DeclaredIndex, IndexLocation, MakeEditableError, RequirementsTxtFileError,
+    RequirementsTxtParserError,
+};
+
+/// Incompatible default indexes in one file, its includes, or separate inputs.
+#[derive(Debug, thiserror::Error)]
+#[error("Multiple `--index-url` values provided")]
+pub struct IndexConflict {
+    first: Arc<IndexLocation>,
+    second: Arc<IndexLocation>,
+}
+
+impl IndexConflict {
+    /// Describe the effective declaration and the index that conflicts with it.
+    pub fn new(first: &DeclaredIndex, second: &DeclaredIndex) -> Self {
+        Self {
+            first: first.location.clone(),
+            second: second.location.clone(),
+        }
+    }
+
+    fn diagnostic(&self) -> Diagnostic<'_> {
+        let mut primary = self.second.source.clone();
+        if let Some(range) = &self.second.range {
+            primary = primary.with_annotation(
+                SourceAnnotation::primary(range.clone()).with_label("conflicting index"),
+            );
+        }
+        let mut previous = self.first.source.clone();
+        if let Some(range) = &self.first.range {
+            previous = previous.with_annotation(
+                SourceAnnotation::secondary(range.clone()).with_label("previous declaration"),
+            );
+        }
+        Diagnostic::new(self.to_string())
+            .with_snippet(primary)
+            .with_snippet(previous)
+    }
+}
 
 /// Resolve user-facing source locations for a requirements-file error in a source chain.
 pub fn diagnostic_for_error<'a>(error: &'a (dyn Error + 'static)) -> Option<Diagnostic<'a>> {
+    if let Some(conflict) = error.downcast_ref::<IndexConflict>() {
+        return Some(conflict.diagnostic());
+    }
     error
         .downcast_ref::<RequirementsTxtFileError>()
         .or_else(|| {
@@ -50,6 +93,21 @@ pub(super) fn source_file(input: &RequirementsInput, text: impl Into<Arc<str>>) 
     SourceFile::new(name, text)
 }
 
+pub(super) fn requirement_provenance(
+    source_file: &SourceFile,
+    range: Range<usize>,
+) -> RequirementProvenance {
+    let show_source = source_file
+        .lines_for_span(range.clone())
+        .is_some_and(|lines| !lines.contains(['@', ':', '/', '#', '$', '\\']));
+    let provenance = RequirementProvenance::new(source_file.clone(), range);
+    if show_source {
+        provenance.with_source_text()
+    } else {
+        provenance
+    }
+}
+
 impl RequirementsTxtFileError {
     fn diagnostic(&self) -> Option<Diagnostic<'_>> {
         let source_file = self.source_file.as_ref()?;
@@ -73,6 +131,7 @@ impl RequirementsTxtFileError {
                 "Invalid specifier for `--only-binary`",
             )
             .with_snippet(snippet(source_file, *start..*end, "invalid package name")),
+            RequirementsTxtParserError::MultipleIndexes(conflict) => conflict.diagnostic(),
             RequirementsTxtParserError::UnnamedRequirement { start, end, .. } => Diagnostic::new(
                 self.error.to_string(),
             )
@@ -143,15 +202,30 @@ impl RequirementsTxtFileError {
     }
 }
 
+pub(super) fn index_snippet(
+    source_file: &SourceFile,
+    range: &Range<usize>,
+    unquoted: &str,
+) -> SourceSnippet<'static> {
+    // Unquoting can join a split variable reference. Expansion can then supply a
+    // URL delimiter ahead of a literal credential.
+    if unquoted.contains("${")
+        || source_file
+            .lines_for_span(range.clone())
+            .is_some_and(|line| line.contains("${"))
+    {
+        return SourceSnippet::new(source_file.clone()).without_source_text();
+    }
+    source_snippet(source_file, range)
+}
+
 fn source_snippet(source_file: &SourceFile, range: &Range<usize>) -> SourceSnippet<'static> {
-    let text = source_file.text();
-    let start = text[..range.start].rfind('\n').map_or(0, |pos| pos + 1);
-    let end = text[range.end..]
-        .find('\n')
-        .map_or(text.len(), |pos| range.end + pos);
+    let snippet = SourceSnippet::new(source_file.clone());
+    let Some(excerpt) = source_file.lines_for_span(range.clone()) else {
+        return snippet.without_source_text();
+    };
     // The URL parser accepts abbreviated schemes and strips tabs. Check the entire
     // excerpt before showing it, including comments and text beyond the error span.
-    let excerpt = &text[start..end];
     let private = match excerpt.split_once("://") {
         Some((prefix, rest)) => {
             prefix.contains(':')
@@ -162,7 +236,6 @@ fn source_snippet(source_file: &SourceFile, range: &Range<usize>) -> SourceSnipp
         }
         None => excerpt.contains(['@', ':']),
     };
-    let snippet = SourceSnippet::new(source_file.clone());
     if private || (excerpt.contains("${") && redact_expanded_url(excerpt) != excerpt) {
         snippet.without_source_text()
     } else {

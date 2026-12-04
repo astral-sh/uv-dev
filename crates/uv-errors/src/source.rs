@@ -96,8 +96,7 @@ impl SourceFile {
     ///
     /// This uses the renderer's LF-delimited line boundaries, including any CR bytes. An invalid
     /// UTF-8 range returns `None`.
-    #[cfg(test)]
-    fn lines_for_span(&self, span: Range<usize>) -> Option<&str> {
+    pub fn lines_for_span(&self, span: Range<usize>) -> Option<&str> {
         self.text().get(self.line_range_for_span(span)?)
     }
 
