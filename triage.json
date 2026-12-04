@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 18936,
+        "title": "Reject locked malware installations",
+        "url": "https://github.com/astral-sh/uv/pull/18936",
+        "state": "merged",
+        "reason": "Introduced the opt-in project-sync malware check, including coverage for `uv run` and a test requiring exit code 2 on an OSV service error. Review discussion considered warnings, but the merged implementation made lookup errors fatal."
+      },
+      {
+        "kind": "issue",
+        "number": 18781,
+        "title": "Reject locked malware installations",
+        "url": "https://github.com/astral-sh/uv/issues/18781",
+        "state": "closed",
+        "reason": "Tracks rejecting known malware in locked dependencies, not what to do when an OSV lookup cannot complete."
+      },
+      {
+        "kind": "pull_request",
+        "number": 22114,
+        "title": "Hide the `--offline` flag for uv audit",
+        "url": "https://github.com/astral-sh/uv/pull/22114",
+        "state": "merged",
+        "reason": "Responds to the same OSV offline cache-miss diagnostic, but makes standalone project and tool audits fail early with a clearer message. It does not govern automatic checks during `uv run`."
+      },
+      {
+        "kind": "pull_request",
+        "number": 20301,
+        "title": "Check locked tools for malware before cache reuse",
+        "url": "https://github.com/astral-sh/uv/pull/20301",
+        "state": "merged",
+        "reason": "Adds a malware preflight even when `uv check` can reuse a locked tool environment. It does not address no-op project sync or OSV failure policy."
+      },
+      {
+        "kind": "pull_request",
+        "number": 20587,
+        "title": "Add audit malware-check configuration settings",
+        "url": "https://github.com/astral-sh/uv/pull/20587",
+        "state": "merged",
+        "reason": "Adds settings to enable the check and select the OSV endpoint, not to warn or skip on lookup errors."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged pull requests with authenticated gh. Literal searches covered the OSV error, `querybatch`, retry and offline cache-miss fragments, and the reported setting and environment variable. Separate conceptual and fix-oriented searches covered already-synced and no-op runs, offline audit and sync, fail-open and warning-only behavior, retry configuration, and the `area:uv-audit` label. Reviewed PR listings, linked discussions and reviews, and the 0.13.12 source. Ruled out astral-sh/uv#19876, a withdrawn TLS trust report; astral-sh/uv#19038, which caches positive lookups rather than changing offline or failure behavior; and astral-sh/uv#19496, an unmerged proposal for malformed advisory records rather than transport or offline errors."
+  },
+  "type": "enhancement",
+  "type_reason": "The 0.13.12 source explicitly runs the enabled check on the no-op sync path, and the original implementation tests that an OSV service error stops sync. Offline mode blocks network access as intended. Warning on lookup failure or skipping the check during no-op or offline sync would change the preview policy; no matching tracker or previously shipped fix was found.",
+  "summary": "astral-sh/uv#18936 introduced the fail-closed preview check. Related work covers configuration, locked-tool cache reuse, and standalone offline audits, but none tracks letting an already-synced `uv run` proceed after an OSV lookup fails.",
+  "draft_response": "When the preview malware check is enabled, `uv run` checks the locked dependencies during sync even if nothing needs installing. A failed OSV lookup is intentionally fatal in preview. `--offline` prevents network access, but it doesn't skip the check, so the blocked lookup still stops the run.\n\nFor commands where you intend to skip the check, `UV_MALWARE_CHECK=0` is the current workaround; you can leave it enabled on install steps. If you only want to avoid the retry delay, `UV_HTTP_RETRIES=0` disables HTTP retries for that invocation, but the lookup error is still fatal. The open design question is whether failed lookups should have a warning mode or whether no-op or offline syncs should skip the check with a warning."
+}
