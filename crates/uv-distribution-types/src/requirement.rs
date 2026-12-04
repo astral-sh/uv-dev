@@ -1,8 +1,9 @@
 use std::fmt::{Display, Formatter};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use thiserror::Error;
 use uv_cache_key::{CacheKey, CacheKeyHasher};
 use uv_distribution_filename::DistExtension;
@@ -35,6 +36,64 @@ enum RequirementError {
     OidParseError(#[from] OidParseError),
     #[error(transparent)]
     GitUrlParse(#[from] GitUrlParseError),
+}
+
+/// Return an explicitly relative path or escaped file URL when a literal path
+/// needs disambiguation in a requirements file.
+pub fn format_requirement_path(path: &Path, editable: bool) -> Option<String> {
+    let anchored = match path.components().next() {
+        None => Some(PathBuf::from(".")),
+        Some(Component::Normal(_)) => Some(PathBuf::from("./").join(path)),
+        _ => None,
+    };
+    let path = anchored.as_deref().unwrap_or(path);
+    escape_requirement_path(path, editable).or_else(|| {
+        anchored
+            .as_ref()
+            .map(|path| PortablePath::from(path).to_string())
+    })
+}
+
+/// Return a file URL for a literal path that contains requirements-file syntax.
+///
+/// Pip parses editable paths as option arguments and interprets spaces, quotes, and backslashes.
+fn escape_requirement_path(path: &Path, editable: bool) -> Option<String> {
+    const PATH: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'/')
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~');
+    const URL_PATH: &AsciiSet = &PATH.remove(b'%').remove(b':');
+
+    let text = path.to_str()?;
+    let syntax = text.contains(['#', ';', '[', ']', '\u{2028}', '\u{2029}'])
+        || text.contains("${")
+        || text.contains(" -")
+        || text.ends_with('\\')
+        || text.ends_with(char::is_whitespace)
+        || text.chars().any(char::is_control);
+    let quote =
+        editable && (text.contains([' ', '"', '\'']) || (!cfg!(windows) && text.contains('\\')));
+    if !syntax && !quote {
+        return None;
+    }
+
+    if path.has_root() {
+        // Retain existing URL escapes and the colon in a Windows drive prefix.
+        let mut url = SafeUrl::from_file_path(std::path::absolute(path).ok()?).ok()?;
+        let encoded = utf8_percent_encode(url.path(), URL_PATH).to_string();
+        if let Some(server) = url.host_str() {
+            // Put the UNC root in the path. `file://name/path` can be relative in requirements.
+            return Some(format!("file:////{server}{encoded}"));
+        }
+        url.set_path(&encoded);
+        Some(url.to_string())
+    } else {
+        // A relative file URL keeps the dependency relative to the project.
+        let text = PortablePath::from(path).to_string();
+        Some(format!("file:{}", utf8_percent_encode(&text, PATH)))
+    }
 }
 
 /// A representation of dependency on a package, an extension over a PEP 508's requirement.
@@ -1270,6 +1329,20 @@ mod tests {
     use uv_pep508::{MarkerTree, VerbatimUrl};
 
     use crate::{Requirement, RequirementScope, RequirementSource};
+
+    #[cfg(windows)]
+    #[test]
+    fn escaped_editable_unc_path() {
+        use std::path::Path;
+        use uv_pep508::Pep508Url;
+
+        let path = Path::new(r"\\server\share\demo pkg");
+        let escaped = super::escape_requirement_path(path, true).unwrap();
+        assert_eq!(escaped, "file:////server/share/demo%20pkg");
+        let url = <VerbatimUrl as Pep508Url>::parse_url(&escaped, Some(Path::new(r"C:\project")))
+            .unwrap();
+        assert_eq!(url.to_file_path().unwrap(), path);
+    }
 
     #[test]
     fn roundtrip() {
