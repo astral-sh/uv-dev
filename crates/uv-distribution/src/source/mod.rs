@@ -3040,7 +3040,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                         &install_path,
                         stop_discovery_at,
                         Some(&source.to_string()),
-                        source.as_dist(),
+                        Some(source),
                         &no_sources,
                         if source.is_editable() {
                             BuildKind::Editable
@@ -3174,7 +3174,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 &install_path,
                 stop_discovery_at,
                 Some(&source.to_string()),
-                source.as_dist(),
+                Some(source),
                 &no_sources,
                 build_kind,
                 if uv_flags::contains(uv_flags::EnvironmentFlags::HIDE_BUILD_OUTPUT) {
@@ -3321,15 +3321,9 @@ impl StaticMetadata {
         source_root: &Path,
         subdirectory: Option<&Path>,
     ) -> Result<Self, Error> {
-        let declaration = match source {
-            BuildableSource::Dist(SourceDist::Directory(directory)) => {
-                directory.url.redacted_source_url()
-            }
-            BuildableSource::Url(SourceUrl::Directory(directory)) => {
-                directory.url.redacted_source_url()
-            }
-            _ => None,
-        };
+        let declaration = source
+            .directory_url()
+            .and_then(VerbatimUrl::redacted_source_url);
         let declaration = declaration.as_deref();
 
         // Attempt to read the `pyproject.toml`.
