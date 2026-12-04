@@ -31,7 +31,7 @@ use uv_python_types::{
 };
 use uv_resolver::{ExcludeNewer, FlatIndex};
 use uv_settings::PythonInstallMirrors;
-use uv_shell::{Shell, shlex_posix, shlex_windows};
+use uv_shell::Shell;
 use uv_types::{
     AnyErrorBuild, BuildContext, BuildIsolation, BuildStack, HashStrategy, SourceTreeEditablePolicy,
 };
@@ -77,7 +77,7 @@ pub(crate) async fn venv(
     dependency_metadata: DependencyMetadata,
     keyring_provider: KeyringProviderType,
     client_builder: &BaseClientBuilder<'_>,
-    prompt: uv_virtualenv::Prompt,
+    prompt: Option<String>,
     system_site_packages: bool,
     seed: Seed,
     on_existing: OnExisting,
@@ -208,6 +208,8 @@ pub(crate) async fn venv(
     if let Err(err) = project_python.check(&interpreter) {
         warn_user!("{err}");
     }
+
+    uv_virtualenv::validate_venv(&path, prompt.as_deref()).map_err(VenvError::Creation)?;
 
     let with_seed = match seed {
         Seed::Enabled => " with seed packages",
@@ -387,29 +389,24 @@ pub(crate) async fn venv(
     };
 
     // Determine the appropriate activation command.
-    let activation = match Shell::from_env() {
-        None => None,
-        Some(Shell::Bash | Shell::Zsh) => {
-            Some(format!("source {}", shlex_posix(scripts.join("activate"))))
+    // The activators reject directories that a shell can split or interpret
+    // as a function search path. Check the full path even for relative hints.
+    let directory = venv.scripts().to_string_lossy();
+    if (cfg!(windows) && directory.contains(';'))
+        || (cfg!(unix) && (directory.contains(':') || directory.contains("%func")))
+    {
+        return Ok(ExitStatus::Success);
+    }
+    if let Some(shell) = Shell::from_env() {
+        if let Some(command) = shell.activation_command(&scripts) {
+            writeln!(printer.stderr(), "Activate with: {}", command.green())?;
+        } else if shell == Shell::Cmd {
+            writeln!(
+                printer.stderr(),
+                "To activate, run {} from the environment's Scripts directory.",
+                r".\activate.bat".green()
+            )?;
         }
-        Some(Shell::Ksh) => Some(format!(". {}", shlex_posix(scripts.join("activate")))),
-        Some(Shell::Fish) => Some(format!(
-            "source {}",
-            shlex_posix(scripts.join("activate.fish"))
-        )),
-        Some(Shell::Nushell) => Some(format!(
-            "overlay use {}",
-            shlex_posix(scripts.join("activate.nu"))
-        )),
-        Some(Shell::Csh) => Some(format!(
-            "source {}",
-            shlex_posix(scripts.join("activate.csh"))
-        )),
-        Some(Shell::Powershell) => Some(shlex_windows(scripts.join("activate"), Shell::Powershell)),
-        Some(Shell::Cmd) => Some(shlex_windows(scripts.join("activate"), Shell::Cmd)),
-    };
-    if let Some(act) = activation {
-        writeln!(printer.stderr(), "Activate with: {}", act.green())?;
     }
 
     Ok(ExitStatus::Success)

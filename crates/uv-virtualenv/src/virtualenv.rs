@@ -9,51 +9,21 @@ use std::path::Path;
 
 use console::Term;
 use fs_err::File;
-use itertools::Itertools;
 use owo_colors::OwoColorize;
-use regex::{Captures, regex};
 
 use tracing::{debug, trace};
 
-use crate::{Error, Prompt};
-use uv_fs::{CWD, PythonExt, Simplified, cachedir};
+use crate::{Error, activator};
+use uv_fs::{Simplified, cachedir};
 use uv_platform_tags::Os;
 use uv_pypi_types::Scheme;
 use uv_python_interpreter::{Interpreter, VirtualEnvironment};
 use uv_python_managed::{
     PythonExecutable, PythonMinorVersionLink, UpgradePolicy, replace_link_to_executable,
 };
-use uv_shell::escape_posix_for_single_quotes;
 use uv_version::version;
 
-/// Activation scripts for the environment, with dependent paths templated out.
-const ACTIVATE_TEMPLATES: &[(&str, &str)] = &[
-    ("activate", include_str!("activator/activate")),
-    ("activate.csh", include_str!("activator/activate.csh")),
-    ("activate.fish", include_str!("activator/activate.fish")),
-    ("activate.nu", include_str!("activator/activate.nu")),
-    ("activate.xsh", include_str!("activator/activate.xsh")),
-    ("activate.ps1", include_str!("activator/activate.ps1")),
-    ("activate.bat", include_str!("activator/activate.bat")),
-    ("deactivate.bat", include_str!("activator/deactivate.bat")),
-    ("pydoc.bat", include_str!("activator/pydoc.bat")),
-    (
-        "activate_this.py",
-        include_str!("activator/activate_this.py"),
-    ),
-];
 const VIRTUALENV_PATCH: &str = include_str!("_virtualenv.py");
-
-/// Replace `{{ NAME }}` placeholders.
-fn render_template<'a>(template: &'a str, replacements: &[(&str, &str)]) -> Cow<'a, str> {
-    regex!(r"\{\{ ([A-Z0-9_]+) \}\}").replace_all(template, |captures: &Captures<'_>| {
-        let (placeholder, [key]) = captures.extract();
-        match replacements.iter().find(|(name, _)| *name == key) {
-            Some((_, value)) => Cow::Borrowed(*value),
-            None => Cow::Owned(placeholder.to_owned()),
-        }
-    })
-}
 
 /// Python 3.10 and later already ignore the distutils install config keys this hook guards
 /// against, while the last pip release supporting Python 3.9 still needs the workaround.
@@ -75,7 +45,7 @@ fn write_cfg(f: &mut impl Write, data: &[(String, String)]) -> io::Result<()> {
 pub(crate) fn create(
     location: &Path,
     interpreter: &Interpreter,
-    prompt: Prompt,
+    prompt: Option<String>,
     system_site_packages: bool,
     on_existing: OnExisting,
     relocatable: bool,
@@ -103,23 +73,13 @@ pub(crate) fn create(
         base_python.display()
     );
 
-    // Extract the prompt and compute the absolute path prior to validating the location; otherwise,
-    // we risk deleting (and recreating) the current working directory, which would cause the `CWD`
-    // queries to fail.
-    let prompt = match prompt {
-        Prompt::CurrentDirectoryName => CWD
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string()),
-        Prompt::Static(value) => Some(value),
-        Prompt::None => None,
-    };
-    let absolute = std::path::absolute(location)?;
+    let absolute = crate::validate_venv(location, prompt.as_deref())?;
 
     // Validate the path before creating the virtual environment, since some filesystems, e.g.,
     // APFS, reject non-UTF-8 paths before the activation scripts are generated.
-    if absolute.simplified().to_str().is_none() {
+    let Some(location_str) = absolute.simplified().to_str() else {
         return Err(Error::NonUtf8Path { path: absolute });
-    }
+    };
 
     // Validate the existing location.
     match location.metadata() {
@@ -209,19 +169,12 @@ pub(crate) fn create(
     }
 
     // Use the absolute path for all further operations.
-    let location = absolute;
+    let location = absolute.as_path();
 
-    let bin_name = if cfg!(unix) {
-        "bin"
-    } else if cfg!(windows) {
-        "Scripts"
-    } else {
-        unimplemented!("Only Windows and Unix are supported")
-    };
     let scripts = location.join(&interpreter.virtualenv().scripts);
 
     // Add the CACHEDIR.TAG.
-    cachedir::ensure_tag(&location)?;
+    cachedir::ensure_tag(location)?;
 
     // Create a `.gitignore` file to ignore all files in the venv.
     fs_err::write(location.join(".gitignore"), "*")?;
@@ -473,83 +426,13 @@ pub(crate) fn create(
         compile_error!("Only Windows and Unix are supported")
     }
 
-    // Add all the activate scripts for different shells
-    for (name, template) in ACTIVATE_TEMPLATES {
-        // csh has no way to determine its own script location, so a relocatable
-        // activate.csh is not possible. Skip it entirely instead of generating a
-        // non-functional script.
-        if relocatable && *name == "activate.csh" {
-            continue;
-        }
-
-        let path_sep = if cfg!(windows) { ";" } else { ":" };
-
-        let relative_site_packages = [
-            interpreter.virtualenv().purelib.as_path(),
-            interpreter.virtualenv().platlib.as_path(),
-        ]
-        .iter()
-        .dedup()
-        .map(|path| {
-            pathdiff::diff_paths(path, &interpreter.virtualenv().scripts)
-                .expect("Failed to calculate relative path to site-packages")
-        })
-        .map(|path| path.simplified().to_str().unwrap().replace('\\', "\\\\"))
-        .join(path_sep);
-
-        let location_string = location
-            .simplified()
-            .to_str()
-            .ok_or_else(|| Error::NonUtf8Path {
-                path: location.clone(),
-            })?;
-        let virtual_env_dir = match (relocatable, name.to_owned()) {
-            (true, "activate") => Cow::Borrowed(
-                r#"'"$(dirname -- "$(dirname -- "$(realpath -- "$SCRIPT_PATH")")")"'"#,
-            ),
-            (true, "activate.bat") => Cow::Borrowed(r"%~dp0.."),
-            // Batch files use double-quoted paths, so POSIX single-quote escaping
-            // would become part of the value (for example, around apostrophes).
-            (false, "activate.bat") => Cow::Borrowed(location_string),
-            (true, "activate.fish") => {
-                Cow::Borrowed(r"'(dirname -- (dirname -- (realpath -- (status -f))))'")
-            }
-            (true, "activate.nu") => Cow::Borrowed(r"(path self | path dirname | path dirname)"),
-            (false, "activate.nu") => Cow::Owned(format!(
-                "'{}'",
-                escape_posix_for_single_quotes(location_string)
-            )),
-            // Note: `activate.ps1` is already relocatable by default.
-            _ => escape_posix_for_single_quotes(location_string),
-        };
-
-        let virtual_prompt = prompt.as_deref().unwrap_or_default();
-        let virtual_prompt = match *name {
-            "activate.xsh" => Cow::Owned(format!(
-                r#"b"{}".decode("utf-8")"#,
-                virtual_prompt.as_bytes().escape_ascii(),
-            )),
-            _ => Cow::Borrowed(virtual_prompt),
-        };
-
-        let bin_name = match *name {
-            "activate.xsh" => Cow::Owned(bin_name.escape_for_python()),
-            _ => Cow::Borrowed(bin_name),
-        };
-
-        let activator = render_template(
-            template,
-            &[
-                ("RELOCATABLE", if relocatable { "true" } else { "false" }),
-                ("VIRTUAL_ENV_DIR", &virtual_env_dir),
-                ("BIN_NAME", &bin_name),
-                ("VIRTUAL_PROMPT", &virtual_prompt),
-                ("PATH_SEP", path_sep),
-                ("RELATIVE_SITE_PACKAGES", &relative_site_packages),
-            ],
-        );
-        fs_err::write(scripts.join(name), activator.as_bytes())?;
-    }
+    activator::write(
+        &scripts,
+        location_str,
+        prompt.as_deref().unwrap_or_default(),
+        relocatable,
+        interpreter.virtualenv(),
+    )?;
 
     let mut pyvenv_cfg_data: Vec<(String, String)> = vec![
         (
@@ -642,7 +525,7 @@ pub(crate) fn create(
             data: location.join(&interpreter.virtualenv().data),
             include: location.join(&interpreter.virtualenv().include),
         },
-        root: location,
+        root: absolute,
         executable,
         base_executable: base_python,
     })

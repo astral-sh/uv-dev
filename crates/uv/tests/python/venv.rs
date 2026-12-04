@@ -20,7 +20,7 @@ use std::{ffi::OsString, os::windows::ffi::OsStringExt};
 
 #[cfg(feature = "test-python-patch")]
 use uv_test::LATEST_PYTHON_3_12;
-use uv_test::{assert_link_target, site_packages_path, uv_snapshot};
+use uv_test::{assert_link_target, site_packages_path, uv_snapshot, venv_bin_path};
 
 #[test]
 fn create_venv() {
@@ -1570,6 +1570,37 @@ fn file_exists() -> Result<()> {
 }
 
 #[test]
+fn control_character_in_path() {
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+
+    uv_snapshot!(context.filters(), context.venv().arg("bad\npath/../env"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    error: Failed to create virtual environment
+      cause: Virtual environment path contains a control character (U+000A)
+    ");
+}
+
+#[test]
+fn control_character_in_prompt() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let marker = context.venv.child("keep");
+    marker.touch()?;
+
+    uv_snapshot!(context.filters(), context.venv().args(["--clear", "--prompt", "bad\u{9b}prompt"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    error: Failed to create virtual environment
+      cause: Virtual environment prompt contains a control character (U+009B)
+    ");
+
+    marker.assert(predicates::path::is_file());
+    Ok(())
+}
+
+#[test]
 fn non_utf8_path() {
     let context = uv_test::test_context_with_versions!(&["3.12"]);
     let path = PathBuf::from(cfg_select! {
@@ -1835,16 +1866,10 @@ fn verify_pyvenv_cfg() {
 
 #[test]
 fn verify_pyvenv_cfg_relocatable() {
-    let context = uv_test::test_context!("3.12");
-    let prompt = "résumé \"quoted\"\\path\n";
-
-    // Create a virtual environment at `.venv`.
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    let prompt = "résumé \"quoted\"\\path\\\\";
     context
         .venv()
-        .arg(context.venv.as_os_str())
-        .arg("--clear")
-        .arg("--python")
-        .arg("3.12")
         .arg("--prompt")
         .arg(prompt)
         .arg("--relocatable")
@@ -1870,9 +1895,7 @@ fn verify_pyvenv_cfg_relocatable() {
 
     let activate_sh = scripts.child("activate");
     activate_sh.assert(predicates::path::is_file());
-    activate_sh.assert(predicates::str::contains(
-        r#"VIRTUAL_ENV=''"$(dirname -- "$(dirname -- "$(realpath -- "$SCRIPT_PATH")")")"''"#,
-    ));
+    activate_sh.assert(predicates::str::contains("_UV_ACTIVATE_PATH=''"));
 
     let activate_bat = scripts.child("activate.bat");
     activate_bat.assert(predicates::path::is_file());
@@ -1882,14 +1905,12 @@ fn verify_pyvenv_cfg_relocatable() {
 
     let activate_fish = scripts.child("activate.fish");
     activate_fish.assert(predicates::path::is_file());
-    activate_fish.assert(predicates::str::contains(
-        r"set -gx VIRTUAL_ENV ''(dirname -- (dirname -- (realpath -- (status -f))))''",
-    ));
+    activate_fish.assert(predicates::str::contains("set -l virtual_env ''"));
     activate_fish.assert(predicates::str::contains(
         "if string match -qr 'CYGWIN|MSYS|MINGW' (uname); and command -s cygpath >/dev/null",
     ));
     activate_fish.assert(predicates::str::contains(
-        r#"set -gx VIRTUAL_ENV (cygpath -u "$VIRTUAL_ENV")"#,
+        r#"set virtual_env (cygpath -u "$virtual_env")"#,
     ));
 
     let activate_nu = scripts.child("activate.nu");
@@ -1909,8 +1930,22 @@ fn verify_pyvenv_cfg_relocatable() {
         r"dirname(dirname(realpath(__file__)))",
     ));
     activate_xsh.assert(predicates::str::contains(
-        r#"self.embedded_virtual_prompt = b"r\xc3\xa9sum\xc3\xa9 \"quoted\"\\path\n".decode("utf-8")"#,
+        r#"self.embedded_virtual_prompt = b"r\xc3\xa9sum\xc3\xa9 \"quoted\"\\path\\\\".decode("utf-8")"#,
     ));
+
+    context
+        .python_command()
+        .current_dir(scripts.path())
+        .arg("-c")
+        .arg(indoc! {r"
+            import os, runpy, sys
+
+            runpy.run_path('activate_this.py')
+            assert os.environ['VIRTUAL_ENV_PROMPT'] == sys.argv[1]
+        "})
+        .arg(prompt)
+        .assert()
+        .success();
 }
 
 /// With `UV_VENV_RELOCATABLE=1`, the virtual environment is relocatable.
@@ -2127,79 +2162,337 @@ fn create_venv_powershell_unc() -> Result<()> {
     Ok(())
 }
 
-/// Check that the activate script still works with the path contains an apostrophe.
+/// Bash must preserve quotes when sourcing the script and command substitutions
+/// when drawing the prompt, even if prompt expansion is enabled after activation.
 #[test]
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "linux")] // ${PS1@P} requires Bash 4.4 or newer.
 fn create_venv_apostrophe() {
-    use std::env;
-    use std::ffi::OsString;
-    use std::io::Write;
-    use std::process::Command;
-    use std::process::Stdio;
-
     let context = uv_test::test_context_with_versions!(&["3.12"]);
 
     let venv_dir = context.temp_dir.join("Testing's");
 
     uv_snapshot!(context.filters(), context.venv()
         .arg(&venv_dir)
-        .arg("--python")
-        .arg("3.12"), @"
+        .args(["--prompt", r#"Sam's "env" \$ $(printf expanded) `printf expanded`"#]), @"
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
     Creating virtual environment at: Testing's
     Activate with: source 'Testing'\"'\"'s/[BIN]/activate'
-    "
-    );
+    ");
 
-    // One of them should be commonly available on a linux developer machine, if not, we have to
-    // extend the fallbacks.
-    let shell = env::var_os(EnvVars::SHELL).unwrap_or(OsString::from("bash"));
-    let mut child = Command::new(shell)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+    uv_snapshot!(context.filters(), context.external_command("bash")
         .current_dir(&venv_dir)
-        .spawn()
-        .expect("Failed to spawn shell script");
-
-    let mut stdin = child.stdin.take().expect("Failed to open stdin");
-    std::thread::spawn(move || {
-        stdin
-            .write_all(". bin/activate && python -c 'import sys; print(sys.prefix)'".as_bytes())
-            .expect("Failed to write to stdin");
-    });
-
-    let output = child.wait_with_output().expect("Failed to read stdout");
-
-    assert!(output.status.success(), "{output:?}");
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(stdout.trim(), venv_dir.to_string_lossy());
-
-    let activate_bat = fs_err::read_to_string(venv_dir.join("bin/activate.bat")).unwrap();
-    assert!(activate_bat.contains(venv_dir.to_string_lossy().as_ref()));
-    assert!(!activate_bat.contains("'\"'\"'"));
+        .arg("-c")
+        .arg(indoc! {r#"
+            PS1=original
+            shopt -u promptvars
+            . bin/activate
+            python -c 'import sys; print(sys.prefix)'
+            shopt -s promptvars
+            printf '%s\n' "$VIRTUAL_ENV_PROMPT" "${PS1@P}"
+            deactivate
+            printf '%s\n' "$PS1"
+        "#}), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    [TEMP_DIR]/Testing's
+    Sam's "env" \$ $(printf expanded) `printf expanded`
+    (Sam's "env" \$ $(printf expanded) `printf expanded`) original
+    original
+    "#);
 }
 
-/// Check that the Windows activate script preserves apostrophes in the venv path.
+/// cmd expands percent signs even in quotes. The prompt also has its own dollar escapes.
 #[test]
 #[cfg(windows)]
-fn create_venv_apostrophe_bat() {
+fn create_venv_apostrophe_bat() -> Result<()> {
     let context = uv_test::test_context_with_versions!(&["3.12"]);
-    let venv_dir = context.temp_dir.join("Testing's");
+    let venv_dir = context.temp_dir.child("Sam's %USERNAME% & tools");
 
     context
         .venv()
-        .arg(&venv_dir)
-        .arg("--python")
-        .arg("3.12")
+        .arg(venv_dir.path())
+        .args(["--no-relocatable", "--prompt"])
+        .arg("a\" & echo unexpected & rem \" %USERNAME% ! ^ $P")
         .assert()
         .success();
 
-    let activate_bat = fs_err::read_to_string(venv_dir.join("Scripts/activate.bat")).unwrap();
-    assert!(activate_bat.contains(venv_dir.to_string_lossy().as_ref()));
-    assert!(!activate_bat.contains("'\"'\"'"));
+    let scripts = venv_dir.child("Scripts");
+    scripts
+        .child("activate.bat")
+        .assert(predicates::str::contains("Sam's %%USERNAME%% & tools"));
+    scripts.child("check.bat").write_str(indoc! {r"
+        @echo off
+        call activate.bat
+        set VIRTUAL_ENV
+        set PROMPT
+        call deactivate.bat
+        set PROMPT
+        set PYTHONHOME
+        setlocal EnableDelayedExpansion
+        echo(!PATH!
+    "})?;
+
+    uv_snapshot!(context.filters(), context.external_command("cmd.exe")
+        .args(["/d", "/v:off", "/c", "check.bat"])
+        .current_dir(scripts.path())
+        .env(EnvVars::PATH, r#""build ^ & tools!""#)
+        .env(EnvVars::PYTHONHOME, "home ^ & tools!")
+        .env("PROMPT", "$G")
+        .env_remove("_OLD_VIRTUAL_PATH")
+        .env_remove("_OLD_VIRTUAL_PYTHONHOME")
+        .env_remove("_OLD_VIRTUAL_PROMPT"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    VIRTUAL_ENV=[TEMP_DIR]/Sam's %USERNAME% & tools
+    VIRTUAL_ENV_PROMPT=a" & echo unexpected & rem " %USERNAME% ! ^ $P
+    PROMPT=(a" & echo unexpected & rem " %USERNAME% ! ^ $$P) $G
+    PROMPT=$G
+    PYTHONHOME=home ^ & tools!
+    "build ^ & tools!"
+    "#);
+    Ok(())
+}
+
+/// zsh can evaluate glob qualifiers in assignments and expand the prompt again
+/// each time it is displayed.
+#[test]
+#[cfg(target_os = "macos")] // zsh ships with macOS.
+fn activate_zsh_prompt() {
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    context
+        .venv()
+        .args(["--no-relocatable", "--prompt", "%n!$(printf expanded)"])
+        .arg(".(e[print expanded])")
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.external_command("zsh")
+        .arg("-fc")
+        .arg(indoc! {r#"
+            psvar=(original)
+            PS1='%-1v'
+            setopt globassign globsubst
+            . './.(e[print expanded])/bin/activate'
+            print -r -- "${(%%)PS1}"
+            psvar=(updated)
+            setopt promptsubst promptbang
+            print -r -- "${(%%)PS1}"
+            deactivate
+            print -r -- "${(%%)PS1}" "${psvar[@]}"
+        "#}), @r"
+    exit_code: 0 (success)
+    ----- stdout -----
+    (%n!$(printf expanded)) original
+    (%n!$(printf expanded)) updated
+    updated updated
+    ");
+}
+
+/// Csh expands history even in single quotes. Tcsh can also interpret
+/// backslashes inside quotes when `backslash_quote` is set.
+#[test]
+#[cfg(unix)]
+fn activate_csh_quoting() {
+    let Ok(tcsh) = which::which("tcsh") else {
+        return;
+    };
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    let venv = context.temp_dir.child("team!env");
+    context
+        .venv()
+        .arg(venv.path())
+        .args(["--no-relocatable", "--prompt"])
+        .arg(r"O'Brien! \\ `echo literal` %n")
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.external_command(tcsh)
+        .current_dir(venv.path())
+        .arg("-fc")
+        .arg(indoc! {r#"
+            set backslash_quote
+            set prompt = "> "
+            source bin/activate.csh
+            printenv VIRTUAL_ENV
+            printenv VIRTUAL_ENV_PROMPT
+        "#}), @r"
+    exit_code: 0 (success)
+    ----- stdout -----
+    [TEMP_DIR]/team!env
+    O'Brien! \\ `echo literal` %n
+    ");
+}
+
+/// Fish treats backslashes specially inside single quotes, including immediately
+/// before an apostrophe in an otherwise ordinary environment path.
+#[test]
+#[cfg(unix)]
+fn activate_fish_quoting() {
+    let Ok(fish) = which::which("fish") else {
+        return;
+    };
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    let venv = context.temp_dir.child(r"Sam\'s env");
+    context
+        .venv()
+        .arg(venv.path())
+        .args(["--no-relocatable", "--prompt", r"Sam's \\"])
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.external_command(fish)
+        .current_dir(venv.path())
+        .args(["--no-config", "-c"])
+        .arg(r#"source bin/activate.fish; printf '%s\n' "$VIRTUAL_ENV" "$VIRTUAL_ENV_PROMPT""#), @r"
+    exit_code: 0 (success)
+    ----- stdout -----
+    [TEMP_DIR]/Sam\'s env
+    Sam's \\
+    ");
+}
+
+/// PowerShell treats typographic apostrophes as delimiters too.
+#[test]
+fn activate_powershell_literal_prompt() {
+    let shell = if cfg!(windows) {
+        PathBuf::from("powershell.exe")
+    } else if let Ok(pwsh) = which::which("pwsh") {
+        pwsh
+    } else {
+        return;
+    };
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    context
+        .venv()
+        .args(["--prompt", "Sam's ‘env’ $(2+2)"])
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.external_command(shell)
+        .current_dir(venv_bin_path(&context.venv))
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"])
+        .arg(indoc! {r#"
+            $ErrorActionPreference = "Stop"
+            & ./activate.ps1
+            [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+            $env:VIRTUAL_ENV_PROMPT
+        "#}), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Sam's ‘env’ $(2+2)
+    ");
+}
+
+/// Nushell treats adjacent POSIX quotes as part of the path.
+#[test]
+#[cfg(unix)]
+fn create_venv_apostrophe_nushell() {
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    let venv = context.temp_dir.child("Testing's");
+
+    uv_snapshot!(context.filters(), context.venv()
+        .arg(venv.path())
+        .args(["--no-relocatable", "--prompt", r#"It's "quoted"\here"#])
+        .env(EnvVars::NU_VERSION, "0.106.0"), @r#"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Creating virtual environment at: Testing's
+    Activate with: overlay use "Testing's/bin/activate.nu"
+    "#);
+
+    let activate = venv.child("bin/activate.nu");
+    activate.assert(predicates::str::contains(format!(
+        r#"const virtual_env = "{}""#,
+        venv.path().display()
+    )));
+    activate.assert(predicates::str::contains(r#""It's \"quoted\"\\here""#));
+}
+
+/// A child running dash can source functions from the directory before `%func`,
+/// even when the parent shell treats the whole path literally.
+#[test]
+#[cfg(unix)]
+fn activate_dash_function_path() {
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    uv_snapshot!(context.filters(), context.venv().arg("env%func"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Creating virtual environment at: env%func
+    ");
+
+    context
+        .external_command("bash")
+        .args(["-c", "source env%func/bin/activate"])
+        .assert()
+        .failure();
+}
+
+/// Xonsh expands variables when it reads PATH, even if the path was quoted on assignment.
+#[test]
+#[cfg(unix)]
+fn activate_xonsh_variable_in_path() {
+    let Ok(xonsh) = which::which("xonsh") else {
+        return;
+    };
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    context.venv().arg("venv$HOME").assert().success();
+
+    context
+        .external_command(xonsh)
+        .env("XONTRIBS_AUTOLOAD_DISABLED", "1")
+        .args(["--no-rc", "-c", "source @('venv$HOME/bin/activate.xsh')"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("Xonsh may expand"));
+}
+
+/// With delayed expansion enabled, cmd also interprets exclamation marks and carets
+/// in the path it derives from the relocated script.
+#[test]
+#[cfg(windows)]
+fn activate_bat_relocated_delayed_expansion() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&["3.12"]).with_filtered_virtualenv_bin();
+    context
+        .venv()
+        .args(["--relocatable", "env"])
+        .assert()
+        .success();
+
+    let moved = context.temp_dir.child("moved ^!USERNAME! $P");
+    fs_err::rename(context.temp_dir.join("env"), moved.path())?;
+    let scripts = moved.child("Scripts");
+    scripts.child("check.bat").write_str(indoc! {r"
+        @echo off
+        call activate.bat
+        set VIRTUAL_ENV
+        set PROMPT
+        echo(!PATH!
+        call deactivate.bat
+        set PROMPT
+        echo(!PATH!
+    "})?;
+
+    uv_snapshot!(context.filters(), context.external_command("cmd.exe")
+        .args(["/d", "/v:on", "/c", "check.bat"])
+        .current_dir(scripts.path())
+        .env(EnvVars::PATH, "tools ^!USERNAME!")
+        .env("PROMPT", "!USERNAME!$G")
+        .env_remove("_OLD_VIRTUAL_PATH")
+        .env_remove("_OLD_VIRTUAL_PROMPT"), @r"
+    exit_code: 0 (success)
+    ----- stdout -----
+    VIRTUAL_ENV=[TEMP_DIR]/moved ^!USERNAME! $P
+    VIRTUAL_ENV_PROMPT=moved ^!USERNAME! $P
+    PROMPT=(moved ^!USERNAME! $$P) !USERNAME!$G
+    [TEMP_DIR]/moved ^!USERNAME! $P/[BIN];tools ^!USERNAME!
+    PROMPT=!USERNAME!$G
+    tools ^!USERNAME!
+    ");
+    Ok(())
 }
 
 /// A placeholder in the venv path or prompt should survive template substitution literally.

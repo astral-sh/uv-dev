@@ -1398,14 +1398,15 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                     .combine(Refresh::from(args.settings.upgrade.clone())),
             );
 
-            // Since we use ".venv" as the default name, we use "." as the default prompt.
-            let prompt = args.prompt.or_else(|| {
-                if args.path.is_none() {
-                    Some(".".to_string())
-                } else {
-                    None
-                }
-            });
+            // With the default .venv directory, use the current directory name as the prompt.
+            let prompt = if args.prompt.as_deref() == Some(".")
+                || (args.prompt.is_none() && args.path.is_none())
+            {
+                CWD.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            } else {
+                args.prompt
+            };
 
             let python_request: Option<PythonRequest> =
                 args.settings.python.as_deref().map(PythonRequest::parse);
@@ -1435,7 +1436,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 args.settings.dependency_metadata,
                 args.settings.keyring_provider,
                 &client_builder.subcommand(vec!["venv".to_owned()]),
-                uv_virtualenv::Prompt::from_args(prompt),
+                prompt,
                 args.system_site_packages,
                 uv_virtualenv::Seed::from_args(args.seed),
                 on_existing,
