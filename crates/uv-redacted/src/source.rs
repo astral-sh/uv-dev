@@ -1,34 +1,38 @@
 use std::borrow::Cow;
-use std::iter::repeat_n;
 use std::ops::Range;
 
 use crate::{has_non_scheme_colon, is_file_transport, is_generic_git_username};
 
 /// Mask URL credentials in text while retaining UTF-8 byte offsets.
 pub fn redact_source_urls(text: &str) -> Cow<'_, str> {
-    redact_urls(text, SourceContext::Unquoted)
+    mask_ranges(text, &url_redaction_ranges(text))
 }
 
 /// Mask credentials in one decoded value. Quotes and whitespace can belong to the URL itself.
 pub fn redact_url_value(text: &str) -> Cow<'_, str> {
-    redact_urls(text, SourceContext::Value)
+    mask_ranges(text, &redaction_ranges(text, SourceContext::Value))
 }
 
-fn redact_urls(text: &str, context: SourceContext) -> Cow<'_, str> {
-    let ranges = url_redaction_ranges(text, context);
+/// Mask ordered, disjoint UTF-8 byte ranges, preserving line endings and byte offsets.
+pub fn mask_ranges<'a>(text: &'a str, ranges: &[Range<usize>]) -> Cow<'a, str> {
     if ranges.is_empty() {
         return Cow::Borrowed(text);
     }
-
-    let mut masked = String::with_capacity(text.len());
+    let mut redacted = String::with_capacity(text.len());
     let mut cursor = 0;
     for range in ranges {
-        masked.push_str(&text[cursor..range.start]);
-        masked.extend(repeat_n('*', range.len()));
+        redacted.push_str(&text[cursor..range.start]);
+        for byte in text[range.clone()].bytes() {
+            redacted.push(if matches!(byte, b'\r' | b'\n') {
+                char::from(byte)
+            } else {
+                '*'
+            });
+        }
         cursor = range.end;
     }
-    masked.push_str(&text[cursor..]);
-    Cow::Owned(masked)
+    redacted.push_str(&text[cursor..]);
+    Cow::Owned(redacted)
 }
 
 /// Find sensitive components of authority-bearing URLs in source text.
@@ -44,7 +48,11 @@ fn redact_urls(text: &str, context: SourceContext) -> Cow<'_, str> {
 /// Ambiguous credentials are checked in the original path, including segments URL
 /// normalization would remove. A second scan recognizes URL syntax hidden by source escapes
 /// and line breaks and projects its ranges back to the original byte offsets.
-fn url_redaction_ranges(text: &str, context: SourceContext) -> Vec<Range<usize>> {
+pub fn url_redaction_ranges(text: &str) -> Vec<Range<usize>> {
+    redaction_ranges(text, SourceContext::Unquoted)
+}
+
+fn redaction_ranges(text: &str, context: SourceContext) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     collect_literal_ranges(text, context, &mut ranges);
     collect_expanded_ranges(text, context, &mut ranges);
@@ -171,7 +179,7 @@ fn collect_expanded_token(text: &str, offset: usize, ranges: &mut Vec<Range<usiz
         return;
     }
 
-    let sensitive = url_redaction_ranges(&expanded, SourceContext::Value);
+    let sensitive = redaction_ranges(&expanded, SourceContext::Value);
     let mut expanded_start = 0;
     let mut source_start = offset;
     substitutions.push((expanded.len()..expanded.len(), 0));
@@ -524,10 +532,10 @@ fn redact_url_token(
 mod tests {
     use crate::SafeUrl;
 
-    use super::{SourceContext, url_redaction_ranges};
+    use super::url_redaction_ranges;
 
     fn components(text: &str) -> Vec<&str> {
-        url_redaction_ranges(text, SourceContext::Unquoted)
+        url_redaction_ranges(text)
             .into_iter()
             .map(|range| &text[range])
             .collect()
@@ -775,7 +783,7 @@ mod tests {
     #[test]
     fn source_url_ranges_use_original_utf8() {
         let text = r#"url = "https://user:pāss\u0077ord🦀@example.com/?sig=秘密""#;
-        let ranges = url_redaction_ranges(text, SourceContext::Unquoted);
+        let ranges = url_redaction_ranges(text);
         assert!(ranges.iter().all(|range| text.get(range.clone()).is_some()));
         assert_eq!(components(text), [r"pāss\u0077ord🦀", "sig=秘密"]);
         assert_eq!(

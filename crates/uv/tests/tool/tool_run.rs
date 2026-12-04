@@ -3206,6 +3206,29 @@ fn tool_run_with_incompatible_build_constraints() -> Result<()> {
 }
 
 #[test]
+fn tool_run_invalid_script_metadata_in_with_requirements() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context.temp_dir.child("script.py").write_str(indoc! {r"
+        #!/usr/bin/env python
+        # /// script
+        # dependencies = @
+        # ///
+    "})?;
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--with-requirements", "script.py", "black"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: string values must be quoted, expected literal string
+       --> script.py:3:18
+        |
+      3 | # dependencies = @
+        |                  ^
+    ");
+    Ok(())
+}
+
+#[test]
 fn tool_run_with_dependencies_from_script() -> Result<()> {
     let context = uv_test::test_context!("3.12")
         .with_filtered_counts()

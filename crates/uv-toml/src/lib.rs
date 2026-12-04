@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Deserializer};
 
-pub use diagnostic::{ParseError, diagnostic_for_span};
+pub use diagnostic::{ParseError, diagnostic_for_span, redact_message};
 
 mod diagnostic;
 
