@@ -15075,6 +15075,7 @@ fn compile_implicit_git_file() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_filter((r"@[0-9a-f]{40}", "@[COMMIT]"));
     let repository = context.temp_dir.child("repo?name.git");
     uv_test::make_project(repository.path(), "example", "")?;
+    uv_test::make_project(repository.child("child").path(), "child", "")?;
     Command::new("git")
         .arg("init")
         .arg(repository.path())
@@ -15107,6 +15108,18 @@ fn compile_implicit_git_file() -> Result<()> {
     exit_code: 0 (success)
     ----- stdout -----
     example @ git+file://${HOST}${PROJECT_ROOT}/repo%3Fname.git@[COMMIT]
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    // A single variable can supply both a query and the selected subdirectory.
+    requirements.write_str("child @ git+file://${PROJECT_ROOT}/repo%3Fname.git${SUFFIX}")?;
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .env("SUFFIX", "?ignored#subdirectory=child").arg("requirements.in").arg("--no-header").arg("--no-annotate"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    child @ git+file://${PROJECT_ROOT}/repo%3Fname.git@[COMMIT]#subdirectory=child
 
     ----- stderr -----
     Resolved 1 package in [TIME]

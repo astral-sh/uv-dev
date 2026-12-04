@@ -81,10 +81,10 @@ fn apply_redirect(url: &VerbatimUrl, redirect: SafeUrl) -> VerbatimUrl {
     let (base, fragment) = split_suffix(given, '#');
     // File requirements can contain a literal question mark in the filename.
     // For Git URLs, the resolver discards the query before fetching the repository.
-    let base = if implicit_file {
-        base
+    let (base, query) = if implicit_file {
+        (base, "")
     } else {
-        split_suffix(base, '?').0
+        split_suffix(base, '?')
     };
     let repository = if let Some((_, reference)) = url.raw().path().rsplit_once('@') {
         let Some((repository, requested)) = base.rsplit_once('@') else {
@@ -97,11 +97,14 @@ fn apply_redirect(url: &VerbatimUrl, redirect: SafeUrl) -> VerbatimUrl {
     } else {
         base
     };
-    // A fragment such as #path gains meaning with a git+ prefix. Emit the
-    // fragment belonging to the selected source when making Git explicit.
-    let fragment = match (implicit_git, redirect.fragment()) {
-        (true, None) => Cow::Borrowed(""),
-        (true, Some(value)) if !fragment.contains("${") => Cow::Owned(format!("#{value}")),
+    // A variable in the discarded query can supply part of the fragment.
+    // Making Git explicit can also change the meaning of selectors like #path.
+    let from_query = expand_env_vars(query).contains('#');
+    let fragment = match redirect.fragment() {
+        Some(value) if from_query || (implicit_git && !fragment.contains("${")) => {
+            Cow::Owned(format!("#{value}"))
+        }
+        None if from_query || implicit_git => Cow::Borrowed(""),
         _ => Cow::Borrowed(fragment),
     };
     let given = if implicit_file {
