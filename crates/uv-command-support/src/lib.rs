@@ -249,3 +249,17 @@ pub fn conjunction(names: Vec<String>) -> String {
         _ => String::new(),
     }
 }
+
+#[derive(serde::Serialize, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+enum SchemaVersion {
+    /// An unstable, experimental schema.
+    #[default]
+    Preview,
+}
+
+#[derive(serde::Serialize, Debug, Default)]
+pub struct SchemaReport {
+    /// The version of the schema.
+    version: SchemaVersion,
+}
