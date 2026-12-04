@@ -523,7 +523,7 @@ impl<'a> Planner<'a> {
                 Dist::Built(BuiltDist::Path(wheel)) => {
                     // Validate that the path exists.
                     if !wheel.install_path.exists() {
-                        return Err(Error::NotFound(wheel.url.to_url()).into());
+                        return Err(Error::missing_path(&wheel.url).into());
                     }
 
                     if !wheel.filename.tag_compatibility(tags).is_compatible() {
@@ -729,7 +729,7 @@ impl<'a> Planner<'a> {
                 Dist::Source(SourceDist::Path(sdist)) => {
                     // Validate that the path exists.
                     if !sdist.install_path.exists() {
-                        return Err(Error::NotFound(sdist.url.to_url()).into());
+                        return Err(Error::missing_path(&sdist.url).into());
                     }
 
                     // Find the most-compatible wheel from the cache, since we don't know
@@ -763,7 +763,7 @@ impl<'a> Planner<'a> {
                 Dist::Source(SourceDist::Directory(sdist)) => {
                     // Validate that the path exists.
                     if !sdist.install_path.exists() {
-                        return Err(Error::NotFound(sdist.url.to_url()).into());
+                        return Err(Error::missing_path(&sdist.url).into());
                     }
 
                     // Find the most-compatible wheel from the cache, since we don't know
