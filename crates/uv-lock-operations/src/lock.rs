@@ -220,7 +220,9 @@ impl<'env> LockOperation<'env> {
             LockMode::Frozen(source) => {
                 // Read the existing lockfile, but don't attempt to lock the project.
                 Ok(LockResult::Unchanged(
-                    target.read_frozen(source, project_dir).await?,
+                    target
+                        .read_frozen(source, project_dir, &self.settings.dependency_metadata)
+                        .await?,
                 ))
             }
             LockMode::Locked(interpreter, lock_source) => {
@@ -944,7 +946,8 @@ async fn do_lock(
             })
         }
         // Resolution from the lockfile succeeded.
-        Some(ValidatedLock::Satisfies(lock)) => {
+        Some(ValidatedLock::Satisfies(mut lock)) => {
+            target.apply_file_urls(&mut lock, dependency_metadata);
             // Print the success message after completing resolution.
             logger.on_complete(lock.len(), start, printer)?;
 

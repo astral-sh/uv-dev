@@ -2411,6 +2411,17 @@ fn sync_jsonl_local_wheel_with_query() -> Result<()> {
     Resolved 2 packages in [TIME]
     "#);
 
+    // A path-only lock represents the query as part of the wheel filename.
+    // The matching project declaration identifies the location for progress.
+    let lock = context.temp_dir.child("uv.lock");
+    let original = fs_err::read_to_string(lock.path())?;
+    let metadata_only = original.replace("file-url = \"../wheels\"\n", "");
+    let path_only = metadata_only.replace(", file-url = \"../wheels\"", "");
+    assert_ne!(metadata_only, original);
+    assert_ne!(path_only, metadata_only);
+    assert!(!path_only.contains("file-url"));
+    lock.write_str(&path_only)?;
+
     uv_snapshot!(context.filters(), context.sync()
         .args(["--frozen", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
     exit_code: 0 (success)
@@ -2424,6 +2435,31 @@ fn sync_jsonl_local_wheel_with_query() -> Result<()> {
     Installed 1 package in [TIME]
      + example==1.0.0 (from file://[TEMP_DIR]/wheels)
     "#);
+    assert_eq!(fs_err::read_to_string(lock.path())?, path_only);
+
+    // Without a manifest, the requirement in the lock supplies the location.
+    lock.write_str(&metadata_only)?;
+    fs_err::remove_file(context.temp_dir.join("pyproject.toml"))?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--reinstall", "--output-format", "jsonl", "--preview-features", "jsonl,frozen-lockfile"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"updated","subject":{"kind":"package","name":"example","version":"1.0.0","url":"file://[TEMP_DIR]/wheels"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"example","version":"1.0.0","url":"file://[TEMP_DIR]/wheels"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"example","version":"1.0.0","action":"reinstalled"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Uninstalled 1 package in [TIME]
+    Installed 1 package in [TIME]
+     ~ example==1.0.0 (from file://[TEMP_DIR]/wheels)
+    "#);
+    assert_eq!(fs_err::read_to_string(lock.path())?, metadata_only);
+
     Ok(())
 }
 
@@ -2466,6 +2502,87 @@ fn sync_jsonl_frozen_package_file_url() -> Result<()> {
     Installed 1 package in [TIME]
      + ok==1.0.0 (from file://[TEMP_DIR]/visible)
     "#);
+    Ok(())
+}
+
+/// A member and its static metadata identify a wheel and its dependency
+/// during frozen sync, even when the workspace manifest is missing.
+#[test]
+fn sync_jsonl_frozen_configured_file_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let version = "1.0.0".parse()?;
+    let (parent, wheel) = WheelBuilder::new(&"parent".parse()?, &version).build();
+    context.temp_dir.child(&parent).write_binary(&wheel)?;
+    let (child, wheel) = WheelBuilder::new(&"child".parse()?, &version).build();
+    context
+        .temp_dir
+        .child("private")
+        .child(&child)
+        .write_binary(&wheel)?;
+    let directory =
+        SafeUrl::from_directory_path(context.temp_dir.path()).expect("absolute project path");
+    let workspace = context.temp_dir.child("pyproject.toml");
+    workspace.write_str(indoc! {r#"
+        [tool.uv.workspace]
+        members = ["member"]
+    "#})?;
+    context
+        .temp_dir
+        .child("member")
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["parent @ {directory}parent-location?key=/../{parent}"]
+    "#})?;
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str(&formatdoc! {r#"
+        [[dependency-metadata]]
+        name = "parent"
+        version = "1.0.0"
+        requires-dist = ["child @ {directory}public?key=/../private/{child}"]
+    "#})?;
+
+    let preview = [
+        "--preview-features",
+        "lock-without-metadata,frozen-lockfile,jsonl",
+    ];
+    context.lock().args(preview).assert().success();
+    let lock = context.temp_dir.child("uv.lock");
+    let original = fs_err::read_to_string(lock.path())?;
+    let path_only = original
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("file-url = "))
+        .collect::<String>();
+    assert_ne!(original, path_only);
+    lock.write_str(&path_only)?;
+    fs_err::remove_file(workspace.path())?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .env(EnvVars::UV_CONCURRENT_INSTALLS, "1")
+        .args(preview)
+        .args(["--project", "member", "--frozen", "--output-format", "jsonl"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":2}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"parent","version":"1.0.0","url":"file://[TEMP_DIR]/parent-location"},"unit":"packages","completed":1,"total":2}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"child","version":"1.0.0","url":"file://[TEMP_DIR]/public"},"unit":"packages","completed":2,"total":2}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":2,"total":2}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/member","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"child","version":"1.0.0","action":"installed"},{"name":"parent","version":"1.0.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+
+    ----- stderr -----
+    Installed 2 packages in [TIME]
+     + child==1.0.0 (from file://[TEMP_DIR]/public)
+     + parent==1.0.0 (from file://[TEMP_DIR]/parent-location)
+    "#);
+    assert_eq!(fs_err::read_to_string(lock.path())?, path_only);
     Ok(())
 }
 

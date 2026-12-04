@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
@@ -26,53 +28,57 @@ impl DependencyMetadata {
         package: &PackageName,
         version: Option<&Version>,
     ) -> Option<ResolutionMetadata> {
-        let versions = self.0.get(package)?;
+        let entries = self.0.get(package)?;
+        let selected = Self::select(entries, version);
+        match (version, selected) {
+            (Some(version), Some((entry, _))) if entry.version.is_some() => {
+                debug!("Found dependency metadata entry for `{package}=={version}`");
+            }
+            (Some(_), Some(_)) => debug!("Found global metadata entry for `{package}`"),
+            (None, Some((_, version))) => {
+                debug!("Found dependency metadata entry for `{package}` (assuming: `{version}`)");
+            }
+            (Some(version), None) => {
+                warn!("No dependency metadata entry found for `{package}=={version}`");
+            }
+            (None, None) if entries.len() == 1 => {
+                warn!("No version found in dependency metadata entry for `{package}`");
+            }
+            (None, None) => warn!("Multiple dependency metadata entries found for `{package}`"),
+        }
+        selected.map(|(entry, version)| entry.resolve(version))
+    }
 
+    /// Return the local URL declarations from the metadata selected for this package.
+    pub fn local_requirements<'a>(
+        &'a self,
+        package: &PackageName,
+        version: Option<&'a Version>,
+    ) -> impl Iterator<Item = crate::Requirement> + 'a {
+        let requirements = self
+            .0
+            .get(package)
+            .and_then(|entries| Self::select(entries, version))
+            .map(|(entry, _)| entry.requires_dist.as_ref())
+            .unwrap_or_default();
+        crate::Requirement::file_requirements(requirements.iter().map(Cow::Borrowed))
+    }
+
+    fn select<'a>(
+        entries: &'a [StaticMetadata],
+        version: Option<&'a Version>,
+    ) -> Option<(&'a StaticMetadata, &'a Version)> {
         if let Some(version) = version {
-            // If a specific version was requested, search for an exact match, then a global match.
-            let metadata = if let Some(metadata) = versions
+            let entry = entries
                 .iter()
                 .find(|entry| entry.version.as_ref() == Some(version))
-            {
-                debug!("Found dependency metadata entry for `{package}=={version}`");
-                metadata
-            } else if let Some(metadata) = versions.iter().find(|entry| entry.version.is_none()) {
-                debug!("Found global metadata entry for `{package}`");
-                metadata
-            } else {
-                warn!("No dependency metadata entry found for `{package}=={version}`");
-                return None;
-            };
-
-            Some(ResolutionMetadata {
-                name: metadata.name.clone(),
-                version: version.clone(),
-                requires_dist: metadata.requires_dist.clone(),
-                requires_python: metadata.requires_python.clone(),
-                provides_extra: metadata.provides_extra.clone(),
-                dynamic: false,
-            })
+                .or_else(|| entries.iter().find(|entry| entry.version.is_none()))?;
+            Some((entry, version))
         } else {
             // If no version was requested (i.e., it's a direct URL dependency), allow a single
             // versioned match.
-            let [metadata] = versions.as_slice() else {
-                warn!("Multiple dependency metadata entries found for `{package}`");
-                return None;
-            };
-            let Some(version) = metadata.version.clone() else {
-                warn!("No version found in dependency metadata entry for `{package}`");
-                return None;
-            };
-            debug!("Found dependency metadata entry for `{package}` (assuming: `{version}`)");
-
-            Some(ResolutionMetadata {
-                name: metadata.name.clone(),
-                version,
-                requires_dist: metadata.requires_dist.clone(),
-                requires_python: metadata.requires_python.clone(),
-                provides_extra: metadata.provides_extra.clone(),
-                dynamic: false,
-            })
+            let [entry] = entries else { return None };
+            Some((entry, entry.version.as_ref()?))
         }
     }
 
@@ -111,4 +117,17 @@ pub struct StaticMetadata {
     pub requires_python: Option<VersionSpecifiers>,
     #[serde(default, alias = "provides-extras")]
     pub provides_extra: Box<[ExtraName]>,
+}
+
+impl StaticMetadata {
+    fn resolve(&self, version: &Version) -> ResolutionMetadata {
+        ResolutionMetadata {
+            name: self.name.clone(),
+            version: version.clone(),
+            requires_dist: self.requires_dist.clone(),
+            requires_python: self.requires_python.clone(),
+            provides_extra: self.provides_extra.clone(),
+            dynamic: false,
+        }
+    }
 }
