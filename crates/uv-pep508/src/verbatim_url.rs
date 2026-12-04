@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt::{Debug, Display};
 use std::hash::Hash;
@@ -95,8 +95,78 @@ pub struct VerbatimUrl<P: SerializationPolicy = Unserializable> {
     directory_origin: Option<Arc<DirectoryOrigin>>,
 }
 
+/// Declarations of local directories promoted to workspace members in one edit.
+#[derive(Clone, Default)]
+pub struct DirectoryOrigins(Arc<BTreeMap<PathBuf, DirectoryLocation>>);
+
+/// Multiple declarations can identify a directory or its protected prefix.
+#[derive(Clone)]
+struct DirectoryLocation {
+    /// The original declaration determines precedence when declarations share a prefix.
+    declaration: Arc<DirectoryOrigin>,
+    /// Components concealed by any declaration of this location.
+    protected: Arc<DirectoryOrigin>,
+}
+
+impl DirectoryLocation {
+    fn priority(&self, path: &Path) -> (bool, &DirectoryOrigin) {
+        (self.declaration.directory != *path, &self.declaration)
+    }
+}
+
+impl DirectoryOrigins {
+    /// Record a member and other paths sharing a protected component of its location.
+    pub fn insert(&mut self, path: &Path, origin: &Arc<DirectoryOrigin>) {
+        let path = uv_fs::normalize_path(path);
+        for scope in std::iter::once(path.as_ref()).chain(origin.mask.prefix.as_deref()) {
+            self.register(scope, origin);
+        }
+    }
+
+    /// Prefer an exact location over a shared prefix.
+    fn register(&mut self, path: &Path, origin: &Arc<DirectoryOrigin>) {
+        let mut location = DirectoryLocation {
+            declaration: origin.clone(),
+            protected: origin.clone(),
+        };
+        if let Some(previous) = self.0.get(path) {
+            if previous.priority(path) <= location.priority(path) {
+                if origin
+                    .mask
+                    .components
+                    .is_subset(&previous.protected.mask.components)
+                {
+                    return;
+                }
+                location = previous.clone();
+                location.protected = previous.protected.with_masks(origin);
+            } else {
+                location.protected = origin.with_masks(&previous.protected);
+            }
+        }
+        Arc::make_mut(&mut self.0).insert(path.to_owned(), location);
+    }
+
+    /// Use the closest declaration to identify the path. An enclosing declaration
+    /// can conceal additional components that recur below the selected location.
+    pub fn find(&self, path: &Path) -> Option<Arc<DirectoryOrigin>> {
+        let path = uv_fs::normalize_path(path);
+        path.ancestors()
+            .filter_map(|path| self.0.get(path).map(|location| location.protected.clone()))
+            .reduce(|nearest, enclosing| nearest.with_masks(&enclosing))
+    }
+}
+
+impl Debug for DirectoryOrigins {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DirectoryOrigins")
+            .field("len", &self.0.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// A protected directory declaration and the filesystem location it identifies.
-#[derive(Clone, Eq, PartialEq, Hash)]
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd, Hash)]
 pub struct DirectoryOrigin {
     /// Whether an enclosing distribution error identifies the declaration.
     named: bool,
@@ -119,6 +189,46 @@ impl DirectoryOrigin {
             Arc::make_mut(&mut self).named = named;
         }
         self
+    }
+
+    /// Choose the closest declaration for a path while concealing components
+    /// identified by either declaration. A dependency of one member can be
+    /// located inside another member's directory.
+    pub fn closest_for(self: &Arc<Self>, path: &Path, member: &Arc<Self>) -> Arc<Self> {
+        if self.preferred_for(path, member) {
+            self.with_masks(member)
+        } else {
+            member.with_masks(self)
+        }
+    }
+
+    fn with_masks(self: &Arc<Self>, other: &Self) -> Arc<Self> {
+        if other.mask.components.is_subset(&self.mask.components) {
+            return self.clone();
+        }
+        let mut origin = self.as_ref().clone();
+        origin.declaration = other.mask.apply(origin.declaration);
+        origin
+            .mask
+            .components
+            .extend(other.mask.components.iter().cloned());
+        Arc::new(origin)
+    }
+
+    /// Whether this declaration identifies more of the path than a registered member.
+    /// For the same directory, retain the context of the enclosing distribution.
+    fn preferred_for(&self, path: &Path, member: &Self) -> bool {
+        if self.directory == member.directory {
+            return true;
+        }
+        let path = uv_fs::normalize_path(path);
+        let shared = |origin: &Self| {
+            path.components()
+                .zip(origin.directory.components())
+                .take_while(|(a, b)| a == b)
+                .count()
+        };
+        shared(self) > shared(member)
     }
 
     /// Identify the file in a diagnostic for this source.
@@ -152,12 +262,12 @@ impl DirectoryOrigin {
 
     /// Display a path with its source declaration if it has one.
     pub fn label_or<'a>(
-        origin: Option<&'a Self>,
+        origin: Option<impl std::borrow::Borrow<Self> + 'a>,
         path: &'a Path,
         fallback: impl Display + 'a,
     ) -> impl Display + 'a {
-        std::fmt::from_fn(move |f| match origin {
-            Some(origin) => write!(f, "{}", origin.label(path).escape_debug()),
+        std::fmt::from_fn(move |f| match &origin {
+            Some(origin) => write!(f, "{}", origin.borrow().label(path).escape_debug()),
             None => Display::fmt(&fallback, f),
         })
     }
@@ -181,8 +291,10 @@ impl DirectoryOrigin {
 }
 
 /// Components concealed by the declaration of a local directory.
-#[derive(Clone, Default, Eq, PartialEq, Hash)]
+#[derive(Clone, Default, Eq, Ord, PartialEq, PartialOrd, Hash)]
 struct DirectoryMask {
+    /// The first protected component in the directory determines its scope for siblings.
+    prefix: Option<PathBuf>,
     /// A nested declaration can repeat components of the enclosing directory.
     components: BTreeSet<OsString>,
 }
@@ -235,6 +347,7 @@ impl DirectoryMask {
         }
         let hidden = actual.filter(|part| Some(*part) != visible.next());
         Some(Self {
+            prefix: Some(prefix.to_owned()),
             components: std::iter::once(first)
                 .chain(hidden)
                 .map(|part| part.as_os_str().to_owned())
@@ -589,7 +702,10 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
 
     /// Associate this dependency with the protected directory that declared it.
     pub fn inherit_directory_origin(&mut self, origin: &Arc<DirectoryOrigin>) {
-        self.directory_origin = Some(origin.clone());
+        self.directory_origin = Some(match &self.directory_origin {
+            Some(current) => origin.with_masks(current),
+            None => origin.clone(),
+        });
     }
 
     fn redact_source(&self, redact: impl FnOnce(&str) -> Option<String>) -> Option<String> {
