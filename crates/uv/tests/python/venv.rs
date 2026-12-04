@@ -2392,12 +2392,16 @@ fn create_venv_apostrophe_nushell() {
     let context = uv_test::test_context_with_versions!(&["3.12"]);
     let venv = context.temp_dir.child("Testing's");
 
-    context
-        .venv()
+    uv_snapshot!(context.filters(), context.venv()
         .arg(venv.path())
         .args(["--no-relocatable", "--prompt", r#"It's "quoted"\here"#])
-        .assert()
-        .success();
+        .env(EnvVars::NU_VERSION, "0.106.0"), @r#"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Creating virtual environment at: Testing's
+    Activate with: overlay use "Testing's/bin/activate.nu"
+    "#);
 
     let activate = venv.child("bin/activate.nu");
     activate.assert(predicates::str::contains(format!(

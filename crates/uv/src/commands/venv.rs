@@ -390,8 +390,15 @@ pub(crate) async fn venv(
 
     // Determine the appropriate activation command.
     if let Some(shell) = Shell::from_env() {
-        let command = shell.activation_command(&scripts);
-        writeln!(printer.stderr(), "Activate with: {}", command.green())?;
+        if let Some(command) = shell.activation_command(&scripts) {
+            writeln!(printer.stderr(), "Activate with: {}", command.green())?;
+        } else if shell == Shell::Cmd {
+            writeln!(
+                printer.stderr(),
+                "To activate, run {} from the environment's Scripts directory.",
+                r".\activate.bat".green()
+            )?;
+        }
     }
 
     Ok(ExitStatus::Success)
