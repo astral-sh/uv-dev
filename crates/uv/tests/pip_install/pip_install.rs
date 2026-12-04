@@ -13015,6 +13015,88 @@ fn local_wheel_platform_in_query() -> Result<()> {
 }
 
 #[test]
+fn invalid_cache_key_in_declared_directory() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("private@example.org/demo/pyproject.toml")
+        .write_str(
+            r#"
+[project]
+name = "demo"
+version = "1.0"
+
+[tool.uv]
+cache-keys = [{unknown = true}]
+"#,
+        )?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg("demo @ file://private@example.org/demo"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to build `demo @ file://*******@example.org/demo`
+      cause: Failed to parse cache keys in `pyproject.toml for file://*******@example.org/demo`
+      cause: TOML parse error at line 7, column 16
+               |
+             7 | cache-keys = [{unknown = true}]
+               |                ^^^^^^^
+             unknown field `unknown`, expected one of `file`, `dir`, `git`, `env`
+    ");
+    Ok(())
+}
+
+/// Git derives both the worktree metadata directory and its default branch name
+/// from the worktree basename. A missing common directory makes the reference unavailable.
+#[test]
+fn missing_cache_ref_in_declared_worktree() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filter((r"Timestamp\(SystemTime \{[^}]*\}\)", "Timestamp([TIME])"));
+    let worktree = context.temp_dir.child("private@example.org");
+    worktree.child("pyproject.toml").write_str(
+        r#"
+[project]
+name = "demo"
+version = "1.0"
+
+[build-system]
+requires = ["uv_build>=0.9,<999"]
+build-backend = "uv_build"
+
+[tool.uv]
+cache-keys = [
+    "pyproject.toml",
+    { git = true },
+    { dir = "../main/.git/worktrees/private@example.org/logs" },
+]
+"#,
+    )?;
+    worktree.child("src/demo/__init__.py").touch()?;
+    worktree
+        .child(".git")
+        .write_str("gitdir: ../main/.git/worktrees/private@example.org\n")?;
+    context
+        .temp_dir
+        .child("main/.git/worktrees/private@example.org/HEAD")
+        .write_str("ref: refs/heads/private@example.org\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("demo @ file://private@example.org")
+        .env(EnvVars::RUST_LOG, "uv_cache_info=debug"), @r#"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    DEBUG Failed to read the current commit: The repository at `file://*******@example.org` is missing the reference named by `HEAD`
+    DEBUG Computed cache info: Timestamp([TIME]), None, None, {}, {"file://*******@example.org": None}. Most recently modified: pyproject.toml for file://*******@example.org
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + demo==1.0 (from file://*******@example.org)
+    "#);
+
+    Ok(())
+}
+
+#[test]
 fn missing_subdirectory_url() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_filtered_http_retries();
     let requirements_txt = context.temp_dir.child("requirements.txt");

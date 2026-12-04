@@ -4,7 +4,7 @@ use std::fmt::Debug;
 use same_file::is_same_file;
 use tracing::{debug, trace};
 
-use uv_cache_info::CacheInfo;
+use uv_cache_info::{CacheInfo, CacheSource};
 use uv_cache_key::{CanonicalUrl, GitUpstreamUrl};
 use uv_distribution_filename::ExpandedTags;
 use uv_distribution_types::{
@@ -328,7 +328,7 @@ impl RequirementSatisfaction {
             RequirementSource::Path {
                 install_path: requested_path,
                 ext: _,
-                url: _,
+                url,
             } => {
                 let InstalledDistKind::Url(InstalledDirectUrlDist {
                     origin, cache_info, ..
@@ -362,7 +362,10 @@ impl RequirementSatisfaction {
                 let Some(cache_info) = cache_info.as_ref() else {
                     return Self::OutOfDate;
                 };
-                match CacheInfo::from_path(requested_path) {
+                match CacheInfo::from_path(CacheSource::new(
+                    requested_path,
+                    url.redacted_path_url(),
+                )) {
                     Ok(read_cache_info) => {
                         if *cache_info != read_cache_info {
                             return Self::OutOfDate;
@@ -378,7 +381,7 @@ impl RequirementSatisfaction {
                 install_path: requested_path,
                 editable: requested_editable,
                 r#virtual: _,
-                url: _,
+                url,
             } => {
                 let InstalledDistKind::Url(InstalledDirectUrlDist {
                     origin, cache_info, ..
@@ -424,7 +427,10 @@ impl RequirementSatisfaction {
                 let Some(cache_info) = cache_info.as_ref() else {
                     return Self::OutOfDate;
                 };
-                match CacheInfo::from_path(requested_path) {
+                match CacheInfo::from_path(CacheSource::new(
+                    requested_path,
+                    url.redacted_path_url(),
+                )) {
                     Ok(read_cache_info) => {
                         if *cache_info != read_cache_info {
                             return Self::OutOfDate;
