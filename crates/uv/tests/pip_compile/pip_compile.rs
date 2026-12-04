@@ -15067,6 +15067,64 @@ fn git_source_missing_tag() -> Result<()> {
     Ok(())
 }
 
+/// An implicit Git URL needs an explicit transport once the commit follows the
+/// file extension. A question mark in this local filename needs URL encoding.
+#[test]
+#[cfg(all(feature = "test-git", unix))]
+fn compile_implicit_git_file() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_filter((r"@[0-9a-f]{40}", "@[COMMIT]"));
+    let repository = context.temp_dir.child("repo?name.git");
+    uv_test::make_project(repository.path(), "example", "")?;
+    Command::new("git")
+        .arg("init")
+        .arg(repository.path())
+        .assert()
+        .success();
+    Command::new("git")
+        .arg("-C")
+        .arg(repository.path())
+        .args(["add", "."])
+        .assert()
+        .success();
+    Command::new("git")
+        .arg("-C")
+        .arg(repository.path())
+        .args([
+            "-c",
+            "user.name=ferris",
+            "-c",
+            "user.email=ferris@example.com",
+            "commit",
+            "-m",
+            "Initial commit",
+        ])
+        .assert()
+        .success();
+    let requirements = context.temp_dir.child("requirements.in");
+    requirements.write_str("example @ file://${PROJECT_ROOT}/repo?name.git")?;
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in").arg("--no-header").arg("--no-annotate"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    example @ git+file://${PROJECT_ROOT}/repo%3Fname.git@[COMMIT]
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    // A delimiter supplied by a variable would move the commit into the query.
+    requirements.write_str("example @ file://${PROJECT_ROOT}/${REPO}")?;
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in").env("REPO", "repo?name.git"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Cannot pin the repository for `example` in `requirements.txt` with the supplied environment variables. Use an explicit Git URL and percent-encode delimiters in the repository path.
+    ");
+
+    Ok(())
+}
+
 /// Checkout readiness must not overwrite a repository's own `.ok` file.
 #[test]
 #[cfg(all(feature = "test-git", feature = "test-universal"))]
