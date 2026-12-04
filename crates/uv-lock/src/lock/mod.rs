@@ -74,7 +74,8 @@ use uv_workspace::{Editability, WorkspaceMember};
 pub use crate::lock::deserialize::Error as CanonicalLockError;
 pub use crate::lock::export::RequirementsTxtExport;
 pub use crate::lock::export::{
-    Metadata, PylockToml, PylockTomlError, PylockTomlErrorKind, PythonReport, cyclonedx_json,
+    EnvironmentReport, Metadata, PylockToml, PylockTomlError, PylockTomlErrorKind, PythonReport,
+    cyclonedx_json,
 };
 pub use crate::lock::hash_error::LockHashError;
 use crate::lock::inputs::ManifestFilter;
