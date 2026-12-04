@@ -42,8 +42,10 @@ pub struct ResolutionMetadata {
 impl ResolutionMetadata {
     /// Parse the [`ResolutionMetadata`] from a `METADATA` file, as included in a built distribution (wheel).
     pub fn parse_metadata(content: &[u8]) -> Result<Self, MetadataError> {
-        let headers = Headers::parse(content);
+        Self::from_headers(&Headers::parse(content))
+    }
 
+    pub(super) fn from_headers(headers: &Headers<'_>) -> Result<Self, MetadataError> {
         let name = PackageName::from_owned(
             headers
                 .get_first_value("Name")?
