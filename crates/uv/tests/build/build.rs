@@ -848,6 +848,53 @@ fn build_fail() -> Result<()> {
 }
 
 #[test]
+fn build_duplicate_workspace_members() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "1.0"
+
+        [tool.uv.workspace]
+        members = ["other"]
+
+        [build-system]
+        requires = ["uv_build>=0.7,<10000"]
+        build-backend = "uv_build"
+    "#})?;
+    context
+        .temp_dir
+        .child("other/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "1.0"
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.build().args(["--sdist", "--force-pep517"]), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Building source distribution...
+    error: Failed to build `[TEMP_DIR]/`
+      cause: Two workspace members are both named `member`
+       --> other/pyproject.toml:2:8
+        |
+      2 | name = "member"
+        |        ^^^^^^^^ duplicate name
+        |
+       ::: pyproject.toml:2:8
+        |
+      2 | name = "member"
+        |        -------- first declared here
+    "#);
+
+    Ok(())
+}
+
+#[test]
 fn build_workspace() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_filter((r"\\\.", ""));
 

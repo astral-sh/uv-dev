@@ -14580,6 +14580,54 @@ fn lock_workspace_member_with_standalone_path_source() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "test-universal")]
+#[test]
+fn duplicate_names_in_external_workspace() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let project = context.temp_dir.child("project");
+    project.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "1.0"
+        requires-python = ">=3.12"
+        dependencies = ["member"]
+
+        [tool.uv.sources]
+        member = { workspace = "../external" }
+    "#})?;
+    let external = context.temp_dir.child("external");
+    external.child("pyproject.toml").write_str(indoc! {r#"
+        [tool.uv.workspace]
+        members = ["a", "b"]
+    "#})?;
+    let member = indoc! {r#"
+        [project]
+        name = "member"
+        version = "1.0"
+    "#};
+    external.child("a/pyproject.toml").write_str(member)?;
+    external.child("b/pyproject.toml").write_str(member)?;
+
+    uv_snapshot!(context.filters(), context.lock().current_dir(project).arg("--offline"), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    error: Failed to build `project @ file://[TEMP_DIR]/project`
+      cause: Failed to parse entry: `member`
+      cause: Two workspace members are both named `member`
+       --> [TEMP_DIR]/external/b/pyproject.toml:2:8
+        |
+      2 | name = "member"
+        |        ^^^^^^^^ duplicate name
+        |
+       ::: [TEMP_DIR]/external/a/pyproject.toml:2:8
+        |
+      2 | name = "member"
+        |        -------- first declared here
+    "#);
+    Ok(())
+}
+
 /// Lock a project that correctly points at an external workspace via `workspace = "..."`.
 #[cfg(feature = "test-universal")]
 #[test]

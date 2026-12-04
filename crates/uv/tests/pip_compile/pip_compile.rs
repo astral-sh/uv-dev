@@ -86,6 +86,34 @@ fn compile_requirements_in() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn compile_group_duplicate_workspace_names() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("pyproject.toml").write_str(
+        "[project]\nname = 'example'\nversion = '0.1.0'\n[tool.uv.workspace]\nmembers = ['member']\n",
+    )?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str("[project]\nname = 'example'\nversion = '0.2.0'\n")?;
+    uv_snapshot!(context.filters(), context.pip_compile().arg("--group").arg("test"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to read dependency groups from: [TEMP_DIR]/pyproject.toml
+      cause: Two workspace members are both named `example`
+       --> member/pyproject.toml:2:8
+        |
+      2 | name = 'example'
+        |        ^^^^^^^^^ duplicate name
+        |
+       ::: pyproject.toml:2:8
+        |
+      2 | name = 'example'
+        |        --------- first declared here
+    ");
+    Ok(())
+}
+
 /// Resolve a specific version of `anyio` from a `requirements.in` file with a `--annotation-style=line` flag.
 #[test]
 fn compile_requirements_in_annotation_line() -> Result<()> {
