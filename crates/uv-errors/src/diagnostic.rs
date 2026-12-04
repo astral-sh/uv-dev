@@ -13,6 +13,7 @@ use crate::source::{SourceLevel, SourceSnippet, write_snippets};
 /// their [`fmt::Display`] implementation.
 #[derive(Default)]
 pub struct Diagnostic<'a> {
+    pub(crate) context: bool,
     pub(crate) message: Option<Cow<'a, str>>,
     pub(crate) snippets: Vec<SourceSnippet<'a>>,
     pub(crate) info: Vec<Info<'a>>,
@@ -24,9 +25,17 @@ impl<'a> Diagnostic<'a> {
     pub fn new(message: impl Into<Cow<'a, str>>) -> Self {
         Self {
             message: Some(message.into()),
-            snippets: Vec::new(),
-            info: Vec::new(),
-            source: None,
+            ..Self::default()
+        }
+    }
+
+    /// Attach this wrapper's details to its source and lead with the source's message.
+    ///
+    /// If the error has no source, its own message is displayed.
+    pub fn context() -> Self {
+        Self {
+            context: true,
+            ..Self::default()
         }
     }
 
