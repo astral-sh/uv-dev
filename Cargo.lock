@@ -8031,7 +8031,6 @@ version = "0.0.104"
 dependencies = [
  "fs-err",
  "owo-colors",
- "pathdiff",
  "serde",
  "thiserror",
  "toml",

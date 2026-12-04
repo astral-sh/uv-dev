@@ -13,10 +13,11 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
 use uv_cache::{Cache, CacheBucket, WheelCache};
+use uv_fs::relative_to;
 use uv_pep508::VerbatimUrl;
 use uv_static::EnvVars;
 use uv_test::packse::PackseServer;
-use uv_test::{copy_dir_ignore, uv_snapshot, venv_bin_path};
+use uv_test::{copy_dir_ignore, site_packages_path, uv_snapshot, venv_bin_path};
 
 #[test]
 fn tool_run_args() {
@@ -149,6 +150,50 @@ fn tool_run_at_version() {
     - py.test
     - pytest
     ");
+}
+
+/// An installed `RECORD` can mix absolute and relative paths to the same scripts directory.
+#[test]
+fn tool_run_absolute_record_paths() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_exe_suffix()
+        .with_tool_dirs();
+    context
+        .tool_install()
+        .arg("pytest==8.1.1")
+        .assert()
+        .success();
+
+    let environment = context.temp_dir.child("tools").child("pytest");
+    let site_packages = site_packages_path(environment.path(), "python3.12");
+    let record = site_packages.join("pytest-8.1.1.dist-info/RECORD");
+    let scripts = venv_bin_path(environment.path());
+    let relative = relative_to(&scripts, &site_packages)?;
+    fs_err::create_dir(scripts.join("nested"))?;
+    let suffix = std::env::consts::EXE_SUFFIX;
+    fs_err::write(
+        record,
+        format!(
+            "{0}/pytest{suffix},,\n{1}/nested/../py.test{suffix},,\n{0}/../outside{suffix},,\n{0}-other/tool{suffix},,\n",
+            scripts.display(),
+            relative.display(),
+        ),
+    )?;
+
+    uv_snapshot!(context.filters(), context.tool_run().args(["pytest", "--version"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    pytest 8.1.1
+    ");
+    uv_snapshot!(context.filters(), context.tool_run().args(["--from", "pytest", "missing-command"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    An executable named `missing-command` is not provided by package `pytest`.
+    The following executables are available:
+    - pytest
+    - py.test
+    ");
+    Ok(())
 }
 
 #[test]
