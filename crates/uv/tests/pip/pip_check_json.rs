@@ -38,6 +38,7 @@ fn pip_check_json_empty_and_preview() {
       "environment": {
         "path": "[VENV]/",
         "python": {
+          "key": "cpython-3.12.[X]-[PLATFORM]",
           "path": "[VENV]/[BIN]/[PYTHON]",
           "version": "3.12.[X]",
           "implementation": "cpython"
@@ -150,6 +151,7 @@ fn pip_check_json_all_diagnostics() -> Result<()> {
       "environment": {
         "path": "[VENV]/",
         "python": {
+          "key": "cpython-3.12.[X]-[PLATFORM]",
           "path": "[VENV]/[BIN]/[PYTHON]",
           "version": "3.12.[X]",
           "implementation": "cpython"
@@ -359,6 +361,7 @@ fn pip_check_json_redacts_repaired_metadata_values() -> Result<()> {
       "environment": {
         "path": "[VENV]/",
         "python": {
+          "key": "cpython-3.12.[X]-[PLATFORM]",
           "path": "[VENV]/[BIN]/[PYTHON]",
           "version": "3.12.[X]",
           "implementation": "cpython"
@@ -426,6 +429,7 @@ fn pip_check_json_invalid_name() -> Result<()> {
       "environment": {
         "path": "[VENV]/",
         "python": {
+          "key": "cpython-3.12.[X]-[PLATFORM]",
           "path": "[VENV]/[BIN]/[PYTHON]",
           "version": "3.12.[X]",
           "implementation": "cpython"
@@ -480,6 +484,7 @@ fn pip_check_json_invalid_version() -> Result<()> {
       "environment": {
         "path": "[VENV]/",
         "python": {
+          "key": "cpython-3.12.[X]-[PLATFORM]",
           "path": "[VENV]/[BIN]/[PYTHON]",
           "version": "3.12.[X]",
           "implementation": "cpython"
@@ -535,6 +540,7 @@ fn pip_check_json_invalid_requires_python() -> Result<()> {
       "environment": {
         "path": "[VENV]/",
         "python": {
+          "key": "cpython-3.12.[X]-[PLATFORM]",
           "path": "[VENV]/[BIN]/[PYTHON]",
           "version": "3.12.[X]",
           "implementation": "cpython"
@@ -590,6 +596,7 @@ fn pip_check_json_invalid_requires_dist() -> Result<()> {
       "environment": {
         "path": "[VENV]/",
         "python": {
+          "key": "cpython-3.12.[X]-[PLATFORM]",
           "path": "[VENV]/[BIN]/[PYTHON]",
           "version": "3.12.[X]",
           "implementation": "cpython"
@@ -637,6 +644,7 @@ fn pip_check_json_unreadable_metadata() -> Result<()> {
       "environment": {
         "path": "[VENV]/",
         "python": {
+          "key": "cpython-3.12.[X]-[PLATFORM]",
           "path": "[VENV]/[BIN]/[PYTHON]",
           "version": "3.12.[X]",
           "implementation": "cpython"
@@ -691,6 +699,7 @@ fn pip_check_json_invalid_wheel_tag() -> Result<()> {
       "environment": {
         "path": "[VENV]/",
         "python": {
+          "key": "cpython-3.12.[X]-[PLATFORM]",
           "path": "[VENV]/[BIN]/[PYTHON]",
           "version": "3.12.[X]",
           "implementation": "cpython"
@@ -744,6 +753,7 @@ fn pip_check_json_quiet() -> Result<()> {
       "environment": {
         "path": "[VENV]/",
         "python": {
+          "key": "cpython-3.12.[X]-[PLATFORM]",
           "path": "[VENV]/[BIN]/[PYTHON]",
           "version": "3.12.[X]",
           "implementation": "cpython"
@@ -808,7 +818,7 @@ fn pip_check_jsonl() -> Result<()> {
     ]), @r#"
     exit_code: 1 (failure)
     ----- stdout -----
-    {"type":"result","protocol_version":1,"command":"pip check","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":1,"data":{"schema":{"version":"preview"},"environment":{"path":"[VENV]/","python":{"path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"target":{"python_version":"3.12.[X]","python_platform":null},"packages_checked":1,"diagnostics":[{"package":"diag-values","kind":"missing-dependency","requirement":{"name":"diag-missing","source":{"kind":"registry","specifier":""}}}]}}
+    {"type":"result","protocol_version":1,"command":"pip check","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":1,"data":{"schema":{"version":"preview"},"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"target":{"python_version":"3.12.[X]","python_platform":null},"packages_checked":1,"diagnostics":[{"package":"diag-values","kind":"missing-dependency","requirement":{"name":"diag-missing","source":{"kind":"registry","specifier":""}}}]}}
     "#);
     Ok(())
 }
