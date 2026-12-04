@@ -2676,7 +2676,7 @@ fn config_error_redacts_credentials_with_expanded_delimiter() -> anyhow::Result<
     Ok(())
 }
 
-/// A TOML type error can repeat a credential-bearing value in both the cause and the excerpt.
+/// A TOML type error can repeat a credential in the cause, the excerpt and its error trace.
 #[test]
 fn config_error_redacts_url_in_message_and_source() -> anyhow::Result<()> {
     let context = uv_test::test_context_with_versions!(&[]);
@@ -2685,9 +2685,12 @@ fn config_error_redacts_url_in_message_and_source() -> anyhow::Result<()> {
         .child("uv.toml")
         .write_str(r#"no-build = "https://a:pass@host/?private=value#fragment""#)?;
 
-    uv_snapshot!(context.filters(), context.command().args(["cache", "dir", "--config-file", "uv.toml"]), @r#"
+    uv_snapshot!(context.filters(), context.command()
+        .args(["cache", "dir", "--config-file", "uv.toml"])
+        .env(EnvVars::RUST_LOG, "uv=trace"), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
+    DEBUG Reading user configuration from: uv.toml
     error: Failed to parse: uv.toml
       cause: invalid type: string "https://a:****@host/?**********************", expected a boolean
        --> uv.toml:1:12
