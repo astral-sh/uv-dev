@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -214,39 +213,30 @@ impl GitResolver {
     ) -> Result<Fetch, GitResolverError> {
         debug!("Fetching source distribution from Git: {url}");
 
-        let reference = RepositoryReference::from(url);
-
-        // If we know the precise commit already, reuse it, to ensure that all fetches within a
-        // single process are consistent.
-        let url = {
-            if let Some(precise) = self.get(&reference) {
-                Cow::Owned(
-                    url.clone()
-                        .with_precise(precise)
-                        .map_err(|error| GitResolverError::Git(error.into()))?,
-                )
-            } else {
-                Cow::Borrowed(url)
-            }
-        };
-
-        // Avoid races between different processes, too.
+        // Serialize the checkout and its precise commit cache lookup and insertion.
         let lock_dir = cache.join("locks");
         fs::create_dir_all(&lock_dir).await?;
         let repository_url = url.repository().clone();
-        let _lock = LockedFile::acquire(
+        let checkout_lock = LockedFile::acquire(
             lock_dir.join(cache_digest(&repository_url)),
             LockedFileMode::Exclusive,
             &repository_url,
         )
         .await?;
 
-        // Fetch the Git repository.
-        let source = if let Some(reporter) = reporter {
-            GitSource::new(url.as_ref().clone(), cache, http_settings.offline)
-                .with_reporter(reporter)
+        let reference = RepositoryReference::from(url);
+        let mut url = url.clone();
+        if let Some(precise) = self.get(&reference) {
+            url = url
+                .with_precise(precise)
+                .map_err(|error| GitResolverError::Git(error.into()))?;
+        }
+        let source = GitSource::new(url, cache, http_settings.offline);
+        let (source, start) = if let Some(reporter) = reporter {
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            (source.with_reporter(sender), Some((reporter, receiver)))
         } else {
-            GitSource::new(url.as_ref().clone(), cache, http_settings.offline)
+            (source, None)
         };
 
         // If necessary, disable SSL.
@@ -256,14 +246,31 @@ impl GitResolver {
             source
         };
 
-        let fetch = tokio::task::spawn_blocking(move || source.fetch())
-            .await?
-            .map_err(GitResolverError::Git)?;
+        // The blocking checkout can outlive this future. Keep progress callbacks in
+        // the caller so dropping the future closes its operation immediately.
+        let worker = tokio::task::spawn_blocking(move || (source.fetch(), checkout_lock));
+        let started = if let Some((reporter, receiver)) = start {
+            receiver
+                .await
+                .ok()
+                .map(|(url, revision)| (reporter, url, revision))
+        } else {
+            None
+        };
+        let task = started.as_ref().map(|(reporter, url, revision)| {
+            crate::source::CheckoutGuard::new(reporter.as_ref(), url, revision)
+        });
+        let (result, checkout_lock) = worker.await?;
+        let fetch = result.map_err(GitResolverError::Git)?;
 
         // Insert the resolved URL into the in-memory cache. This ensures that subsequent fetches
         // resolve to the same precise commit.
         if let Some(precise) = fetch.git().precise() {
             self.insert(reference, precise);
+            drop(checkout_lock);
+            if let Some(task) = task {
+                task.complete(precise.as_str());
+            }
         }
 
         Ok(fetch)
