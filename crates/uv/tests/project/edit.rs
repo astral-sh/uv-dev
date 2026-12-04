@@ -8779,6 +8779,39 @@ fn edit_interrupt_reverts_project(args: &[&str], locked: bool) -> Result<()> {
     Ok(())
 }
 
+/// A group include can move when a provisional edit shortens the dependency list.
+#[test]
+fn remove_with_missing_group_include() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let manifest = context.temp_dir.child("pyproject.toml");
+    let original = indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [dependency-groups]
+        qa = [
+            "idna",
+            { include-group = "Missing" },
+            { include-group = "missing" },
+        ]
+    "#};
+    manifest.write_str(original)?;
+
+    uv_snapshot!(context.filters(), context.remove().args(["idna", "--group", "qa", "--no-sync"]), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to find group `missing` included by `qa`
+       --> pyproject.toml:9:23
+        |
+      9 |     { include-group = "Missing" },
+        |                       ^^^^^^^^^ undefined group
+    "#);
+    manifest.assert(original);
+    Ok(())
+}
+
 /// Revert changes to the `pyproject.toml` and `uv.lock` when the `add` operation fails.
 #[test]
 fn fail_to_add_revert_project() -> Result<()> {

@@ -78,6 +78,13 @@ impl SourceFile {
     pub fn text(&self) -> &str {
         &self.text
     }
+
+    /// The complete physical lines covering an annotation range.
+    pub fn line_range_for_span(&self, span: Range<usize>) -> Option<Range<usize>> {
+        let lines = SourceLines::new(self.text());
+        let (first, last) = lines.annotation_lines(&span)?;
+        lines.range(first, last)
+    }
 }
 
 impl fmt::Debug for SourceFile {
@@ -326,15 +333,9 @@ fn source_elements<'a>(snippet: &'a SourceSnippet<'_>) -> Vec<Element<'a>> {
     for (index, annotation) in snippet.annotations.iter().enumerate() {
         // `annotate-snippets` assumes valid UTF-8 boundaries and panics on out-of-bounds ranges.
         // Reject a malformed location instead of moving the underline to unrelated source text.
-        if source.text().get(annotation.range.clone()).is_none() {
+        let Some((first, last)) = lines.annotation_lines(&annotation.range) else {
             continue;
-        }
-        let first = lines.line_at(annotation.range.start);
-        let last = lines.line_at(if annotation.range.is_empty() {
-            annotation.range.end
-        } else {
-            annotation.range.end - 1
-        });
+        };
         let trailing_eof = annotation.range.is_empty()
             && annotation.range.end == source.text().len()
             && source.text().ends_with('\n');
@@ -370,6 +371,14 @@ fn source_elements<'a>(snippet: &'a SourceSnippet<'_>) -> Vec<Element<'a>> {
             merged.push(window);
         }
     }
+    // The first window supplies the diagnostic's leading location. When a related
+    // declaration precedes the primary in the file, lead with the primary window.
+    merged.sort_by_key(|window| {
+        !window
+            .annotations
+            .iter()
+            .any(|&i| snippet.annotations[i].kind == AnnotationKind::Primary)
+    });
 
     let redacted = uv_redacted::mask_ranges(source.text(), &source.redactions());
     let mut elements = Vec::new();
@@ -461,6 +470,17 @@ impl<'a> SourceLines<'a> {
         self.starts
             .partition_point(|start| *start <= offset)
             .saturating_sub(1)
+    }
+
+    fn annotation_lines(&self, range: &Range<usize>) -> Option<(usize, usize)> {
+        self.text.get(range.clone())?;
+        let first = self.line_at(range.start);
+        let last = self.line_at(if range.is_empty() {
+            range.end
+        } else {
+            range.end - 1
+        });
+        Some((first, last))
     }
 
     fn range(&self, first: usize, last: usize) -> Option<Range<usize>> {

@@ -369,6 +369,39 @@ fn build_hook_invokes_uv() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn build_with_dependency_group_cycle() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+            [project]
+            name = "project"
+            version = "0.1.0"
+            requires-python = ">=3.12"
+
+            [dependency-groups]
+            dev = [{ include-group = "test" }]
+            test = [{ include-group = "dev" }]
+        "#})?;
+
+    uv_snapshot!(context.filters(), context.build().arg("--offline"), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to build `[TEMP_DIR]/`
+      cause: Detected a cycle in `dependency-groups`: `dev` -> `test` -> `dev`
+       --> pyproject.toml:8:27
+        |
+      7 | dev = [{ include-group = "test" }]
+        |                          ------ included by `dev`
+      8 | test = [{ include-group = "dev" }]
+        |                           ^^^^^ closes the cycle
+    "#);
+
+    Ok(())
+}
+
 /// A source distribution must include an in-tree build backend referenced by `backend-path`.
 /// Regression test for <https://github.com/astral-sh/uv/issues/19771>.
 #[test]

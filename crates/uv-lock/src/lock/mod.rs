@@ -9982,6 +9982,12 @@ pub struct LockError {
     hint: Option<WheelTagHint>,
 }
 
+impl uv_errors::TransparentError for LockError {
+    fn transparent_error(&self) -> Option<&(dyn Error + 'static)> {
+        self.kind.transparent_error()
+    }
+}
+
 impl std::error::Error for LockError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         self.kind.source()
@@ -10381,7 +10387,7 @@ impl std::fmt::Display for WheelTagHint {
 /// For example, if there are two or more duplicative distributions given
 /// to `Lock::new`, then an error is returned. It's likely that the fault
 /// is with the caller somewhere in such cases.
-#[derive(DebugNoInline, thiserror::Error)]
+#[derive(DebugNoInline, thiserror::Error, uv_errors::TransparentError)]
 enum LockErrorKind {
     #[error(
         "Scoping `{setting}` to `{name}=={version}` may select stale dependencies because \

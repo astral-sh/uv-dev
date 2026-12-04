@@ -117,7 +117,7 @@ pub enum LockMismatchReason {
 }
 
 /// A failure while reading, validating, or resolving a lockfile.
-#[derive(thiserror::Error, DebugNoInline)]
+#[derive(thiserror::Error, DebugNoInline, uv_errors::TransparentError)]
 pub enum LockError {
     #[error("The lockfile at `{filename}` needs to be updated, but `{lock_source}` was provided.")]
     LockMismatch {

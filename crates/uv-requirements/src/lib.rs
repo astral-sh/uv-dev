@@ -20,7 +20,7 @@ mod sources;
 mod specification;
 mod unnamed;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, thiserror::Error, uv_errors::TransparentError)]
 pub enum Error {
     #[error("{0} `{1}`")]
     Dist(

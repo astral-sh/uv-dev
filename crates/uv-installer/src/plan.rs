@@ -31,7 +31,7 @@ use crate::satisfies::{BuildSettings, RequirementSatisfaction};
 use crate::{InstallationStrategy, SitePackages};
 
 /// A failure while determining which distributions to install.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, thiserror::Error, uv_errors::TransparentError)]
 pub enum PlanError {
     #[error(transparent)]
     IncompatibleWheel(#[from] Box<IncompatibleWheelError>),
