@@ -1,0 +1,59 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 21006,
+        "title": "Location of inline comment not preserved when using `uv add` for an optional dependency",
+        "url": "https://github.com/astral-sh/uv/issues/21006",
+        "state": "closed",
+        "reason": "The same missing comma caused the comment to move to the preceding dependency, but this report updated an existing final optional dependency rather than appending a new one."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21008,
+        "title": "Preserve inline comments when updating dependencies",
+        "url": "https://github.com/astral-sh/uv/pull/21008",
+        "state": "merged",
+        "reason": "Released in uv 0.12.4, this fix preserves the suffix comment when the edited requirement remains the final array item. The update passes in 0.12.4 and 0.13.13, but the append case fails in both."
+      },
+      {
+        "kind": "issue",
+        "number": 8343,
+        "title": "uv does not respect position of comments in `pyproject.toml`",
+        "url": "https://github.com/astral-sh/uv/issues/8343",
+        "state": "closed",
+        "reason": "Reported displaced comments in `project.dependencies` during insertion and appending, but the commented entries already had commas."
+      },
+      {
+        "kind": "pull_request",
+        "number": 8384,
+        "title": "Fix to respect comments positioning in pyproject.toml on change",
+        "url": "https://github.com/astral-sh/uv/pull/8384",
+        "state": "merged",
+        "reason": "Fixes astral-sh/uv#8343 by handling comments stored in the array's trailing decoration. It does not handle the suffix of the old final entry when appending after an entry without a comma."
+      },
+      {
+        "kind": "issue",
+        "number": 12333,
+        "title": "Comments for `pyproject.toml` dependencies get shifted unexpectedly",
+        "url": "https://github.com/astral-sh/uv/issues/12333",
+        "state": "closed",
+        "reason": "Inserting between entries moved a non-final dependency's comment onto the newly inserted entry. Here the new dependency is appended and the comment moves backward to a pre-existing entry."
+      },
+      {
+        "kind": "pull_request",
+        "number": 12360,
+        "title": "Retain end-of-line comment position when adding dependency",
+        "url": "https://github.com/astral-sh/uv/pull/12360",
+        "state": "merged",
+        "reason": "Fixes astral-sh/uv#12333 by transferring the next entry's prefix during middle insertion. The no-comma append still reproduces both before and after that fix, in uv 0.6.9 and 0.6.10."
+      }
+    ],
+    "search_scope": "Used authenticated gh to search open and closed issues and open, closed, and merged PRs. Literal queries covered the example comment, uv add, project.dependencies, trailing comma, and end-of-line comment. Conceptual queries dropped package and platform details and looked for shifted or preserved inline comments and dependency formatting. Fix-oriented checks covered toml_edit, suffix and trailing decoration, formatter identifiers, and release notes. PR keyword searches did not surface the known fixes, so direct PR listings, candidate comments, and issue-to-PR links were also checked. Ruled out astral-sh/uv#8982 as another middle-insertion case and astral-sh/uv#23017 because it concerns comments on keys in an outer inline dependency-group table, not array entries."
+  },
+  "type": "bug",
+  "type_reason": "A successful dependency edit attaches a user-authored comment to the wrong requirement. The no-comma append reproduces on Linux in uv 0.12.2, 0.12.4, and 0.13.13. The update case fixed by astral-sh/uv#21008 still passes in 0.12.4 and 0.13.13, so this is a separate append bug, not a regression of that fix. No existing issue or PR was found that tracks the same no-comma append case.",
+  "summary": "The closest prior report and fix, astral-sh/uv#21006 and astral-sh/uv#21008, cover updating a final dependency without a comma. Older fixes cover appending after a comma or inserting between entries; neither covers the reported append.",
+  "draft_response": "I reproduced this on Linux with uv 0.13.13: appending `sniffio` moves the comment from `iniconfig` to `idna`. The fix in astral-sh/uv#21008 still preserves the comment when updating an existing dependency, but it doesn't cover this append case. This issue tracks that case. For now, put a comma immediately after `\"iniconfig\"`, then run `uv add`."
+}
