@@ -233,6 +233,23 @@ impl std::fmt::Display for PathSourceDist {
     }
 }
 
+impl std::fmt::Debug for DirectorySourceDist {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut fields = f.debug_struct("DirectorySourceDist");
+        fields.field("name", &self.name);
+        // A file URL's authority can become part of the installation path.
+        if self.url.redacted_source_url().is_none() {
+            fields.field("install_path", &self.install_path);
+        }
+        fields
+            .field("editable", &self.editable)
+            .field("virtual", &self.r#virtual)
+            .field("first_party", &self.first_party)
+            .field("url", &self.url)
+            .finish()
+    }
+}
+
 impl std::fmt::Display for DirectorySourceDist {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}{}", self.name(), self.version_or_url())

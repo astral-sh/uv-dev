@@ -22,6 +22,21 @@ pub struct PyProjectToml {
 }
 
 impl PyProjectToml {
+    /// Parse a local project's metadata using the masked declaration when its path contains credentials.
+    pub fn from_local_toml(
+        toml: &str,
+        path: impl Display,
+        declaration: Option<&str>,
+    ) -> Result<Self, MetadataError> {
+        match declaration {
+            Some(declaration) => Self::from_toml(
+                toml,
+                format_args!("pyproject.toml for {}", declaration.escape_debug()),
+            ),
+            None => Self::from_toml(toml, path),
+        }
+    }
+
     /// Parse metadata while retaining its caller-provided, display-safe source name.
     #[instrument(name = "toml::from_str uv pypi types", skip_all, fields(source = %source))]
     pub fn from_toml(toml: &str, source: impl Display) -> Result<Self, MetadataError> {

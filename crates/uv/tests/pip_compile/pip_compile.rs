@@ -6929,6 +6929,146 @@ fn no_upgrade_with_package_constraint() -> Result<()> {
     Ok(())
 }
 
+/// A local lookup can retain the rest of an ambiguous authority as a URL fragment.
+#[test]
+fn missing_directory_with_url_fragment() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let requirements_in = context.temp_dir.child("requirements.in");
+    requirements_in.write_str("file://host#account:secret@example.org/demo")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Distribution not found at the local path for `file://host#*******************************`
+    ");
+
+    Ok(())
+}
+
+/// A URL interpreted as a path can have its credentials in a directory name.
+#[test]
+fn missing_named_wheel_from_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let requirements_in = context.temp_dir.child("requirements.in");
+
+    requirements_in.write_str("demo @ htp://user:secret@example.org/demo-1.0-py3-none-any.whl")?;
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .env(EnvVars::RUST_LOG, "uv_requirements::lookahead=trace"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    TRACE Performing lookahead for demo @ htp://user:******@example.org/demo-1.0-py3-none-any.whl
+    error: Distribution not found at the local path for `htp://user:******@example.org/demo-1.0-py3-none-any.whl`
+    ");
+
+    Ok(())
+}
+
+/// An unnamed directory needs metadata before its package name is known.
+#[test]
+fn missing_unnamed_directory_from_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let requirements_in = context.temp_dir.child("requirements.in");
+
+    requirements_in.write_str("file://${UV_TEST_TOKEN}@example.org/demo")?;
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in").env("UV_TEST_TOKEN", "secret"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Distribution not found at the local path for `file://${UV_TEST_TOKEN}@example.org/demo`
+    ");
+
+    Ok(())
+}
+
+/// A regular file in the derived path causes an I/O error when reading source metadata.
+#[cfg(unix)]
+#[test]
+fn unnamed_url_beneath_regular_file() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("user:secret@example.org")
+        .write_str("")?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("file://user:secret@example.org/demo")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to read `pyproject.toml` for `file://user:******@example.org/demo`
+      cause: Not a directory (os error 20)
+    ");
+
+    Ok(())
+}
+
+/// The metadata parser and the name-inference log identify the declared source.
+#[test]
+fn unnamed_project_metadata_log() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("private@example.org/demo/pyproject.toml")
+        .write_str(indoc! {r#"
+            [project]
+            name = "demo"
+            version = "1"
+            requires-python = "invalid"
+        "#})?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("file://private@example.org/demo")?;
+
+    let filters: Vec<_> = [(r"(?m)^ +\d+\.\d+s ", "[TIME] ")]
+        .into_iter()
+        .chain(context.filters())
+        .collect();
+    uv_snapshot!(filters, context.pip_compile()
+        .arg("requirements.in")
+        .env(EnvVars::UV_LOG_CONTEXT, "1")
+        .env(EnvVars::RUST_LOG, "uv_requirements::unnamed=debug,uv_pypi_types::metadata::pyproject_toml=info"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+     uv_pypi_types::metadata::pyproject_toml::toml::from_str uv pypi types source=pyproject.toml for file://*******@example.org/demo
+    [TIME] DEBUG uv_requirements::unnamed Found PEP 621 metadata for `file://*******@example.org/demo` in `pyproject.toml` (demo)
+     uv_pypi_types::metadata::pyproject_toml::toml::from_str uv pypi types source=pyproject.toml for file://*******@example.org/demo
+    error: Failed to build `demo @ file://*******@example.org/demo`
+      cause: Failed to extract static metadata from `pyproject.toml`
+      cause: Failed to parse version: Unexpected end of version specifier, expected operator:
+             invalid
+             ^^^^^^^
+    ");
+
+    Ok(())
+}
+
+/// A literal `#` can split a credential before the authority's closing `@`.
+#[test]
+fn named_url_metadata_with_ambiguous_fragment() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("host/pyproject.toml")
+        .write_binary(&[0xff])?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("demo @ file://host#account:secret@example.org/demo")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to build `demo @ file://host`
+      cause: Failed to read `pyproject.toml` for `file://host#*******************************`
+      cause: stream did not contain valid UTF-8
+    ");
+
+    Ok(())
+}
+
 /// Attempt to resolve a requirement at a path that doesn't exist.
 #[test]
 fn missing_path_requirement() -> Result<()> {
