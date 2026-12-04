@@ -2233,6 +2233,25 @@ fn create_venv_apostrophe_bat() {
     assert!(!activate_bat.contains("'\"'\"'"));
 }
 
+/// Xonsh expands variables when it reads PATH, even if the path was quoted on assignment.
+#[test]
+#[cfg(unix)]
+fn activate_xonsh_variable_in_path() {
+    let Ok(xonsh) = which::which("xonsh") else {
+        return;
+    };
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    context.venv().arg("venv$HOME").assert().success();
+
+    context
+        .external_command(xonsh)
+        .env("XONTRIBS_AUTOLOAD_DISABLED", "1")
+        .args(["--no-rc", "-c", "source @('venv$HOME/bin/activate.xsh')"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("Xonsh may expand"));
+}
+
 /// A placeholder in the venv path or prompt should survive template substitution literally.
 ///
 /// This is a weird corner case to cater for, but it's easy to cater for and catering for it is
