@@ -37,6 +37,16 @@ impl SourceEdit {
             replacement: replacement.into(),
         }
     }
+
+    /// The half-open UTF-8 byte range in the retained source.
+    pub fn range(&self) -> Range<usize> {
+        self.range.clone()
+    }
+
+    /// The exact decoded replacement text.
+    pub fn replacement(&self) -> &str {
+        &self.replacement
+    }
 }
 
 impl fmt::Debug for SourceEdit {
@@ -112,17 +122,17 @@ impl SourceSuggestion {
     }
 
     /// The source snapshot to which every edit refers.
-    pub(crate) fn source(&self) -> &SourceFile {
+    pub fn source(&self) -> &SourceFile {
         &self.data.source
     }
 
     /// The validated edits, in source order.
-    pub(crate) fn edits(&self) -> &[SourceEdit] {
+    pub fn edits(&self) -> &[SourceEdit] {
         &self.data.edits
     }
 
     /// The producer's assessment of whether the edit is suitable for automatic application.
-    pub(crate) fn applicability(&self) -> SuggestionApplicability {
+    pub fn applicability(&self) -> SuggestionApplicability {
         self.data.applicability
     }
 

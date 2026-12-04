@@ -29,7 +29,7 @@ pub struct MarkerReplacement {
     index: usize,
     original: MarkerLabel,
     value: String,
-    suggestion: Option<SourceSuggestion>,
+    pub(crate) suggestion: Option<SourceSuggestion>,
 }
 
 impl MarkerReplacement {
@@ -41,6 +41,23 @@ impl MarkerReplacement {
         declarations: &[MarkerTree],
         requires_python: &[VersionSpecifier],
     ) -> Option<Self> {
+        Self::for_overlap_in(
+            first,
+            second,
+            declarations,
+            |marker| Some(*marker),
+            requires_python,
+        )
+    }
+
+    /// Narrow a marker within a scope while retaining the indices in the original declaration list.
+    pub(crate) fn for_overlap_in<T>(
+        first: usize,
+        second: usize,
+        declarations: &[T],
+        marker_in_scope: impl Fn(&T) -> Option<MarkerTree>,
+        requires_python: &[VersionSpecifier],
+    ) -> Option<Self> {
         // The resolver's Python bounds span excluded versions. A proposed
         // environment must contain a version allowed by every specifier.
         let mut environments = MarkerTree::TRUE;
@@ -50,17 +67,24 @@ impl MarkerReplacement {
                 specifier: specifier.clone(),
             }));
         }
-        Self::narrow(second, declarations, environments)
-            .or_else(|| Self::narrow(first, declarations, environments))
+        let narrow = |index| {
+            let (before, rest) = declarations.split_at_checked(index)?;
+            let (original, after) = rest.split_first()?;
+            let original = marker_in_scope(original)?;
+            let others = before.iter().chain(after).filter_map(&marker_in_scope);
+            Self::narrow(index, original, others, environments)
+        };
+        narrow(second).or_else(|| narrow(first))
     }
 
-    fn narrow(index: usize, declarations: &[MarkerTree], environments: MarkerTree) -> Option<Self> {
-        let original = *declarations.get(index)?;
+    fn narrow(
+        index: usize,
+        original: MarkerTree,
+        others: impl Iterator<Item = MarkerTree>,
+        environments: MarkerTree,
+    ) -> Option<Self> {
         let mut covered = MarkerTree::FALSE;
-        for (i, &marker) in declarations.iter().enumerate() {
-            if i == index {
-                continue;
-            }
+        for marker in others {
             // All other declarations have to work together without an edit.
             if !covered.is_disjoint(marker) || marker.is_disjoint(environments) {
                 return None;

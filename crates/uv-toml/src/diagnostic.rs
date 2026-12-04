@@ -12,7 +12,7 @@ pub struct DeclarationScope(pub(crate) Option<Range<usize>>);
 
 impl DeclarationScope {
     /// Limit a zero-context excerpt to the declaration, including its enclosing key syntax.
-    fn snippet(&self, source: &SourceFile, range: &Range<usize>) -> SourceSnippet<'static> {
+    pub fn snippet(&self, source: &SourceFile, range: &Range<usize>) -> SourceSnippet<'static> {
         let snippet = SourceSnippet::new(source.clone());
         if self.can_show(source, range) {
             snippet
