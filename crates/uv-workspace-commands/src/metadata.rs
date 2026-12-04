@@ -85,6 +85,7 @@ pub async fn metadata(
             &DiscoveryOptions::default(),
             None,
             frozen,
+            &settings.dependency_metadata,
             preview,
             cache,
             workspace_cache,

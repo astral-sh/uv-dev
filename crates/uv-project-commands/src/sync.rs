@@ -121,6 +121,7 @@ pub async fn sync(
             &options,
             selected_package,
             frozen,
+            &settings.resolver.dependency_metadata,
             preview,
             cache,
             workspace_cache,
@@ -160,7 +161,11 @@ pub async fn sync(
     {
         Some(
             LockTarget::from(*manifest)
-                .read_frozen(MissingLockfileSource::from(source), project_dir)
+                .read_frozen(
+                    MissingLockfileSource::from(source),
+                    project_dir,
+                    &settings.resolver.dependency_metadata,
+                )
                 .await
                 .map_err(|err| match (err, *manifest) {
                     (err @ LockError::MissingLockfile(..), SyncManifest::Script(_)) => {

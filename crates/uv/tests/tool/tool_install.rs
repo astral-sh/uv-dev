@@ -6105,6 +6105,45 @@ fn tool_install_lock_supports_local_wheel() {
     });
 }
 
+/// A tool lock can identify a local wheel by its path alone.
+#[test]
+#[cfg(unix)]
+fn tool_install_lock_recovers_file_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheel = "simple_launcher-0.1.0-py3-none-any.whl";
+    let directory = context.temp_dir.child("wheels?key=private");
+    directory.create_dir_all()?;
+    fs_err::copy(
+        context.workspace_root.join("test/links").join(wheel),
+        directory.child(wheel),
+    )?;
+
+    let mut install = context.tool_install();
+    install
+        .arg(format!("file:./wheels?key=private/{wheel}"))
+        .arg("--offline")
+        .env(EnvVars::UV_PREVIEW_FEATURES, "tool-install-locks")
+        .env(EnvVars::PATH, context.temp_dir.child("bin").as_os_str());
+    install.assert().success();
+    let path = context.temp_dir.child("tools/simple-launcher/uv.lock");
+    let mut lock = fs_err::read_to_string(&path)?.parse::<toml_edit::DocumentMut>()?;
+    lock["package"][0]
+        .as_table_mut()
+        .unwrap()
+        .remove("file-url")
+        .expect("saved package location");
+    fs_err::write(path, lock.to_string())?;
+
+    uv_snapshot!(context.filters(), install.arg("--force"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Installed 1 package in [TIME]
+     + simple-launcher==0.1.0 (from file://[TEMP_DIR]/wheels)
+    Installed 1 executable: simple_launcher
+    ");
+    Ok(())
+}
+
 #[test]
 fn tool_install_lock_verifies_hashes() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_tool_dirs();

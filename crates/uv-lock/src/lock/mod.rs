@@ -3350,6 +3350,89 @@ impl Lock {
             .is_some_and(|&index| self.package(index).id == package.id)
     }
 
+    /// Fill missing report locations on a reused lock from declarations that identify
+    /// the same file. A path alone cannot distinguish a query from an encoded question
+    /// mark in a filename. A declaration in the lock or target can supply that distinction.
+    pub fn restore_file_urls(
+        &mut self,
+        root: &Path,
+        dependency_metadata: &DependencyMetadata,
+        declarations: impl FnOnce() -> Vec<Requirement>,
+    ) {
+        if !self.packages.iter().any(|package| {
+            package.file_url.is_none()
+                && package.id.source.is_local()
+                && !package.id.source.is_implicit_root()
+        }) {
+            return;
+        }
+        let mut declarations = declarations();
+        // Configured metadata can supply a transitive URL even when the lock
+        // omits package requirements. Select the entry for the locked version.
+        declarations.extend(self.packages.iter().flat_map(|package| {
+            dependency_metadata.local_requirements(package.name(), package.version())
+        }));
+        let requirements = self
+            .manifest
+            .requirements
+            .iter()
+            .chain(self.manifest.dependency_groups.values().flatten())
+            .chain(self.manifest.constraints.iter())
+            .chain(
+                self.manifest
+                    .overrides
+                    .iter()
+                    .flat_map(Override::requirements),
+            )
+            .chain(self.packages.iter().flat_map(|package| {
+                package
+                    .metadata
+                    .requires_dist
+                    .iter()
+                    .chain(package.metadata.dependency_groups.values().flatten())
+            }))
+            .chain(&declarations);
+        let mut references = FxHashMap::default();
+        for requirement in requirements {
+            if let RequirementSource::Path {
+                install_path, url, ..
+            }
+            | RequirementSource::Directory {
+                install_path, url, ..
+            } = &requirement.source
+                && let Some(reference) = url.file_url_reference()
+            {
+                // Distinct declarations can resolve to the same physical file.
+                references
+                    .entry(normalize_path(root.join(install_path)).into_owned())
+                    .and_modify(|stored: &mut SmallString| {
+                        if **stored != reference {
+                            *stored = SmallString::from(uv_pep508::HIDDEN_FILE_URL);
+                        }
+                    })
+                    .or_insert_with(|| SmallString::from(reference));
+            }
+        }
+        if references.is_empty() {
+            return;
+        }
+        for package in &mut self.packages {
+            if package.file_url.is_some() {
+                continue;
+            }
+            let (Source::Path(path)
+            | Source::Directory(path)
+            | Source::Editable(path)
+            | Source::Virtual(path)) = &package.id.source
+            else {
+                continue;
+            };
+            package.file_url = references
+                .get(normalize_path(root.join(path)).as_ref())
+                .cloned();
+        }
+    }
+
     /// Return the workspace packages, including the implicit single-project root.
     fn workspace_packages(&self) -> impl Iterator<Item = &Package> {
         self.workspace_members

@@ -230,6 +230,7 @@ pub async fn export(
             &options,
             selected_package,
             frozen,
+            &settings.dependency_metadata,
             preview,
             cache,
             workspace_cache,

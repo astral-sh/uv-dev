@@ -46,7 +46,7 @@ pub use crate::origin::RequirementOrigin;
 #[cfg(feature = "non-pep508-extensions")]
 pub use crate::unnamed::{UnnamedRequirement, UnnamedRequirementUrl};
 pub use crate::verbatim_url::{
-    RejectedPath, Scheme, VerbatimUrl, VerbatimUrlError, expand_env_vars,
+    HIDDEN_FILE_URL, RejectedPath, Scheme, VerbatimUrl, VerbatimUrlError, expand_env_vars,
     looks_like_git_repository, split_scheme,
 };
 /// Version and version specifiers used in requirements (reexport).

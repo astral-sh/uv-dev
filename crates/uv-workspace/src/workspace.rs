@@ -949,6 +949,32 @@ impl Workspace {
         Ok(requires)
     }
 
+    /// Iterate over the URL requirements declared by the workspace and its members.
+    pub fn url_requirements(
+        &self,
+    ) -> impl Iterator<Item = Cow<'_, uv_pep508::Requirement<VerbatimParsedUrl>>> {
+        // Iterate over the non-member requirements in the workspace.
+        self.requirements()
+            .into_iter()
+            .chain(
+                self.workspace_dependency_groups()
+                    .ok()
+                    .into_iter()
+                    .flat_map(|dependency_groups| {
+                        dependency_groups
+                            .into_values()
+                            .flat_map(|group| group.requirements)
+                    }),
+            )
+            .filter(|r| matches!(r.version_or_url, Some(uv_pep508::VersionOrUrl::Url(_))))
+            .map(Cow::Owned)
+            .chain(
+                self.packages()
+                    .values()
+                    .flat_map(|member| member.pyproject_toml().url_requirements()),
+            )
+    }
+
     /// Returns any requirements that are exclusive to the workspace root, i.e., not included in
     /// any of the workspace members.
     ///
