@@ -68,6 +68,7 @@ Ok(
                         },
                     ),
                 },
+                file_url: None,
                 sdist: None,
                 wheels: [],
                 fork_markers: [],

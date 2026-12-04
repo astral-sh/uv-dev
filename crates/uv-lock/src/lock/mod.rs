@@ -34,13 +34,13 @@ use uv_distribution_filename::{
 };
 use uv_distribution_types::{
     ArchiveHashPolicy, BuiltDist, CanonicalFileLocation, DependencyMetadata, DirectUrlBuiltDist,
-    DirectUrlSourceDist, DirectorySourceDist, Dist, ExcludeNewerOverride, ExcludeNewerSpan,
-    ExcludeNewerValue, FirstParty, GitDirectorySourceDist, GitPathBuiltDist, GitPathSourceDist,
-    HashValidation, Identifier, IndexLocations, IndexMetadata, IndexUrl, MetadataHashPolicy,
-    MinimumLibcVersion, Name, NameRequirementSpecification, PYPI_URL, PathBuiltDist,
-    PathSourceDist, RegistryBuiltDist, RegistryBuiltWheel, RegistrySourceDist, RemoteSource,
-    Requirement, RequirementReport, RequirementSource, RequiresPython, ResolvedDist,
-    SimplifiedMarkerTree, StaticMetadata, ToUrlError, UrlString, VersionId,
+    DirectUrlSourceDist, DirectorySourceDist, Dist, DistributionMetadata as _,
+    ExcludeNewerOverride, ExcludeNewerSpan, ExcludeNewerValue, FirstParty, GitDirectorySourceDist,
+    GitPathBuiltDist, GitPathSourceDist, HashValidation, Identifier, IndexLocations, IndexMetadata,
+    IndexUrl, MetadataHashPolicy, MinimumLibcVersion, Name, NameRequirementSpecification, PYPI_URL,
+    PathBuiltDist, PathSourceDist, RegistryBuiltDist, RegistryBuiltWheel, RegistrySourceDist,
+    RemoteSource, Requirement, RequirementReport, RequirementSource, RequiresPython, ResolvedDist,
+    SimplifiedMarkerTree, StaticMetadata, ToUrlError, UrlString, VersionId, VersionOrUrlRef,
 };
 use uv_errors::{Hinted, Hints};
 use uv_fs::{PortablePath, PortablePathBuf, Simplified, normalize_path, try_relative_to_if};
@@ -7178,6 +7178,8 @@ fn check_preview_features(features: &BTreeSet<String>) -> Result<(), PreviewRequ
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Package {
     id: PackageId,
+    /// A sanitized file URL relative to the operational path in the package ID.
+    file_url: Option<SmallString>,
     sdist: Option<SourceDist>,
     wheels: Vec<Wheel>,
     /// If there are multiple versions or sources for the same package name, we add the markers of
@@ -7201,6 +7203,16 @@ pub struct Package {
 }
 
 impl Package {
+    /// Restore the declared location for progress while installing from the locked path.
+    fn verbatim_url(&self, path: &Path) -> Result<VerbatimUrl, LockError> {
+        let url =
+            VerbatimUrl::from_normalized_path(path).map_err(|err| LockErrorKind::VerbatimUrl {
+                id: self.id.clone(),
+                err,
+            })?;
+        Ok(url.with_file_url_reference(self.file_url.as_ref().map(ToString::to_string)))
+    }
+
     pub fn is_from_pypi_registry(&self) -> bool {
         self.id.source.is_pypi_registry()
     }
@@ -7214,6 +7226,10 @@ impl Package {
         wheel_marker: &UniversalMarker,
     ) -> Result<Self, LockError> {
         let id = PackageId::from_annotated_dist(annotated_dist, root)?;
+        let file_url = match annotated_dist.dist.version_or_url() {
+            VersionOrUrlRef::Url(url) => url.file_url_reference().map(SmallString::from),
+            VersionOrUrlRef::Version(_) => None,
+        };
         let sdist = SourceDist::from_annotated_dist(&id, annotated_dist, index_locations)?;
         let wheels = Wheel::from_annotated_dist(
             annotated_dist,
@@ -7229,6 +7245,7 @@ impl Package {
         };
         Ok(Self {
             id,
+            file_url,
             sdist,
             wheels,
             fork_markers,
@@ -7318,7 +7335,7 @@ impl Package {
                         let install_path = absolute_path(workspace_root, path)?;
                         let path_dist = PathBuiltDist {
                             filename,
-                            url: verbatim_url(&install_path, &self.id)?,
+                            url: self.verbatim_url(&install_path)?,
                             install_path: absolute_path(workspace_root, path)?.into_boxed_path(),
                         };
                         let built_dist = BuiltDist::Path(path_dist);
@@ -7512,7 +7529,7 @@ impl Package {
                 let path_dist = PathSourceDist {
                     name: self.id.name.clone(),
                     version: self.id.version.clone(),
-                    url: verbatim_url(&install_path, &self.id)?.with_given(given),
+                    url: self.verbatim_url(&install_path)?.with_given(given),
                     install_path: install_path.into_boxed_path(),
                     ext,
                 };
@@ -7523,7 +7540,7 @@ impl Package {
                 let given = path.to_str().expect("lock file paths must be UTF-8");
                 let dir_dist = DirectorySourceDist {
                     name: self.id.name.clone(),
-                    url: verbatim_url(&install_path, &self.id)?.with_given(given),
+                    url: self.verbatim_url(&install_path)?.with_given(given),
                     install_path: install_path.into_boxed_path(),
                     editable: Some(false),
                     r#virtual: Some(false),
@@ -7536,7 +7553,7 @@ impl Package {
                 let given = path.to_str().expect("lock file paths must be UTF-8");
                 let dir_dist = DirectorySourceDist {
                     name: self.id.name.clone(),
-                    url: verbatim_url(&install_path, &self.id)?.with_given(given),
+                    url: self.verbatim_url(&install_path)?.with_given(given),
                     install_path: install_path.into_boxed_path(),
                     editable: Some(true),
                     r#virtual: Some(false),
@@ -7549,7 +7566,7 @@ impl Package {
                 let given = path.to_str().expect("lock file paths must be UTF-8");
                 let dir_dist = DirectorySourceDist {
                     name: self.id.name.clone(),
-                    url: verbatim_url(&install_path, &self.id)?.with_given(given),
+                    url: self.verbatim_url(&install_path)?.with_given(given),
                     install_path: install_path.into_boxed_path(),
                     editable: Some(false),
                     r#virtual: Some(true),
@@ -7975,16 +7992,6 @@ impl Package {
     }
 }
 
-/// Attempts to construct a `VerbatimUrl` from the given normalized `Path`.
-fn verbatim_url(path: &Path, id: &PackageId) -> Result<VerbatimUrl, LockError> {
-    let url =
-        VerbatimUrl::from_normalized_path(path).map_err(|err| LockErrorKind::VerbatimUrl {
-            id: id.clone(),
-            err,
-        })?;
-    Ok(url)
-}
-
 /// Attempts to construct an absolute path from the given `Path`.
 fn absolute_path(workspace_root: &Path, path: &Path) -> Result<PathBuf, LockError> {
     let path = uv_fs::normalize_absolute_path(&workspace_root.join(path))
@@ -7997,6 +8004,7 @@ fn absolute_path(workspace_root: &Path, path: &Path) -> Result<PathBuf, LockErro
 struct PackageWire {
     #[serde(flatten)]
     id: PackageId,
+    file_url: Option<SmallString>,
     #[serde(default)]
     metadata: PackageMetadata,
     #[serde(default)]
@@ -8165,6 +8173,7 @@ impl PackageWire {
 
         Ok(Package {
             id: self.id,
+            file_url: self.file_url,
             metadata: self.metadata,
             default_groups: self.default_groups,
             group_requires_python: self.group_requires_python,

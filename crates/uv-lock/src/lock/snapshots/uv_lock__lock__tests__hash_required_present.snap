@@ -63,6 +63,7 @@ Ok(
                         "file:///foo/bar",
                     ),
                 },
+                file_url: None,
                 sdist: None,
                 wheels: [
                     Wheel {

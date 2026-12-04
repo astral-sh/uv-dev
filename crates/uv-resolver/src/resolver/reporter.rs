@@ -3,6 +3,7 @@ use std::sync::Arc;
 use uv_distribution_types::{BuildableSource, BuiltDist};
 use uv_normalize::PackageName;
 use uv_pep440::Version;
+use uv_pep508::VerbatimUrl;
 use uv_redacted::SafeUrl;
 
 pub trait Reporter: Send + Sync {
@@ -10,7 +11,7 @@ pub trait Reporter: Send + Sync {
     fn on_start(&self);
 
     /// Callback to invoke when a dependency is resolved.
-    fn on_progress(&self, name: &PackageName, version: &Version, url: Option<&SafeUrl>);
+    fn on_progress(&self, name: &PackageName, version: &Version, url: Option<&VerbatimUrl>);
 
     /// Callback to invoke when resolution finishes, including whether it succeeded.
     fn on_complete(&self, success: bool);
