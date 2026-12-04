@@ -117,7 +117,7 @@ mod tests {
         let removed: Cow<'_, SafeUrl> = url.without_credentials();
         assert_eq!(removed.as_str(), expected);
         assert_snapshot!(removed.to_string(), @"https://example.com/file.whl?sig=****&other=a+b");
-        assert_snapshot!(format!("{removed:?}"), @r#"SafeUrl { scheme: "https", cannot_be_a_base: false, username: "", password: None, host: Some(Domain("example.com")), port: None, path: "/file.whl", query: Some("sig=****&other=a+b"), fragment: None }"#);
+        assert_snapshot!(format!("{removed:?}"), @r#"SafeUrl { scheme: "https", cannot_be_a_base: false, username: "", password: None, host: Some(Domain("example.com")), port: None, path: "/file.whl", query: Some("****"), fragment: None }"#);
         assert_eq!(url.as_str(), input);
 
         let stripped = url.clone().with_policy(Stripped);

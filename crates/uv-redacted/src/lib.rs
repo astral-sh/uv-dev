@@ -624,12 +624,8 @@ impl<P: SerializationPolicy> Debug for SafeUrl<P> {
             .field("host", &url.host())
             .field("port", &url.port())
             .field("path", &url.path())
-            .field(
-                "query",
-                &url.query()
-                    .map(|query| redacted_query(query, url.query_pairs())),
-            )
-            .field("fragment", &url.fragment())
+            .field("query", &url.query().map(|_| "****"))
+            .field("fragment", &url.fragment().map(|_| "****"))
             .finish()
     }
 }
@@ -1008,7 +1004,7 @@ mod tests {
         .unwrap();
 
         let debug = format!("{log_safe_url:?}");
-        assert!(debug.contains(r#"query: Some("X-Amz-Credential=****&X-Amz-Signature=****")"#));
+        assert!(debug.contains(r#"query: Some("****")"#));
         assert!(!debug.contains("credential"));
         assert!(!debug.contains("signature"));
     }
