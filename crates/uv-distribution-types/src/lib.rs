@@ -415,6 +415,15 @@ pub struct DirectorySourceDist {
     pub url: VerbatimUrl,
 }
 
+/// Parse the filename of a wheel on disk or within a Git repository.
+pub fn wheel_filename_from_path(path: &Path) -> Result<WheelFilename, Error> {
+    let filename = path
+        .file_name()
+        .and_then(OsStr::to_str)
+        .ok_or_else(|| Error::MissingWheelFilename(path.to_owned()))?;
+    Ok(WheelFilename::from_str(filename)?)
+}
+
 impl Dist {
     /// A remote built distribution (`.whl`) or source distribution from a `http://` or `https://`
     /// URL.
@@ -482,11 +491,7 @@ impl Dist {
         match ext {
             DistExtension::Wheel => {
                 // Validate that the name in the wheel matches that of the requirement.
-                let filename = install_path
-                    .file_name()
-                    .and_then(OsStr::to_str)
-                    .ok_or_else(|| Error::MissingWheelFilename(install_path.clone()))?;
-                let filename = WheelFilename::from_str(filename)?;
+                let filename = wheel_filename_from_path(&install_path)?;
                 if filename.name != name {
                     return Err(Error::PackageNameMismatch(
                         name,
@@ -583,11 +588,7 @@ impl Dist {
         match ext {
             DistExtension::Wheel => {
                 // Validate that the name in the wheel matches that of the requirement.
-                let filename = install_path
-                    .file_name()
-                    .and_then(OsStr::to_str)
-                    .ok_or_else(|| Error::MissingWheelFilename(install_path.clone()))?;
-                let filename = WheelFilename::from_str(filename)?;
+                let filename = wheel_filename_from_path(&install_path)?;
                 if filename.name != name {
                     return Err(Error::PackageNameMismatch(
                         name,
