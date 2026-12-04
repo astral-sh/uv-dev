@@ -12839,6 +12839,20 @@ fn missing_subdirectory_git() -> Result<()> {
 }
 
 #[test]
+fn missing_explicit_source_tree_log() {
+    let context = uv_test::test_context!("3.12");
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("file://private@example.org/demo")
+        .env(EnvVars::RUST_LOG, "uv=debug,uv_=off"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    DEBUG uv [VERSION] ([COMMIT] DATE)
+    DEBUG Marking explicit source tree for reinstall: file://*******@example.org/demo
+    error: Distribution not found at the local path for `file://*******@example.org/demo`
+    ");
+}
+
+#[test]
 fn missing_subdirectory_url() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_filtered_http_retries();
     let requirements_txt = context.temp_dir.child("requirements.txt");
