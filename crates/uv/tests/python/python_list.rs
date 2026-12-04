@@ -779,6 +779,33 @@ async fn python_list_catalog_error_redacts_url() {
     ");
 }
 
+/// Tabs and newlines between authority delimiters are ignored when parsing a URL.
+#[test]
+fn python_list_rejects_unsupported_catalog_scheme() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.python_list()
+        .env_remove(EnvVars::UV_PYTHON_DOWNLOADS)
+        .arg("--python-downloads-json-url")
+        .arg("ssh:\t/\n/user:fake-password@example.org/catalog.json?token=fake-token"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Unsupported Python download URL scheme `ssh` (expected `http`, `https`, or `file`)
+    ");
+}
+
+#[test]
+fn python_list_rejects_ftp_catalog_without_authority_delimiter() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.python_list()
+        .env_remove(EnvVars::UV_PYTHON_DOWNLOADS)
+        .arg("--python-downloads-json-url")
+        .arg("ftp:user:fake-password@example.org/catalog.json?token=fake-token"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Unsupported Python download URL scheme `ftp` (expected `http`, `https`, or `file`)
+    ");
+}
+
 #[tokio::test]
 async fn python_list_remote_python_downloads_json_url() -> Result<()> {
     let context = uv_test::test_context_with_versions!(&[]).with_filtered_http_retries();
