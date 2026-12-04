@@ -12838,6 +12838,30 @@ fn missing_subdirectory_git() -> Result<()> {
     Ok(())
 }
 
+/// The installation report identifies the declared URL even when the wheel is on disk.
+#[test]
+fn install_local_wheel_declared_by_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.temp_dir.child("private@example.org");
+    directory.create_dir_all()?;
+    let wheel = "ok-1.0.0-py3-none-any.whl";
+    fs_err::copy(
+        context.workspace_root.join("test/links").join(wheel),
+        directory.join(wheel),
+    )?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg("file://private@example.org/ok-1.0.0-py3-none-any.whl"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + ok==1.0.0 (from file://*******@example.org/ok-1.0.0-py3-none-any.whl)
+    ");
+
+    Ok(())
+}
+
 #[test]
 fn missing_explicit_source_tree_log() {
     let context = uv_test::test_context!("3.12");

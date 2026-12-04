@@ -117,7 +117,7 @@ impl RequirementSatisfaction {
                 url: _,
             } => {
                 let InstalledDistKind::Url(InstalledDirectUrlDist {
-                    direct_url,
+                    origin,
                     editable,
                     cache_info,
                     ..
@@ -129,7 +129,7 @@ impl RequirementSatisfaction {
                     url: installed_url,
                     archive_info: _,
                     subdirectory: installed_subdirectory,
-                } = direct_url.as_ref()
+                } = &origin.metadata
                 else {
                     return Self::Mismatch;
                 };
@@ -175,7 +175,7 @@ impl RequirementSatisfaction {
                 git: requested_git,
                 subdirectory: requested_subdirectory,
             } => {
-                let InstalledDistKind::Url(InstalledDirectUrlDist { direct_url, .. }) =
+                let InstalledDistKind::Url(InstalledDirectUrlDist { origin, .. }) =
                     &distribution.kind
                 else {
                     return Self::Mismatch;
@@ -184,7 +184,7 @@ impl RequirementSatisfaction {
                     url: installed_vcs,
                     subdirectory: installed_subdirectory,
                     path: None,
-                } = direct_url.as_ref()
+                } = &origin.metadata
                 else {
                     return Self::Mismatch;
                 };
@@ -253,7 +253,7 @@ impl RequirementSatisfaction {
                 install_path: requested_path,
                 ext: _,
             } => {
-                let InstalledDistKind::Url(InstalledDirectUrlDist { direct_url, .. }) =
+                let InstalledDistKind::Url(InstalledDirectUrlDist { origin, .. }) =
                     &distribution.kind
                 else {
                     return Self::Mismatch;
@@ -262,7 +262,7 @@ impl RequirementSatisfaction {
                     url: installed_vcs,
                     subdirectory: None,
                     path: Some(installed_path),
-                } = direct_url.as_ref()
+                } = &origin.metadata
                 else {
                     return Self::Mismatch;
                 };
@@ -331,9 +331,7 @@ impl RequirementSatisfaction {
                 url: _,
             } => {
                 let InstalledDistKind::Url(InstalledDirectUrlDist {
-                    direct_url,
-                    cache_info,
-                    ..
+                    origin, cache_info, ..
                 }) = &distribution.kind
                 else {
                     return Self::Mismatch;
@@ -342,7 +340,7 @@ impl RequirementSatisfaction {
                     url: installed_url,
                     archive_info: _,
                     subdirectory: None,
-                } = direct_url.as_ref()
+                } = &origin.metadata
                 else {
                     return Self::Mismatch;
                 };
@@ -383,9 +381,7 @@ impl RequirementSatisfaction {
                 url: _,
             } => {
                 let InstalledDistKind::Url(InstalledDirectUrlDist {
-                    direct_url,
-                    cache_info,
-                    ..
+                    origin, cache_info, ..
                 }) = &distribution.kind
                 else {
                     return Self::Mismatch;
@@ -397,7 +393,7 @@ impl RequirementSatisfaction {
                             editable: installed_editable,
                         },
                     subdirectory: None,
-                } = direct_url.as_ref()
+                } = &origin.metadata
                 else {
                     return Self::Mismatch;
                 };
