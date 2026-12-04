@@ -655,7 +655,7 @@ pub enum FileFetchError {
 
 /// Require a 2xx response before trusting the body of a remote file.
 /// A redirect can reach the caller when the server omits its location.
-pub(crate) fn ensure_successful_response(response: &Response) -> Result<(), FileFetchError> {
+pub fn ensure_successful_response(response: &Response) -> Result<(), FileFetchError> {
     response
         .error_for_status_ref()
         .map_err(WrappedReqwestError::from)?;

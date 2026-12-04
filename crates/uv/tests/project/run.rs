@@ -4926,6 +4926,31 @@ fn run_remote_pep723_script_with_nonexistent_ssl_cert_file() {
     ");
 }
 
+#[tokio::test]
+async fn run_missing_remote_script_after_redirect() {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/script.py"))
+        .respond_with(ResponseTemplate::new(302).insert_header(
+            "Location",
+            format!("{}/missing.py?ticket=private", server.uri()),
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/missing.py"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context.run().arg(format!("{}/script.py", server.uri())), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: HTTP status client error (404 Not Found) for url (http://[LOCALHOST]/missing.py)
+    ");
+}
+
 #[test]
 fn run_remote_requirements_offline_redacts_credentials() -> Result<()> {
     let context = uv_test::test_context!("3.12");
