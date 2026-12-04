@@ -7069,6 +7069,65 @@ fn named_url_metadata_with_ambiguous_fragment() -> Result<()> {
     Ok(())
 }
 
+/// Reject the local source archive after locating it by its declared URL.
+#[test]
+fn invalid_local_source_archive_type() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("private@example.org/demo-1.0.tar.bz2")
+        .touch()?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("demo @ file://private@example.org/demo-1.0.tar.bz2")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Source distribution `file://*******@example.org/demo-1.0.tar.bz2` has a non-PEP 625-compliant filename; only `.tar.gz` and `.zip` archives are accepted
+    ");
+
+    Ok(())
+}
+
+/// Inferring a package name from a wheel can turn the URL authority into its filename.
+#[test]
+fn invalid_local_wheel_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let requirements_in = context.temp_dir.child("requirements.in");
+    requirements_in.write_str("file://secret@example.whl")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Invalid wheel filename in the local path for `file://******@example.whl`
+    ");
+
+    Ok(())
+}
+
+/// A query containing a slash can supply the wheel's entire filename.
+#[test]
+#[cfg(unix)]
+fn local_wheel_name_mismatch_in_url_query() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let path = "example.org/?sig=/secret-1.0-py3-none-any.whl";
+    context.temp_dir.child(path).touch()?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str(&format!("demo @ file://{path}"))?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Requested package name `demo` does not match the wheel at the local path for `file://example.org/?********************************`
+    ");
+
+    Ok(())
+}
+
 /// Attempt to resolve a requirement at a path that doesn't exist.
 #[test]
 fn missing_path_requirement() -> Result<()> {

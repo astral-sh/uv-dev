@@ -17,6 +17,9 @@ pub enum Error {
     #[error(transparent)]
     WheelFilename(#[from] uv_distribution_filename::WheelFilenameError),
 
+    #[error("Invalid wheel filename in the local path for `{}`", .0.escape_debug())]
+    InvalidWheelSource(String),
+
     #[error("Could not extract path segments from URL: {0}")]
     MissingPathSegments(String),
 
@@ -28,6 +31,9 @@ pub enum Error {
 
     #[error("Requested package name `{0}` does not match `{1}` in the distribution filename: {2}")]
     PackageNameMismatch(PackageName, PackageName, String),
+
+    #[error("Requested package name `{name}` does not match the wheel at the local path for `{}`", .url.escape_debug())]
+    ProtectedWheelNameMismatch { name: PackageName, url: String },
 
     #[error(
         "Source distribution `{0}` has a non-PEP 625-compliant filename; only `.tar.gz` and `.zip` archives are accepted"
