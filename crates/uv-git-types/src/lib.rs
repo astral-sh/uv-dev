@@ -84,7 +84,7 @@ pub enum GitUrlParseError {
     #[error(
         "Ambiguous Git URL `{0}`: the path contains multiple `@` characters. If the Git revision contains `@`, percent-encode it as `%40`"
     )]
-    AmbiguousRevision(SafeUrl),
+    AmbiguousRevision(String),
     #[error(
         "Exact Git revision `{revision}` does not match precise commit `{precise}` for `{url}`"
     )]
@@ -318,7 +318,9 @@ impl TryFrom<SafeUrl> for GitUrl {
         url.set_query(None);
 
         if url.path().matches('@').nth(1).is_some() {
-            return Err(GitUrlParseError::AmbiguousRevision(url));
+            return Err(GitUrlParseError::AmbiguousRevision(
+                url.into_report_url().to_string(),
+            ));
         }
 
         let reference = Self::take_reference(&mut url);

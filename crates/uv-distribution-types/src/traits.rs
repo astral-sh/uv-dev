@@ -221,6 +221,40 @@ impl std::fmt::Display for InstalledLegacyEditable {
     }
 }
 
+impl std::fmt::Debug for GitPathBuiltDist {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitPathBuiltDist")
+            .field("filename", &self.filename)
+            .field("git", &self.git.for_report(self.url.file_url_for_report()))
+            .field("install_path", &self.install_path)
+            .field("url", &self.url)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for GitDirectorySourceDist {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitDirectorySourceDist")
+            .field("name", &self.name)
+            .field("git", &self.git.for_report(self.url.file_url_for_report()))
+            .field("subdirectory", &self.subdirectory)
+            .field("url", &self.url)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for GitPathSourceDist {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitPathSourceDist")
+            .field("name", &self.name)
+            .field("git", &self.git.for_report(self.url.file_url_for_report()))
+            .field("install_path", &self.install_path)
+            .field("ext", &self.ext)
+            .field("url", &self.url)
+            .finish()
+    }
+}
+
 impl std::fmt::Debug for PathBuiltDist {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut fields = f.debug_struct("PathBuiltDist");

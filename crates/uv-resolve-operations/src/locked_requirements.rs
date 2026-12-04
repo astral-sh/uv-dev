@@ -1,12 +1,13 @@
 use std::path::Path;
 
 use anyhow::Result;
-use tracing::info_span;
+use tracing::{debug, info_span};
 
 use uv_configuration::Upgrade;
 use uv_distribution_types::IndexUrl;
 use uv_git::ResolvedRepositoryReference;
 use uv_lock::{Lock, LockError, PylockToml, PylockTomlErrorKind};
+use uv_normalize::PackageName;
 use uv_pep508::VerbatimUrl;
 use uv_requirements_txt::RequirementsTxt;
 use uv_resolver::{Preference, PreferenceError, UpgradePackages};
@@ -20,6 +21,16 @@ pub struct LockedRequirements {
 }
 
 impl LockedRequirements {
+    /// Identify the preference by package and commit. A repository path or requested
+    /// revision can contain part of the query from the original file URL.
+    fn push_git(&mut self, name: &PackageName, reference: ResolvedRepositoryReference) {
+        debug!(
+            "Using locked Git reference for `{name}` at `{}`",
+            reference.sha
+        );
+        self.git.push(reference);
+    }
+
     /// Create a [`LockedRequirements`] from a list of preferences.
     pub fn from_preferences(preferences: Vec<Preference>) -> Self {
         Self {
@@ -78,8 +89,7 @@ pub fn read_lock_requirements(
 
     let upgrade_packages = lock.upgrade_packages(upgrade);
 
-    let mut preferences = Vec::new();
-    let mut git = Vec::new();
+    let mut requirements = LockedRequirements::default();
 
     for package in lock.packages() {
         // Skip the distribution if it's included in the upgrade strategy (either by explicit
@@ -90,7 +100,7 @@ pub fn read_lock_requirements(
 
         // Map each entry in the lockfile to a preference.
         if let Some(version) = package.version() {
-            preferences.push(Preference::from_locked(
+            requirements.preferences.push(Preference::from_locked(
                 package.name().clone(),
                 version.clone(),
                 package.index(install_path)?,
@@ -100,11 +110,11 @@ pub fn read_lock_requirements(
 
         // Map each entry in the lockfile to a Git SHA.
         if let Some(git_ref) = package.as_git_ref()? {
-            git.push(git_ref);
+            requirements.push_git(package.name(), git_ref);
         }
     }
 
-    Ok(LockedRequirements { preferences, git })
+    Ok(requirements)
 }
 
 /// Load the preferred requirements from an existing `pylock.toml` file, applying the upgrade strategy.
@@ -124,8 +134,7 @@ pub async fn read_pylock_toml_requirements(
 
     let upgrade_packages = UpgradePackages::for_non_project(upgrade);
 
-    let mut preferences = Vec::new();
-    let mut git = Vec::new();
+    let mut requirements = LockedRequirements::default();
 
     for package in &lock.packages {
         // Skip the distribution if it's not included in the upgrade strategy.
@@ -135,7 +144,7 @@ pub async fn read_pylock_toml_requirements(
 
         // Map each entry in the lockfile to a preference.
         if let Some(version) = package.version.as_ref() {
-            preferences.push(Preference::from_locked(
+            requirements.preferences.push(Preference::from_locked(
                 package.name.clone(),
                 version.clone(),
                 package
@@ -148,9 +157,9 @@ pub async fn read_pylock_toml_requirements(
 
         // Map each entry in the lockfile to a Git SHA.
         if let Some(git_ref) = package.as_git_ref()? {
-            git.push(git_ref);
+            requirements.push_git(&package.name, git_ref);
         }
     }
 
-    Ok(LockedRequirements { preferences, git })
+    Ok(requirements)
 }
