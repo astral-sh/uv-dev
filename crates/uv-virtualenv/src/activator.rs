@@ -9,7 +9,7 @@ use regex::{Captures, regex};
 
 use uv_fs::{PythonExt, Simplified};
 use uv_pypi_types::Scheme;
-use uv_shell::{quote_csh, quote_fish, quote_posix};
+use uv_shell::{quote_csh, quote_fish, quote_posix, quote_powershell};
 
 use crate::batch;
 
@@ -84,10 +84,11 @@ pub(crate) fn write(
         "VIRTUAL_PROMPT" => prompt,
     );
 
+    // The template starts with a UTF-8 BOM so Windows PowerShell 5.1 decodes
+    // non-ASCII prompts with the same encoding we used to quote them.
     write_script!(
         "activate.ps1",
-        "VIRTUAL_PROMPT" => prompt,
-        "PATH_SEP" => if cfg!(windows) { ";" } else { ":" },
+        "VIRTUAL_PROMPT" => &quote_powershell(prompt),
     );
 
     let batch = render_template(

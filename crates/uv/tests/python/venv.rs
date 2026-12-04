@@ -20,7 +20,7 @@ use std::{ffi::OsString, os::windows::ffi::OsStringExt};
 
 #[cfg(feature = "test-python-patch")]
 use uv_test::LATEST_PYTHON_3_12;
-use uv_test::{assert_link_target, site_packages_path, uv_snapshot};
+use uv_test::{assert_link_target, site_packages_path, uv_snapshot, venv_bin_path};
 
 #[test]
 fn create_venv() {
@@ -2350,6 +2350,38 @@ fn activate_fish_quoting() {
     ----- stdout -----
     [TEMP_DIR]/Sam\'s env
     Sam's \\
+    ");
+}
+
+/// PowerShell treats typographic apostrophes as delimiters too.
+#[test]
+fn activate_powershell_literal_prompt() {
+    let shell = if cfg!(windows) {
+        PathBuf::from("powershell.exe")
+    } else if let Ok(pwsh) = which::which("pwsh") {
+        pwsh
+    } else {
+        return;
+    };
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    context
+        .venv()
+        .args(["--prompt", "Sam's ‘env’ $(2+2)"])
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.external_command(shell)
+        .current_dir(venv_bin_path(&context.venv))
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"])
+        .arg(indoc! {r#"
+            $ErrorActionPreference = "Stop"
+            & ./activate.ps1
+            [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+            $env:VIRTUAL_ENV_PROMPT
+        "#}), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Sam's ‘env’ $(2+2)
     ");
 }
 
