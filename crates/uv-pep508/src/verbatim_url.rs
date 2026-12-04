@@ -72,6 +72,8 @@ let _: VerbatimUrl = url.into();
 ```
 "#
 )]
+///
+/// The alternate display (`{:#}`) omits the query and fragment.
 #[derive(Clone, Eq)]
 pub struct VerbatimUrl<P: SerializationPolicy = Unserializable> {
     /// The parsed URL.
@@ -436,6 +438,12 @@ impl std::str::FromStr for VerbatimUrl {
 impl<P: SerializationPolicy> std::fmt::Display for VerbatimUrl<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Display::fmt(&self.url, f)
+    }
+}
+
+impl<P: SerializationPolicy> std::borrow::Borrow<SafeUrl<P>> for VerbatimUrl<P> {
+    fn borrow(&self) -> &SafeUrl<P> {
+        &self.url
     }
 }
 

@@ -39,7 +39,7 @@
 //! Direct URL information for an [`InstalledDirectUrlDist`] comes from
 //! [`direct_url.json`](https://packaging.python.org/en/latest/specifications/direct-url-data-structure/)
 //! and may not match the original [`Dist`] exactly.
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 use std::ffi::OsStr;
 use std::fmt::Display;
 use std::path;
@@ -58,8 +58,8 @@ use uv_normalize::PackageName;
 use uv_pep440::Version;
 use uv_pep508::{Pep508Url, VerbatimUrl};
 use uv_pypi_types::{
-    ParsedArchiveUrl, ParsedDirectoryUrl, ParsedGitDirectoryUrl, ParsedGitPathUrl, ParsedPathUrl,
-    ParsedUrl, VerbatimParsedUrl,
+    Hashes, ParsedArchiveUrl, ParsedDirectoryUrl, ParsedGitDirectoryUrl, ParsedGitPathUrl,
+    ParsedPathUrl, ParsedUrl, VerbatimParsedUrl,
 };
 use uv_redacted::SafeUrl;
 use uv_redacted::policy::SerializationPolicy;
@@ -160,8 +160,33 @@ impl std::fmt::Display for VersionOrUrlRef<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Version(version) => write!(f, "=={version}"),
-            Self::Url(url) => write!(f, " @ {url}"),
+            Self::Url(url) => write!(f, " @ {}", DistributionUrl(*url)),
         }
+    }
+}
+
+/// The source URL in a distribution label. Retain the selected project and validated
+/// artifact digest from its fragment while omitting arbitrary URL parameters.
+pub struct DistributionUrl<'a, T = SafeUrl>(pub &'a T);
+
+impl<T: Display + Borrow<SafeUrl>> Display for DistributionUrl<'_, T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#}", self.0)?;
+        let url = self.0.borrow();
+        if let Some(fragment) = url.fragment() {
+            let mut separator = '#';
+            for field in fragment.split('&') {
+                if field.starts_with("subdirectory=")
+                    || (url.scheme().starts_with("git+")
+                        && (field.starts_with("path=") || field == "lfs=true"))
+                    || Hashes::parse_fragment(field).is_ok()
+                {
+                    write!(f, "{separator}{field}")?;
+                    separator = '&';
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -188,7 +213,7 @@ impl std::fmt::Display for InstalledVersion<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Version(version) => write!(f, "=={version}"),
-            Self::Url(url, version) => write!(f, "=={version} (from {url})"),
+            Self::Url(url, version) => write!(f, "=={version} (from {})", DistributionUrl(*url)),
         }
     }
 }
@@ -434,8 +459,8 @@ impl Dist {
                 if filename.name != name {
                     return Err(Error::PackageNameMismatch(
                         name,
-                        filename.name,
-                        url.verbatim().to_string(),
+                        filename.name.clone(),
+                        filename.to_string(),
                     ));
                 }
 
@@ -448,7 +473,9 @@ impl Dist {
             }
             DistExtension::Source(ext) => {
                 if !ext.is_pep625_compliant() {
-                    return Err(Error::NotPep625Filename(url.verbatim().to_string()));
+                    return Err(Error::NotPep625Filename(
+                        url.filename()?.escape_debug().to_string(),
+                    ));
                 }
                 Ok(Self::Source(SourceDist::DirectUrl(DirectUrlSourceDist {
                     name,
@@ -593,8 +620,8 @@ impl Dist {
                 if filename.name != name {
                     return Err(Error::PackageNameMismatch(
                         name,
-                        filename.name,
-                        url.verbatim().to_string(),
+                        filename.name.clone(),
+                        filename.to_string(),
                     ));
                 }
 

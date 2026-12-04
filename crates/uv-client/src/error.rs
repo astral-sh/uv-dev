@@ -16,7 +16,7 @@ use crate::retry::middleware_retries;
 use crate::{FlatIndexError, html};
 use uv_cache::Error as CacheError;
 use uv_distribution_filename::{WheelFilename, WheelFilenameError};
-use uv_distribution_types::{IndexUrl, ProxyIndexError};
+use uv_distribution_types::{DistributionUrl, IndexUrl, ProxyIndexError};
 use uv_errors::{Hinted, Hints};
 use uv_git::GitError;
 use uv_macros::DebugNoInline;
@@ -469,7 +469,7 @@ pub enum ErrorKind {
     #[error(transparent)]
     Git(#[from] uv_git::GitResolverError),
 
-    #[error("The wheel `{0}` is missing Git LFS artifacts.")]
+    #[error("The wheel `{url}` is missing Git LFS artifacts.", url = DistributionUrl(.0))]
     MissingWheelGitLfsArtifacts(SafeUrl, #[source] GitError),
 
     #[error("Expected a file URL, but received: {0}")]
@@ -1125,6 +1125,16 @@ mod tests {
         assert!(logs_contain(
             "Failed to read response body for problem details: error decoding response body for url (https://example.com/denied)"
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn missing_wheel_lfs_redacts_url() -> anyhow::Result<()> {
+        let url = SafeUrl::parse(
+            "git+https://example.com/repo?ticket=private-query#path=example-1.0-py3-none-any.whl&extra=private-fragment",
+        )?;
+        let error = ErrorKind::MissingWheelGitLfsArtifacts(url, GitError::GitLfsNotFound);
+        insta::assert_snapshot!(error, @"The wheel `git+https://example.com/repo#path=example-1.0-py3-none-any.whl` is missing Git LFS artifacts.");
         Ok(())
     }
 

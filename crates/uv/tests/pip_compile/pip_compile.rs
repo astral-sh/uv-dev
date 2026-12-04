@@ -13025,7 +13025,7 @@ fn requirement_wheel_name_mismatch() -> Result<()> {
         .arg("requirements.in"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Requested package name `dateutil` does not match `python-dateutil` in the distribution filename: https://files.pythonhosted.org/packages/ec/57/56b9bcc3c9c6a792fcbaf139543cee77261f3651ca9da0c93f5c1221264b/python_dateutil-2.9.0.post0-py2.py3-none-any.whl
+    error: Requested package name `dateutil` does not match `python-dateutil` in the distribution filename: python_dateutil-2.9.0.post0-py2.py3-none-any.whl
     "
     );
 

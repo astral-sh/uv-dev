@@ -9,7 +9,8 @@ use uv_cache::Error as CacheError;
 use uv_client::WrappedReqwestError;
 use uv_distribution_filename::{VariantLabel, WheelFilename, WheelFilenameError};
 use uv_distribution_types::{
-    InstalledDist, InstalledDistError, IsBuildBackendError, UnsupportedVariantProperties,
+    DistributionUrl, InstalledDist, InstalledDistError, IsBuildBackendError,
+    UnsupportedVariantProperties,
 };
 use uv_fs::Simplified;
 use uv_git::GitError;
@@ -52,7 +53,7 @@ pub enum Error {
     // Network error
     #[error(transparent)]
     InvalidUrl(#[from] uv_distribution_types::ToUrlError),
-    #[error("Expected a file URL, but received: {0}")]
+    #[error("Expected a file URL, but received: {url}", url = DistributionUrl(.0))]
     NonFileUrl(SafeUrl),
     #[error(transparent)]
     Git(#[from] uv_git::GitResolverError),
@@ -142,11 +143,11 @@ pub enum Error {
     Extract(String, #[source] uv_extract::Error),
     #[error("The source distribution is missing a `PKG-INFO` file")]
     MissingPkgInfo,
-    #[error("The source distribution `{}` has no subdirectory `{}`", _0, _1.display())]
+    #[error("The source distribution `{}` has no subdirectory `{}`", DistributionUrl(_0), _1.display())]
     MissingSubdirectory(SafeUrl, PathBuf),
-    #[error("The source distribution `{0}` is missing Git LFS artifacts.")]
+    #[error("The source distribution `{url}` is missing Git LFS artifacts.", url = DistributionUrl(.0))]
     MissingSourceDistGitLfsArtifacts(SafeUrl, #[source] GitError),
-    #[error("The wheel `{0}` is missing Git LFS artifacts.")]
+    #[error("The wheel `{url}` is missing Git LFS artifacts.", url = DistributionUrl(.0))]
     MissingWheelGitLfsArtifacts(SafeUrl, #[source] GitError),
     #[error("Failed to extract static metadata from `PKG-INFO`")]
     PkgInfo(#[source] uv_pypi_types::MetadataError),
@@ -156,7 +157,7 @@ pub enum Error {
     PyprojectToml(#[source] uv_pypi_types::MetadataError),
     #[error(transparent)]
     MetadataLowering(#[from] MetadataError),
-    #[error("Distribution not found at: {0}")]
+    #[error("Distribution not found at: {url}", url = DistributionUrl(.0))]
     NotFound(SafeUrl),
     #[error("Attempted to re-extract the source distribution for `{}`, but the {} hash didn't match. Run `{}` to clear the cache.", _0, _1, "uv cache clean".green())]
     CacheHeal(String, HashAlgorithm),
