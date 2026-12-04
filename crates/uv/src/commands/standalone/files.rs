@@ -121,8 +121,7 @@ impl Installation {
     pub(super) fn commit(
         &self,
         running: &Running,
-        staged: &Path,
-        install: &[Executable],
+        incoming: Option<(&Path, &[Executable])>,
         owned: &[Executable],
         write_receipt: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
@@ -133,8 +132,8 @@ impl Installation {
         let mut changes = Vec::new();
         let result = (|| {
             for &binary in Executable::ALL {
-                let replacing = install.contains(&binary);
-                if !replacing && !owned.contains(&binary) {
+                let source = incoming.filter(|(_, files)| files.contains(&binary));
+                if source.is_none() && !owned.contains(&binary) {
                     continue;
                 }
                 let path = self.directory.join(binary.name());
@@ -143,13 +142,13 @@ impl Installation {
                 if replaced {
                     changes.push((path.clone(), Some(previous)));
                 }
-                if !replacing {
+                let Some((staged, _)) = source else {
                     #[cfg(unix)]
                     if replaced {
                         fs_err::remove_file(path)?;
                     }
                     continue;
-                }
+                };
                 ensure!(
                     !replaced || owned.contains(&binary),
                     "The install receipt does not own `{}`",
@@ -213,27 +212,89 @@ fn back_up(path: &Path, previous: &Path) -> Result<bool> {
     Ok(true)
 }
 
+pub(super) fn installer_command(directory: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(directory.join(Executable::Uv.name()));
+    command.args(["--no-config", "--no-cache", "self", "install"]);
+    for (name, _) in std::env::vars_os() {
+        if name
+            .as_encoded_bytes()
+            .get(..3)
+            .is_some_and(|p| p.eq_ignore_ascii_case(b"UV_"))
+        {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
 #[cfg(windows)]
 const DISCARD: &[u8] = b"uv: committed installation\n";
 
 #[cfg(windows)]
 fn retire_backup(backup: TempDir, running: &Running) {
     let executable = backup.path().join(Executable::Uv.name());
-    // self-replace launches a copy of the image for deferred deletion. Only
-    // schedule the running uv itself, whose identity we captured before replacement.
-    if Handle::from_path(&executable).is_ok_and(|file| file == running.identity)
-        && let Err(err) = self_replace::self_delete_at(&executable)
-    {
-        tracing::debug!("Could not schedule executable deletion: {err}");
-    }
-    // Launchers may be waiting for this process. Retain their mapped images for
-    // cleanup on the next installation. Recovery copies never get this marker.
     let path = backup.keep();
     if let Err(err) = fs_err::write(path.join("discard"), DISCARD) {
         tracing::debug!("Could not mark executable backup for cleanup: {err}");
-    } else {
-        discard_backup(&path);
+        return;
     }
+    // Only the running image is trusted to launch a cleanup process.
+    if Handle::from_path(&executable).is_ok_and(|file| file == running.identity) {
+        if !discard_companions(&path) {
+            // A launcher may be waiting for this process to exit.
+            use std::os::windows::process::CommandExt;
+            use std::process::Stdio;
+            match installer_command(&path)
+                .arg("--clean-backup")
+                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                Ok(_) => return,
+                Err(err) => tracing::debug!("Could not spawn executable cleanup: {err}"),
+            }
+        }
+        if let Err(err) = self_replace::self_delete_at(&executable) {
+            tracing::debug!("Could not schedule executable deletion: {err}");
+        }
+    }
+    discard_backup(&path);
+}
+
+#[cfg(windows)]
+fn discard_companions(path: &Path) -> bool {
+    Executable::ALL
+        .iter()
+        .filter(|&&name| name != Executable::Uv)
+        .all(|name| match fs_err::remove_file(path.join(name.name())) {
+            Ok(()) => true,
+            Err(err) => err.kind() == io::ErrorKind::NotFound,
+        })
+}
+
+/// A launcher exits once the original uv process returns. For long-lived
+/// processes the marker enables another installation to retry cleanup.
+#[cfg(windows)]
+pub(super) async fn clean_backup() -> Result<()> {
+    use std::time::Duration;
+    let running = Running::current()?;
+    running.verify()?;
+    let path = &running.directory;
+    ensure!(
+        is_discardable(path),
+        "Expected a committed executable backup"
+    );
+    for _ in 0..100 {
+        if discard_companions(path) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    self_replace::self_delete_outside_path(path)?;
+    discard_backup(path);
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -251,23 +312,24 @@ fn discard_backup(path: &Path) {
 }
 
 #[cfg(windows)]
-fn discard_backups(directory: &Path) {
+fn is_discardable(path: &Path) -> bool {
     use std::os::windows::fs::MetadataExt;
+    // Skip reparse points, including directory junctions.
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with(BACKUP_PREFIX))
+        && fs_err::symlink_metadata(path)
+            .is_ok_and(|m| m.is_dir() && m.file_attributes() & 0x400 == 0)
+        && fs_err::read(path.join("discard")).ok().as_deref() == Some(DISCARD)
+}
 
+#[cfg(windows)]
+fn discard_backups(directory: &Path) {
     let Ok(entries) = fs_err::read_dir(directory) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        // Skip reparse points, including directory junctions.
-        if entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with(BACKUP_PREFIX)
-            && fs_err::symlink_metadata(&path)
-                .is_ok_and(|m| m.is_dir() && m.file_attributes() & 0x400 == 0)
-            && fs_err::read(path.join("discard")).ok().as_deref() == Some(DISCARD)
-        {
+        if is_discardable(&path) {
             discard_backup(&path);
         }
     }
@@ -293,8 +355,7 @@ mod tests {
         };
         let result = installation.commit(
             &running,
-            staged.path(),
-            Executable::ALL,
+            Some((staged.path(), Executable::ALL)),
             &[Executable::Uv],
             || {
                 assert_eq!(fs_err::read(&uv)?, b"new");

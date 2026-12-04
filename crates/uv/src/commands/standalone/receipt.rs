@@ -1,5 +1,7 @@
 //! Ownership records for standalone installations and migration from shared receipts.
 
+use std::collections::BTreeMap;
+use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
@@ -7,12 +9,15 @@ use anyhow::{Context, Result, ensure};
 use super::files::{Installation, Running};
 use semver::Version;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+
+use uv_pypi_types::Digest;
 
 use uv_fs::{LockedFile, LockedFileMode, Simplified};
 use uv_static::EnvVars;
 
 /// The executable names in uv release archives. Receipts use the platform's filename.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub(super) enum Executable {
     #[cfg_attr(not(windows), serde(rename = "uv"))]
     #[cfg_attr(windows, serde(rename = "uv.exe", alias = "uv"))]
@@ -50,6 +55,8 @@ pub(super) struct Receipt {
     install_prefix: PathBuf,
     #[serde(deserialize_with = "read_inventory")]
     binaries: Vec<Executable>,
+    /// Content digests distinguish managed executables from files replaced in-place.
+    checksums: Option<BTreeMap<Executable, Digest<32>>>,
     source: Source,
     version: Version,
     provider: Provider,
@@ -143,16 +150,39 @@ impl Source {
 }
 
 impl Receipt {
-    pub(super) fn new(directory: &Path, modify_path: bool) -> Result<Self> {
-        Self::with_source(directory, modify_path, Source::compiled()?)
+    pub(super) fn new(
+        directory: &Path,
+        staged: &Path,
+        binaries: &[Executable],
+        modify_path: bool,
+    ) -> Result<Self> {
+        Self::with_source(
+            directory,
+            staged,
+            binaries,
+            modify_path,
+            Source::compiled()?,
+        )
     }
 
-    fn with_source(directory: &Path, modify_path: bool, source: Source) -> Result<Self> {
+    fn with_source(
+        directory: &Path,
+        staged: &Path,
+        binaries: &[Executable],
+        modify_path: bool,
+        source: Source,
+    ) -> Result<Self> {
         let version = Version::parse(env!("CARGO_PKG_VERSION"))?;
         Ok(Self {
             install_prefix: directory.to_owned(),
             install_layout: Layout::Flat,
-            binaries: Executable::ALL.to_vec(),
+            binaries: binaries.to_vec(),
+            checksums: Some(
+                binaries
+                    .iter()
+                    .map(|&name| fingerprint(&staged.join(name.name())).map(|hash| (name, hash)))
+                    .collect::<io::Result<_>>()?,
+            ),
             source,
             provider: Provider::Uv {
                 version: version.clone(),
@@ -192,24 +222,8 @@ pub(super) const RECEIPT_NAME: &str = ".uv-receipt.json";
 /// Ask the verified distribution which receipt it consumes. A custom release or
 /// a downgrade can use the shared path regardless of the current uv version.
 async fn uses_shared_receipt(staged: &Path) -> Result<bool> {
-    let mut command = tokio::process::Command::new(staged.join(Executable::Uv.name()));
-    for (name, _) in std::env::vars_os() {
-        if name
-            .as_encoded_bytes()
-            .get(..3)
-            .is_some_and(|p| p.eq_ignore_ascii_case(b"UV_"))
-        {
-            command.env_remove(name);
-        }
-    }
-    let output = command
-        .args([
-            "--no-config",
-            "--no-cache",
-            "self",
-            "install",
-            "--print-receipt-name",
-        ])
+    let output = tokio::process::Command::from(super::files::installer_command(staged))
+        .arg("--print-receipt-name")
         .output()
         .await
         .context("Failed to run the downloaded uv")?;
@@ -400,8 +414,8 @@ impl Managed {
             );
         }
         anyhow::bail!(
-            "Self-update is only available for uv binaries installed via the standalone installation scripts.\n\n\
-             If you installed uv with pip, brew, or another package manager, update uv with `pip install --upgrade`, `brew upgrade`, or similar."
+            "No standalone installation receipt for `{}`. If uv was installed by a package manager, use it to manage uv.",
+            directory.simplified_display()
         )
     }
 
@@ -418,9 +432,55 @@ impl Managed {
         let receipts = Receipts::lock(self.directory(), shared).await?;
         ensure!(
             receipts.owned.contains(&self.path) && Receipt::read(&self.path)? == self.receipt,
-            "Installation changed while resolving the update"
+            "The installation changed while waiting for the lock"
         );
         Ok(receipts)
+    }
+
+    fn verify_for_removal(&self) -> Result<()> {
+        self.running.verify()?;
+        ensure!(
+            self.receipt.version == Version::parse(env!("CARGO_PKG_VERSION"))?,
+            "The install receipt identifies uv {}, but the running uv is {}",
+            self.receipt.version,
+            env!("CARGO_PKG_VERSION")
+        );
+        for &name in &self.receipt.binaries {
+            let path = self.directory().join(name.name());
+            let metadata = match fs_err::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(err) if name != Executable::Uv && err.kind() == io::ErrorKind::NotFound => {
+                    continue;
+                }
+                Err(err) => return Err(err.into()),
+            };
+            ensure!(
+                metadata.is_file(),
+                "Expected a regular file at `{}`",
+                path.simplified_display()
+            );
+            if let Some(hashes) = &self.receipt.checksums {
+                ensure!(
+                    hashes.get(&name) == Some(&fingerprint(&path)?),
+                    "Refusing to remove `{}`: the file has changed since installation",
+                    path.simplified_display()
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn uninstall(&self, dry_run: bool) -> Result<()> {
+        if dry_run {
+            return self.verify_for_removal();
+        }
+        let receipts = self.lock(false).await?;
+        self.verify_for_removal()?;
+        receipts
+            .installation
+            .commit(&self.running, None, &self.receipt.binaries, || {
+                receipts.commit(None)
+            })
     }
 
     pub(super) async fn replace(&self, staged: &Path, version: Version) -> Result<()> {
@@ -428,18 +488,18 @@ impl Managed {
         let shared = uses_shared_receipt(staged).await?;
         let receipts = self.lock(shared).await?;
         let receipt = Receipt {
-            binaries,
             version,
             ..Receipt::with_source(
                 self.directory().simplified(),
+                staged,
+                &binaries,
                 self.receipt.modify_path,
                 self.receipt.source.clone(),
             )?
         };
         receipts.installation.commit(
             &self.running,
-            staged,
-            &receipt.binaries,
+            Some((staged, &receipt.binaries)),
             &self.receipt.binaries,
             || receipts.commit(Some(&receipt)),
         )
@@ -480,4 +540,19 @@ fn archive_binaries(directory: &Path) -> Result<Vec<Executable>> {
         binaries.push(binary);
     }
     Ok(binaries)
+}
+
+fn fingerprint(path: &Path) -> io::Result<Digest<32>> {
+    let mut reader = io::BufReader::new(fs_err::File::open(path)?);
+    let mut hash = Sha256::new();
+    loop {
+        let bytes = reader.fill_buf()?;
+        let len = bytes.len();
+        if len == 0 {
+            break;
+        }
+        hash.update(bytes);
+        reader.consume(len);
+    }
+    Ok(Digest::from_bytes(hash.finalize().into()))
 }

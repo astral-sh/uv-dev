@@ -263,7 +263,18 @@ If you need to remove uv from your system, follow these steps:
         Before removing the binaries, you may want to remove any data that uv has stored. See the
         [storage reference](../reference/storage.md) for details on where uv stores data.
 
-2.  Remove the uv, uvx, and uvw binaries:
+2.  For a managed standalone installation, the following command removes the executables recorded in
+    the receipt and the receipt itself.
+
+    ```console
+    $ uv self uninstall
+    ```
+
+    Use `uv self uninstall --dry-run` to check the installation directory before removal. If you
+    installed uv with a package manager, use that package manager to remove it.
+
+    For an unmanaged standalone installation or an older version, remove the executables from their
+    installation directory. The commands below use the default location.
 
     === "macOS and Linux"
 

@@ -88,6 +88,11 @@ impl Options {
 }
 
 pub(crate) async fn install(args: SelfInstallArgs, printer: Printer) -> Result<ExitStatus> {
+    #[cfg(windows)]
+    if args.clean_backup {
+        files::clean_backup().await?;
+        return Ok(ExitStatus::Success);
+    }
     if args.print_receipt_name {
         writeln!(printer.stdout(), "{RECEIPT_NAME}")?;
         return Ok(ExitStatus::Success);
@@ -103,12 +108,18 @@ pub(crate) async fn install(args: SelfInstallArgs, printer: Printer) -> Result<E
     let receipts = Receipts::lock(&directory, false).await?;
     let installation = receipts.installation();
     let receipt = managed
-        .then(|| Receipt::new(installation.directory().simplified(), modify_path))
+        .then(|| {
+            Receipt::new(
+                installation.directory().simplified(),
+                staged.path(),
+                Executable::ALL,
+                modify_path,
+            )
+        })
         .transpose()?;
     installation.commit(
         &running,
-        staged.path(),
-        Executable::ALL,
+        Some((staged.path(), Executable::ALL)),
         Executable::ALL,
         || receipts.commit(receipt.as_ref()),
     )?;
@@ -121,6 +132,22 @@ pub(crate) async fn install(args: SelfInstallArgs, printer: Printer) -> Result<E
     if modify_path {
         shell::configure(directory.simplified(), printer)
             .context("Installed uv, but failed to configure the shell")?;
+    }
+    Ok(ExitStatus::Success)
+}
+
+pub(crate) async fn uninstall(dry_run: bool, printer: Printer) -> Result<ExitStatus> {
+    let install = receipt::Managed::current()?;
+    install.uninstall(dry_run).await?;
+    let path = install.directory();
+    let directory = path.simplified_display();
+    if dry_run {
+        writeln!(
+            printer.stderr_important(),
+            "Would uninstall uv from {directory}"
+        )?;
+    } else {
+        writeln!(printer.stderr(), "Uninstalled uv from {directory}")?;
     }
     Ok(ExitStatus::Success)
 }
