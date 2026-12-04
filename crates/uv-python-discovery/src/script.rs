@@ -258,13 +258,13 @@ impl ScriptInterpreter {
                 requires_python.as_ref(),
                 cache,
             ) {
-                Ok(()) => return Ok(Self::Environment(environment)),
+                Ok(()) => return Ok(Self::Environment(environment.select())),
                 Err(err) if keep_incompatible => {
                     warn_user!(
                         "Using incompatible environment (`{}`) due to `--no-sync` ({err})",
                         environment.root().user_display().cyan(),
                     );
-                    return Ok(Self::Environment(environment));
+                    return Ok(Self::Environment(environment.select()));
                 }
                 Err(err) => {
                     debug!("{err}");
@@ -274,7 +274,7 @@ impl ScriptInterpreter {
 
         let reporter = PythonDownloadReporter::single(printer);
 
-        let interpreter = PythonInstallation::find_or_download(
+        let interpreter = PythonInstallation::find_or_download_candidate(
             python_request.as_ref(),
             EnvironmentPreference::Any,
             python_preference,

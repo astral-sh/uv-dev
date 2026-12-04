@@ -305,7 +305,7 @@ pub async fn pip_compile(
         .await
     } else {
         // TODO(zanieb): The split here hints at a problem with the request abstraction; we should
-        // be able to use `PythonInstallation::find(...)` here.
+        // be able to use `PythonInstallation::find_or_download(...)` here.
         let request = if let Some(version) = python_version.as_ref() {
             // TODO(zanieb): We should consolidate `VersionRequest` and `PythonVersion`
             PythonRequest::Version(VersionRequest::try_from(version)?)

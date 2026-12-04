@@ -221,7 +221,7 @@ impl ProjectPythonRequest {
         reporter: &PythonDownloadReporter,
         install_mirrors: &PythonInstallMirrors,
     ) -> Result<CompatibleProjectPython, PythonSelectionError> {
-        let interpreter = PythonInstallation::find_or_download(
+        let interpreter = PythonInstallation::find_or_download_candidate(
             self.python_request.as_ref(),
             environment_preference,
             python_preference,

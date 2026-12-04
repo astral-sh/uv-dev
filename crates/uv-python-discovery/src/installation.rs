@@ -82,19 +82,8 @@ impl PythonInstallation {
         self.satisfies_preference(&preference)
     }
 
-    /// Find an installed [`PythonInstallation`].
-    ///
-    /// This is the standard interface for discovering a Python installation for creating
-    /// an environment. If interested in finding an existing environment, see
-    /// [`find_environment`] instead.
-    ///
-    /// Note we still require an [`EnvironmentPreference`] as this can either bypass virtual environments
-    /// or prefer them. In most cases, this should be [`EnvironmentPreference::OnlySystem`]
-    /// but if you want to allow an interpreter from a virtual environment if it satisfies the request,
-    /// then use [`EnvironmentPreference::Any`].
-    ///
-    /// See `find_python_installation` for implementation details.
-    pub fn find(
+    /// Find an installed candidate and check it for an outdated managed prerelease.
+    pub fn find_candidate(
         request: &PythonRequest,
         environments: EnvironmentPreference,
         preference: PythonPreference,
@@ -102,13 +91,37 @@ impl PythonInstallation {
         download_list: &ManagedPythonDownloadList,
         cache: &Cache,
     ) -> Result<Self, Error> {
-        let installation = Self::find_existing(request, environments, preference, arch, cache)?;
+        let installation =
+            Self::find_existing_candidate(request, environments, preference, arch, cache)?;
         installation.warn_if_outdated_prerelease(request, download_list);
         Ok(installation)
     }
 
-    /// Find an existing [`PythonInstallation`].
-    pub fn find_existing(
+    /// Select an existing [`PythonInstallation`] and report diagnostics for it.
+    pub async fn find_existing(
+        request: &PythonRequest,
+        environments: EnvironmentPreference,
+        preference: PythonPreference,
+        arch: Option<PythonArchitecture>,
+        cache: &Cache,
+        client_builder: &BaseClientBuilder<'_>,
+        python_downloads_json_url: Option<&str>,
+    ) -> Result<Self, Error> {
+        let installation =
+            Self::find_existing_candidate(request, environments, preference, arch, cache)?;
+        installation
+            .download_and_warn_if_outdated_prerelease(
+                request,
+                client_builder,
+                cache,
+                python_downloads_json_url,
+            )
+            .await?;
+        Ok(installation.select())
+    }
+
+    /// Find an existing [`PythonInstallation`] for inspection before selection.
+    pub fn find_existing_candidate(
         request: &PythonRequest,
         environments: EnvironmentPreference,
         preference: PythonPreference,
@@ -162,13 +175,40 @@ impl PythonInstallation {
                 python_downloads_json_url,
             )
             .await?;
-        Ok(installation)
+        Ok(installation.select())
     }
 
-    /// Find or fetch a [`PythonInstallation`].
-    ///
-    /// Unlike [`PythonInstallation::find`], if the required Python is not installed it will be installed automatically.
+    /// Select a matching [`PythonInstallation`], downloading it if allowed and needed.
     pub async fn find_or_download(
+        request: Option<&PythonRequest>,
+        environments: EnvironmentPreference,
+        preference: PythonPreference,
+        arch: Option<PythonArchitecture>,
+        python_downloads: PythonDownloads,
+        client_builder: &BaseClientBuilder<'_>,
+        cache: &Cache,
+        reporter: Option<&dyn Reporter>,
+        mirrors: PythonDownloadMirrors<'_>,
+        python_downloads_json_url: Option<&str>,
+    ) -> Result<Self, Error> {
+        Self::find_or_download_candidate(
+            request,
+            environments,
+            preference,
+            arch,
+            python_downloads,
+            client_builder,
+            cache,
+            reporter,
+            mirrors,
+            python_downloads_json_url,
+        )
+        .await
+        .map(Self::select)
+    }
+
+    /// Find or download a candidate [`PythonInstallation`] for inspection before selection.
+    pub async fn find_or_download_candidate(
         request: Option<&PythonRequest>,
         environments: EnvironmentPreference,
         preference: PythonPreference,
@@ -182,7 +222,9 @@ impl PythonInstallation {
     ) -> Result<Self, Error> {
         let request = request.unwrap_or(&PythonRequest::Default);
 
-        let err = match Self::find_existing(request, environments, preference, arch, cache) {
+        let existing =
+            Self::find_existing_candidate(request, environments, preference, arch, cache);
+        let err = match existing {
             Ok(installation) => {
                 installation
                     .download_and_warn_if_outdated_prerelease(
@@ -448,6 +490,12 @@ impl PythonInstallation {
         &self.interpreter
     }
 
+    /// Accept this installation for use and report its interpreter diagnostics.
+    #[must_use]
+    pub fn select(self) -> Self {
+        Self::new(self.source, Interpreter::select(self.interpreter))
+    }
+
     /// Consume the [`PythonInstallation`] and return the [`Interpreter`].
     pub fn into_interpreter(self) -> Interpreter {
         self.interpreter
@@ -541,7 +589,7 @@ impl PythonInstallation {
     ///
     /// Avoids loading the Python download list unless the discovered interpreter could require
     /// the warning.
-    pub async fn download_and_warn_if_outdated_prerelease(
+    async fn download_and_warn_if_outdated_prerelease(
         &self,
         request: &PythonRequest,
         client_builder: &BaseClientBuilder<'_>,
@@ -668,8 +716,8 @@ impl PythonInstallation {
 
 /// Find a [`PythonEnvironment`] matching the given request and preference.
 ///
-/// If looking for a Python interpreter to create a new environment, use [`PythonInstallation::find`]
-/// instead.
+/// To select an interpreter for a new environment, use [`PythonInstallation::find_existing`]
+/// or [`PythonInstallation::find_or_download`].
 pub fn find_environment(
     request: &PythonRequest,
     preference: EnvironmentPreference,
@@ -688,6 +736,6 @@ pub fn find_environment(
             }
         };
     Ok(PythonEnvironment::from_interpreter(
-        installation.into_interpreter(),
+        installation.select().into_interpreter(),
     ))
 }

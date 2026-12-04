@@ -599,6 +599,19 @@ impl TestContext {
         self
     }
 
+    /// Ignore the eMudhra advisory in tests that require an older interpreter.
+    #[must_use]
+    pub fn with_filtered_emudhra_warning(self) -> Self {
+        self.with_filter((
+            concat!(
+                r"(?m)^(?:\n?----- stderr -----\n",
+                r"(?:warning: CPython [^\r\n]+ \(CVE-2026-115557\)\.[^\r\n]*\r?\n)+\z|",
+                r"warning: CPython [^\r\n]+ \(CVE-2026-115557\)\.[^\r\n]*\r?\n)",
+            ),
+            "",
+        ))
+    }
+
     /// Adds a filter for platform-specific errors when a file is not executable.
     #[inline]
     #[must_use]
@@ -2291,9 +2304,8 @@ fn python_installations_for_versions(
     Ok(python_versions
         .iter()
         .map(|python_version| {
-            // Fixtures do not need warnings about outdated prereleases. Using
-            // `find_existing` saves loading the download catalog in each test process.
-            if let Ok(python) = PythonInstallation::find_existing(
+            // Looking up test fixtures can skip loading the download catalog.
+            if let Ok(python) = PythonInstallation::find_existing_candidate(
                 &PythonRequest::parse(python_version),
                 EnvironmentPreference::OnlySystem,
                 PythonPreference::Managed,

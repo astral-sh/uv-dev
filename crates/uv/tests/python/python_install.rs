@@ -19,7 +19,7 @@ use predicates::prelude::predicate;
 use tracing::debug;
 #[cfg(unix)]
 use uv_test::assert_link_target;
-use uv_test::{LATEST_PYTHON_3_12, assert_path_missing, uv_snapshot};
+use uv_test::{LATEST_PYTHON_3_12, LATEST_PYTHON_3_13, assert_path_missing, uv_snapshot};
 
 use uv_fs::Simplified;
 use uv_python_managed::platform_key_from_env;
@@ -2970,8 +2970,10 @@ fn install_managed_venv_allow_existing() {
 #[test]
 fn install_transparent_patch_upgrade_uv_venv() {
     let context = uv_test::test_context_with_versions!(&["3.13"])
+        .with_filtered_emudhra_warning()
         .with_filtered_python_keys()
         .with_filtered_exe_suffix()
+        .with_filtered_latest_python_versions()
         .with_managed_python_dirs()
         .with_filtered_python_install_bin();
 
@@ -3019,11 +3021,11 @@ fn install_transparent_patch_upgrade_uv_venv() {
     );
 
     // Install a higher patch version.
-    uv_snapshot!(context.filters(), context.python_install().arg("--preview").arg("3.12.11"), @"
+    uv_snapshot!(context.filters(), context.python_install().arg("--preview").arg(LATEST_PYTHON_3_12), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Installed Python 3.12.11 in [TIME]
-     + cpython-3.12.11-[PLATFORM] (python3.12)
+    Installed Python 3.12.[LATEST] in [TIME]
+     + cpython-3.12.[LATEST]-[PLATFORM] (python3.12)
     "
     );
 
@@ -3031,7 +3033,7 @@ fn install_transparent_patch_upgrade_uv_venv() {
     uv_snapshot!(context.filters(), context.run().arg("python").arg("--version"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Python 3.12.11
+    Python 3.12.[LATEST]
     "
     );
 
@@ -3048,7 +3050,7 @@ fn install_transparent_patch_upgrade_uv_venv() {
     uv_snapshot!(context.filters(), context.run().arg("python").arg("--version"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Python 3.12.11
+    Python 3.12.[LATEST]
     "
     );
 }
@@ -3060,16 +3062,17 @@ fn install_multiple_patches() {
     let context = uv_test::test_context_with_versions!(&[])
         .with_filtered_python_keys()
         .with_filtered_exe_suffix()
+        .with_filtered_latest_python_versions()
         .with_managed_python_dirs()
         .with_filtered_python_install_bin();
 
     // Install 3.12 patches in ascending order list
-    uv_snapshot!(context.filters(), context.python_install().arg("--preview").arg("3.12.9").arg("3.12.11"), @"
+    uv_snapshot!(context.filters(), context.python_install().arg("--preview").arg("3.12.9").arg(LATEST_PYTHON_3_12), @"
     exit_code: 0 (success)
     ----- stderr -----
     Installed 2 versions in [TIME]
      + cpython-3.12.9-[PLATFORM]
-     + cpython-3.12.11-[PLATFORM] (python3.12)
+     + cpython-3.12.[LATEST]-[PLATFORM] (python3.12)
     "
     );
 
@@ -3078,7 +3081,7 @@ fn install_multiple_patches() {
         .arg(context.venv.as_os_str()), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.12.11
+    Using CPython 3.12.[LATEST]
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -3088,29 +3091,29 @@ fn install_multiple_patches() {
     uv_snapshot!(context.filters(), context.run().arg("python").arg("--version"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Python 3.12.11
+    Python 3.12.[LATEST]
     "
     );
 
     // Remove the original virtual environment
     fs_err::remove_dir_all(&context.venv).unwrap();
 
-    // Install 3.10 patches in descending order list
-    uv_snapshot!(context.filters(), context.python_install().arg("--preview").arg("3.10.17").arg("3.10.16"), @"
+    // Install 3.13 patches in descending order list
+    uv_snapshot!(context.filters(), context.python_install().arg("--preview").arg(LATEST_PYTHON_3_13).arg("3.13.0"), @"
     exit_code: 0 (success)
     ----- stderr -----
     Installed 2 versions in [TIME]
-     + cpython-3.10.16-[PLATFORM]
-     + cpython-3.10.17-[PLATFORM] (python3.10)
+     + cpython-3.13.0-[PLATFORM]
+     + cpython-3.13.[LATEST]-[PLATFORM] (python3.13)
     "
     );
 
-    // Create a virtual environment on 3.10.
-    uv_snapshot!(context.filters(), context.venv().arg("-p").arg("3.10")
+    // Create a virtual environment on 3.13.
+    uv_snapshot!(context.filters(), context.venv().arg("-p").arg("3.13")
         .arg(context.venv.as_os_str()), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.10.17
+    Using CPython 3.13.[LATEST]
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -3120,7 +3123,7 @@ fn install_multiple_patches() {
     uv_snapshot!(context.filters(), context.run().arg("python").arg("--version"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Python 3.10.17
+    Python 3.13.[LATEST]
     "
     );
 }
@@ -3130,19 +3133,21 @@ fn install_multiple_patches() {
 #[test]
 fn uninstall_highest_patch() {
     let context = uv_test::test_context_with_versions!(&[])
+        .with_filtered_emudhra_warning()
         .with_filtered_python_keys()
         .with_filtered_exe_suffix()
+        .with_filtered_latest_python_versions()
         .with_managed_python_dirs()
         .with_filtered_python_install_bin();
 
-    // Install patches in ascending order list
-    uv_snapshot!(context.filters(), context.python_install().arg("--preview").arg("3.12.11").arg("3.12.9").arg("3.12.8"), @"
+    // Install three patch versions.
+    uv_snapshot!(context.filters(), context.python_install().arg("--preview").arg(LATEST_PYTHON_3_12).arg("3.12.9").arg("3.12.8"), @"
     exit_code: 0 (success)
     ----- stderr -----
     Installed 3 versions in [TIME]
      + cpython-3.12.8-[PLATFORM]
      + cpython-3.12.9-[PLATFORM]
-     + cpython-3.12.11-[PLATFORM] (python3.12)
+     + cpython-3.12.[LATEST]-[PLATFORM] (python3.12)
     "
     );
 
@@ -3150,7 +3155,7 @@ fn uninstall_highest_patch() {
         .arg(context.venv.as_os_str()), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.12.11
+    Using CPython 3.12.[LATEST]
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -3159,17 +3164,17 @@ fn uninstall_highest_patch() {
     uv_snapshot!(context.filters(), context.run().arg("python").arg("--version"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Python 3.12.11
+    Python 3.12.[LATEST]
     "
     );
 
     // Uninstall the highest patch version
-    uv_snapshot!(context.filters(), context.python_uninstall().arg("--preview").arg("3.12.11"), @"
+    uv_snapshot!(context.filters(), context.python_uninstall().arg("--preview").arg(LATEST_PYTHON_3_12), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Searching for Python versions matching: Python 3.12.11
-    Uninstalled Python 3.12.11 in [TIME]
-     - cpython-3.12.11-[PLATFORM] (python3.12)
+    Searching for Python versions matching: Python 3.12.[LATEST]
+    Uninstalled Python 3.12.[LATEST] in [TIME]
+     - cpython-3.12.[LATEST]-[PLATFORM] (python3.12)
     "
     );
 
@@ -3188,6 +3193,7 @@ fn uninstall_highest_patch() {
 #[test]
 fn install_no_transparent_upgrade_with_venv_patch_specification() {
     let context = uv_test::test_context_with_versions!(&["3.13"])
+        .with_filtered_emudhra_warning()
         .with_filtered_python_keys()
         .with_filtered_exe_suffix()
         .with_managed_python_dirs()
@@ -3242,8 +3248,10 @@ fn install_no_transparent_upgrade_with_venv_patch_specification() {
 #[test]
 fn install_transparent_patch_upgrade_venv_module() {
     let context = uv_test::test_context_with_versions!(&[])
+        .with_filtered_emudhra_warning()
         .with_filtered_python_keys()
         .with_filtered_exe_suffix()
+        .with_filtered_latest_python_versions()
         .with_managed_python_dirs()
         .with_filtered_python_install_bin();
 
@@ -3278,11 +3286,11 @@ fn install_transparent_patch_upgrade_venv_module() {
     );
 
     // Install a higher patch version
-    uv_snapshot!(context.filters(), context.python_install().arg("--preview").arg("3.12.11"), @"
+    uv_snapshot!(context.filters(), context.python_install().arg("--preview").arg(LATEST_PYTHON_3_12), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Installed Python 3.12.11 in [TIME]
-     + cpython-3.12.11-[PLATFORM] (python3.12)
+    Installed Python 3.12.[LATEST] in [TIME]
+     + cpython-3.12.[LATEST]-[PLATFORM] (python3.12)
     "
     );
 
@@ -3290,7 +3298,7 @@ fn install_transparent_patch_upgrade_venv_module() {
     uv_snapshot!(context.filters(), context.run().arg("python").arg("--version"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Python 3.12.11
+    Python 3.12.[LATEST]
     "
     );
 }
@@ -3300,16 +3308,18 @@ fn install_transparent_patch_upgrade_venv_module() {
 #[test]
 fn install_lower_patch_automatically() {
     let context = uv_test::test_context_with_versions!(&[])
+        .with_filtered_emudhra_warning()
         .with_filtered_python_keys()
         .with_filtered_exe_suffix()
+        .with_filtered_latest_python_versions()
         .with_managed_python_dirs()
         .with_filtered_python_install_bin();
 
-    uv_snapshot!(context.filters(), context.python_install().arg("--preview").arg("3.12.11"), @"
+    uv_snapshot!(context.filters(), context.python_install().arg("--preview").arg(LATEST_PYTHON_3_12), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Installed Python 3.12.11 in [TIME]
-     + cpython-3.12.11-[PLATFORM] (python3.12)
+    Installed Python 3.12.[LATEST] in [TIME]
+     + cpython-3.12.[LATEST]-[PLATFORM] (python3.12)
     "
     );
 
@@ -3317,7 +3327,7 @@ fn install_lower_patch_automatically() {
         .arg(context.venv.as_os_str()), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.12.11
+    Using CPython 3.12.[LATEST]
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -3346,7 +3356,7 @@ fn install_lower_patch_automatically() {
     uv_snapshot!(context.filters(), context.run().arg("python").arg("--version"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Python 3.12.11
+    Python 3.12.[LATEST]
     "
     );
 }
@@ -3356,21 +3366,22 @@ fn uninstall_last_patch() {
     let context = uv_test::test_context_with_versions!(&[])
         .with_filtered_python_keys()
         .with_filtered_exe_suffix()
+        .with_filtered_latest_python_versions()
         .with_managed_python_dirs()
         .with_filtered_virtualenv_bin();
 
-    uv_snapshot!(context.filters(), context.python_install().arg("--preview").arg("3.10.17"), @"
+    uv_snapshot!(context.filters(), context.python_install().arg("--preview").arg(LATEST_PYTHON_3_12), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Installed Python 3.10.17 in [TIME]
-     + cpython-3.10.17-[PLATFORM] (python3.10)
+    Installed Python 3.12.[LATEST] in [TIME]
+     + cpython-3.12.[LATEST]-[PLATFORM] (python3.12)
     "
     );
 
-    uv_snapshot!(context.filters(), context.venv().arg("-p").arg("3.10"), @"
+    uv_snapshot!(context.filters(), context.venv().arg("-p").arg("3.12"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.10.17
+    Using CPython 3.12.[LATEST]
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -3379,16 +3390,16 @@ fn uninstall_last_patch() {
     uv_snapshot!(context.filters(), context.run().arg("python").arg("--version"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Python 3.10.17
+    Python 3.12.[LATEST]
     "
     );
 
-    uv_snapshot!(context.filters(), context.python_uninstall().arg("--preview").arg("3.10.17"), @"
+    uv_snapshot!(context.filters(), context.python_uninstall().arg("--preview").arg(LATEST_PYTHON_3_12), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Searching for Python versions matching: Python 3.10.17
-    Uninstalled Python 3.10.17 in [TIME]
-     - cpython-3.10.17-[PLATFORM] (python3.10)
+    Searching for Python versions matching: Python 3.12.[LATEST]
+    Uninstalled Python 3.12.[LATEST] in [TIME]
+     - cpython-3.12.[LATEST]-[PLATFORM] (python3.12)
     "
     );
 
@@ -3693,6 +3704,7 @@ fn python_install_build_version() {
     use uv_python_managed::platform_key_from_env;
 
     let context = uv_test::test_context_with_versions!(&[])
+        .with_filtered_emudhra_warning()
         .with_filtered_python_keys()
         .with_managed_python_dirs()
         .with_filtered_python_sources()

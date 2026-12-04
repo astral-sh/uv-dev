@@ -13458,7 +13458,7 @@ fn repeated_index_cli_reversed() -> Result<()> {
 
 #[test]
 fn add_with_build_constraints() -> Result<()> {
-    let context = uv_test::test_context!("3.9");
+    let context = uv_test::test_context!("3.11");
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(indoc! {r#"
@@ -13472,16 +13472,16 @@ fn add_with_build_constraints() -> Result<()> {
     build-constraint-dependencies = ["setuptools==1"]
     "#})?;
 
-    uv_snapshot!(context.filters(), context.add().arg("requests==1.2"), @"
+    uv_snapshot!(context.filters(), context.add().arg("future==0.18.3"), @"
     exit_code: 1 (failure)
     ----- stderr -----
     error: Failed to add dependencies
-      cause: Failed to download and build `requests==1.2.0`
+      cause: Failed to download and build `future==0.18.3`
       cause: Failed to resolve requirements from `setup.py` build
       cause: No solution found when resolving: `setuptools>=40.8.0`
       cause: Because you require setuptools>=40.8.0 and setuptools==1, we can conclude that your requirements are unsatisfiable.
 
-    hint: `requests` (v1.2.0) was included because `project` (v0.1.0) depends on `requests==1.2`
+    hint: `future` (v0.18.3) was included because `project` (v0.1.0) depends on `future==0.18.3`
 
     hint: If you want to add the package regardless of the failed resolution, provide the `--frozen` flag to skip locking and syncing
     ");
@@ -13498,13 +13498,13 @@ fn add_with_build_constraints() -> Result<()> {
     build-constraint-dependencies = ["setuptools>=40"]
     "#})?;
 
-    uv_snapshot!(context.filters(), context.add().arg("requests==1.2"), @"
+    uv_snapshot!(context.filters(), context.add().arg("future==0.18.3"), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 2 packages in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
-     + requests==1.2.0
+     + future==0.18.3
     ");
 
     Ok(())

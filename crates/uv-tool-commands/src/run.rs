@@ -318,7 +318,7 @@ pub async fn run(
 
     let explicit_from = from.is_some();
     let (from, environment) = match result {
-        Ok(resolution) => resolution,
+        Ok((from, environment)) => (from, environment.select()),
         Err(
             err @ (ToolError::Resolve(_)
             | ToolError::Environment(
@@ -821,7 +821,7 @@ async fn get_or_create_environment(
     .python_request;
 
     // Discover an interpreter.
-    let interpreter = PythonInstallation::find_or_download(
+    let interpreter = PythonInstallation::find_or_download_candidate(
         python_request.as_ref(),
         EnvironmentPreference::OnlySystem,
         python_preference,

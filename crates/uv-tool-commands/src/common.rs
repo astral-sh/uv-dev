@@ -702,7 +702,7 @@ pub(super) async fn refine_interpreter(
 
     debug!("Refining interpreter with: {requires_python_request}");
 
-    let interpreter = PythonInstallation::find_or_download(
+    let interpreter = PythonInstallation::find_or_download_candidate(
         Some(&requires_python_request),
         EnvironmentPreference::OnlySystem,
         python_preference,
