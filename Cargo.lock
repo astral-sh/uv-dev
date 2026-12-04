@@ -6172,6 +6172,7 @@ dependencies = [
  "uv-client",
  "uv-configuration",
  "uv-distribution-types",
+ "uv-fs",
  "uv-install-wheel",
  "uv-normalize",
  "uv-pep440",

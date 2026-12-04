@@ -2259,6 +2259,28 @@ fn version_get_missing_with_hint() -> Result<()> {
     Ok(())
 }
 
+/// A shell can remain in a directory after it has been deleted.
+#[cfg(unix)]
+#[test]
+fn self_version_deleted_working_directory() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let directory = context.temp_dir.child("deleted");
+    directory.create_dir_all()?;
+    let mut command = context.external_command("sh");
+    command
+        .current_dir(&directory)
+        .args(["-c", r#"rmdir ../deleted && exec "$@""#, "sh"])
+        .arg(uv_test::get_bin!())
+        .args(["self", "version"]);
+    uv_snapshot!(context.filters(), &mut command, @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to determine the current working directory
+      cause: No such file or directory (os error 2)
+    ");
+    Ok(())
+}
+
 // `uv self version`
 // (also setup a honeypot project and make sure it's not used)
 #[test]

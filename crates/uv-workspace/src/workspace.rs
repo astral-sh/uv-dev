@@ -19,7 +19,7 @@ use tracing::{debug, trace, warn};
 use uv_cache::Cache;
 use uv_configuration::{ActiveEnvironment, DependencyGroupsWithDefaults, ExcludeDependency};
 use uv_distribution_types::{Index, MinimumLibcVersion, Requirement, RequirementSource};
-use uv_fs::{CWD, Simplified, normalize_path, read_venv_redirect};
+use uv_fs::{Simplified, normalize_path, read_venv_redirect};
 use uv_macros::DebugNoInline;
 use uv_normalize::{DEV_DEPENDENCIES, DefaultGroups, GroupName, PackageName};
 use uv_once_map::OnceMap;
@@ -48,7 +48,10 @@ pub enum ProjectEnvironmentSelection {
 
 impl ProjectEnvironmentSelection {
     /// Select the project environment for a workspace rooted at `install_path`.
-    pub fn from_install_path(install_path: &Path, active: ActiveEnvironment) -> Self {
+    pub fn from_install_path(
+        install_path: &Path,
+        active: ActiveEnvironment,
+    ) -> std::io::Result<Self> {
         /// Resolve the `UV_PROJECT_ENVIRONMENT` value, if any.
         fn from_project_environment_variable(install_path: &Path) -> Option<PathBuf> {
             let value = std::env::var_os(EnvVars::UV_PROJECT_ENVIRONMENT)?;
@@ -63,21 +66,6 @@ impl ProjectEnvironmentSelection {
             })
         }
 
-        /// Resolve the `VIRTUAL_ENV` variable, if any.
-        fn from_virtual_env_variable() -> Option<PathBuf> {
-            let value = std::env::var_os(EnvVars::VIRTUAL_ENV)?;
-            if value.is_empty() {
-                return None;
-            }
-            let path = PathBuf::from(value);
-            Some(if path.is_absolute() {
-                path
-            } else {
-                // Unlike `UV_PROJECT_ENVIRONMENT`, resolve this against the current directory.
-                CWD.join(path)
-            })
-        }
-
         let selection = from_project_environment_variable(install_path)
             .map(Self::Override)
             .unwrap_or(Self::Default);
@@ -85,7 +73,7 @@ impl ProjectEnvironmentSelection {
             .explicit_path()
             .map_or_else(|| install_path.join(".venv"), Path::to_path_buf);
 
-        if let Some(from_virtual_env) = from_virtual_env_variable() {
+        if let Some(from_virtual_env) = active.path()? {
             let matches_project =
                 uv_fs::is_same_file_allow_missing(&from_virtual_env, &project_environment_path)
                     .unwrap_or(false)
@@ -102,7 +90,7 @@ impl ProjectEnvironmentSelection {
                             project_environment_path.user_display()
                         );
                     }
-                    return Self::Active(from_virtual_env);
+                    return Ok(Self::Active(from_virtual_env));
                 }
                 ActiveEnvironment::Ignore => {}
                 ActiveEnvironment::Warn if !matches_project => {
@@ -120,7 +108,7 @@ impl ProjectEnvironmentSelection {
             );
         }
 
-        selection
+        Ok(selection)
     }
 
     /// Returns `true` if the workspace's default project environment was selected.
@@ -1067,7 +1055,10 @@ impl Workspace {
     /// If `active` is [`ActiveEnvironment::Prefer`], the `VIRTUAL_ENV` variable will be preferred.
     /// If it is [`ActiveEnvironment::Ignore`], warnings about mismatches between the active
     /// environment and the project environment will be silenced.
-    pub fn environment_selection(&self, active: ActiveEnvironment) -> ProjectEnvironmentSelection {
+    pub fn environment_selection(
+        &self,
+        active: ActiveEnvironment,
+    ) -> std::io::Result<ProjectEnvironmentSelection> {
         ProjectEnvironmentSelection::from_install_path(&self.install_path, active)
     }
 
@@ -1228,19 +1219,14 @@ impl Workspace {
         // Avoid reading a `pyproject.toml` more than once.
         let mut seen = FxHashSet::default();
 
-        let external_cache_root = options
-            .stop_discovery_at
-            .is_none()
-            .then(|| {
-                // We may receive an uninitialized cache with a relative cache root.
-                let cache_root = if cache.root().is_absolute() {
-                    cache.root().to_path_buf()
-                } else {
-                    CWD.join(cache.root())
-                };
-                normalize_path(&cache_root).into_owned()
-            })
-            .filter(|cache_root| !workspace_root.starts_with(cache_root));
+        // We may receive an uninitialized cache with a relative cache root.
+        let external_cache_root = if options.stop_discovery_at.is_none() {
+            let cache_root = uv_fs::absolute_path(cache.root())?;
+            Some(normalize_path(&cache_root).into_owned())
+        } else {
+            None
+        }
+        .filter(|cache_root| !workspace_root.starts_with(cache_root));
 
         // Add the project at the workspace root, if it exists and if it's distinct from the current
         // project. If it is the current project, it is added as such in the next step.
@@ -1914,11 +1900,7 @@ async fn find_workspace(
 ) -> Result<Option<(PathBuf, ToolUvWorkspace, PyProjectToml)>, WorkspaceError> {
     let external_cache_root = if options.stop_discovery_at.is_none() {
         // We may receive an uninitialized cache with a relative cache root.
-        let cache_root = if cache.root().is_absolute() {
-            cache.root().to_path_buf()
-        } else {
-            CWD.join(cache.root())
-        };
+        let cache_root = uv_fs::absolute_path(cache.root())?;
         Some(normalize_path(&cache_root).into_owned())
     } else {
         None
