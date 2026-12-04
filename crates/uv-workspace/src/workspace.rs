@@ -315,6 +315,17 @@ impl WorkspaceError {
     }
 
     pub(crate) fn diagnostic(&self) -> Option<Diagnostic<'_>> {
+        if let WorkspaceErrorKind::Toml(_, error) = self.as_ref()
+            && matches!(
+                error.as_ref(),
+                PyprojectTomlError::Source {
+                    diagnostic: Some(_),
+                    ..
+                }
+            )
+        {
+            return Some(Diagnostic::context());
+        }
         self.diagnostic
             .as_deref()
             .map(DuplicatePackageDiagnostic::diagnostic)

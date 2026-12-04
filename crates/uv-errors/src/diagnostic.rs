@@ -52,8 +52,7 @@ impl<'a> Diagnostic<'a> {
     ///
     /// All hints are rendered after the complete error chain, grouped by [`HintOrdering`].
     #[must_use]
-    #[cfg(test)]
-    pub(crate) fn with_hints(mut self, hints: Hints<'a>) -> Self {
+    pub fn with_hints(mut self, hints: Hints<'a>) -> Self {
         self.hints.extend(hints);
         self
     }

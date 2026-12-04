@@ -13,6 +13,7 @@ use uv_distribution_types::{
     Index, IndexCredentialsError, IndexLocations, IndexMetadata, IndexName, Origin, ProxyIndex,
     ProxyIndexUpstream, Requirement, RequirementScope, RequirementSource,
 };
+use uv_errors::SourceSnippet;
 use uv_fs::{Simplified, normalize_absolute_path, normalize_path};
 use uv_git_types::{GitLfs, GitReference, GitUrl, GitUrlParseError};
 use uv_macros::DebugNoInline;
@@ -29,6 +30,7 @@ use uv_workspace::pyproject::{PyProjectToml, Source, Sources, WorkspaceReference
 use uv_workspace::{DiscoveryOptions, Workspace, WorkspaceCache, WorkspaceError};
 
 use crate::metadata::GitWorkspaceMember;
+use crate::source_diagnostics::{SourceOccurrence, source_reference};
 
 #[derive(Debug, Clone)]
 pub struct LoweredRequirement(Requirement);
@@ -49,8 +51,7 @@ impl LoweredRequirement {
         requirement: uv_pep508::Requirement<VerbatimParsedUrl>,
         project_name: Option<&'data PackageName>,
         project_dir: &'data Path,
-        project_sources: &'data BTreeMap<PackageName, Sources>,
-        project_indexes: &'data [Index],
+        manifest: &'data PyProjectToml,
         extra: Option<&ExtraName>,
         group: Option<&GroupName>,
         locations: &'data IndexLocations,
@@ -62,7 +63,10 @@ impl LoweredRequirement {
         credentials_cache: &'data CredentialsCache,
     ) -> impl Iterator<Item = Result<Self, LoweringError>> + use<'data> + 'data {
         // Identify the source from the `tool.uv.sources` table.
-        let (sources, origin) = if let Some(source) = project_sources.get(&requirement.name) {
+        let (sources, origin) = if let Some(source) = manifest
+            .sources()
+            .and_then(|sources| sources.get(&requirement.name))
+        {
             (Some(source), RequirementOrigin::Project)
         } else if let Some(source) = workspace.sources().get(&requirement.name) {
             (Some(source), RequirementOrigin::Workspace)
@@ -72,9 +76,11 @@ impl LoweredRequirement {
 
         // If the source only applies to a given extra or dependency group, filter it out.
         let sources = sources.map(|sources| {
+            let count = sources.iter().count();
             sources
                 .iter()
-                .filter(|source| {
+                .enumerate()
+                .filter(|(_, source)| {
                     if let Some(target) = source.extra()
                         && extra != Some(target)
                     {
@@ -89,8 +95,8 @@ impl LoweredRequirement {
 
                     true
                 })
-                .cloned()
-                .collect::<Sources>()
+                .map(|(index, source)| (SourceOccurrence { index, count }, source))
+                .collect::<Vec<_>>()
         });
 
         // If you use a package that's part of the workspace...
@@ -106,7 +112,7 @@ impl LoweredRequirement {
                     )));
                 };
 
-                for source in sources.iter() {
+                for (_, source) in sources {
                     match source {
                         Source::Git { .. } => {
                             return Either::Left(std::iter::once(Err(
@@ -168,7 +174,7 @@ impl LoweredRequirement {
         let remaining = {
             // Determine the space covered by the sources.
             let mut total = MarkerTree::FALSE;
-            for source in sources.iter() {
+            for (_, source) in &sources {
                 total = total.or(source.marker());
             }
 
@@ -183,10 +189,36 @@ impl LoweredRequirement {
         };
 
         Either::Right(
-            join_all(sources.into_iter().map(|source| {
+            join_all(sources.into_iter().map(|(occurrence, original_source)| {
                 let requirement = &requirement;
                 async move {
-                    let (source, mut marker) = match source {
+                    let locate = |mut error: LoweringError| {
+                        if let LoweringError::MissingIndex { diagnostic, .. }
+                        | LoweringError::UndeclaredWorkspacePackage { diagnostic, .. } =
+                            &mut error
+                        {
+                            let (pyproject_dir, pyproject) = match origin {
+                                RequirementOrigin::Project => (project_dir, manifest),
+                                RequirementOrigin::Script => {
+                                    unreachable!("workspace lowering has a project origin")
+                                }
+                                RequirementOrigin::Workspace => (
+                                    workspace.install_path().as_path(),
+                                    workspace.pyproject_toml(),
+                                ),
+                            };
+                            *diagnostic = source_reference(
+                                pyproject_dir,
+                                pyproject,
+                                &requirement.name,
+                                occurrence,
+                                original_source,
+                            )
+                            .map(Box::new);
+                        }
+                        error
+                    };
+                    let (source, mut marker) = match original_source.clone() {
                         Source::Git {
                             git,
                             subdirectory,
@@ -264,12 +296,13 @@ impl LoweredRequirement {
                                 requirement,
                                 index,
                                 origin,
-                                project_indexes.iter().chain(workspace.indexes()),
+                                manifest.indexes().iter().chain(workspace.indexes()),
                                 project_proxies,
                                 locations,
                                 conflict,
                                 credentials_cache,
-                            )?;
+                            )
+                            .map_err(locate)?;
                             (source, marker)
                         }
                         Source::Workspace {
@@ -291,7 +324,8 @@ impl LoweredRequirement {
                                 cache,
                                 workspace_cache,
                             )
-                            .await?;
+                            .await
+                            .map_err(locate)?;
                             (source, marker)
                         }
                     };
@@ -546,9 +580,12 @@ pub enum LoweringError {
     )]
     NonWorkspaceSource(PackageName, SourceKind),
     #[error(
-        "`{0}` references a workspace in `tool.uv.sources` (e.g., `{0} = {{ workspace = true }}`), but is not a workspace member"
+        "`{package}` references a workspace in `tool.uv.sources` (e.g., `{package} = {{ workspace = true }}`), but is not a workspace member"
     )]
-    UndeclaredWorkspacePackage(PackageName),
+    UndeclaredWorkspacePackage {
+        package: PackageName,
+        diagnostic: Option<Box<SourceSnippet<'static>>>,
+    },
     #[error(
         "`{0}` is included as a workspace member, but does not use `workspace = true` in `tool.uv.sources`"
     )]
@@ -562,6 +599,7 @@ pub enum LoweringError {
         package: PackageName,
         index: IndexName,
         hint: Option<String>,
+        diagnostic: Option<Box<SourceSnippet<'static>>>,
     },
     #[error("Package `{package}` references proxy index `{index}` in `tool.uv.sources`")]
     ProxyIndexSource {
@@ -828,6 +866,7 @@ fn registry_source<'a>(
             package: requirement.name.clone(),
             index: name,
             hint,
+            diagnostic: None,
         });
     };
     if let Some(credentials) = index.credentials()? {
@@ -880,7 +919,10 @@ async fn workspace_source(
         WorkspaceReference::Bool(true) => {
             let workspace = current_workspace.ok_or(LoweringError::WorkspaceMember)?;
             let member = workspace.packages().get(&requirement.name).ok_or_else(|| {
-                LoweringError::UndeclaredWorkspacePackage(requirement.name.clone())
+                LoweringError::UndeclaredWorkspacePackage {
+                    package: requirement.name.clone(),
+                    diagnostic: None,
+                }
             })?;
 
             let value = workspace.required_members().get(&requirement.name);
@@ -926,8 +968,9 @@ async fn workspace_source(
             let member = target_workspace
                 .packages()
                 .get(&requirement.name)
-                .ok_or_else(|| {
-                    LoweringError::UndeclaredWorkspacePackage(requirement.name.clone())
+                .ok_or_else(|| LoweringError::UndeclaredWorkspacePackage {
+                    package: requirement.name.clone(),
+                    diagnostic: None,
                 })?;
 
             let is_package = member.pyproject_toml().is_package(false);

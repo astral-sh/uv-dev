@@ -377,8 +377,11 @@ fn compile_pyproject_toml_eager_validation() -> Result<()> {
         .arg("pyproject.toml"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Failed to parse entry: `anyio`
-      cause: `anyio` references a workspace in `tool.uv.sources` (e.g., `anyio = { workspace = true }`), but is not a workspace member
+    error: The referenced workspace has no member named `anyio`
+       --> pyproject.toml:8:23
+        |
+      8 | anyio = { workspace = true }
+        |                       ^^^^ unknown workspace member
     ");
 
     Ok(())

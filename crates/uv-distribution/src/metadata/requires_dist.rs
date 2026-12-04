@@ -11,7 +11,7 @@ use uv_distribution_types::{IndexLocations, Requirement};
 use uv_normalize::{ExtraName, GroupName, PackageName};
 use uv_pep508::MarkerTree;
 use uv_workspace::dependency_groups::FlatDependencyGroups;
-use uv_workspace::pyproject::{Sources, ToolUvSources};
+use uv_workspace::pyproject::Sources;
 use uv_workspace::{DiscoveryOptions, MemberDiscovery, ProjectWorkspace, WorkspaceCache};
 
 use crate::Metadata;
@@ -112,29 +112,6 @@ impl RequiresDist {
         workspace_cache: &WorkspaceCache,
         credentials_cache: &CredentialsCache,
     ) -> Result<Self, MetadataError> {
-        // Collect any `tool.uv.index` entries.
-        let empty = vec![];
-        let project_indexes = project_workspace
-            .current_project()
-            .pyproject_toml()
-            .tool
-            .as_ref()
-            .and_then(|tool| tool.uv.as_ref())
-            .and_then(|uv| uv.index.as_deref())
-            .unwrap_or(&empty);
-
-        // Collect any `tool.uv.sources` and `tool.uv.dev_dependencies` from `pyproject.toml`.
-        let empty = BTreeMap::default();
-        let project_sources = project_workspace
-            .current_project()
-            .pyproject_toml()
-            .tool
-            .as_ref()
-            .and_then(|tool| tool.uv.as_ref())
-            .and_then(|uv| uv.sources.as_ref())
-            .map(ToolUvSources::inner)
-            .unwrap_or(&empty);
-
         let dependency_groups = FlatDependencyGroups::from_pyproject_toml(
             project_workspace.current_project().root(),
             project_workspace.current_project().pyproject_toml(),
@@ -142,7 +119,13 @@ impl RequiresDist {
 
         // Now that we've resolved the dependency groups, we can validate that each source references
         // a valid extra or group, if present.
-        Self::validate_sources(project_sources, &metadata, &dependency_groups)?;
+        if let Some(sources) = project_workspace
+            .current_project()
+            .pyproject_toml()
+            .sources()
+        {
+            Self::validate_sources(sources, &metadata, &dependency_groups)?;
+        }
 
         // Lower the dependency groups.
         let mut lowered_dependency_groups = BTreeMap::new();
@@ -160,8 +143,7 @@ impl RequiresDist {
                         requirement,
                         Some(&metadata.name),
                         project_workspace.project_root(),
-                        project_sources,
-                        project_indexes,
+                        project_workspace.current_project().pyproject_toml(),
                         None,
                         Some(&name),
                         locations,
@@ -205,8 +187,7 @@ impl RequiresDist {
                     requirement,
                     Some(&metadata.name),
                     project_workspace.project_root(),
-                    project_sources,
-                    project_indexes,
+                    project_workspace.current_project().pyproject_toml(),
                     extra.as_deref(),
                     None,
                     locations,
