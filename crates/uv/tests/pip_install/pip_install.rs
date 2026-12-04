@@ -7756,6 +7756,86 @@ fn check_install() {
         .stdout("2.0.0");
 }
 
+/// The nested URL repeats an enclosing directory's username in its path.
+#[test]
+fn local_dependency_repeats_protected_path() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let parent = context.temp_dir.child("private@example.org/parent");
+    uv_test::make_project(
+        parent.path(),
+        "parent",
+        r#"dependencies = ["leaf @ file:${PROJECT_ROOT}/private%40example.org/parent/private%40example.org#tag"]"#,
+    )?;
+    uv_test::make_project(
+        parent.child("private@example.org").path(),
+        "leaf",
+        indoc! {"
+            [tool.uv.workspace]
+            members = []
+
+            [tool.uv]
+            dev-dependencies = []
+        "},
+    )?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--offline", "--dry-run", "parent @ file://private@example.org/parent"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml for file:${PROJECT_ROOT}/*********************/parent/*********************#***`) is deprecated and will be removed in a future release; use `dependency-groups.dev` instead
+    Resolved 2 packages in [TIME]
+    Would download 2 packages
+    Would install 2 packages
+     + leaf @ ******************* for file://*******@example.org/parent
+     + parent @ file://*******@example.org/parent
+    ");
+
+    Ok(())
+}
+
+/// A path in `tool.uv.sources` can contain URL credentials and redundant components.
+#[cfg(unix)]
+#[test]
+fn local_dependency_repeats_normalized_path() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    uv_test::make_project(
+        context.temp_dir.path(),
+        "root",
+        indoc! {r#"
+            dependencies = ["parent"]
+
+            [tool.uv.sources]
+            parent = { path = "./https://private@example.org/unused/../parent" }
+        "#},
+    )?;
+    let parent = context.temp_dir.child("https:/private@example.org/parent");
+    uv_test::make_project(
+        parent.path(),
+        "parent",
+        indoc! {r#"
+            [tool.uv.workspace]
+            members = ["private@example.org"]
+        "#},
+    )?;
+    parent
+        .child("private@example.org/pyproject.toml")
+        .write_str("[project]\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_install().args(["--offline", "."]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `parent @ ./https://*******@example.org/unused/../parent`
+      cause: Failed to parse: *******************/pyproject.toml
+      cause: `pyproject.toml` is using the `[project]` table, but the required `project.name` field is not set
+       --> *******************/pyproject.toml:1:1
+        |
+      1 | [project]
+        | ^^^^^^^^^
+    ");
+
+    Ok(())
+}
+
 /// Lowering checks the local dependency's package status even when its extra is unselected.
 #[test]
 fn local_dependency_package_status_log() -> Result<()> {
