@@ -148,14 +148,7 @@ impl ToolListReport {
                     // Keep metadata-controlled paths on one line without terminal escape sequences.
                     let path = path.as_ref().simplified_display().to_string();
                     let path = anstream::adapter::strip_str(&path).to_string();
-                    let mut escaped = String::with_capacity(path.len());
-                    for character in path.chars() {
-                        if character.is_control() || matches!(character, '\u{2028}' | '\u{2029}') {
-                            escaped.extend(character.escape_default());
-                        } else {
-                            escaped.push(character);
-                        }
-                    }
+                    let escaped = uv_redacted::escape_control_characters(&path);
                     format!(" (editable from {escaped})")
                 })
                 .unwrap_or_default();
