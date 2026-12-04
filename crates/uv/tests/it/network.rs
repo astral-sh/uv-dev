@@ -1632,6 +1632,46 @@ fn write_wheel_lockfile(context: &TestContext, server: &str, size: u64, hash: &s
     Ok(())
 }
 
+/// Wheel resolution retains a digest in diagnostics and uses the query for requests.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn signed_wheel_resolution_labels() {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    let wheel = "build_tag-1.0.0-1-py2.py3-none-any.whl";
+    let body = context.read_bytes(context.workspace_root.join("test/links").join(wheel));
+    let hash = hex::encode(Sha256::digest(&body));
+    Mock::given(query_param("ticket", "private-query"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+        .mount(&server)
+        .await;
+    let url = format!(
+        "{}/{wheel}?ticket=private-query#sha256={hash}&tag=private-fragment",
+        server.uri()
+    );
+    let context = context.with_filter((hash, "[HASH]"));
+    uv_snapshot!(context.filters(), context
+        .pip_install()
+        .arg("--no-index")
+        .arg(url)
+        .env(EnvVars::RUST_LOG, "uv_requirements::lookahead=trace,uv_resolver::resolver=debug"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    TRACE Performing lookahead for build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl#sha256=[HASH]
+    DEBUG Solving with installed Python version: 3.12.[X]
+    DEBUG Solving with target Python version: >=3.12.[X]
+    DEBUG Solving with exclude-newer: global: 2024-03-25T00:00:00Z
+    DEBUG Adding direct dependency: build-tag*
+    DEBUG Searching for a compatible version of build-tag @ `http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl#sha256=[HASH]` (*)
+    DEBUG Tried 1 versions: build-tag 1
+    DEBUG marker environment resolution took [TIME]
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + build-tag==1.0.0 (from http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl#sha256=[HASH])
+    ");
+}
+
 /// Metadata errors from HTTP range requests must redact URL passwords and `sig` query values.
 #[cfg(feature = "test-python")]
 #[test]

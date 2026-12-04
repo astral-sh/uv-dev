@@ -123,26 +123,33 @@ impl<Url: UnnamedRequirementUrl> UnnamedRequirement<Url> {
             reporter,
         )
     }
+
+    /// Format this requirement with a custom URL label.
+    pub fn display_with_url(&self, url: impl Display) -> impl Display {
+        std::fmt::from_fn(move |f| {
+            write!(f, "{url}")?;
+            if !self.extras.is_empty() {
+                write!(
+                    f,
+                    "[{}]",
+                    self.extras
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )?;
+            }
+            if let Some(marker) = self.marker.contents() {
+                write!(f, " ; {marker}")?;
+            }
+            Ok(())
+        })
+    }
 }
 
 impl<Url: UnnamedRequirementUrl> Display for UnnamedRequirement<Url> {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.url)?;
-        if !self.extras.is_empty() {
-            write!(
-                f,
-                "[{}]",
-                self.extras
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(",")
-            )?;
-        }
-        if let Some(marker) = self.marker.contents() {
-            write!(f, " ; {marker}")?;
-        }
-        Ok(())
+        self.display_with_url(&self.url).fmt(f)
     }
 }
 
