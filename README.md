@@ -6,7 +6,7 @@ Classification: bug
 
 ## Summary
 
-The reporter's `uv pip install annotated-types==0.8.0 --link-mode=clone` aborts with `ERROR_MORE_DATA` while cloning `annotated_types/test_cases.py` on Windows 11, with the uv cache and virtual environment on the same ReFS Dev Drive. Explicit `--link-mode=copy` succeeds with the same cached wheel and is the reported workaround. The available Linux runner did not exercise Windows block cloning.
+The reporter's `uv pip install annotated-types==0.8.0 --link-mode=clone` aborts with `ERROR_MORE_DATA` while cloning `annotated_types/test_cases.py` on Windows 11 build 26300, with the uv cache and virtual environment on the same ReFS Dev Drive. Explicit `--link-mode=copy` succeeds with the same cached wheel and is the reported workaround. A contributor did not reproduce the failure on Windows 11 build 26200.9457, even after deliberately fragmenting the same file into two non-contiguous extents.
 
 ## Classification
 
@@ -14,7 +14,7 @@ Reported bug in an explicitly requested per-file clone install. The historical d
 
 ## Reproduction
 
-**Outcome: `not_reproducible` on the available runner.** The x86-64 Linux runner has ext4, not Windows and ReFS. Its successful fallback does not contradict the report; an independent reproduction still requires a Windows ReFS Dev Drive.
+**Runner outcome: `not_reproducible`.** The x86-64 Linux runner has ext4 and could not exercise Windows ReFS block cloning. The contributor's Windows comparison used a different build from the reporter's and does not reproduce the original environment.
 
 ### Reported Windows case
 
@@ -29,6 +29,10 @@ uv pip install 'annotated-types==0.8.0' --python "$root\clone-env\Scripts\python
 uv venv "$root\copy-env" --python 3.15
 uv pip install 'annotated-types==0.8.0' --python "$root\copy-env\Scripts\python.exe" --cache-dir "$root\cache" --link-mode=copy --offline --no-deps -vv
 ```
+
+### Reported Windows comparison
+
+A contributor reported that installation succeeded on Windows 11 build 26200.9457 with uv 0.13.9, CPython 3.15.2, ReFS 3.14, and 4096-byte clusters, even after deliberately fragmenting `test_cases.py` into two non-contiguous extents. The comment does not establish whether the install used block cloning or fell back to another link mode. The result does not show that fragmentation alone triggers the error or that the Windows build difference explains it.
 
 ### Observed Linux comparison
 
@@ -63,7 +67,7 @@ No integration test was found for the Windows ReFS per-file `ERROR_MORE_DATA` ca
 
 - **Source:** `crates/uv-install-wheel/src/linker.rs:270` dispatches wheel installation to `link_dir`. In `crates/uv-fs/src/link.rs:328`, whole-directory cloning is macOS-only. Windows walks the tree and delegates individual clone attempts to `reflink_copy::reflink`. `crates/uv-fs/src/link.rs:469` can fall back after an initial clone failure, but propagates an unexpected error after clone mode has succeeded on a file in the walk. This is consistent with the report but does not identify the failing Windows operation.
 - **Release check:** uv 0.13.9 shipped November 17, 2026; uv 0.13.10 shipped November 24, 2026. The two tags have identical wheel-linker and filesystem-linker source and both lock `reflink-copy` 0.1.30. The 0.13.10 notes do not identify a fix for this report; the report does not test that release.
-- **Next step:** Re-run the clone and offline copy control on Windows with the cache and environments on the same ReFS Dev Drive. If clone fails, retain the failing cached wheel and try cloning that specific file through the Windows reflink backend to identify which operation returns `ERROR_MORE_DATA`.
+- **Next step:** Prioritize the clone and offline copy controls on Windows 11 build 26300 with the cache and environments on the same ReFS Dev Drive. When comparing with build 26200.9457, verify whether the successful install clones files or falls back. If clone fails, retain the affected cached file and try cloning it directly through the Windows reflink backend to identify which operation returns `ERROR_MORE_DATA`.
 
 ## Search scope
 
