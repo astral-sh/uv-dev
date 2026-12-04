@@ -693,6 +693,33 @@ impl std::fmt::Debug for RequirementSource {
 }
 
 impl RequirementSource {
+    /// The protected location to store alongside a file or local Git requirement.
+    pub fn file_url_reference(&self) -> Option<String> {
+        match self {
+            Self::Path { url, .. } | Self::Directory { url, .. } => url.file_url_reference(),
+            Self::GitPath { url, .. } | Self::GitDirectory { url, .. } => {
+                url.absolute_file_url_reference()
+            }
+            Self::Registry { .. } | Self::Url { .. } => None,
+        }
+    }
+
+    /// Fill a missing display location on a requirement from an older lockfile.
+    pub fn restore_file_url_reference(&mut self, reference: &str) {
+        let (Self::Path { url, .. }
+        | Self::Directory { url, .. }
+        | Self::GitPath { url, .. }
+        | Self::GitDirectory { url, .. }) = self
+        else {
+            return;
+        };
+        if url.file_url_reference().is_none() {
+            *url = url
+                .clone()
+                .with_file_url_reference(Some(reference.to_owned()));
+        }
+    }
+
     /// Construct a [`RequirementSource`] for a URL source, given a URL parsed into components and
     /// the PEP 508 string (after the `@`) as [`VerbatimUrl`].
     pub(crate) fn from_parsed_url(parsed_url: ParsedUrl, url: VerbatimUrl) -> Self {
@@ -972,14 +999,7 @@ struct StoredRequirementSource {
 
 impl From<RequirementSource> for StoredRequirementSource {
     fn from(source: RequirementSource) -> Self {
-        let file_url = match &source {
-            RequirementSource::Path { url, .. } | RequirementSource::Directory { url, .. } => {
-                url.file_url_reference()
-            }
-            RequirementSource::GitPath { url, .. }
-            | RequirementSource::GitDirectory { url, .. } => url.absolute_file_url_reference(),
-            RequirementSource::Registry { .. } | RequirementSource::Url { .. } => None,
-        };
+        let file_url = source.file_url_reference();
         Self {
             source: source.into(),
             file_url,

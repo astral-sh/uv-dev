@@ -678,7 +678,10 @@ pub async fn run(
                 // If we're not syncing, we should still attempt to respect the locked preferences
                 // in any `--with` requirements.
                 if !isolated && !requirements.is_empty() {
-                    let lock = match LockTarget::from(project.workspace()).read().await {
+                    let lock = match LockTarget::from(project.workspace())
+                        .read(&settings.resolver.dependency_metadata)
+                        .await
+                    {
                         Ok(lock) => lock,
                         Err(err @ LockError::Preview(_)) => return Err(UvError::from(err).into()),
                         Err(_) => None,
