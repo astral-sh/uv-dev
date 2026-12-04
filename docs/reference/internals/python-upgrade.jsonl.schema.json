@@ -39,7 +39,9 @@
               "const": "no-solution"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -54,7 +56,10 @@
               "const": "http-error"
             }
           },
-          "required": ["kind", "http_status"]
+          "required": [
+            "kind",
+            "http_status"
+          ]
         },
         {
           "type": "object",
@@ -64,7 +69,9 @@
               "const": "network-error"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -74,7 +81,9 @@
               "const": "git-error"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -84,7 +93,9 @@
               "const": "build-failed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -94,7 +105,9 @@
               "const": "invalid-response"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -104,7 +117,9 @@
               "const": "project-not-found"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -114,7 +129,9 @@
               "const": "offline-cache-miss"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -124,7 +141,9 @@
               "const": "lockfile-out-of-date"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -134,7 +153,9 @@
               "const": "environment-out-of-date"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -147,7 +168,9 @@
               "$ref": "#/$defs/InstallationFailureReason"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -160,7 +183,9 @@
               "$ref": "#/$defs/InvalidRequestReason"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -170,10 +195,14 @@
               "const": "command-failed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ],
-      "required": ["message"],
+      "required": [
+        "message"
+      ],
       "unevaluatedProperties": false
     },
     "ExecutableChange": {
@@ -207,7 +236,11 @@
           ]
         }
       },
-      "required": ["path", "from", "to"]
+      "required": [
+        "path",
+        "from",
+        "to"
+      ]
     },
     "ExtraName": {
       "description": "The normalized name of an extra dependency.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee:\n- <https://peps.python.org/pep-0685/#specification/>\n- <https://packaging.python.org/en/latest/specifications/name-normalization/>",
@@ -228,7 +261,11 @@
     "InputDocument": {
       "description": "The source of a configuration or metadata error.",
       "type": "string",
-      "enum": ["project", "settings", "script"]
+      "enum": [
+        "project",
+        "settings",
+        "script"
+      ]
     },
     "InstallationFailureReason": {
       "type": "object",
@@ -241,7 +278,9 @@
               "const": "build-disabled"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -251,7 +290,9 @@
               "const": "binary-disabled"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -261,7 +302,9 @@
               "const": "build-and-binary-disabled"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -271,7 +314,9 @@
               "const": "cyclic-build-dependency"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -281,7 +326,9 @@
               "const": "symlink-without-cache"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ],
       "unevaluatedProperties": false
@@ -301,7 +348,10 @@
               "type": "string"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         },
         {
           "type": "object",
@@ -318,7 +368,10 @@
               "$ref": "#/$defs/Range_of_uint"
             }
           },
-          "required": ["kind", "document"]
+          "required": [
+            "kind",
+            "document"
+          ]
         },
         {
           "type": "object",
@@ -328,7 +381,9 @@
               "const": "missing-script"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -338,7 +393,9 @@
               "const": "missing-script-metadata"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -348,7 +405,9 @@
               "const": "invalid-project-path"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -358,7 +417,9 @@
               "const": "working-directory-unavailable"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -368,7 +429,9 @@
               "const": "interpreter-not-found"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -378,7 +441,9 @@
               "const": "incompatible-interpreter"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -388,7 +453,9 @@
               "const": "incompatible-uv-version"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -404,7 +471,11 @@
               "type": "string"
             }
           },
-          "required": ["kind", "first", "second"]
+          "required": [
+            "kind",
+            "first",
+            "second"
+          ]
         },
         {
           "type": "object",
@@ -417,7 +488,10 @@
               "$ref": "#/$defs/GroupName"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         },
         {
           "type": "object",
@@ -430,7 +504,10 @@
               "$ref": "#/$defs/ExtraName"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         },
         {
           "type": "object",
@@ -443,7 +520,10 @@
               "$ref": "#/$defs/PackageName"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         }
       ],
       "unevaluatedProperties": false
@@ -478,7 +558,9 @@
               "$ref": "#/$defs/TransferProgress"
             }
           ],
-          "required": ["phase"]
+          "required": [
+            "phase"
+          ]
         },
         {
           "type": "object",
@@ -501,10 +583,15 @@
               "$ref": "#/$defs/TransferProgress"
             }
           ],
-          "required": ["phase"]
+          "required": [
+            "phase"
+          ]
         }
       ],
-      "required": ["type", "protocol_version"],
+      "required": [
+        "type",
+        "protocol_version"
+      ],
       "unevaluatedProperties": false
     },
     "JsonlResult": {
@@ -543,7 +630,11 @@
               "const": "completed"
             }
           },
-          "required": ["outcome", "exit_code", "data"]
+          "required": [
+            "outcome",
+            "exit_code",
+            "data"
+          ]
         },
         {
           "type": "object",
@@ -564,10 +655,19 @@
               "const": "failed"
             }
           },
-          "required": ["outcome", "exit_code", "error"]
+          "required": [
+            "outcome",
+            "exit_code",
+            "error"
+          ]
         }
       ],
-      "required": ["protocol_version", "command", "producer", "type"],
+      "required": [
+        "protocol_version",
+        "command",
+        "producer",
+        "type"
+      ],
       "unevaluatedProperties": false
     },
     "PackageName": {
@@ -588,7 +688,10 @@
         },
         "build": {
           "description": "Build identifier read from the managed installation, when available.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "implementation": {
           "description": "Implementation name, such as `cpython`.",
@@ -655,7 +758,11 @@
           "minimum": 0
         }
       },
-      "required": ["major", "minor", "patch"]
+      "required": [
+        "major",
+        "minor",
+        "patch"
+      ]
     },
     "Range_of_uint": {
       "type": "object",
@@ -671,7 +778,10 @@
           "minimum": 0
         }
       },
-      "required": ["start", "end"]
+      "required": [
+        "start",
+        "end"
+      ]
     },
     "ReportProducer": {
       "description": "Identifies the build of uv that serialized the payload.",
@@ -687,7 +797,9 @@
           "minLength": 1
         }
       },
-      "required": ["version"],
+      "required": [
+        "version"
+      ],
       "unevaluatedProperties": false
     },
     "ReportedUpgrade": {
@@ -734,7 +846,10 @@
                   "type": "null"
                 }
               },
-              "required": ["target", "to"]
+              "required": [
+                "target",
+                "to"
+              ]
             },
             {
               "type": "object",
@@ -754,10 +869,17 @@
                   ]
                 }
               },
-              "required": ["target", "to"]
+              "required": [
+                "target",
+                "to"
+              ]
             }
           ],
-          "required": ["outcome", "from", "executables"]
+          "required": [
+            "outcome",
+            "from",
+            "executables"
+          ]
         },
         {
           "description": "The selected installation and its executables were already available.",
@@ -787,7 +909,13 @@
               "$ref": "#/$defs/PythonInstallation"
             }
           },
-          "required": ["outcome", "from", "target", "to", "executables"]
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
         },
         {
           "description": "Installed a Python for a selector with no previous matching installation.",
@@ -816,7 +944,13 @@
               "$ref": "#/$defs/PythonInstallation"
             }
           },
-          "required": ["outcome", "from", "target", "to", "executables"]
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
         },
         {
           "description": "Installed a different version or build for this selector.",
@@ -848,7 +982,13 @@
               "$ref": "#/$defs/PythonInstallation"
             }
           },
-          "required": ["outcome", "from", "target", "to", "executables"]
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
         },
         {
           "description": "Installed the same version and build again.",
@@ -880,7 +1020,13 @@
               "$ref": "#/$defs/PythonInstallation"
             }
           },
-          "required": ["outcome", "from", "target", "to", "executables"]
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
         },
         {
           "description": "Reused the selected installation and updated its executables.",
@@ -913,7 +1059,13 @@
               "$ref": "#/$defs/PythonInstallation"
             }
           },
-          "required": ["outcome", "from", "target", "to", "executables"]
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
         },
         {
           "description": "One or more stages of this request failed.",
@@ -956,7 +1108,10 @@
                   "type": "null"
                 }
               },
-              "required": ["target", "to"]
+              "required": [
+                "target",
+                "to"
+              ]
             },
             {
               "type": "object",
@@ -976,13 +1131,23 @@
                   ]
                 }
               },
-              "required": ["target", "to"]
+              "required": [
+                "target",
+                "to"
+              ]
             }
           ],
-          "required": ["outcome", "from", "executables", "errors"]
+          "required": [
+            "outcome",
+            "from",
+            "executables",
+            "errors"
+          ]
         }
       ],
-      "required": ["request"],
+      "required": [
+        "request"
+      ],
       "unevaluatedProperties": false
     },
     "SchemaReport": {
@@ -993,7 +1158,9 @@
           "$ref": "#/$defs/SchemaVersion"
         }
       },
-      "required": ["version"]
+      "required": [
+        "version"
+      ]
     },
     "SchemaVersion": {
       "oneOf": [
@@ -1069,11 +1236,22 @@
           }
         }
       ],
-      "required": ["status", "id", "subject", "unit", "completed"]
+      "required": [
+        "status",
+        "id",
+        "subject",
+        "unit",
+        "completed"
+      ]
     },
     "TransferStatus": {
       "type": "string",
-      "enum": ["started", "updated", "completed", "failed"]
+      "enum": [
+        "started",
+        "updated",
+        "completed",
+        "failed"
+      ]
     },
     "TransferSubject": {
       "type": "object",
@@ -1095,14 +1273,21 @@
               "type": "string"
             }
           },
-          "required": ["kind", "key", "implementation", "version"]
+          "required": [
+            "kind",
+            "key",
+            "implementation",
+            "version"
+          ]
         }
       ],
       "unevaluatedProperties": false
     },
     "TransferUnit": {
       "type": "string",
-      "enum": ["bytes"]
+      "enum": [
+        "bytes"
+      ]
     },
     "UpgradeError": {
       "description": "Stage where the upgrade encountered a problem.",
@@ -1116,7 +1301,9 @@
               "const": "resolve"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "Validating the selector for a patch upgrade.",
@@ -1127,7 +1314,9 @@
               "const": "invalid-request"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "Downloading or extracting the selected Python.",
@@ -1138,7 +1327,9 @@
               "const": "download"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "Creating an executable in the binary directory.",
@@ -1149,7 +1340,9 @@
               "const": "executable"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "Registering an installation in the Windows registry.",
@@ -1160,7 +1353,9 @@
               "const": "registry"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "The download was prohibited by the Python download policy.",
@@ -1171,7 +1366,9 @@
               "const": "downloads-disabled"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "Preparing the installed interpreter for use.",
@@ -1182,7 +1379,9 @@
               "const": "finalize"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "Updating the shared minor-version link.",
@@ -1193,7 +1392,9 @@
               "const": "minor-version-link"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "Compiling standard library bytecode.",
@@ -1204,7 +1405,9 @@
               "const": "bytecode"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "The installation operation terminated with an error.",
@@ -1215,7 +1418,9 @@
               "const": "operation"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ]
     },
@@ -1249,7 +1454,11 @@
           }
         }
       },
-      "required": ["schema", "upgrades", "errors"]
+      "required": [
+        "schema",
+        "upgrades",
+        "errors"
+      ]
     },
     "UpgradeTarget": {
       "description": "The installation selected for this request, even if its download or installation failed.",
@@ -1257,14 +1466,20 @@
       "properties": {
         "build": {
           "description": "Build identifier from the catalog, when available.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "key": {
           "description": "Installation key as used by `uv python list`.",
           "type": "string"
         }
       },
-      "required": ["key", "build"]
+      "required": [
+        "key",
+        "build"
+      ]
     }
   }
 }

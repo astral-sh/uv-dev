@@ -86,7 +86,12 @@
       }
     }
   ],
-  "required": ["schema", "summary", "vulnerabilities", "adverse_statuses"],
+  "required": [
+    "schema",
+    "summary",
+    "vulnerabilities",
+    "adverse_statuses"
+  ],
   "$defs": {
     "AdverseStatus": {
       "type": "object",
@@ -95,13 +100,20 @@
           "$ref": "#/$defs/PackageName"
         },
         "reason": {
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "status": {
           "type": "string"
         }
       },
-      "required": ["name", "status", "reason"]
+      "required": [
+        "name",
+        "status",
+        "reason"
+      ]
     },
     "Dependency": {
       "type": "object",
@@ -113,7 +125,10 @@
           "type": "string"
         }
       },
-      "required": ["name", "version"]
+      "required": [
+        "name",
+        "version"
+      ]
     },
     "PackageName": {
       "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",
@@ -130,11 +145,15 @@
           "$ref": "#/$defs/SchemaVersion"
         }
       },
-      "required": ["version"]
+      "required": [
+        "version"
+      ]
     },
     "SchemaVersion": {
       "type": "string",
-      "enum": ["preview"]
+      "enum": [
+        "preview"
+      ]
     },
     "Summary": {
       "type": "object",
@@ -155,7 +174,11 @@
           "minimum": 0
         }
       },
-      "required": ["audited_packages", "vulnerabilities", "adverse_statuses"]
+      "required": [
+        "audited_packages",
+        "vulnerabilities",
+        "adverse_statuses"
+      ]
     },
     "Vulnerability": {
       "type": "object",
@@ -170,7 +193,10 @@
           "$ref": "#/$defs/Dependency"
         },
         "description": {
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "display_id": {
           "type": "string"
@@ -185,16 +211,28 @@
           "type": "string"
         },
         "link": {
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "modified": {
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "published": {
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "summary": {
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

@@ -19,6 +19,7 @@ use uv_distribution_types::{Identifier, RequiresPython};
 use uv_environment_operations::{
     ProjectEnvironmentPolicy, ProjectEnvironmentTarget, ProjectInterpreter,
 };
+use uv_fs::Simplified;
 use uv_lock::implicit_constraints_marker;
 use uv_lock_operations::{LockMode, LockOperation, LockTarget};
 use uv_normalize::PackageName;
@@ -342,7 +343,7 @@ pub async fn upgrade(
     let pyproject = pyproject.to_string();
     let pyproject = PyProjectToml::from_toml(
         &pyproject,
-        project.project_root().join("pyproject.toml").display(),
+        project.project_root().join("pyproject.toml").user_display(),
     )?;
     if pyproject
         .project
@@ -1127,6 +1128,8 @@ mod tests {
     use std::collections::BTreeSet;
     use std::str::FromStr;
 
+    use test_case::test_case;
+
     use uv_pep440::Version;
     use uv_pep508::Requirement;
     use uv_pypi_types::VerbatimParsedUrl;
@@ -1143,17 +1146,17 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn propose_specifiers_preserves_satisfied_constraints() {
-        for requirement in ["requests", "requests>=1.2", "requests!=2.3"] {
-            let requirement =
-                Requirement::<VerbatimParsedUrl>::from_str(requirement).expect("valid requirement");
+    #[test_case("requests"; "unconstrained")]
+    #[test_case("requests>=1.2"; "lower bound")]
+    #[test_case("requests!=2.3"; "exclusion")]
+    fn propose_specifiers_preserves_satisfied_constraints(requirement: &str) {
+        let requirement =
+            Requirement::<VerbatimParsedUrl>::from_str(requirement).expect("valid requirement");
 
-            let proposed = propose_specifiers(&requirement, &resolved_versions(&["2.4.0"]))
-                .expect("specifiers can be proposed");
+        let proposed = propose_specifiers(&requirement, &resolved_versions(&["2.4.0"]))
+            .expect("specifiers can be proposed");
 
-            assert!(proposed.is_none());
-        }
+        assert!(proposed.is_none());
     }
 
     #[test]
@@ -1167,21 +1170,21 @@ mod tests {
         assert!(proposed.is_none());
     }
 
-    #[test]
-    fn propose_specifiers_expands_exclusive_upper_bounds_at_existing_precision() {
-        for (requirement, version, expected) in [
-            ("requests>=1.2,<2", "2.4.0", ">=1.2, <3"),
-            ("requests>=1.2,<1.3", "1.4.2", ">=1.2, <1.5"),
-        ] {
-            let requirement =
-                Requirement::<VerbatimParsedUrl>::from_str(requirement).expect("valid requirement");
+    #[test_case("requests>=1.2,<2", "2.4.0", ">=1.2, <3"; "major")]
+    #[test_case("requests>=1.2,<1.3", "1.4.2", ">=1.2, <1.5"; "minor")]
+    fn propose_specifiers_expands_exclusive_upper_bounds_at_existing_precision(
+        requirement: &str,
+        version: &str,
+        expected: &str,
+    ) {
+        let requirement =
+            Requirement::<VerbatimParsedUrl>::from_str(requirement).expect("valid requirement");
 
-            let proposed = propose_specifiers(&requirement, &resolved_versions(&[version]))
-                .expect("specifiers can be proposed")
-                .expect("specifiers need an update");
+        let proposed = propose_specifiers(&requirement, &resolved_versions(&[version]))
+            .expect("specifiers can be proposed")
+            .expect("specifiers need an update");
 
-            assert_eq!(proposed.to_string(), expected);
-        }
+        assert_eq!(proposed.to_string(), expected);
     }
 
     #[test]
@@ -1196,25 +1199,21 @@ mod tests {
         assert_eq!(proposed.to_string(), ">=1, <3, <4");
     }
 
-    #[test]
-    fn propose_specifiers_preserves_operator_style() {
-        for (requirement, version, expected) in [
-            ("requests==1.2.3", "2.4.5", "==2.4.5"),
-            ("requests===1.2.3", "2.4.5", "===2.4.5"),
-            ("requests==1.2.*", "2.4.5", "==2.4.*"),
-            ("requests~=1.2", "2.4.5", "~=2.4"),
-            ("requests~=1.2.3", "2.4.5", "~=2.4.5"),
-            ("requests<=1.2.3", "2.4.5", "<=2.4.5"),
-        ] {
-            let requirement =
-                Requirement::<VerbatimParsedUrl>::from_str(requirement).expect("valid requirement");
+    #[test_case("requests==1.2.3", "==2.4.5"; "equality")]
+    #[test_case("requests===1.2.3", "===2.4.5"; "arbitrary equality")]
+    #[test_case("requests==1.2.*", "==2.4.*"; "wildcard equality")]
+    #[test_case("requests~=1.2", "~=2.4"; "compatible minor release")]
+    #[test_case("requests~=1.2.3", "~=2.4.5"; "compatible patch release")]
+    #[test_case("requests<=1.2.3", "<=2.4.5"; "inclusive upper bound")]
+    fn propose_specifiers_preserves_operator_style(requirement: &str, expected: &str) {
+        let requirement =
+            Requirement::<VerbatimParsedUrl>::from_str(requirement).expect("valid requirement");
 
-            let proposed = propose_specifiers(&requirement, &resolved_versions(&[version]))
-                .expect("specifiers can be proposed")
-                .expect("specifiers need an update");
+        let proposed = propose_specifiers(&requirement, &resolved_versions(&["2.4.5"]))
+            .expect("specifiers can be proposed")
+            .expect("specifiers need an update");
 
-            assert_eq!(proposed.to_string(), expected);
-        }
+        assert_eq!(proposed.to_string(), expected);
     }
 
     #[test]
@@ -1361,22 +1360,18 @@ mod tests {
         assert_eq!(relaxed.to_string(), "requests>=2.32.1");
     }
 
-    #[test]
-    fn relax_requirement_removes_blocking_only_constraints() {
-        for requirement in [
-            "requests==2.32.1",
-            "requests===2.32.1",
-            "requests==2.32.*",
-            "requests<3",
-            "requests<=3",
-        ] {
-            let requirement =
-                Requirement::<VerbatimParsedUrl>::from_str(requirement).expect("valid requirement");
+    #[test_case("requests==2.32.1"; "equality")]
+    #[test_case("requests===2.32.1"; "arbitrary equality")]
+    #[test_case("requests==2.32.*"; "wildcard equality")]
+    #[test_case("requests<3"; "exclusive upper bound")]
+    #[test_case("requests<=3"; "inclusive upper bound")]
+    fn relax_requirement_removes_blocking_only_constraints(requirement: &str) {
+        let requirement =
+            Requirement::<VerbatimParsedUrl>::from_str(requirement).expect("valid requirement");
 
-            let relaxed = relax_requirement(requirement);
+        let relaxed = relax_requirement(requirement);
 
-            assert_eq!(relaxed.to_string(), "requests");
-        }
+        assert_eq!(relaxed.to_string(), "requests");
     }
 
     #[test]

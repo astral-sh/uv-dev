@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -13,7 +12,7 @@ use uv_distribution_filename::{DistExtension, SourceDistFilename, WheelFilename}
 use uv_distribution_types::{
     BuildableSource, DirectSourceUrl, DirectorySourceUrl, GitDirectorySourceUrl, GitPathSourceUrl,
     Identifier, PathSourceUrl, RemoteSource, Requirement, SourceUrl, UnresolvedRequirement,
-    UnresolvedRequirementSpecification,
+    UnresolvedRequirementSpecification, wheel_filename_from_path,
 };
 use uv_fs::Simplified;
 use uv_normalize::PackageName;
@@ -70,9 +69,14 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
         } = self;
         requirements
             .map(async |requirement| {
-                Self::resolve_requirement(requirement, hasher, index, &database)
-                    .await
-                    .map(Requirement::from)
+                let name = Self::infer_name(&requirement.url, hasher, index, &database).await?;
+                Ok(Requirement::from(uv_pep508::Requirement {
+                    name,
+                    extras: requirement.extras,
+                    version_or_url: Some(VersionOrUrl::Url(requirement.url)),
+                    marker: requirement.marker,
+                    origin: requirement.origin,
+                }))
             })
             .collect::<FuturesOrdered<_>>()
             .try_collect()
@@ -80,71 +84,18 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
     }
 
     /// Infer the package name for a given "unnamed" requirement.
-    async fn resolve_requirement(
-        requirement: UnnamedRequirement<VerbatimParsedUrl>,
+    async fn infer_name(
+        url: &VerbatimParsedUrl,
         hasher: &HashStrategy,
         index: &InMemoryIndex,
         database: &DistributionDatabase<'a, Context>,
-    ) -> Result<uv_pep508::Requirement<VerbatimParsedUrl>, Error> {
-        // If the requirement is a wheel, extract the package name from the wheel filename.
-        //
-        // Ex) `anyio-4.3.0-py3-none-any.whl`
-        if Path::new(requirement.url.verbatim.path())
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("whl"))
-        {
-            let filename = WheelFilename::from_str(&requirement.url.verbatim.filename()?)?;
-            return Ok(uv_pep508::Requirement {
-                name: filename.name,
-                extras: requirement.extras,
-                version_or_url: Some(VersionOrUrl::Url(requirement.url)),
-                marker: requirement.marker,
-                origin: requirement.origin,
-            });
-        }
-
-        // If the requirement is a source archive, try to extract the package name from the archive
-        // filename. This isn't guaranteed to work.
-        //
-        // Ex) `anyio-4.3.0.tar.gz`
-        if let Some(filename) = requirement
-            .url
-            .verbatim
-            .filename()
-            .ok()
-            .and_then(|filename| SourceDistFilename::parsed_normalized_filename(&filename).ok())
-        {
-            // But ignore GitHub archives, like:
-            //   https://github.com/python/mypy/archive/refs/heads/release-1.11.zip
-            //
-            // These have auto-generated filenames that will almost never match the package name.
-            if requirement.url.verbatim.host() == Some(Host::Domain("github.com"))
-                && requirement
-                    .url
-                    .verbatim
-                    .path_segments()
-                    .is_some_and(|mut path_segments| {
-                        path_segments.any(|segment| segment == "archive")
-                    })
-            {
-                debug!(
-                    "Rejecting inferred name from GitHub archive: {}",
-                    requirement.url.verbatim
-                );
-            } else {
-                return Ok(uv_pep508::Requirement {
-                    name: filename.name,
-                    extras: requirement.extras,
-                    version_or_url: Some(VersionOrUrl::Url(requirement.url)),
-                    marker: requirement.marker,
-                    origin: requirement.origin,
-                });
-            }
-        }
-
-        let source = match &requirement.url.parsed_url {
+    ) -> Result<PackageName, Error> {
+        let source = match &url.parsed_url {
             // If the path points to a directory, attempt to read the name from static metadata.
             ParsedUrl::Directory(parsed_directory_url) => {
+                let path = url
+                    .verbatim
+                    .display_path(&parsed_directory_url.install_path);
                 // Attempt to read a `PKG-INFO` from the directory.
                 if let Some(metadata) =
                     fs_err::read(parsed_directory_url.install_path.join("PKG-INFO"))
@@ -153,16 +104,9 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
                 {
                     debug!(
                         "Found `PKG-INFO` metadata for `{path}` ({name})",
-                        path = parsed_directory_url.install_path.display(),
                         name = metadata.name
                     );
-                    return Ok(uv_pep508::Requirement {
-                        name: metadata.name,
-                        extras: requirement.extras,
-                        version_or_url: Some(VersionOrUrl::Url(requirement.url)),
-                        marker: requirement.marker,
-                        origin: requirement.origin,
-                    });
+                    return Ok(metadata.name);
                 }
 
                 // Attempt to read a `pyproject.toml` file.
@@ -171,23 +115,21 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
                     fs_err::read_to_string(&project_path)
                         .ok()
                         .and_then(|contents| {
-                            PyProjectToml::from_toml(&contents, project_path.user_display()).ok()
+                            PyProjectToml::from_local_toml(
+                                &contents,
+                                project_path.user_display(),
+                                url.verbatim.redacted_source_url().as_deref(),
+                            )
+                            .ok()
                         })
                 {
                     // Read PEP 621 metadata from the `pyproject.toml`.
                     if let Some(project) = pyproject.project {
                         debug!(
                             "Found PEP 621 metadata for `{path}` in `pyproject.toml` ({name})",
-                            path = parsed_directory_url.install_path.display(),
                             name = project.name
                         );
-                        return Ok(uv_pep508::Requirement {
-                            name: project.name,
-                            extras: requirement.extras,
-                            version_or_url: Some(VersionOrUrl::Url(requirement.url)),
-                            marker: requirement.marker,
-                            origin: requirement.origin,
-                        });
+                        return Ok(project.name);
                     }
 
                     // Read Poetry-specific metadata from the `pyproject.toml`.
@@ -197,16 +139,9 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
                     {
                         debug!(
                             "Found Poetry metadata for `{path}` in `pyproject.toml` ({name})",
-                            path = parsed_directory_url.install_path.display(),
                             name = name
                         );
-                        return Ok(uv_pep508::Requirement {
-                            name,
-                            extras: requirement.extras,
-                            version_or_url: Some(VersionOrUrl::Url(requirement.url)),
-                            marker: requirement.marker,
-                            origin: requirement.origin,
-                        });
+                        return Ok(name);
                     }
                 }
 
@@ -219,20 +154,13 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
                 {
                     debug!(
                         "Found setuptools metadata for `{path}` in `setup.cfg` ({name})",
-                        path = parsed_directory_url.install_path.display(),
                         name = name
                     );
-                    return Ok(uv_pep508::Requirement {
-                        name,
-                        extras: requirement.extras,
-                        version_or_url: Some(VersionOrUrl::Url(requirement.url)),
-                        marker: requirement.marker,
-                        origin: requirement.origin,
-                    });
+                    return Ok(name);
                 }
 
                 SourceUrl::Directory(DirectorySourceUrl {
-                    url: &requirement.url.verbatim,
+                    url: &url.verbatim,
                     install_path: &parsed_directory_url.install_path,
                     editable: parsed_directory_url.editable,
                 })
@@ -240,10 +168,16 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
             ParsedUrl::Path(parsed_path_url) => {
                 let ext = match parsed_path_url.ext {
                     DistExtension::Source(ext) => ext,
-                    DistExtension::Wheel => unreachable!(),
+                    DistExtension::Wheel => {
+                        return Ok(wheel_filename_from_path(
+                            &parsed_path_url.install_path,
+                            &url.verbatim,
+                        )?
+                        .name);
+                    }
                 };
                 SourceUrl::Path(PathSourceUrl {
-                    url: &requirement.url.verbatim,
+                    url: &url.verbatim,
                     path: Cow::Borrowed(&parsed_path_url.install_path),
                     ext,
                 })
@@ -251,17 +185,19 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
             ParsedUrl::Archive(parsed_archive_url) => {
                 let ext = match parsed_archive_url.ext {
                     DistExtension::Source(ext) => ext,
-                    DistExtension::Wheel => unreachable!(),
+                    DistExtension::Wheel => {
+                        return Ok(WheelFilename::from_str(&url.verbatim.filename()?)?.name);
+                    }
                 };
                 SourceUrl::Direct(DirectSourceUrl {
-                    url: &requirement.url.verbatim,
+                    url: &url.verbatim,
                     subdirectory: parsed_archive_url.subdirectory.as_deref(),
                     ext,
                 })
             }
             ParsedUrl::GitDirectory(parsed_git_url) => {
                 SourceUrl::GitDirectory(GitDirectorySourceUrl {
-                    url: &requirement.url.verbatim,
+                    url: &url.verbatim,
                     git: &parsed_git_url.url,
                     subdirectory: parsed_git_url.subdirectory.as_deref(),
                 })
@@ -269,10 +205,16 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
             ParsedUrl::GitPath(parsed_git_url) => {
                 let ext = match parsed_git_url.ext {
                     DistExtension::Source(ext) => ext,
-                    DistExtension::Wheel => unreachable!(),
+                    DistExtension::Wheel => {
+                        return Ok(wheel_filename_from_path(
+                            &parsed_git_url.install_path,
+                            &url.verbatim,
+                        )?
+                        .name);
+                    }
                 };
                 SourceUrl::GitPath(GitPathSourceUrl {
-                    url: &requirement.url.verbatim,
+                    url: &url.verbatim,
                     git: &parsed_git_url.url,
                     path: Cow::Borrowed(&parsed_git_url.install_path),
                     ext,
@@ -280,50 +222,70 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
             }
         };
 
-        // Fetch the metadata for the distribution.
-        let name = {
-            let id = source.distribution_id();
-            if let Some(archive) = index
-                .distributions()
-                .get(&id)
-                .as_deref()
-                .and_then(|response| {
-                    if let MetadataResponse::Found(archive) = response {
-                        Some(archive)
-                    } else {
-                        None
-                    }
+        // For a direct source archive, the URL's filename may identify the package
+        // (for example, `anyio-4.3.0.tar.gz`). A repository or directory can have an
+        // arbitrary name, so obtain its package name from metadata.
+        if matches!(&source, SourceUrl::Direct(_) | SourceUrl::Path(_))
+            && let Some(filename) =
+                url.verbatim.filename().ok().and_then(|filename| {
+                    SourceDistFilename::parsed_normalized_filename(&filename).ok()
                 })
+        {
+            // But ignore GitHub archives, like:
+            //   https://github.com/python/mypy/archive/refs/heads/release-1.11.zip
+            //
+            // These have auto-generated filenames that will almost never match the package name.
+            if url.verbatim.host() == Some(Host::Domain("github.com"))
+                && url
+                    .verbatim
+                    .path_segments()
+                    .is_some_and(|mut path_segments| {
+                        path_segments.any(|segment| segment == "archive")
+                    })
             {
-                // If the metadata is already in the index, return it.
-                archive.metadata.name.clone()
+                debug!(
+                    "Rejecting inferred name from GitHub archive: {}",
+                    url.verbatim
+                );
             } else {
-                // Run the PEP 517 build process to extract metadata from the source distribution.
-                let hashes = hasher.metadata_policy_for_url(source.url());
-                let source = BuildableSource::Url(source);
-                let archive = database
-                    .build_wheel_metadata(&source, hashes)
-                    .await
-                    .map_err(Box::new)?;
-
-                let name = archive.metadata.name.clone();
-
-                // Insert the metadata into the index.
-                index
-                    .distributions()
-                    .done(id, Arc::new(MetadataResponse::Found(archive)));
-
-                name
+                return Ok(filename.name);
             }
-        };
+        }
 
-        Ok(uv_pep508::Requirement {
-            name,
-            extras: requirement.extras,
-            version_or_url: Some(VersionOrUrl::Url(requirement.url)),
-            marker: requirement.marker,
-            origin: requirement.origin,
-        })
+        // Fetch the metadata for the distribution.
+        let id = source.distribution_id();
+        if let Some(archive) = index
+            .distributions()
+            .get(&id)
+            .as_deref()
+            .and_then(|response| {
+                if let MetadataResponse::Found(archive) = response {
+                    Some(archive)
+                } else {
+                    None
+                }
+            })
+        {
+            // If the metadata is already in the index, return it.
+            return Ok(archive.metadata.name.clone());
+        }
+
+        // Run the PEP 517 build process to extract metadata from the source distribution.
+        let hashes = hasher.metadata_policy_for_url(source.url());
+        let source = BuildableSource::Url(source);
+        let archive = database
+            .build_wheel_metadata(&source, hashes)
+            .await
+            .map_err(Box::new)?;
+
+        let name = archive.metadata.name.clone();
+
+        // Insert the metadata into the index.
+        index
+            .distributions()
+            .done(id, Arc::new(MetadataResponse::Found(archive)));
+
+        Ok(name)
     }
 }
 

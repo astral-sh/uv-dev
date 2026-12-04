@@ -5,7 +5,7 @@ use std::path::Path;
 use same_file::is_same_file;
 use tracing::{debug, trace};
 
-use uv_cache_info::CacheInfo;
+use uv_cache_info::{CacheInfo, CacheSource};
 use uv_cache_key::{CanonicalUrl, GitUpstreamUrl};
 use uv_distribution_filename::ExpandedTags;
 use uv_distribution_types::{
@@ -54,6 +54,15 @@ fn locked_subdirectory(path: &Path) -> &Path {
     } else {
         path
     }
+}
+
+/// Paths derived from a declaration may contain credentials as literal filenames.
+/// Use the protected declaration when logging a comparison of these sources.
+fn debug_location(value: &impl Debug, label: Option<String>) -> impl Debug + '_ {
+    std::fmt::from_fn(move |f| match &label {
+        Some(label) => Debug::fmt(label, f),
+        None => Debug::fmt(value, f),
+    })
 }
 
 impl RequirementSatisfaction {
@@ -191,7 +200,7 @@ impl RequirementSatisfaction {
                 url: _,
             } => {
                 let InstalledDistKind::Url(InstalledDirectUrlDist {
-                    direct_url,
+                    origin,
                     editable,
                     cache_info,
                     ..
@@ -203,7 +212,7 @@ impl RequirementSatisfaction {
                     url: installed_url,
                     archive_info: _,
                     subdirectory: installed_subdirectory,
-                } = direct_url.as_ref()
+                } = &origin.metadata
                 else {
                     return Self::Mismatch;
                 };
@@ -259,7 +268,7 @@ impl RequirementSatisfaction {
                 git: requested_git,
                 subdirectory: requested_subdirectory,
             } => {
-                let InstalledDistKind::Url(InstalledDirectUrlDist { direct_url, .. }) =
+                let InstalledDistKind::Url(InstalledDirectUrlDist { origin, .. }) =
                     &distribution.kind
                 else {
                     return Self::Mismatch;
@@ -268,7 +277,7 @@ impl RequirementSatisfaction {
                     url: installed_vcs,
                     subdirectory: installed_subdirectory,
                     path: None,
-                } = direct_url.as_ref()
+                } = &origin.metadata
                 else {
                     return Self::Mismatch;
                 };
@@ -339,7 +348,7 @@ impl RequirementSatisfaction {
                 install_path: requested_path,
                 ext: _,
             } => {
-                let InstalledDistKind::Url(InstalledDirectUrlDist { direct_url, .. }) =
+                let InstalledDistKind::Url(InstalledDirectUrlDist { origin, .. }) =
                     &distribution.kind
                 else {
                     return Self::Mismatch;
@@ -348,7 +357,7 @@ impl RequirementSatisfaction {
                     url: installed_vcs,
                     subdirectory: None,
                     path: Some(installed_path),
-                } = direct_url.as_ref()
+                } = &origin.metadata
                 else {
                     return Self::Mismatch;
                 };
@@ -414,12 +423,10 @@ impl RequirementSatisfaction {
             RequirementSource::Path {
                 install_path: requested_path,
                 ext: _,
-                url: _,
+                url,
             } => {
                 let InstalledDistKind::Url(InstalledDirectUrlDist {
-                    direct_url,
-                    cache_info,
-                    ..
+                    origin, cache_info, ..
                 }) = &distribution.kind
                 else {
                     return Self::Mismatch;
@@ -428,7 +435,7 @@ impl RequirementSatisfaction {
                     url: installed_url,
                     archive_info: _,
                     subdirectory: None,
-                } = direct_url.as_ref()
+                } = &origin.metadata
                 else {
                     return Self::Mismatch;
                 };
@@ -442,7 +449,8 @@ impl RequirementSatisfaction {
                 {
                     trace!(
                         "Path mismatch: {:?} vs. {:?}",
-                        requested_path, installed_path,
+                        debug_location(requested_path, url.redacted_path_url()),
+                        debug_location(&installed_path, origin.url.redacted_path_url()),
                     );
                     return Self::Mismatch;
                 }
@@ -453,7 +461,10 @@ impl RequirementSatisfaction {
                 let Some(cache_info) = cache_info.as_ref() else {
                     return Self::OutOfDate;
                 };
-                match CacheInfo::from_path(requested_path) {
+                match CacheInfo::from_path(CacheSource::new(
+                    requested_path,
+                    url.redacted_path_url(),
+                )) {
                     Ok(read_cache_info) => {
                         if *cache_info != read_cache_info {
                             return Self::OutOfDate;
@@ -469,10 +480,10 @@ impl RequirementSatisfaction {
                 install_path: requested_path,
                 editable: requested_editable,
                 r#virtual: _,
-                url: _,
+                url,
             } => {
                 let InstalledDistKind::Url(InstalledDirectUrlDist {
-                    direct_url,
+                    origin,
                     editable: installed_editable,
                     cache_info,
                     ..
@@ -484,7 +495,7 @@ impl RequirementSatisfaction {
                     url: installed_url,
                     dir_info: _,
                     subdirectory: None,
-                } = direct_url.as_ref()
+                } = &origin.metadata
                 else {
                     return Self::Mismatch;
                 };
@@ -504,7 +515,8 @@ impl RequirementSatisfaction {
                 {
                     trace!(
                         "Path mismatch: {:?} vs. {:?}",
-                        requested_path, installed_path,
+                        debug_location(requested_path, url.redacted_path_url()),
+                        debug_location(&installed_path, origin.url.redacted_path_url()),
                     );
                     return Self::Mismatch;
                 }
@@ -515,7 +527,10 @@ impl RequirementSatisfaction {
                 let Some(cache_info) = cache_info.as_ref() else {
                     return Self::OutOfDate;
                 };
-                match CacheInfo::from_path(requested_path) {
+                match CacheInfo::from_path(CacheSource::new(
+                    requested_path,
+                    url.redacted_path_url(),
+                )) {
                     Ok(read_cache_info) => {
                         if *cache_info != read_cache_info {
                             return Self::OutOfDate;

@@ -14,6 +14,7 @@ use uv_fs::Simplified;
 use uv_install_wheel::{WheelFile, read_verbatim_record};
 use uv_normalize::PackageName;
 use uv_pep440::Version;
+use uv_pep508::VerbatimUrl;
 use uv_pypi_types::{DirectUrl, DirectUrlError, MetadataError, read_direct_url_json};
 use uv_redacted::SafeUrl;
 
@@ -160,16 +161,63 @@ pub struct InstalledRegistryDist {
     pub build_info: Option<BuildInfo>,
 }
 
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 pub struct InstalledDirectUrlDist {
     pub name: PackageName,
     pub version: Version,
-    pub direct_url: Box<DirectUrl>,
-    pub url: SafeUrl,
+    pub origin: Box<InstalledOrigin>,
     pub editable: bool,
     pub path: Box<Path>,
     pub cache_info: Option<CacheInfo>,
     pub build_info: Option<BuildInfo>,
+}
+
+impl std::fmt::Debug for InstalledDirectUrlDist {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut fields = f.debug_struct("InstalledDirectUrlDist");
+        // Cache info can contain absolute directory keys derived from the source.
+        if let Some(declaration) = self.origin.url.redacted_path_url() {
+            return fields.field("url", &declaration).finish_non_exhaustive();
+        }
+        fields
+            .field("name", &self.name)
+            .field("version", &self.version)
+            .field("origin", &self.origin)
+            .field("editable", &self.editable)
+            .field("path", &self.path)
+            .field("cache_info", &self.cache_info)
+            .field("build_info", &self.build_info)
+            .finish()
+    }
+}
+
+/// An installed distribution's direct URL metadata and the location it identifies.
+#[derive(Clone, Hash, PartialEq, Eq)]
+pub struct InstalledOrigin {
+    pub metadata: DirectUrl,
+    pub url: VerbatimUrl,
+}
+
+impl std::fmt::Debug for InstalledOrigin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut origin = f.debug_struct("InstalledOrigin");
+        if self.url.redacted_path_url().is_none() {
+            origin.field("metadata", &self.metadata);
+        }
+        origin.field("url", &self.url).finish()
+    }
+}
+
+/// Installer metadata stored in `uv_cache.json`.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct InstalledCacheInfo<T> {
+    /// Source properties used to determine whether the installation is fresh.
+    #[serde(flatten)]
+    pub cache_info: T,
+    /// A protected declaration whose credential delimiters were lost in the
+    /// local file path recorded by `direct_url.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
@@ -215,17 +263,19 @@ impl InstalledDist {
 
             let name = PackageName::from_str(name)?;
             let version = Version::from_str(version)?;
-            let cache_info = Self::read_cache_info(path)?;
+            let (cache_info, path_label) = Self::read_cache_info(path)?;
             let build_info = Self::read_build_info(path)?;
 
-            return if let Some((direct_url, url)) = Self::read_direct_url(path)? {
+            return if let Some(mut origin) = Self::read_direct_url(path)? {
+                if let Some(label) = path_label {
+                    origin.url.restore_path_label(&label);
+                }
                 Ok(Some(Self::from(InstalledDistKind::Url(
                     InstalledDirectUrlDist {
                         name,
                         version,
-                        editable: matches!(&direct_url, DirectUrl::LocalDirectory { dir_info, .. } if dir_info.editable == Some(true)),
-                        direct_url: Box::new(direct_url),
-                        url,
+                        editable: matches!(&origin.metadata, DirectUrl::LocalDirectory { dir_info, .. } if dir_info.editable == Some(true)),
+                        origin: Box::new(origin),
                         path: path.to_path_buf().into_boxed_path(),
                         cache_info,
                         build_info,
@@ -405,7 +455,7 @@ impl InstalledDist {
     }
 
     /// Read the `direct_url.json` file from a `.dist-info` directory.
-    fn read_direct_url(path: &Path) -> Result<Option<(DirectUrl, SafeUrl)>, InstalledDistError> {
+    fn read_direct_url(path: &Path) -> Result<Option<InstalledOrigin>, InstalledDistError> {
         let path = path.join("direct_url.json");
         let file = match fs_err::File::open(&path) {
             Ok(file) => file,
@@ -413,7 +463,10 @@ impl InstalledDist {
             Err(err) => return Err(err.into()),
         };
         match read_direct_url_json(BufReader::new(file)) {
-            Ok(direct_url) => Ok(Some(direct_url)),
+            Ok((metadata, url)) => Ok(Some(InstalledOrigin {
+                metadata,
+                url: VerbatimUrl::from_url(url),
+            })),
             Err(DirectUrlError::Url(err)) => {
                 warn!("Failed to parse direct URL: {err}");
                 Ok(None)
@@ -423,16 +476,21 @@ impl InstalledDist {
     }
 
     /// Read the `uv_cache.json` file from a `.dist-info` directory.
-    fn read_cache_info(path: &Path) -> Result<Option<CacheInfo>, InstalledDistError> {
+    fn read_cache_info(
+        path: &Path,
+    ) -> Result<(Option<CacheInfo>, Option<String>), InstalledDistError> {
         let path = path.join("uv_cache.json");
         let file = match fs_err::File::open(&path) {
             Ok(file) => file,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok((None, None)),
             Err(err) => return Err(err.into()),
         };
-        let cache_info =
-            serde_json::from_reader::<BufReader<fs_err::File>, CacheInfo>(BufReader::new(file))?;
-        Ok(Some(cache_info))
+        let InstalledCacheInfo {
+            cache_info,
+            path_label,
+        }: InstalledCacheInfo<CacheInfo> = serde_json::from_reader(BufReader::new(file))?;
+        let cache_info = (!cache_info.is_empty() || path_label.is_none()).then_some(cache_info);
+        Ok((cache_info, path_label))
     }
 
     /// Read the `uv_build.json` file from a `.dist-info` directory.
@@ -543,7 +601,7 @@ impl InstalledDist {
     pub fn as_editable(&self) -> Option<&SafeUrl> {
         match &self.kind {
             InstalledDistKind::Registry(_) => None,
-            InstalledDistKind::Url(dist) => dist.editable.then_some(&dist.url),
+            InstalledDistKind::Url(dist) => dist.editable.then_some(&dist.origin.url),
             InstalledDistKind::EggInfoFile(_) => None,
             InstalledDistKind::EggInfoDirectory(_) => None,
             InstalledDistKind::LegacyEditable(dist) => Some(&dist.target_url),
@@ -555,7 +613,7 @@ impl InstalledDist {
         match &self.kind {
             InstalledDistKind::Registry(_) => false,
             InstalledDistKind::Url(dist) => {
-                matches!(&*dist.direct_url, DirectUrl::LocalDirectory { .. })
+                matches!(dist.origin.metadata, DirectUrl::LocalDirectory { .. })
             }
             InstalledDistKind::EggInfoFile(_) => false,
             InstalledDistKind::EggInfoDirectory(_) => false,
@@ -620,7 +678,7 @@ impl InstalledMetadata for InstalledRegistryDist {
 
 impl InstalledMetadata for InstalledDirectUrlDist {
     fn installed_version(&self) -> InstalledVersion<'_> {
-        InstalledVersion::Url(&self.url, &self.version)
+        InstalledVersion::Url(&self.origin.url, &self.version)
     }
 }
 

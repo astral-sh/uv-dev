@@ -31,7 +31,9 @@
           "$ref": "#/$defs/ResolutionProgress"
         }
       ],
-      "required": ["phase"]
+      "required": [
+        "phase"
+      ]
     },
     {
       "type": "object",
@@ -46,7 +48,9 @@
           "$ref": "#/$defs/PackageProgress"
         }
       ],
-      "required": ["phase"]
+      "required": [
+        "phase"
+      ]
     },
     {
       "type": "object",
@@ -61,7 +65,9 @@
           "$ref": "#/$defs/PackageProgress"
         }
       ],
-      "required": ["phase"]
+      "required": [
+        "phase"
+      ]
     },
     {
       "type": "object",
@@ -76,7 +82,9 @@
           "$ref": "#/$defs/PackageProgress"
         }
       ],
-      "required": ["phase"]
+      "required": [
+        "phase"
+      ]
     },
     {
       "description": "Count packages whose vulnerability identifiers have been queried. The phase completes\nwhen full vulnerability records and project statuses are available.",
@@ -92,7 +100,9 @@
           "$ref": "#/$defs/PackageProgress"
         }
       ],
-      "required": ["phase"]
+      "required": [
+        "phase"
+      ]
     },
     {
       "type": "object",
@@ -107,7 +117,9 @@
           "$ref": "#/$defs/BuildSubjectAttempt"
         }
       ],
-      "required": ["phase"]
+      "required": [
+        "phase"
+      ]
     },
     {
       "type": "object",
@@ -122,7 +134,9 @@
           "$ref": "#/$defs/CheckoutSubjectAttempt"
         }
       ],
-      "required": ["phase"]
+      "required": [
+        "phase"
+      ]
     },
     {
       "type": "object",
@@ -137,7 +151,9 @@
           "$ref": "#/$defs/TransferProgress"
         }
       ],
-      "required": ["phase"]
+      "required": [
+        "phase"
+      ]
     },
     {
       "type": "object",
@@ -160,15 +176,24 @@
           "$ref": "#/$defs/TransferProgress"
         }
       ],
-      "required": ["phase"]
+      "required": [
+        "phase"
+      ]
     }
   ],
-  "required": ["type", "protocol_version"],
+  "required": [
+    "type",
+    "protocol_version"
+  ],
   "unevaluatedProperties": false,
   "$defs": {
     "AttemptStatus": {
       "type": "string",
-      "enum": ["started", "completed", "failed"]
+      "enum": [
+        "started",
+        "completed",
+        "failed"
+      ]
     },
     "BuildSubject": {
       "type": "object",
@@ -186,7 +211,9 @@
               "$ref": "#/$defs/PackageIdentity"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -199,7 +226,10 @@
               "type": "string"
             }
           },
-          "required": ["kind", "url"]
+          "required": [
+            "kind",
+            "url"
+          ]
         }
       ],
       "unevaluatedProperties": false
@@ -219,7 +249,11 @@
           "$ref": "#/$defs/BuildSubject"
         }
       },
-      "required": ["status", "id", "subject"]
+      "required": [
+        "status",
+        "id",
+        "subject"
+      ]
     },
     "CheckoutSubject": {
       "type": "object",
@@ -238,7 +272,11 @@
               "type": "string"
             }
           },
-          "required": ["kind", "url", "revision"]
+          "required": [
+            "kind",
+            "url",
+            "revision"
+          ]
         }
       ],
       "unevaluatedProperties": false
@@ -258,7 +296,11 @@
           "$ref": "#/$defs/CheckoutSubject"
         }
       },
-      "required": ["status", "id", "subject"]
+      "required": [
+        "status",
+        "id",
+        "subject"
+      ]
     },
     "PackageIdentity": {
       "description": "A package being processed. A direct reference may identify a source before its version is known.",
@@ -274,7 +316,9 @@
           "type": "string"
         }
       },
-      "required": ["name"]
+      "required": [
+        "name"
+      ]
     },
     "PackageName": {
       "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",
@@ -348,7 +392,9 @@
               "const": "started"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         },
         {
           "type": "object",
@@ -361,7 +407,10 @@
               "$ref": "#/$defs/PackageSubject"
             }
           },
-          "required": ["status", "subject"]
+          "required": [
+            "status",
+            "subject"
+          ]
         },
         {
           "type": "object",
@@ -371,7 +420,9 @@
               "const": "completed"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         },
         {
           "type": "object",
@@ -381,10 +432,16 @@
               "const": "failed"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         }
       ],
-      "required": ["unit", "completed", "total"]
+      "required": [
+        "unit",
+        "completed",
+        "total"
+      ]
     },
     "PackageSubject": {
       "type": "object",
@@ -402,14 +459,18 @@
               "$ref": "#/$defs/PackageIdentity"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ],
       "unevaluatedProperties": false
     },
     "PackageUnit": {
       "type": "string",
-      "enum": ["packages"]
+      "enum": [
+        "packages"
+      ]
     },
     "ResolutionProgress": {
       "description": "Resolver updates describe candidates. Backtracking can revisit a package.",
@@ -428,7 +489,9 @@
               "const": "started"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         },
         {
           "type": "object",
@@ -441,7 +504,10 @@
               "$ref": "#/$defs/PackageSubject"
             }
           },
-          "required": ["status", "subject"]
+          "required": [
+            "status",
+            "subject"
+          ]
         },
         {
           "type": "object",
@@ -451,7 +517,9 @@
               "const": "completed"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         },
         {
           "type": "object",
@@ -461,7 +529,9 @@
               "const": "failed"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         }
       ]
     },
@@ -530,11 +600,22 @@
           }
         }
       ],
-      "required": ["status", "id", "subject", "unit", "completed"]
+      "required": [
+        "status",
+        "id",
+        "subject",
+        "unit",
+        "completed"
+      ]
     },
     "TransferStatus": {
       "type": "string",
-      "enum": ["started", "updated", "completed", "failed"]
+      "enum": [
+        "started",
+        "updated",
+        "completed",
+        "failed"
+      ]
     },
     "TransferSubject": {
       "type": "object",
@@ -552,7 +633,9 @@
               "$ref": "#/$defs/PackageIdentity"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -571,14 +654,21 @@
               "type": "string"
             }
           },
-          "required": ["kind", "key", "implementation", "version"]
+          "required": [
+            "kind",
+            "key",
+            "implementation",
+            "version"
+          ]
         }
       ],
       "unevaluatedProperties": false
     },
     "TransferUnit": {
       "type": "string",
-      "enum": ["bytes"]
+      "enum": [
+        "bytes"
+      ]
     }
   }
 }

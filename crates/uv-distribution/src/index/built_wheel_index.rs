@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use uv_cache::{Cache, CacheBucket, CacheShard, WheelCache};
-use uv_cache_info::CacheInfo;
+use uv_cache_info::{CacheInfo, CacheSource};
 use uv_distribution_types::{
     BuildInfo, BuildVariables, ConfigSettings, DirectUrlSourceDist, DirectorySourceDist,
     ExtraBuildRequirement, ExtraBuildRequires, ExtraBuildVariables, GitDirectorySourceDist,
@@ -175,7 +175,10 @@ impl<'a> BuiltWheelIndex<'a> {
         };
 
         // If the distribution is stale, omit it from the index.
-        let cache_info = CacheInfo::from_directory(&source_dist.install_path)?;
+        let cache_info = CacheInfo::from_directory(CacheSource::new(
+            &source_dist.install_path,
+            source_dist.url.redacted_path_url(),
+        ))?;
         if cache_info != *pointer.cache_info() {
             return Ok(None);
         }

@@ -51,6 +51,15 @@ impl BuildableSource<'_> {
         }
     }
 
+    /// Return the declared URL for a local source directory, if available.
+    pub fn directory_url(&self) -> Option<&VerbatimUrl> {
+        match self {
+            Self::Dist(SourceDist::Directory(directory)) => Some(&directory.url),
+            Self::Url(SourceUrl::Directory(directory)) => Some(directory.url),
+            _ => None,
+        }
+    }
+
     /// Return the source tree of the source, if available.
     pub fn source_tree(&self) -> Option<&Path> {
         match self {
@@ -239,7 +248,7 @@ impl<'a> From<&'a GitDirectorySourceDist> for GitDirectorySourceUrl<'a> {
 
 #[derive(Debug, Clone)]
 pub struct PathSourceUrl<'a> {
-    pub url: &'a SafeUrl,
+    pub url: &'a VerbatimUrl,
     pub path: Cow<'a, Path>,
     pub ext: SourceDistExtension,
 }
@@ -262,7 +271,7 @@ impl<'a> From<&'a PathSourceDist> for PathSourceUrl<'a> {
 
 #[derive(Debug, Clone)]
 pub struct DirectorySourceUrl<'a> {
-    pub url: &'a SafeUrl,
+    pub url: &'a VerbatimUrl,
     pub install_path: &'a Path,
     pub editable: Option<bool>,
 }

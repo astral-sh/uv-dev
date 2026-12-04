@@ -13,7 +13,7 @@ use uv_settings::ResolverInstallerSettings;
 use uv_virtualenv::UpgradePolicy;
 
 use uv_cache::{Cache, CacheBucket};
-use uv_cache_info::CacheInfo;
+use uv_cache_info::{CacheInfo, CacheSource};
 use uv_cache_key::{cache_digest, hash_digest};
 use uv_client::BaseClientBuilder;
 use uv_distribution_types::{
@@ -295,17 +295,22 @@ impl CachedEnvironment {
     /// Return any mutable cache info that should invalidate a cached environment for a given
     /// distribution.
     fn cache_info(dist: &ResolvedDist) -> Result<Option<CacheInfo>, uv_cache_info::CacheInfoError> {
-        let path = match dist {
+        let (path, url) = match dist {
             ResolvedDist::Installed { .. } => return Ok(None),
             ResolvedDist::Installable { dist, .. } => match dist.as_ref() {
-                Dist::Built(BuiltDist::Path(wheel)) => wheel.install_path.as_ref(),
-                Dist::Source(SourceDist::Path(sdist)) => sdist.install_path.as_ref(),
-                Dist::Source(SourceDist::Directory(directory)) => directory.install_path.as_ref(),
+                Dist::Built(BuiltDist::Path(wheel)) => (wheel.install_path.as_ref(), &wheel.url),
+                Dist::Source(SourceDist::Path(sdist)) => (sdist.install_path.as_ref(), &sdist.url),
+                Dist::Source(SourceDist::Directory(directory)) => {
+                    (directory.install_path.as_ref(), &directory.url)
+                }
                 _ => return Ok(None),
             },
         };
 
-        Ok(Some(CacheInfo::from_path(path)?))
+        Ok(Some(CacheInfo::from_path(CacheSource::new(
+            path,
+            url.redacted_path_url(),
+        ))?))
     }
 
     /// Return the [`Interpreter`] to use for the cached environment, based on a given

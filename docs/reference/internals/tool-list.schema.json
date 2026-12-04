@@ -28,7 +28,12 @@
       }
     }
   },
-  "required": ["schema", "outdated_only", "tools", "skipped"],
+  "required": [
+    "schema",
+    "outdated_only",
+    "tools",
+    "skipped"
+  ],
   "$defs": {
     "CommandReport": {
       "type": "object",
@@ -42,7 +47,10 @@
           "type": "string"
         }
       },
-      "required": ["name", "path"]
+      "required": [
+        "name",
+        "path"
+      ]
     },
     "EnvironmentReport": {
       "description": "The Python environment inspected by a command.",
@@ -57,7 +65,10 @@
           "$ref": "#/$defs/PythonReport"
         }
       },
-      "required": ["path", "python"]
+      "required": [
+        "path",
+        "python"
+      ]
     },
     "ExtraName": {
       "description": "The normalized name of an extra dependency.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee:\n- <https://peps.python.org/pep-0685/#specification/>\n- <https://packaging.python.org/en/latest/specifications/name-normalization/>",
@@ -83,7 +94,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "A specific branch.",
@@ -98,7 +112,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "A specific tag.",
@@ -113,7 +130,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "From a reference that's ambiguously a branch or tag.",
@@ -128,7 +148,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "An ambiguous reference, including abbreviated commits and hexadecimal branch or tag names.",
@@ -143,7 +166,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "From a named reference, like `refs/pull/493/head`.",
@@ -158,7 +184,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "The default branch of the repository, the reference named `HEAD`.",
@@ -170,7 +199,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ]
     },
@@ -214,7 +245,12 @@
           "type": "string"
         }
       },
-      "required": ["key", "path", "version", "implementation"]
+      "required": [
+        "key",
+        "path",
+        "version",
+        "implementation"
+      ]
     },
     "RequirementReport": {
       "description": "A requirement and its source for command output.",
@@ -244,7 +280,10 @@
           "$ref": "#/$defs/RequirementSourceReport"
         }
       },
-      "required": ["name", "source"]
+      "required": [
+        "name",
+        "source"
+      ]
     },
     "RequirementSourceReport": {
       "oneOf": [
@@ -263,7 +302,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "specifier"]
+          "required": [
+            "kind",
+            "specifier"
+          ]
         },
         {
           "type": "object",
@@ -280,7 +322,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "url"]
+          "required": [
+            "kind",
+            "url"
+          ]
         },
         {
           "type": "object",
@@ -316,7 +361,12 @@
               }
             }
           },
-          "required": ["kind", "url", "reference", "lfs"]
+          "required": [
+            "kind",
+            "url",
+            "reference",
+            "lfs"
+          ]
         },
         {
           "type": "object",
@@ -330,7 +380,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "path"]
+          "required": [
+            "kind",
+            "path"
+          ]
         },
         {
           "type": "object",
@@ -350,7 +403,12 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "path", "editable", "virtual"]
+          "required": [
+            "kind",
+            "path",
+            "editable",
+            "virtual"
+          ]
         }
       ]
     },
@@ -362,7 +420,9 @@
           "$ref": "#/$defs/SchemaVersion"
         }
       },
-      "required": ["version"]
+      "required": [
+        "version"
+      ]
     },
     "SchemaVersion": {
       "oneOf": [
@@ -425,7 +485,10 @@
           "$ref": "#/$defs/SkipReason"
         }
       },
-      "required": ["name", "reason"]
+      "required": [
+        "name",
+        "reason"
+      ]
     },
     "ToolReport": {
       "type": "object",
@@ -447,7 +510,10 @@
         },
         "latest_version": {
           "description": "Latest available version when `--outdated` is requested, or null otherwise.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "name": {
           "description": "Normalized name of the installed tool.",

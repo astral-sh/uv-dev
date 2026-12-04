@@ -31,7 +31,11 @@
       }
     }
   },
-  "required": ["schema", "upgrades", "errors"],
+  "required": [
+    "schema",
+    "upgrades",
+    "errors"
+  ],
   "$defs": {
     "ExecutableChange": {
       "description": "A change to a launcher for a managed Python installation.",
@@ -64,7 +68,11 @@
           ]
         }
       },
-      "required": ["path", "from", "to"]
+      "required": [
+        "path",
+        "from",
+        "to"
+      ]
     },
     "PythonInstallation": {
       "description": "A Python installation key and its version and platform components.",
@@ -76,7 +84,10 @@
         },
         "build": {
           "description": "Build identifier read from the managed installation, when available.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "implementation": {
           "description": "Implementation name, such as `cpython`.",
@@ -143,7 +154,11 @@
           "minimum": 0
         }
       },
-      "required": ["major", "minor", "patch"]
+      "required": [
+        "major",
+        "minor",
+        "patch"
+      ]
     },
     "ReportedUpgrade": {
       "description": "An individual upgrade and the changes already made on its behalf.\n`target` identifies the selection and `to` describes the resulting installation, if any.",
@@ -189,7 +204,10 @@
                   "type": "null"
                 }
               },
-              "required": ["target", "to"]
+              "required": [
+                "target",
+                "to"
+              ]
             },
             {
               "type": "object",
@@ -209,10 +227,17 @@
                   ]
                 }
               },
-              "required": ["target", "to"]
+              "required": [
+                "target",
+                "to"
+              ]
             }
           ],
-          "required": ["outcome", "from", "executables"]
+          "required": [
+            "outcome",
+            "from",
+            "executables"
+          ]
         },
         {
           "description": "The selected installation and its executables were already available.",
@@ -242,7 +267,13 @@
               "$ref": "#/$defs/PythonInstallation"
             }
           },
-          "required": ["outcome", "from", "target", "to", "executables"]
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
         },
         {
           "description": "Installed a Python for a selector with no previous matching installation.",
@@ -271,7 +302,13 @@
               "$ref": "#/$defs/PythonInstallation"
             }
           },
-          "required": ["outcome", "from", "target", "to", "executables"]
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
         },
         {
           "description": "Installed a different version or build for this selector.",
@@ -303,7 +340,13 @@
               "$ref": "#/$defs/PythonInstallation"
             }
           },
-          "required": ["outcome", "from", "target", "to", "executables"]
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
         },
         {
           "description": "Installed the same version and build again.",
@@ -335,7 +378,13 @@
               "$ref": "#/$defs/PythonInstallation"
             }
           },
-          "required": ["outcome", "from", "target", "to", "executables"]
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
         },
         {
           "description": "Reused the selected installation and updated its executables.",
@@ -368,7 +417,13 @@
               "$ref": "#/$defs/PythonInstallation"
             }
           },
-          "required": ["outcome", "from", "target", "to", "executables"]
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
         },
         {
           "description": "One or more stages of this request failed.",
@@ -411,7 +466,10 @@
                   "type": "null"
                 }
               },
-              "required": ["target", "to"]
+              "required": [
+                "target",
+                "to"
+              ]
             },
             {
               "type": "object",
@@ -431,13 +489,23 @@
                   ]
                 }
               },
-              "required": ["target", "to"]
+              "required": [
+                "target",
+                "to"
+              ]
             }
           ],
-          "required": ["outcome", "from", "executables", "errors"]
+          "required": [
+            "outcome",
+            "from",
+            "executables",
+            "errors"
+          ]
         }
       ],
-      "required": ["request"],
+      "required": [
+        "request"
+      ],
       "unevaluatedProperties": false
     },
     "SchemaReport": {
@@ -448,7 +516,9 @@
           "$ref": "#/$defs/SchemaVersion"
         }
       },
-      "required": ["version"]
+      "required": [
+        "version"
+      ]
     },
     "SchemaVersion": {
       "oneOf": [
@@ -471,7 +541,9 @@
               "const": "resolve"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "Validating the selector for a patch upgrade.",
@@ -482,7 +554,9 @@
               "const": "invalid-request"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "Downloading or extracting the selected Python.",
@@ -493,7 +567,9 @@
               "const": "download"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "Creating an executable in the binary directory.",
@@ -504,7 +580,9 @@
               "const": "executable"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "Registering an installation in the Windows registry.",
@@ -515,7 +593,9 @@
               "const": "registry"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "The download was prohibited by the Python download policy.",
@@ -526,7 +606,9 @@
               "const": "downloads-disabled"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "Preparing the installed interpreter for use.",
@@ -537,7 +619,9 @@
               "const": "finalize"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "Updating the shared minor-version link.",
@@ -548,7 +632,9 @@
               "const": "minor-version-link"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "Compiling standard library bytecode.",
@@ -559,7 +645,9 @@
               "const": "bytecode"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "The installation operation terminated with an error.",
@@ -570,7 +658,9 @@
               "const": "operation"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ]
     },
@@ -580,14 +670,20 @@
       "properties": {
         "build": {
           "description": "Build identifier from the catalog, when available.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "key": {
           "description": "Installation key as used by `uv python list`.",
           "type": "string"
         }
       },
-      "required": ["key", "build"]
+      "required": [
+        "key",
+        "build"
+      ]
     }
   }
 }

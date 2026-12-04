@@ -44,7 +44,9 @@
         },
         "workspace": false
       },
-      "required": ["script"]
+      "required": [
+        "script"
+      ]
     },
     {
       "type": "object",
@@ -54,10 +56,18 @@
           "$ref": "#/$defs/MetadataWorkspace"
         }
       },
-      "required": ["workspace"]
+      "required": [
+        "workspace"
+      ]
     }
   ],
-  "required": ["schema", "workspace_root", "roots", "inverted", "resolution"],
+  "required": [
+    "schema",
+    "workspace_root",
+    "roots",
+    "inverted",
+    "resolution"
+  ],
   "unevaluatedProperties": false,
   "$defs": {
     "ExtraName": {
@@ -83,7 +93,9 @@
           "type": "string"
         }
       },
-      "required": ["id"]
+      "required": [
+        "id"
+      ]
     },
     "JsonSchema": {
       "type": "object",
@@ -92,11 +104,15 @@
           "$ref": "#/$defs/JsonSchemaVersion"
         }
       },
-      "required": ["version"]
+      "required": [
+        "version"
+      ]
     },
     "JsonSchemaVersion": {
       "type": "string",
-      "enum": ["preview"]
+      "enum": [
+        "preview"
+      ]
     },
     "MetadataBuildSystem": {
       "type": "object",
@@ -109,7 +125,10 @@
           "type": "string"
         }
       },
-      "required": ["build_backend", "id"]
+      "required": [
+        "build_backend",
+        "id"
+      ]
     },
     "MetadataDependency": {
       "type": "object",
@@ -121,7 +140,9 @@
           "type": "string"
         }
       },
-      "required": ["id"]
+      "required": [
+        "id"
+      ]
     },
     "MetadataExtra": {
       "type": "object",
@@ -133,7 +154,10 @@
           "$ref": "#/$defs/ExtraName"
         }
       },
-      "required": ["name", "id"]
+      "required": [
+        "name",
+        "id"
+      ]
     },
     "MetadataGroup": {
       "type": "object",
@@ -145,7 +169,10 @@
           "$ref": "#/$defs/GroupName"
         }
       },
-      "required": ["name", "id"]
+      "required": [
+        "name",
+        "id"
+      ]
     },
     "MetadataNode": {
       "description": "A node in the metadata report.\n\nThere are 6 kinds of nodes:\n\n* workspaces: `workspace+/workspace`\n* scripts:    `script+/workspace/script.py`\n* packages:   `mypackage==1.0.0@registry+https://pypi.org/simple`\n* extras:     `mypackage[myextra]==1.0.0@registry+https://pypi.org/simple`\n* groups:     `mypackage:mygroup==1.0.0@registry+https://pypi.org/simple`\n* build:      `mypackage(build)==1.0.0@registry+https://pypi.org/simple`\n\nWorkspace and script nodes are special cases that only ever exist in the root of the graph.\n\nA workspace node is only ever used to hang `dependency-groups` off of, to represent the fact\nthat workspaces can define groups that aren't otherwise associated with any package\n(in this way there's technically two kinds of group nodes, since this changes their id format).\n\nA script node is basically just a package, but, it's a script so it's identified by path\ninstead of name/version.\n\nBuild nodes are stubbed out, but never actually used yet, so they're under-defined.\n\n\n# What's an Edge?\n\nStrictly speaking the only edges of the graph are the `dependencies` field of each node.\nThese are the things that must be installed for the node's requirements to be satisfied\n(possibly qualified by a marker).\n\n`optional-dependencies`, `dependency-groups` and `build-system` define things that *look*\nlike edges but aren't really -- there is no dependency from `mypackage` to\n`mypackage[extra]` or `mypackage:group`. There *is* a dependency from `mypackage[extra]`\nto `mypackage`, and that is expressed by including `mypackage` in the `dependencies` of\n`mypackage[extra]`.\n\nThe `optional_dependencies` entry on a `mypackage` node is essentially just a listing\nthat the `mypackage[extra]` node *exists*. In this way if `mypackage` is a workspace\nmember then `mypackage`, `mypackage[extra]`, and `mypackage:group` are all equally \"roots\"\nof the dependency graph (and arguably `workspace` isn't a root at all even though\n`workspace:group` is).\n\n\n# Simple Example\n\nA package like this:\n\n```toml\n[project]\nname = \"mypackage\"\nversion = 1.0.0\n\ndependencies = [\"httpx\"]\n\n[project.optional-dependencies]\ncli = [\"rich\"]\n\n[dependency-groups]\ndev = [\"typing-extensions\"]\n\n[build-system]\nrequires = [\"hatchling\"]\n```\n\nwill get 4 nodes with the following edges (Version and Source omitted here for brevity):\n\n* `mypackage`\n  * `httpx`\n* `mypackage(build)`\n  * `hatchling`\n* `mypackage[cli]`\n  * `mypackage`\n  * `rich`\n* `mypackage:dev`\n  * `typing-extensions`\n\nNote that `mypackage[cli]` has a dependency edge on `mypackage` while `mypackage:dev` does not.\nThis is because `mypackage[cli]` is fundamentally an augmentation of `mypackage` while `mypackage:dev`\nis just a list of packages that happens to be defined by `mypackage`'s pyproject.toml.\n\n---------\n\nWorkspace nodes and script nodes",
@@ -209,7 +236,9 @@
           "$ref": "#/$defs/MetadataWorkspaceGroupNodeId"
         }
       ],
-      "required": ["dependencies"]
+      "required": [
+        "dependencies"
+      ]
     },
     "MetadataNodeKind": {
       "description": "The kind a node can have in the dependency graph",
@@ -233,7 +262,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["extra"]
+          "required": [
+            "extra"
+          ]
         },
         {
           "description": "The node is for a dependency-group defined on the package\nits edges are `dependency-groups.mygroup`",
@@ -244,7 +275,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["group"]
+          "required": [
+            "group"
+          ]
         }
       ]
     },
@@ -269,7 +302,11 @@
           "type": "string"
         }
       },
-      "required": ["name", "source", "kind"]
+      "required": [
+        "name",
+        "source",
+        "kind"
+      ]
     },
     "MetadataRegistrySource": {
       "oneOf": [
@@ -282,7 +319,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["url"]
+          "required": [
+            "url"
+          ]
         },
         {
           "description": "Ex) `/path/to/local/index`",
@@ -293,7 +332,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["path"]
+          "required": [
+            "path"
+          ]
         }
       ]
     },
@@ -310,7 +351,10 @@
           "type": "string"
         }
       },
-      "required": ["path", "id"]
+      "required": [
+        "path",
+        "id"
+      ]
     },
     "MetadataScriptNodeId": {
       "description": "The unique key for a script node.",
@@ -324,11 +368,16 @@
           "type": "string"
         }
       },
-      "required": ["kind", "path"]
+      "required": [
+        "kind",
+        "path"
+      ]
     },
     "MetadataScriptNodeKind": {
       "type": "string",
-      "enum": ["script"]
+      "enum": [
+        "script"
+      ]
     },
     "MetadataSource": {
       "anyOf": [
@@ -340,7 +389,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["registry"]
+          "required": [
+            "registry"
+          ]
         },
         {
           "type": "object",
@@ -350,20 +401,28 @@
             }
           },
           "additionalProperties": false,
-          "required": ["git"]
+          "required": [
+            "git"
+          ]
         },
         {
           "type": "object",
           "properties": {
             "subdirectory": {
-              "type": ["string", "null"]
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "url": {
               "type": "string"
             }
           },
           "additionalProperties": false,
-          "required": ["url", "subdirectory"]
+          "required": [
+            "url",
+            "subdirectory"
+          ]
         },
         {
           "type": "object",
@@ -373,7 +432,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["path"]
+          "required": [
+            "path"
+          ]
         },
         {
           "type": "object",
@@ -383,7 +444,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["directory"]
+          "required": [
+            "directory"
+          ]
         },
         {
           "type": "object",
@@ -393,7 +456,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["editable"]
+          "required": [
+            "editable"
+          ]
         },
         {
           "type": "object",
@@ -403,7 +468,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["virtual"]
+          "required": [
+            "virtual"
+          ]
         },
         {
           "description": "An unmanaged distribution found installed in the environment, identified by its metadata path.",
@@ -414,7 +481,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["unmanaged"]
+          "required": [
+            "unmanaged"
+          ]
         }
       ]
     },
@@ -446,7 +515,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["url"]
+          "required": [
+            "url"
+          ]
         },
         {
           "type": "object",
@@ -474,7 +545,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["path"]
+          "required": [
+            "path"
+          ]
         },
         {
           "type": "object",
@@ -535,7 +608,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["url", "filename"]
+          "required": [
+            "url",
+            "filename"
+          ]
         },
         {
           "type": "object",
@@ -567,7 +643,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["path", "filename"]
+          "required": [
+            "path",
+            "filename"
+          ]
         },
         {
           "type": "object",
@@ -596,7 +675,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["filename"]
+          "required": [
+            "filename"
+          ]
         }
       ]
     },
@@ -613,7 +694,10 @@
           "type": "string"
         }
       },
-      "required": ["path", "id"]
+      "required": [
+        "path",
+        "id"
+      ]
     },
     "MetadataWorkspaceGroupNodeId": {
       "description": "The unique key for a dependency group defined on the workspace root.",
@@ -627,7 +711,10 @@
           "type": "string"
         }
       },
-      "required": ["kind", "path"]
+      "required": [
+        "kind",
+        "path"
+      ]
     },
     "MetadataWorkspaceGroupNodeKind": {
       "oneOf": [
@@ -639,7 +726,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["group"]
+          "required": [
+            "group"
+          ]
         }
       ]
     },
@@ -660,7 +749,11 @@
           "type": "string"
         }
       },
-      "required": ["name", "path", "id"]
+      "required": [
+        "name",
+        "path",
+        "id"
+      ]
     },
     "MetadataWorkspaceNodeId": {
       "description": "The unique key for a workspace node.",
@@ -674,11 +767,16 @@
           "type": "string"
         }
       },
-      "required": ["kind", "path"]
+      "required": [
+        "kind",
+        "path"
+      ]
     },
     "MetadataWorkspaceNodeKind": {
       "type": "string",
-      "enum": ["workspace"]
+      "enum": [
+        "workspace"
+      ]
     },
     "PackageName": {
       "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",

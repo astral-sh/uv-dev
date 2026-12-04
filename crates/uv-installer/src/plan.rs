@@ -76,6 +76,7 @@ pub struct IncompatibleWheelError {
 enum IncompatibleWheelKind {
     Url(SafeUrl),
     Path(PathBuf),
+    DeclaredPath(String),
 }
 
 impl fmt::Display for IncompatibleWheelKind {
@@ -83,6 +84,7 @@ impl fmt::Display for IncompatibleWheelKind {
         match self {
             Self::Url(url) => write!(f, "URL ({url})"),
             Self::Path(path) => write!(f, "path ({})", path.user_display()),
+            Self::DeclaredPath(declaration) => write!(f, "path ({})", declaration.escape_debug()),
         }
     }
 }
@@ -500,7 +502,7 @@ impl<'a> Planner<'a> {
                                     path: cache.archive(&archive.id).into_boxed_path(),
                                 };
                                 check_wheel_variant_compatibility(
-                                    &cached_dist.filename,
+                                    cached_dist.wheel_source(),
                                     &cached_dist.path,
                                     tags.python_platform(),
                                 )?;
@@ -523,16 +525,22 @@ impl<'a> Planner<'a> {
                 Dist::Built(BuiltDist::Path(wheel)) => {
                     // Validate that the path exists.
                     if !wheel.install_path.exists() {
-                        return Err(Error::NotFound(wheel.url.to_url()).into());
+                        return Err(Error::missing_path(&wheel.url).into());
                     }
 
                     if !wheel.filename.tag_compatibility(tags).is_compatible() {
                         return Err(PlanError::IncompatibleWheel(Box::new(
                             IncompatibleWheelError {
-                                kind: IncompatibleWheelKind::Path(wheel.install_path.to_path_buf()),
-                                compatibility_hint: generate_wheel_compatibility_hint(
-                                    &wheel.filename,
-                                    tags,
+                                kind: match wheel.url.redacted_path_url() {
+                                    Some(declaration) => {
+                                        IncompatibleWheelKind::DeclaredPath(declaration)
+                                    }
+                                    None => IncompatibleWheelKind::Path(
+                                        wheel.install_path.to_path_buf(),
+                                    ),
+                                },
+                                compatibility_hint: wheel.wheel_source().visible().and_then(
+                                    |filename| generate_wheel_compatibility_hint(filename, tags),
                                 ),
                             },
                         )));
@@ -549,7 +557,7 @@ impl<'a> Planner<'a> {
                             CacheBucket::Wheels,
                             WheelCache::Url(&wheel.url).wheel_dir(wheel.name().as_ref()),
                         )
-                        .entry(format!("{}.rev", wheel.filename.cache_key()));
+                        .entry(format!("{}.rev", wheel.wheel_source().cache_key()));
 
                     match PathArchivePointer::read_from(&cache_entry) {
                         Ok(Some(pointer)) => match Timestamp::from_path(&wheel.install_path) {
@@ -574,7 +582,7 @@ impl<'a> Planner<'a> {
                                         // change can make a wheel already in the environment
                                         // incompatible even when its platform tags still match.
                                         check_wheel_variant_compatibility(
-                                            &cached_dist.filename,
+                                            cached_dist.wheel_source(),
                                             &cached_dist.path,
                                             tags.python_platform(),
                                         )?;
@@ -637,7 +645,7 @@ impl<'a> Planner<'a> {
                                     path: cache.archive(&archive.id).into_boxed_path(),
                                 };
                                 check_wheel_variant_compatibility(
-                                    &cached_dist.filename,
+                                    cached_dist.wheel_source(),
                                     &cached_dist.path,
                                     tags.python_platform(),
                                 )?;
@@ -729,7 +737,7 @@ impl<'a> Planner<'a> {
                 Dist::Source(SourceDist::Path(sdist)) => {
                     // Validate that the path exists.
                     if !sdist.install_path.exists() {
-                        return Err(Error::NotFound(sdist.url.to_url()).into());
+                        return Err(Error::missing_path(&sdist.url).into());
                     }
 
                     // Find the most-compatible wheel from the cache, since we don't know
@@ -763,7 +771,7 @@ impl<'a> Planner<'a> {
                 Dist::Source(SourceDist::Directory(sdist)) => {
                     // Validate that the path exists.
                     if !sdist.install_path.exists() {
-                        return Err(Error::NotFound(sdist.url.to_url()).into());
+                        return Err(Error::missing_path(&sdist.url).into());
                     }
 
                     // Find the most-compatible wheel from the cache, since we don't know

@@ -6,7 +6,14 @@ use console::Term;
 
 use uv_configuration::RequirementsInput;
 use uv_fs::Simplified;
+use uv_pep508::redact_requirement_urls;
 use uv_requirements_txt::RequirementsTxtRequirement;
+
+/// Parse a command-line requirement and identify the rejected input on failure.
+pub(crate) fn parse_requirement(input: &str, editable: bool) -> Result<RequirementsTxtRequirement> {
+    RequirementsTxtRequirement::parse(input, uv_fs::cwd()?, editable)
+        .with_context(|| format!("Failed to parse: `{}`", redact_requirement_urls(input)))
+}
 
 #[derive(Debug, Clone)]
 pub enum RequirementsSource {
@@ -212,10 +219,7 @@ impl RequirementsSource {
             }
         }
 
-        let requirement = RequirementsTxtRequirement::parse(name, uv_fs::cwd()?, false)
-            .with_context(|| format!("Failed to parse: `{name}`"))?;
-
-        Ok(Self::Package(requirement))
+        Self::from_package(name)
     }
 
     /// Parse a [`RequirementsSource`] from a user-provided string, assumed to be a `--with`
@@ -262,26 +266,17 @@ impl RequirementsSource {
             }
         }
 
-        let requirement = RequirementsTxtRequirement::parse(name, uv_fs::cwd()?, false)
-            .with_context(|| format!("Failed to parse: `{name}`"))?;
-
-        Ok(Self::Package(requirement))
+        Self::from_package(name)
     }
 
     /// Parse an editable [`RequirementsSource`] (e.g., `uv pip install -e .`).
     pub fn from_editable(name: &str) -> Result<Self> {
-        let requirement = RequirementsTxtRequirement::parse(name, uv_fs::cwd()?, true)
-            .with_context(|| format!("Failed to parse: `{name}`"))?;
-
-        Ok(Self::Editable(requirement))
+        Ok(Self::Editable(parse_requirement(name, true)?))
     }
 
     /// Parse a package [`RequirementsSource`] (e.g., `uv pip install ruff`).
     pub fn from_package(name: &str) -> Result<Self> {
-        let requirement = RequirementsTxtRequirement::parse(name, uv_fs::cwd()?, false)
-            .with_context(|| format!("Failed to parse: `{name}`"))?;
-
-        Ok(Self::Package(requirement))
+        Ok(Self::Package(parse_requirement(name, false)?))
     }
 
     /// Returns `true` if the source allows extras to be specified.

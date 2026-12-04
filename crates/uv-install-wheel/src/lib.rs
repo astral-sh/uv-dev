@@ -82,10 +82,10 @@ pub enum Error {
     MissingTopLevel(PathBuf),
     #[error("Invalid package version")]
     InvalidVersion(#[from] uv_pep440::VersionParseError),
-    #[error("Wheel package name does not match filename ({0} != {1}), which indicates a malformed wheel. If this is intentional, set `{env_var}`.", env_var = "UV_SKIP_WHEEL_FILENAME_CHECK=1".green())]
-    MismatchedName(PackageName, PackageName),
-    #[error("Wheel version does not match filename ({0} != {1}), which indicates a malformed wheel. If this is intentional, set `{env_var}`.", env_var = "UV_SKIP_WHEEL_FILENAME_CHECK=1".green())]
-    MismatchedVersion(Version, Version),
+    #[error("Wheel package name does not match filename ({mismatch}), which indicates a malformed wheel. If this is intentional, set `{env_var}`.", mismatch = describe_mismatch(.0, .1.as_ref()), env_var = "UV_SKIP_WHEEL_FILENAME_CHECK=1".green())]
+    MismatchedName(PackageName, Option<PackageName>),
+    #[error("Wheel version does not match filename ({mismatch}), which indicates a malformed wheel. If this is intentional, set `{env_var}`.", mismatch = describe_mismatch(.0, .1.as_ref()), env_var = "UV_SKIP_WHEEL_FILENAME_CHECK=1".green())]
+    MismatchedVersion(Version, Option<Version>),
     #[error("Invalid egg-link")]
     InvalidEggLink(PathBuf),
     #[error(transparent)]
@@ -94,6 +94,16 @@ pub enum Error {
     ReservedScriptName { reserved: String, declared: String },
     #[error(transparent)]
     Copy(#[from] uv_fs::link::LinkError),
+}
+
+fn describe_mismatch<T: std::fmt::Display>(
+    metadata: &T,
+    filename: Option<&T>,
+) -> impl std::fmt::Display {
+    std::fmt::from_fn(move |f| match filename {
+        Some(filename) => write!(f, "{metadata} != {filename}"),
+        None => write!(f, "metadata declares {metadata}"),
+    })
 }
 
 impl Error {
