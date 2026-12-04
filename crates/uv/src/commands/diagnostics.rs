@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use uv_errors::{Hinted, Hints};
 
 use crate::commands::pip::install::ExternallyManagedError;
@@ -15,17 +17,22 @@ use uv_command_support::Printer;
 fn diagnostic_for_error<'a>(
     error: &'a (dyn std::error::Error + 'static),
 ) -> Option<uv_errors::Diagnostic<'a>> {
-    if let Some(uv_resolve_operations::Error::Anyhow(inner)) =
-        error.downcast_ref::<uv_resolve_operations::Error>()
-    {
-        return diagnostic_for_error(inner.as_ref());
-    }
-    if let Some(uv_install_operations::Error::Anyhow(inner)) =
-        error.downcast_ref::<uv_install_operations::Error>()
-    {
-        return diagnostic_for_error(inner.as_ref());
-    }
     uv_command_support::diagnostic_for_error(error)
+        .or_else(|| transparent_error(error).and_then(diagnostic_for_error))
+}
+
+/// Return the error whose message a transparent wrapper displays.
+fn transparent_error<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a (dyn std::error::Error + 'static)> {
+    fn wrapped<'a, T: uv_errors::TransparentError + 'static>(
+        error: &'a (dyn std::error::Error + 'static),
+    ) -> Option<&'a (dyn std::error::Error + 'static)> {
+        downcast::<T>(error)?.transparent_error()
+    }
+
+    wrapped::<uv_resolve_operations::Error>(error)
+        .or_else(|| wrapped::<uv_install_operations::Error>(error))
 }
 
 /// Format an error chain with the default user-facing hints and output settings.
@@ -89,6 +96,16 @@ pub(crate) fn hints_for_error(err: &anyhow::Error) -> Hints<'static> {
         collect_hint::<crate::ExternallyInstalledError>(cause, &mut hints);
     }
     hints
+}
+
+/// A source chain can expose a boxed or shared error as its concrete type.
+fn downcast<'a, T: std::error::Error + 'static>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a T> {
+    error
+        .downcast_ref::<T>()
+        .or_else(|| error.downcast_ref::<Box<T>>().map(Box::as_ref))
+        .or_else(|| error.downcast_ref::<Arc<T>>().map(Arc::as_ref))
 }
 
 /// If `cause` can be downcast to `T`, collect its hints.
