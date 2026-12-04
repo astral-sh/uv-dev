@@ -14,7 +14,11 @@
   "$defs": {
     "AttemptStatus": {
       "type": "string",
-      "enum": ["started", "completed", "failed"]
+      "enum": [
+        "started",
+        "completed",
+        "failed"
+      ]
     },
     "BuildSubject": {
       "type": "object",
@@ -32,7 +36,9 @@
               "$ref": "#/$defs/PackageIdentity"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -45,7 +51,10 @@
               "type": "string"
             }
           },
-          "required": ["kind", "url"]
+          "required": [
+            "kind",
+            "url"
+          ]
         }
       ],
       "unevaluatedProperties": false
@@ -65,7 +74,11 @@
           "$ref": "#/$defs/BuildSubject"
         }
       },
-      "required": ["status", "id", "subject"]
+      "required": [
+        "status",
+        "id",
+        "subject"
+      ]
     },
     "CheckoutSubject": {
       "type": "object",
@@ -84,7 +97,11 @@
               "type": "string"
             }
           },
-          "required": ["kind", "url", "revision"]
+          "required": [
+            "kind",
+            "url",
+            "revision"
+          ]
         }
       ],
       "unevaluatedProperties": false
@@ -104,7 +121,11 @@
           "$ref": "#/$defs/CheckoutSubject"
         }
       },
-      "required": ["status", "id", "subject"]
+      "required": [
+        "status",
+        "id",
+        "subject"
+      ]
     },
     "CommandFailure": {
       "description": "The failure category and context recovered from typed errors.",
@@ -133,7 +154,9 @@
               "const": "no-solution"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -148,7 +171,10 @@
               "const": "http-error"
             }
           },
-          "required": ["kind", "http_status"]
+          "required": [
+            "kind",
+            "http_status"
+          ]
         },
         {
           "type": "object",
@@ -158,7 +184,9 @@
               "const": "network-error"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -168,7 +196,9 @@
               "const": "git-error"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -178,7 +208,9 @@
               "const": "build-failed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -188,7 +220,9 @@
               "const": "invalid-response"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -198,7 +232,9 @@
               "const": "project-not-found"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -208,7 +244,9 @@
               "const": "offline-cache-miss"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -218,7 +256,9 @@
               "const": "lockfile-out-of-date"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -228,7 +268,9 @@
               "const": "environment-out-of-date"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -241,7 +283,9 @@
               "$ref": "#/$defs/InstallationFailureReason"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -254,7 +298,9 @@
               "$ref": "#/$defs/InvalidRequestReason"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -264,10 +310,14 @@
               "const": "command-failed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ],
-      "required": ["message"],
+      "required": [
+        "message"
+      ],
       "unevaluatedProperties": false
     },
     "ExtraName": {
@@ -289,7 +339,11 @@
     "InputDocument": {
       "description": "The source of a configuration or metadata error.",
       "type": "string",
-      "enum": ["project", "settings", "script"]
+      "enum": [
+        "project",
+        "settings",
+        "script"
+      ]
     },
     "InstallationFailureReason": {
       "type": "object",
@@ -302,7 +356,9 @@
               "const": "build-disabled"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -312,7 +368,9 @@
               "const": "binary-disabled"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -322,7 +380,9 @@
               "const": "build-and-binary-disabled"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -332,7 +392,9 @@
               "const": "cyclic-build-dependency"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -342,7 +404,9 @@
               "const": "symlink-without-cache"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ],
       "unevaluatedProperties": false
@@ -362,7 +426,10 @@
               "type": "string"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         },
         {
           "type": "object",
@@ -379,7 +446,10 @@
               "$ref": "#/$defs/Range_of_uint"
             }
           },
-          "required": ["kind", "document"]
+          "required": [
+            "kind",
+            "document"
+          ]
         },
         {
           "type": "object",
@@ -389,7 +459,9 @@
               "const": "missing-script"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -399,7 +471,9 @@
               "const": "missing-script-metadata"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -409,7 +483,9 @@
               "const": "invalid-project-path"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -419,7 +495,9 @@
               "const": "working-directory-unavailable"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -429,7 +507,9 @@
               "const": "interpreter-not-found"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -439,7 +519,9 @@
               "const": "incompatible-interpreter"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -449,7 +531,9 @@
               "const": "incompatible-uv-version"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -465,7 +549,11 @@
               "type": "string"
             }
           },
-          "required": ["kind", "first", "second"]
+          "required": [
+            "kind",
+            "first",
+            "second"
+          ]
         },
         {
           "type": "object",
@@ -478,7 +566,10 @@
               "$ref": "#/$defs/GroupName"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         },
         {
           "type": "object",
@@ -491,7 +582,10 @@
               "$ref": "#/$defs/ExtraName"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         },
         {
           "type": "object",
@@ -504,7 +598,10 @@
               "$ref": "#/$defs/PackageName"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         }
       ],
       "unevaluatedProperties": false
@@ -539,7 +636,9 @@
               "$ref": "#/$defs/ResolutionProgress"
             }
           ],
-          "required": ["phase"]
+          "required": [
+            "phase"
+          ]
         },
         {
           "type": "object",
@@ -554,7 +653,9 @@
               "$ref": "#/$defs/PackageProgress"
             }
           ],
-          "required": ["phase"]
+          "required": [
+            "phase"
+          ]
         },
         {
           "type": "object",
@@ -569,7 +670,9 @@
               "$ref": "#/$defs/PackageProgress"
             }
           ],
-          "required": ["phase"]
+          "required": [
+            "phase"
+          ]
         },
         {
           "type": "object",
@@ -584,7 +687,9 @@
               "$ref": "#/$defs/BuildSubjectAttempt"
             }
           ],
-          "required": ["phase"]
+          "required": [
+            "phase"
+          ]
         },
         {
           "type": "object",
@@ -599,7 +704,9 @@
               "$ref": "#/$defs/CheckoutSubjectAttempt"
             }
           ],
-          "required": ["phase"]
+          "required": [
+            "phase"
+          ]
         },
         {
           "type": "object",
@@ -614,7 +721,9 @@
               "$ref": "#/$defs/TransferProgress"
             }
           ],
-          "required": ["phase"]
+          "required": [
+            "phase"
+          ]
         },
         {
           "type": "object",
@@ -637,10 +746,15 @@
               "$ref": "#/$defs/TransferProgress"
             }
           ],
-          "required": ["phase"]
+          "required": [
+            "phase"
+          ]
         }
       ],
-      "required": ["type", "protocol_version"],
+      "required": [
+        "type",
+        "protocol_version"
+      ],
       "unevaluatedProperties": false
     },
     "JsonlResult": {
@@ -679,7 +793,11 @@
               "const": "completed"
             }
           },
-          "required": ["outcome", "exit_code", "data"]
+          "required": [
+            "outcome",
+            "exit_code",
+            "data"
+          ]
         },
         {
           "type": "object",
@@ -700,10 +818,19 @@
               "const": "failed"
             }
           },
-          "required": ["outcome", "exit_code", "error"]
+          "required": [
+            "outcome",
+            "exit_code",
+            "error"
+          ]
         }
       ],
-      "required": ["protocol_version", "command", "producer", "type"],
+      "required": [
+        "protocol_version",
+        "command",
+        "producer",
+        "type"
+      ],
       "unevaluatedProperties": false
     },
     "PackageIdentity": {
@@ -720,7 +847,9 @@
           "type": "string"
         }
       },
-      "required": ["name"]
+      "required": [
+        "name"
+      ]
     },
     "PackageName": {
       "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",
@@ -794,7 +923,9 @@
               "const": "started"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         },
         {
           "type": "object",
@@ -807,7 +938,10 @@
               "$ref": "#/$defs/PackageSubject"
             }
           },
-          "required": ["status", "subject"]
+          "required": [
+            "status",
+            "subject"
+          ]
         },
         {
           "type": "object",
@@ -817,7 +951,9 @@
               "const": "completed"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         },
         {
           "type": "object",
@@ -827,10 +963,16 @@
               "const": "failed"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         }
       ],
-      "required": ["unit", "completed", "total"]
+      "required": [
+        "unit",
+        "completed",
+        "total"
+      ]
     },
     "PackageSubject": {
       "type": "object",
@@ -848,14 +990,18 @@
               "$ref": "#/$defs/PackageIdentity"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ],
       "unevaluatedProperties": false
     },
     "PackageUnit": {
       "type": "string",
-      "enum": ["packages"]
+      "enum": [
+        "packages"
+      ]
     },
     "ProjectVersionInfo": {
       "description": "Version information for a project (`uv version`).",
@@ -867,14 +1013,21 @@
         },
         "package_name": {
           "description": "Name of the package.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "version": {
           "description": "Version, such as \"0.5.1\".",
           "type": "string"
         }
       },
-      "required": ["package_name", "version", "commit_info"]
+      "required": [
+        "package_name",
+        "version",
+        "commit_info"
+      ]
     },
     "Range_of_uint": {
       "type": "object",
@@ -890,7 +1043,10 @@
           "minimum": 0
         }
       },
-      "required": ["start", "end"]
+      "required": [
+        "start",
+        "end"
+      ]
     },
     "ReportProducer": {
       "description": "Identifies the build of uv that serialized the payload.",
@@ -906,7 +1062,9 @@
           "minLength": 1
         }
       },
-      "required": ["version"],
+      "required": [
+        "version"
+      ],
       "unevaluatedProperties": false
     },
     "ResolutionProgress": {
@@ -926,7 +1084,9 @@
               "const": "started"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         },
         {
           "type": "object",
@@ -939,7 +1099,10 @@
               "$ref": "#/$defs/PackageSubject"
             }
           },
-          "required": ["status", "subject"]
+          "required": [
+            "status",
+            "subject"
+          ]
         },
         {
           "type": "object",
@@ -949,7 +1112,9 @@
               "const": "completed"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         },
         {
           "type": "object",
@@ -959,7 +1124,9 @@
               "const": "failed"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         }
       ]
     },
@@ -1028,11 +1195,22 @@
           }
         }
       ],
-      "required": ["status", "id", "subject", "unit", "completed"]
+      "required": [
+        "status",
+        "id",
+        "subject",
+        "unit",
+        "completed"
+      ]
     },
     "TransferStatus": {
       "type": "string",
-      "enum": ["started", "updated", "completed", "failed"]
+      "enum": [
+        "started",
+        "updated",
+        "completed",
+        "failed"
+      ]
     },
     "TransferSubject": {
       "type": "object",
@@ -1050,7 +1228,9 @@
               "$ref": "#/$defs/PackageIdentity"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -1069,14 +1249,21 @@
               "type": "string"
             }
           },
-          "required": ["kind", "key", "implementation", "version"]
+          "required": [
+            "kind",
+            "key",
+            "implementation",
+            "version"
+          ]
         }
       ],
       "unevaluatedProperties": false
     },
     "TransferUnit": {
       "type": "string",
-      "enum": ["bytes"]
+      "enum": [
+        "bytes"
+      ]
     }
   }
 }

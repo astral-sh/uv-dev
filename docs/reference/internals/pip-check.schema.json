@@ -59,7 +59,10 @@
           "type": "string"
         }
       },
-      "required": ["python_version", "python_platform"]
+      "required": [
+        "python_version",
+        "python_platform"
+      ]
     },
     "DiagnosticReport": {
       "type": "object",
@@ -85,7 +88,10 @@
               }
             }
           },
-          "required": ["kind", "paths"]
+          "required": [
+            "kind",
+            "paths"
+          ]
         },
         {
           "type": "object",
@@ -103,7 +109,11 @@
               "$ref": "#/$defs/RequirementReport"
             }
           },
-          "required": ["kind", "requirement", "installed_version"]
+          "required": [
+            "kind",
+            "requirement",
+            "installed_version"
+          ]
         },
         {
           "type": "object",
@@ -118,7 +128,10 @@
             },
             "target_tag": {
               "description": "The highest-priority supported tag of the checked target.",
-              "type": ["string", "null"]
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "wheel_tags": {
               "description": "Sorted, deduplicated rows of recognized Python, ABI, and platform tags.",
@@ -128,7 +141,12 @@
               }
             }
           },
-          "required": ["kind", "reason", "target_tag", "wheel_tags"]
+          "required": [
+            "kind",
+            "reason",
+            "target_tag",
+            "wheel_tags"
+          ]
         },
         {
           "type": "object",
@@ -146,7 +164,11 @@
               "type": "string"
             }
           },
-          "required": ["kind", "requires_python", "target_version"]
+          "required": [
+            "kind",
+            "requires_python",
+            "target_version"
+          ]
         },
         {
           "type": "object",
@@ -160,7 +182,10 @@
               "type": "string"
             }
           },
-          "required": ["kind", "path"]
+          "required": [
+            "kind",
+            "path"
+          ]
         },
         {
           "type": "object",
@@ -174,7 +199,10 @@
               "$ref": "#/$defs/RequirementReport"
             }
           },
-          "required": ["kind", "requirement"]
+          "required": [
+            "kind",
+            "requirement"
+          ]
         },
         {
           "type": "object",
@@ -188,10 +216,15 @@
               "type": "string"
             }
           },
-          "required": ["kind", "path"]
+          "required": [
+            "kind",
+            "path"
+          ]
         }
       ],
-      "required": ["package"]
+      "required": [
+        "package"
+      ]
     },
     "EnvironmentReport": {
       "description": "The Python environment inspected by a command.",
@@ -206,7 +239,10 @@
           "$ref": "#/$defs/PythonReport"
         }
       },
-      "required": ["path", "python"]
+      "required": [
+        "path",
+        "python"
+      ]
     },
     "ExtraName": {
       "description": "The normalized name of an extra dependency.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee:\n- <https://peps.python.org/pep-0685/#specification/>\n- <https://packaging.python.org/en/latest/specifications/name-normalization/>",
@@ -232,7 +268,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "A specific branch.",
@@ -247,7 +286,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "A specific tag.",
@@ -262,7 +304,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "From a reference that's ambiguously a branch or tag.",
@@ -277,7 +322,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "An ambiguous reference, including abbreviated commits and hexadecimal branch or tag names.",
@@ -292,7 +340,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "From a named reference, like `refs/pull/493/head`.",
@@ -307,7 +358,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "The default branch of the repository, the reference named `HEAD`.",
@@ -319,7 +373,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ]
     },
@@ -402,7 +458,12 @@
           "type": "string"
         }
       },
-      "required": ["key", "path", "version", "implementation"]
+      "required": [
+        "key",
+        "path",
+        "version",
+        "implementation"
+      ]
     },
     "RegistryScope": {
       "description": "The project, extra, or group that activates a registry source.",
@@ -415,7 +476,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["package"]
+          "required": [
+            "package"
+          ]
         },
         {
           "type": "object",
@@ -428,7 +491,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["package", "extra"]
+          "required": [
+            "package",
+            "extra"
+          ]
         },
         {
           "type": "object",
@@ -441,7 +507,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["package", "group"]
+          "required": [
+            "package",
+            "group"
+          ]
         }
       ]
     },
@@ -473,7 +542,10 @@
           "$ref": "#/$defs/RequirementSourceReport"
         }
       },
-      "required": ["name", "source"]
+      "required": [
+        "name",
+        "source"
+      ]
     },
     "RequirementSourceReport": {
       "oneOf": [
@@ -495,7 +567,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "specifier"]
+          "required": [
+            "kind",
+            "specifier"
+          ]
         },
         {
           "type": "object",
@@ -512,7 +587,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "url"]
+          "required": [
+            "kind",
+            "url"
+          ]
         },
         {
           "type": "object",
@@ -548,7 +626,12 @@
               }
             }
           },
-          "required": ["kind", "url", "reference", "lfs"]
+          "required": [
+            "kind",
+            "url",
+            "reference",
+            "lfs"
+          ]
         },
         {
           "type": "object",
@@ -562,7 +645,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "path"]
+          "required": [
+            "kind",
+            "path"
+          ]
         },
         {
           "type": "object",
@@ -582,7 +668,12 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "path", "editable", "virtual"]
+          "required": [
+            "kind",
+            "path",
+            "editable",
+            "virtual"
+          ]
         }
       ]
     },
@@ -594,7 +685,9 @@
           "$ref": "#/$defs/SchemaVersion"
         }
       },
-      "required": ["version"]
+      "required": [
+        "version"
+      ]
     },
     "SchemaVersion": {
       "oneOf": [

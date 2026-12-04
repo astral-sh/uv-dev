@@ -4,7 +4,6 @@ use std::fmt::{Debug, Display};
 use std::hash::Hash;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 
 use arcstr::ArcStr;
 use thiserror::Error;
@@ -16,9 +15,16 @@ use uv_cache_key::{CacheKey, CacheKeyHasher};
 #[cfg_attr(not(feature = "non-pep508-extensions"), allow(unused_imports))]
 use uv_fs::{normalize_absolute_path, normalize_url_path};
 use uv_redacted::policy::{SerializationPolicy, Unserializable};
-use uv_redacted::{SafeUrl, SafeUrlError};
+use uv_redacted::{SafeUrl, SafeUrlError, expand_env_vars_with, redact_url_value};
 
 use crate::Pep508Url;
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum SourceKind {
+    Declaration,
+    Expanded,
+    CachedLabel,
+}
 
 /// A wrapper around [`SafeUrl`] that preserves the original string.
 ///
@@ -76,20 +82,21 @@ let _: VerbatimUrl = url.into();
 pub struct VerbatimUrl<P: SerializationPolicy = Unserializable> {
     /// The parsed URL.
     url: SafeUrl<P>,
-    /// The URL as it was provided by the user.
-    ///
-    /// This is [`None`] when the URL is deserialized.
-    given: Option<ArcStr>,
-    /// Given value is a [`Pep508Url`] which contained variable references which were successfully
-    /// expanded.
-    expanded: bool,
+    /// The source declaration, or its masked label for a cached local requirement.
+    source: Option<ArcStr>,
+    source_kind: SourceKind,
     /// Whether this URL should be represented by a relative path regardless of its input.
     force_relative: bool,
 }
 
 impl<P: SerializationPolicy> Debug for VerbatimUrl<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let given = self.given.as_deref().map(|given| {
+        if self.scheme() == "file"
+            && let Some(declaration) = self.redacted_source_url()
+        {
+            return f.debug_tuple("VerbatimUrl").field(&declaration).finish();
+        }
+        let given = self.source.as_deref().map(|given| {
             SafeUrl::parse(given).map_or_else(
                 |_| Cow::Borrowed(given),
                 |url| {
@@ -106,7 +113,7 @@ impl<P: SerializationPolicy> Debug for VerbatimUrl<P> {
         f.debug_struct("VerbatimUrl")
             .field("url", &self.url)
             .field("given", &given)
-            .field("expanded", &self.expanded)
+            .field("expanded", &(self.source_kind == SourceKind::Expanded))
             .field("force_relative", &self.force_relative)
             .finish()
     }
@@ -138,8 +145,8 @@ impl VerbatimUrl {
 
         Ok(Self {
             url,
-            given: None,
-            expanded: false,
+            source: None,
+            source_kind: SourceKind::Declaration,
             force_relative: false,
         })
     }
@@ -204,16 +211,16 @@ impl VerbatimUrl {
         };
 
         let path = normalize_absolute_path(&path)
-            .map_err(|err| VerbatimUrlError::Normalization(path.to_path_buf(), err))?;
+            .map_err(|err| VerbatimUrlError::Normalization(path.into(), err))?;
 
         // Convert to a URL.
-        let url =
-            SafeUrl::from_file_path(&path).map_err(|()| VerbatimUrlError::UrlConversion(path))?;
+        let url = SafeUrl::from_file_path(&path)
+            .map_err(|()| VerbatimUrlError::UrlConversion(path.into()))?;
 
         Ok(Self {
             url,
-            given: None,
-            expanded: false,
+            source: None,
+            source_kind: SourceKind::Declaration,
             force_relative: false,
         })
     }
@@ -241,12 +248,12 @@ impl VerbatimUrl {
         let path = if path.is_absolute() {
             path
         } else {
-            return Err(VerbatimUrlError::WorkingDirectory(path.to_path_buf()));
+            return Err(VerbatimUrlError::WorkingDirectory(path.into()));
         };
 
         // Normalize the path.
         let path = normalize_absolute_path(path)
-            .map_err(|err| VerbatimUrlError::Normalization(path.to_path_buf(), err))?;
+            .map_err(|err| VerbatimUrlError::Normalization(path.into(), err))?;
 
         // Convert to a URL.
         let url = SafeUrl::from_file_path(&path)
@@ -254,8 +261,8 @@ impl VerbatimUrl {
 
         Ok(Self {
             url,
-            given: None,
-            expanded: false,
+            source: None,
+            source_kind: SourceKind::Declaration,
             force_relative: false,
         })
     }
@@ -270,7 +277,7 @@ impl VerbatimUrl {
         let path = if path.is_absolute() {
             path
         } else {
-            return Err(VerbatimUrlError::WorkingDirectory(path.to_path_buf()));
+            return Err(VerbatimUrlError::WorkingDirectory(path.into()));
         };
 
         // Convert to a URL.
@@ -279,8 +286,8 @@ impl VerbatimUrl {
 
         Ok(Self {
             url,
-            given: None,
-            expanded: false,
+            source: None,
+            source_kind: SourceKind::Declaration,
             force_relative: false,
         })
     }
@@ -291,8 +298,8 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     pub fn from_url(url: SafeUrl<P>) -> Self {
         Self {
             url,
-            given: None,
-            expanded: false,
+            source: None,
+            source_kind: SourceKind::Declaration,
             force_relative: false,
         }
     }
@@ -302,8 +309,8 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     pub fn with_policy<Q: SerializationPolicy>(self, policy: Q) -> VerbatimUrl<Q> {
         VerbatimUrl {
             url: self.url.with_policy(policy),
-            given: self.given,
-            expanded: self.expanded,
+            source: self.source,
+            source_kind: self.source_kind,
             force_relative: self.force_relative,
         }
     }
@@ -322,7 +329,12 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     #[must_use]
     pub fn with_given(self, given: impl AsRef<str>) -> Self {
         Self {
-            given: Some(ArcStr::from(given.as_ref())),
+            source: Some(ArcStr::from(given.as_ref())),
+            source_kind: if self.source_kind == SourceKind::CachedLabel {
+                SourceKind::Declaration
+            } else {
+                self.source_kind
+            },
             ..self
         }
     }
@@ -343,9 +355,66 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
         self.force_relative
     }
 
-    /// Return the original string as given by the user, if available.
+    /// Return the URL spelling provided as input. For a requirement read
+    /// from the metadata cache the input is the resolved URL.
     pub fn given(&self) -> Option<&str> {
-        self.given.as_deref()
+        match self.source_kind {
+            SourceKind::Declaration | SourceKind::Expanded => self.source.as_deref(),
+            SourceKind::CachedLabel => Some(self.url.as_str()),
+        }
+    }
+
+    /// Return the masked source spelling if the original URL contains sensitive components.
+    ///
+    /// Normalizing a URL or converting it to a path can erase the separators that identify
+    /// credentials. Diagnostics can use this spelling when reporting the derived location.
+    pub fn redacted_source_url(&self) -> Option<String> {
+        self.redact_source(crate::masked_source_url)
+    }
+
+    /// The protected declaration when a file URL contains a sensitive path or
+    /// a fragment that may be the rest of a credential.
+    pub fn redacted_path_url(&self) -> Option<String> {
+        if self.scheme() != "file" {
+            return None;
+        }
+        if self.fragment().is_none() {
+            return self.redacted_source_url();
+        }
+        self.redact_source(|url| {
+            let masked = crate::masked_source_url(url)?;
+            let (location, fragment) = url.split_once('#').unwrap_or((url, ""));
+            // A literal '#' can split userinfo before '@' (file://host#user:pass@host).
+            // Otherwise a retained fragment can identify a digest or subdirectory.
+            (!masked.starts_with(location) || fragment.contains('@')).then_some(masked)
+        })
+    }
+
+    /// Restore a [`Self::redacted_path_url`] from cached metadata.
+    /// Generated requirements continue to identify the resolved file.
+    pub fn restore_path_label(&mut self, label: &str) {
+        if self.scheme() == "file" {
+            self.source = Some(ArcStr::from(label));
+            self.source_kind = SourceKind::CachedLabel;
+        }
+    }
+
+    /// Display a derived path using its declaration when normalization has erased sensitive
+    /// URL components.
+    pub fn display_path<'a>(&'a self, path: &'a Path) -> impl std::fmt::Display + 'a {
+        std::fmt::from_fn(move |formatter| match self.redacted_source_url() {
+            Some(declaration) => write!(formatter, "{}", declaration.escape_debug()),
+            None => write!(formatter, "{}", path.display()),
+        })
+    }
+
+    fn redact_source(&self, redact: impl FnOnce(&str) -> Option<String>) -> Option<String> {
+        let source = self.source.as_deref()?;
+        match self.source_kind {
+            SourceKind::Declaration => redact(source),
+            SourceKind::Expanded => redact_expanded_source(source, redact),
+            SourceKind::CachedLabel => Some(source.to_owned()),
+        }
     }
 
     /// Return whether this URL should be represented by a relative path.
@@ -354,10 +423,10 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     /// expanded, this function returns true to preserve existing usecases which may rely on
     /// things like `${PWD}` or `${PROJECT_ROOT}`.
     pub fn prefers_relative(&self) -> bool {
-        let Some(given) = &self.given else {
+        let Some(given) = self.given() else {
             return true;
         };
-        if self.expanded || self.force_relative {
+        if self.source_kind == SourceKind::Expanded || self.force_relative {
             return true;
         }
 
@@ -367,7 +436,7 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
             return !parsed_scheme.is_file();
         }
 
-        !Path::new(given.as_str()).is_absolute()
+        !Path::new(given).is_absolute()
     }
 
     /// Set the "given value contained variables which were expanded" flag.
@@ -375,7 +444,14 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     /// Intended to only be used by the URL parser implementations.
     #[must_use]
     pub(crate) fn with_expanded(self, expanded: bool) -> Self {
-        Self { expanded, ..self }
+        Self {
+            source_kind: if expanded {
+                SourceKind::Expanded
+            } else {
+                SourceKind::Declaration
+            },
+            ..self
+        }
     }
 
     /// Return the underlying [`SafeUrl`].
@@ -435,6 +511,12 @@ impl std::str::FromStr for VerbatimUrl {
 
 impl<P: SerializationPolicy> std::fmt::Display for VerbatimUrl<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(declaration) = self.redacted_path_url() {
+            let location = declaration
+                .split_once(['?', '#'])
+                .map_or(declaration.as_str(), |(location, _)| location);
+            return write!(f, "{}", location.escape_debug());
+        }
         std::fmt::Display::fmt(&self.url, f)
     }
 }
@@ -488,6 +570,10 @@ where
 impl Pep508Url for VerbatimUrl {
     type Err = VerbatimUrlError;
 
+    fn display_for_serialization(&self) -> impl Display {
+        self.raw()
+    }
+
     /// Create a [`VerbatimUrl`] to represent a PEP 508 requirement.
     ///
     /// Any environment variables in the URL will be expanded.
@@ -497,79 +583,93 @@ impl Pep508Url for VerbatimUrl {
         let expanded = expand_env_vars(url);
 
         let vars_expanded = were_vars_expanded(url, expanded.as_ref());
+        #[cfg(feature = "non-pep508-extensions")]
+        let path_error = |error| crate::redact_url_error::<Self>(error, &expanded, true);
 
-        if let Some((scheme, path)) = split_scheme(&expanded) {
-            match Scheme::parse(scheme) {
-                // Ex) `file:///home/ferris/project/scripts/...`, `file://localhost/home/ferris/project/scripts/...`, or `file:../ferris/`
-                Some(Scheme::File) => {
-                    // Strip the leading slashes, along with the `localhost` host, if present.
-                    cfg_select! {
-                        feature = "non-pep508-extensions" => {
-                            // Transform, e.g., `/C:/Users/ferris/wheel-0.42.0.tar.gz` to `C:\Users\ferris\wheel-0.42.0.tar.gz`.
-                            let (path, fragment) = path
-                                .split_once('#')
-                                .map_or((path, None), |(path, fragment)| (path, Some(fragment)));
-                            let path = strip_host(path);
-
-                            let path = normalize_url_path(path);
-
-                            if let Some(working_dir) = working_dir {
-                                return Ok(Self::from_path(path.as_ref(), working_dir)?
-                                    .with_url_fragment(fragment)
-                                    .with_given(url)
-                                    .with_expanded(vars_expanded));
-                            }
-
-                            Ok(Self::from_absolute_path(path.as_ref())?
-                                .with_url_fragment(fragment)
-                                .with_given(url)
-                                .with_expanded(vars_expanded))
-                        },
-                        _ => {
-                            Ok(Self::parse_url(expanded)?
-                                .with_given(url)
-                                .with_expanded(vars_expanded))
-                        },
-                    }
-                }
-
-                // Ex) `https://download.pytorch.org/whl/torch_stable.html`
-                Some(_) => {
-                    // Ex) `https://download.pytorch.org/whl/torch_stable.html`
-                    Ok(Self::parse_url(expanded.as_ref())?.with_given(url))
-                }
-
-                // Ex) `C:\Users\ferris\wheel-0.42.0.tar.gz`
-                _ => {
-                    cfg_select! {
-                        feature = "non-pep508-extensions" => {
-                            Ok(
-                                Self::from_path_with_fragment(expanded.as_ref(), working_dir)?
-                                    .with_given(url)
-                                    .with_expanded(vars_expanded),
-                            )
-                        },
-                        _ => Err(Self::Err::NotAUrl(expanded.to_string())),
-                    }
-                }
+        let scheme = split_scheme(&expanded)
+            .and_then(|(scheme, path)| Scheme::parse(scheme).map(|scheme| (scheme, path)));
+        let parsed = match scheme {
+            #[cfg(feature = "non-pep508-extensions")]
+            Some((Scheme::File, path)) => {
+                let (path, fragment) = path
+                    .split_once('#')
+                    .map_or((path, None), |(path, fragment)| (path, Some(fragment)));
+                let path = normalize_url_path(strip_host(path));
+                let url = if let Some(working_dir) = working_dir {
+                    Self::from_path(path.as_ref(), working_dir)
+                } else {
+                    Self::from_absolute_path(path.as_ref())
+                };
+                url.map_err(path_error)?.with_url_fragment(fragment)
             }
-        } else {
-            // Ex) `../editable/`
-            cfg_select! {
-                feature = "non-pep508-extensions" => {
-                    Ok(
-                        Self::from_path_with_fragment(expanded.as_ref(), working_dir)?
-                            .with_given(url)
-                            .with_expanded(vars_expanded),
-                    )
-                },
-                _ => Err(Self::Err::NotAUrl(expanded.to_string())),
+            Some(_) => Self::parse_url(expanded.as_ref())?,
+            #[cfg(feature = "non-pep508-extensions")]
+            None => {
+                Self::from_path_with_fragment(expanded.as_ref(), working_dir).map_err(path_error)?
             }
+            #[cfg(not(feature = "non-pep508-extensions"))]
+            None => return Err(Self::Err::NotAUrl(expanded.to_string())),
+        };
+        Ok(parsed.with_given(url).with_expanded(vars_expanded))
+    }
+
+    fn with_redacted_url(mut error: Self::Err, masked: String, _local: bool) -> Self::Err {
+        // Path conversion can strip the scheme that identifies URL credentials.
+        if let VerbatimUrlError::WorkingDirectory(path)
+        | VerbatimUrlError::UrlConversion(path)
+        | VerbatimUrlError::Normalization(path, _) = &mut error
+        {
+            path.set_redacted_label(masked);
         }
+        error
     }
 
     fn displayable_with_credentials(&self) -> impl Display {
         self.url.displayable_with_credentials()
+    }
+}
+
+/// A rejected filesystem path and its optional protected display label.
+pub struct RejectedPath {
+    path: Box<Path>,
+    label: Option<Box<str>>,
+}
+
+impl RejectedPath {
+    /// Display the supplied redacted label while retaining the checked path.
+    pub fn set_redacted_label(&mut self, label: String) {
+        self.label = Some(label.into_boxed_str());
+    }
+}
+
+impl<P: Into<PathBuf>> From<P> for RejectedPath {
+    fn from(path: P) -> Self {
+        Self {
+            path: path.into().into_boxed_path(),
+            label: None,
+        }
+    }
+}
+
+impl AsRef<Path> for RejectedPath {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Display for RejectedPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(source) = &self.label {
+            f.write_str(source)
+        } else {
+            f.write_str(&redact_url_value(&self.path.to_string_lossy()))
+        }
+    }
+}
+
+impl Debug for RejectedPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        Debug::fmt(&self.to_string(), f)
     }
 }
 
@@ -582,27 +682,27 @@ pub enum VerbatimUrlError {
 
     /// Received a relative path, but no working directory was provided.
     #[error("relative path without a working directory: {0}")]
-    WorkingDirectory(PathBuf),
+    WorkingDirectory(RejectedPath),
 
     /// Received a path that could not be converted to a URL.
     #[error("path could not be converted to a URL: {0}")]
-    UrlConversion(PathBuf),
+    UrlConversion(RejectedPath),
 
     /// Received a URL that could not be converted to a path.
-    #[error("URL could not be converted to a path: {0}")]
+    #[error("URL could not be converted to a path: {}", redact_url_value(&.0.to_string()))]
     PathConversion(Box<SafeUrl>),
 
     /// Received a path that could not be normalized.
     #[error("path could not be normalized: {0}")]
-    Normalization(PathBuf, #[source] std::io::Error),
+    Normalization(RejectedPath, #[source] std::io::Error),
 
     /// Received a path that could not be converted to an absolute path.
-    #[error("path could not be converted to an absolute path: {0}")]
+    #[error("path could not be converted to an absolute path: {}", redact_url_value(.0))]
     Absolute(String, #[source] std::io::Error),
 
     /// Received a path that could not be normalized.
     #[cfg(not(feature = "non-pep508-extensions"))]
-    #[error("Not a URL (missing scheme): {0}")]
+    #[error("Not a URL (missing scheme): {}", redact_url_value(.0))]
     NotAUrl(String),
 }
 
@@ -622,45 +722,34 @@ pub enum VerbatimUrlError {
 ///   <http://pubs.opengroup.org/onlinepubs/9699919799/>`_ and are limited
 ///   to uppercase letter, digits and the `_` (underscore).
 pub fn expand_env_vars(s: &str) -> Cow<'_, str> {
-    // Generate the project root, to be used via the `${PROJECT_ROOT}`
-    // environment variable.
-    static PROJECT_ROOT_FRAGMENT: LazyLock<String> = LazyLock::new(|| {
-        let project_root = std::env::current_dir().unwrap();
-        project_root.to_string_lossy().to_string()
+    expand_env_vars_with(s, |_, _| {})
+}
+
+/// Recognize credentials after expansion and mask literal bytes in the declaration.
+/// `redact` must preserve UTF-8 byte offsets. A substituted value is represented
+/// by its variable name even when it supplies the entire URL.
+pub(crate) fn redact_expanded_source(
+    input: &str,
+    redact: impl FnOnce(&str) -> Option<String>,
+) -> Option<String> {
+    let mut substitutions = Vec::new();
+    let expanded = expand_env_vars_with(input, |range, variable| {
+        substitutions.push((range, variable));
     });
-
-    let mut expanded = None;
-    let mut previous_end = 0;
-    for (start, _) in s.match_indices("${") {
-        let remaining = &s[start + 2..];
-        let Some(length) = remaining
-            .bytes()
-            .position(|byte| !byte.is_ascii_uppercase() && !byte.is_ascii_digit() && byte != b'_')
-        else {
-            continue;
-        };
-        if length == 0 || remaining.as_bytes()[length] != b'}' {
-            continue;
-        }
-
-        let name = &remaining[..length];
-        let end = start + 2 + length + 1;
-        let expanded = expanded.get_or_insert_with(|| String::with_capacity(s.len()));
-        expanded.push_str(&s[previous_end..start]);
-        match std::env::var(name) {
-            Ok(value) => expanded.push_str(&value),
-            Err(_) if name == "PROJECT_ROOT" => expanded.push_str(&PROJECT_ROOT_FRAGMENT),
-            Err(_) => expanded.push_str(&s[start..end]),
-        }
-        previous_end = end;
+    let masked = redact(&expanded)?;
+    if substitutions.is_empty() {
+        return Some(masked);
     }
 
-    if let Some(mut expanded) = expanded {
-        expanded.push_str(&s[previous_end..]);
-        Cow::Owned(expanded)
-    } else {
-        Cow::Borrowed(s)
+    let mut result = String::with_capacity(input.len());
+    let mut cursor = 0;
+    for (range, variable) in substitutions {
+        result.push_str(&masked[cursor..range.start]);
+        result.push_str(variable);
+        cursor = range.end;
     }
+    result.push_str(&masked[cursor..]);
+    Some(result)
 }
 
 /// Returns `true` if [`expand_env_vars`] changed the given value.
@@ -928,6 +1017,25 @@ mod tests {
         assert_snapshot!(url.as_path().expect_err("localhost URL has no drive letter"), @"URL could not be converted to a path: file://localhost/share/package");
 
         Ok(())
+    }
+
+    #[test]
+    fn redact_across_variable_expansions() {
+        temp_env::with_vars(
+            [
+                ("UV_TEST_URL", Some("htp://user:")),
+                ("UV_TEST_SUFFIX", Some("word")),
+                ("UV_TEST_DIRECTORY", Some("私")),
+            ],
+            || {
+                let input = "${UV_TEST_URL}paß${UV_TEST_SUFFIX}@host/${UV_TEST_DIRECTORY}";
+                let masked = super::redact_expanded_source(input, crate::masked_source_url);
+                assert_eq!(
+                    masked.as_deref(),
+                    Some("${UV_TEST_URL}****${UV_TEST_SUFFIX}@host/${UV_TEST_DIRECTORY}")
+                );
+            },
+        );
     }
 
     #[test]

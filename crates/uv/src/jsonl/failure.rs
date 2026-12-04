@@ -143,7 +143,7 @@ fn request_reason(error: &(dyn Error + 'static)) -> Option<InvalidRequestReason>
     }
     if let Some(error) = error.downcast_ref::<PyprojectTomlError>() {
         let span = match error {
-            PyprojectTomlError::Toml(err) => err.span(),
+            PyprojectTomlError::Toml(err) => err.original().span(),
             PyprojectTomlError::MissingName
             | PyprojectTomlError::MissingVersion
             | PyprojectTomlError::Source(_) => None,
@@ -175,13 +175,13 @@ fn request_reason(error: &(dyn Error + 'static)) -> Option<InvalidRequestReason>
         };
     }
     match error.downcast_ref::<uv_settings::Error>() {
-        Some(uv_settings::Error::PyprojectToml(_, err)) => {
+        Some(uv_settings::Error::PyprojectToml { source: err, .. }) => {
             return Some(InvalidRequestReason::InvalidConfiguration {
                 document: InputDocument::Project,
                 span: err.span(),
             });
         }
-        Some(uv_settings::Error::UvToml(_, err)) => {
+        Some(uv_settings::Error::UvToml { source: err, .. }) => {
             return Some(InvalidRequestReason::InvalidConfiguration {
                 document: InputDocument::Settings,
                 span: err.span(),

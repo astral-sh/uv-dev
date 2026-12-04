@@ -16,7 +16,6 @@
 
 #![warn(missing_docs)]
 
-#[cfg(feature = "schemars")]
 use std::borrow::Cow;
 use std::error::Error;
 use std::fmt::{Debug, Display, Formatter};
@@ -32,6 +31,7 @@ use url::Url;
 
 use uv_cache_key::{CacheKey, CacheKeyHasher};
 use uv_normalize::{ExtraName, PackageName};
+use uv_redacted::{SafeUrlError, redact_source_urls, redact_url_value};
 
 use crate::cursor::Cursor;
 pub(crate) use crate::marker::MarkerValue;
@@ -46,7 +46,8 @@ pub use crate::origin::RequirementOrigin;
 #[cfg(feature = "non-pep508-extensions")]
 pub use crate::unnamed::{UnnamedRequirement, UnnamedRequirementUrl};
 pub use crate::verbatim_url::{
-    Scheme, VerbatimUrl, VerbatimUrlError, expand_env_vars, looks_like_git_repository, split_scheme,
+    RejectedPath, Scheme, VerbatimUrl, VerbatimUrlError, expand_env_vars,
+    looks_like_git_repository, split_scheme,
 };
 /// Version and version specifiers used in requirements (reexport).
 // https://github.com/konstin/pep508_rs/issues/19
@@ -61,7 +62,6 @@ mod unnamed;
 mod verbatim_url;
 
 /// Error with a span attached. Not that those aren't `String` but `Vec<char>` indices.
-#[derive(Debug)]
 pub struct Pep508Error<T: Pep508Url = VerbatimUrl> {
     /// Either we have an error string from our parser or an upstream error from `url`
     pub message: Pep508ErrorSource<T>,
@@ -87,15 +87,130 @@ pub enum Pep508ErrorSource<T: Pep508Url = VerbatimUrl> {
     UnsupportedRequirement(String),
 }
 
+/// Mask a URL using its expanded spelling while displaying the original variable names.
+pub fn redact_expanded_url(input: &str) -> Cow<'_, str> {
+    if input.contains("${")
+        && let Some(masked) = verbatim_url::redact_expanded_source(input, masked_source_url)
+    {
+        return Cow::Owned(masked);
+    }
+    redact_url_value(input)
+}
+
+/// Mask credentials in decoded requirement text while retaining the marker after a URL.
+pub fn redact_requirement_urls(input: &str) -> Cow<'_, str> {
+    let end = url_length(&mut Cursor::new(input));
+    let (requirement, marker) = input.split_at(end);
+    // A candidate marker can contain the end of a malformed authority, e.g.,
+    // `https://user:two; words@host`. Keep the delimiter and the `@` in one scan.
+    if !marker.trim_start().starts_with(';') || expand_env_vars(marker).contains('@') {
+        return redact_expanded_url(input);
+    }
+    match (
+        redact_expanded_url(requirement),
+        redact_expanded_url(marker),
+    ) {
+        (Cow::Borrowed(_), Cow::Borrowed(_)) => Cow::Borrowed(input),
+        (mut value, marker) => {
+            value.to_mut().push_str(&marker);
+            value
+        }
+    }
+}
+
+impl<T: Pep508Url> Pep508Error<T> {
+    /// A comment or option following the rejected input can contain the `@`
+    /// completing a malformed URL. Keep only the prefix and redact its credentials.
+    pub fn redact_with_suffix(&mut self, suffix: &str)
+    where
+        T::Err: From<VerbatimUrlError>,
+    {
+        let suffix = expand_env_vars(suffix);
+        if !suffix.contains('@') {
+            return;
+        }
+        let mask_prefix = |value: &str| {
+            let line = format!("{value}{suffix}");
+            let masked = redact_url_value(&line);
+            let prefix = &masked[..value.len()];
+            (prefix != value && *redact_url_value(value) != *prefix).then(|| prefix.to_owned())
+        };
+        if let Some(masked) = verbatim_url::redact_expanded_source(&self.input, mask_prefix) {
+            self.input = masked;
+            let source = VerbatimUrlError::from(SafeUrlError::AmbiguousAuthority);
+            self.message = Pep508ErrorSource::UrlError(Box::new(source.into()));
+        }
+    }
+
+    /// The parser explanation and its corresponding input, with credentials masked.
+    fn diagnostic_text(&self) -> (String, Cow<'_, str>) {
+        let input = redact_requirement_urls(&self.input);
+        // A partial URL can parse as a hostname or numeric port, then be repeated
+        // in the URL error. Check whether its credentials need the rest of the input.
+        let span = self.start..self.start + self.len;
+        if let Pep508ErrorSource::UrlError(_) = self.message
+            && let Some(url) = self.input.get(span.clone())
+            && *redact_expanded_url(url) != input[span]
+        {
+            return (SafeUrlError::AmbiguousAuthority.to_string(), input);
+        }
+        let message = self.message.to_string();
+        let message = match redact_source_urls(&message) {
+            Cow::Owned(masked) => masked,
+            Cow::Borrowed(_) => message,
+        };
+        (message, input)
+    }
+}
+
+/// Select a diagnostic token from the masked requirement. A token can end before
+/// the parser reaches the `@` that identifies the preceding text as userinfo.
+fn token_error<T: Pep508Url>(
+    cursor: &Cursor,
+    start: usize,
+    len: usize,
+    explain: impl FnOnce(&str) -> String,
+) -> Pep508Error<T> {
+    let input = cursor.to_string();
+    let masked = redact_requirement_urls(&input);
+    Pep508Error {
+        message: Pep508ErrorSource::String(explain(&masked[start..start + len])),
+        start,
+        len,
+        input,
+    }
+}
+
+impl<T: Pep508Url> Debug for Pep508Error<T> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        let (message, input) = self.diagnostic_text();
+        let message: &dyn Debug = if matches!(input, Cow::Owned(_))
+            || self.input.contains("${")
+            || message != self.message.to_string()
+        {
+            &message
+        } else {
+            &self.message
+        };
+        f.debug_struct("Pep508Error")
+            .field("message", &message)
+            .field("start", &self.start)
+            .field("len", &self.len)
+            .field("input", &input)
+            .finish()
+    }
+}
+
 impl<T: Pep508Url> Display for Pep508Error<T> {
     /// Pretty formatting with underline.
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        if self.input.is_empty() {
-            return Display::fmt(&self.message, f);
+        let (message, input) = self.diagnostic_text();
+        if input.is_empty() {
+            return f.write_str(&message);
         }
 
-        // We can use char indices here since it's a Vec<char>
-        let start_offset = self.input[..self.start]
+        // Masking preserves byte offsets but can change the display width of Unicode text.
+        let start_offset = input[..self.start]
             .chars()
             .filter_map(unicode_width::UnicodeWidthChar::width)
             .sum::<usize>();
@@ -108,7 +223,7 @@ impl<T: Pep508Url> Display for Pep508Error<T> {
             );
             1
         } else {
-            self.input[self.start..self.start + self.len]
+            input[self.start..self.start + self.len]
                 .chars()
                 .filter_map(unicode_width::UnicodeWidthChar::width)
                 .sum::<usize>()
@@ -116,8 +231,8 @@ impl<T: Pep508Url> Display for Pep508Error<T> {
         write!(
             f,
             "{}\n{}\n{}{}",
-            self.message,
-            self.input,
+            message,
+            input,
             " ".repeat(start_offset),
             "^".repeat(underline_len)
         )
@@ -159,6 +274,11 @@ impl<T: Pep508Url> Requirement<T> {
     /// Returns a [`Display`] implementation that doesn't mask credentials.
     pub fn displayable_with_credentials(&self) -> impl Display {
         self.display_with_url(Pep508Url::displayable_with_credentials)
+    }
+
+    /// Format the requirement for a consumer that will parse it again.
+    pub fn display_for_serialization(&self) -> impl Display {
+        self.display_with_url(Pep508Url::display_for_serialization)
     }
 
     /// Display the requirement using the given formatter for its URL, if present.
@@ -235,7 +355,7 @@ impl<T: Pep508Url> Serialize for Requirement<T> {
     where
         S: Serializer,
     {
-        serializer.collect_str(self)
+        serializer.collect_str(&self.display_for_serialization())
     }
 }
 
@@ -339,8 +459,34 @@ pub trait Pep508Url: Display + Debug + Sized {
     /// Parse a URL from `name @ <url>`.
     fn parse_url(url: &str, working_dir: Option<&Path>) -> Result<Self, Self::Err>;
 
+    /// Label an error with the masked input URL when conversion can obscure its credentials.
+    /// For a local URL, a derived filesystem path can also contain those credentials.
+    fn with_redacted_url(error: Self::Err, _masked: String, _local: bool) -> Self::Err {
+        error
+    }
+
     /// Returns a [`Display`] implementation that doesn't mask credentials.
     fn displayable_with_credentials(&self) -> impl Display;
+
+    /// Format the resolved URL for a serialized PEP 508 requirement.
+    fn display_for_serialization(&self) -> impl Display {
+        self
+    }
+}
+
+fn masked_source_url(url: &str) -> Option<String> {
+    match redact_url_value(url) {
+        Cow::Owned(masked) => Some(masked),
+        Cow::Borrowed(_) => None,
+    }
+}
+
+#[cfg(feature = "non-pep508-extensions")]
+fn redact_url_error<T: Pep508Url>(error: T::Err, url: &str, local: bool) -> T::Err {
+    match masked_source_url(url) {
+        Some(masked) => T::with_redacted_url(error, masked, local),
+        None => error,
+    }
 }
 
 #[cfg(feature = "unsafe-url")]
@@ -744,38 +890,8 @@ fn parse_url<T: Pep508Url>(
     // wsp*
     cursor.eat_whitespace();
     // <URI_reference>
-    let (start, len) = {
-        let start = cursor.pos();
-        let mut len = 0;
-        while let Some((_, c)) = cursor.next() {
-            // If we see a line break, we're done.
-            if matches!(c, '\r' | '\n') {
-                break;
-            }
-
-            // If we see top-level whitespace, check if it's followed by a semicolon or hash. If so,
-            // end the URL at the last non-whitespace character.
-            if c.is_whitespace() {
-                let mut cursor = cursor.clone();
-                cursor.eat_whitespace();
-                if matches!(cursor.peek_char(), None | Some(';' | '#')) {
-                    break;
-                }
-            }
-
-            len += c.len_utf8();
-
-            // If we see a top-level semicolon or hash followed by whitespace, we're done.
-            if cursor.peek_char().is_some_and(|c| matches!(c, ';' | '#')) {
-                let mut cursor = cursor.clone();
-                cursor.next();
-                if cursor.peek_char().is_some_and(char::is_whitespace) {
-                    break;
-                }
-            }
-        }
-        (start, len)
-    };
+    let start = cursor.pos();
+    let len = url_length(cursor);
 
     let url = cursor.slice(start, len);
     if url.is_empty() {
@@ -795,6 +911,41 @@ fn parse_url<T: Pep508Url>(
     })?;
 
     Ok(url)
+}
+
+/// Find the boundary between a URL and its marker or comment.
+fn url_length(cursor: &mut Cursor) -> usize {
+    let mut len = 0;
+    let mut in_whitespace = false;
+    while let Some((_, c)) = cursor.next() {
+        // If we see a line break, we're done.
+        if matches!(c, '\r' | '\n') {
+            break;
+        }
+
+        // Check for a marker, comment, or end of input once per whitespace run.
+        let whitespace = c.is_whitespace();
+        if whitespace && !in_whitespace {
+            let mut cursor = cursor.clone();
+            cursor.eat_whitespace();
+            if matches!(cursor.peek_char(), None | Some(';' | '#')) {
+                break;
+            }
+        }
+
+        in_whitespace = whitespace;
+        len += c.len_utf8();
+
+        // If we see a top-level semicolon or hash followed by whitespace, we're done.
+        if cursor.peek_char().is_some_and(|c| matches!(c, ';' | '#')) {
+            let mut cursor = cursor.clone();
+            cursor.next();
+            if cursor.peek_char().is_some_and(char::is_whitespace) {
+                break;
+            }
+        }
+    }
+    len
 }
 
 /// Identify the extras in a relative URL (e.g., `../editable[dev]`).
@@ -826,11 +977,14 @@ fn parse_specifier<T: Pep508Url>(
     start: usize,
     end: usize,
 ) -> Result<VersionSpecifier, Pep508Error<T>> {
-    VersionSpecifier::from_str(buffer).map_err(|err| Pep508Error {
-        message: Pep508ErrorSource::String(err.to_string()),
-        start,
-        len: end - start,
-        input: cursor.to_string(),
+    VersionSpecifier::from_str(buffer).map_err(|error| {
+        token_error(cursor, start, end - start, |token| {
+            if token == buffer {
+                error.to_string()
+            } else {
+                "Expected a version specifier. Use `name @ URL` for a direct reference".to_string()
+            }
+        })
     })
 }
 
@@ -1063,7 +1217,7 @@ impl<T: Pep508Url + Display> rkyv::Archive for Requirement<T> {
 
     #[inline]
     fn resolve(&self, resolver: Self::Resolver, out: rkyv::Place<Self::Archived>) {
-        let as_str = self.to_string();
+        let as_str = self.display_for_serialization().to_string();
         rkyv::string::ArchivedString::resolve_from_str(&as_str, resolver, out);
     }
 }
@@ -1075,7 +1229,7 @@ where
     S::Error: rkyv::rancor::Source,
 {
     fn serialize(&self, serializer: &mut S) -> Result<Self::Resolver, S::Error> {
-        let as_str = self.to_string();
+        let as_str = self.display_for_serialization().to_string();
         rkyv::string::ArchivedString::serialize_from_str(&as_str, serializer)
     }
 }
@@ -1097,6 +1251,7 @@ mod tests {
     use std::str::FromStr;
 
     use insta::assert_snapshot;
+    use test_case::test_case;
     #[cfg(feature = "unsafe-url")]
     #[expect(clippy::disallowed_types, reason = "Exercises the opt-in raw URL API")]
     use url::Url;
@@ -1262,14 +1417,14 @@ mod tests {
         );
     }
 
-    #[test]
-    fn invalid_version_specifier_commas() {
-        for input in ["numpy>=1.19,,", "numpy(>=1.19,,)", "numpy(,)"] {
-            assert!(
-                Requirement::<VerbatimUrl>::from_str(input).is_err(),
-                "{input}"
-            );
-        }
+    #[test_case("numpy>=1.19,,"; "double_trailing_comma")]
+    #[test_case("numpy(>=1.19,,)"; "parenthesized_double_trailing_comma")]
+    #[test_case("numpy(,)"; "comma_without_specifier")]
+    fn invalid_version_specifier_commas(input: &str) {
+        assert!(
+            Requirement::<VerbatimUrl>::from_str(input).is_err(),
+            "{input}"
+        );
     }
 
     #[test]
@@ -1538,6 +1693,45 @@ mod tests {
         )
         .unwrap();
         assert_snapshot!(requirement, @"demo @ https://user:password@example.com/demo.whl?sig=signature");
+    }
+
+    #[cfg(feature = "non-pep508-extensions")]
+    #[test]
+    fn unrecognized_scheme_with_credentials() {
+        let error = Requirement::<VerbatimUrl>::from_str(
+            "demo @ htp://user:two words@example.invalid/demo.whl",
+        )
+        .unwrap_err();
+        let crate::Pep508ErrorSource::UrlError(cause) = &error.message else {
+            panic!("expected URL error");
+        };
+        let crate::VerbatimUrlError::WorkingDirectory(path) = cause.as_ref() else {
+            panic!("expected relative path");
+        };
+        assert_eq!(
+            path.as_ref(),
+            std::path::Path::new("htp://user:two words@example.invalid/demo.whl")
+        );
+        assert!(!format!("{path:?}").contains("two words"));
+        assert_snapshot!(format!("{error:?}"), @r#"Pep508Error { message: "relative path without a working directory: htp://user:*********@example.invalid/demo.whl", start: 7, len: 45, input: "demo @ htp://user:*********@example.invalid/demo.whl" }"#);
+        assert_snapshot!(error, @"
+        relative path without a working directory: htp://user:*********@example.invalid/demo.whl
+        demo @ htp://user:*********@example.invalid/demo.whl
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        ");
+    }
+
+    #[test]
+    fn url_in_version_specifier() {
+        let error = Requirement::<VerbatimUrl>::from_str(
+            "demo==1.0@https://user:two; words@example.invalid/demo.whl",
+        )
+        .unwrap_err();
+        assert_snapshot!(error, @"
+        Expected a version specifier. Use `name @ URL` for a direct reference
+        demo==1.0@https://user:**********@example.invalid/demo.whl
+            ^^^^^^^^^^^^^^^^^^^^^^
+        ");
     }
 
     #[test]
@@ -1935,26 +2129,20 @@ mod tests {
     }
 
     /// Check that the relative path support feature toggle works.
-    #[test]
     #[cfg(feature = "non-pep508-extensions")]
-    fn non_pep508_paths() {
-        let requirements = &[
-            "foo @ file://./foo",
-            "foo @ file://foo-3.0.0-py3-none-any.whl",
-            "foo @ file:foo-3.0.0-py3-none-any.whl",
-            "foo @ ./foo-3.0.0-py3-none-any.whl",
-        ];
+    #[test_case("foo @ file://./foo"; "relative_directory_url")]
+    #[test_case("foo @ file://foo-3.0.0-py3-none-any.whl"; "relative_wheel_with_authority")]
+    #[test_case("foo @ file:foo-3.0.0-py3-none-any.whl"; "relative_wheel_url")]
+    #[test_case("foo @ ./foo-3.0.0-py3-none-any.whl"; "relative_wheel_path")]
+    fn non_pep508_paths(requirement: &str) {
         let cwd = std::env::current_dir().unwrap();
-
-        for requirement in requirements {
-            assert_eq!(
-                Requirement::<VerbatimUrl>::parse(requirement, &cwd).is_ok(),
-                cfg!(feature = "non-pep508-extensions"),
-                "{}: {:?}",
-                requirement,
-                Requirement::<VerbatimUrl>::parse(requirement, &cwd)
-            );
-        }
+        assert_eq!(
+            Requirement::<VerbatimUrl>::parse(requirement, &cwd).is_ok(),
+            cfg!(feature = "non-pep508-extensions"),
+            "{}: {:?}",
+            requirement,
+            Requirement::<VerbatimUrl>::parse(requirement, &cwd)
+        );
     }
 
     #[test]
@@ -1974,38 +2162,33 @@ mod tests {
         );
     }
 
-    #[test]
     #[cfg(feature = "non-pep508-extensions")]
-    fn path_with_fragment() {
-        let requirements = if cfg!(windows) {
-            &[
-                "wheel @ file:///C:/Users/ferris/wheel-0.42.0.whl#hash=somehash",
-                "wheel @ C:/Users/ferris/wheel-0.42.0.whl#hash=somehash",
-            ]
+    #[test_case("file://"; "file_url")]
+    #[test_case(""; "absolute_path")]
+    fn path_with_fragment(scheme: &str) {
+        let prefix = if cfg!(windows) {
+            if scheme.is_empty() { "C:" } else { "/C:" }
         } else {
-            &[
-                "wheel @ file:///Users/ferris/wheel-0.42.0.whl#hash=somehash",
-                "wheel @ /Users/ferris/wheel-0.42.0.whl#hash=somehash",
-            ]
+            ""
+        };
+        let requirement =
+            format!("wheel @ {scheme}{prefix}/Users/ferris/wheel-0.42.0.whl#hash=somehash");
+
+        // Extract the URL.
+        let Some(VersionOrUrl::Url(url)) = Requirement::<VerbatimUrl>::from_str(&requirement)
+            .unwrap()
+            .version_or_url
+        else {
+            unreachable!("Expected a URL")
         };
 
-        for requirement in requirements {
-            // Extract the URL.
-            let Some(VersionOrUrl::Url(url)) = Requirement::<VerbatimUrl>::from_str(requirement)
-                .unwrap()
-                .version_or_url
-            else {
-                unreachable!("Expected a URL")
-            };
-
-            // Assert that the fragment and path have been separated correctly.
-            assert_eq!(url.fragment(), Some("hash=somehash"));
-            assert!(
-                url.path().ends_with("/Users/ferris/wheel-0.42.0.whl"),
-                "Expected the path to end with `/Users/ferris/wheel-0.42.0.whl`, found `{}`",
-                url.path()
-            );
-        }
+        // Assert that the fragment and path have been separated correctly.
+        assert_eq!(url.fragment(), Some("hash=somehash"));
+        assert!(
+            url.path().ends_with("/Users/ferris/wheel-0.42.0.whl"),
+            "Expected the path to end with `/Users/ferris/wheel-0.42.0.whl`, found `{}`",
+            url.path()
+        );
     }
 
     #[test]

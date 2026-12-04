@@ -54,13 +54,20 @@
             },
             "symlink": {
               "description": "Recorded target when the executable is a symbolic link.",
-              "type": ["string", "null"]
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "url": {
               "type": "null"
             }
           },
-          "required": ["path", "symlink", "url"]
+          "required": [
+            "path",
+            "symlink",
+            "url"
+          ]
         },
         {
           "type": "object",
@@ -76,7 +83,11 @@
               "type": "string"
             }
           },
-          "required": ["path", "symlink", "url"]
+          "required": [
+            "path",
+            "symlink",
+            "url"
+          ]
         }
       ],
       "required": [
@@ -110,7 +121,11 @@
           "minimum": 0
         }
       },
-      "required": ["major", "minor", "patch"]
+      "required": [
+        "major",
+        "minor",
+        "patch"
+      ]
     }
   }
 }

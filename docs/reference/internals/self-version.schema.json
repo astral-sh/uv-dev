@@ -29,7 +29,12 @@
       "type": "string"
     }
   },
-  "required": ["package_name", "version", "commit_info", "target_triple"],
+  "required": [
+    "package_name",
+    "version",
+    "commit_info",
+    "target_triple"
+  ],
   "$defs": {
     "CommitInfo": {
       "description": "Information about the git repository where uv was built from.",
@@ -47,7 +52,10 @@
           "minimum": 0
         },
         "last_tag": {
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "short_commit_hash": {
           "type": "string"

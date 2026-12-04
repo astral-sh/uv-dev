@@ -15,12 +15,20 @@
       "$ref": "#/$defs/SchemaReport"
     }
   },
-  "required": ["schema", "changes", "dry_run"],
+  "required": [
+    "schema",
+    "changes",
+    "dry_run"
+  ],
   "$defs": {
     "PackageChangeAction": {
       "description": "The action taken or planned for an individual package.",
       "type": "string",
-      "enum": ["uninstalled", "installed", "reinstalled"]
+      "enum": [
+        "uninstalled",
+        "installed",
+        "reinstalled"
+      ]
     },
     "PackageChangeReport": {
       "description": "A summary of a single package change made or planned during an installation.",
@@ -39,7 +47,10 @@
           "type": "string"
         }
       },
-      "required": ["name", "action"]
+      "required": [
+        "name",
+        "action"
+      ]
     },
     "PackageChangesReport": {
       "description": "A summary of all package changes made or planned during an installation.",
@@ -64,7 +75,9 @@
           "$ref": "#/$defs/SchemaVersion"
         }
       },
-      "required": ["version"]
+      "required": [
+        "version"
+      ]
     },
     "SchemaVersion": {
       "oneOf": [

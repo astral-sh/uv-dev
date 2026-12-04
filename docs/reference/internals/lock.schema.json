@@ -27,7 +27,11 @@
       "$ref": "#/$defs/Status"
     }
   },
-  "required": ["schema", "status", "dry_run"],
+  "required": [
+    "schema",
+    "status",
+    "dry_run"
+  ],
   "$defs": {
     "BuildConstraintReport": {
       "description": "A requirement and its source for command output.",
@@ -63,7 +67,11 @@
           "$ref": "#/$defs/RequirementSourceReport"
         }
       },
-      "required": ["name", "source", "hashes"]
+      "required": [
+        "name",
+        "source",
+        "hashes"
+      ]
     },
     "Difference": {
       "type": "object",
@@ -77,7 +85,10 @@
           "type": "string"
         }
       },
-      "required": ["expected", "actual"]
+      "required": [
+        "expected",
+        "actual"
+      ]
     },
     "Difference2": {
       "type": "object",
@@ -99,7 +110,10 @@
           "uniqueItems": true
         }
       },
-      "required": ["expected", "actual"]
+      "required": [
+        "expected",
+        "actual"
+      ]
     },
     "Difference3": {
       "type": "object",
@@ -119,7 +133,10 @@
           }
         }
       },
-      "required": ["expected", "actual"]
+      "required": [
+        "expected",
+        "actual"
+      ]
     },
     "Difference4": {
       "type": "object",
@@ -139,7 +156,10 @@
           }
         }
       },
-      "required": ["expected", "actual"]
+      "required": [
+        "expected",
+        "actual"
+      ]
     },
     "ExtraName": {
       "description": "The normalized name of an extra dependency.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee:\n- <https://peps.python.org/pep-0685/#specification/>\n- <https://packaging.python.org/en/latest/specifications/name-normalization/>",
@@ -165,7 +185,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "A specific branch.",
@@ -180,7 +203,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "A specific tag.",
@@ -195,7 +221,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "From a reference that's ambiguously a branch or tag.",
@@ -210,7 +239,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "An ambiguous reference, including abbreviated commits and hexadecimal branch or tag names.",
@@ -225,7 +257,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "From a named reference, like `refs/pull/493/head`.",
@@ -240,7 +275,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "The default branch of the repository, the reference named `HEAD`.",
@@ -252,7 +290,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ]
     },
@@ -299,7 +339,9 @@
               "const": "missing-lockfile"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -309,7 +351,9 @@
               "const": "unusable-lockfile"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -319,7 +363,9 @@
               "const": "non-canonical-formatting"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -329,7 +375,9 @@
               "const": "lock-changed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -344,7 +392,9 @@
               "$ref": "#/$defs/Difference"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -359,16 +409,24 @@
               "$ref": "#/$defs/Difference"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
           "properties": {
             "actual": {
-              "type": ["string", "null"]
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "expected": {
-              "type": ["string", "null"]
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "kind": {
               "type": "string",
@@ -378,7 +436,11 @@
               "$ref": "#/$defs/PackageName"
             }
           },
-          "required": ["kind", "expected", "actual"]
+          "required": [
+            "kind",
+            "expected",
+            "actual"
+          ]
         },
         {
           "type": "object",
@@ -388,7 +450,9 @@
               "const": "marker-coverage-changed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -398,7 +462,9 @@
               "const": "python-coverage-changed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -408,7 +474,9 @@
               "const": "environments-changed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -418,7 +486,9 @@
               "const": "required-environments-changed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -428,7 +498,9 @@
               "const": "minimum-libc-version-changed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -438,7 +510,9 @@
               "const": "conflicts-changed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -453,7 +527,9 @@
               "$ref": "#/$defs/Difference"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -463,7 +539,9 @@
               "const": "prerelease-changed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -473,7 +551,9 @@
               "const": "hash-algorithms-changed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -488,7 +568,9 @@
               "$ref": "#/$defs/Difference2"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -498,7 +580,9 @@
               "const": "member-default-groups-changed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -508,7 +592,9 @@
               "const": "workspace-group-metadata-changed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -518,7 +604,9 @@
               "const": "workspace-default-groups-changed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -528,7 +616,9 @@
               "const": "member-group-metadata-changed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -543,7 +633,9 @@
               "$ref": "#/$defs/PackageDifference"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -558,7 +650,9 @@
               "$ref": "#/$defs/PackageDifference"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -573,7 +667,9 @@
               "$ref": "#/$defs/PackageDifference"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -588,7 +684,9 @@
               "$ref": "#/$defs/PackageDifference2"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -603,7 +701,9 @@
               "$ref": "#/$defs/Difference3"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -618,7 +718,9 @@
               "$ref": "#/$defs/Difference3"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -628,7 +730,9 @@
               "const": "overrides-changed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -638,7 +742,9 @@
               "const": "excludes-changed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -653,7 +759,9 @@
               "$ref": "#/$defs/Difference4"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -663,7 +771,9 @@
               "const": "dependency-groups-changed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -673,7 +783,9 @@
               "const": "static-metadata-changed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -686,7 +798,10 @@
               "$ref": "#/$defs/PackageName"
             }
           },
-          "required": ["kind", "package"]
+          "required": [
+            "kind",
+            "package"
+          ]
         },
         {
           "type": "object",
@@ -699,7 +814,10 @@
               "$ref": "#/$defs/PackageName"
             }
           },
-          "required": ["kind", "package"]
+          "required": [
+            "kind",
+            "package"
+          ]
         },
         {
           "type": "object",
@@ -712,7 +830,10 @@
               "$ref": "#/$defs/PackageName"
             }
           },
-          "required": ["kind", "package"]
+          "required": [
+            "kind",
+            "package"
+          ]
         },
         {
           "type": "object",
@@ -725,7 +846,10 @@
               "$ref": "#/$defs/PackageName"
             }
           },
-          "required": ["kind", "package"]
+          "required": [
+            "kind",
+            "package"
+          ]
         },
         {
           "type": "object",
@@ -740,7 +864,9 @@
               "$ref": "#/$defs/PackageDifference3"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -753,7 +879,10 @@
               "$ref": "#/$defs/PackageName"
             }
           },
-          "required": ["kind", "package"]
+          "required": [
+            "kind",
+            "package"
+          ]
         },
         {
           "type": "object",
@@ -768,7 +897,9 @@
               "$ref": "#/$defs/PackageDifference2"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -778,7 +909,9 @@
               "const": "conflicting-dependency-selections"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -791,7 +924,10 @@
               "$ref": "#/$defs/PackageName"
             }
           },
-          "required": ["kind", "package"]
+          "required": [
+            "kind",
+            "package"
+          ]
         },
         {
           "type": "object",
@@ -806,7 +942,9 @@
               "$ref": "#/$defs/PackageDifference4"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -819,7 +957,10 @@
               "$ref": "#/$defs/PackageName"
             }
           },
-          "required": ["kind", "package"]
+          "required": [
+            "kind",
+            "package"
+          ]
         }
       ]
     },
@@ -838,7 +979,11 @@
           "$ref": "#/$defs/PackageName"
         }
       },
-      "required": ["package", "expected", "actual"]
+      "required": [
+        "package",
+        "expected",
+        "actual"
+      ]
     },
     "PackageDifference2": {
       "type": "object",
@@ -855,7 +1000,11 @@
           "$ref": "#/$defs/PackageName"
         }
       },
-      "required": ["package", "expected", "actual"]
+      "required": [
+        "package",
+        "expected",
+        "actual"
+      ]
     },
     "PackageDifference3": {
       "type": "object",
@@ -878,7 +1027,11 @@
           "$ref": "#/$defs/PackageName"
         }
       },
-      "required": ["package", "expected", "actual"]
+      "required": [
+        "package",
+        "expected",
+        "actual"
+      ]
     },
     "PackageDifference4": {
       "type": "object",
@@ -903,7 +1056,11 @@
           "$ref": "#/$defs/PackageName"
         }
       },
-      "required": ["package", "expected", "actual"]
+      "required": [
+        "package",
+        "expected",
+        "actual"
+      ]
     },
     "PackageName": {
       "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",
@@ -927,7 +1084,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["package"]
+          "required": [
+            "package"
+          ]
         },
         {
           "type": "object",
@@ -940,7 +1099,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["package", "extra"]
+          "required": [
+            "package",
+            "extra"
+          ]
         },
         {
           "type": "object",
@@ -953,7 +1115,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["package", "group"]
+          "required": [
+            "package",
+            "group"
+          ]
         }
       ]
     },
@@ -985,7 +1150,10 @@
           "$ref": "#/$defs/RequirementSourceReport"
         }
       },
-      "required": ["name", "source"]
+      "required": [
+        "name",
+        "source"
+      ]
     },
     "RequirementSourceReport": {
       "oneOf": [
@@ -1007,7 +1175,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "specifier"]
+          "required": [
+            "kind",
+            "specifier"
+          ]
         },
         {
           "type": "object",
@@ -1024,7 +1195,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "url"]
+          "required": [
+            "kind",
+            "url"
+          ]
         },
         {
           "type": "object",
@@ -1060,7 +1234,12 @@
               }
             }
           },
-          "required": ["kind", "url", "reference", "lfs"]
+          "required": [
+            "kind",
+            "url",
+            "reference",
+            "lfs"
+          ]
         },
         {
           "type": "object",
@@ -1074,7 +1253,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "path"]
+          "required": [
+            "kind",
+            "path"
+          ]
         },
         {
           "type": "object",
@@ -1094,7 +1276,12 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "path", "editable", "virtual"]
+          "required": [
+            "kind",
+            "path",
+            "editable",
+            "virtual"
+          ]
         }
       ]
     },
@@ -1106,7 +1293,9 @@
           "$ref": "#/$defs/SchemaVersion"
         }
       },
-      "required": ["version"]
+      "required": [
+        "version"
+      ]
     },
     "SchemaVersion": {
       "oneOf": [
@@ -1128,7 +1317,9 @@
               "const": "fresh"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "The lockfile on disk is missing or needs changes.",
@@ -1142,7 +1333,10 @@
               "$ref": "#/$defs/LockReason"
             }
           },
-          "required": ["kind", "reason"]
+          "required": [
+            "kind",
+            "reason"
+          ]
         },
         {
           "description": "Freshness was deliberately not checked.",
@@ -1153,7 +1347,9 @@
               "const": "not-checked"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "The operation could not establish freshness.",
@@ -1164,7 +1360,9 @@
               "const": "indeterminate"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ]
     }

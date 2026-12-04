@@ -36,7 +36,9 @@
               "const": "no-solution"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -51,7 +53,10 @@
               "const": "http-error"
             }
           },
-          "required": ["kind", "http_status"]
+          "required": [
+            "kind",
+            "http_status"
+          ]
         },
         {
           "type": "object",
@@ -61,7 +66,9 @@
               "const": "network-error"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -71,7 +78,9 @@
               "const": "git-error"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -81,7 +90,9 @@
               "const": "build-failed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -91,7 +102,9 @@
               "const": "invalid-response"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -101,7 +114,9 @@
               "const": "project-not-found"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -111,7 +126,9 @@
               "const": "offline-cache-miss"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -121,7 +138,9 @@
               "const": "lockfile-out-of-date"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -131,7 +150,9 @@
               "const": "environment-out-of-date"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -144,7 +165,9 @@
               "$ref": "#/$defs/InstallationFailureReason"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -157,7 +180,9 @@
               "$ref": "#/$defs/InvalidRequestReason"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -167,10 +192,14 @@
               "const": "command-failed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ],
-      "required": ["message"],
+      "required": [
+        "message"
+      ],
       "unevaluatedProperties": false
     },
     "CommitInfo": {
@@ -189,7 +218,10 @@
           "minimum": 0
         },
         "last_tag": {
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "short_commit_hash": {
           "type": "string"
@@ -222,7 +254,11 @@
     "InputDocument": {
       "description": "The source of a configuration or metadata error.",
       "type": "string",
-      "enum": ["project", "settings", "script"]
+      "enum": [
+        "project",
+        "settings",
+        "script"
+      ]
     },
     "InstallationFailureReason": {
       "type": "object",
@@ -235,7 +271,9 @@
               "const": "build-disabled"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -245,7 +283,9 @@
               "const": "binary-disabled"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -255,7 +295,9 @@
               "const": "build-and-binary-disabled"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -265,7 +307,9 @@
               "const": "cyclic-build-dependency"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -275,7 +319,9 @@
               "const": "symlink-without-cache"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ],
       "unevaluatedProperties": false
@@ -295,7 +341,10 @@
               "type": "string"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         },
         {
           "type": "object",
@@ -312,7 +361,10 @@
               "$ref": "#/$defs/Range_of_uint"
             }
           },
-          "required": ["kind", "document"]
+          "required": [
+            "kind",
+            "document"
+          ]
         },
         {
           "type": "object",
@@ -322,7 +374,9 @@
               "const": "missing-script"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -332,7 +386,9 @@
               "const": "missing-script-metadata"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -342,7 +398,9 @@
               "const": "invalid-project-path"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -352,7 +410,9 @@
               "const": "working-directory-unavailable"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -362,7 +422,9 @@
               "const": "interpreter-not-found"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -372,7 +434,9 @@
               "const": "incompatible-interpreter"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -382,7 +446,9 @@
               "const": "incompatible-uv-version"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -398,7 +464,11 @@
               "type": "string"
             }
           },
-          "required": ["kind", "first", "second"]
+          "required": [
+            "kind",
+            "first",
+            "second"
+          ]
         },
         {
           "type": "object",
@@ -411,7 +481,10 @@
               "$ref": "#/$defs/GroupName"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         },
         {
           "type": "object",
@@ -424,7 +497,10 @@
               "$ref": "#/$defs/ExtraName"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         },
         {
           "type": "object",
@@ -437,7 +513,10 @@
               "$ref": "#/$defs/PackageName"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         }
       ],
       "unevaluatedProperties": false
@@ -478,7 +557,11 @@
               "const": "completed"
             }
           },
-          "required": ["outcome", "exit_code", "data"]
+          "required": [
+            "outcome",
+            "exit_code",
+            "data"
+          ]
         },
         {
           "type": "object",
@@ -499,10 +582,19 @@
               "const": "failed"
             }
           },
-          "required": ["outcome", "exit_code", "error"]
+          "required": [
+            "outcome",
+            "exit_code",
+            "error"
+          ]
         }
       ],
-      "required": ["protocol_version", "command", "producer", "type"],
+      "required": [
+        "protocol_version",
+        "command",
+        "producer",
+        "type"
+      ],
       "unevaluatedProperties": false
     },
     "PackageName": {
@@ -527,7 +619,10 @@
           "minimum": 0
         }
       },
-      "required": ["start", "end"]
+      "required": [
+        "start",
+        "end"
+      ]
     },
     "ReportProducer": {
       "description": "Identifies the build of uv that serialized the payload.",
@@ -543,7 +638,9 @@
           "minLength": 1
         }
       },
-      "required": ["version"],
+      "required": [
+        "version"
+      ],
       "unevaluatedProperties": false
     },
     "SelfVersionInfo": {
@@ -574,7 +671,12 @@
           "type": "string"
         }
       },
-      "required": ["package_name", "version", "commit_info", "target_triple"]
+      "required": [
+        "package_name",
+        "version",
+        "commit_info",
+        "target_triple"
+      ]
     }
   }
 }

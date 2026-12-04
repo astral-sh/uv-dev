@@ -1,13 +1,14 @@
 //! Like `wheel.rs`, but for installing wheels that have already been unzipped, rather than
 //! reading from a zip file.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use fs_err::File;
 use tracing::{instrument, trace};
 
-use uv_distribution_filename::WheelFilename;
+use uv_distribution_filename::WheelSource;
 use uv_pep440::Version;
 use uv_pypi_types::{DirectUrl, Metadata10};
 
@@ -49,12 +50,12 @@ fn wheel_destination<'layout>(
 /// <https://packaging.python.org/en/latest/specifications/binary-distribution-format/#installing-a-wheel-distribution-1-0-py32-none-any-whl>
 ///
 /// Wheel 1.0: <https://www.python.org/dev/peps/pep-0427/>
-#[instrument(skip_all, fields(wheel = %filename))]
-pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
+#[instrument(skip_all, fields(wheel = %source))]
+pub fn install_wheel<'a, Cache: serde::Serialize, Build: serde::Serialize>(
     layout: &Layout,
     relocatable: bool,
     wheel: impl AsRef<Path>,
-    filename: &WheelFilename,
+    source: impl Into<WheelSource<'a>> + fmt::Display,
     direct_url: Option<&DirectUrl>,
     cache_info: Option<&Cache>,
     build_info: Option<&Build>,
@@ -63,6 +64,8 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
     link_mode: LinkMode,
     state: &InstallState,
 ) -> Result<(), Error> {
+    let source = source.into();
+    let filename = source.value();
     let wheel = wheel.as_ref();
     let (dist_info_prefix, site_packages) = wheel_destination(layout, wheel)?;
     let metadata = dist_info_metadata(&dist_info_prefix, wheel)?;
@@ -74,11 +77,17 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
     // Validate the wheel name and version.
     if !uv_flags::contains(uv_flags::EnvironmentFlags::SKIP_WHEEL_FILENAME_CHECK) {
         if name != filename.name {
-            return Err(Error::MismatchedName(name, filename.name.clone()));
+            return Err(Error::MismatchedName(
+                name,
+                source.name().visible().cloned(),
+            ));
         }
 
         if version != filename.version && version != filename.version.clone().without_local() {
-            return Err(Error::MismatchedVersion(version, filename.version.clone()));
+            return Err(Error::MismatchedVersion(
+                version,
+                source.visible().map(|filename| filename.version.clone()),
+            ));
         }
     }
 
@@ -90,7 +99,7 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
     // > 1.d Else unpack archive into platlib (site-packages).
     let validated_wheel = ValidatedWheel::new(layout, wheel, &dist_info_prefix)?;
     trace!(?name, "Extracting wheel files");
-    link_wheel_files(link_mode, site_packages, &validated_wheel, state, filename)?;
+    link_wheel_files(link_mode, site_packages, &validated_wheel, state, source)?;
     trace!(?name, "Extracted wheel files");
 
     // Read the RECORD file.

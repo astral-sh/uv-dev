@@ -33,7 +33,12 @@
           "const": "project"
         }
       },
-      "required": ["target", "project", "sync", "lock"]
+      "required": [
+        "target",
+        "project",
+        "sync",
+        "lock"
+      ]
     },
     {
       "description": "A script can sync with or without a lockfile.",
@@ -60,10 +65,18 @@
           "const": "script"
         }
       },
-      "required": ["target", "script", "sync", "lock"]
+      "required": [
+        "target",
+        "script",
+        "sync",
+        "lock"
+      ]
     }
   ],
-  "required": ["schema", "dry_run"],
+  "required": [
+    "schema",
+    "dry_run"
+  ],
   "unevaluatedProperties": false,
   "$defs": {
     "EnvironmentReport": {
@@ -79,7 +92,10 @@
           "$ref": "#/$defs/PythonReport"
         }
       },
-      "required": ["path", "python"]
+      "required": [
+        "path",
+        "python"
+      ]
     },
     "LockAction": {
       "description": "Represents the action taken during a lock.",
@@ -119,12 +135,19 @@
           "type": "string"
         }
       },
-      "required": ["path", "action"]
+      "required": [
+        "path",
+        "action"
+      ]
     },
     "PackageChangeAction": {
       "description": "The action taken or planned for an individual package.",
       "type": "string",
-      "enum": ["uninstalled", "installed", "reinstalled"]
+      "enum": [
+        "uninstalled",
+        "installed",
+        "reinstalled"
+      ]
     },
     "PackageChangeReport": {
       "description": "A summary of a single package change made or planned during an installation.",
@@ -143,7 +166,10 @@
           "type": "string"
         }
       },
-      "required": ["name", "action"]
+      "required": [
+        "name",
+        "action"
+      ]
     },
     "PackageChangesReport": {
       "description": "A summary of all package changes made or planned during an installation.",
@@ -171,7 +197,10 @@
           "$ref": "#/$defs/WorkspaceReport"
         }
       },
-      "required": ["path", "workspace"]
+      "required": [
+        "path",
+        "workspace"
+      ]
     },
     "PythonReport": {
       "description": "Information about the Python interpreter in an existing environment.",
@@ -194,7 +223,12 @@
           "type": "string"
         }
       },
-      "required": ["key", "path", "version", "implementation"]
+      "required": [
+        "key",
+        "path",
+        "version",
+        "implementation"
+      ]
     },
     "SchemaReport": {
       "type": "object",
@@ -204,7 +238,9 @@
           "$ref": "#/$defs/SchemaVersion"
         }
       },
-      "required": ["version"]
+      "required": [
+        "version"
+      ]
     },
     "SchemaVersion": {
       "oneOf": [
@@ -223,7 +259,9 @@
           "type": "string"
         }
       },
-      "required": ["path"]
+      "required": [
+        "path"
+      ]
     },
     "SyncAction": {
       "description": "Represents the action taken during a sync.",
@@ -268,7 +306,11 @@
           "$ref": "#/$defs/EnvironmentReport"
         }
       },
-      "required": ["environment", "action", "changes"]
+      "required": [
+        "environment",
+        "action",
+        "changes"
+      ]
     },
     "WorkspaceReport": {
       "type": "object",
@@ -278,7 +320,9 @@
           "type": "string"
         }
       },
-      "required": ["path"]
+      "required": [
+        "path"
+      ]
     }
   }
 }

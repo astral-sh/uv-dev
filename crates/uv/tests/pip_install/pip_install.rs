@@ -830,20 +830,19 @@ fn invalid_pyproject_toml_syntax() -> Result<()> {
         .arg("pyproject.toml"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    warning: Failed to parse `pyproject.toml` during settings discovery:
-      TOML parse error at line 1, column 5
+    warning: Failed to parse `pyproject.toml` during settings discovery
+      cause: key with no value, expected `=`
+       --> pyproject.toml:1:5
         |
       1 | 123 - 456
         |     ^
-      key with no value, expected `=`
-
     error: Failed to parse: pyproject.toml
       cause: Invalid `pyproject.toml`
-      cause: TOML parse error at line 1, column 5
-               |
-             1 | 123 - 456
-               |     ^
-             key with no value, expected `=`
+      cause: key with no value, expected `=`
+       --> pyproject.toml:1:5
+        |
+      1 | 123 - 456
+        |     ^
     "
     );
 
@@ -862,11 +861,11 @@ fn invalid_pyproject_toml_project_schema() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Failed to parse: pyproject.toml
-      cause: TOML parse error at line 1, column 1
-               |
-             1 | [project]
-               | ^^^^^^^^^
-             `pyproject.toml` is using the `[project]` table, but the required `project.name` field is not set
+      cause: `pyproject.toml` is using the `[project]` table, but the required `project.name` field is not set
+       --> pyproject.toml:1:1
+        |
+      1 | [project]
+        | ^^^^^^^^^
     "
     );
 
@@ -886,13 +885,12 @@ fn invalid_pyproject_toml_option_schema() -> Result<()> {
         .arg("iniconfig"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: Failed to parse `pyproject.toml` during settings discovery:
-      TOML parse error at line 2, column 13
+    warning: Failed to parse `pyproject.toml` during settings discovery
+      cause: invalid type: boolean `true`, expected a string
+       --> pyproject.toml:2:13
         |
       2 | index-url = true
         |             ^^^^
-      invalid type: boolean `true`, expected a string
-
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -921,13 +919,12 @@ fn invalid_pyproject_toml_option_unknown_field() -> Result<()> {
         .arg("pyproject.toml"), @r#"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: Failed to parse `pyproject.toml` during settings discovery:
-      TOML parse error at line 2, column 1
+    warning: Failed to parse `pyproject.toml` during settings discovery
+      cause: unknown field `unknown`, expected one of [...]
+       --> pyproject.toml:2:1
         |
       2 | unknown = "field"
         | ^^^^^^^
-      unknown field `unknown`, expected one of [...]
-
     Resolved in [TIME]
     Checked in [TIME]
     "#
@@ -3047,6 +3044,57 @@ async fn install_deduplicated_indices() {
     ");
 }
 
+/// The URL scheme and user can come from a variable while the password is literal.
+#[test]
+fn malformed_requirement_argument_masks_credentials_across_variables() {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION);
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .env("AUTHORITY", "https://user:")
+        .arg("demo @ ${AUTHORITY}páss@[oops"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: `demo @ ${AUTHORITY}*****@[oops`
+      cause: invalid IPv6 address
+             demo @ ${AUTHORITY}*****@[oops
+                    ^^^^^^^^^^^^^^^^^^^^^^^
+    ");
+}
+
+/// A parsed URL can still be rejected for its extension after the host is expanded.
+#[test]
+fn invalid_requirement_extension_with_expanded_host() {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION);
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .env("REQUIREMENT_HOST", "@example.invalid")
+        .arg("demo @ https://user:secret${REQUIREMENT_HOST}/demo.bad?ticket=value"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: `demo @ https://user:******${REQUIREMENT_HOST}/demo.bad?************`
+      cause: Expected direct URL (`https://user:******${REQUIREMENT_HOST}/demo.bad?************`) to end in a supported file extension: `.whl`, `.tar.gz`, `.zip`, `.tar.bz2`, `.tar.lz`, `.tar.lzma`, `.tar.xz`, `.tar.zst`, `.tar`, `.tbz`, `.tgz`, `.tlz`, or `.txz`
+             demo @ https://user:******${REQUIREMENT_HOST}/demo.bad?************
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ");
+}
+
+/// The host after an apparent marker delimiter can complete a malformed authority.
+#[test]
+fn malformed_requirement_marker_with_expanded_host() {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION);
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .env("REQUIREMENT_HOST", "@example.invalid")
+        .arg("demo @ https://user:secret; words${REQUIREMENT_HOST}/demo.whl"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: `demo @ https://user:*************${REQUIREMENT_HOST}/demo.whl`
+      cause: ambiguous credentials in URL. Percent-encode special characters in the username and password
+             demo @ https://user:*************${REQUIREMENT_HOST}/demo.whl
+                    ^^^^^^^^^^^^^^^^^^^
+    ");
+}
+
 /// Install a package from a public GitHub repository
 #[test]
 #[cfg(feature = "test-git")]
@@ -3067,6 +3115,22 @@ fn install_git_public_https() {
     ");
 
     context.assert_installed("uv_public_pypackage", "0.1.0");
+}
+
+#[test]
+#[cfg(feature = "test-git")]
+fn install_unnamed_git_wheel() {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION);
+    let url = "git+https://github.com/astral-sh/archive-in-git-test.git@bb7ce6abf9f90544767701de5b7b0c7802dc642b#path=archives/iniconfig-2.0.0-py3-none-any.whl";
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(url), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + iniconfig==2.0.0 (from git+https://github.com/astral-sh/archive-in-git-test.git@bb7ce6abf9f90544767701de5b7b0c7802dc642b#path=archives/iniconfig-2.0.0-py3-none-any.whl)
+    ");
 }
 
 /// Install a package from a Git workspace subdirectory with a workspace build requirement.
@@ -5924,13 +5988,12 @@ fn prerelease_package_rejected_in_pip_configuration() -> Result<()> {
         .arg("a>0.1.0"), @r#"
     exit_code: 1 (failure)
     ----- stderr -----
-    warning: Failed to parse `pyproject.toml` during settings discovery:
-      TOML parse error at line 2, column 1
+    warning: Failed to parse `pyproject.toml` during settings discovery
+      cause: unknown field `prerelease-package`, expected one of [...]
+       --> pyproject.toml:2:1
         |
       2 | prerelease-package = { a = "allow" }
         | ^^^^^^^^^^^^^^^^^^
-      unknown field `prerelease-package`, expected one of [...]
-
     error: No solution found when resolving dependencies
       cause: Because only a<=0.1.0 is available and you require a>0.1.0, we can conclude that your requirements are unsatisfiable.
 
@@ -7115,6 +7178,85 @@ fn path_name_version_change() {
      + ok==1.0.0 (from file://[WORKSPACE]/test/links/ok-1.0.0-py3-none-any.whl)
     "
     );
+}
+
+/// Removal in a later process can only recover the original declaration from installed metadata.
+#[cfg(unix)]
+#[test]
+fn uninstall_local_wheel_with_credentials() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let filename = "ok-1.0.0-py3-none-any.whl";
+    let directory = context.temp_dir.child("user:secret@example.org");
+    directory.create_dir_all()?;
+    fs_err::copy(
+        context.workspace_root.join("test/links").join(filename),
+        directory.child(filename),
+    )?;
+
+    context
+        .pip_install()
+        .arg("ok @ file://user:secret@example.org/ok-1.0.0-py3-none-any.whl")
+        .assert()
+        .success();
+
+    // A generated requirement identifies the file another installation needs.
+    uv_snapshot!(context.filters(), context.pip_freeze(), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    ok @ file://[TEMP_DIR]/user:secret@example.org/ok-1.0.0-py3-none-any.whl
+    "#);
+    uv_snapshot!(context.filters(), context.pip_uninstall().arg("ok"), @r#"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Uninstalled 1 package in [TIME]
+     - ok==1.0.0 (from file://user:******@example.org/ok-1.0.0-py3-none-any.whl)
+    "#);
+
+    Ok(())
+}
+
+/// The installed path comes from PEP 610, and the requested path comes from the new URL.
+#[test]
+fn upgrade_local_wheel_with_credentials() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let name = "demo".parse()?;
+    let (_, initial) = WheelBuilder::new(&name, &"1.0".parse()?).build();
+    let (_, upgrade) = WheelBuilder::new(&name, &"2.0".parse()?).build();
+    let directory = context.temp_dir.child("private@example.org");
+    directory
+        .child("demo-1.0-py3-none-any.whl")
+        .write_binary(&initial)?;
+    directory
+        .child("demo-2.0-py3-none-any.whl")
+        .write_binary(&upgrade)?;
+
+    context
+        .pip_install()
+        .arg("demo @ file://private@example.org/demo-1.0-py3-none-any.whl")
+        .assert()
+        .success();
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("demo @ file://private@example.org/demo-2.0-py3-none-any.whl")
+        .env(EnvVars::RUST_LOG, "uv_installer::plan=debug,uv_installer::satisfies=trace"), @r#"
+    exit_code: 0 (success)
+    ----- stderr -----
+    TRACE Comparing installed with source: InstalledDist { kind: Url(InstalledDirectUrlDist { url: "file://*******@example.org/demo-1.0-py3-none-any.whl", .. }), metadata_cache: OnceLock(<uninit>), tags_cache: OnceLock(<uninit>) } Path { ext: Wheel, url: VerbatimUrl("file://*******@example.org/demo-2.0-py3-none-any.whl") }
+    TRACE Path mismatch: "file://*******@example.org/demo-2.0-py3-none-any.whl" vs. "file://*******@example.org/demo-1.0-py3-none-any.whl"
+    Resolved 1 package in [TIME]
+    TRACE Comparing installed with source: InstalledDist { kind: Url(InstalledDirectUrlDist { url: "file://*******@example.org/demo-1.0-py3-none-any.whl", .. }), metadata_cache: OnceLock(<uninit>), tags_cache: OnceLock(<uninit>) } Path { ext: Wheel, url: VerbatimUrl("file://*******@example.org/demo-2.0-py3-none-any.whl") }
+    TRACE Path mismatch: "file://*******@example.org/demo-2.0-py3-none-any.whl" vs. "file://*******@example.org/demo-1.0-py3-none-any.whl"
+    DEBUG Requirement installed, but mismatched:
+      Installed: InstalledDist { kind: Url(InstalledDirectUrlDist { url: "file://*******@example.org/demo-1.0-py3-none-any.whl", .. }), metadata_cache: OnceLock(<uninit>), tags_cache: OnceLock(<uninit>) }
+      Requested: Path { ext: Wheel, url: VerbatimUrl("file://*******@example.org/demo-2.0-py3-none-any.whl") }
+    DEBUG Identified uncached distribution: demo @ file://*******@example.org/demo-2.0-py3-none-any.whl
+    Prepared 1 package in [TIME]
+    Uninstalled 1 package in [TIME]
+    Installed 1 package in [TIME]
+     - demo==1.0 (from file://*******@example.org/demo-1.0-py3-none-any.whl)
+     + demo==2.0 (from file://*******@example.org/demo-2.0-py3-none-any.whl)
+    "#);
+
+    Ok(())
 }
 
 /// Install from a direct path (wheel) with the same name at a different path.
@@ -12794,6 +12936,264 @@ fn missing_subdirectory_git() -> Result<()> {
       cause: The source distribution `git+https://github.com/astral-sh/workspace-in-root-test#subdirectory=missing` has no subdirectory `missing`
     "
     );
+
+    Ok(())
+}
+
+/// The installation report identifies the declared URL even when the wheel is on disk.
+#[test]
+fn install_local_wheel_declared_by_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.temp_dir.child("private@example.org");
+    directory.create_dir_all()?;
+    let wheel = "ok-1.0.0-py3-none-any.whl";
+    fs_err::copy(
+        context.workspace_root.join("test/links").join(wheel),
+        directory.join(wheel),
+    )?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg("file://private@example.org/ok-1.0.0-py3-none-any.whl"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + ok==1.0.0 (from file://*******@example.org/ok-1.0.0-py3-none-any.whl)
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn missing_explicit_source_tree_log() {
+    let context = uv_test::test_context!("3.12");
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("file://private@example.org/demo")
+        .env(EnvVars::RUST_LOG, "uv=debug,uv_=off"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    DEBUG uv [VERSION] ([COMMIT] DATE)
+    DEBUG Marking explicit source tree for reinstall: file://*******@example.org/demo
+    error: Distribution not found at the local path for `file://*******@example.org/demo`
+    ");
+}
+
+/// Supplied dependency metadata lets uv proceed directly to extracting a local wheel.
+#[test]
+fn local_wheel_extraction_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("private@example.org/demo-1.0-py3-none-any.whl")
+        .write_binary(b"broken archive")?;
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("[[dependency-metadata]]\nname = 'demo'\nversion = '1.0'\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("file://private@example.org/demo-1.0-py3-none-any.whl")
+        .arg("--config-file")
+        .arg("uv.toml"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to read `demo @ file://*******@example.org/demo-1.0-py3-none-any.whl`
+      cause: Failed to extract archive: file://*******@example.org/demo-1.0-py3-none-any.whl
+      cause: Invalid zip file structure
+      cause: unable to locate the end of central directory record
+    ");
+
+    Ok(())
+}
+
+/// A query that includes a slash can supply the entire filename of a local wheel.
+#[cfg(unix)]
+#[test]
+fn local_wheel_metadata_filename_in_query() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let mut wheel = ZipFileWriter::new(Vec::new());
+    let metadata = ZipEntryBuilder::new(
+        "demo-1.0.dist-info/METADATA".to_owned().into(),
+        Compression::Stored,
+    );
+    block_on(wheel.write_entry_whole(metadata, b"Metadata-Version: 2.3\nVersion: 1.0\n"))?;
+    context
+        .temp_dir
+        .child("example.org/?sig=/demo-1.0-1private-py3-none-any.whl")
+        .write_binary(&block_on(wheel.close())?)?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("demo @ file://example.org/?sig=/demo-1.0-1private-py3-none-any.whl"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to read `demo @ file://example.org/`
+      cause: Couldn't parse metadata from `demo @ file://example.org/`
+      cause: Metadata field Name not found
+    ");
+
+    Ok(())
+}
+
+/// The installer validates the metadata against the original version even when the filename
+/// containing that version is part of a protected query.
+#[cfg(unix)]
+#[test]
+fn local_wheel_install_filename_in_query() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (_, wheel) = WheelBuilder::new(&"demo".parse()?, &"1.0.0".parse()?).build();
+    let path = "example.org/?sig=/demo-2.0+private-py3-none-any.whl";
+    context.temp_dir.child(path).write_binary(&wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(format!("demo @ file://{path}")), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: file://example.org/?**************************************
+      cause: Wheel version does not match filename (metadata declares 1.0.0), which indicates a malformed wheel. If this is intentional, set `UV_SKIP_WHEEL_FILENAME_CHECK=1`.
+    ");
+    Ok(())
+}
+
+/// Supplied metadata and disabled filename checks allow the filename and the installed
+/// metadata to name different packages when reporting a module conflict.
+#[test]
+#[cfg(unix)]
+fn local_wheel_conflict_filename_in_query() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let version = "1.0".parse()?;
+    let (filename, wheel) = WheelBuilder::new(&"alt".parse()?, &version)
+        .files(&[("overlap.py", "one")])
+        .build();
+    context.temp_dir.child(&filename).write_binary(&wheel)?;
+
+    let path = "example.org/?sig=/expected-1.0-py3-none-any.whl";
+    let (_, wheel) = WheelBuilder::new(&"demo".parse()?, &version)
+        .files(&[("overlap.py", "second")])
+        .build();
+    context.temp_dir.child(path).write_binary(&wheel)?;
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("[[dependency-metadata]]\nname = 'expected'\nversion = '1.0'\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--config-file", "uv.toml", "--preview-features", "detect-module-conflicts"])
+        .env(EnvVars::UV_SKIP_WHEEL_FILENAME_CHECK, "1")
+        .arg(filename)
+        .arg(format!("file://{path}")), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Prepared 2 packages in [TIME]
+    warning: The file `overlap.py` is provided by more than one package, which causes an install race condition and can result in a broken module. Packages containing the file:
+    * alt (alt-1.0-py3-none-any.whl)
+    * file://example.org/?**********************************
+    Installed 2 packages in [TIME]
+     + alt==1.0 (from file://[TEMP_DIR]/alt-1.0-py3-none-any.whl)
+     + expected==1.0 (from file://example.org/)
+    ");
+
+    Ok(())
+}
+
+#[test]
+#[cfg(unix)]
+fn local_wheel_platform_in_query() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (_, wheel) = WheelBuilder::new(&"demo".parse()?, &"1.0".parse()?).build();
+    let path = "example.org/?sig=/demo-1.0-py3-none-freebsd_private.whl";
+    context.temp_dir.child(path).write_binary(&wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(format!("demo @ file://{path}")), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to determine installation plan
+      cause: A path (file://example.org/?******************************************) dependency is incompatible with the current platform
+    ");
+    Ok(())
+}
+
+#[test]
+fn invalid_cache_key_in_declared_directory() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("private@example.org/demo/pyproject.toml")
+        .write_str(
+            r#"
+[project]
+name = "demo"
+version = "1.0"
+
+[tool.uv]
+cache-keys = [{unknown = true}]
+"#,
+        )?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg("demo @ file://private@example.org/demo"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to build `demo @ file://*******@example.org/demo`
+      cause: Failed to parse cache keys in `pyproject.toml for file://*******@example.org/demo`
+      cause: TOML parse error at line 7, column 16
+               |
+             7 | cache-keys = [{unknown = true}]
+               |                ^^^^^^^
+             unknown field `unknown`, expected one of `file`, `dir`, `git`, `env`
+    ");
+    Ok(())
+}
+
+/// Git derives both the worktree metadata directory and its default branch name
+/// from the worktree basename. A missing common directory makes the reference unavailable.
+#[test]
+fn missing_cache_ref_in_declared_worktree() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filter((r"Timestamp\(SystemTime \{[^}]*\}\)", "Timestamp([TIME])"));
+    let worktree = context.temp_dir.child("private@example.org");
+    worktree.child("pyproject.toml").write_str(
+        r#"
+[project]
+name = "demo"
+version = "1.0"
+
+[build-system]
+requires = ["uv_build>=0.9,<999"]
+build-backend = "uv_build"
+
+[tool.uv]
+cache-keys = [
+    "pyproject.toml",
+    { git = true },
+    { dir = "../main/.git/worktrees/private@example.org/logs" },
+]
+"#,
+    )?;
+    worktree.child("src/demo/__init__.py").touch()?;
+    worktree
+        .child(".git")
+        .write_str("gitdir: ../main/.git/worktrees/private@example.org\n")?;
+    context
+        .temp_dir
+        .child("main/.git/worktrees/private@example.org/HEAD")
+        .write_str("ref: refs/heads/private@example.org\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("demo @ file://private@example.org")
+        .env(EnvVars::RUST_LOG, "uv_cache_info=debug"), @r#"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    DEBUG Failed to read the current commit: The repository at `file://*******@example.org` is missing the reference named by `HEAD`
+    DEBUG Computed cache info: Timestamp([TIME]), None, None, {}, {"file://*******@example.org": None}. Most recently modified: pyproject.toml for file://*******@example.org
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + demo==1.0 (from file://*******@example.org)
+    "#);
 
     Ok(())
 }

@@ -22,7 +22,7 @@ use uv_client::{
     ErrorKind as ClientErrorKind, RegistryClient, RequestBuilder, RequestFailureKind, RetryState,
     distribution_read_error,
 };
-use uv_distribution_filename::WheelFilename;
+use uv_distribution_filename::{WheelFilename, WheelSource};
 use uv_distribution_types::{
     ArchiveHashPolicy, BuildInfo, BuildableSource, BuiltDist, CanonicalFileLocation, Dist, DistRef,
     GitPathBuiltDist, HashCollection, HashValidation, IndexLocations, IndexUrl, InstalledDist,
@@ -33,7 +33,7 @@ use uv_extract::dirhash::{DirectoryDigest, HashedFile};
 use uv_extract::hash::Hasher;
 use uv_fs::{LockedFile, write_atomic};
 use uv_git::{Fetch, GIT_LFS, GitError};
-use uv_metadata::read_archive_wheel_variant;
+use uv_metadata::{WheelPath, read_archive_wheel_variant};
 use uv_normalize::PackageName;
 use uv_pep440::Version;
 use uv_platform_tags::Tags;
@@ -169,13 +169,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
     ///
     /// Callers hold the returned lock across cache lookup, download or extraction, and publication.
     /// A process that waited for another cache fill therefore rechecks and reuses the completed entry.
-    async fn lock_wheel(
-        wheel_entry: &CacheEntry,
-        filename: &WheelFilename,
-    ) -> Result<LockedFile, Error> {
-        // Use the bounded cache key to avoid filesystem filename limits.
-        let lock_key = filename.cache_key();
-
+    async fn lock_wheel(wheel_entry: &CacheEntry, lock_key: &str) -> Result<LockedFile, Error> {
         let lock_entry = wheel_entry.with_file(format!("{lock_key}.lock"));
         lock_entry.lock().await.map_err(Error::CacheLock)
     }
@@ -209,7 +203,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
                 check_supported_wheel_variant(built)?;
                 let wheel = self.get_wheel(built, hashes).await?;
                 check_wheel_variant_compatibility(
-                    &wheel.filename,
+                    wheel.wheel_source(),
                     &wheel.archive,
                     tags.python_platform(),
                 )?;
@@ -269,8 +263,8 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
         wheel: &BuiltDist,
         hashes: ArchiveHashPolicy<'_>,
     ) -> Result<Option<VariantsJsonContent>, Error> {
-        let filename = wheel.wheel_filename();
-        let Some(label) = filename.variant() else {
+        let source = wheel.wheel_source();
+        let Some(label) = source.variant() else {
             return Ok(None);
         };
         let path = match wheel {
@@ -302,16 +296,18 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
                 // With `Cache-Control: no-store`, `pip compile --generate-hashes` can hash one
                 // wheel and check compatibility against a different wheel returned by a second GET.
                 let wheel = Box::pin(self.get_wheel(wheel, hashes)).await?;
-                return read_extracted_wheel_variant(filename, &wheel.archive, label).map(Some);
+                return read_extracted_wheel_variant(&source, &wheel.archive, &label).map(Some);
             }
             // Registry candidates use index variant metadata.
             BuiltDist::Registry(_) => return Ok(None),
         };
 
-        read_archive_wheel_variant(filename, &path, label)
+        let path = WheelPath::new(&path, wheel);
+        let location = path.reported_path().to_owned();
+        read_archive_wheel_variant(&source, path, label)
             .await
             .map(Some)
-            .map_err(|err| Error::WheelMetadata(path.into_owned(), Box::new(err)))
+            .map_err(|err| Error::WheelMetadata(location, Box::new(err)))
     }
 
     /// Fetch a wheel from the cache or download it from the index.
@@ -347,7 +343,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
                         .to_file_path()
                         .map_err(|()| Error::NonFileUrl(request.url.clone()))?;
                     return self
-                        .load_wheel(&path, &wheel.filename, wheel_entry, dist, hashes)
+                        .load_wheel(&path, (&wheel.filename).into(), wheel_entry, dist, hashes)
                         .await;
                 }
 
@@ -513,25 +509,26 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
 
                 let install_path = fetch.path().join(&wheel.install_path);
 
-                self.load_wheel(&install_path, &wheel.filename, cache_entry, dist, hashes)
-                    .await
-            }
-
-            BuiltDist::Path(wheel) => {
-                let cache_entry = self.build_context.cache().entry(
-                    CacheBucket::Wheels,
-                    WheelCache::Url(&wheel.url).wheel_dir(wheel.name().as_ref()),
-                    wheel.filename.cache_key(),
-                );
-
                 self.load_wheel(
-                    &wheel.install_path,
-                    &wheel.filename,
+                    &install_path,
+                    (&wheel.filename).into(),
                     cache_entry,
                     dist,
                     hashes,
                 )
                 .await
+            }
+
+            BuiltDist::Path(wheel) => {
+                let source = wheel.wheel_source();
+                let cache_entry = self.build_context.cache().entry(
+                    CacheBucket::Wheels,
+                    WheelCache::Url(&wheel.url).wheel_dir(wheel.name().as_ref()),
+                    source.cache_key(),
+                );
+
+                self.load_wheel(&wheel.install_path, source, cache_entry, dist, hashes)
+                    .await
             }
         }
     }
@@ -618,7 +615,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
 
         // Acquire the advisory lock.
         let wheel_entry = CacheEntry::from_path(built_wheel.target.as_ref());
-        let _lock = Self::lock_wheel(&wheel_entry, &built_wheel.filename).await?;
+        let _lock = Self::lock_wheel(&wheel_entry, &built_wheel.filename.cache_key()).await?;
 
         // If the wheel was unzipped previously, respect it. Source distributions are
         // cached under a unique revision ID, so unzipped directories are never stale.
@@ -640,7 +637,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
         // Otherwise, unzip the wheel.
         let id = self
             .unzip_wheel(
-                &built_wheel.path,
+                WheelPath::from(&built_wheel.path),
                 &built_wheel.target,
                 DistRef::Source(dist),
             )
@@ -842,10 +839,11 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
         };
 
         // Acquire an advisory lock, to guard against concurrent writes.
-        let _lock = Self::lock_wheel(wheel_entry, filename).await?;
+        let key = filename.cache_key();
+        let _lock = Self::lock_wheel(wheel_entry, &key).await?;
 
         // Create an entry for the HTTP cache.
-        let http_entry = wheel_entry.with_file(format!("{}.http", filename.cache_key()));
+        let http_entry = wheel_entry.with_file(format!("{key}.http"));
 
         let download = |response: reqwest::Response, _: &mut RetryState| {
             async {
@@ -1029,10 +1027,11 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
         };
 
         // Acquire an advisory lock, to guard against concurrent writes.
-        let _lock = Self::lock_wheel(wheel_entry, filename).await?;
+        let key = filename.cache_key();
+        let _lock = Self::lock_wheel(wheel_entry, &key).await?;
 
         // Create an entry for the HTTP cache.
-        let http_entry = wheel_entry.with_file(format!("{}.http", filename.cache_key()));
+        let http_entry = wheel_entry.with_file(format!("{key}.http"));
 
         let download_url = url.clone();
 
@@ -1448,19 +1447,22 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
     async fn load_wheel(
         &self,
         path: &Path,
-        filename: &WheelFilename,
+        source: WheelSource<'_>,
         wheel_entry: CacheEntry,
         dist: &BuiltDist,
         hashes: ArchiveHashPolicy<'_>,
     ) -> Result<LocalWheel, Error> {
         // Acquire an advisory lock, to guard against concurrent writes.
-        let _lock = Self::lock_wheel(&wheel_entry, filename).await?;
+        let key = source.cache_key();
+        let _lock = Self::lock_wheel(&wheel_entry, &key).await?;
+        let filename = source.value();
 
         // Determine the last-modified time of the wheel.
-        let modified = Timestamp::from_path(path).map_err(Error::CacheRead)?;
+        let path = WheelPath::new(path, dist);
+        let modified = Timestamp::from_metadata(&path.metadata().map_err(Error::CacheRead)?);
 
         // Attempt to read the archive pointer from the cache.
-        let pointer_entry = wheel_entry.with_file(format!("{}.rev", filename.cache_key()));
+        let pointer_entry = wheel_entry.with_file(format!("{key}.rev"));
         let pointer = PathArchivePointer::read_from(&pointer_entry)?;
 
         let index_hashes = wheel_index_hashes(dist);
@@ -1517,9 +1519,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             })
         } else {
             // If necessary, compute the hashes of the wheel.
-            let file = fs_err::tokio::File::open(path)
-                .await
-                .map_err(Error::CacheRead)?;
+            let file = path.open_async().await.map_err(Error::CacheRead)?;
             let extractor = WheelExtractor::new(
                 self.build_context.cache().root(),
                 self.content_addressed_cache,
@@ -1535,7 +1535,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             let mut extracted = extractor
                 .extract_streaming(&mut hasher)
                 .await
-                .map_err(|err| Error::Extract(filename.to_string(), err))?;
+                .map_err(|err| Error::Extract(dist.wheel_source().to_string(), err))?;
 
             // Exhaust the reader to compute the hash.
             hasher.finish().await.map_err(Error::HashExhaustion)?;
@@ -1579,23 +1579,23 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
     /// Unzip a wheel into the cache, returning the path to the unzipped directory.
     async fn unzip_wheel(
         &self,
-        path: &Path,
+        path: WheelPath<'_>,
         target: &Path,
         dist: DistRef<'_>,
     ) -> Result<ArchiveId, Error> {
         let content_addressed_cache = self.content_addressed_cache;
 
         let mut extracted = tokio::task::spawn_blocking({
-            let path = path.to_owned();
+            let path = path.into_owned();
             let root = self.build_context.cache().root().to_path_buf();
             move || -> Result<_, Error> {
                 // Unzip the wheel into a temporary directory.
                 let extractor = WheelExtractor::new(&root, content_addressed_cache)
                     .map_err(Error::CacheWrite)?;
-                let reader = fs_err::File::open(&path).map_err(Error::CacheWrite)?;
-                extractor
-                    .extract_seekable(reader)
-                    .map_err(|err| Error::Extract(path.to_string_lossy().into_owned(), err))
+                let reader = path.open().map_err(Error::CacheWrite)?;
+                extractor.extract_seekable(reader).map_err(|err| {
+                    Error::Extract(path.reported_path().to_string_lossy().into_owned(), err)
+                })
             }
         })
         .await??;

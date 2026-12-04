@@ -13,12 +13,17 @@ use std::str::FromStr;
 use thiserror::Error;
 use url::Url;
 
+mod expand;
 pub mod policy;
 mod report_url;
 
 pub use report_url::ReportUrl;
+mod source;
+
+pub use expand::expand_env_vars_with;
 
 use policy::{InternalSerializationPolicy, Raw, SerializationPolicy, Unserializable};
+pub use source::{redact_source_urls, redact_url_value};
 
 const SENSITIVE_QUERY_PARAMETERS: &[&str] = &[
     "sig",
@@ -192,21 +197,16 @@ impl QueryPairsMut<'_> {
 /// rather than credentials. This is important for handling nested URLs like proxy URLs:
 /// `git+https://proxy.com/https://github.com/user/repo.git@branch`.
 fn has_credential_like_pattern(s: &str) -> bool {
-    let mut remaining = s;
-    while let Some(colon_pos) = remaining.find(':') {
-        let after_colon = &remaining[colon_pos + 1..];
-        // If the colon is followed by "//", consider it a URL scheme.
-        if after_colon.starts_with("//") {
-            remaining = after_colon;
-            continue;
-        }
-        // Check if there's an @ after this colon.
-        if after_colon.contains('@') {
-            return true;
-        }
-        remaining = after_colon;
-    }
-    false
+    let Some((prefix, _)) = s.rsplit_once('@') else {
+        return false;
+    };
+    has_non_scheme_colon(prefix)
+}
+
+fn has_non_scheme_colon(prefix: &str) -> bool {
+    prefix
+        .match_indices(':')
+        .any(|(index, _)| !prefix[index + 1..].starts_with("//"))
 }
 
 impl SafeUrl {
@@ -269,7 +269,7 @@ impl SafeUrl {
         // file transport, such as `git+file://C:/Users/ferris/repo.git@v1.0`, which likewise carry
         // no network credentials but can pair a drive-letter `:` with an `@` revision.
         let scheme = url.scheme();
-        if scheme == "file" || scheme.ends_with("+file") {
+        if is_file_transport(scheme) {
             return Ok(());
         }
 
@@ -663,9 +663,21 @@ impl<'de, P: SerializationPolicy> Deserialize<'de> for SafeUrl<P> {
 }
 
 fn is_ssh_git_username(url: &Url) -> bool {
-    matches!(url.scheme(), "ssh" | "git+ssh" | "git+https")
-        && url.username() == "git"
-        && url.password().is_none()
+    url.password().is_none() && is_generic_git_username(url.scheme(), url.username())
+}
+
+fn is_generic_git_username(scheme: &str, username: &str) -> bool {
+    username == "git"
+        && ["ssh", "git+ssh", "git+https"]
+            .iter()
+            .any(|git_scheme| scheme.eq_ignore_ascii_case(git_scheme))
+}
+
+fn is_file_transport(scheme: &str) -> bool {
+    scheme.eq_ignore_ascii_case("file")
+        || scheme
+            .rsplit_once('+')
+            .is_some_and(|(_, transport)| transport.eq_ignore_ascii_case("file"))
 }
 
 /// Returns the URL's username and password with sensitive values redacted for display.
@@ -745,6 +757,7 @@ fn display_with_redacted_credentials(
 mod tests {
     use indoc::{formatdoc, indoc};
     use insta::assert_debug_snapshot;
+    use test_case::test_case;
 
     use super::*;
 
@@ -1085,40 +1098,33 @@ mod tests {
         );
     }
 
-    #[test]
-    fn parse_url_ambiguous() {
-        for url in &[
-            "https://user/name:password@domain/a/b/c",
-            "https://user\\name:password@domain/a/b/c",
-            "https://user#name:password@domain/a/b/c",
-            "https://user.com/name:password@domain/a/b/c",
-        ] {
-            assert_eq!(
-                SafeUrl::parse(url).unwrap_err(),
-                SafeUrlError::AmbiguousAuthority
-            );
-        }
+    #[test_case("https://user/name:password@domain/a/b/c"; "slash")]
+    #[test_case("https://user\\name:password@domain/a/b/c"; "backslash")]
+    #[test_case("https://user#name:password@domain/a/b/c"; "fragment")]
+    #[test_case("https://user.com/name:password@domain/a/b/c"; "host_like_username")]
+    fn parse_url_ambiguous(url: &str) {
+        assert_eq!(
+            SafeUrl::parse(url).unwrap_err(),
+            SafeUrlError::AmbiguousAuthority
+        );
     }
 
-    #[test]
-    fn parse_url_not_ambiguous() {
-        for url in &[
-            // https://github.com/astral-sh/uv/issues/16756
-            "file:///C:/jenkins/ython_Environment_Manager_PR-251@2/venv%201/workspace",
-            // https://github.com/astral-sh/uv/issues/17214
-            // Git proxy URLs with nested schemes should not trigger the ambiguity check
-            "git+https://githubproxy.cc/https://github.com/user/repo.git@branch",
-            "git+https://proxy.example.com/https://github.com/org/project@v1.0.0",
-            "git+https://proxy.example.com/https://github.com/org/project@refs/heads/main",
-            // https://github.com/astral-sh/uv/issues/19887
-            // Windows `git+file://` URLs pair a drive-letter `:` with an `@` revision, but use a
-            // file transport and so carry no credentials.
-            "git+file:///C:/Users/ferris/repo.git@v1.0",
-            "git+file:///C:/Users/ferris/repo.git@10c049896212932ad5f7b19456d90bc604eeca53",
-            "hg+file:///C:/Users/ferris/repo@default",
-        ] {
-            SafeUrl::parse(url).unwrap();
-        }
+    // https://github.com/astral-sh/uv/issues/16756
+    #[test_case("file:///C:/jenkins/python_Environment_Manager_PR-251@2/venv%201/workspace"; "file_path_with_at_sign")]
+    // https://github.com/astral-sh/uv/issues/17214
+    // Git proxy URLs with nested schemes should not trigger the ambiguity check
+    #[test_case("git+https://githubproxy.cc/https://github.com/user/repo.git@branch"; "git_proxy_branch")]
+    #[test_case("git+https://proxy.example.com/https://github.com/org/project@v1.0.0"; "git_proxy_tag")]
+    #[test_case("git+https://proxy.example.com/https://github.com/org/project@refs/heads/main"; "git_proxy_ref")]
+    // https://github.com/astral-sh/uv/issues/19887
+    // Windows `git+file://` URLs pair a drive-letter `:` with an `@` revision, but use a
+    // file transport and so carry no credentials.
+    #[test_case("git+file:///C:/Users/ferris/repo.git@v1.0"; "git_file_tag")]
+    #[test_case("git+file:///C:/Users/ferris/repo.git@10c049896212932ad5f7b19456d90bc604eeca53"; "git_file_commit")]
+    #[test_case("hg+file:///C:/Users/ferris/repo@default"; "mercurial_file_branch")]
+    fn parse_url_not_ambiguous(url: &str) -> Result<(), SafeUrlError> {
+        SafeUrl::parse(url)?;
+        Ok(())
     }
 
     #[test]

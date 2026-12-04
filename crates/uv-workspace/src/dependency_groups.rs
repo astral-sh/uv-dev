@@ -8,7 +8,7 @@ use uv_distribution_types::RequiresPython;
 use uv_fs::Simplified;
 use uv_normalize::{DEV_DEPENDENCIES, GroupName};
 use uv_pep440::VersionSpecifiers;
-use uv_pep508::Pep508Error;
+use uv_pep508::{Pep508Error, redact_requirement_urls};
 use uv_pypi_types::{DependencyGroupSpecifier, VerbatimParsedUrl};
 
 use crate::pyproject::{DependencyGroupSettings, PyProjectToml, ToolUvDependencyGroups};
@@ -135,7 +135,7 @@ impl FlatDependencyGroups {
                             Err(err) => {
                                 return Err(DependencyGroupErrorInner::GroupParseError(
                                     name.clone(),
-                                    requirement.clone(),
+                                    redact_requirement_urls(requirement).into_owned(),
                                     Box::new(err),
                                 ));
                             }

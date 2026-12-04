@@ -2232,11 +2232,11 @@ fn sync_jsonl_invalid_settings_span() -> Result<()> {
 
     ----- stderr -----
     error: Failed to parse: uv.toml
-      cause: TOML parse error at line 1, column 45
-               |
-             1 | index-url = "https://user:secret@example.com
-               |                                             ^
-             invalid basic string, expected `"`
+      cause: invalid basic string, expected `"`
+       --> uv.toml:1:45
+        |
+      1 | index-url = "https://user:******@example.com
+        |                                             ^
     "#);
     Ok(())
 }
@@ -7972,11 +7972,11 @@ fn sync_default_groups_gibberish() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Failed to parse: pyproject.toml
-      cause: TOML parse error at line 14, column 26
-                |
-             14 |         default-groups = "gibberish"
-                |                          ^^^^^^^^^^^
-             default-groups must be "all" or a ["list", "of", "groups"]
+      cause: default-groups must be "all" or a ["list", "of", "groups"]
+        --> pyproject.toml:14:26
+         |
+      14 |         default-groups = "gibberish"
+         |                          ^^^^^^^^^^^
     "#);
 
     Ok(())
@@ -20331,19 +20331,18 @@ fn sync_fails_ambiguous_url() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync(), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
-    warning: Failed to parse `pyproject.toml` during settings discovery:
-      TOML parse error at line 10, column 15
+    warning: Failed to parse `pyproject.toml` during settings discovery
+      cause: ambiguous credentials in URL. Percent-encode special characters in the username and password
+        --> pyproject.toml:10:15
          |
-      10 |         url = "https://user/name:password@domain/a/b/c"
+      10 |         url = "https:********************@domain/a/b/c"
          |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-      ambiguous credentials in URL. Percent-encode special characters in the username and password
-
     error: Failed to parse: pyproject.toml
-      cause: TOML parse error at line 10, column 15
-                |
-             10 |         url = "https://user/name:password@domain/a/b/c"
-                |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-             ambiguous credentials in URL. Percent-encode special characters in the username and password
+      cause: ambiguous credentials in URL. Percent-encode special characters in the username and password
+        --> pyproject.toml:10:15
+         |
+      10 |         url = "https:********************@domain/a/b/c"
+         |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     "#);
 
     Ok(())

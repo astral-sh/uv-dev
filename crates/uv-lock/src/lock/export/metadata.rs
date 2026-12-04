@@ -203,7 +203,7 @@ impl MetadataInstalledPackage {
             editable: dist.is_editable(),
             module_discovery,
             direct_url: match &dist.kind {
-                InstalledDistKind::Url(origin) => origin.direct_url.for_report(),
+                InstalledDistKind::Url(dist) => dist.origin.metadata.for_report(),
                 _ => None,
             },
             // An unmanaged distribution with incomplete core metadata can still own modules.

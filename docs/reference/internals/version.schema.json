@@ -11,12 +11,19 @@
     },
     "package_name": {
       "description": "Name of the package.",
-      "type": ["string", "null"]
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "version": {
       "description": "Version, such as \"0.5.1\".",
       "type": "string"
     }
   },
-  "required": ["package_name", "version", "commit_info"]
+  "required": [
+    "package_name",
+    "version",
+    "commit_info"
+  ]
 }

@@ -39,7 +39,9 @@
               "const": "no-solution"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -54,7 +56,10 @@
               "const": "http-error"
             }
           },
-          "required": ["kind", "http_status"]
+          "required": [
+            "kind",
+            "http_status"
+          ]
         },
         {
           "type": "object",
@@ -64,7 +69,9 @@
               "const": "network-error"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -74,7 +81,9 @@
               "const": "git-error"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -84,7 +93,9 @@
               "const": "build-failed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -94,7 +105,9 @@
               "const": "invalid-response"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -104,7 +117,9 @@
               "const": "project-not-found"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -114,7 +129,9 @@
               "const": "offline-cache-miss"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -124,7 +141,9 @@
               "const": "lockfile-out-of-date"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -134,7 +153,9 @@
               "const": "environment-out-of-date"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -147,7 +168,9 @@
               "$ref": "#/$defs/InstallationFailureReason"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -160,7 +183,9 @@
               "$ref": "#/$defs/InvalidRequestReason"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -170,10 +195,14 @@
               "const": "command-failed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ],
-      "required": ["message"],
+      "required": [
+        "message"
+      ],
       "unevaluatedProperties": false
     },
     "CommandReport": {
@@ -188,7 +217,10 @@
           "type": "string"
         }
       },
-      "required": ["name", "path"]
+      "required": [
+        "name",
+        "path"
+      ]
     },
     "EnvironmentReport": {
       "description": "The Python environment inspected by a command.",
@@ -203,7 +235,10 @@
           "$ref": "#/$defs/PythonReport"
         }
       },
-      "required": ["path", "python"]
+      "required": [
+        "path",
+        "python"
+      ]
     },
     "ExtraName": {
       "description": "The normalized name of an extra dependency.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee:\n- <https://peps.python.org/pep-0685/#specification/>\n- <https://packaging.python.org/en/latest/specifications/name-normalization/>",
@@ -229,7 +264,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "A specific branch.",
@@ -244,7 +282,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "A specific tag.",
@@ -259,7 +300,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "From a reference that's ambiguously a branch or tag.",
@@ -274,7 +318,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "An ambiguous reference, including abbreviated commits and hexadecimal branch or tag names.",
@@ -289,7 +336,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "From a named reference, like `refs/pull/493/head`.",
@@ -304,7 +354,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "value"]
+          "required": [
+            "kind",
+            "value"
+          ]
         },
         {
           "description": "The default branch of the repository, the reference named `HEAD`.",
@@ -316,7 +369,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ]
     },
@@ -331,7 +386,11 @@
     "InputDocument": {
       "description": "The source of a configuration or metadata error.",
       "type": "string",
-      "enum": ["project", "settings", "script"]
+      "enum": [
+        "project",
+        "settings",
+        "script"
+      ]
     },
     "InstallationFailureReason": {
       "type": "object",
@@ -344,7 +403,9 @@
               "const": "build-disabled"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -354,7 +415,9 @@
               "const": "binary-disabled"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -364,7 +427,9 @@
               "const": "build-and-binary-disabled"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -374,7 +439,9 @@
               "const": "cyclic-build-dependency"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -384,7 +451,9 @@
               "const": "symlink-without-cache"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ],
       "unevaluatedProperties": false
@@ -404,7 +473,10 @@
               "type": "string"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         },
         {
           "type": "object",
@@ -421,7 +493,10 @@
               "$ref": "#/$defs/Range_of_uint"
             }
           },
-          "required": ["kind", "document"]
+          "required": [
+            "kind",
+            "document"
+          ]
         },
         {
           "type": "object",
@@ -431,7 +506,9 @@
               "const": "missing-script"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -441,7 +518,9 @@
               "const": "missing-script-metadata"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -451,7 +530,9 @@
               "const": "invalid-project-path"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -461,7 +542,9 @@
               "const": "working-directory-unavailable"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -471,7 +554,9 @@
               "const": "interpreter-not-found"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -481,7 +566,9 @@
               "const": "incompatible-interpreter"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -491,7 +578,9 @@
               "const": "incompatible-uv-version"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -507,7 +596,11 @@
               "type": "string"
             }
           },
-          "required": ["kind", "first", "second"]
+          "required": [
+            "kind",
+            "first",
+            "second"
+          ]
         },
         {
           "type": "object",
@@ -520,7 +613,10 @@
               "$ref": "#/$defs/GroupName"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         },
         {
           "type": "object",
@@ -533,7 +629,10 @@
               "$ref": "#/$defs/ExtraName"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         },
         {
           "type": "object",
@@ -546,7 +645,10 @@
               "$ref": "#/$defs/PackageName"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         }
       ],
       "unevaluatedProperties": false
@@ -581,10 +683,15 @@
               "$ref": "#/$defs/PackageProgress"
             }
           ],
-          "required": ["phase"]
+          "required": [
+            "phase"
+          ]
         }
       ],
-      "required": ["type", "protocol_version"],
+      "required": [
+        "type",
+        "protocol_version"
+      ],
       "unevaluatedProperties": false
     },
     "JsonlResult": {
@@ -623,7 +730,11 @@
               "const": "completed"
             }
           },
-          "required": ["outcome", "exit_code", "data"]
+          "required": [
+            "outcome",
+            "exit_code",
+            "data"
+          ]
         },
         {
           "type": "object",
@@ -644,10 +755,19 @@
               "const": "failed"
             }
           },
-          "required": ["outcome", "exit_code", "error"]
+          "required": [
+            "outcome",
+            "exit_code",
+            "error"
+          ]
         }
       ],
-      "required": ["protocol_version", "command", "producer", "type"],
+      "required": [
+        "protocol_version",
+        "command",
+        "producer",
+        "type"
+      ],
       "unevaluatedProperties": false
     },
     "PackageIdentity": {
@@ -664,7 +784,9 @@
           "type": "string"
         }
       },
-      "required": ["name"]
+      "required": [
+        "name"
+      ]
     },
     "PackageName": {
       "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",
@@ -738,7 +860,9 @@
               "const": "started"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         },
         {
           "type": "object",
@@ -751,7 +875,10 @@
               "$ref": "#/$defs/PackageSubject"
             }
           },
-          "required": ["status", "subject"]
+          "required": [
+            "status",
+            "subject"
+          ]
         },
         {
           "type": "object",
@@ -761,7 +888,9 @@
               "const": "completed"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         },
         {
           "type": "object",
@@ -771,10 +900,16 @@
               "const": "failed"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         }
       ],
-      "required": ["unit", "completed", "total"]
+      "required": [
+        "unit",
+        "completed",
+        "total"
+      ]
     },
     "PackageSubject": {
       "type": "object",
@@ -792,14 +927,18 @@
               "$ref": "#/$defs/PackageIdentity"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ],
       "unevaluatedProperties": false
     },
     "PackageUnit": {
       "type": "string",
-      "enum": ["packages"]
+      "enum": [
+        "packages"
+      ]
     },
     "PortablePathBuf": {
       "type": "string"
@@ -825,7 +964,12 @@
           "type": "string"
         }
       },
-      "required": ["key", "path", "version", "implementation"]
+      "required": [
+        "key",
+        "path",
+        "version",
+        "implementation"
+      ]
     },
     "Range_of_uint": {
       "type": "object",
@@ -841,7 +985,10 @@
           "minimum": 0
         }
       },
-      "required": ["start", "end"]
+      "required": [
+        "start",
+        "end"
+      ]
     },
     "RegistryScope": {
       "description": "The project, extra, or group that activates a registry source.",
@@ -854,7 +1001,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["package"]
+          "required": [
+            "package"
+          ]
         },
         {
           "type": "object",
@@ -867,7 +1016,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["package", "extra"]
+          "required": [
+            "package",
+            "extra"
+          ]
         },
         {
           "type": "object",
@@ -880,7 +1032,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["package", "group"]
+          "required": [
+            "package",
+            "group"
+          ]
         }
       ]
     },
@@ -898,7 +1053,9 @@
           "minLength": 1
         }
       },
-      "required": ["version"],
+      "required": [
+        "version"
+      ],
       "unevaluatedProperties": false
     },
     "RequirementReport": {
@@ -929,7 +1086,10 @@
           "$ref": "#/$defs/RequirementSourceReport"
         }
       },
-      "required": ["name", "source"]
+      "required": [
+        "name",
+        "source"
+      ]
     },
     "RequirementSourceReport": {
       "oneOf": [
@@ -951,7 +1111,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "specifier"]
+          "required": [
+            "kind",
+            "specifier"
+          ]
         },
         {
           "type": "object",
@@ -968,7 +1131,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "url"]
+          "required": [
+            "kind",
+            "url"
+          ]
         },
         {
           "type": "object",
@@ -1004,7 +1170,12 @@
               }
             }
           },
-          "required": ["kind", "url", "reference", "lfs"]
+          "required": [
+            "kind",
+            "url",
+            "reference",
+            "lfs"
+          ]
         },
         {
           "type": "object",
@@ -1018,7 +1189,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "path"]
+          "required": [
+            "kind",
+            "path"
+          ]
         },
         {
           "type": "object",
@@ -1038,7 +1212,12 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "path", "editable", "virtual"]
+          "required": [
+            "kind",
+            "path",
+            "editable",
+            "virtual"
+          ]
         }
       ]
     },
@@ -1050,7 +1229,9 @@
           "$ref": "#/$defs/SchemaVersion"
         }
       },
-      "required": ["version"]
+      "required": [
+        "version"
+      ]
     },
     "SchemaVersion": {
       "oneOf": [
@@ -1113,7 +1294,10 @@
           "$ref": "#/$defs/SkipReason"
         }
       },
-      "required": ["name", "reason"]
+      "required": [
+        "name",
+        "reason"
+      ]
     },
     "ToolListReport": {
       "description": "The preview `uv tool list` JSON report.",
@@ -1142,7 +1326,12 @@
           }
         }
       },
-      "required": ["schema", "outdated_only", "tools", "skipped"]
+      "required": [
+        "schema",
+        "outdated_only",
+        "tools",
+        "skipped"
+      ]
     },
     "ToolReport": {
       "type": "object",
@@ -1164,7 +1353,10 @@
         },
         "latest_version": {
           "description": "Latest available version when `--outdated` is requested, or null otherwise.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "name": {
           "description": "Normalized name of the installed tool.",

@@ -44,7 +44,11 @@
     },
     "AttemptStatus": {
       "type": "string",
-      "enum": ["started", "completed", "failed"]
+      "enum": [
+        "started",
+        "completed",
+        "failed"
+      ]
     },
     "BuildSubject": {
       "type": "object",
@@ -62,7 +66,9 @@
               "$ref": "#/$defs/PackageIdentity"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -75,7 +81,10 @@
               "type": "string"
             }
           },
-          "required": ["kind", "url"]
+          "required": [
+            "kind",
+            "url"
+          ]
         }
       ],
       "unevaluatedProperties": false
@@ -95,7 +104,11 @@
           "$ref": "#/$defs/BuildSubject"
         }
       },
-      "required": ["status", "id", "subject"]
+      "required": [
+        "status",
+        "id",
+        "subject"
+      ]
     },
     "CheckoutSubject": {
       "type": "object",
@@ -114,7 +127,11 @@
               "type": "string"
             }
           },
-          "required": ["kind", "url", "revision"]
+          "required": [
+            "kind",
+            "url",
+            "revision"
+          ]
         }
       ],
       "unevaluatedProperties": false
@@ -134,7 +151,11 @@
           "$ref": "#/$defs/CheckoutSubject"
         }
       },
-      "required": ["status", "id", "subject"]
+      "required": [
+        "status",
+        "id",
+        "subject"
+      ]
     },
     "CommandFailure": {
       "description": "The failure category and context recovered from typed errors.",
@@ -163,7 +184,9 @@
               "const": "no-solution"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -178,7 +201,10 @@
               "const": "http-error"
             }
           },
-          "required": ["kind", "http_status"]
+          "required": [
+            "kind",
+            "http_status"
+          ]
         },
         {
           "type": "object",
@@ -188,7 +214,9 @@
               "const": "network-error"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -198,7 +226,9 @@
               "const": "git-error"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -208,7 +238,9 @@
               "const": "build-failed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -218,7 +250,9 @@
               "const": "invalid-response"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -228,7 +262,9 @@
               "const": "project-not-found"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -238,7 +274,9 @@
               "const": "offline-cache-miss"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -248,7 +286,9 @@
               "const": "lockfile-out-of-date"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -258,7 +298,9 @@
               "const": "environment-out-of-date"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -271,7 +313,9 @@
               "$ref": "#/$defs/InstallationFailureReason"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -284,7 +328,9 @@
               "$ref": "#/$defs/InvalidRequestReason"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -294,10 +340,14 @@
               "const": "command-failed"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ],
-      "required": ["message"],
+      "required": [
+        "message"
+      ],
       "unevaluatedProperties": false
     },
     "DirInfo": {
@@ -330,7 +380,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["url", "dir_info"]
+          "required": [
+            "url",
+            "dir_info"
+          ]
         },
         {
           "description": "The direct URL is a path to an archive. For example:\n```json\n{\"archive_info\": {\"hash\": \"sha256=75909db2664838d015e3d9139004ee16711748a52c8f336b52882266540215d8\", \"hashes\": {\"sha256\": \"75909db2664838d015e3d9139004ee16711748a52c8f336b52882266540215d8\"}}, \"url\": \"https://files.pythonhosted.org/packages/b8/8b/31273bf66016be6ad22bb7345c37ff350276cfd46e389a0c2ac5da9d9073/wheel-0.41.2-py3-none-any.whl\"}\n```",
@@ -351,7 +404,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["url", "archive_info"]
+          "required": [
+            "url",
+            "archive_info"
+          ]
         },
         {
           "description": "The direct URL is path to a VCS repository. For example:\n```json\n{\"url\": \"https://github.com/pallets/flask.git\", \"vcs_info\": {\"commit_id\": \"8d9519df093864ff90ca446d4af2dc8facd3c542\", \"vcs\": \"git\", \"git_lfs\": true }}\n```",
@@ -375,7 +431,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["url", "vcs_info"]
+          "required": [
+            "url",
+            "vcs_info"
+          ]
         }
       ]
     },
@@ -398,7 +457,11 @@
     "InputDocument": {
       "description": "The source of a configuration or metadata error.",
       "type": "string",
-      "enum": ["project", "settings", "script"]
+      "enum": [
+        "project",
+        "settings",
+        "script"
+      ]
     },
     "InstallationFailureReason": {
       "type": "object",
@@ -411,7 +474,9 @@
               "const": "build-disabled"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -421,7 +486,9 @@
               "const": "binary-disabled"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -431,7 +498,9 @@
               "const": "build-and-binary-disabled"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -441,7 +510,9 @@
               "const": "cyclic-build-dependency"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -451,7 +522,9 @@
               "const": "symlink-without-cache"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ],
       "unevaluatedProperties": false
@@ -477,7 +550,10 @@
           "type": "string"
         }
       },
-      "required": ["requires_dist", "provides_extra"]
+      "required": [
+        "requires_dist",
+        "provides_extra"
+      ]
     },
     "InvalidRequestReason": {
       "description": "A recognized input error. Names identify settings or normalized dependencies.",
@@ -494,7 +570,10 @@
               "type": "string"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         },
         {
           "type": "object",
@@ -511,7 +590,10 @@
               "$ref": "#/$defs/Range_of_uint"
             }
           },
-          "required": ["kind", "document"]
+          "required": [
+            "kind",
+            "document"
+          ]
         },
         {
           "type": "object",
@@ -521,7 +603,9 @@
               "const": "missing-script"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -531,7 +615,9 @@
               "const": "missing-script-metadata"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -541,7 +627,9 @@
               "const": "invalid-project-path"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -551,7 +639,9 @@
               "const": "working-directory-unavailable"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -561,7 +651,9 @@
               "const": "interpreter-not-found"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -571,7 +663,9 @@
               "const": "incompatible-interpreter"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -581,7 +675,9 @@
               "const": "incompatible-uv-version"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -597,7 +693,11 @@
               "type": "string"
             }
           },
-          "required": ["kind", "first", "second"]
+          "required": [
+            "kind",
+            "first",
+            "second"
+          ]
         },
         {
           "type": "object",
@@ -610,7 +710,10 @@
               "$ref": "#/$defs/GroupName"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         },
         {
           "type": "object",
@@ -623,7 +726,10 @@
               "$ref": "#/$defs/ExtraName"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         },
         {
           "type": "object",
@@ -636,7 +742,10 @@
               "$ref": "#/$defs/PackageName"
             }
           },
-          "required": ["kind", "name"]
+          "required": [
+            "kind",
+            "name"
+          ]
         }
       ],
       "unevaluatedProperties": false
@@ -671,7 +780,9 @@
               "$ref": "#/$defs/ResolutionProgress"
             }
           ],
-          "required": ["phase"]
+          "required": [
+            "phase"
+          ]
         },
         {
           "type": "object",
@@ -686,7 +797,9 @@
               "$ref": "#/$defs/PackageProgress"
             }
           ],
-          "required": ["phase"]
+          "required": [
+            "phase"
+          ]
         },
         {
           "type": "object",
@@ -701,7 +814,9 @@
               "$ref": "#/$defs/PackageProgress"
             }
           ],
-          "required": ["phase"]
+          "required": [
+            "phase"
+          ]
         },
         {
           "type": "object",
@@ -716,7 +831,9 @@
               "$ref": "#/$defs/BuildSubjectAttempt"
             }
           ],
-          "required": ["phase"]
+          "required": [
+            "phase"
+          ]
         },
         {
           "type": "object",
@@ -731,7 +848,9 @@
               "$ref": "#/$defs/CheckoutSubjectAttempt"
             }
           ],
-          "required": ["phase"]
+          "required": [
+            "phase"
+          ]
         },
         {
           "type": "object",
@@ -746,7 +865,9 @@
               "$ref": "#/$defs/TransferProgress"
             }
           ],
-          "required": ["phase"]
+          "required": [
+            "phase"
+          ]
         },
         {
           "type": "object",
@@ -769,10 +890,15 @@
               "$ref": "#/$defs/TransferProgress"
             }
           ],
-          "required": ["phase"]
+          "required": [
+            "phase"
+          ]
         }
       ],
-      "required": ["type", "protocol_version"],
+      "required": [
+        "type",
+        "protocol_version"
+      ],
       "unevaluatedProperties": false
     },
     "JsonlResult": {
@@ -811,7 +937,11 @@
               "const": "completed"
             }
           },
-          "required": ["outcome", "exit_code", "data"]
+          "required": [
+            "outcome",
+            "exit_code",
+            "data"
+          ]
         },
         {
           "type": "object",
@@ -832,16 +962,29 @@
               "const": "failed"
             }
           },
-          "required": ["outcome", "exit_code", "error"]
+          "required": [
+            "outcome",
+            "exit_code",
+            "error"
+          ]
         }
       ],
-      "required": ["protocol_version", "command", "producer", "type"],
+      "required": [
+        "protocol_version",
+        "command",
+        "producer",
+        "type"
+      ],
       "unevaluatedProperties": false
     },
     "MatchEvidence": {
       "description": "An attribute compared when matching an installed distribution.",
       "type": "string",
-      "enum": ["name", "version", "origin"]
+      "enum": [
+        "name",
+        "version",
+        "origin"
+      ]
     },
     "Metadata": {
       "description": "The full `uv workspace metadata` JSON object",
@@ -901,7 +1044,9 @@
             },
             "workspace": false
           },
-          "required": ["script"]
+          "required": [
+            "script"
+          ]
         },
         {
           "type": "object",
@@ -911,7 +1056,9 @@
               "$ref": "#/$defs/MetadataWorkspace"
             }
           },
-          "required": ["workspace"]
+          "required": [
+            "workspace"
+          ]
         }
       ],
       "required": [
@@ -934,14 +1081,20 @@
           "type": "string"
         }
       },
-      "required": ["build_backend", "id"]
+      "required": [
+        "build_backend",
+        "id"
+      ]
     },
     "MetadataConflictItem": {
       "type": "object",
       "properties": {
         "id": {
           "description": "Key of the corresponding node in `resolution`, when present.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "kind": {
           "$ref": "#/$defs/MetadataConflictKind"
@@ -951,14 +1104,20 @@
           "$ref": "#/$defs/PackageName"
         }
       },
-      "required": ["package", "kind", "id"]
+      "required": [
+        "package",
+        "kind",
+        "id"
+      ]
     },
     "MetadataConflictKind": {
       "description": "The preview metadata format represents a project conflict as `\"Project\"`,\na group as `{\"Group\": \"name\"}` and an extra as `{\"Extra\": \"name\"}`.",
       "oneOf": [
         {
           "type": "string",
-          "enum": ["Project"]
+          "enum": [
+            "Project"
+          ]
         },
         {
           "type": "object",
@@ -968,7 +1127,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["Group"]
+          "required": [
+            "Group"
+          ]
         },
         {
           "type": "object",
@@ -978,7 +1139,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["Extra"]
+          "required": [
+            "Extra"
+          ]
         }
       ]
     },
@@ -992,7 +1155,9 @@
           }
         }
       },
-      "required": ["items"]
+      "required": [
+        "items"
+      ]
     },
     "MetadataConflicts": {
       "description": "Conflicts",
@@ -1005,7 +1170,9 @@
           }
         }
       },
-      "required": ["sets"]
+      "required": [
+        "sets"
+      ]
     },
     "MetadataDependency": {
       "type": "object",
@@ -1017,7 +1184,9 @@
           "type": "string"
         }
       },
-      "required": ["id"]
+      "required": [
+        "id"
+      ]
     },
     "MetadataEnvironment": {
       "description": "Information about the existing or synchronized environment for the workspace.",
@@ -1049,7 +1218,12 @@
           }
         }
       },
-      "required": ["root", "python", "selected_packages", "packages"]
+      "required": [
+        "root",
+        "python",
+        "selected_packages",
+        "packages"
+      ]
     },
     "MetadataExtra": {
       "type": "object",
@@ -1061,7 +1235,10 @@
           "$ref": "#/$defs/ExtraName"
         }
       },
-      "required": ["name", "id"]
+      "required": [
+        "name",
+        "id"
+      ]
     },
     "MetadataGroup": {
       "type": "object",
@@ -1073,7 +1250,10 @@
           "$ref": "#/$defs/GroupName"
         }
       },
-      "required": ["name", "id"]
+      "required": [
+        "name",
+        "id"
+      ]
     },
     "MetadataInstalledPackage": {
       "description": "A distribution installed in a Python environment.",
@@ -1121,7 +1301,13 @@
           }
         }
       ],
-      "required": ["name", "version", "path", "editable", "module_discovery"]
+      "required": [
+        "name",
+        "version",
+        "path",
+        "editable",
+        "module_discovery"
+      ]
     },
     "MetadataInstalledSelection": {
       "description": "Comparison with the resolution node selected for this interpreter.",
@@ -1152,7 +1338,10 @@
               "const": "matched"
             }
           },
-          "required": ["kind", "evidence"]
+          "required": [
+            "kind",
+            "evidence"
+          ]
         },
         {
           "description": "Multiple installed distributions match the selected package.",
@@ -1163,7 +1352,9 @@
               "const": "ambiguous"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "The installed version differs from the locked version.",
@@ -1174,7 +1365,9 @@
               "const": "version-mismatch"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "The recorded direct origin differs from the locked source.",
@@ -1185,10 +1378,14 @@
               "const": "origin-mismatch"
             }
           },
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ],
-      "required": ["resolution_id"],
+      "required": [
+        "resolution_id"
+      ],
       "unevaluatedProperties": false
     },
     "MetadataModule": {
@@ -1203,7 +1400,9 @@
           }
         }
       },
-      "required": ["owners"]
+      "required": [
+        "owners"
+      ]
     },
     "MetadataModuleOwner": {
       "description": "An installed distribution that provides an importable module.",
@@ -1214,7 +1413,9 @@
           "type": "string"
         }
       },
-      "required": ["package_id"]
+      "required": [
+        "package_id"
+      ]
     },
     "MetadataNode": {
       "description": "A node in the metadata report.\n\nThere are 6 kinds of nodes:\n\n* workspaces: `workspace+/workspace`\n* scripts:    `script+/workspace/script.py`\n* packages:   `mypackage==1.0.0@registry+https://pypi.org/simple`\n* extras:     `mypackage[myextra]==1.0.0@registry+https://pypi.org/simple`\n* groups:     `mypackage:mygroup==1.0.0@registry+https://pypi.org/simple`\n* build:      `mypackage(build)==1.0.0@registry+https://pypi.org/simple`\n\nWorkspace and script nodes are special cases that only ever exist in the root of the graph.\n\nA workspace node is only ever used to hang `dependency-groups` off of, to represent the fact\nthat workspaces can define groups that aren't otherwise associated with any package\n(in this way there's technically two kinds of group nodes, since this changes their id format).\n\nA script node is basically just a package, but, it's a script so it's identified by path\ninstead of name/version.\n\nBuild nodes are stubbed out, but never actually used yet, so they're under-defined.\n\n\n# What's an Edge?\n\nStrictly speaking the only edges of the graph are the `dependencies` field of each node.\nThese are the things that must be installed for the node's requirements to be satisfied\n(possibly qualified by a marker).\n\n`optional-dependencies`, `dependency-groups` and `build-system` define things that *look*\nlike edges but aren't really -- there is no dependency from `mypackage` to\n`mypackage[extra]` or `mypackage:group`. There *is* a dependency from `mypackage[extra]`\nto `mypackage`, and that is expressed by including `mypackage` in the `dependencies` of\n`mypackage[extra]`.\n\nThe `optional_dependencies` entry on a `mypackage` node is essentially just a listing\nthat the `mypackage[extra]` node *exists*. In this way if `mypackage` is a workspace\nmember then `mypackage`, `mypackage[extra]`, and `mypackage:group` are all equally \"roots\"\nof the dependency graph (and arguably `workspace` isn't a root at all even though\n`workspace:group` is).\n\n\n# Simple Example\n\nA package like this:\n\n```toml\n[project]\nname = \"mypackage\"\nversion = 1.0.0\n\ndependencies = [\"httpx\"]\n\n[project.optional-dependencies]\ncli = [\"rich\"]\n\n[dependency-groups]\ndev = [\"typing-extensions\"]\n\n[build-system]\nrequires = [\"hatchling\"]\n```\n\nwill get 4 nodes with the following edges (Version and Source omitted here for brevity):\n\n* `mypackage`\n  * `httpx`\n* `mypackage(build)`\n  * `hatchling`\n* `mypackage[cli]`\n  * `mypackage`\n  * `rich`\n* `mypackage:dev`\n  * `typing-extensions`\n\nNote that `mypackage[cli]` has a dependency edge on `mypackage` while `mypackage:dev` does not.\nThis is because `mypackage[cli]` is fundamentally an augmentation of `mypackage` while `mypackage:dev`\nis just a list of packages that happens to be defined by `mypackage`'s pyproject.toml.\n\n---------\n\nWorkspace nodes and script nodes",
@@ -1278,7 +1479,9 @@
           "$ref": "#/$defs/MetadataWorkspaceGroupNodeId"
         }
       ],
-      "required": ["dependencies"]
+      "required": [
+        "dependencies"
+      ]
     },
     "MetadataNodeKind": {
       "description": "The kind a node can have in the dependency graph",
@@ -1302,7 +1505,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["extra"]
+          "required": [
+            "extra"
+          ]
         },
         {
           "description": "The node is for a dependency-group defined on the package\nits edges are `dependency-groups.mygroup`",
@@ -1313,7 +1518,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["group"]
+          "required": [
+            "group"
+          ]
         }
       ]
     },
@@ -1348,7 +1555,11 @@
           "type": "string"
         }
       },
-      "required": ["name", "source", "kind"]
+      "required": [
+        "name",
+        "source",
+        "kind"
+      ]
     },
     "MetadataRegistrySource": {
       "oneOf": [
@@ -1361,7 +1572,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["url"]
+          "required": [
+            "url"
+          ]
         },
         {
           "description": "Ex) `/path/to/local/index`",
@@ -1372,7 +1585,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["path"]
+          "required": [
+            "path"
+          ]
         }
       ]
     },
@@ -1389,7 +1604,10 @@
           "type": "string"
         }
       },
-      "required": ["path", "id"]
+      "required": [
+        "path",
+        "id"
+      ]
     },
     "MetadataScriptNodeId": {
       "description": "The unique key for a script node.",
@@ -1403,11 +1621,16 @@
           "type": "string"
         }
       },
-      "required": ["kind", "path"]
+      "required": [
+        "kind",
+        "path"
+      ]
     },
     "MetadataScriptNodeKind": {
       "type": "string",
-      "enum": ["script"]
+      "enum": [
+        "script"
+      ]
     },
     "MetadataSource": {
       "anyOf": [
@@ -1419,7 +1642,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["registry"]
+          "required": [
+            "registry"
+          ]
         },
         {
           "type": "object",
@@ -1429,20 +1654,28 @@
             }
           },
           "additionalProperties": false,
-          "required": ["git"]
+          "required": [
+            "git"
+          ]
         },
         {
           "type": "object",
           "properties": {
             "subdirectory": {
-              "type": ["string", "null"]
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "url": {
               "type": "string"
             }
           },
           "additionalProperties": false,
-          "required": ["url", "subdirectory"]
+          "required": [
+            "url",
+            "subdirectory"
+          ]
         },
         {
           "type": "object",
@@ -1452,7 +1685,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["path"]
+          "required": [
+            "path"
+          ]
         },
         {
           "type": "object",
@@ -1462,7 +1697,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["directory"]
+          "required": [
+            "directory"
+          ]
         },
         {
           "type": "object",
@@ -1472,7 +1709,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["editable"]
+          "required": [
+            "editable"
+          ]
         },
         {
           "type": "object",
@@ -1482,7 +1721,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["virtual"]
+          "required": [
+            "virtual"
+          ]
         },
         {
           "description": "An unmanaged distribution found installed in the environment, identified by its metadata path.",
@@ -1493,7 +1734,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["unmanaged"]
+          "required": [
+            "unmanaged"
+          ]
         }
       ]
     },
@@ -1525,7 +1768,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["url"]
+          "required": [
+            "url"
+          ]
         },
         {
           "type": "object",
@@ -1553,7 +1798,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["path"]
+          "required": [
+            "path"
+          ]
         },
         {
           "type": "object",
@@ -1614,7 +1861,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["url", "filename"]
+          "required": [
+            "url",
+            "filename"
+          ]
         },
         {
           "type": "object",
@@ -1646,7 +1896,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["path", "filename"]
+          "required": [
+            "path",
+            "filename"
+          ]
         },
         {
           "type": "object",
@@ -1675,7 +1928,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["filename"]
+          "required": [
+            "filename"
+          ]
         }
       ]
     },
@@ -1692,7 +1947,10 @@
           "type": "string"
         }
       },
-      "required": ["path", "id"]
+      "required": [
+        "path",
+        "id"
+      ]
     },
     "MetadataWorkspaceGroupNodeId": {
       "description": "The unique key for a dependency group defined on the workspace root.",
@@ -1706,7 +1964,10 @@
           "type": "string"
         }
       },
-      "required": ["kind", "path"]
+      "required": [
+        "kind",
+        "path"
+      ]
     },
     "MetadataWorkspaceGroupNodeKind": {
       "oneOf": [
@@ -1718,7 +1979,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["group"]
+          "required": [
+            "group"
+          ]
         }
       ]
     },
@@ -1739,7 +2002,11 @@
           "type": "string"
         }
       },
-      "required": ["name", "path", "id"]
+      "required": [
+        "name",
+        "path",
+        "id"
+      ]
     },
     "MetadataWorkspaceNodeId": {
       "description": "The unique key for a workspace node.",
@@ -1753,11 +2020,16 @@
           "type": "string"
         }
       },
-      "required": ["kind", "path"]
+      "required": [
+        "kind",
+        "path"
+      ]
     },
     "MetadataWorkspaceNodeKind": {
       "type": "string",
-      "enum": ["workspace"]
+      "enum": [
+        "workspace"
+      ]
     },
     "ModuleDiscovery": {
       "description": "Coverage of the installed distribution's statically discoverable modules.",
@@ -1772,7 +2044,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "description": "The installation record gives a partial view of the distribution's modules.",
@@ -1792,7 +2066,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "limitations"]
+          "required": [
+            "kind",
+            "limitations"
+          ]
         },
         {
           "description": "There is no usable installation record.",
@@ -1807,7 +2084,10 @@
             }
           },
           "additionalProperties": false,
-          "required": ["kind", "reason"]
+          "required": [
+            "kind",
+            "reason"
+          ]
         }
       ]
     },
@@ -1816,7 +2096,10 @@
       "oneOf": [
         {
           "type": "string",
-          "enum": ["missing-record", "unreadable-record"]
+          "enum": [
+            "missing-record",
+            "unreadable-record"
+          ]
         },
         {
           "description": "The installation uses a metadata format other than `.dist-info`.",
@@ -1859,7 +2142,9 @@
           "type": "string"
         }
       },
-      "required": ["name"]
+      "required": [
+        "name"
+      ]
     },
     "PackageName": {
       "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",
@@ -1933,7 +2218,9 @@
               "const": "started"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         },
         {
           "type": "object",
@@ -1946,7 +2233,10 @@
               "$ref": "#/$defs/PackageSubject"
             }
           },
-          "required": ["status", "subject"]
+          "required": [
+            "status",
+            "subject"
+          ]
         },
         {
           "type": "object",
@@ -1956,7 +2246,9 @@
               "const": "completed"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         },
         {
           "type": "object",
@@ -1966,10 +2258,16 @@
               "const": "failed"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         }
       ],
-      "required": ["unit", "completed", "total"]
+      "required": [
+        "unit",
+        "completed",
+        "total"
+      ]
     },
     "PackageSubject": {
       "type": "object",
@@ -1987,14 +2285,18 @@
               "$ref": "#/$defs/PackageIdentity"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         }
       ],
       "unevaluatedProperties": false
     },
     "PackageUnit": {
       "type": "string",
-      "enum": ["packages"]
+      "enum": [
+        "packages"
+      ]
     },
     "PortablePathBuf": {
       "type": "string"
@@ -2020,7 +2322,12 @@
           "type": "string"
         }
       },
-      "required": ["key", "path", "version", "implementation"]
+      "required": [
+        "key",
+        "path",
+        "version",
+        "implementation"
+      ]
     },
     "Range_of_uint": {
       "type": "object",
@@ -2036,7 +2343,10 @@
           "minimum": 0
         }
       },
-      "required": ["start", "end"]
+      "required": [
+        "start",
+        "end"
+      ]
     },
     "ReportProducer": {
       "description": "Identifies the build of uv that serialized the payload.",
@@ -2052,7 +2362,9 @@
           "minLength": 1
         }
       },
-      "required": ["version"],
+      "required": [
+        "version"
+      ],
       "unevaluatedProperties": false
     },
     "ResolutionProgress": {
@@ -2072,7 +2384,9 @@
               "const": "started"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         },
         {
           "type": "object",
@@ -2085,7 +2399,10 @@
               "$ref": "#/$defs/PackageSubject"
             }
           },
-          "required": ["status", "subject"]
+          "required": [
+            "status",
+            "subject"
+          ]
         },
         {
           "type": "object",
@@ -2095,7 +2412,9 @@
               "const": "completed"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         },
         {
           "type": "object",
@@ -2105,7 +2424,9 @@
               "const": "failed"
             }
           },
-          "required": ["status"]
+          "required": [
+            "status"
+          ]
         }
       ]
     },
@@ -2118,7 +2439,9 @@
           "$ref": "#/$defs/MetadataOutputVersion"
         }
       },
-      "required": ["version"]
+      "required": [
+        "version"
+      ]
     },
     "TransferProgress": {
       "type": "object",
@@ -2185,11 +2508,22 @@
           }
         }
       ],
-      "required": ["status", "id", "subject", "unit", "completed"]
+      "required": [
+        "status",
+        "id",
+        "subject",
+        "unit",
+        "completed"
+      ]
     },
     "TransferStatus": {
       "type": "string",
-      "enum": ["started", "updated", "completed", "failed"]
+      "enum": [
+        "started",
+        "updated",
+        "completed",
+        "failed"
+      ]
     },
     "TransferSubject": {
       "type": "object",
@@ -2207,7 +2541,9 @@
               "$ref": "#/$defs/PackageIdentity"
             }
           ],
-          "required": ["kind"]
+          "required": [
+            "kind"
+          ]
         },
         {
           "type": "object",
@@ -2226,14 +2562,21 @@
               "type": "string"
             }
           },
-          "required": ["kind", "key", "implementation", "version"]
+          "required": [
+            "kind",
+            "key",
+            "implementation",
+            "version"
+          ]
         }
       ],
       "unevaluatedProperties": false
     },
     "TransferUnit": {
       "type": "string",
-      "enum": ["bytes"]
+      "enum": [
+        "bytes"
+      ]
     },
     "VcsInfo": {
       "type": "object",
@@ -2322,11 +2665,19 @@
           }
         }
       ],
-      "required": ["vcs", "commit_id"]
+      "required": [
+        "vcs",
+        "commit_id"
+      ]
     },
     "VcsKind": {
       "type": "string",
-      "enum": ["git", "hg", "bzr", "svn"]
+      "enum": [
+        "git",
+        "hg",
+        "bzr",
+        "svn"
+      ]
     }
   }
 }

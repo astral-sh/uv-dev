@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
 
+use uv_distribution_filename::WheelSource;
 use uv_normalize::PackageName;
 
 use crate::Error;
@@ -16,15 +17,16 @@ impl<'a> DistInfoStem<'a> {
     ///
     /// Like `pip`, only require the normalized stem to start with the canonical package name. Some
     /// wheels use names that do not follow the current name and version rules.
-    pub(crate) fn new(
+    pub(crate) fn new<'f>(
         stem: impl Into<Cow<'a, str>>,
-        package_name: &PackageName,
+        package_name: impl Into<WheelSource<'f, PackageName>>,
     ) -> Result<Self, Error> {
         let stem = stem.into();
-        if !normalize(&stem).starts_with(package_name.as_str()) {
+        let package_name = package_name.into();
+        if !normalize(&stem).starts_with(package_name.value().as_str()) {
             return Err(Error::MissingDistInfoPackageName(
                 stem.into_owned(),
-                package_name.to_string(),
+                package_name.visible().map(ToString::to_string),
             ));
         }
         Ok(Self(stem))
@@ -72,33 +74,32 @@ fn normalize(stem: &str) -> Cow<'_, str> {
 mod tests {
     use std::borrow::Cow;
 
-    #[test]
-    fn normalize() {
-        let inputs = [
-            "friendly-bard",
-            "Friendly-Bard",
-            "FRIENDLY-BARD",
-            "friendly.bard",
-            "friendly_bard",
-            "friendly--bard",
-            "friendly-.bard",
-            "FrIeNdLy-._.-bArD",
-        ];
-        for input in inputs {
-            assert_eq!(super::normalize(input), "friendly-bard");
-        }
+    use test_case::test_case;
+
+    #[test_case("friendly-bard"; "normalized")]
+    #[test_case("Friendly-Bard"; "title case")]
+    #[test_case("FRIENDLY-BARD"; "upper case")]
+    #[test_case("friendly.bard"; "dot")]
+    #[test_case("friendly_bard"; "underscore")]
+    #[test_case("friendly--bard"; "repeated hyphen")]
+    #[test_case("friendly-.bard"; "multiple separators")]
+    #[test_case("FrIeNdLy-._.-bArD"; "mixed case and separators")]
+    fn normalize(input: &str) {
+        assert_eq!(super::normalize(input), "friendly-bard");
     }
 
-    #[test]
-    fn normalize_borrowed() {
-        for input in ["", "-", "friendly-bard", "friendly+local!", "café"] {
-            assert_eq!(
-                match super::normalize(input) {
-                    Cow::Borrowed(normalized) => Some(normalized),
-                    Cow::Owned(_) => None,
-                },
-                Some(input)
-            );
-        }
+    #[test_case(""; "empty")]
+    #[test_case("-"; "hyphen")]
+    #[test_case("friendly-bard"; "normalized")]
+    #[test_case("friendly+local!"; "punctuation")]
+    #[test_case("café"; "non ascii")]
+    fn normalize_borrowed(input: &str) {
+        assert_eq!(
+            match super::normalize(input) {
+                Cow::Borrowed(normalized) => Some(normalized),
+                Cow::Owned(_) => None,
+            },
+            Some(input)
+        );
     }
 }

@@ -30,7 +30,7 @@ use uv_distribution_types::{
 };
 use uv_extract::hash::Hasher;
 use uv_git::{GIT_LFS, GitError, GitHttpSettings, GitResolver, Reporter};
-use uv_metadata::{WheelMetadata, read_archive_metadata, read_metadata_async_stream};
+use uv_metadata::{WheelMetadata, WheelPath, read_archive_metadata, read_metadata_async_stream};
 use uv_normalize::PackageName;
 use uv_pep440::{Version, VersionSpecifiers};
 use uv_pep508::MarkerEnvironment;
@@ -1067,7 +1067,7 @@ impl RegistryClient {
                         .as_url()
                         .to_file_path()
                         .map_err(|()| ErrorKind::NonFileUrl(request.into_url()))?;
-                    Self::wheel_metadata_local(&path, &path, &wheel.filename, built_dist).await?
+                    Self::wheel_metadata_local(&path, built_dist).await?
                 } else {
                     self.wheel_metadata_registry(wheel, request, capabilities)
                         .await?
@@ -1084,13 +1084,7 @@ impl RegistryClient {
                 }
             }
             BuiltDist::Path(wheel) => {
-                Self::wheel_metadata_local(
-                    &wheel.install_path,
-                    &wheel.install_path,
-                    &wheel.filename,
-                    built_dist,
-                )
-                .await?
+                Self::wheel_metadata_local(&wheel.install_path, built_dist).await?
             }
             BuiltDist::GitPath(wheel) => {
                 // Fetch the Git repository.
@@ -1120,13 +1114,8 @@ impl RegistryClient {
                 }
 
                 // Read the metadata.
-                Self::wheel_metadata_local(
-                    &fetch.path().join(&wheel.install_path),
-                    &wheel.install_path,
-                    &wheel.filename,
-                    built_dist,
-                )
-                .await?
+                Self::wheel_metadata_local(&fetch.path().join(&wheel.install_path), built_dist)
+                    .await?
             }
         };
 
@@ -1141,23 +1130,28 @@ impl RegistryClient {
     }
 
     /// Read and parse local wheel metadata in one blocking task.
-    ///
-    /// `metadata_path` identifies the wheel in diagnostics and may be relative to a Git checkout.
     async fn wheel_metadata_local(
         path: &Path,
-        metadata_path: &Path,
-        filename: &WheelFilename,
         built_dist: &BuiltDist,
     ) -> Result<ResolutionMetadata, Error> {
-        let path = path.to_path_buf();
-        let metadata_path = metadata_path.to_string_lossy().into_owned();
-        let filename = filename.clone();
+        let path = WheelPath::new(path, built_dist).into_owned();
+        // For Git wheels, identify the path relative to the checkout.
+        let metadata_path = match built_dist {
+            BuiltDist::GitPath(wheel) => wheel.install_path.as_path(),
+            BuiltDist::Path(_) | BuiltDist::Registry(_) | BuiltDist::DirectUrl(_) => {
+                path.reported_path()
+            }
+        }
+        .to_string_lossy()
+        .into_owned();
+        let source = built_dist.wheel_source().into_owned();
         let built_dist = built_dist.to_string();
         tokio::task::spawn_blocking(move || {
-            let file = fs_err::File::open(path).map_err(ErrorKind::Io)?;
-            let contents = read_archive_metadata(&filename, BufReader::new(file))
+            let file = path.open().map_err(ErrorKind::Io)?;
+            let contents = read_archive_metadata(&source, BufReader::new(file))
                 .map_err(|err| ErrorKind::Metadata(metadata_path, err))?;
             ResolutionMetadata::parse_metadata(&contents).map_err(|err| {
+                let filename = source.visible().cloned();
                 ErrorKind::MetadataParseError(filename, built_dist, Box::new(err)).into()
             })
         })
@@ -1213,7 +1207,7 @@ impl RegistryClient {
                     .in_scope(|| ResolutionMetadata::parse_metadata(bytes.as_ref()))
                     .map_err(|err| {
                         Error::from(ErrorKind::MetadataParseError(
-                            filename.clone(),
+                            Some(filename.clone()),
                             url.to_report_url().to_string(),
                             Box::new(err),
                         ))
@@ -1323,7 +1317,7 @@ impl RegistryClient {
         let prepare_metadata = |metadata: WheelMetadata| {
             let core = ResolutionMetadata::parse_metadata(&metadata.core).map_err(|err| {
                 ErrorKind::MetadataParseError(
-                    filename.clone(),
+                    Some(filename.clone()),
                     url.to_report_url().to_string(),
                     Box::new(err),
                 )

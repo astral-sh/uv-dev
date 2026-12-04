@@ -48,10 +48,11 @@ use uv_distribution_types::{
 use uv_fs::Simplified;
 use uv_normalize::{ExtraName, PackageName, PipGroupName};
 use uv_pypi_types::PyProjectToml;
-use uv_requirements_txt::{RequirementsTxt, RequirementsTxtRequirement, SourceCache};
+use uv_requirements_txt::{RequirementsTxt, SourceCache};
 use uv_scripts::{OverrideDependency, Pep723Metadata};
 use uv_warnings::warn_user;
 
+use crate::sources::parse_requirement;
 use crate::{RequirementsSource, SourceTree};
 
 #[derive(Debug, Default, Clone)]
@@ -691,8 +692,7 @@ impl RequirementsSpecification {
 
     /// Parse an individual package requirement.
     pub fn parse_package(name: &str) -> Result<UnresolvedRequirementSpecification> {
-        let requirement = RequirementsTxtRequirement::parse(name, uv_fs::cwd()?, false)
-            .with_context(|| format!("Failed to parse: `{name}`"))?;
+        let requirement = parse_requirement(name, false)?;
         Ok(UnresolvedRequirementSpecification::from(requirement))
     }
 

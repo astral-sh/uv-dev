@@ -702,7 +702,10 @@ impl PyProjectToml {
                 .cloned()
                 .map(Into::into)
                 .collect(),
-            requires_dist: requires_dist.iter().map(ToString::to_string).collect(),
+            requires_dist: requires_dist
+                .iter()
+                .map(|requirement| requirement.display_for_serialization().to_string())
+                .collect(),
             provides_extra: extras.iter().map(ToString::to_string).collect(),
             // Not commonly set.
             provides_dist: vec![],
@@ -1315,6 +1318,7 @@ mod tests {
     use insta::assert_snapshot;
     use std::iter;
     use tempfile::TempDir;
+    use test_case::test_case;
     use uv_pep508::MarkerEnvironmentBuilder;
 
     fn extend_project(payload: &str) -> String {
@@ -2091,22 +2095,18 @@ mod tests {
         ");
     }
 
-    #[test]
-    fn invalid_classifier() {
-        for tc in [
-            "",
-            " ",
-            "\n",
-            "NotAClassifier",
-            "Foo ::  :: Bar",
-            "Foo :: Bar :: ",
-            " :: Foo :: Bar",
-        ] {
-            assert!(
-                Classifier::from_str(tc).is_err(),
-                "expected `{tc}` to be an invalid classifier"
-            );
-        }
+    #[test_case(""; "empty")]
+    #[test_case(" "; "space")]
+    #[test_case("\n"; "newline")]
+    #[test_case("NotAClassifier"; "unknown")]
+    #[test_case("Foo ::  :: Bar"; "empty_middle_component")]
+    #[test_case("Foo :: Bar :: "; "empty_final_component")]
+    #[test_case(" :: Foo :: Bar"; "empty_initial_component")]
+    fn invalid_classifier(classifier: &str) {
+        assert!(
+            Classifier::from_str(classifier).is_err(),
+            "expected `{classifier}` to be an invalid classifier"
+        );
     }
 
     /// Test that we produce a reasonable parse error when a pyproject.toml contains an invalid classifier.

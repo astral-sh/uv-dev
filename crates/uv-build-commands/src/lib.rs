@@ -30,7 +30,7 @@ use uv_distribution_filename::{
 };
 use uv_distribution_types::{
     ConfigSettings, DependencyMetadata, ExtraBuildVariables, IndexLocations,
-    NameRequirementSpecification, PackageConfigSettings, Requirement, SourceDist,
+    NameRequirementSpecification, PackageConfigSettings, Requirement,
 };
 use uv_errors::{Hinted, Hints};
 use uv_fs::{Simplified, normalize_path, relative_to};
@@ -766,7 +766,6 @@ async fn build_package(
     }
 
     // Prepare some common arguments for the build.
-    let dist = None;
     let subdirectory = None;
     let version_id = source.path().file_name().and_then(|name| name.to_str());
 
@@ -797,7 +796,6 @@ async fn build_package(
                     &build_dispatch,
                     dependency_check.as_ref(),
                     &sources,
-                    dist,
                     subdirectory,
                     version_id,
                     build_output,
@@ -815,7 +813,6 @@ async fn build_package(
                 &build_dispatch,
                 dependency_check.as_ref(),
                 &sources,
-                dist,
                 subdirectory,
                 version_id,
                 build_output,
@@ -855,7 +852,6 @@ async fn build_package(
                 &build_dispatch,
                 dependency_check.as_ref(),
                 sources,
-                dist,
                 subdirectory,
                 version_id,
                 build_output,
@@ -875,7 +871,6 @@ async fn build_package(
                 &build_dispatch,
                 dependency_check.as_ref(),
                 &sources,
-                dist,
                 subdirectory,
                 version_id,
                 build_output,
@@ -894,7 +889,6 @@ async fn build_package(
                 &build_dispatch,
                 dependency_check.as_ref(),
                 sources,
-                dist,
                 subdirectory,
                 version_id,
                 build_output,
@@ -914,7 +908,6 @@ async fn build_package(
                 &build_dispatch,
                 dependency_check.as_ref(),
                 &sources,
-                dist,
                 subdirectory,
                 version_id,
                 build_output,
@@ -931,7 +924,6 @@ async fn build_package(
                 &build_dispatch,
                 dependency_check.as_ref(),
                 sources,
-                dist,
                 subdirectory,
                 version_id,
                 build_output,
@@ -982,7 +974,6 @@ async fn build_package(
                 &build_dispatch,
                 dependency_check.as_ref(),
                 sources,
-                dist,
                 subdirectory,
                 version_id,
                 build_output,
@@ -1099,7 +1090,6 @@ async fn build_sdist(
     build_dispatch: &BuildDispatch<'_>,
     dependency_check: Option<&BuildDependencyCheck<'_>>,
     sources: &NoSources,
-    dist: Option<&SourceDist>,
     subdirectory: Option<&Path>,
     version_id: Option<&str>,
     build_output: BuildOutput,
@@ -1178,7 +1168,7 @@ async fn build_sdist(
                     source.path(),
                     None,
                     version_id,
-                    dist,
+                    None,
                     sources,
                     BuildKind::Sdist,
                     build_output,
@@ -1218,7 +1208,6 @@ async fn build_wheel(
     build_dispatch: &BuildDispatch<'_>,
     dependency_check: Option<&BuildDependencyCheck<'_>>,
     sources: NoSources,
-    dist: Option<&SourceDist>,
     subdirectory: Option<&Path>,
     version_id: Option<&str>,
     build_output: BuildOutput,
@@ -1291,7 +1280,7 @@ async fn build_wheel(
                     source.path(),
                     None,
                     version_id,
-                    dist,
+                    None,
                     &sources,
                     BuildKind::Wheel,
                     build_output,

@@ -33,12 +33,14 @@ use uv_cache_key::cache_digest;
 use uv_configuration::{BuildKind, BuildOutput, NoSources};
 use uv_distribution::BuildRequires;
 use uv_distribution_types::{
-    ConfigSettings, ExtraBuildRequirement, ExtraBuildRequires, IndexLocations, Requirement,
+    BuildableSource, ConfigSettings, ExtraBuildRequirement, ExtraBuildRequires, IndexLocations,
+    Requirement, SourceDist,
 };
 use uv_fs::{LockedFile, LockedFileMode};
 use uv_fs::{PythonExt, Simplified};
 use uv_normalize::PackageName;
 use uv_pep440::Version;
+use uv_pep508::{RejectedPath, VerbatimUrl};
 use uv_preview::PreviewFeature;
 use uv_pypi_types::VerbatimParsedUrl;
 use uv_python_interpreter::{Interpreter, PythonEnvironment};
@@ -290,14 +292,13 @@ impl SourceBuild {
     /// Create a virtual environment in which to build a source distribution, extracting the
     /// contents from an archive if necessary.
     ///
-    /// `source_dist` is for error reporting only.
+    /// `target` identifies the requirement being built, when building a dependency.
     pub async fn setup(
         source: &Path,
         subdirectory: Option<&Path>,
         install_path: &Path,
         stop_discovery_at: Option<&Path>,
-        fallback_package_name: Option<&PackageName>,
-        fallback_package_version: Option<&Version>,
+        target: Option<&BuildableSource<'_>>,
         interpreter: &Interpreter,
         build_context: &impl BuildContext,
         source_build_context: SourceBuildContext,
@@ -326,7 +327,7 @@ impl SourceBuild {
         let (pep517_backend, project) = Self::extract_pep517_backend(
             &source_tree,
             install_path,
-            fallback_package_name,
+            target,
             locations,
             &no_sources,
             stop_discovery_at,
@@ -340,12 +341,15 @@ impl SourceBuild {
         let package_name = project
             .as_ref()
             .map(|project| &project.name)
-            .or(fallback_package_name)
+            .or_else(|| target.and_then(BuildableSource::name))
             .cloned();
         let package_version = project
             .as_ref()
             .and_then(|project| project.version.as_ref())
-            .or(fallback_package_version)
+            .or(match target {
+                Some(BuildableSource::Dist(SourceDist::Registry(dist))) => Some(&dist.version),
+                _ => None,
+            })
             .cloned();
 
         let extra_build_dependencies = package_name
@@ -675,7 +679,7 @@ impl SourceBuild {
     async fn extract_pep517_backend(
         source_tree: &Path,
         install_path: &Path,
-        package_name: Option<&PackageName>,
+        target: Option<&BuildableSource<'_>>,
         locations: &IndexLocations,
         no_sources: &NoSources,
         stop_discovery_at: Option<&Path>,
@@ -683,6 +687,17 @@ impl SourceBuild {
         workspace_cache: &WorkspaceCache,
         credentials_cache: &CredentialsCache,
     ) -> Result<(Pep517Backend, Option<Project>), Box<Error>> {
+        let package_name = target.and_then(BuildableSource::name);
+        let directory_label = || {
+            let mut path = RejectedPath::from(source_tree.simplified());
+            if let Some(declaration) = target
+                .and_then(BuildableSource::directory_url)
+                .and_then(VerbatimUrl::redacted_source_url)
+            {
+                path.set_redacted_label(declaration.escape_debug().to_string());
+            }
+            path
+        };
         let pyproject_toml = match fs::read_to_string(source_tree.join("pyproject.toml")) {
             Ok(toml) => {
                 let pyproject_toml = toml_edit::Document::from_str(&toml)
@@ -693,9 +708,7 @@ impl SourceBuild {
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 // We require either a `pyproject.toml` or a `setup.py` file at the top level.
                 if !source_tree.join("setup.py").is_file() {
-                    return Err(Box::new(Error::InvalidSourceDist(
-                        source_tree.to_path_buf(),
-                    )));
+                    return Err(Box::new(Error::InvalidSourceDist(directory_label())));
                 }
 
                 // If no `pyproject.toml` is present, by default, proceed with a PEP 517 build using
@@ -844,14 +857,14 @@ impl SourceBuild {
                         "`{}` appears to be a workspace root without a Python project; \
                         consider using `uv sync` to install the workspace, or add a \
                         `[build-system]` table to `pyproject.toml`",
-                        source_tree.simplified_display().cyan(),
+                        directory_label().cyan(),
                     );
                 } else {
                     warn_user_once!(
                         "`{}` does not appear to be a Python project, as the `pyproject.toml` \
                         does not include a `[build-system]` table, and neither `setup.py` \
                         nor `setup.cfg` are present in the directory",
-                        source_tree.simplified_display().cyan(),
+                        directory_label().cyan(),
                     );
                 }
             }

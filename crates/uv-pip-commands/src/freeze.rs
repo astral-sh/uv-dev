@@ -101,9 +101,9 @@ pub fn pip_freeze(
             }
             InstalledDistKind::Url(dist) => {
                 if dist.editable {
-                    format!("-e {}", dist.url)
+                    format!("-e {}", dist.origin.url.raw())
                 } else {
-                    format!("{} @ {}", dist.name().bold(), dist.url)
+                    format!("{} @ {}", dist.name().bold(), dist.origin.url.raw())
                 }
             }
             InstalledDistKind::EggInfoFile(dist) => {

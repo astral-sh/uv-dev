@@ -34,7 +34,10 @@
           }
         }
       ],
-      "required": ["name", "version"]
+      "required": [
+        "name",
+        "version"
+      ]
     },
     "FileType": {
       "oneOf": [
@@ -61,7 +64,10 @@
           "type": "string"
         }
       },
-      "required": ["latest_version", "latest_filetype"]
+      "required": [
+        "latest_version",
+        "latest_filetype"
+      ]
     },
     "PackageName": {
       "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",

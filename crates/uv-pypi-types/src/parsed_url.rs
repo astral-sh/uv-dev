@@ -8,37 +8,38 @@ use uv_distribution_filename::{DistExtension, ExtensionError};
 use uv_git_types::{GitUrl, GitUrlParseError};
 use uv_macros::DebugNoInline;
 use uv_pep508::{
-    Pep508Url, UnnamedRequirementUrl, VerbatimUrl, VerbatimUrlError, looks_like_git_repository,
+    Pep508Url, RejectedPath, UnnamedRequirementUrl, VerbatimUrl, VerbatimUrlError,
+    looks_like_git_repository,
 };
 use uv_redacted::policy::Stripped;
-use uv_redacted::{SafeUrl, SafeUrlError};
+use uv_redacted::{SafeUrl, SafeUrlError, redact_url_value};
 
 use crate::{ArchiveInfo, DirInfo, DirectUrl, VcsUrl};
 
 #[derive(DebugNoInline, Error)]
 pub enum ParsedUrlError {
-    #[error("Unsupported URL prefix `{prefix}` in URL `{url}` ({message})")]
+    #[error("Unsupported URL prefix `{prefix}` in URL `{redacted}` ({message})", redacted = redact_url_value(.url))]
     UnsupportedUrlPrefix {
         prefix: String,
         url: String,
         message: &'static str,
     },
-    #[error("Invalid path in file URL: {0}")]
+    #[error("Invalid path in file URL: {}", redact_url_value(.0))]
     InvalidFileUrl(String),
     #[error(transparent)]
     GitUrlParse(#[from] GitUrlParseError),
-    #[error("Not a valid URL: {0}")]
+    #[error("Not a valid URL: {}", redact_url_value(.0))]
     UrlParse(String, #[source] SafeUrlError),
     #[error(transparent)]
     VerbatimUrl(#[from] VerbatimUrlError),
     #[error(
-        "Direct URL (`{0}`) references a Git repository, but is missing the `git+` prefix (e.g., `git+{0}`)"
+        "Direct URL (`{url}`) references a Git repository, but is missing the `git+` prefix (e.g., `git+{url}`)", url = redact_url_value(.0)
     )]
     MissingGitPrefix(String),
-    #[error("Expected direct URL (`{0}`) to end in a supported file extension: {1}")]
+    #[error("Expected direct URL (`{url}`) to end in a supported file extension: {1}", url = redact_url_value(.0))]
     MissingExtensionUrl(String, ExtensionError),
     #[error("Expected path (`{0}`) to end in a supported file extension: {1}")]
-    MissingExtensionPath(PathBuf, ExtensionError),
+    MissingExtensionPath(RejectedPath, ExtensionError),
 }
 
 /// An error converting a parsed URL into an editable source.
@@ -85,12 +86,40 @@ impl VerbatimParsedUrl {
 impl Pep508Url for VerbatimParsedUrl {
     type Err = ParsedUrlError;
 
+    fn display_for_serialization(&self) -> impl Display {
+        self.verbatim.display_for_serialization()
+    }
+
     fn parse_url(url: &str, working_dir: Option<&Path>) -> Result<Self, Self::Err> {
         let verbatim = <VerbatimUrl as Pep508Url>::parse_url(url, working_dir)?;
+        let parsed_url = ParsedUrl::try_from(verbatim.to_url()).map_err(|error| match verbatim
+            .redacted_source_url()
+        {
+            Some(masked) => Self::with_redacted_url(error, masked, verbatim.scheme() == "file"),
+            None => error,
+        })?;
         Ok(Self {
-            parsed_url: ParsedUrl::try_from(verbatim.to_url())?,
+            parsed_url,
             verbatim,
         })
+    }
+
+    fn with_redacted_url(mut error: Self::Err, masked: String, local: bool) -> Self::Err {
+        match error {
+            ParsedUrlError::VerbatimUrl(err) => {
+                return VerbatimUrl::with_redacted_url(err, masked, local).into();
+            }
+            ParsedUrlError::MissingExtensionPath(ref mut path, _) if local => {
+                path.set_redacted_label(masked);
+            }
+            ParsedUrlError::MissingGitPrefix(ref mut url)
+            | ParsedUrlError::MissingExtensionUrl(ref mut url, _)
+            | ParsedUrlError::UnsupportedUrlPrefix { ref mut url, .. }
+            | ParsedUrlError::InvalidFileUrl(ref mut url)
+            | ParsedUrlError::UrlParse(ref mut url, _) => *url = masked,
+            ParsedUrlError::MissingExtensionPath(_, _) | ParsedUrlError::GitUrlParse(_) => {}
+        }
+        error
     }
 
     fn displayable_with_credentials(&self) -> impl Display {
@@ -124,7 +153,7 @@ impl UnnamedRequirementUrl for VerbatimParsedUrl {
                 url,
                 install_path,
                 ext: DistExtension::from_path(&path).map_err(|err| {
-                    ParsedUrlError::MissingExtensionPath(path.as_ref().to_path_buf(), err)
+                    ParsedUrlError::MissingExtensionPath(path.as_ref().into(), err)
                 })?,
             })
         };
@@ -156,7 +185,7 @@ impl UnnamedRequirementUrl for VerbatimParsedUrl {
                 url,
                 install_path,
                 ext: DistExtension::from_path(&path).map_err(|err| {
-                    ParsedUrlError::MissingExtensionPath(path.as_ref().to_path_buf(), err)
+                    ParsedUrlError::MissingExtensionPath(path.as_ref().into(), err)
                 })?,
             })
         };
@@ -391,8 +420,16 @@ impl TryFrom<SafeUrl> for ParsedGitPathUrl {
     /// excluded, it's presumed to come from `tool.uv.sources`.
     fn try_from(url_in: SafeUrl) -> Result<Self, Self::Error> {
         let install_path = get_install_path(&url_in).unwrap();
-        let ext = DistExtension::from_path(&install_path)
-            .map_err(|err| ParsedUrlError::MissingExtensionPath(install_path.clone(), err))?;
+        let ext = DistExtension::from_path(&install_path).map_err(|err| {
+            // The Git path comes from a URL fragment. Retain the filename
+            // while masking a query or another fragment appended to it.
+            let label = install_path.to_string_lossy();
+            let mut path = RejectedPath::from(install_path.as_path());
+            if let Some(i) = label.find(['?', '#']) {
+                path.set_redacted_label(format!("{}****", &label[..=i]));
+            }
+            ParsedUrlError::MissingExtensionPath(path, err)
+        })?;
 
         let url = url_in
             .as_str()
@@ -545,8 +582,9 @@ impl TryFrom<SafeUrl> for ParsedUrl {
             } else {
                 Ok(Self::Path(ParsedPathUrl {
                     url,
-                    ext: DistExtension::from_path(&path)
-                        .map_err(|err| ParsedUrlError::MissingExtensionPath(path.clone(), err))?,
+                    ext: DistExtension::from_path(&path).map_err(|err| {
+                        ParsedUrlError::MissingExtensionPath(path.clone().into(), err)
+                    })?,
                     install_path: path.into_boxed_path(),
                 }))
             }
@@ -697,10 +735,42 @@ impl From<ParsedGitDirectoryUrl> for SafeUrl {
 #[cfg(test)]
 mod tests {
     use anyhow::Result;
+    use test_case::test_case;
 
     use crate::{DirectUrl, ParsedGitDirectoryUrl, parsed_url::ParsedUrl};
     use uv_git_types::{GitLfs, GitReference, GitUrl};
     use uv_redacted::SafeUrl;
+
+    #[test]
+    fn invalid_unnamed_file_url() {
+        let error = uv_pep508::UnnamedRequirement::<crate::VerbatimParsedUrl>::parse(
+            "file://user:private@example.invalid/demo.bad",
+            std::env::current_dir().unwrap(),
+            &mut uv_pep508::TracingReporter,
+        )
+        .unwrap_err();
+        insta::assert_snapshot!(error, @"
+        Expected path (`file://user:*******@example.invalid/demo.bad`) to end in a supported file extension: `.whl`, `.tar.gz`, `.zip`, `.tar.bz2`, `.tar.lz`, `.tar.lzma`, `.tar.xz`, `.tar.zst`, `.tar`, `.tbz`, `.tgz`, `.tlz`, or `.txz`
+        file://user:*******@example.invalid/demo.bad
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        ");
+    }
+
+    #[test]
+    fn invalid_git_path_with_query() -> Result<()> {
+        let url =
+            SafeUrl::parse("git+https://example.invalid/repo.git#path=demo.whl?ticket=private")?;
+        let error = ParsedUrl::try_from(url).unwrap_err();
+        let super::ParsedUrlError::MissingExtensionPath(path, _) = &error else {
+            anyhow::bail!("expected a path extension error");
+        };
+        assert_eq!(
+            path.as_ref(),
+            std::path::Path::new("demo.whl?ticket=private")
+        );
+        insta::assert_snapshot!(error, @"Expected path (`demo.whl?****`) to end in a supported file extension: `.whl`, `.tar.gz`, `.zip`, `.tar.bz2`, `.tar.lz`, `.tar.lzma`, `.tar.xz`, `.tar.zst`, `.tar`, `.tbz`, `.tgz`, `.tlz`, or `.txz`");
+        Ok(())
+    }
 
     #[test]
     fn direct_url_from_url() -> Result<()> {
@@ -857,19 +927,15 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn direct_url_preserves_git_repository_url() -> Result<()> {
-        for expected in [
-            "git+ssh://git@github.com/pallets/flask.git",
-            "git+ssh://git@github.com/pallets/flask.git#path=dist/flask-1.0-py3-none-any.whl",
-            "git+ssh://git@github.com/pallets/flask.git@v2.0#subdirectory=src",
-            "git+ssh://git@github.com/pallets/flask.git@v2.0#path=dist/flask-1.0-py3-none-any.whl",
-        ] {
-            let expected = SafeUrl::parse(expected)?;
-            let parsed_url = ParsedUrl::try_from(expected.clone())?;
-            let actual = SafeUrl::from(&DirectUrl::from(&parsed_url));
-            assert_eq!(expected, actual);
-        }
+    #[test_case("git+ssh://git@github.com/pallets/flask.git"; "ssh")]
+    #[test_case("git+ssh://git@github.com/pallets/flask.git#path=dist/flask-1.0-py3-none-any.whl"; "ssh_with_path")]
+    #[test_case("git+ssh://git@github.com/pallets/flask.git@v2.0#subdirectory=src"; "ssh_with_revision_and_subdirectory")]
+    #[test_case("git+ssh://git@github.com/pallets/flask.git@v2.0#path=dist/flask-1.0-py3-none-any.whl"; "ssh_with_revision_and_path")]
+    fn direct_url_preserves_git_repository_url(expected: &str) -> Result<()> {
+        let expected = SafeUrl::parse(expected)?;
+        let parsed_url = ParsedUrl::try_from(expected.clone())?;
+        let actual = SafeUrl::from(&DirectUrl::from(&parsed_url));
+        assert_eq!(expected, actual);
 
         Ok(())
     }
