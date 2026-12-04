@@ -6,7 +6,16 @@ use crate::{has_non_scheme_colon, is_file_transport, is_generic_git_username};
 
 /// Mask URL credentials in text while retaining UTF-8 byte offsets.
 pub fn redact_source_urls(text: &str) -> Cow<'_, str> {
-    let ranges = url_redaction_ranges(text);
+    redact_urls(text, SourceContext::Unquoted)
+}
+
+/// Mask credentials in one decoded value. Quotes and whitespace can belong to the URL itself.
+pub fn redact_url_value(text: &str) -> Cow<'_, str> {
+    redact_urls(text, SourceContext::Value)
+}
+
+fn redact_urls(text: &str, context: SourceContext) -> Cow<'_, str> {
+    let ranges = url_redaction_ranges(text, context);
     if ranges.is_empty() {
         return Cow::Borrowed(text);
     }
@@ -35,22 +44,23 @@ pub fn redact_source_urls(text: &str) -> Cow<'_, str> {
 /// Ambiguous credentials are checked in the original path, including segments URL
 /// normalization would remove. A second scan recognizes URL syntax hidden by source escapes
 /// and line breaks and projects its ranges back to the original byte offsets.
-fn url_redaction_ranges(text: &str) -> Vec<Range<usize>> {
+fn url_redaction_ranges(text: &str, context: SourceContext) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
-    collect_literal_ranges(text, &mut ranges);
-    collect_normalized_ranges(text, &mut ranges);
+    collect_literal_ranges(text, context, &mut ranges);
+    collect_expanded_ranges(text, context, &mut ranges);
+    collect_normalized_ranges(text, context, &mut ranges);
     merge_ranges(ranges)
 }
 
 /// Recognize URL syntax such as `\u003a` and `\u0040` in source strings. Each substitution
 /// records the difference between its source and decoded end offsets. The URL scanner
 /// selects complete characters, so only boundaries between substitutions need mapping.
-fn collect_normalized_ranges(text: &str, ranges: &mut Vec<Range<usize>>) {
+fn collect_normalized_ranges(text: &str, initial: SourceContext, ranges: &mut Vec<Range<usize>>) {
     let mut decoded = String::new();
     let mut shifts = Vec::new();
     let mut cursor = 0;
     let mut scanned = 0;
-    let mut context = SourceContext::Unquoted;
+    let mut context = initial;
     for (start, raw) in text.match_indices(['\\', '\r', '\n', '\t']) {
         if start < scanned {
             continue;
@@ -59,6 +69,7 @@ fn collect_normalized_ranges(text: &str, ranges: &mut Vec<Range<usize>>) {
         scanned = start;
         let (length, character) = match raw {
             // The URL parser strips ASCII tabs and newlines from its input.
+            "\r" | "\n" | "\t" if matches!(context, SourceContext::Value) => (1, None),
             "\r" | "\n" if context.quote().is_some_and(|quote| quote.width == 3) => (1, None),
             "\t" if context.quote().is_some() => (1, None),
             "\\" if context.quote().is_some_and(SourceQuote::uses_escapes)
@@ -93,7 +104,8 @@ fn collect_normalized_ranges(text: &str, ranges: &mut Vec<Range<usize>>) {
         offset + shifts[..end].last().map_or(0, |(_, shift)| *shift)
     };
     let mut decoded_ranges = Vec::new();
-    collect_literal_ranges(&decoded, &mut decoded_ranges);
+    collect_literal_ranges(&decoded, initial, &mut decoded_ranges);
+    collect_expanded_ranges(&decoded, initial, &mut decoded_ranges);
     for range in merge_ranges(decoded_ranges) {
         let mut start = original(range.start);
         let end = original(range.end);
@@ -134,22 +146,92 @@ fn url_escape(text: &str) -> Option<(usize, Option<char>)> {
     }
 }
 
-fn collect_literal_ranges(text: &str, ranges: &mut Vec<Range<usize>>) {
+/// A variable can introduce a URL delimiter that makes surrounding literal bytes
+/// sensitive. Map the affected parts of each literal back to the source, skipping
+/// the variable's name. Decoded values use the requirement parser's own projection.
+fn collect_expanded_ranges(text: &str, initial: SourceContext, ranges: &mut Vec<Range<usize>>) {
+    if matches!(initial, SourceContext::Value) || !text.contains("${") {
+        return;
+    }
+    visit_url_tokens(text, initial, true, |token, offset, _| {
+        if token.contains("${") {
+            collect_expanded_token(token, offset, ranges);
+        }
+    });
+}
+
+/// Locate the end of the source token before expansion. A quote or newline
+/// supplied by a variable belongs to the decoded value.
+fn collect_expanded_token(text: &str, offset: usize, ranges: &mut Vec<Range<usize>>) {
+    let mut substitutions = Vec::new();
+    let expanded = crate::expand_env_vars_with(text, |range, name| {
+        substitutions.push((range, name.len()));
+    });
+    if substitutions.is_empty() {
+        return;
+    }
+
+    let sensitive = url_redaction_ranges(&expanded, SourceContext::Value);
+    let mut expanded_start = 0;
+    let mut source_start = offset;
+    substitutions.push((expanded.len()..expanded.len(), 0));
+    for (variable, len) in substitutions {
+        let first = sensitive.partition_point(|range| range.end <= expanded_start);
+        for range in &sensitive[first..] {
+            if range.start >= variable.start {
+                break;
+            }
+            let start = range.start.max(expanded_start);
+            let end = range.end.min(variable.start);
+            if start < end {
+                ranges.push(
+                    source_start + (start - expanded_start)..source_start + (end - expanded_start),
+                );
+            }
+        }
+        source_start += variable.start - expanded_start + len;
+        expanded_start = variable.end;
+    }
+}
+
+fn collect_literal_ranges(text: &str, initial: SourceContext, ranges: &mut Vec<Range<usize>>) {
+    visit_url_tokens(text, initial, false, |token, start, quote| {
+        redact_url_token(token, start, quote, ranges);
+    });
+}
+
+fn visit_url_tokens(
+    text: &str,
+    initial: SourceContext,
+    templates: bool,
+    mut visit: impl FnMut(&str, usize, Option<SourceQuote>),
+) {
     let mut cursor = 0;
     let mut search = 0;
-    let mut context = SourceContext::Unquoted;
-    while let Some(colon) = text[search..].find(':').map(|index| search + index) {
-        search = colon + 1;
-        let Some(start) = scheme_start(text, colon) else {
+    let mut context = initial;
+    while let Some(marker) = text[search..].find([':', '$']).map(|index| search + index) {
+        search = marker + 1;
+        let start = if templates && text[marker..].starts_with("${") {
+            // An expansion can supply the scheme or finish one started by the literal.
+            scheme_start(text, marker).unwrap_or(marker)
+        } else if text.as_bytes()[marker] == b':' {
+            let Some(start) = scheme_start(text, marker) else {
+                continue;
+            };
+            let suffix = &text[marker..];
+            if !(suffix.starts_with("://")
+                || is_special_network_scheme(&text[start..marker])
+                || templates && (suffix.starts_with(":${") || suffix.starts_with(":/${")))
+            {
+                continue;
+            }
+            start
+        } else {
             continue;
         };
-        if !text[colon..].starts_with("://") && !is_special_network_scheme(&text[start..colon]) {
-            continue;
-        }
         context = source_context(text, cursor..start, context);
-        let quote = context.quote();
-        let end = url_end(text, colon + 1, context);
-        redact_url_token(&text[start..end], start, quote, ranges);
+        let end = url_end(text, search, context);
+        visit(&text[start..end], start, context.quote());
         cursor = end;
         search = end;
     }
@@ -221,6 +303,7 @@ impl SourceQuote {
 
 #[derive(Clone, Copy)]
 enum SourceContext {
+    Value,
     Unquoted,
     Quoted(SourceQuote),
     Comment,
@@ -230,12 +313,15 @@ impl SourceContext {
     fn quote(self) -> Option<SourceQuote> {
         match self {
             Self::Quoted(quote) => Some(quote),
-            Self::Unquoted | Self::Comment => None,
+            Self::Value | Self::Unquoted | Self::Comment => None,
         }
     }
 }
 
 fn source_context(text: &str, range: Range<usize>, mut context: SourceContext) -> SourceContext {
+    if matches!(context, SourceContext::Value) {
+        return context;
+    }
     let mut cursor = range.start;
     while cursor < range.end {
         let remaining = &text[cursor..range.end];
@@ -295,6 +381,9 @@ fn source_context(text: &str, range: Range<usize>, mut context: SourceContext) -
 }
 
 fn url_end(text: &str, authority_start: usize, context: SourceContext) -> usize {
+    if matches!(context, SourceContext::Value) {
+        return text.len();
+    }
     let quote = context.quote();
     let mut escaped = false;
     for (index, character) in text[authority_start..].char_indices() {
@@ -435,10 +524,10 @@ fn redact_url_token(
 mod tests {
     use crate::SafeUrl;
 
-    use super::url_redaction_ranges;
+    use super::{SourceContext, url_redaction_ranges};
 
     fn components(text: &str) -> Vec<&str> {
-        url_redaction_ranges(text)
+        url_redaction_ranges(text, SourceContext::Unquoted)
             .into_iter()
             .map(|range| &text[range])
             .collect()
@@ -686,7 +775,7 @@ mod tests {
     #[test]
     fn source_url_ranges_use_original_utf8() {
         let text = r#"url = "https://user:pāss\u0077ord🦀@example.com/?sig=秘密""#;
-        let ranges = url_redaction_ranges(text);
+        let ranges = url_redaction_ranges(text, SourceContext::Unquoted);
         assert!(ranges.iter().all(|range| text.get(range.clone()).is_some()));
         assert_eq!(components(text), [r"pāss\u0077ord🦀", "sig=秘密"]);
         assert_eq!(

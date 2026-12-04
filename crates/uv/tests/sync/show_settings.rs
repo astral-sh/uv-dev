@@ -2653,6 +2653,29 @@ fn resolve_both_preview() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[test]
+fn config_error_redacts_credentials_with_expanded_delimiter() -> anyhow::Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    context.temp_dir.child("uv.toml").write_str(
+        r#"constraint-dependencies = ["demo @ ${URL_PREFIX}secret; words${URL_AT}example.invalid/pkg.whl"]"#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.command().args(["cache", "dir", "--config-file", "uv.toml"]).env("URL_AT", "@").env("URL_PREFIX", "https://user:\n"), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: uv.toml
+      cause: ambiguous credentials in URL. Percent-encode special characters in the username and password
+             demo @ ${URL_PREFIX}*************${URL_AT}example.invalid/pkg.whl
+                    ^^^^^^^^^^^^^^^^^^^
+       --> uv.toml:1:28
+        |
+      1 | constraint-dependencies = ["demo @ ${URL_PREFIX}*************${URL_AT}example.invalid/pkg.whl"]
+        |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    "#);
+
+    Ok(())
+}
+
 /// A TOML type error can repeat a credential-bearing value in both the cause and the excerpt.
 #[test]
 fn config_error_redacts_url_in_message_and_source() -> anyhow::Result<()> {

@@ -13,11 +13,14 @@ use std::str::FromStr;
 use thiserror::Error;
 use url::Url;
 
+mod expand;
 pub mod policy;
 mod source;
 
+pub use expand::expand_env_vars_with;
+
 use policy::{InternalSerializationPolicy, Raw, SerializationPolicy, Unserializable};
-pub use source::redact_source_urls;
+pub use source::{redact_source_urls, redact_url_value};
 
 const SENSITIVE_QUERY_PARAMETERS: &[&str] = &[
     "sig",
@@ -37,8 +40,10 @@ pub enum SafeUrlError {
 
     /// We parsed a URL, but couldn't disambiguate its authority
     /// component.
-    #[error("ambiguous user/pass authority in URL (not percent-encoded?): {0}")]
-    AmbiguousAuthority(String),
+    #[error(
+        "ambiguous credentials in URL. Percent-encode special characters in the username and password"
+    )]
+    AmbiguousAuthority,
 }
 
 /// A URL with redacted display output and a type-level serialization policy.
@@ -206,7 +211,7 @@ impl SafeUrl {
     pub fn parse(input: &str) -> Result<Self, SafeUrlError> {
         let url = Self::parse_relaxed(input)?;
 
-        Self::reject_ambiguous_credentials(input, &url.0)?;
+        Self::reject_ambiguous_credentials(&url.0)?;
 
         Ok(url)
     }
@@ -232,7 +237,7 @@ impl SafeUrl {
     ///
     /// To detect it, we use a heuristic: if the password component is missing but the path or
     /// fragment contain a `:` followed by a `@`, then we assume the URL is ambiguous.
-    fn reject_ambiguous_credentials(input: &str, url: &Url) -> Result<(), SafeUrlError> {
+    fn reject_ambiguous_credentials(url: &Url) -> Result<(), SafeUrlError> {
         // `git://`, `http://`, and `https://` URLs may carry credentials, while `file://` URLs
         // on Windows may contain both sigils, but it's always safe, e.g.
         // `file://C:/Users/ferris/project@home/workspace`. The same holds for VCS URLs that use a
@@ -254,21 +259,8 @@ impl SafeUrl {
             return Ok(());
         }
 
-        // If the previous check passed, we should always expect to find these in the given URL.
-        let (Some(col_pos), Some(at_pos)) = (input.find(':'), input.rfind('@')) else {
-            if cfg!(debug_assertions) {
-                unreachable!(
-                    "`:` or `@` sign missing in URL that was confirmed to contain them: {input}"
-                );
-            }
-            return Ok(());
-        };
-
-        // Our ambiguous URL probably has credentials in it, so we don't want to blast it out in
-        // the error message. We somewhat aggressively replace everything between the scheme's
-        // ':' and the lastmost `@` with `***`.
-        let redacted_path = format!("{}***{}", &input[0..=col_pos], &input[at_pos..]);
-        Err(SafeUrlError::AmbiguousAuthority(redacted_path))
+        // The authority is ambiguous, so even the text after the last @ may be a credential.
+        Err(SafeUrlError::AmbiguousAuthority)
     }
 
     /// Create a new [`SafeUrl`] from a [`Url`].
@@ -745,7 +737,7 @@ mod tests {
         let url = SafeUrl::parse_relaxed(input)?;
         assert_eq!(url.host_str(), Some("user"));
         assert_eq!(url.path(), "/name:password@example.com/project");
-        insta::assert_snapshot!(SafeUrl::parse(input).unwrap_err(), @"ambiguous user/pass authority in URL (not percent-encoded?): https:***@example.com/project");
+        insta::assert_snapshot!(SafeUrl::parse(input).unwrap_err(), @"ambiguous credentials in URL. Percent-encode special characters in the username and password");
         assert_eq!(
             SafeUrl::parse_relaxed("https://").unwrap_err(),
             url::ParseError::EmptyHost
@@ -1081,13 +1073,10 @@ mod tests {
     #[test_case("https://user#name:password@domain/a/b/c"; "fragment")]
     #[test_case("https://user.com/name:password@domain/a/b/c"; "host_like_username")]
     fn parse_url_ambiguous(url: &str) {
-        let err = SafeUrl::parse(url).unwrap_err();
-        match err {
-            SafeUrlError::AmbiguousAuthority(redacted) => {
-                assert!(redacted.starts_with("https:***@domain/a/b/c"));
-            }
-            SafeUrlError::Url(_) => panic!("expected AmbiguousAuthority error"),
-        }
+        assert_eq!(
+            SafeUrl::parse(url).unwrap_err(),
+            SafeUrlError::AmbiguousAuthority
+        );
     }
 
     // https://github.com/astral-sh/uv/issues/16756

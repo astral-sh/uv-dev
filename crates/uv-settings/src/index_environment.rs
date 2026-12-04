@@ -50,9 +50,7 @@ fn index_env_var(key: &str) -> Result<Option<String>, IndexSettingsError> {
 fn parse_url(key: &str, value: &str) -> Result<SafeUrl<Stripped>, IndexSettingsError> {
     let url = SafeUrl::parse(value).map_err(|err| match err {
         SafeUrlError::Url(_) => IndexSettingsError::InvalidUrl(key.to_owned(), err),
-        SafeUrlError::AmbiguousAuthority(_) => {
-            IndexSettingsError::AmbiguousAuthority(key.to_owned())
-        }
+        SafeUrlError::AmbiguousAuthority => IndexSettingsError::AmbiguousAuthority(key.to_owned()),
     })?;
     Ok(url.with_policy(Stripped))
 }
