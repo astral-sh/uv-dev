@@ -19,7 +19,7 @@ use uv_git_types::{GitLfs, GitReference, GitUrl, GitUrlParseError};
 use uv_macros::DebugNoInline;
 use uv_normalize::{ExtraName, GroupName, PackageName};
 use uv_pep440::VersionSpecifiers;
-use uv_pep508::{MarkerTree, VerbatimUrl, VersionOrUrl, looks_like_git_repository};
+use uv_pep508::{MarkerTree, RejectedPath, VerbatimUrl, VersionOrUrl, looks_like_git_repository};
 use uv_pypi_types::{
     ConflictItem, ParsedGitDirectoryUrl, ParsedGitPathUrl, ParsedUrl, ParsedUrlError,
     VerbatimParsedUrl,
@@ -267,6 +267,7 @@ impl LoweredRequirement {
                                 editable,
                                 package,
                                 true,
+                                workspace_cache,
                             )?;
                             (source, marker)
                         }
@@ -458,6 +459,7 @@ impl LoweredRequirement {
                                 editable,
                                 package,
                                 true,
+                                workspace_cache,
                             )?;
                             (source, marker)
                         }
@@ -631,7 +633,10 @@ pub enum LoweringError {
     #[error(
         "Workspace source path `{}` must point to a workspace root (found workspace at `{}`)", path.simplified_display(), root.simplified_display()
     )]
-    WorkspaceSourceNotRoot { path: PathBuf, root: PathBuf },
+    WorkspaceSourceNotRoot {
+        path: RejectedPath,
+        root: RejectedPath,
+    },
     #[error("Source with `editable = true` must refer to a local directory, not a file: {0}")]
     EditableFile(String),
     #[error("Source with `package = true` must refer to a local directory, not a file: {0}")]
@@ -958,6 +963,7 @@ async fn workspace_source(
                 editable,
                 Some(is_package),
                 false,
+                workspace_cache,
             )
         }
         WorkspaceReference::Path(path) => {
@@ -976,8 +982,8 @@ async fn workspace_source(
 
             if target_workspace.install_path() != &workspace_path {
                 return Err(LoweringError::WorkspaceSourceNotRoot {
-                    path: workspace_path,
-                    root: target_workspace.install_path().clone(),
+                    path: workspace_cache.rejected_path(&workspace_path),
+                    root: workspace_cache.rejected_path(target_workspace.install_path()),
                 });
             }
 
@@ -1007,6 +1013,7 @@ async fn workspace_source(
                 editable,
                 Some(is_package),
                 true,
+                workspace_cache,
             )
         }
     }
@@ -1022,6 +1029,7 @@ fn path_source(
     editable: Option<bool>,
     package: Option<bool>,
     preserve_given: bool,
+    workspace_cache: &WorkspaceCache,
 ) -> Result<RequirementSource, LoweringError> {
     let path = path.as_ref();
     let base = match origin {
@@ -1029,7 +1037,7 @@ fn path_source(
         RequirementOrigin::Workspace => workspace_root,
     };
     let url = VerbatimUrl::from_path(path, base)?;
-    let url = if preserve_given {
+    let mut url = if preserve_given {
         url.with_given(path.to_string_lossy())
     } else {
         url
@@ -1037,6 +1045,8 @@ fn path_source(
     let install_path = url
         .to_file_path()
         .map_err(|()| LoweringError::RelativeTo(io::Error::other("Invalid path in file URL")))?;
+
+    workspace_cache.inherit_url_origin(&mut url);
 
     let is_dir = if let Ok(metadata) = install_path.metadata() {
         metadata.is_dir()
@@ -1063,7 +1073,11 @@ fn path_source(
                 let pyproject_path = install_path.join("pyproject.toml");
                 fs_err::read_to_string(&pyproject_path)
                     .ok()
-                    .and_then(|contents| PyProjectToml::from_string(contents, pyproject_path).ok())
+                    .and_then(|contents| {
+                        workspace_cache
+                            .parse_manifest(contents, &pyproject_path)
+                            .ok()
+                    })
                     // We don't require a build system for path dependencies
                     .is_none_or(|pyproject_toml| pyproject_toml.is_package(false))
             });
@@ -1082,11 +1096,15 @@ fn path_source(
         if let Some(git_member) = git_member {
             return git_archive_source_from_path(install_path, git_member);
         }
+        let location = || match url.directory_origin() {
+            Some(origin) => origin.file_label(&install_path),
+            None => url.to_string(),
+        };
         if editable == Some(true) {
-            return Err(LoweringError::EditableFile(url.to_string()));
+            return Err(LoweringError::EditableFile(location()));
         }
         if package == Some(true) {
-            return Err(LoweringError::PackagedFile(url.to_string()));
+            return Err(LoweringError::PackagedFile(location()));
         }
         Ok(RequirementSource::Path {
             ext: DistExtension::from_path(&install_path)

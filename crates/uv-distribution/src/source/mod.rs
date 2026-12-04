@@ -42,7 +42,7 @@ use uv_git_types::{GitHubRepository, GitOid, GitUrl};
 use uv_metadata::read_archive_metadata;
 use uv_normalize::PackageName;
 use uv_pep440::{Version, release_specifiers_to_ranges};
-use uv_pep508::VerbatimUrl;
+use uv_pep508::{DirectoryOrigin, VerbatimUrl};
 use uv_platform_tags::Tags;
 use uv_pypi_types::{HashDigest, HashDigests, PyProjectToml, ResolutionMetadata};
 use uv_redacted::SafeUrl;
@@ -147,12 +147,12 @@ impl<'a, 'client> StaticMetadataDatabase<'a, 'client> {
         let Some(source_tree) = self.materialize_source_tree(source).await? else {
             return Ok(None);
         };
-        let declaration = match source {
-            RequirementSource::Directory { url, .. } => url.redacted_source_url(),
+        let origin = match source {
+            RequirementSource::Directory { url, .. } => url.directory_origin(),
             _ => None,
         };
         let pyproject_toml =
-            match read_pyproject_toml(source_tree.path(), None, declaration.as_deref()).await {
+            match read_pyproject_toml(source_tree.path(), None, origin.as_deref()).await {
                 Ok(pyproject_toml) => pyproject_toml,
                 Err(Error::MissingPyprojectToml) => return Ok(None),
                 Err(err) => return Err(err),
@@ -1376,6 +1376,10 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         // Unzip the archive to a temporary directory.
         debug!("Unpacking source distribution: {source}");
         let entry = cache_shard.shard(revision.id()).entry(SOURCE);
+        debug!(
+            "Unpacking for build: {}",
+            resource.url.display_path(&resource.path)
+        );
         let hashes = self
             .persist_archive(
                 source,
@@ -1521,6 +1525,11 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
             return Err(Error::HashesNotSupportedSourceTree(source.to_string()));
         }
 
+        let workspace_cache = self
+            .build_context
+            .workspace_cache()
+            .with_directory_origin(source.directory_origin());
+
         // Project-style resolution always lowers workspace members as editable. Tool-style
         // resolution preserves an explicit local requirement choice instead, defaulting implicit
         // workspace siblings to non-editable.
@@ -1546,7 +1555,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                             self.build_context.sources().clone(),
                             editable,
                             self.build_context.cache(),
-                            self.build_context.workspace_cache(),
+                            &workspace_cache,
                             credentials_cache,
                         )
                         .await?,
@@ -1616,7 +1625,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                             self.build_context.sources().clone(),
                             editable,
                             self.build_context.cache(),
-                            self.build_context.workspace_cache(),
+                            &workspace_cache,
                             credentials_cache,
                         )
                         .await?,
@@ -1668,7 +1677,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                     self.build_context.sources().clone(),
                     editable,
                     self.build_context.cache(),
-                    self.build_context.workspace_cache(),
+                    &workspace_cache,
                     credentials_cache,
                 )
                 .await?,
@@ -1721,7 +1730,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 self.build_context.sources().clone(),
                 editable,
                 self.build_context.cache(),
-                self.build_context.workspace_cache(),
+                &workspace_cache,
                 credentials_cache,
             )
             .await?,
@@ -1870,6 +1879,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         // Otherwise, we need to unzip the archive, or at least compute the hashes.
         debug!("Unpacking source distribution: {source}");
         let entry = cache_shard.entry(SOURCE);
+        debug!("Unpacking for build: {}", install_path.display());
         let hashes = self
             .persist_archive(
                 source,
@@ -2762,6 +2772,10 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
     ) -> Result<Revision, Error> {
         warn!("Re-extracting missing source distribution: {source}");
 
+        debug!(
+            "Unpacking for build: {}",
+            resource.url.display_path(&resource.path)
+        );
         let hashes = self
             .persist_archive(
                 source,
@@ -2901,7 +2915,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         hash_policy: ArchiveHashPolicy<'_>,
         existing_hashes: &[HashDigest],
     ) -> Result<Vec<HashDigest>, Error> {
-        debug!("Unpacking for build: {}", path.display());
         let reader = fs_err::tokio::File::open(path)
             .await
             .map_err(Error::CacheRead)?;
@@ -3359,14 +3372,11 @@ impl StaticMetadata {
         subdirectory: Option<&Path>,
         retain_pyproject: bool,
     ) -> Result<Self, Error> {
-        let declaration = source
-            .directory_url()
-            .and_then(VerbatimUrl::redacted_source_url);
-        let declaration = declaration.as_deref();
+        let origin = source.directory_origin();
 
         // Attempt to read the `pyproject.toml`.
         let pyproject_toml =
-            match read_pyproject_toml_input(source_root, subdirectory, declaration).await {
+            match read_pyproject_toml_input(source_root, subdirectory, origin.as_deref()).await {
                 Ok(pyproject_toml) => Some(pyproject_toml),
                 Err(Error::MissingPyprojectToml) => {
                     debug!("No `pyproject.toml` available for: {source}");
@@ -3406,17 +3416,12 @@ impl StaticMetadata {
                                     if uv_distribution_types::RequirementProvenance::is_contradiction(specifiers))
                             });
                             let pyproject = contradiction.then(|| {
-                                let label = if let Some(origin) = source
-                                    .directory_url()
-                                    .and_then(uv_pep508::VerbatimUrl::directory_origin)
-                                {
-                                    origin
-                                        .label(&pyproject_toml.path)
-                                        .escape_debug()
-                                        .to_string()
-                                } else {
-                                    pyproject_toml.path.portable_display().to_string()
-                                };
+                                let label = DirectoryOrigin::label_or(
+                                    origin.as_deref(),
+                                    &pyproject_toml.path,
+                                    pyproject_toml.path.portable_display(),
+                                )
+                                .to_string();
                                 SourceFile::new(label, pyproject_toml.contents)
                             });
                             return Ok(Self::Some {
@@ -3721,13 +3726,11 @@ async fn read_pkg_info(
 async fn read_pyproject_toml(
     source_tree: &Path,
     subdirectory: Option<&Path>,
-    declaration: Option<&str>,
+    origin: Option<&DirectoryOrigin>,
 ) -> Result<PyProjectToml, Error> {
-    Ok(
-        read_pyproject_toml_input(source_tree, subdirectory, declaration)
-            .await?
-            .metadata,
-    )
+    Ok(read_pyproject_toml_input(source_tree, subdirectory, origin)
+        .await?
+        .metadata)
 }
 
 /// A parsed PEP 621 input before its exact source text is discarded or retained for diagnostics.
@@ -3740,14 +3743,14 @@ struct PyprojectTomlInput {
 async fn read_pyproject_toml_input(
     source_tree: &Path,
     subdirectory: Option<&Path>,
-    declaration: Option<&str>,
+    origin: Option<&DirectoryOrigin>,
 ) -> Result<PyprojectTomlInput, Error> {
     // Read the `pyproject.toml` file.
     let pyproject_toml = match subdirectory {
         Some(subdirectory) => source_tree.join(subdirectory).join("pyproject.toml"),
         None => source_tree.join("pyproject.toml"),
     };
-    let content = if declaration.is_some() {
+    let content = if origin.is_some() {
         #[expect(
             clippy::disallowed_methods,
             reason = "The derived path can contain credentials"
@@ -3759,15 +3762,18 @@ async fn read_pyproject_toml_input(
     .map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
             Error::MissingPyprojectToml
-        } else if let Some(declaration) = declaration {
-            Error::ReadLocalPyproject(declaration.to_owned(), err)
+        } else if let Some(origin) = origin {
+            Error::ReadLocalPyproject(origin.label(source_tree), err)
         } else {
             Error::CacheRead(err)
         }
     })?;
 
-    let metadata =
-        PyProjectToml::from_local_toml(&content, pyproject_toml.user_display(), declaration)?;
+    let metadata = if let Some(origin) = origin {
+        PyProjectToml::from_toml(&content, origin.file_label(&pyproject_toml))?
+    } else {
+        PyProjectToml::from_toml(&content, pyproject_toml.user_display())?
+    };
 
     Ok(PyprojectTomlInput {
         metadata,

@@ -2,6 +2,7 @@
 //! [installer][`uv_installer`] and [build frontend][`uv_build_frontend`] through [`BuildDispatch`]
 //! implementing [`BuildContext`].
 
+use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::future::{self, Future};
 use std::path::Path;
@@ -375,6 +376,13 @@ impl BuildContext for BuildDispatch<'_> {
         let resolver_env = ResolverEnvironment::specific(marker_env);
         let tags = self.interpreter.tags()?;
 
+        let with_origins = || {
+            let mut requirements = requirements.to_vec();
+            self.workspace_cache
+                .inherit_requirement_origins(&mut requirements);
+            requirements
+        };
+        let requirements = with_origins();
         let active_requirements = requirements.iter().filter(|requirement| {
             requirement.evaluate_markers(Some(self.interpreter.markers()), &[])
         });
@@ -397,7 +405,7 @@ impl BuildContext for BuildDispatch<'_> {
         // `build-system.requires` entry pulls in another URL dependency.
         let modifiers = DependencyModifiers::default();
         let (lookaheads, hasher) = LookaheadResolver::new(
-            requirements,
+            &requirements,
             self.constraints,
             &modifiers,
             &hasher,
@@ -412,7 +420,7 @@ impl BuildContext for BuildDispatch<'_> {
         .resolve(&resolver_env)
         .await?;
 
-        let manifest = Manifest::simple(requirements.to_vec())
+        let manifest = Manifest::simple(requirements)
             .with_constraints(self.constraints.clone())
             .with_lookaheads(lookaheads);
 
@@ -444,7 +452,7 @@ impl BuildContext for BuildDispatch<'_> {
         )?;
         let resolution = Resolution::from(resolver.resolve().await.map_err(|source| {
             BuildDispatchError::ResolveRequirements {
-                requirements: requirements.to_vec(),
+                requirements: with_origins(),
                 source,
             }
         })?);
@@ -628,6 +636,14 @@ impl BuildContext for BuildDispatch<'_> {
             }
         }
 
+        // Resolving a backend's requirements may read another local workspace.
+        let mut dispatch = Cow::Borrowed(self);
+        if let Cow::Owned(workspace_cache) = self
+            .workspace_cache
+            .with_directory_origin(target.and_then(BuildableSource::directory_origin))
+        {
+            dispatch.to_mut().workspace_cache = workspace_cache;
+        }
         let builder = SourceBuild::setup(
             source,
             subdirectory,
@@ -635,12 +651,12 @@ impl BuildContext for BuildDispatch<'_> {
             stop_discovery_at,
             target,
             self.interpreter,
-            self,
+            dispatch.as_ref(),
             self.source_build_context.clone(),
             version_id,
             self.index_locations,
             sources.clone(),
-            self.workspace_cache(),
+            dispatch.workspace_cache(),
             config_settings,
             self.build_isolation,
             self.extra_build_requires,

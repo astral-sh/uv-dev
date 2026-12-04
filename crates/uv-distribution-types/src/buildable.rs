@@ -1,13 +1,14 @@
 use std::borrow::Cow;
 use std::fmt;
 use std::path::Path;
+use std::sync::Arc;
 
 use owo_colors::OwoColorize;
 
 use uv_distribution_filename::SourceDistExtension;
 use uv_git_types::GitUrl;
 use uv_pep440::{Version, VersionSpecifiers};
-use uv_pep508::VerbatimUrl;
+use uv_pep508::{DirectoryOrigin, VerbatimUrl};
 
 use uv_normalize::PackageName;
 use uv_redacted::SafeUrl;
@@ -58,6 +59,13 @@ impl BuildableSource<'_> {
             Self::Url(SourceUrl::Directory(directory)) => Some(directory.url),
             _ => None,
         }
+    }
+
+    /// Identify files by their path from the declaration named in a build error.
+    /// During name inference, the file's label also identifies the original directory.
+    pub fn directory_origin(&self) -> Option<Arc<DirectoryOrigin>> {
+        let origin = self.directory_url()?.directory_origin()?;
+        Some(origin.with_named_distribution(self.as_dist().is_some()))
     }
 
     /// Return the source tree of the source, if available.

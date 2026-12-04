@@ -7756,6 +7756,37 @@ fn check_install() {
         .stdout("2.0.0");
 }
 
+/// Lowering checks the local dependency's package status even when its extra is unselected.
+#[test]
+fn local_dependency_package_status_log() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let parent = context.temp_dir.child("private@example.org/parent");
+    uv_test::make_project(
+        parent.path(),
+        "parent",
+        indoc! {r#"
+        [project.optional-dependencies]
+        extra = ["leaf"]
+
+        [tool.uv.sources]
+        leaf = { path = "leaf" }
+    "#},
+    )?;
+    uv_test::make_project(parent.child("leaf").path(), "leaf", "")?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--offline", "--dry-run", "--quiet", "parent @ file://private@example.org/parent"])
+        .env(EnvVars::UV_LOG_CONTEXT, "1")
+        .env(EnvVars::RUST_LOG, "uv_workspace::pyproject=info"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+     uv_workspace::pyproject::toml::from_str workspace path=pyproject.toml for file://*******@example.org/parent
+     uv_workspace::pyproject::toml::from_str workspace path=leaf/pyproject.toml for file://*******@example.org/parent
+    ");
+
+    Ok(())
+}
+
 #[test]
 fn dry_run_install_url_dependency() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let context = uv_test::test_context!("3.12");
@@ -13420,6 +13451,114 @@ fn static_metadata_source_tree() -> Result<()> {
      + typing-extensions==4.10.0
     "
     );
+
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn editable_file_in_local_directory_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("user:secret@example.org/demo/pyproject.toml")
+        .write_str(indoc! {r#"
+            [project]
+            name = "demo"
+            version = "1.0"
+            dependencies = ["leaf"]
+
+            [tool.uv.sources]
+            leaf = { path = "leaf.whl", editable = true }
+        "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--offline", "demo @ file://user:secret@example.org/demo"]), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `demo @ file://user:******@example.org/demo`
+      cause: Failed to parse entry: `leaf`
+      cause: Source with `editable = true` must refer to a local directory, not a file: leaf.whl
+    "#);
+
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn local_member_as_workspace_root() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let workspace = context.temp_dir.child("user:secret@example.org");
+    workspace.child("pyproject.toml").write_str(indoc! {r#"
+        [tool.uv.workspace]
+        members = ["demo"]
+    "#})?;
+    workspace
+        .child("demo/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "demo"
+        version = "1.0"
+        dependencies = ["leaf"]
+
+        [tool.uv.sources]
+        leaf = { workspace = "." }
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--offline", "demo @ file://user:secret@example.org/demo"]), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `demo @ file://user:******@example.org/demo`
+      cause: Failed to parse entry: `leaf`
+      cause: Workspace source path `.` must point to a workspace root (found workspace at `../`)
+    "#);
+
+    Ok(())
+}
+
+/// A metadata override defers discovery of the source workspace until the build.
+#[cfg(unix)]
+#[test]
+fn static_metadata_workspace_error_during_preparation() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        [[dependency-metadata]]
+        name = "demo"
+        version = "1.0"
+        requires-dist = []
+    "#})?;
+    let directory = context.temp_dir.child("user:secret@example.org/demo");
+    directory.child("child").create_dir_all()?;
+    directory.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "demo"
+        version = "1.0"
+
+        [tool.uv.workspace]
+        members = ["child"]
+
+        [build-system]
+        requires = []
+        build-backend = "example_backend"
+    "#})?;
+    directory
+        .child("child/pyproject.toml")
+        .write_str("[project\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_install().args([
+        "--quiet", "--offline", "demo @ file://user:secret@example.org/demo"
+    ]), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `demo @ file://user:******@example.org/demo`
+      cause: Failed to parse: child/pyproject.toml
+      cause: unclosed table, expected `]`
+       --> child/pyproject.toml:1:9
+        |
+      1 | [project
+        |         ^
+    "#);
 
     Ok(())
 }

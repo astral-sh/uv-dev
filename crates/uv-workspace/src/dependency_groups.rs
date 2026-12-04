@@ -77,7 +77,12 @@ impl FlatDependencyGroups {
                             .as_ref()
                             .map(|project| project.name.to_string())
                             .unwrap_or_default(),
-                        path: path.user_display().to_string(),
+                        path: uv_pep508::DirectoryOrigin::label_or(
+                            pyproject_toml.directory_origin().map(AsRef::as_ref),
+                            path,
+                            path.user_display(),
+                        )
+                        .to_string(),
                         error,
                         diagnostic,
                     }

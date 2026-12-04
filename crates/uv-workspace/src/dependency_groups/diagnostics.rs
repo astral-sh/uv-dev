@@ -5,7 +5,6 @@ use std::path::Path;
 use std::str::FromStr;
 
 use uv_errors::{Diagnostic, Info, SourceAnnotation, SourceFile, SourceSnippet};
-use uv_fs::Simplified;
 use uv_normalize::{DEV_DEPENDENCIES, GroupName};
 use uv_pep508::{Requirement, VerbatimUrl, VersionOrUrl};
 use uv_toml::SourcePathSegment::{Index, Key};
@@ -64,10 +63,8 @@ impl DependencyGroupDiagnostic {
         provenance: DependencyGroupProvenance,
     ) -> Option<Self> {
         let map = SourceMap::parse(pyproject.diagnostic_source()).ok()?;
-        let source = SourceFile::new(
-            path.join("pyproject.toml").portable_display().to_string(),
-            pyproject.diagnostic_source().clone(),
-        );
+        let project_file = path.join("pyproject.toml");
+        let source = pyproject.diagnostic_file(&project_file);
 
         match error {
             DependencyGroupErrorInner::GroupNotFound(group, parent) => {
