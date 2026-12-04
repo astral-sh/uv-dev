@@ -1826,6 +1826,14 @@ fn warn_no_executables_found() {
      + urllib3==2.2.1
     Package `requests` does not provide any executables.
     ");
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--error-format", "json", "requests"]), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    {"schema-version":1,"coordinates":{"line-base":1,"column-base":0,"column-encoding":"utf-8"},"level":"error","errors":[{"message":"Package `requests` does not provide any executables."}]}
+    "#);
 }
 
 /// Warn when a user passes `--upgrade` to `uv tool run`.

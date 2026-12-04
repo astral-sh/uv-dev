@@ -8,6 +8,7 @@ mod diagnostic;
 mod line_wrap;
 mod report;
 mod source;
+mod structured;
 
 use std::borrow::Cow;
 use std::error::Error;
@@ -16,12 +17,13 @@ use std::iter;
 
 use owo_colors::{AnsiColors, DynColor, OwoColorize};
 
-use diagnostic::write_info;
 pub use diagnostic::{Diagnostic, DiagnosticFn, Info};
+use diagnostic::{write_hints, write_info};
 use line_wrap::{get_wrap_width, wrap_text};
 use report::resolve_error_chain;
 pub use source::{SourceAnnotation, SourceFile, SourceSnippet};
 use source::{SourceLevel, write_snippets};
+use structured::ErrorReport;
 
 /// An error that may carry user-facing hints.
 ///
@@ -35,19 +37,20 @@ pub trait Hinted {
     }
 }
 
-/// The display order of a user-facing hint.
+/// The display order of a user-facing hint in the report's final hint section.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum HintOrdering {
-    /// Advice that should be shown before other hints.
+    /// Advice that should be shown before the report's other hints.
     First,
     /// Advice with no preferred placement.
     #[default]
     Any,
-    /// General advice that should follow more specific hints.
+    /// General advice that should follow the report's other hints.
     Last,
 }
 
-/// A user-facing hint and its preferred display order.
+/// An actionable suggestion and its preferred display order.
+#[derive(Clone)]
 pub struct Hint<'a> {
     message: Cow<'a, str>,
     ordering: HintOrdering,
@@ -94,6 +97,7 @@ impl From<String> for Hint<'_> {
 ///
 /// Each hint is rendered on its own line, prefixed with the styled `hint:` label.
 /// Hints are grouped by [`HintOrdering`], retaining insertion order within each group.
+#[derive(Clone, Default)]
 pub struct Hints<'a>(Vec<Hint<'a>>);
 
 impl<'a> Hints<'a> {
@@ -134,6 +138,11 @@ impl<'a> Hints<'a> {
             ordering: HintOrdering::First,
             remaining: [HintOrdering::Any, HintOrdering::Last].into_iter(),
         }
+    }
+
+    /// Iterate over one ordering group without changing insertion order.
+    fn iter_for_ordering(&self, ordering: HintOrdering) -> impl Iterator<Item = &Hint<'a>> {
+        self.0.iter().filter(move |hint| hint.ordering == ordering)
     }
 
     /// Extend with another set of hints, converting borrowed hints to owned.
@@ -264,11 +273,22 @@ impl fmt::Display for HintPrefix {
     }
 }
 
+/// The output representation for an error chain.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorFormat {
+    /// Render a human-readable terminal diagnostic.
+    #[default]
+    Text,
+    /// Serialize the error chain as a single experimental JSON object.
+    Json,
+}
+
 /// Options for formatting an error chain.
 #[must_use]
 pub struct ErrorOptions<'a, C = AnsiColors, W = Stderr> {
     level: Cow<'a, str>,
     color: C,
+    format: ErrorFormat,
     width_override: Option<usize>,
     stream: W,
     diagnostic: Option<DiagnosticFn>,
@@ -290,6 +310,7 @@ impl Default for ErrorOptions<'_, AnsiColors, Stderr> {
         Self {
             level: Cow::Borrowed("error"),
             color: AnsiColors::Red,
+            format: ErrorFormat::Text,
             width_override: None,
             stream: Stderr,
             diagnostic: None,
@@ -309,10 +330,17 @@ impl<'a, C, W> ErrorOptions<'a, C, W> {
         ErrorOptions {
             level: self.level,
             color,
+            format: self.format,
             width_override: self.width_override,
             stream: self.stream,
             diagnostic: self.diagnostic,
         }
+    }
+
+    /// Choose the output representation for this report.
+    pub fn with_format(mut self, format: ErrorFormat) -> Self {
+        self.format = format;
+        self
     }
 
     /// Override the terminal width used for wrapping.
@@ -329,6 +357,7 @@ impl<'a, C, W> ErrorOptions<'a, C, W> {
         ErrorOptions {
             level: self.level,
             color: self.color,
+            format: self.format,
             width_override: self.width_override,
             stream,
             diagnostic: self.diagnostic,
@@ -342,8 +371,6 @@ impl<'a, C, W> ErrorOptions<'a, C, W> {
     }
 }
 
-/// Format an error chain and explicitly supplied hints to standard error using the default level
-/// and color.
 pub fn write_error_chain(err: &(dyn Error + 'static), hints: &Hints<'_>) -> fmt::Result {
     write_error_chain_with_options(err, hints, ErrorOptions::default())
 }
@@ -378,10 +405,15 @@ pub fn write_error_chain_with_options<C: DynColor + Copy, W: fmt::Write>(
     let ErrorOptions {
         level,
         color,
+        format,
         width_override,
         mut stream,
         diagnostic,
     } = options;
+    if format == ErrorFormat::Json {
+        let report = ErrorReport::new(err, diagnostic, hints).with_level(&level);
+        return structured::write_report(&mut stream, &report);
+    }
     let width = get_wrap_width(width_override);
 
     let (main, sources) = resolve_error_chain(err, diagnostic);
@@ -403,6 +435,10 @@ pub fn write_error_chain_with_options<C: DynColor + Copy, W: fmt::Write>(
     )?;
     write_info(&mut stream, &main.diagnostic.info, width)?;
 
+    // Hints retain their semantic owners, but all calls to action are displayed after the
+    // complete report. Equal-priority hints follow source-chain order, then explicit report hints.
+    let mut report_hints = Hints::none();
+    report_hints.extend(main.diagnostic.hints);
     for source in sources {
         let msg = source.message();
         // Reserve the display width of the prefix before wrapping the message. Authored lines
@@ -433,11 +469,11 @@ pub fn write_error_chain_with_options<C: DynColor + Copy, W: fmt::Write>(
             SourceLevel::for_error(&level),
         )?;
         write_info(&mut stream, &source.diagnostic.info, width)?;
+        report_hints.extend(source.diagnostic.hints);
     }
 
-    for hint in hints {
-        writeln!(&mut stream, "\n{HintPrefix} {hint}")?;
-    }
+    report_hints.extend(hints.clone());
+    write_hints(&mut stream, &report_hints, width)?;
 
     Ok(())
 }
@@ -452,9 +488,55 @@ mod tests {
     use owo_colors::AnsiColors;
 
     use super::{
-        Diagnostic, ErrorOptions, ErrorWithHints, Hint, HintOrdering, Hints, Info, SourceFile,
-        SourceSnippet, debug_error_chain, write_error_chain_with_options,
+        Diagnostic, ErrorFormat, ErrorOptions, ErrorWithHints, Hint, HintOrdering, Hints, Info,
+        SourceFile, SourceSnippet, debug_error_chain, write_error_chain_with_options,
     };
+
+    #[test]
+    fn writes_one_json_report_with_owned_hint_priorities() -> Result<(), Box<dyn Error>> {
+        let error = anyhow!("inner").context("outer");
+        let hints = [
+            Hint::new("general"),
+            Hint::new("specific").with_ordering(HintOrdering::First),
+        ]
+        .into_iter()
+        .collect();
+        let mut output = String::new();
+        write_error_chain_with_options(
+            error.as_ref(),
+            &hints,
+            ErrorOptions::default()
+                .with_level("warning")
+                .with_format(ErrorFormat::Json)
+                .with_width_override(10)
+                .with_stream(&mut output),
+        )?;
+        assert!(output.ends_with('\n'));
+        assert_eq!(output.lines().count(), 1);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&output)?,
+            serde_json::json!({
+                "schema-version": 1,
+                "coordinates": {
+                    "line-base": 1,
+                    "column-base": 0,
+                    "column-encoding": "utf-8"
+                },
+                "level": "warning",
+                "errors": [
+                    {
+                        "message": "outer",
+                        "hints": [
+                            {"message": "specific", "ordering": "first"},
+                            {"message": "general", "ordering": "any"}
+                        ]
+                    },
+                    {"message": "inner"}
+                ]
+            })
+        );
+        Ok(())
+    }
 
     #[test]
     fn extend_deduplicates_matching_hints() {
@@ -647,10 +729,7 @@ mod tests {
 
         assert_eq!(
             debug_error_chain(&error).to_string(),
-            indoc! {"
-                0: OuterError { source: InnerError { code: 42 } }
-                1: InnerError { code: 42 }"
-            }
+            "0: OuterError { source: InnerError { code: 42 } }\n1: InnerError { code: 42 }"
         );
     }
 
@@ -791,12 +870,9 @@ mod tests {
     #[test]
     fn test_multiline_main_message_wraps_each_line() {
         #[derive(Debug, thiserror::Error)]
-        #[error("{}", indoc! {"
-            There is no command `foobar` for `uv`. Did you mean one of:
-                auth
-                run
-                init"
-        })]
+        #[error(
+            "There is no command `foobar` for `uv`. Did you mean one of:\n    auth\n    run\n    init"
+        )]
         struct Suggestions;
 
         let error = Suggestions;
@@ -1099,5 +1175,262 @@ mod tests {
 
         hint: Update the version.
         ");
+    }
+
+    #[test]
+    fn format_hints_after_complete_chain() {
+        #[derive(Debug, thiserror::Error)]
+        #[error("Outer operation failed")]
+        struct Outer(#[source] Middle);
+
+        #[derive(Debug, thiserror::Error)]
+        #[error("Middle operation failed")]
+        struct Middle(#[source] HttpError);
+
+        let error = Outer(Middle(HttpError));
+        let mut output = String::new();
+        write_error_chain_with_options(
+            &error,
+            &Hints::from("Explicit report-level fallback"),
+            ErrorOptions::default()
+                .with_width_override(80)
+                .with_diagnostic(|error| {
+                    if error.is::<Outer>() {
+                        let hints = [
+                            Hint::new("Outer trailing advice 1").with_ordering(HintOrdering::Last),
+                            Hint::new("Outer immediate advice"),
+                            Hint::new("Outer first advice").with_ordering(HintOrdering::First),
+                            Hint::new("Outer trailing advice 2").with_ordering(HintOrdering::Last),
+                        ]
+                        .into_iter()
+                        .collect();
+                        Some(Diagnostic::default().with_hints(hints))
+                    } else if error.is::<Middle>() {
+                        Some(
+                            Diagnostic::default()
+                                .with_info(Info::new("Middle context"))
+                                .with_hints(Hints::from("Middle immediate advice"))
+                                .with_hints(
+                                    Hints::from("Middle trailing advice")
+                                        .with_ordering(HintOrdering::Last),
+                                ),
+                        )
+                    } else if error.is::<HttpError>() {
+                        Some(
+                            Diagnostic::default()
+                                .with_hints(Hints::from("HTTP-specific advice"))
+                                .with_hints(
+                                    Hints::from("HTTP trailing advice")
+                                        .with_ordering(HintOrdering::Last),
+                                ),
+                        )
+                    } else {
+                        None
+                    }
+                })
+                .with_stream(&mut output),
+        )
+        .unwrap();
+
+        assert_snapshot!(anstream::adapter::strip_str(&output), @"
+        error: Outer operation failed
+          cause: Middle operation failed
+          info: Middle context
+          cause: HTTP error 400 Bad Request
+
+        hint: Outer first advice
+
+        hint: Outer immediate advice
+
+        hint: Middle immediate advice
+
+        hint: HTTP-specific advice
+
+        hint: Explicit report-level fallback
+
+        hint: Outer trailing advice 1
+
+        hint: Outer trailing advice 2
+
+        hint: Middle trailing advice
+
+        hint: HTTP trailing advice
+        ");
+    }
+
+    #[test]
+    fn format_source_override_retains_native_context_and_hints() {
+        #[derive(Debug, thiserror::Error)]
+        #[error("Outer operation failed")]
+        struct Outer(#[source] Middle);
+
+        #[derive(Debug, thiserror::Error)]
+        #[error("Middle operation failed")]
+        struct Middle(#[source] HttpError);
+
+        let error = Outer(Middle(HttpError));
+        let mut output = String::new();
+        write_error_chain_with_options(
+            &error,
+            &Hints::none(),
+            ErrorOptions::default()
+                .with_width_override(80)
+                .with_diagnostic(|error| {
+                    if error.is::<Outer>() {
+                        Some(
+                            Diagnostic::default()
+                                .with_hints(
+                                    Hints::from("Outer trailing advice")
+                                        .with_ordering(HintOrdering::Last),
+                                )
+                                .with_source(
+                                    Diagnostic::new("Presented middle error")
+                                        .with_hints(Hints::from("Context-dependent middle advice"))
+                                        .with_hints(
+                                            Hints::from("Presented middle trailing advice")
+                                                .with_ordering(HintOrdering::Last),
+                                        )
+                                        .with_source(
+                                            Diagnostic::new("Presented HTTP error").with_hints(
+                                                Hints::from("Context-dependent HTTP advice"),
+                                            ),
+                                        ),
+                                ),
+                        )
+                    } else if error.is::<Middle>() {
+                        Some(
+                            Diagnostic::new("Ordinary middle message")
+                                .with_info(Info::new("Ordinary middle context"))
+                                .with_hints(
+                                    Hints::from("Middle specific advice")
+                                        .with_ordering(HintOrdering::First),
+                                )
+                                .with_hints(
+                                    Hints::from("Middle trailing advice")
+                                        .with_ordering(HintOrdering::Last),
+                                ),
+                        )
+                    } else if error.is::<HttpError>() {
+                        Some(
+                            Diagnostic::default()
+                                .with_hints(Hints::from("HTTP-specific advice"))
+                                .with_hints(
+                                    Hints::from("HTTP trailing advice")
+                                        .with_ordering(HintOrdering::Last),
+                                ),
+                        )
+                    } else {
+                        None
+                    }
+                })
+                .with_stream(&mut output),
+        )
+        .unwrap();
+
+        assert_snapshot!(anstream::adapter::strip_str(&output), @"
+        error: Outer operation failed
+          cause: Presented middle error
+          info: Ordinary middle context
+          cause: Presented HTTP error
+
+        hint: Middle specific advice
+
+        hint: Context-dependent middle advice
+
+        hint: HTTP-specific advice
+
+        hint: Context-dependent HTTP advice
+
+        hint: Outer trailing advice
+
+        hint: Middle trailing advice
+
+        hint: Presented middle trailing advice
+
+        hint: HTTP trailing advice
+        ");
+    }
+
+    #[test]
+    fn format_hints_deduplicates_owners_and_explicit_advice() {
+        #[derive(Debug, thiserror::Error)]
+        #[error("Request failed")]
+        struct Request(#[source] HttpError);
+
+        let error = Request(HttpError);
+        let hints = [
+            Hint::new("Retry the request"),
+            Hint::new("Contact the server administrator").with_ordering(HintOrdering::Last),
+        ]
+        .into_iter()
+        .collect();
+        let mut output = String::new();
+        write_error_chain_with_options(
+            &error,
+            &hints,
+            ErrorOptions::default()
+                .with_diagnostic(|error| {
+                    if error.is::<Request>() {
+                        Some(Diagnostic::default().with_hints(
+                            Hints::from("Retry the request").with_ordering(HintOrdering::Last),
+                        ))
+                    } else if error.is::<HttpError>() {
+                        Some(
+                            Diagnostic::default()
+                                .with_info(Info::new("The server rejected the request"))
+                                .with_hints(
+                                    Hints::from("Retry the request")
+                                        .with_ordering(HintOrdering::First),
+                                ),
+                        )
+                    } else {
+                        None
+                    }
+                })
+                .with_stream(&mut output),
+        )
+        .expect("format diagnostic");
+        assert_snapshot!(anstream::adapter::strip_str(&output), @"
+        error: Request failed
+          cause: HTTP error 400 Bad Request
+          info: The server rejected the request
+
+        hint: Retry the request
+
+        hint: Contact the server administrator
+        ");
+    }
+
+    #[test]
+    fn format_owned_hint_wrapping() {
+        let mut output = String::new();
+        write_error_chain_with_options(
+            &HttpError,
+            &Hints::none(),
+            ErrorOptions::default()
+                .with_width_override(35)
+                .with_diagnostic(|_| {
+                    let mut hints = Hints::from("First paragraph contains several words.");
+                    hints.push(
+                        "Add the following build dependency:\n\n\
+                        [tool.uv.extra-build-dependencies]\n\
+                        source-distribution = [\"hatchling\"]",
+                    );
+                    Some(Diagnostic::default().with_hints(hints))
+                })
+                .with_stream(&mut output),
+        )
+        .unwrap();
+        assert_snapshot!(anstream::adapter::strip_str(&output), @r#"
+        error: HTTP error 400 Bad Request
+
+        hint: First paragraph contains
+              several words.
+
+        hint: Add the following build dependency:
+
+        [tool.uv.extra-build-dependencies]
+        source-distribution = ["hatchling"]
+        "#);
     }
 }

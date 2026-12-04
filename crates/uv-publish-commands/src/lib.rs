@@ -206,7 +206,9 @@ pub async fn publish(
                 .context("Trusted publishing failed")
                 .as_ref(),
             &Hints::none(),
-            ErrorOptions::default().with_stream(printer.stderr()),
+            ErrorOptions::default()
+                .with_format(printer.error_format())
+                .with_stream(printer.stderr()),
         )?;
     }
 
@@ -236,7 +238,9 @@ async fn publish_files(
                 write_error_chain_with_options(
                     err.as_ref(),
                     &Hints::none(),
-                    ErrorOptions::default().with_stream(printer.stderr()),
+                    ErrorOptions::default()
+                        .with_format(printer.error_format())
+                        .with_stream(printer.stderr()),
                 )?;
                 error_count += 1;
             }

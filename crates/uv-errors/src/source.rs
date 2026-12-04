@@ -8,22 +8,28 @@ use annotate_snippets::{AnnotationKind, Element, Group, Level, Origin, Renderer,
 
 /// Immutable source text retained when an error is produced.
 ///
-/// Ranges refer to the bytes in [`Self::text`], after any decoding or redaction performed by the
-/// producer. The renderer never reopens the file. The name should be safe to display to the user.
+/// Ranges refer to the exact bytes in [`Self::text`]. Any producer-side decoding or transformation
+/// must happen before those ranges are created. Display normalization and URL masking leave this
+/// snapshot unchanged. The renderer never reopens the file, and the name must be safe to display.
 #[derive(Clone)]
 pub struct SourceFile {
     mapped_redactions: Option<Arc<[Range<usize>]>>,
     name: Arc<str>,
     text: Arc<str>,
+    /// All clones share the same immutable text and line boundaries.
+    line_starts: Arc<[usize]>,
     line_start: usize,
 }
 
 impl SourceFile {
     /// Retain the display name and complete decoded contents of a source file.
     pub fn new(name: impl Into<Arc<str>>, text: impl Into<Arc<str>>) -> Self {
+        let text: Arc<str> = text.into();
+        let line_starts = source_line_starts(&text).into();
         Self {
             name: name.into(),
-            text: text.into(),
+            text,
+            line_starts,
             line_start: 1,
             mapped_redactions: None,
         }
@@ -79,11 +85,41 @@ impl SourceFile {
         &self.text
     }
 
-    /// The complete physical lines covering an annotation range.
+    /// The one-based starting line of this source snapshot in its original input.
+    fn line_start(&self) -> usize {
+        self.line_start
+    }
+
+    /// The complete source lines that a zero-context annotation would display for this byte span.
+    ///
+    /// This uses the renderer's LF-delimited line boundaries, including any CR bytes. An invalid
+    /// UTF-8 range returns `None`.
+    #[cfg(test)]
+    fn lines_for_span(&self, span: Range<usize>) -> Option<&str> {
+        self.text().get(self.line_range_for_span(span)?)
+    }
+
+    /// The byte range of the complete LF-delimited lines covered by a zero-context annotation,
+    /// including any CR bytes. Returns `None` for an invalid UTF-8 range.
     pub fn line_range_for_span(&self, span: Range<usize>) -> Option<Range<usize>> {
-        let lines = SourceLines::new(self.text());
+        let lines = self.lines();
         let (first, last) = lines.annotation_lines(&span)?;
         lines.range(first, last)
+    }
+
+    /// Reuse this retained snapshot's line index when resolving source positions.
+    fn position_index(&self) -> SourcePositionIndex<'_> {
+        SourcePositionIndex {
+            lines: self.lines(),
+            line_start: self.line_start(),
+        }
+    }
+
+    fn lines(&self) -> SourceLines<'_> {
+        SourceLines {
+            text: self.text(),
+            starts: Cow::Borrowed(&self.line_starts),
+        }
     }
 }
 
@@ -94,8 +130,9 @@ impl fmt::Debug for SourceFile {
         let Self {
             name,
             text,
-            line_start,
+            line_starts: _,
             mapped_redactions: _,
+            line_start,
         } = self;
         formatter
             .debug_struct("SourceFile")
@@ -114,7 +151,7 @@ pub struct SourceAnnotation<'a> {
     kind: AnnotationKind,
 }
 
-impl SourceAnnotation<'_> {
+impl<'a> SourceAnnotation<'a> {
     /// Identify the source text responsible for the diagnostic.
     pub fn primary(range: Range<usize>) -> Self {
         Self {
@@ -132,9 +169,7 @@ impl SourceAnnotation<'_> {
             kind: AnnotationKind::Context,
         }
     }
-}
 
-impl<'a> SourceAnnotation<'a> {
     /// Describe why the source text is highlighted.
     #[must_use]
     pub fn with_label(mut self, label: impl Into<Cow<'a, str>>) -> Self {
@@ -145,9 +180,10 @@ impl<'a> SourceAnnotation<'a> {
 
 /// The annotations to show for one retained source.
 ///
-/// Only annotated lines are shown by default. Producers should select or redact source excerpts
-/// when even the annotated lines can contain secrets. Invalid byte ranges are ignored; if no
-/// valid annotations remain, only the source name is shown.
+/// Only annotated physical lines are shown by default. The selected text masks credentials and
+/// supported signed-query values in visibly spelled absolute URLs; it does not detect arbitrary
+/// secrets or decode source-language escapes. Invalid byte ranges are ignored; if no valid
+/// annotations remain, only the source name is shown.
 #[derive(Clone, Debug)]
 pub struct SourceSnippet<'a> {
     source: SourceFile,
@@ -262,6 +298,7 @@ pub(crate) fn write_snippets(
         .error(AnsiColor::Red.on_default().effects(Effects::BOLD))
         .warning(AnsiColor::Yellow.on_default().effects(Effects::BOLD))
         .info(context_style)
+        .help(context_style)
         .line_num(context_style)
         .context(context_style)
         // The renderer doubles this value in its long-line layout. Keep an effectively
@@ -280,21 +317,144 @@ pub(crate) fn write_snippets(
     Ok(())
 }
 
-/// Select explicit source windows before passing them to the renderer. In particular, unrelated
-/// configuration lines must not become visible just because two annotations are close together.
 fn source_elements<'a>(snippet: &'a SourceSnippet<'_>) -> Vec<Element<'a>> {
-    let source = &snippet.source;
-    let lines = SourceLines::new(source.text());
-    let path = normalize_single_line(source.name());
+    let Some(view) = source_view(snippet) else {
+        return Vec::new();
+    };
     let origin = || {
-        if path.is_empty() {
-            Vec::new()
-        } else {
-            vec![Origin::path(path.clone()).into()]
+        view.name
+            .as_ref()
+            .map(|name| Origin::path(name.clone()).into())
+            .into_iter()
+            .collect()
+    };
+    let windows = match view.kind {
+        SourceViewKind::Origin => return origin(),
+        SourceViewKind::Location(position) => {
+            return view
+                .name
+                .as_ref()
+                .map(|name| {
+                    Origin::path(name.clone())
+                        .line(position.line)
+                        .char_column(position.character_column + 1)
+                        .into()
+                })
+                .into_iter()
+                .collect();
         }
+        SourceViewKind::Windows(windows) => windows,
+    };
+
+    let mut elements = Vec::new();
+    for window in windows {
+        let normalized = NormalizedSource::new(window.text, &window.redactions);
+        let mut annotations = Vec::new();
+        for annotation in window.annotations {
+            let mut rendered = annotation
+                .kind
+                .span(normalized.range(annotation.display_range));
+            if let Some(label) = annotation.label {
+                rendered = rendered.label(normalize_single_line(label));
+            }
+            annotations.push(rendered);
+            annotations.extend(
+                annotation
+                    .visible_context
+                    .into_iter()
+                    .map(|range| AnnotationKind::Visible.span(normalized.range(range))),
+            );
+        }
+        let mut rendered = Snippet::source(normalized.text)
+            .line_start(window.line_start)
+            .annotations(annotations);
+        if let Some(name) = &view.name {
+            rendered = rendered.path(name.clone());
+        }
+        elements.push(rendered.into());
+    }
+    elements
+}
+
+/// The explicitly selected, displayable part of one source snapshot.
+pub(crate) struct SourceView<'a> {
+    pub(crate) name: Option<String>,
+    pub(crate) kind: SourceViewKind<'a>,
+}
+
+pub(crate) enum SourceViewKind<'a> {
+    Origin,
+    Location(SourcePosition),
+    Windows(Vec<SourceWindowView<'a>>),
+}
+
+/// A position in the decoded input, with a one-based line and zero-based columns.
+pub(crate) struct SourcePosition {
+    pub(crate) line: usize,
+    pub(crate) byte_column: usize,
+    pub(crate) character_column: usize,
+}
+
+pub(crate) struct SourceWindowView<'a> {
+    /// The original decoded bytes, used to resolve annotation coordinates.
+    text: &'a str,
+    pub(crate) line_start: usize,
+    pub(crate) annotations: Vec<SourceAnnotationView<'a>>,
+    redactions: Vec<Range<usize>>,
+}
+
+impl SourceWindowView<'_> {
+    /// Index this selected window once when resolving multiple annotation positions.
+    pub(crate) fn position_index(&self) -> SourcePositionIndex<'_> {
+        SourcePositionIndex {
+            lines: SourceLines::new(self.text),
+            line_start: self.line_start,
+        }
+    }
+
+    /// Mask sensitive URL bytes without moving the original UTF-8 byte coordinates used by JSON.
+    pub(crate) fn redacted_text(&self) -> Cow<'_, str> {
+        uv_redacted::mask_ranges(self.text, &self.redactions)
+    }
+}
+
+pub(crate) struct SourcePositionIndex<'a> {
+    lines: SourceLines<'a>,
+    line_start: usize,
+}
+
+impl SourcePositionIndex<'_> {
+    /// Resolve a byte offset relative to the selected window.
+    pub(crate) fn position(&self, offset: usize) -> Option<SourcePosition> {
+        self.lines.position(offset, self.line_start)
+    }
+}
+
+pub(crate) struct SourceAnnotationView<'a> {
+    /// The original, half-open byte range relative to the selected window.
+    pub(crate) range: Range<usize>,
+    display_range: Range<usize>,
+    pub(crate) label: Option<&'a str>,
+    pub(crate) kind: AnnotationKind,
+    visible_context: Vec<Range<usize>>,
+}
+
+/// Select explicit physical-line windows before handing source text to either renderer.
+/// Surrounding lines are included only through [`SourceSnippet::with_context_lines`].
+pub(crate) fn source_view<'a>(snippet: &'a SourceSnippet<'_>) -> Option<SourceView<'a>> {
+    let source = &snippet.source;
+    let positions = source.position_index();
+    let lines = &positions.lines;
+    let name = normalize_single_line(source.name());
+    let name = (!name.is_empty()).then_some(name);
+    let origin = |name: Option<String>| {
+        name.map(|name| SourceView {
+            name: Some(name),
+            kind: SourceViewKind::Origin,
+        })
     };
     if source.line_start == 0 || source.line_start.checked_add(lines.last()).is_none() {
-        return origin();
+        return origin(name);
     }
 
     if !snippet.show_source {
@@ -307,26 +467,15 @@ fn source_elements<'a>(snippet: &'a SourceSnippet<'_>) -> Vec<Element<'a>> {
             .filter(valid)
             .find(|annotation| annotation.kind == AnnotationKind::Primary)
             .or_else(|| snippet.annotations.iter().find(valid));
-        let Some(annotation) = annotation else {
-            return origin();
+        let Some(position) =
+            annotation.and_then(|annotation| positions.position(annotation.range.start))
+        else {
+            return origin(name);
         };
-        let line = lines.line_at(annotation.range.start);
-        let Some(line_range) = lines.range(line, line) else {
-            return origin();
-        };
-        let Some(prefix) = source.text().get(line_range.start..annotation.range.start) else {
-            return origin();
-        };
-        return if path.is_empty() {
-            Vec::new()
-        } else {
-            vec![
-                Origin::path(path.clone())
-                    .line(source.line_start + line)
-                    .char_column(prefix.chars().count() + 1)
-                    .into(),
-            ]
-        };
+        return name.map(|name| SourceView {
+            name: Some(name),
+            kind: SourceViewKind::Location(position),
+        });
     }
 
     let mut windows = Vec::new();
@@ -355,7 +504,7 @@ fn source_elements<'a>(snippet: &'a SourceSnippet<'_>) -> Vec<Element<'a>> {
         });
     }
     if windows.is_empty() {
-        return origin();
+        return origin(name);
     }
     windows.sort_by_key(|window| window.first);
 
@@ -380,63 +529,68 @@ fn source_elements<'a>(snippet: &'a SourceSnippet<'_>) -> Vec<Element<'a>> {
             .any(|&i| snippet.annotations[i].kind == AnnotationKind::Primary)
     });
 
-    let redacted = uv_redacted::mask_ranges(source.text(), &source.redactions());
-    let mut elements = Vec::new();
+    // An enclosing multiline source quote may begin before any displayed window. Scan the
+    // retained document once so quote-sensitive URL masking sees that complete context.
+    let redactions = source.redactions();
+    let mut windows = Vec::new();
     for mut window in merged {
         let Some(range) = lines.range(window.first, window.last) else {
             continue;
         };
-        let Some(text) = redacted.get(range.clone()) else {
+        let Some(text) = source.text().get(range.clone()) else {
             continue;
         };
-        let normalized = NormalizedSource::new(&source.text()[range.clone()], text);
         let mut annotations = Vec::new();
         window.annotations.sort_unstable();
         for index in window.annotations {
             let annotation = &snippet.annotations[index];
             let visible_range = lines.visible_range(annotation.range.clone());
-            let local = visible_range.start - range.start..visible_range.end - range.start;
-            let mut rendered = annotation.kind.span(normalized.range(local));
-            if let Some(label) = &annotation.label {
-                rendered = rendered.label(normalize_single_line(label));
-            }
-            annotations.push(rendered);
-
-            if snippet.context_lines > 0 && !window.trailing_eof {
-                let first = lines.line_at(annotation.range.start);
-                let last = lines.line_at(if annotation.range.is_empty() {
-                    annotation.range.end
-                } else {
-                    annotation.range.end - 1
-                });
+            let mut visible_context = Vec::new();
+            if snippet.context_lines > 0
+                && !window.trailing_eof
+                && let Some((first, last)) = lines.annotation_lines(&annotation.range)
+            {
                 if first > window.first
                     && let Some(context) = lines.content_range(window.first, first - 1)
                 {
-                    annotations.push(AnnotationKind::Visible.span(
-                        normalized.range(context.start - range.start..context.end - range.start),
-                    ));
+                    visible_context.push(context.start - range.start..context.end - range.start);
                 }
                 if last < window.last
                     && let Some(context) = lines.content_range(last + 1, window.last)
                 {
-                    annotations.push(AnnotationKind::Visible.span(
-                        normalized.range(context.start - range.start..context.end - range.start),
-                    ));
+                    visible_context.push(context.start - range.start..context.end - range.start);
                 }
             }
+            annotations.push(SourceAnnotationView {
+                range: annotation.range.start - range.start..annotation.range.end - range.start,
+                display_range: visible_range.start - range.start..visible_range.end - range.start,
+                label: annotation.label.as_deref(),
+                kind: annotation.kind,
+                visible_context,
+            });
         }
-        let mut rendered = Snippet::source(normalized.text.into_owned())
-            .line_start(source.line_start + window.first)
-            .annotations(annotations);
-        if !path.is_empty() {
-            rendered = rendered.path(path.clone());
-        }
-        elements.push(rendered.into());
+        windows.push(SourceWindowView {
+            text,
+            line_start: source.line_start + window.first,
+            annotations,
+            redactions: redactions
+                [redactions.partition_point(|redaction| redaction.end <= range.start)..]
+                .iter()
+                .take_while(|redaction| redaction.start < range.end)
+                .map(|redaction| {
+                    redaction.start.max(range.start) - range.start
+                        ..redaction.end.min(range.end) - range.start
+                })
+                .collect(),
+        });
     }
-    if elements.is_empty() {
-        origin()
+    if windows.is_empty() {
+        origin(name)
     } else {
-        elements
+        Some(SourceView {
+            name,
+            kind: SourceViewKind::Windows(windows),
+        })
     }
 }
 
@@ -449,16 +603,14 @@ struct SourceWindow {
 
 struct SourceLines<'a> {
     text: &'a str,
-    starts: Vec<usize>,
+    starts: Cow<'a, [usize]>,
 }
 
 impl<'a> SourceLines<'a> {
     fn new(text: &'a str) -> Self {
         Self {
             text,
-            starts: std::iter::once(0)
-                .chain(text.match_indices('\n').map(|(index, _)| index + 1))
-                .collect(),
+            starts: Cow::Owned(source_line_starts(text)),
         }
     }
 
@@ -470,6 +622,18 @@ impl<'a> SourceLines<'a> {
         self.starts
             .partition_point(|start| *start <= offset)
             .saturating_sub(1)
+    }
+
+    fn position(&self, offset: usize, line_start: usize) -> Option<SourcePosition> {
+        self.text.get(..offset)?;
+        let line = self.line_at(offset);
+        let start = *self.starts.get(line)?;
+        let prefix = self.text.get(start..offset)?;
+        Some(SourcePosition {
+            line: line_start.checked_add(line)?,
+            byte_column: offset - start,
+            character_column: prefix.chars().count(),
+        })
     }
 
     fn annotation_lines(&self, range: &Range<usize>) -> Option<(usize, usize)> {
@@ -518,6 +682,12 @@ impl<'a> SourceLines<'a> {
     }
 }
 
+fn source_line_starts(text: &str) -> Vec<usize> {
+    std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(index, _)| index + 1))
+        .collect()
+}
+
 /// Additional control characters not normalized by `annotate-snippets` itself. Replacing each
 /// with one visible scalar keeps character columns meaningful; byte ranges are remapped below.
 fn extra_control(character: char) -> bool {
@@ -556,33 +726,43 @@ struct NormalizedSource<'a> {
 }
 
 impl<'a> NormalizedSource<'a> {
-    fn new(original: &str, masked: &'a str) -> Self {
-        // The URL scanner masks bytes for source offsets. Display one glyph per original
-        // scalar so the origin still identifies the character in the user's editor.
-        let mut offsets = Vec::new();
-        let mut normalized = String::new();
-        let mut cursor = 0;
-        for (index, ch) in original.char_indices() {
-            let end = index + ch.len_utf8();
-            let replacement = if !ch.is_ascii() && masked[index..end] != original[index..end] {
-                '*'
-            } else if extra_control(ch) {
-                '\u{fffd}'
+    fn new(text: &'a str, redactions: &[Range<usize>]) -> Self {
+        // One replacement scalar per sensitive scalar keeps the terminal's character columns
+        // tied to the original source. The byte-offset map accounts for different UTF-8 lengths.
+        let replacement = |index, character| {
+            let redaction = redactions
+                .get(redactions.partition_point(|range| range.end <= index))
+                .is_some_and(|range| range.start <= index);
+            if redaction && !matches!(character, '\r' | '\n') {
+                Some('*')
+            } else if extra_control(character) {
+                Some('\u{fffd}')
             } else {
-                continue;
-            };
-            normalized.push_str(&masked[cursor..index]);
-            normalized.push(replacement);
-            offsets.push((end, normalized.len()));
-            cursor = end;
-        }
-        if offsets.is_empty() {
+                None
+            }
+        };
+        let Some(first) = text
+            .char_indices()
+            .find_map(|(index, character)| replacement(index, character).map(|_| index))
+        else {
             return Self {
-                text: Cow::Borrowed(masked),
-                offsets,
+                text: Cow::Borrowed(text),
+                offsets: Vec::new(),
             };
+        };
+        let mut normalized = String::with_capacity(text.len());
+        normalized.push_str(&text[..first]);
+        let mut offsets = Vec::new();
+        for (index, character) in text[first..].char_indices() {
+            if let Some(replacement) = replacement(first + index, character) {
+                normalized.push(replacement);
+                if replacement.len_utf8() != character.len_utf8() {
+                    offsets.push((first + index + character.len_utf8(), normalized.len()));
+                }
+            } else {
+                normalized.push(character);
+            }
         }
-        normalized.push_str(&masked[cursor..]);
         Self {
             text: Cow::Owned(normalized),
             offsets,
@@ -608,13 +788,18 @@ impl<'a> NormalizedSource<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::borrow::Cow;
     use std::error::Error;
     use std::ops::Range;
+    use std::sync::Arc;
 
     use insta::{assert_debug_snapshot, assert_snapshot};
     use owo_colors::AnsiColors;
 
-    use super::{SourceAnnotation, SourceFile, SourceLevel, SourceSnippet, write_snippets};
+    use super::{
+        SourceAnnotation, SourceFile, SourceLevel, SourcePosition, SourceSnippet, SourceWindowView,
+        write_snippets,
+    };
     use crate::{Diagnostic, ErrorOptions, Hints, Info, write_error_chain_with_options};
 
     fn range_of(text: &str, value: &str) -> Range<usize> {
@@ -627,6 +812,16 @@ mod tests {
         write_snippets(&mut output, snippets, width, SourceLevel::Error)
             .expect("writing to a String is infallible");
         anstream::adapter::strip_str(&output).to_string()
+    }
+
+    fn coordinates(position: Option<SourcePosition>) -> Option<(usize, usize, usize)> {
+        position.map(|position| {
+            (
+                position.line,
+                position.byte_column,
+                position.character_column,
+            )
+        })
     }
 
     #[test]
@@ -644,6 +839,158 @@ mod tests {
     }
 
     #[test]
+    fn source_clones_share_an_immutable_line_index() {
+        let source = SourceFile::new("lines.txt", "first\r\né🦀\nlast");
+        let excerpt = source.clone().with_line_start(41);
+        assert!(Arc::ptr_eq(&source.line_starts, &excerpt.line_starts));
+
+        assert_eq!(excerpt.line_range_for_span(7..13), Some(7..14));
+        let starts = source.line_starts.as_ref();
+        assert_eq!(starts, &[0, 7, 14]);
+
+        let source_positions = source.position_index();
+        let excerpt_positions = excerpt.position_index();
+        assert!(matches!(&source_positions.lines.starts, Cow::Borrowed(_)));
+        assert!(matches!(&excerpt_positions.lines.starts, Cow::Borrowed(_)));
+        assert!(std::ptr::eq(starts, source_positions.lines.starts.as_ref()));
+        assert!(std::ptr::eq(
+            starts,
+            excerpt_positions.lines.starts.as_ref()
+        ));
+        assert_debug_snapshot!(
+            (
+                coordinates(source_positions.position(13)),
+                coordinates(excerpt_positions.position(13)),
+                excerpt.lines_for_span(7..13),
+            ),
+            @r#"
+        (
+            Some(
+                (
+                    2,
+                    6,
+                    2,
+                ),
+            ),
+            Some(
+                (
+                    42,
+                    6,
+                    2,
+                ),
+            ),
+            Some(
+                "é🦀\n",
+            ),
+        )
+        "#
+        );
+    }
+
+    #[test]
+    fn source_position_indexes_preserve_excerpt_coordinates() {
+        let text = "é\r\nβ🦀\rtail\n";
+        let source = SourceFile::new("excerpt.txt", text).with_line_start(10);
+        let positions = source.position_index();
+        let window = SourceWindowView {
+            text: &text[4..],
+            line_start: 11,
+            annotations: Vec::new(),
+            redactions: Vec::new(),
+        };
+        let window_positions = window.position_index();
+        for offset in 0..=window.text.len() + 1 {
+            assert_eq!(
+                coordinates(window_positions.position(offset)),
+                coordinates(positions.position(offset + 4)),
+                "window offset {offset}"
+            );
+        }
+
+        assert_debug_snapshot!(
+            [0, 1, 2, 3, 4, 6, 10, 11, 15, 16, 17]
+                .map(|offset| coordinates(positions.position(offset))),
+            @"
+        [
+            Some(
+                (
+                    10,
+                    0,
+                    0,
+                ),
+            ),
+            None,
+            Some(
+                (
+                    10,
+                    2,
+                    1,
+                ),
+            ),
+            Some(
+                (
+                    10,
+                    3,
+                    2,
+                ),
+            ),
+            Some(
+                (
+                    11,
+                    0,
+                    0,
+                ),
+            ),
+            Some(
+                (
+                    11,
+                    2,
+                    1,
+                ),
+            ),
+            Some(
+                (
+                    11,
+                    6,
+                    2,
+                ),
+            ),
+            Some(
+                (
+                    11,
+                    7,
+                    3,
+                ),
+            ),
+            Some(
+                (
+                    11,
+                    11,
+                    7,
+                ),
+            ),
+            Some(
+                (
+                    12,
+                    0,
+                    0,
+                ),
+            ),
+            None,
+        ]
+        "
+        );
+        assert!(
+            source
+                .clone()
+                .with_line_start(usize::MAX)
+                .position_index()
+                .position(4)
+                .is_none()
+        );
+    }
+
+    #[test]
     fn parser_spans_only_show_the_first_physical_line() {
         let text = "token = 'secret'\r\nitems = [\r\n  'first',\r\n]\r\nother = 'secret'\r\n";
         let start = text.find('[').expect("array in test input");
@@ -656,6 +1003,78 @@ mod tests {
           2 | items = [
             |         ^
         ");
+    }
+
+    #[test]
+    fn source_windows_match_rendered_line_boundaries() {
+        let source = SourceFile::new("lines.txt", "é-secret\r\nok\rtail\n");
+        let crlf = source.text().find("\r\n").expect("CRLF in fixture");
+        let bare_cr = source.text().rfind('\r').expect("bare CR in fixture");
+        let end = source.text().len();
+        assert_debug_snapshot!(
+            [
+                source.lines_for_span(0..crlf),
+                source.lines_for_span(crlf..crlf),
+                source.lines_for_span(crlf + 1..crlf + 1),
+                source.lines_for_span(0..crlf + 2),
+                source.lines_for_span(crlf + 2..crlf + 2),
+                source.lines_for_span(bare_cr..bare_cr),
+                source.lines_for_span(end..end),
+                source.lines_for_span(1..2),
+                source.lines_for_span(Range { start: 2, end: 1 }),
+                source.lines_for_span(usize::MAX..usize::MAX),
+            ],
+            @r#"
+        [
+            Some(
+                "é-secret\r\n",
+            ),
+            Some(
+                "é-secret\r\n",
+            ),
+            Some(
+                "é-secret\r\n",
+            ),
+            Some(
+                "é-secret\r\n",
+            ),
+            Some(
+                "ok\rtail\n",
+            ),
+            Some(
+                "ok\rtail\n",
+            ),
+            Some(
+                "",
+            ),
+            None,
+            None,
+            None,
+        ]
+        "#
+        );
+        assert_debug_snapshot!(
+            [
+                source.line_range_for_span(crlf + 1..crlf + 1),
+                source.line_range_for_span(bare_cr..bare_cr),
+                source.line_range_for_span(end..end),
+                source.line_range_for_span(1..2),
+            ],
+            @"
+        [
+            Some(
+                0..11,
+            ),
+            Some(
+                11..19,
+            ),
+            Some(
+                19..19,
+            ),
+            None,
+        ]
+        "
+        );
     }
 
     #[test]
@@ -982,6 +1401,54 @@ mod tests {
     }
 
     #[test]
+    fn source_urls_keep_original_character_columns() {
+        let text = "index = 'https://user:sëcret🦀@example.invalid/?sig=秘密&safe=yes', explicit = \"yes\"\r\n";
+        let source = SourceFile::new("uv.toml", text);
+        let snippet = SourceSnippet::new(source.clone()).with_annotation(
+            SourceAnnotation::primary(range_of(text, "\"yes\"")).with_label("expected a boolean"),
+        );
+        assert_snapshot!(render(&[snippet], None), @r#"
+         --> uv.toml:1:77
+          |
+        1 | index = 'https://user:*******@example.invalid/?***************', explicit = "yes"
+          |                                                                             ^^^^^ expected a boolean
+        "#);
+        assert_eq!(source.text(), text);
+    }
+
+    #[test]
+    fn source_urls_keep_quoted_requirement_context() {
+        let text = "dependencies = [\"demo @ https:///user:pa'ss@example.invalid/demo.whl ; python_version >= '3.12'\"], explicit = \"yes\"\n";
+        let source = SourceFile::new("pyproject.toml", text);
+        let snippet = SourceSnippet::new(source.clone()).with_annotation(
+            SourceAnnotation::primary(range_of(text, "\"yes\"")).with_label("expected a boolean"),
+        );
+        assert_snapshot!(render(&[snippet], None), @r#"
+         --> pyproject.toml:1:111
+          |
+        1 | dependencies = ["demo @ https:///user:*****@example.invalid/demo.whl ; python_version >= '3.12'"], explicit = "yes"
+          |                                                                                                               ^^^^^ expected a boolean
+        "#);
+        assert_eq!(source.text(), text);
+    }
+
+    #[test]
+    fn source_urls_keep_multiline_quote_context() {
+        let text = "url = \"\"\"\r\nhttps://user:pā\"ss@example.invalid/pkg?SIG=si\"gned&safe=yes\r\n\"\"\"\r\n";
+        let source = SourceFile::new("uv.toml", text).with_line_start(7);
+        let snippet = SourceSnippet::new(source.clone()).with_annotation(
+            SourceAnnotation::primary(range_of(text, "safe=yes")).with_label("invalid option"),
+        );
+        assert_snapshot!(render(&[snippet], None), @"
+         --> uv.toml:8:52
+          |
+        8 | https://user:*****@example.invalid/pkg?********************
+          |                                                    ^^^^^^^^ invalid option
+        ");
+        assert_eq!(source.text(), text);
+    }
+
+    #[test]
     fn source_narrow_width_and_no_wrap() {
         let text = "dependencies = [\"first-package-with-a-long-name\", \"other-package-with-a-long-name\"]\n";
         let snippet = SourceSnippet::new(SourceFile::new("pyproject.toml", text)).with_annotation(
@@ -1063,6 +1530,7 @@ mod tests {
     #[test]
     fn source_debug_does_not_expose_contents() {
         let source = SourceFile::new("uv.toml", "token = \"not-for-diagnostics\"\n");
+        assert_eq!(source.line_range_for_span(0..0), Some(0..30));
         assert_debug_snapshot!(source, @r#"
         SourceFile {
             name: "uv.toml",

@@ -403,7 +403,7 @@ pub async fn run(
             if !explicit_from {
                 // If the user didn't use `--from` and the command isn't in the environment, we're now
                 // just invoking an arbitrary executable on the `PATH` and should exit instead.
-                writeln!(printer.stderr(), "{provider_hints}")?;
+                printer.write_error_message(provider_hints)?;
                 return Ok(ExitStatus::Failure);
             }
             // In the case where `--from` is used, we'll warn on failure if the command is not found
@@ -456,7 +456,7 @@ pub async fn run(
                     // We deferred this warning earlier, because `--from` was used and the command
                     // could have come from the `PATH`. Display a more helpful message instead of the
                     // OS error.
-                    writeln!(printer.stderr(), "{provider_hints}")?;
+                    printer.write_error_message(provider_hints)?;
                     return Ok(ExitStatus::Failure);
                 }
             }
