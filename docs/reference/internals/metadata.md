@@ -59,13 +59,27 @@ When an environment exists, `environment.packages` is an inventory of its instal
 including those absent from the lockfile. Each entry contains the installed name, version, metadata
 path, and editable status.
 
-An installed distribution is matched by normalized name to a package in the selected resolution. A
-matched entry then uses that package's resolution node ID. The entry's `version` reports the actual
-installed version; node IDs should be treated as opaque.
+An installed distribution uses the selected package's resolution node ID when it is the only
+installation matching the normalized name, locked version (when present), and recorded direct origin
+(when available). The origin includes the URL or path and any locked Git commit. Registry installs
+and installs with `--no-installer-metadata` generally lack a direct origin record, so in those cases
+a match only identifies the name and version. Unmatched installations, including duplicates, receive
+IDs derived from their metadata paths. Treat both kinds of IDs as opaque.
 
-`modules` maps importable module names to objects whose `owners` array contains `package_id`
-references to `environment.packages`. IDs for packages outside the selected resolution do not appear
-in `resolution`. The map is omitted when empty.
+Each installation with a selected package of the same name includes a `selection` object. Its
+`resolution_id` identifies the candidate node in `resolution`. A `kind` of `matched` identifies the
+unique match and `evidence` lists the checked attributes (`name`, `version`, and `origin` as
+available). A `version-mismatch` or `origin-mismatch` identifies the first differing attribute. If
+several installations agree with the candidate on all available attributes, each has
+`kind: "ambiguous"`. The absence of `selection` means the resolution selected no package of that
+name for the interpreter.
+
+`modules` maps module names to objects whose `owners` array contains `package_id` references to
+`environment.packages`. uv derives ownership from `.py` files and native extensions listed in an
+installed distribution's `.dist-info/RECORD` using the interpreter's extension suffixes. This
+describes recorded runtime files. Module discovery can be incomplete for editable installations that
+use `.pth` files, namespace packages, and distributions without a wheel file inventory. Type stubs
+(`.pyi`) are excluded. The map is omitted when empty.
 
 ## Handling multiple versions of a package
 
