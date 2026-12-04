@@ -2021,6 +2021,56 @@ fn run_with_overlay_interpreter() -> Result<()> {
     Ok(())
 }
 
+/// A frozen overlay can use a build constraint recorded before locks included its display URL.
+#[cfg(unix)]
+#[test]
+fn run_frozen_overlay_build_constraint_location() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+
+        [tool.uv]
+        build-constraint-dependencies = ["dep @ file://${PROJECT_ROOT}/wheel?key=private/dep-1-py3-none-any.whl"]
+    "#})?;
+    context.temp_dir.child("uv.lock").write_str(indoc! {r#"
+        version = 1
+        requires-python = ">=3.12"
+
+        [manifest]
+        build-constraints = [{ name = "dep", path = "wheel?key=private/dep-1-py3-none-any.whl" }]
+
+        [[package]]
+        name = "project"
+        version = "1"
+        source = { virtual = "." }
+    "#})?;
+    context
+        .temp_dir
+        .child("overlay/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "overlay"
+        version = "1"
+
+        [build-system]
+        requires = ["dep"]
+        build-backend = "backend"
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.run().args(["--offline", "--no-sync", "--frozen", "--with", "./overlay", "python", "-V"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to build `overlay @ file://[TEMP_DIR]/overlay`
+      cause: Failed to resolve requirements from `build-system.requires`
+      cause: Distribution not found at the local path for `file://[TEMP_DIR]/wheel`
+    ");
+    Ok(())
+}
+
 #[test]
 fn run_with_build_constraints() -> Result<()> {
     let context = uv_test::test_context!("3.9");
