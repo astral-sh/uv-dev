@@ -3,6 +3,9 @@
 //! This module reads all fields exhaustively. The fields are defined in the [Core metadata
 //! specification](https://packaging.python.org/en/latest/specifications/core-metadata/).
 
+mod wheel_path;
+pub use wheel_path::WheelPath;
+
 use std::io;
 use std::path::Path;
 
@@ -12,7 +15,7 @@ use futures::io::{AllowStdIo, AsyncBufRead, AsyncSeek, BufReader};
 use thiserror::Error;
 use tokio::io::AsyncReadExt;
 use tokio_util::compat::{FuturesAsyncReadCompatExt, TokioAsyncReadCompatExt};
-use uv_distribution_filename::{VariantLabel, WheelFilename};
+use uv_distribution_filename::{VariantLabel, WheelFilename, WheelSource};
 use uv_distribution_types::{VariantsJsonContent, VariantsJsonParseError};
 use uv_normalize::InvalidNameError;
 use uv_pypi_types::ResolutionMetadata;
@@ -41,8 +44,8 @@ pub enum Error {
         "The .dist-info directory does not consist of the normalized package name and version: {0}"
     )]
     MissingDistInfoSegments(String),
-    #[error("The .dist-info directory `{0}` does not start with the normalized package name: {1}")]
-    MissingDistInfoPackageName(String, String),
+    #[error("The .dist-info directory `{0}` does not start with the normalized package name{expected}", expected = .1.as_ref().map(|name| format!(": {name}")).unwrap_or_default())]
+    MissingDistInfoPackageName(String, Option<String>),
     #[error("The .dist-info directory name contains invalid characters")]
     InvalidName(#[from] InvalidNameError),
     #[error("The metadata at `{0}` is invalid")]
@@ -82,8 +85,8 @@ impl From<async_zip::error::ZipError> for Error {
 /// Returns the validated [`DistInfoStem`].
 ///
 /// Reference implementation: <https://github.com/pypa/pip/blob/36823099a9cdd83261fdbc8c1d2a24fa2eea72ca/src/pip/_internal/utils/wheel.py#L38>
-pub fn find_archive_dist_info<'a, T: Copy>(
-    filename: &WheelFilename,
+pub fn find_archive_dist_info<'a, 'f, T: Copy>(
+    filename: impl Into<WheelSource<'f>>,
     files: impl Iterator<Item = (T, &'a str)>,
 ) -> Result<(T, DistInfoStem<'a>), Error> {
     let metadatas: Vec<_> = files
@@ -114,7 +117,10 @@ pub fn find_archive_dist_info<'a, T: Copy>(
         }
     };
 
-    Ok((payload, DistInfoStem::new(dist_info_stem, &filename.name)?))
+    Ok((
+        payload,
+        DistInfoStem::new(dist_info_stem, filename.into().name())?,
+    ))
 }
 
 /// Return the validated [`DistInfoStem`] if the path is the requested entry.
@@ -137,15 +143,16 @@ fn dist_info_entry<'a>(
 }
 
 /// Given an archive, read the `METADATA` from the `.dist-info` directory.
-pub fn read_archive_metadata(
-    filename: &WheelFilename,
+pub fn read_archive_metadata<'a>(
+    filename: impl Into<WheelSource<'a>>,
     reader: impl std::io::BufRead + std::io::Seek + Unpin,
 ) -> Result<Vec<u8>, Error> {
+    let filename = filename.into();
     block_on(async {
         let mut zip_reader = ZipFileReader::new(AllowStdIo::new(reader)).await?;
 
         let (metadata_index, dist_info_stem) = find_archive_dist_info(
-            filename,
+            &filename,
             zip_reader
                 .file()
                 .entries()
@@ -170,12 +177,12 @@ pub fn read_archive_metadata(
 }
 
 /// Read the variant metadata from a wheel archive.
-pub async fn read_archive_wheel_variant(
-    filename: &WheelFilename,
-    path: &Path,
-    label: &VariantLabel,
+pub async fn read_archive_wheel_variant<'a>(
+    filename: impl Into<WheelSource<'a>>,
+    path: impl Into<WheelPath<'a>>,
+    label: impl Into<WheelSource<'a, VariantLabel>>,
 ) -> Result<VariantsJsonContent, Error> {
-    let file = fs_err::tokio::File::open(path).await.map_err(Error::Io)?;
+    let file = path.into().open_async().await.map_err(Error::Io)?;
     let mut reader = ZipFileReader::new(BufReader::new(file.compat())).await?;
     let ((), dist_info_stem) = find_archive_dist_info(
         filename,
@@ -190,10 +197,10 @@ pub async fn read_archive_wheel_variant(
 }
 
 /// Read and validate the `variant.json` next to the wheel's `METADATA`.
-pub async fn read_archive_variant_entry<R: AsyncBufRead + AsyncSeek + Unpin>(
+pub async fn read_archive_variant_entry<'a, R: AsyncBufRead + AsyncSeek + Unpin>(
     reader: &mut ZipFileReader<R>,
     path: &str,
-    label: &VariantLabel,
+    label: impl Into<WheelSource<'a, VariantLabel>>,
 ) -> Result<VariantsJsonContent, Error> {
     let index = reader
         .file()
@@ -213,8 +220,8 @@ pub async fn read_archive_variant_entry<R: AsyncBufRead + AsyncSeek + Unpin>(
 /// Find the `.dist-info` directory in an unzipped wheel.
 ///
 /// See: <https://github.com/PyO3/python-pkginfo-rs>
-pub fn find_flat_dist_info(
-    filename: &WheelFilename,
+pub fn find_flat_dist_info<'a>(
+    filename: impl Into<WheelSource<'a>>,
     path: impl AsRef<Path>,
 ) -> Result<DistInfoStem<'static>, Error> {
     // Iterate over `path` to find the `.dist-info` directory. It should be at the top-level.
@@ -241,7 +248,7 @@ pub fn find_flat_dist_info(
         return Err(Error::MissingDistInfo);
     };
 
-    DistInfoStem::new(dist_info_stem, &filename.name)
+    DistInfoStem::new(dist_info_stem, filename.into().name())
 }
 
 /// Read the wheel `METADATA` metadata from a `.dist-info` directory.
@@ -342,12 +349,13 @@ pub async fn read_metadata_async_stream<R: futures::AsyncRead + Unpin>(
 }
 
 /// Read the [`ResolutionMetadata`] from an unzipped wheel.
-pub fn read_flat_wheel_metadata(
-    filename: &WheelFilename,
+pub fn read_flat_wheel_metadata<'a>(
+    filename: impl Into<WheelSource<'a>>,
     wheel: impl AsRef<Path>,
 ) -> Result<ResolutionMetadata, Error> {
     let wheel = wheel.as_ref();
-    let dist_info_stem = find_flat_dist_info(filename, wheel)?;
+    let filename = filename.into();
+    let dist_info_stem = find_flat_dist_info(&filename, wheel)?;
     if let Some(label) = filename.variant() {
         let path = wheel.join(format!("{dist_info_stem}.dist-info/variant.json"));
         read_wheel_variant(&path, label)?;
@@ -362,7 +370,10 @@ pub fn read_flat_wheel_metadata(
 }
 
 /// Read a wheel's `variant.json` and check that it describes the variant named in the filename.
-pub fn read_wheel_variant(path: &Path, label: &VariantLabel) -> Result<VariantsJsonContent, Error> {
+pub fn read_wheel_variant<'a>(
+    path: &Path,
+    label: impl Into<WheelSource<'a, VariantLabel>>,
+) -> Result<VariantsJsonContent, Error> {
     let contents = fs_err::read(path).map_err(Error::Io)?;
     Ok(VariantsJsonContent::from_wheel(&contents, label)?)
 }

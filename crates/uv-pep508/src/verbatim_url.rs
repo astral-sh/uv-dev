@@ -362,7 +362,7 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
 
     /// The protected declaration when a file URL contains a sensitive path or
     /// a fragment that may be the rest of a credential.
-    fn redacted_path_url(&self) -> Option<String> {
+    pub fn redacted_path_url(&self) -> Option<String> {
         if self.scheme() != "file" {
             return None;
         }

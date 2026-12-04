@@ -500,7 +500,7 @@ impl<'a> Planner<'a> {
                                     path: cache.archive(&archive.id).into_boxed_path(),
                                 };
                                 check_wheel_variant_compatibility(
-                                    &cached_dist.filename,
+                                    cached_dist.wheel_source(),
                                     &cached_dist.path,
                                     tags.python_platform(),
                                 )?;
@@ -549,7 +549,7 @@ impl<'a> Planner<'a> {
                             CacheBucket::Wheels,
                             WheelCache::Url(&wheel.url).wheel_dir(wheel.name().as_ref()),
                         )
-                        .entry(format!("{}.rev", wheel.filename.cache_key()));
+                        .entry(format!("{}.rev", wheel.wheel_source().cache_key()));
 
                     match PathArchivePointer::read_from(&cache_entry) {
                         Ok(Some(pointer)) => match Timestamp::from_path(&wheel.install_path) {
@@ -574,7 +574,7 @@ impl<'a> Planner<'a> {
                                         // change can make a wheel already in the environment
                                         // incompatible even when its platform tags still match.
                                         check_wheel_variant_compatibility(
-                                            &cached_dist.filename,
+                                            cached_dist.wheel_source(),
                                             &cached_dist.path,
                                             tags.python_platform(),
                                         )?;
@@ -637,7 +637,7 @@ impl<'a> Planner<'a> {
                                     path: cache.archive(&archive.id).into_boxed_path(),
                                 };
                                 check_wheel_variant_compatibility(
-                                    &cached_dist.filename,
+                                    cached_dist.wheel_source(),
                                     &cached_dist.path,
                                     tags.python_platform(),
                                 )?;
