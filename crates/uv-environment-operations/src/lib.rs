@@ -311,7 +311,7 @@ fn discover_project_environment(
     }
 
     match compatibility {
-        Ok(()) => Ok(Some(environment)),
+        Ok(()) => {}
         Err(err) if matches!(policy, ProjectEnvironmentPolicy::Preserve) => {
             if centralized {
                 let root = environment.root();
@@ -328,13 +328,15 @@ fn discover_project_environment(
                     environment.root().user_display().cyan(),
                 );
             }
-            Ok(Some(environment))
         }
         Err(err) => {
             debug!("{err}");
-            Ok(None)
+            return Ok(None);
         }
     }
+
+    environment.interpreter().warn_if_emudhra_vulnerable();
+    Ok(Some(environment))
 }
 
 /// Return whether to use centralized project environments for this invocation.

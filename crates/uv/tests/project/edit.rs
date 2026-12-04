@@ -13475,6 +13475,7 @@ fn add_with_build_constraints() -> Result<()> {
     uv_snapshot!(context.filters(), context.add().arg("requests==1.2"), @"
     exit_code: 1 (failure)
     ----- stderr -----
+    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     error: Failed to add dependencies
       cause: Failed to download and build `requests==1.2.0`
       cause: Failed to resolve requirements from `setup.py` build
@@ -13501,6 +13502,7 @@ fn add_with_build_constraints() -> Result<()> {
     uv_snapshot!(context.filters(), context.add().arg("requests==1.2"), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 2 packages in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]

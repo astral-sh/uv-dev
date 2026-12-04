@@ -201,6 +201,7 @@ impl ProjectPythonRequest {
         interpreter: Interpreter,
     ) -> Result<CompatibleProjectPython, PythonSelectionError> {
         self.check(&interpreter)?;
+        interpreter.warn_if_emudhra_vulnerable();
         Ok(CompatibleProjectPython(RequestedInterpreter::new(
             interpreter,
             self.python_request.clone().unwrap_or_default(),

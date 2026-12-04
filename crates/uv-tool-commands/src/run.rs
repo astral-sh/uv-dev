@@ -381,6 +381,7 @@ pub async fn run(
         }
         Err(err) => return Err(UvError::from(err).into()),
     };
+    environment.interpreter().warn_if_emudhra_vulnerable();
 
     // TODO(zanieb): Determine the executable command via the package entry points
     let executable = from.executable();

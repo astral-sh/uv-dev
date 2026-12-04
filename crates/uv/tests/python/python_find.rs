@@ -510,6 +510,7 @@ fn python_find_project() {
 
     ----- stderr -----
     warning: The requested interpreter resolved to Python 3.10.[X], which is incompatible with the project's Python requirement: `>=3.11` (from `project.requires-python`)
+    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[X] or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // Or `--no-project` is used
@@ -517,6 +518,9 @@ fn python_find_project() {
     exit_code: 0 (success)
     ----- stdout -----
     [PYTHON-3.10]
+
+    ----- stderr -----
+    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[X] or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // But a pin should take precedence
@@ -536,6 +540,9 @@ fn python_find_project() {
     exit_code: 0 (success)
     ----- stdout -----
     Updated `.python-version` from `3.12` -> `3.10`
+
+    ----- stderr -----
+    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[X] or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // We should warn on subsequent uses, but respect the pinned version?
@@ -547,6 +554,7 @@ fn python_find_project() {
     ----- stderr -----
     warning: The Python request from `.python-version` resolved to Python 3.10.[X], which is incompatible with the project's Python requirement: `>=3.11` (from `project.requires-python`)
     Use `uv python pin` to update the `.python-version` file to a compatible version
+    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[X] or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // Unless the pin file is outside the project, in which case we should just ignore it
@@ -589,6 +597,9 @@ fn virtual_empty() {
     exit_code: 0 (success)
     ----- stdout -----
     [PYTHON-3.10]
+
+    ----- stderr -----
+    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[X] or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // Ask for the python (--no-project)
@@ -597,6 +608,9 @@ fn virtual_empty() {
     exit_code: 0 (success)
     ----- stdout -----
     [PYTHON-3.10]
+
+    ----- stderr -----
+    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[X] or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // Ask for specific python (3.11)
@@ -657,6 +671,9 @@ fn virtual_dependency_group() {
     exit_code: 0 (success)
     ----- stdout -----
     [PYTHON-3.10]
+
+    ----- stderr -----
+    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[X] or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // Ask for the python (--no-project)
@@ -665,6 +682,9 @@ fn virtual_dependency_group() {
     exit_code: 0 (success)
     ----- stdout -----
     [PYTHON-3.10]
+
+    ----- stderr -----
+    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[X] or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // Ask for specific python (3.11)
@@ -1359,6 +1379,27 @@ fn python_find_show_version() {
 }
 
 #[test]
+#[cfg(feature = "test-python-patch")]
+fn python_find_emudhra_warning() {
+    let context = uv_test::test_context_with_versions!(&["3.13.0", "3.13.18"]);
+
+    uv_snapshot!(context.filters(), context.python_find().arg("--offline").arg("--show-version").arg("3.13.0"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    3.13.0
+
+    ----- stderr -----
+    warning: CPython 3.13.0 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.13.18 or a newer patched release, or check whether your distributor backported the fix.
+    ");
+
+    uv_snapshot!(context.filters(), context.python_find().arg("--offline").arg("--show-version").arg("3.13.18"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    3.13.18
+    ");
+}
+
+#[test]
 fn python_find_path() {
     let context = uv_test::test_context_with_versions!(&[]).with_filtered_not_executable();
 
@@ -1639,6 +1680,7 @@ fn python_find_prerelease_version_specifiers() {
 
     ----- stderr -----
     warning: You're using a pre-release version of Python (3.13.0rc3) but a stable version is available. Use `uv python upgrade 3.13` to upgrade.
+    warning: CPython 3.13.0rc3 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.13.18 or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // `>3.13.0rc2` should not match rc2
@@ -1646,6 +1688,9 @@ fn python_find_prerelease_version_specifiers() {
     exit_code: 0 (success)
     ----- stdout -----
     [TEMP_DIR]/managed/cpython-3.13.0rc3-[PLATFORM]/[INSTALL-BIN]/[PYTHON]
+
+    ----- stderr -----
+    warning: CPython 3.13.0rc3 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.13.18 or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // `>3.13.0rc3` should not match rc3
@@ -1660,6 +1705,9 @@ fn python_find_prerelease_version_specifiers() {
     exit_code: 0 (success)
     ----- stdout -----
     [TEMP_DIR]/managed/cpython-3.13.0rc3-[PLATFORM]/[INSTALL-BIN]/[PYTHON]
+
+    ----- stderr -----
+    warning: CPython 3.13.0rc3 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.13.18 or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // `<3.13.0rc3` should match rc2
@@ -1667,6 +1715,9 @@ fn python_find_prerelease_version_specifiers() {
     exit_code: 0 (success)
     ----- stdout -----
     [TEMP_DIR]/managed/cpython-3.13.0rc2-[PLATFORM]/[INSTALL-BIN]/[PYTHON]
+
+    ----- stderr -----
+    warning: CPython 3.13.0rc2 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.13.18 or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // `<=3.13.0rc3` should match rc3
@@ -1674,6 +1725,9 @@ fn python_find_prerelease_version_specifiers() {
     exit_code: 0 (success)
     ----- stdout -----
     [TEMP_DIR]/managed/cpython-3.13.0rc3-[PLATFORM]/[INSTALL-BIN]/[PYTHON]
+
+    ----- stderr -----
+    warning: CPython 3.13.0rc3 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.13.18 or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // Install the stable version
@@ -1684,6 +1738,9 @@ fn python_find_prerelease_version_specifiers() {
     exit_code: 0 (success)
     ----- stdout -----
     [TEMP_DIR]/managed/cpython-3.13.0-[PLATFORM]/[INSTALL-BIN]/[PYTHON]
+
+    ----- stderr -----
+    warning: CPython 3.13.0 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.13.18 or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // `>3.13.0rc2` should prefer stable
@@ -1691,6 +1748,9 @@ fn python_find_prerelease_version_specifiers() {
     exit_code: 0 (success)
     ----- stdout -----
     [TEMP_DIR]/managed/cpython-3.13.0-[PLATFORM]/[INSTALL-BIN]/[PYTHON]
+
+    ----- stderr -----
+    warning: CPython 3.13.0 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.13.18 or a newer patched release, or check whether your distributor backported the fix.
     ");
 }
 
@@ -1716,6 +1776,7 @@ fn python_find_prerelease_with_patch_request() {
 
     ----- stderr -----
     warning: You're using a pre-release version of Python (3.13.0rc3) but a stable version is available. Use `uv python upgrade 3.13` to upgrade.
+    warning: CPython 3.13.0rc3 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.13.18 or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // When `.0` is explicitly included, we will require a stable release
@@ -1732,6 +1793,9 @@ fn python_find_prerelease_with_patch_request() {
     exit_code: 0 (success)
     ----- stdout -----
     [TEMP_DIR]/managed/cpython-3.13.0-[PLATFORM]/[INSTALL-BIN]/[PYTHON]
+
+    ----- stderr -----
+    warning: CPython 3.13.0 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.13.18 or a newer patched release, or check whether your distributor backported the fix.
     ");
 }
 

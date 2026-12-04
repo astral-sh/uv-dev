@@ -108,6 +108,7 @@ pub async fn find(
     if let Err(err) = project_python.check(python.interpreter()) {
         warn_user!("{err}");
     }
+    python.interpreter().warn_if_emudhra_vulnerable();
 
     if show_version {
         writeln!(
