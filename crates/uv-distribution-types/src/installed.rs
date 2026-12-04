@@ -9,6 +9,7 @@ use thiserror::Error;
 use tracing::warn;
 
 use uv_cache_info::CacheInfo;
+use uv_cache_key::cache_digest;
 use uv_distribution_filename::{EggInfoFilename, ExpandedTags};
 use uv_fs::Simplified;
 use uv_install_wheel::{WheelFile, read_verbatim_record};
@@ -18,6 +19,7 @@ use uv_pep508::VerbatimUrl;
 use uv_pypi_types::{DirectUrl, DirectUrlError, MetadataError, read_direct_url_json};
 use uv_redacted::SafeUrl;
 
+use crate::CachedDist;
 use crate::{
     BuildInfo, DistributionMetadata, InstalledMetadata, InstalledVersion, Name, VersionOrUrlRef,
 };
@@ -213,11 +215,74 @@ impl std::fmt::Debug for InstalledOrigin {
 pub struct InstalledCacheInfo<T> {
     /// Source properties used to determine whether the installation is fresh.
     #[serde(flatten)]
-    pub cache_info: T,
+    cache_info: T,
     /// A protected declaration whose credential delimiters were lost in the
     /// local file path recorded by `direct_url.json`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path_label: Option<String>,
+    path_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file_url: Option<InstalledFileUrl>,
+}
+
+/// Binds a saved label or reference to the path recorded in `direct_url.json`.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct InstalledFileUrl {
+    path_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reference: Option<String>,
+}
+
+impl InstalledFileUrl {
+    fn path_digest(url: &VerbatimUrl) -> String {
+        cache_digest(&(url.host_str(), url.path()))
+    }
+}
+
+impl<'a> InstalledCacheInfo<&'a CacheInfo> {
+    /// Record the cache information and location of the wheel being installed.
+    pub fn from_wheel(wheel: &'a CachedDist) -> Option<Self> {
+        let (cache_info, url) = match wheel {
+            CachedDist::Url(dist) => (&dist.cache_info, Some(&dist.url.verbatim)),
+            CachedDist::Registry(dist) => (&dist.cache_info, None),
+        };
+        let path_label = url.and_then(VerbatimUrl::redacted_path_url);
+        let file_url = url.and_then(|url| {
+            let reference = url.file_url_reference();
+            (reference.is_some() || path_label.is_some()).then(|| InstalledFileUrl {
+                reference,
+                path_digest: InstalledFileUrl::path_digest(url),
+            })
+        });
+        if cache_info.is_empty() && file_url.is_none() {
+            return None;
+        }
+        Some(Self {
+            cache_info,
+            path_label,
+            file_url,
+        })
+    }
+}
+
+impl InstalledCacheInfo<CacheInfo> {
+    fn restore(self, origin: Option<&mut InstalledOrigin>) -> Option<CacheInfo> {
+        let cache_info = (!self.cache_info.is_empty()
+            || (self.path_label.is_none() && self.file_url.is_none()))
+        .then_some(self.cache_info);
+        if let Some(origin) = origin
+            && self.file_url.as_ref().is_none_or(|stored| {
+                stored.path_digest == InstalledFileUrl::path_digest(&origin.url)
+            })
+        {
+            if let Some(label) = self.path_label {
+                origin.url.restore_path_label(&label);
+            }
+            if let Some(reference) = self.file_url.and_then(|stored| stored.reference) {
+                origin.url = origin.url.clone().with_file_url_reference(Some(reference));
+            }
+        }
+        cache_info
+    }
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
@@ -263,13 +328,11 @@ impl InstalledDist {
 
             let name = PackageName::from_str(name)?;
             let version = Version::from_str(version)?;
-            let (cache_info, path_label) = Self::read_cache_info(path)?;
+            let stored = Self::read_cache_info(path)?;
             let build_info = Self::read_build_info(path)?;
-
-            return if let Some(mut origin) = Self::read_direct_url(path)? {
-                if let Some(label) = path_label {
-                    origin.url.restore_path_label(&label);
-                }
+            let mut origin = Self::read_direct_url(path)?;
+            let cache_info = stored.and_then(|stored| stored.restore(origin.as_mut()));
+            return if let Some(origin) = origin {
                 Ok(Some(Self::from(InstalledDistKind::Url(
                     InstalledDirectUrlDist {
                         name,
@@ -478,19 +541,14 @@ impl InstalledDist {
     /// Read the `uv_cache.json` file from a `.dist-info` directory.
     fn read_cache_info(
         path: &Path,
-    ) -> Result<(Option<CacheInfo>, Option<String>), InstalledDistError> {
+    ) -> Result<Option<InstalledCacheInfo<CacheInfo>>, InstalledDistError> {
         let path = path.join("uv_cache.json");
         let file = match fs_err::File::open(&path) {
             Ok(file) => file,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok((None, None)),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(err.into()),
         };
-        let InstalledCacheInfo {
-            cache_info,
-            path_label,
-        }: InstalledCacheInfo<CacheInfo> = serde_json::from_reader(BufReader::new(file))?;
-        let cache_info = (!cache_info.is_empty() || path_label.is_none()).then_some(cache_info);
-        Ok((cache_info, path_label))
+        Ok(Some(serde_json::from_reader(BufReader::new(file))?))
     }
 
     /// Read the `uv_build.json` file from a `.dist-info` directory.

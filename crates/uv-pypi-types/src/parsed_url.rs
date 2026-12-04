@@ -128,6 +128,15 @@ impl Pep508Url for VerbatimParsedUrl {
 }
 
 impl UnnamedRequirementUrl for VerbatimParsedUrl {
+    fn with_parsed_input(self, given: &str, expanded: &str, working_dir: Option<&Path>) -> Self {
+        Self {
+            verbatim: self
+                .verbatim
+                .with_parsed_input(given, expanded, working_dir),
+            ..self
+        }
+    }
+
     fn parse_path(
         path: impl AsRef<Path>,
         working_dir: impl AsRef<Path>,
