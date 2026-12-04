@@ -35,6 +35,7 @@ use uv_macros::{DeserializeUntagged, OptionsMetadata};
 use uv_normalize::{DEV_DEPENDENCIES, DefaultGroups, ExtraName, GroupName, PackageName};
 use uv_options_metadata::{OptionSet, OptionsMetadata, Visit};
 use uv_pep440::{Version, VersionSpecifiers};
+use uv_pep508::DirectoryOrigin;
 use uv_pep508::MarkerTree;
 use uv_pypi_types::{
     ConflictError, Conflicts, DependencyGroups, SchemaConflicts, SupportedEnvironments,
@@ -131,30 +132,46 @@ pub struct PyProjectToml {
     /// The raw unserialized document.
     #[serde(skip)]
     pub raw: Arc<str>,
-    /// The source restored on failure of a transaction that edited this manifest.
+    /// The original source of a manifest during a workspace edit.
     #[serde(skip)]
-    original: Option<Arc<str>>,
+    original: Option<Arc<ManifestSource>>,
 
     /// Used to determine whether a `build-system` section is present.
     #[serde(default, skip_serializing)]
     build_system: Option<serde::de::IgnoredAny>,
 }
 
+#[derive(Debug)]
+struct ManifestSource {
+    text: Arc<str>,
+    directory: Option<Arc<DirectoryOrigin>>,
+}
+
 impl PyProjectToml {
+    pub(crate) fn directory_origin(&self) -> Option<&Arc<DirectoryOrigin>> {
+        self.original.as_ref()?.directory.as_ref()
+    }
+
     /// Parse a provisional edit. Diagnostics must refer to the document the user
     /// will have on disk if the operation rolls back, even after multiple edits.
     pub fn parse_edit(&self, raw: String, path: &Path) -> Result<Self, PyprojectTomlError> {
-        let mut edited = Self::from_string(raw, path)?;
-        edited.original = self
-            .original
-            .clone()
-            .or_else(|| (self.raw != edited.raw).then(|| self.raw.clone()));
+        let mut edited = Self::parse_member(raw, path, self.directory_origin().cloned())?;
+        edited.original = self.original.clone().or_else(|| {
+            (self.raw != edited.raw).then(|| {
+                Arc::new(ManifestSource {
+                    text: self.raw.clone(),
+                    directory: None,
+                })
+            })
+        });
         Ok(edited)
     }
 
     /// The manifest in which a user can locate a declaration after a failed command.
     pub fn diagnostic_source(&self) -> &Arc<str> {
-        self.original.as_ref().unwrap_or(&self.raw)
+        self.original
+            .as_ref()
+            .map_or(&self.raw, |source| &source.text)
     }
 
     /// Return whether this manifest explicitly defines a workspace root.
@@ -210,13 +227,33 @@ impl PyProjectToml {
     }
 
     /// Parse a `PyProjectToml` from a raw TOML string.
-    #[instrument("toml::from_str workspace", skip_all, fields(path = %path.as_ref().display()))]
     pub fn from_string(raw: String, path: impl AsRef<Path>) -> Result<Self, PyprojectTomlError> {
+        Self::parse_member(raw, path.as_ref(), None)
+    }
+
+    /// Name this manifest with the location from which the workspace was discovered.
+    pub fn diagnostic_file(&self, path: &Path) -> SourceFile {
+        let name = self.directory_origin().map_or_else(
+            || path.portable_display().to_string(),
+            |origin| origin.file_label(path),
+        );
+        SourceFile::new(name, self.diagnostic_source().clone())
+    }
+
+    #[instrument("toml::from_str workspace", skip_all, fields(path = %DirectoryOrigin::label_or(origin.as_deref(), path, path.display())))]
+    pub(crate) fn parse_member(
+        raw: String,
+        path: &Path,
+        origin: Option<Arc<DirectoryOrigin>>,
+    ) -> Result<Self, PyprojectTomlError> {
         let pyproject: Self = match toml::from_str(&raw) {
             Ok(pyproject) => pyproject,
             Err(error) => {
-                let document =
-                    SourceFile::new(path.as_ref().user_display().to_string(), raw.as_str());
+                let label = origin.as_ref().map_or_else(
+                    || path.user_display().to_string(),
+                    |origin| origin.file_label(path),
+                );
+                let document = SourceFile::new(label, raw.as_str());
                 // Preserve the more specific source error if both parses would fail.
                 let sources = toml::from_str::<PyProjectTomlSourcesWire>(&raw)
                     .map_err(|error| {
@@ -246,8 +283,16 @@ impl PyProjectToml {
             }
         };
 
+        let raw: Arc<str> = raw.into();
+        let original = origin.map(|origin| {
+            Arc::new(ManifestSource {
+                text: raw.clone(),
+                directory: Some(origin),
+            })
+        });
         Ok(Self {
-            raw: raw.into(),
+            raw,
+            original,
             ..pyproject
         })
     }

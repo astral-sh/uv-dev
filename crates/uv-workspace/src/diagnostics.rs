@@ -3,7 +3,6 @@ use std::ops::Range;
 use std::str::FromStr;
 
 use uv_errors::{Diagnostic, SourceAnnotation, SourceFile, SourceSnippet};
-use uv_fs::Simplified;
 use uv_normalize::PackageName;
 use uv_toml::SourceMap;
 use uv_toml::SourcePathSegment::Key;
@@ -70,15 +69,9 @@ impl ProjectNameRole {
 
 impl ProjectNameSource {
     fn new(member: &WorkspaceMember) -> Self {
+        let path = member.root().join("pyproject.toml");
         Self::from_source(
-            SourceFile::new(
-                member
-                    .root()
-                    .join("pyproject.toml")
-                    .portable_display()
-                    .to_string(),
-                member.pyproject_toml().diagnostic_source().clone(),
-            ),
+            member.pyproject_toml().diagnostic_file(&path),
             &member.project().name,
         )
     }

@@ -6,13 +6,10 @@ use thiserror::Error;
 use uv_auth::CredentialsCache;
 use uv_cache::Cache;
 use uv_configuration::NoSources;
-use uv_distribution_types::{
-    GitDirectorySourceUrl, IndexLocations, Requirement, RequirementSource,
-};
+use uv_distribution_types::{GitDirectorySourceUrl, IndexLocations, Requirement};
 use uv_errors::SourceFile;
 use uv_normalize::{ExtraName, GroupName, PackageName};
 use uv_pep440::{Version, VersionSpecifiers};
-use uv_pep508::VerbatimUrl;
 use uv_pypi_types::{HashDigests, ResolutionMetadata};
 use uv_workspace::dependency_groups::DependencyGroupError;
 use uv_workspace::{WorkspaceCache, WorkspaceError};
@@ -207,15 +204,8 @@ impl Metadata {
 
     /// Associate local dependencies with the directory that supplied their metadata.
     #[must_use]
-    pub(crate) fn with_directory_origin(mut self, source: Option<&VerbatimUrl>) -> Self {
-        if let Some(origin) = source.and_then(VerbatimUrl::directory_origin) {
-            for dependency in self.requirements_mut() {
-                if let RequirementSource::Directory { url, .. } = &mut dependency.source {
-                    url.inherit_directory_origin(&origin);
-                }
-            }
-        }
-
+    pub(crate) fn with_requirement_origins(mut self, workspace_cache: &WorkspaceCache) -> Self {
+        workspace_cache.inherit_requirement_origins(self.requirements_mut());
         self
     }
 

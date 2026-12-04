@@ -9,11 +9,12 @@ use std::fmt;
 use std::fmt::Display;
 use std::hash::BuildHasherDefault;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use uv_distribution_types::RequirementScope;
 
 use glob::{GlobError, MatchOptions, Pattern, PatternError, glob};
 use itertools::Itertools;
+use rustc_hash::FxHashMap;
 use rustc_hash::{FxHashSet, FxHasher};
 use tracing::{debug, trace, warn};
 
@@ -26,7 +27,7 @@ use uv_macros::DebugNoInline;
 use uv_normalize::{DEV_DEPENDENCIES, DefaultGroups, GroupName, PackageName};
 use uv_once_map::OnceMap;
 use uv_pep440::VersionSpecifiers;
-use uv_pep508::{MarkerTree, VerbatimUrl};
+use uv_pep508::{DirectoryOrigin, MarkerTree, RejectedPath, VerbatimUrl};
 use uv_pypi_types::{ConflictError, Conflicts, SupportedEnvironments, VerbatimParsedUrl};
 use uv_static::EnvVars;
 use uv_warnings::warn_user_once;
@@ -167,25 +168,130 @@ struct CachedWorkspace {
 ///   [`MemberDiscovery::Existing`], which discovers the same members when none are missing.
 #[derive(Debug, Default, Clone)]
 pub struct WorkspaceCache {
+    directory: Option<Arc<DirectoryWorkspaces>>,
     /// The root manifest before an edit that requires rediscovering the workspace.
     previous: Option<Arc<Workspace>>,
-    workspaces: Arc<FxOnceMap<PathBuf, CachedWorkspaceResult>>,
+    discoveries: Arc<WorkspaceDiscoveries>,
+}
+
+type WorkspacePaths = FxOnceMap<PathBuf, CachedWorkspaceResult>;
+
+/// Each distinct directory declaration can produce different labels for the same files.
+#[derive(Debug, Default)]
+struct WorkspaceDiscoveries {
+    paths: WorkspacePaths,
+    directories: Mutex<FxHashMap<Arc<DirectoryOrigin>, Arc<DirectoryWorkspaces>>>,
+}
+
+#[derive(Debug)]
+struct DirectoryWorkspaces {
+    origin: Arc<DirectoryOrigin>,
+    paths: WorkspacePaths,
 }
 
 impl WorkspaceCache {
-    /// Retain the root's original source when it is read as the project or as an ancestor.
-    fn parse_manifest(
+    /// Scope workspace metadata to the directory being resolved or built.
+    /// A workspace cached for another declaration can carry its original filename.
+    pub fn with_directory_origin(&self, origin: Option<Arc<DirectoryOrigin>>) -> Cow<'_, Self> {
+        let Some(origin) = origin else {
+            return Cow::Borrowed(self);
+        };
+        if self.directory_origin() == Some(&origin) {
+            return Cow::Borrowed(self);
+        }
+        let directory = self
+            .discoveries
+            .directories
+            .lock()
+            .unwrap()
+            .entry(origin.clone())
+            .or_insert_with(|| {
+                Arc::new(DirectoryWorkspaces {
+                    origin,
+                    paths: WorkspacePaths::default(),
+                })
+            })
+            .clone();
+        Cow::Owned(Self {
+            directory: Some(directory),
+            ..self.clone()
+        })
+    }
+
+    fn directory_origin(&self) -> Option<&Arc<DirectoryOrigin>> {
+        self.directory.as_ref().map(|directory| &directory.origin)
+    }
+
+    fn workspaces(&self) -> &WorkspacePaths {
+        self.directory
+            .as_ref()
+            .map_or(&self.discoveries.paths, |directory| &directory.paths)
+    }
+
+    /// Propagate directory declarations to local requirements in build and runtime metadata.
+    pub fn inherit_requirement_origins<'r>(
+        &self,
+        requirements: impl IntoIterator<Item = &'r mut Requirement>,
+    ) {
+        if self.directory.is_none() {
+            return;
+        }
+        for requirement in requirements {
+            if let RequirementSource::Directory { url, .. } | RequirementSource::Path { url, .. } =
+                &mut requirement.source
+            {
+                self.inherit_url_origin(url);
+            }
+        }
+    }
+
+    /// Associate a local source with the declaration used to discover the workspace.
+    pub fn inherit_url_origin(&self, url: &mut VerbatimUrl) {
+        if let Some(origin) = self.directory_origin() {
+            url.inherit_directory_origin(origin);
+        }
+    }
+
+    /// Retain a filesystem path on an error and use the declared location when displaying it.
+    pub fn rejected_path(&self, path: &Path) -> RejectedPath {
+        RejectedPath::with_origin(path, self.directory_origin().map(AsRef::as_ref))
+    }
+
+    fn display_path<'a>(&'a self, path: &'a impl AsRef<Path>) -> impl Display + 'a {
+        DirectoryOrigin::label_or(
+            self.directory_origin().map(AsRef::as_ref),
+            path.as_ref(),
+            path.simplified_display(),
+        )
+    }
+
+    async fn read_manifest(&self, path: &Path) -> Result<String, WorkspaceError> {
+        let origin = self.directory_origin().map(AsRef::as_ref);
+        read_manifest(path, origin)
+            .await
+            .map_err(|err| manifest_io_error(path, origin, err))
+    }
+
+    /// Parse a manifest with its declared location and the original source of any pending edit.
+    pub fn parse_manifest(
         &self,
         contents: String,
         path: &Path,
     ) -> Result<PyProjectToml, WorkspaceError> {
+        let origin = self.directory_origin();
         let manifest = match self.previous.as_ref() {
             Some(previous) if path.parent() == Some(previous.install_path().as_path()) => {
                 previous.pyproject_toml().parse_edit(contents, path)
             }
-            _ => PyProjectToml::from_string(contents, path),
+            _ => PyProjectToml::parse_member(contents, path, origin.cloned()),
         };
-        manifest.map_err(|err| WorkspaceErrorKind::Toml(path.to_path_buf(), Box::new(err)).into())
+        manifest.map_err(|err| {
+            WorkspaceErrorKind::Toml(
+                RejectedPath::with_origin(path, origin.map(AsRef::as_ref)),
+                Box::new(err),
+            )
+            .into()
+        })
     }
 
     /// Insert a workspace discovery into the cache that may have succeeded or failed.
@@ -209,7 +315,7 @@ impl WorkspaceCache {
                     if has_intermediate_pyproject(&workspace.install_path, &package.root) {
                         continue;
                     }
-                    self.workspaces.done(
+                    self.workspaces().done(
                         package.root.clone(),
                         Ok(CachedWorkspace {
                             workspace: workspace.clone(),
@@ -217,7 +323,7 @@ impl WorkspaceCache {
                         }),
                     );
                 }
-                self.workspaces.done(
+                self.workspaces().done(
                     workspace.install_path.clone(),
                     Ok(CachedWorkspace {
                         workspace,
@@ -226,7 +332,7 @@ impl WorkspaceCache {
                 );
             }
             Err(err) => {
-                self.workspaces.done(install_path.to_path_buf(), Err(err));
+                self.workspaces().done(install_path.to_path_buf(), Err(err));
             }
         }
     }
@@ -239,7 +345,7 @@ impl WorkspaceCache {
         &self,
         workspace_root: &PathBuf,
     ) -> Option<Result<Arc<Workspace>, WorkspaceError>> {
-        self.workspaces
+        self.workspaces()
             .register_or_wait(workspace_root)
             .await
             .map(|result| result.map(|cached| cached.workspace))
@@ -255,8 +361,8 @@ impl WorkspaceCache {
         member_discovery: &MemberDiscovery,
     ) -> Option<CachedWorkspaceResult> {
         match member_discovery {
-            MemberDiscovery::All => self.workspaces.get(path),
-            MemberDiscovery::Existing => match self.workspaces.get(path) {
+            MemberDiscovery::All => self.workspaces().get(path),
+            MemberDiscovery::Existing => match self.workspaces().get(path) {
                 Some(Ok(workspace)) => Some(Ok(workspace)),
                 Some(Err(_)) | None => None,
             },
@@ -270,10 +376,16 @@ impl WorkspaceCache {
     /// Contract: There are no parallel workspace operations, this is the only thread operating on
     /// workspaces.
     fn invalidate_workspace(&self, workspace: &Workspace) {
-        if let Some(Ok(cached)) = self.workspaces.remove(workspace.install_path()) {
-            for member in cached.workspace.packages.values() {
-                self.workspaces.remove(&member.root);
+        let invalidate = |paths: &WorkspacePaths| {
+            if let Some(Ok(cached)) = paths.remove(workspace.install_path()) {
+                for member in cached.workspace.packages.values() {
+                    paths.remove(&member.root);
+                }
             }
+        };
+        invalidate(&self.discoveries.paths);
+        for directory in self.discoveries.directories.lock().unwrap().values() {
+            invalidate(&directory.paths);
         }
     }
 }
@@ -307,8 +419,8 @@ impl WorkspaceError {
         Self {
             kind: Arc::new(WorkspaceErrorKind::DuplicatePackage {
                 name: first.project.name.clone(),
-                first: first.root.clone(),
-                second: second.root.clone(),
+                first: first.diagnostic_path(first.root()),
+                second: second.diagnostic_path(second.root()),
             }),
             diagnostic: Some(Arc::new(DuplicatePackageDiagnostic::new(first, second))),
         }
@@ -329,6 +441,32 @@ impl WorkspaceError {
         self.diagnostic
             .as_deref()
             .map(DuplicatePackageDiagnostic::diagnostic)
+    }
+}
+
+async fn read_manifest(path: &Path, origin: Option<&DirectoryOrigin>) -> std::io::Result<String> {
+    if origin.is_some() {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "The derived path can contain credentials"
+        )]
+        tokio::fs::read_to_string(path).await
+    } else {
+        fs_err::tokio::read_to_string(path).await
+    }
+}
+
+fn manifest_io_error(
+    path: &Path,
+    origin: Option<&DirectoryOrigin>,
+    err: std::io::Error,
+) -> WorkspaceError {
+    match origin {
+        Some(origin) => {
+            WorkspaceErrorKind::ReadManifest(RejectedPath::with_origin(path, Some(origin)), err)
+                .into()
+        }
+        None => err.into(),
     }
 }
 
@@ -368,22 +506,22 @@ pub enum WorkspaceErrorKind {
     #[error("No `pyproject.toml` found in current directory or any parent directory")]
     MissingPyprojectToml,
     #[error("Workspace member `{}` is missing a `pyproject.toml` (matches: `{}`)", _0.simplified_display(), _1)]
-    MissingPyprojectTomlMember(PathBuf, String),
+    MissingPyprojectTomlMember(RejectedPath, String),
     #[error("No `project` table found in: {}", _0.simplified_display())]
-    MissingProject(PathBuf),
+    MissingProject(RejectedPath),
     #[error("No workspace found for: {}", _0.simplified_display())]
     MissingWorkspace(PathBuf),
     #[error("The project is marked as unmanaged: {}", _0.simplified_display())]
-    NonWorkspace(PathBuf),
+    NonWorkspace(RejectedPath),
     #[error("Nested workspaces are not supported, but workspace member has a `tool.uv.workspace` table: {}", _0.simplified_display())]
-    NestedWorkspace(PathBuf),
+    NestedWorkspace(RejectedPath),
     #[error("The workspace does not have a member {}: {}", _0, _1.simplified_display())]
     NoSuchMember(PackageName, PathBuf),
     #[error("Two workspace members are both named `{name}`: `{}` and `{}`", first.simplified_display(), second.simplified_display())]
     DuplicatePackage {
         name: PackageName,
-        first: PathBuf,
-        second: PathBuf,
+        first: RejectedPath,
+        second: RejectedPath,
     },
     #[error("`pyproject.toml` section is declared as dynamic, but must be static: `{0}`")]
     DynamicNotAllowed(&'static str),
@@ -399,8 +537,10 @@ pub enum WorkspaceErrorKind {
     GlobWalk(String, #[source] GlobError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    #[error("Failed to read: {0}")]
+    ReadManifest(RejectedPath, #[source] std::io::Error),
     #[error("Failed to parse: {}", _0.user_display())]
-    Toml(PathBuf, #[source] Box<PyprojectTomlError>),
+    Toml(RejectedPath, #[source] Box<PyprojectTomlError>),
     #[error(transparent)]
     Conflicts(#[from] ConflictError),
     // On Windows and Unix, this is not a regular IO failure, but requires e.g. `current_dir` to
@@ -543,7 +683,7 @@ impl Workspace {
         }
 
         let pyproject_path = project_path.join("pyproject.toml");
-        let contents = fs_err::tokio::read_to_string(&pyproject_path).await?;
+        let contents = workspace_cache.read_manifest(&pyproject_path).await?;
         let pyproject_toml = workspace_cache.parse_manifest(contents, &pyproject_path)?;
 
         // Check if the project is explicitly marked as unmanaged.
@@ -556,10 +696,10 @@ impl Workspace {
         {
             debug!(
                 "Project `{}` is marked as unmanaged",
-                project_path.simplified_display()
+                workspace_cache.display_path(&project_path)
             );
             return Err(WorkspaceError::from(WorkspaceErrorKind::NonWorkspace(
-                project_path,
+                workspace_cache.rejected_path(&project_path),
             )));
         }
 
@@ -584,7 +724,7 @@ impl Workspace {
             } else if pyproject_toml.project.is_none() {
                 // Without a project, it can't be an implicit root
                 return Err(WorkspaceError::from(WorkspaceErrorKind::MissingProject(
-                    pyproject_path,
+                    workspace_cache.rejected_path(&pyproject_path),
                 )));
             } else if let Some(workspace) =
                 find_workspace(&project_path, options, cache, workspace_cache).await?
@@ -613,7 +753,7 @@ impl Workspace {
 
         debug!(
             "Found workspace root: {}",
-            workspace_root.simplified_display()
+            workspace_cache.display_path(&workspace_root)
         );
 
         // Unlike in `ProjectWorkspace` discovery, we might be in a non-project root without
@@ -634,6 +774,7 @@ impl Workspace {
             current_project,
             options,
             cache,
+            workspace_cache,
         )
         .await;
         if options.members == MemberDiscovery::All {
@@ -740,7 +881,7 @@ impl Workspace {
     /// Returns the set of all workspace members.
     pub fn members_requirements(&self) -> impl Iterator<Item = Requirement> + '_ {
         self.packages.iter().filter_map(|(name, member)| {
-            let url = VerbatimUrl::from_absolute_path(&member.root).expect("path is valid URL");
+            let url = member.url();
             Some(Requirement {
                 name: member.pyproject_toml.project.as_ref()?.name.clone(),
                 extras: Box::new([]),
@@ -857,7 +998,7 @@ impl Workspace {
     /// Returns the set of all workspace member dependency groups.
     pub fn group_requirements(&self) -> impl Iterator<Item = Requirement> + '_ {
         self.packages.iter().filter_map(|(name, member)| {
-            let url = VerbatimUrl::from_absolute_path(&member.root).expect("path is valid URL");
+            let url = member.url();
 
             let groups = {
                 let mut groups = member
@@ -1193,10 +1334,11 @@ impl Workspace {
         current_project: Option<WorkspaceMember>,
         options: &DiscoveryOptions,
         cache: &Cache,
+        workspace_cache: &WorkspaceCache,
     ) -> Result<Arc<Self>, WorkspaceError> {
         trace!(
             "Discovering workspace members for: {}",
-            &workspace_root.simplified_display()
+            workspace_cache.display_path(&workspace_root)
         );
         let workspace_members = Self::collect_members_only(
             &workspace_root,
@@ -1204,6 +1346,7 @@ impl Workspace {
             &workspace_pyproject_toml,
             options,
             cache,
+            workspace_cache,
         )
         .await?;
         let mut workspace_members = Arc::new(workspace_members);
@@ -1218,7 +1361,7 @@ impl Workspace {
             );
             debug!(
                 "Adding current workspace member: {}",
-                root_member.root.simplified_display()
+                workspace_cache.display_path(&root_member.root)
             );
 
             Arc::make_mut(&mut workspace_members)
@@ -1255,7 +1398,15 @@ impl Workspace {
                     .as_ref()
                     .and_then(|tool| tool.uv.as_ref())
                     .and_then(|uv| uv.dev_dependencies.as_ref())
-                    .map(|_| format!("`{}`", member.root().join("pyproject.toml").user_display()))
+                    .map(|_| {
+                        let path = member.root().join("pyproject.toml");
+                        let label = DirectoryOrigin::label_or(
+                            member.pyproject_toml.directory_origin().map(AsRef::as_ref),
+                            &path,
+                            path.user_display(),
+                        );
+                        format!("`{label}`")
+                    })
             })
             .join(", ");
         if !dev_dependencies_members.is_empty() {
@@ -1282,6 +1433,7 @@ impl Workspace {
         workspace_pyproject_toml: &PyProjectToml,
         options: &DiscoveryOptions,
         cache: &Cache,
+        workspace_cache: &WorkspaceCache,
     ) -> Result<BTreeMap<PackageName, WorkspaceMember>, WorkspaceError> {
         let mut workspace_members = BTreeMap::new();
         // Avoid reading a `pyproject.toml` more than once.
@@ -1306,7 +1458,7 @@ impl Workspace {
         if let Some(project) = &workspace_pyproject_toml.project {
             debug!(
                 "Adding root workspace member: {}",
-                workspace_root.simplified_display()
+                workspace_cache.display_path(&workspace_root)
             );
 
             seen.insert(workspace_root.clone());
@@ -1338,14 +1490,17 @@ impl Workspace {
             {
                 let member_root = member_root
                     .map_err(|err| WorkspaceErrorKind::GlobWalk(absolute_glob.clone(), err))?;
+                let origin = workspace_cache.directory_origin().map(AsRef::as_ref);
+                let name = DirectoryOrigin::label_or(
+                    origin,
+                    &member_root,
+                    member_root.simplified_display(),
+                );
                 if external_cache_root
                     .as_ref()
                     .is_some_and(|cache_root| member_root.starts_with(cache_root))
                 {
-                    debug!(
-                        "Ignoring cache directory while discovering workspace members: {}",
-                        member_root.simplified_display()
-                    );
+                    debug!("Ignoring cache directory while discovering workspace members: {name}");
                     continue;
                 }
                 if !seen.insert(member_root.clone()) {
@@ -1361,10 +1516,7 @@ impl Workspace {
                     MemberDiscovery::Ignore(ignore) => ignore.contains(member_root.as_path()),
                 };
                 if skip {
-                    debug!(
-                        "Ignoring workspace member: {}",
-                        member_root.simplified_display()
-                    );
+                    debug!("Ignoring workspace member: {name}");
                     continue;
                 }
 
@@ -1377,42 +1529,42 @@ impl Workspace {
                     .map_err(WorkspaceError::clone)?
                     .matches(&member_root)
                 {
-                    debug!(
-                        "Ignoring workspace member: {}",
-                        member_root.simplified_display()
-                    );
+                    debug!("Ignoring workspace member: {name}");
                     continue;
                 }
 
                 trace!(
                     "Processing workspace member: {}",
-                    member_root.user_display()
+                    DirectoryOrigin::label_or(origin, &member_root, member_root.user_display())
                 );
 
                 // Read the member `pyproject.toml`.
                 let pyproject_path = member_root.join("pyproject.toml");
-                let contents = match fs_err::tokio::read_to_string(&pyproject_path).await {
+                let contents = match read_manifest(&pyproject_path, origin).await {
                     Ok(contents) => contents,
                     Err(err) => {
-                        let metadata = match fs_err::metadata(&member_root) {
+                        let metadata = if origin.is_some() {
+                            #[expect(
+                                clippy::disallowed_methods,
+                                reason = "The derived path can contain credentials"
+                            )]
+                            std::fs::metadata(&member_root)
+                        } else {
+                            fs_err::metadata(&member_root)
+                        };
+                        let metadata = match metadata {
                             Ok(metadata) => metadata,
                             Err(err)
                                 if matches!(options.members, MemberDiscovery::Existing)
                                     && err.kind() == std::io::ErrorKind::NotFound =>
                             {
-                                debug!(
-                                    "Ignoring missing workspace member: {}",
-                                    member_root.simplified_display()
-                                );
+                                debug!("Ignoring missing workspace member: {name}");
                                 continue;
                             }
-                            Err(err) => return Err(err.into()),
+                            Err(err) => return Err(manifest_io_error(&member_root, origin, err)),
                         };
                         if !metadata.is_dir() {
-                            warn!(
-                                "Ignoring non-directory workspace member: {}",
-                                member_root.simplified_display()
-                            );
+                            warn!("Ignoring non-directory workspace member: {name}");
                             continue;
                         }
 
@@ -1423,10 +1575,7 @@ impl Workspace {
                                 .file_name()
                                 .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))
                             {
-                                debug!(
-                                    "Ignoring hidden workspace member: {}",
-                                    member_root.simplified_display()
-                                );
+                                debug!("Ignoring hidden workspace member: {name}");
                                 continue;
                             }
 
@@ -1434,36 +1583,34 @@ impl Workspace {
                             // (e.g., `__pycache__`), skip it.
                             if has_only_gitignored_files(&member_root) {
                                 debug!(
-                                    "Ignoring workspace member with only gitignored files: {}",
-                                    member_root.simplified_display()
+                                    "Ignoring workspace member with only gitignored files: {name}"
                                 );
                                 continue;
                             }
 
                             if matches!(options.members, MemberDiscovery::Existing) {
-                                debug!(
-                                    "Ignoring missing workspace member: {}",
-                                    member_root.simplified_display()
-                                );
+                                debug!("Ignoring missing workspace member: {name}");
                                 continue;
                             }
 
+                            let pattern = match origin {
+                                Some(origin) => {
+                                    origin.reference_label(workspace_root, member_glob.as_str())
+                                }
+                                None => member_glob.as_str().to_string(),
+                            };
                             return Err(WorkspaceError::from(
                                 WorkspaceErrorKind::MissingPyprojectTomlMember(
-                                    member_root,
-                                    member_glob.to_string(),
+                                    RejectedPath::with_origin(member_root, origin),
+                                    pattern,
                                 ),
                             ));
                         }
 
-                        return Err(err.into());
+                        return Err(manifest_io_error(&pyproject_path, origin, err));
                     }
                 };
-                let pyproject_toml = PyProjectToml::from_string(contents, &pyproject_path)
-                    .map_err(|err| {
-                        WorkspaceErrorKind::Toml(pyproject_path.clone(), Box::new(err))
-                    })?;
-
+                let pyproject_toml = workspace_cache.parse_manifest(contents, &pyproject_path)?;
                 // Check if the current project is explicitly marked as unmanaged.
                 if pyproject_toml
                     .tool
@@ -1480,7 +1627,7 @@ impl Workspace {
                     } else {
                         debug!(
                             "Workspace member at `{}` is marked as unmanaged; omitting from workspace members",
-                            member_root.simplified_display()
+                            name
                         );
                     }
                     continue;
@@ -1489,14 +1636,11 @@ impl Workspace {
                 // Extract the package name.
                 let Some(project) = pyproject_toml.project.clone() else {
                     return Err(WorkspaceError::from(WorkspaceErrorKind::MissingProject(
-                        pyproject_path,
+                        RejectedPath::with_origin(pyproject_path, origin),
                     )));
                 };
 
-                debug!(
-                    "Adding discovered workspace member: {}",
-                    member_root.simplified_display()
-                );
+                debug!("Adding discovered workspace member: {name}");
 
                 let member = WorkspaceMember {
                     root: member_root,
@@ -1526,7 +1670,7 @@ impl Workspace {
                     .is_some()
             {
                 return Err(WorkspaceError::from(WorkspaceErrorKind::NestedWorkspace(
-                    member.root.clone(),
+                    member.diagnostic_path(member.root()),
                 )));
             }
         }
@@ -1548,6 +1692,21 @@ pub struct WorkspaceMember {
 }
 
 impl WorkspaceMember {
+    fn diagnostic_path(&self, path: impl Into<PathBuf>) -> RejectedPath {
+        RejectedPath::with_origin(
+            path,
+            self.pyproject_toml.directory_origin().map(AsRef::as_ref),
+        )
+    }
+
+    fn url(&self) -> VerbatimUrl {
+        let mut url = VerbatimUrl::from_absolute_path(&self.root).expect("path is valid URL");
+        if let Some(origin) = self.pyproject_toml.directory_origin() {
+            url.inherit_directory_origin(origin);
+        }
+        url
+    }
+
     /// The path to the project root.
     pub fn root(&self) -> &PathBuf {
         &self.root
@@ -1709,7 +1868,10 @@ impl ProjectWorkspace {
             .find(|path| path.join("pyproject.toml").is_file())
             .ok_or_else(|| WorkspaceErrorKind::MissingPyprojectToml)?;
 
-        debug!("Found project root: {}", project_root.simplified_display());
+        debug!(
+            "Found project root: {}",
+            workspace_cache.display_path(&project_root)
+        );
 
         Self::from_project_root(project_root, options, cache, workspace_cache).await
     }
@@ -1728,14 +1890,13 @@ impl ProjectWorkspace {
         // Read the current `pyproject.toml`.
         let pyproject_path = project_root.join("pyproject.toml");
 
-        let contents = fs_err::tokio::read_to_string(&pyproject_path).await?;
+        let contents = workspace_cache.read_manifest(&pyproject_path).await?;
         let pyproject_toml = workspace_cache.parse_manifest(contents, &pyproject_path)?;
 
         // It must have a `[project]` table.
-        let project = pyproject_toml
-            .project
-            .clone()
-            .ok_or_else(|| WorkspaceErrorKind::MissingProject(pyproject_path))?;
+        let project = pyproject_toml.project.clone().ok_or_else(|| {
+            WorkspaceErrorKind::MissingProject(workspace_cache.rejected_path(&pyproject_path))
+        })?;
 
         Self::from_project(
             project_root,
@@ -1853,7 +2014,7 @@ impl ProjectWorkspace {
         {
             debug!("Project `{}` is marked as unmanaged", project.name);
             return Err(WorkspaceError::from(WorkspaceErrorKind::NonWorkspace(
-                project_path.to_path_buf(),
+                workspace_cache.rejected_path(&project_path),
             )));
         }
 
@@ -1938,7 +2099,7 @@ impl ProjectWorkspace {
 
         debug!(
             "Found workspace root: {}",
-            workspace_root.simplified_display()
+            workspace_cache.display_path(&workspace_root)
         );
 
         let result = Workspace::build(
@@ -1948,6 +2109,7 @@ impl ProjectWorkspace {
             Some(current_project),
             options,
             cache,
+            workspace_cache,
         )
         .await;
         if options.members == MemberDiscovery::All {
@@ -1986,7 +2148,7 @@ async fn find_workspace(
     {
         debug!(
             "Project is contained in cache directory: {}",
-            project_root.simplified_display()
+            workspace_cache.display_path(&project_root)
         );
         return Ok(None);
     }
@@ -2010,11 +2172,11 @@ async fn find_workspace(
         }
         trace!(
             "Found `pyproject.toml` at: {}",
-            pyproject_path.simplified_display()
+            workspace_cache.display_path(&pyproject_path)
         );
 
         // Read the `pyproject.toml`.
-        let contents = fs_err::tokio::read_to_string(&pyproject_path).await?;
+        let contents = workspace_cache.read_manifest(&pyproject_path).await?;
         let pyproject_toml = workspace_cache.parse_manifest(contents, &pyproject_path)?;
 
         return if let Some(workspace) = pyproject_toml
@@ -2026,7 +2188,7 @@ async fn find_workspace(
             if !is_included_in_workspace(project_root, workspace_root, workspace)? {
                 debug!(
                     "Found workspace root `{}`, but project is not included",
-                    workspace_root.simplified_display()
+                    workspace_cache.display_path(&workspace_root)
                 );
                 return Ok(None);
             }
@@ -2034,7 +2196,7 @@ async fn find_workspace(
             if is_excluded_from_workspace(project_root, workspace_root, workspace)? {
                 debug!(
                     "Found workspace root `{}`, but project is excluded",
-                    workspace_root.simplified_display()
+                    workspace_cache.display_path(&workspace_root)
                 );
                 return Ok(None);
             }
@@ -2066,14 +2228,14 @@ async fn find_workspace(
             // contained in.
             debug!(
                 "Project is contained in non-workspace project: {}",
-                workspace_root.simplified_display()
+                workspace_cache.display_path(&workspace_root)
             );
             Ok(None)
         } else {
             // We require that a `project.toml` file either declares a workspace or a project.
             warn!(
                 "`pyproject.toml` does not contain a `project` table: {}",
-                pyproject_path.simplified_display()
+                workspace_cache.display_path(&pyproject_path)
             );
             Ok(None)
         };
@@ -2263,7 +2425,10 @@ impl VirtualProject {
             .find(|path| path.join("pyproject.toml").is_file())
             .ok_or(WorkspaceErrorKind::MissingPyprojectToml)?;
 
-        debug!("Found project root: {}", project_root.simplified_display());
+        debug!(
+            "Found project root: {}",
+            workspace_cache.display_path(&project_root)
+        );
 
         // Fast path: The workspace is already cached.
         if let Some(cached) = workspace_cache.get(project_root, &options.members) {
@@ -2282,7 +2447,7 @@ impl VirtualProject {
 
         // Read the current `pyproject.toml`.
         let pyproject_path = project_root.join("pyproject.toml");
-        let contents = fs_err::tokio::read_to_string(&pyproject_path).await?;
+        let contents = workspace_cache.read_manifest(&pyproject_path).await?;
         let pyproject_toml = workspace_cache.parse_manifest(contents, &pyproject_path)?;
 
         if let Some(project) = pyproject_toml.project.as_ref() {
@@ -2316,6 +2481,7 @@ impl VirtualProject {
                 None,
                 options,
                 cache,
+                workspace_cache,
             )
             .await;
             if options.members == MemberDiscovery::All {
@@ -2336,6 +2502,7 @@ impl VirtualProject {
                 None,
                 options,
                 cache,
+                workspace_cache,
             )
             .await;
             if options.members == MemberDiscovery::All {
@@ -2978,6 +3145,38 @@ mod tests {
             &PackageName::from_str("albatross")?
         );
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn workspace_cache_reuses_discovery_for_a_directory_declaration() -> Result<()> {
+        let root = tempfile::TempDir::new()?;
+        let path = ChildPath::new(root.path()).child("user:secret@example.org");
+        path.child("pyproject.toml")
+            .write_str("[project]\nname = 'example'\nversion = '1'\n")?;
+        let url = uv_pep508::VerbatimUrl::from_path(path.path(), root.path())?
+            .with_given("file://user:secret@example.org");
+        let cache = Cache::from_path(root.path().join("cache"));
+        let discoveries = WorkspaceCache::default();
+        let discover = async |origin| {
+            Workspace::discover(
+                path.path(),
+                &DiscoveryOptions::default(),
+                &cache,
+                &discoveries.with_directory_origin(origin),
+            )
+            .await
+        };
+
+        let plain = discover(None).await?;
+        let declared = discover(url.directory_origin()).await?;
+        assert!(!Arc::ptr_eq(&plain, &declared));
+        let again = discover(url.directory_origin()).await?;
+        assert!(Arc::ptr_eq(&declared, &again));
+
+        discoveries.invalidate_workspace(&plain);
+        let reread = discover(url.directory_origin()).await?;
+        assert!(!Arc::ptr_eq(&declared, &reread));
         Ok(())
     }
 

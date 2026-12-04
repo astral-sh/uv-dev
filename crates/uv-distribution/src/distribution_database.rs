@@ -806,12 +806,17 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             .boxed_local()
             .await?;
 
+        let workspace_cache = self
+            .build_context
+            .workspace_cache()
+            .with_directory_origin(source.directory_origin());
+
         // This also handles external dependencies, so force relative paths by default.
         // For explicit inputs and current project/workspace metadata, this is later overridden with
         // `with_force_relative(false)` to respect the user's relative/absolute path preference.
         Ok(ArchiveMetadata {
             metadata: metadata
-                .with_directory_origin(source.directory_url())
+                .with_requirement_origins(&workspace_cache)
                 .with_force_relative(true),
             hashes,
         })
