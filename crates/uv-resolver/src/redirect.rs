@@ -1,7 +1,5 @@
 use std::borrow::Cow;
-use std::path::Path;
 
-use uv_fs::CWD;
 use uv_git::GitResolver;
 use uv_pep508::{VerbatimUrl, expand_env_vars};
 use uv_pypi_types::{ParsedGitDirectoryUrl, ParsedGitPathUrl, ParsedUrl, VerbatimParsedUrl};
@@ -64,7 +62,12 @@ fn apply_redirect(url: &VerbatimUrl, redirect: SafeUrl) -> VerbatimUrl {
     let Some(given) = url.given() else {
         return redirect;
     };
-    let Some((_, commit)) = redirect.raw().path().rsplit_once('@') else {
+    let Some((target, commit)) = redirect
+        .as_str()
+        .split(['?', '#'])
+        .next()
+        .and_then(|url| url.rsplit_once('@'))
+    else {
         return redirect;
     };
     let implicit_git = redirect.scheme().strip_prefix("git+") == Some(url.scheme());
@@ -102,7 +105,10 @@ fn apply_redirect(url: &VerbatimUrl, redirect: SafeUrl) -> VerbatimUrl {
         _ => Cow::Borrowed(fragment),
     };
     let given = if implicit_file {
-        format!("{}@{commit}{fragment}", local_git_template(repository))
+        format!(
+            "{}@{commit}{fragment}",
+            local_git_template(repository, target)
+        )
     } else if implicit_git {
         format!("git+{repository}@{commit}{fragment}")
     } else {
@@ -129,26 +135,29 @@ fn split_suffix(given: &str, separator: char) -> (&str, &str) {
     given.split_at(end)
 }
 
-/// Keep variable references in a local Git source. File requirements permit a
-/// literal question mark in the filename, which needs encoding in a Git URL.
-fn local_git_template(repository: &str) -> String {
+/// Anchor a template to the resolved repository. A relative file requirement
+/// can come from a dependency declared outside the working directory.
+fn local_git_template(repository: &str, target: &str) -> String {
+    // A question mark in a file requirement belongs to the filename.
     let repository = repository.replace('?', "%3F");
-    let path = repository
-        .strip_prefix("file://")
-        .or_else(|| repository.strip_prefix("file:"))
-        .unwrap_or(&repository);
-    let expanded = expand_env_vars(path);
-    if expanded.starts_with("file:") {
-        format!("git+{path}")
-    } else if expanded.starts_with('/') || repository.starts_with("file://localhost/") {
-        format!("git+file://{path}")
-    } else if Path::new(expanded.as_ref()).is_absolute() {
-        format!("git+file:///{path}")
-    } else {
-        let directory =
-            SafeUrl::from_directory_path(CWD.as_path()).expect("absolute working directory");
-        format!("git+{directory}{path}")
+    let Some(index) = repository.find("${") else {
+        return target.to_string();
+    };
+    let tail = &repository[index..];
+    let expanded = expand_env_vars(tail);
+    // Encode the expansion as path text to locate the variable in the
+    // absolute URL. A prefix retains any leading slash in the expansion.
+    if let Ok(url) = SafeUrl::parse(&format!("file:///_{expanded}"))
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && let Some(suffix) = url.path().strip_prefix("/_")
+        && let Some(prefix) = target.strip_suffix(suffix)
+    {
+        return format!("{prefix}{tail}");
     }
+    // A variable can supply the entire file URL. The requirements writer
+    // checks that the expansion refers to the pinned source.
+    format!("git+{repository}")
 }
 
 #[cfg(test)]
@@ -157,19 +166,6 @@ mod tests {
     use uv_redacted::SafeUrl;
 
     use crate::redirect::apply_redirect;
-
-    #[test]
-    fn pin_repository_without_query() -> Result<(), VerbatimUrlError> {
-        let url =
-            VerbatimUrl::parse_url("git+https://example.org/repo?key=value#subdirectory=src")?
-                .with_given("git+https://example.org/repo?key=${KEY}#subdirectory=src");
-        let redirect = SafeUrl::parse("git+https://example.org/repo@abc#subdirectory=src")?;
-        assert_eq!(
-            apply_redirect(&url, redirect).given(),
-            Some("git+https://example.org/repo@abc#subdirectory=src")
-        );
-        Ok(())
-    }
 
     #[test]
     fn test_apply_redirect() -> Result<(), VerbatimUrlError> {
@@ -227,6 +223,19 @@ mod tests {
 
         assert_eq!(apply_redirect(&verbatim, redirect), expected);
 
+        Ok(())
+    }
+
+    #[test]
+    fn pin_repository_without_query() -> Result<(), VerbatimUrlError> {
+        let url =
+            VerbatimUrl::parse_url("git+https://example.org/repo?key=value#subdirectory=src")?
+                .with_given("git+https://example.org/repo?key=${KEY}#subdirectory=src");
+        let redirect = SafeUrl::parse("git+https://example.org/repo@abc#subdirectory=src")?;
+        assert_eq!(
+            apply_redirect(&url, redirect).given(),
+            Some("git+https://example.org/repo@abc#subdirectory=src")
+        );
         Ok(())
     }
 }

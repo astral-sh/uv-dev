@@ -17,7 +17,7 @@ use std::thread;
 use anyhow::Result;
 #[cfg(all(feature = "test-git", feature = "test-universal"))]
 use anyhow::{Context, anyhow};
-#[cfg(feature = "test-universal")]
+#[cfg(any(feature = "test-universal", all(feature = "test-git", unix)))]
 use assert_cmd::assert::OutputAssertExt;
 use assert_fs::prelude::*;
 use fs_err::{File, read};
@@ -15101,12 +15101,12 @@ fn compile_implicit_git_file() -> Result<()> {
         .assert()
         .success();
     let requirements = context.temp_dir.child("requirements.in");
-    requirements.write_str("example @ file://${PROJECT_ROOT}/repo?name.git")?;
+    requirements.write_str("example @ file://${HOST}${PROJECT_ROOT}/repo?name.git")?;
     uv_snapshot!(context.filters(), context.pip_compile()
-        .arg("requirements.in").arg("--no-header").arg("--no-annotate"), @"
+        .env("HOST", "localhost").arg("requirements.in").arg("--no-header").arg("--no-annotate"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    example @ git+file://${PROJECT_ROOT}/repo%3Fname.git@[COMMIT]
+    example @ git+file://${HOST}${PROJECT_ROOT}/repo%3Fname.git@[COMMIT]
 
     ----- stderr -----
     Resolved 1 package in [TIME]

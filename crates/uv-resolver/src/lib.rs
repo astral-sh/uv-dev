@@ -6,7 +6,9 @@ pub use preferences::{Preference, PreferenceError, Preferences};
 pub use prioritized_distribution::{HashComparison, PrioritizedDist, SourceDistCompatibility};
 pub use pubgrub::PubGrubHint;
 pub use python_requirement::PythonRequirement;
-pub use resolution::{ConflictingDistributionError, DisplayResolutionGraph, ResolverOutput};
+pub use resolution::{
+    ConflictingDistributionError, DisplayResolutionGraph, ResolverOutput, UnpinnableGitRequirement,
+};
 pub use resolver::{
     DefaultResolverProvider, InMemoryIndex, MetadataResponse, PackageVersionsResult,
     Reporter as ResolverReporter, Resolver, ResolverEnvironment, ResolverProvider,

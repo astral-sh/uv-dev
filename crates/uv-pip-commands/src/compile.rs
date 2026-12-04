@@ -21,9 +21,9 @@ use uv_configuration::{KeyringProviderType, TargetTriple};
 use uv_dispatch::{BuildDispatch, SharedState};
 use uv_distribution::LoweredExtraBuildDependencies;
 use uv_distribution_types::{
-    ConfigSettings, DependencyMetadata, DistributionMetadata, ExtraBuildVariables, HashCollection,
-    Index, IndexLocations, MinimumLibcVersion, NameRequirementSpecification, Origin,
-    PackageConfigSettings, Requirement, RequiresPython, Verbatim, VersionOrUrlRef,
+    ConfigSettings, DependencyMetadata, ExtraBuildVariables, HashCollection, Index, IndexLocations,
+    MinimumLibcVersion, NameRequirementSpecification, Origin, PackageConfigSettings, Requirement,
+    RequiresPython, Verbatim,
 };
 use uv_fs::{CWD, Simplified};
 use uv_git::ResolvedRepositoryReference;
@@ -31,9 +31,8 @@ use uv_install_wheel::LinkMode;
 use uv_lock::PylockToml;
 use uv_normalize::PackageName;
 use uv_pep440::Version;
-use uv_pep508::{VerbatimUrl, expand_env_vars};
 use uv_preview::{Preview, PreviewFeature};
-use uv_pypi_types::{Conflicts, ParsedUrl, SupportedEnvironments};
+use uv_pypi_types::{Conflicts, SupportedEnvironments};
 use uv_python_discovery::PythonInstallation;
 use uv_python_interpreter::PythonEnvironment;
 use uv_python_types::{
@@ -46,7 +45,7 @@ use uv_requirements::{
 use uv_resolver::{
     AnnotationStyle, DependencyMode, DisplayResolutionGraph, ExcludeNewer, FlatIndex, ForkStrategy,
     InMemoryIndex, OptionsBuilder, Prerelease, PythonRequirement, ResolutionMode,
-    ResolverEnvironment, ResolverOutput,
+    ResolverEnvironment,
 };
 use uv_settings::PythonInstallMirrors;
 use uv_static::EnvVars;
@@ -64,6 +63,11 @@ use uv_resolve_operations::locked_requirements::{
 };
 use uv_resolve_operations::loggers::DefaultResolveLogger;
 use uv_resolve_operations::{resolution_markers, resolution_tags};
+
+enum CompileOutput<'a> {
+    RequirementsTxt(DisplayResolutionGraph<'a>),
+    PylockToml,
+}
 
 /// Resolve a set of requirements into a set of pinned versions.
 #[expect(clippy::fn_params_excessive_bools)]
@@ -614,9 +618,23 @@ pub async fn pip_compile(
         resolution.retain_allowed_distribution_hashes(&build_options);
     }
 
-    if matches!(format, PipCompileFormat::RequirementsTxt) {
-        validate_git_templates(&resolution, &no_emit_packages)?;
-    }
+    // Prepare the requirements renderer before publishing any output.
+    let output = match format {
+        PipCompileFormat::RequirementsTxt => {
+            CompileOutput::RequirementsTxt(DisplayResolutionGraph::new(
+                &resolution,
+                &resolver_env,
+                &no_emit_packages,
+                generate_hashes,
+                include_extras,
+                include_markers || universal,
+                include_annotations,
+                include_index_annotation,
+                annotation_style,
+            )?)
+        }
+        PipCompileFormat::PylockToml => CompileOutput::PylockToml,
+    };
 
     // Write the resolved dependencies to the output channel.
     let mut writer = OutputWriter::new(!quiet || output_file.is_none(), output_file);
@@ -642,8 +660,8 @@ pub async fn pip_compile(
         )?;
     }
 
-    match format {
-        PipCompileFormat::RequirementsTxt => {
+    match output {
+        CompileOutput::RequirementsTxt(requirements) => {
             if include_marker_expression {
                 if let Some(marker_env) = resolver_env.marker_environment() {
                     let relevant_markers =
@@ -719,23 +737,9 @@ pub async fn pip_compile(
                 writeln!(writer)?;
             }
 
-            write!(
-                writer,
-                "{}",
-                DisplayResolutionGraph::new(
-                    &resolution,
-                    &resolver_env,
-                    &no_emit_packages,
-                    generate_hashes,
-                    include_extras,
-                    include_markers || universal,
-                    include_annotations,
-                    include_index_annotation,
-                    annotation_style,
-                )
-            )?;
+            write!(writer, "{requirements}")?;
         }
-        PipCompileFormat::PylockToml => {
+        CompileOutput::PylockToml => {
             if include_marker_expression {
                 warn_user!(
                     "The `--emit-marker-expression` option is not supported for `pylock.toml` output"
@@ -924,34 +928,4 @@ fn cmd(
         .flatten()
         .join(" ");
     format!("uv {args}")
-}
-
-/// An expanded variable can supply a URL delimiter, moving the commit into
-/// a query or fragment. Verify the template designates the pinned source
-/// before writing it, without printing the variable's value.
-fn validate_git_templates(
-    resolution: &ResolverOutput,
-    no_emit_packages: &[PackageName],
-) -> Result<()> {
-    for (_, distribution) in resolution.base_dists() {
-        let VersionOrUrlRef::Url(url) = distribution.dist.version_or_url() else {
-            continue;
-        };
-        if !url.scheme().starts_with("git+") || no_emit_packages.contains(&distribution.name) {
-            continue;
-        }
-        let Some(given) = url.given().filter(|given| given.contains("${")) else {
-            continue;
-        };
-        let actual = VerbatimUrl::parse_url(expand_env_vars(given))
-            .ok()
-            .and_then(|url| ParsedUrl::try_from(url.into_url()).ok());
-        if !ParsedUrl::try_from(url.to_url()).is_ok_and(|expected| actual == Some(expected)) {
-            return Err(anyhow!(
-                "Cannot pin the repository for `{}` in `requirements.txt` with the supplied environment variables. Use an explicit Git URL and percent-encode delimiters in the repository path.",
-                distribution.name
-            ));
-        }
-    }
-    Ok(())
 }
