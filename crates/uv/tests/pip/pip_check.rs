@@ -3,6 +3,7 @@ use assert_cmd::assert::OutputAssertExt;
 use assert_fs::fixture::ChildPath;
 use assert_fs::fixture::FileWriteStr;
 use assert_fs::fixture::PathChild;
+use assert_fs::fixture::PathCreateDir;
 use indoc::indoc;
 
 use uv_test::packse::PackseServer;
@@ -426,6 +427,79 @@ fn check_python_version_upper_bound() -> Result<()> {
     All installed packages are compatible
     ");
 
+    Ok(())
+}
+
+fn write_installed_distribution(context: &uv_test::TestContext, tag: &str) -> Result<()> {
+    let dist_info = ChildPath::new(context.site_packages()).child("demo-1.0.0.dist-info");
+    dist_info.create_dir_all()?;
+    dist_info
+        .child("METADATA")
+        .write_str("Metadata-Version: 2.3\nName: demo\nVersion: 1.0.0\n")?;
+
+    dist_info.child("WHEEL").write_str(&format!(
+        "Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: {tag}\n"
+    ))?;
+    Ok(())
+}
+
+#[test]
+fn check_incompatible_wheel_python_tag() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    write_installed_distribution(&context, "cp313-none-any")?;
+
+    uv_snapshot!(context.pip_check().arg("--python-platform").arg("windows"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Checked 1 package in [TIME]
+    Found 1 incompatibility
+    The package `demo` was built for a different platform. The distribution is compatible with CPython 3.13 (`cp313`), but you're using CPython 3.12 (`cp312`)
+    ");
+    Ok(())
+}
+
+#[test]
+fn check_incompatible_wheel_abi_tag() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    write_installed_distribution(&context, "cp312-cp311-any")?;
+
+    uv_snapshot!(context.pip_check().arg("--python-platform").arg("windows"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Checked 1 package in [TIME]
+    Found 1 incompatibility
+    The package `demo` was built for a different platform. The distribution is compatible with CPython 3.11 (`cp311`), but you're using CPython 3.12 (`cp312`)
+    ");
+    Ok(())
+}
+
+#[test]
+fn check_incompatible_wheel_platform_tag() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    write_installed_distribution(&context, "py3-none-linux_x86_64")?;
+
+    uv_snapshot!(context.pip_check().arg("--python-platform").arg("windows"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Checked 1 package in [TIME]
+    Found 1 incompatibility
+    The package `demo` was built for a different platform. The distribution is compatible with Linux (`linux_x86_64`), but you're on Windows (`win_amd64`)
+    ");
+    Ok(())
+}
+
+#[test]
+fn check_incompatible_wheel_unknown_tag() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    write_installed_distribution(&context, "unknown-none-any")?;
+
+    uv_snapshot!(context.pip_check().arg("--python-platform").arg("windows"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Checked 1 package in [TIME]
+    Found 1 incompatibility
+    The package `demo` was built for a different platform
+    ");
     Ok(())
 }
 
