@@ -1,0 +1,65 @@
+{
+  "$id": "tag:astral.sh,2026:uv/schema/self-version/sha256/3fa9d5495638f3d45b0578f2a28515c2b2b819974d9d1d50d4db7bf3c45aebd2",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "uv self version JSON report",
+  "description": "The uv version and available build information.",
+  "type": "object",
+  "properties": {
+    "commit_info": {
+      "description": "Information about the git commit we may have been built from.\n\n`None` if Git metadata was disabled, unavailable, or retrieval failed.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CommitInfo"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "package_name": {
+      "description": "Name of the package (always \"uv\").",
+      "type": "string"
+    },
+    "target_triple": {
+      "description": "The target triple for which uv was built (e.g., `x86_64-unknown-linux-gnu`).",
+      "type": "string"
+    },
+    "version": {
+      "description": "Version, such as \"0.5.1\".",
+      "type": "string"
+    }
+  },
+  "required": ["package_name", "version", "commit_info", "target_triple"],
+  "$defs": {
+    "CommitInfo": {
+      "description": "Information about the git repository where uv was built from.",
+      "type": "object",
+      "properties": {
+        "commit_date": {
+          "type": "string"
+        },
+        "commit_hash": {
+          "type": "string"
+        },
+        "commits_since_last_tag": {
+          "type": "integer",
+          "maximum": 4294967295,
+          "minimum": 0
+        },
+        "last_tag": {
+          "type": ["string", "null"]
+        },
+        "short_commit_hash": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "short_commit_hash",
+        "commit_hash",
+        "commit_date",
+        "last_tag",
+        "commits_since_last_tag"
+      ]
+    }
+  }
+}

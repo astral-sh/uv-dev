@@ -1,0 +1,1128 @@
+{
+  "$id": "tag:astral.sh,2026:uv/schema/lock/sha256/ca1598bd38495b182767c7a39acd74551f019a64bc3e9e30c18212cd63147341",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "uv lock JSON report",
+  "description": "Lockfile freshness, the reason for a stale lock and any changes made or planned.",
+  "type": "object",
+  "properties": {
+    "action": {
+      "description": "The lockfile action. A dry run reports the proposed action.",
+      "$ref": "#/$defs/LockAction"
+    },
+    "dry_run": {
+      "type": "boolean"
+    },
+    "path": {
+      "type": "string"
+    },
+    "previous_status": {
+      "description": "Freshness before an operation that wrote a new lockfile.",
+      "$ref": "#/$defs/Status"
+    },
+    "schema": {
+      "$ref": "#/$defs/SchemaReport"
+    },
+    "status": {
+      "description": "Freshness of the lockfile on disk when the operation ended.",
+      "$ref": "#/$defs/Status"
+    }
+  },
+  "required": ["schema", "status", "dry_run"],
+  "$defs": {
+    "BuildConstraintReport": {
+      "description": "A requirement and its source for command output.",
+      "type": "object",
+      "properties": {
+        "extras": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtraName"
+          },
+          "minItems": 1
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GroupName"
+          },
+          "minItems": 1
+        },
+        "hashes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "marker": {
+          "type": "string"
+        },
+        "name": {
+          "$ref": "#/$defs/PackageName"
+        },
+        "source": {
+          "$ref": "#/$defs/RequirementSourceReport"
+        }
+      },
+      "required": ["name", "source", "hashes"]
+    },
+    "Difference": {
+      "type": "object",
+      "properties": {
+        "actual": {
+          "description": "The value recorded in the lockfile.",
+          "type": "string"
+        },
+        "expected": {
+          "description": "The value required by the current inputs.",
+          "type": "string"
+        }
+      },
+      "required": ["expected", "actual"]
+    },
+    "Difference2": {
+      "type": "object",
+      "properties": {
+        "actual": {
+          "description": "The value recorded in the lockfile.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PackageName"
+          },
+          "uniqueItems": true
+        },
+        "expected": {
+          "description": "The value required by the current inputs.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PackageName"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": ["expected", "actual"]
+    },
+    "Difference3": {
+      "type": "object",
+      "properties": {
+        "actual": {
+          "description": "The value recorded in the lockfile.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RequirementReport"
+          }
+        },
+        "expected": {
+          "description": "The value required by the current inputs.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RequirementReport"
+          }
+        }
+      },
+      "required": ["expected", "actual"]
+    },
+    "Difference4": {
+      "type": "object",
+      "properties": {
+        "actual": {
+          "description": "The value recorded in the lockfile.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BuildConstraintReport"
+          }
+        },
+        "expected": {
+          "description": "The value required by the current inputs.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BuildConstraintReport"
+          }
+        }
+      },
+      "required": ["expected", "actual"]
+    },
+    "ExtraName": {
+      "description": "The normalized name of an extra dependency.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee:\n- <https://peps.python.org/pep-0685/#specification/>\n- <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "GitReference": {
+      "description": "A reference to commit or commit-ish.",
+      "oneOf": [
+        {
+          "description": "A specific commit, identified by its full object ID.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "commit"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "value"]
+        },
+        {
+          "description": "A specific branch.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "branch"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "value"]
+        },
+        {
+          "description": "A specific tag.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tag"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "value"]
+        },
+        {
+          "description": "From a reference that's ambiguously a branch or tag.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "branch-or-tag"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "value"]
+        },
+        {
+          "description": "An ambiguous reference, including abbreviated commits and hexadecimal branch or tag names.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "branch-or-tag-or-commit"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "value"]
+        },
+        {
+          "description": "From a named reference, like `refs/pull/493/head`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "named-ref"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "value"]
+        },
+        {
+          "description": "The default branch of the repository, the reference named `HEAD`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "default-branch"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind"]
+        }
+      ]
+    },
+    "GroupName": {
+      "description": "The normalized name of a dependency group.\n\nSee:\n- <https://peps.python.org/pep-0735/>\n- <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "LockAction": {
+      "description": "Represents the action taken during a lock.",
+      "oneOf": [
+        {
+          "description": "The lockfile was used without checking.",
+          "type": "string",
+          "const": "use"
+        },
+        {
+          "description": "The lockfile was checked.",
+          "type": "string",
+          "const": "check"
+        },
+        {
+          "description": "The lockfile was updated.",
+          "type": "string",
+          "const": "update"
+        },
+        {
+          "description": "A new lockfile was created.",
+          "type": "string",
+          "const": "create"
+        }
+      ]
+    },
+    "LockReason": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-lockfile"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unusable-lockfile"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "non-canonical-formatting"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "lock-changed"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "resolution-mode-changed"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/Difference"
+            }
+          ],
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "fork-strategy-changed"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/Difference"
+            }
+          ],
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "actual": {
+              "type": ["string", "null"]
+            },
+            "expected": {
+              "type": ["string", "null"]
+            },
+            "kind": {
+              "type": "string",
+              "const": "exclude-newer-changed"
+            },
+            "package": {
+              "$ref": "#/$defs/PackageName"
+            }
+          },
+          "required": ["kind", "expected", "actual"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "marker-coverage-changed"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "python-coverage-changed"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "environments-changed"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "required-environments-changed"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "minimum-libc-version-changed"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "conflicts-changed"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "requires-python-changed"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/Difference"
+            }
+          ],
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "prerelease-changed"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "hash-algorithms-changed"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "members-changed"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/Difference2"
+            }
+          ],
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "member-default-groups-changed"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "workspace-group-metadata-changed"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "workspace-default-groups-changed"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "member-group-metadata-changed"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "editable-changed"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/PackageDifference"
+            }
+          ],
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "virtual-changed"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/PackageDifference"
+            }
+          ],
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "dynamic-changed"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/PackageDifference"
+            }
+          ],
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "version-changed"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/PackageDifference2"
+            }
+          ],
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "requirements-changed"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/Difference3"
+            }
+          ],
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "constraints-changed"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/Difference3"
+            }
+          ],
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "overrides-changed"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "excludes-changed"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "build-constraints-changed"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/Difference4"
+            }
+          ],
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "dependency-groups-changed"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "static-metadata-changed"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-root"
+            },
+            "package": {
+              "$ref": "#/$defs/PackageName"
+            }
+          },
+          "required": ["kind", "package"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ambiguous-root"
+            },
+            "package": {
+              "$ref": "#/$defs/PackageName"
+            }
+          },
+          "required": ["kind", "package"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-remote-index"
+            },
+            "package": {
+              "$ref": "#/$defs/PackageName"
+            }
+          },
+          "required": ["kind", "package"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-local-index"
+            },
+            "package": {
+              "$ref": "#/$defs/PackageName"
+            }
+          },
+          "required": ["kind", "package"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "package-requirements-changed"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/PackageDifference3"
+            }
+          ],
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "package-dependencies-changed"
+            },
+            "package": {
+              "$ref": "#/$defs/PackageName"
+            }
+          },
+          "required": ["kind", "package"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "dependency-version-mismatch"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/PackageDifference2"
+            }
+          ],
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "conflicting-dependency-selections"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "package-dependency-groups-changed"
+            },
+            "package": {
+              "$ref": "#/$defs/PackageName"
+            }
+          },
+          "required": ["kind", "package"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "package-extras-changed"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/PackageDifference4"
+            }
+          ],
+          "required": ["kind"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-version"
+            },
+            "package": {
+              "$ref": "#/$defs/PackageName"
+            }
+          },
+          "required": ["kind", "package"]
+        }
+      ]
+    },
+    "PackageDifference": {
+      "type": "object",
+      "properties": {
+        "actual": {
+          "description": "The value recorded in the lockfile.",
+          "type": "boolean"
+        },
+        "expected": {
+          "description": "The value required by the current inputs.",
+          "type": "boolean"
+        },
+        "package": {
+          "$ref": "#/$defs/PackageName"
+        }
+      },
+      "required": ["package", "expected", "actual"]
+    },
+    "PackageDifference2": {
+      "type": "object",
+      "properties": {
+        "actual": {
+          "description": "The value recorded in the lockfile.",
+          "type": "string"
+        },
+        "expected": {
+          "description": "The value required by the current inputs.",
+          "type": "string"
+        },
+        "package": {
+          "$ref": "#/$defs/PackageName"
+        }
+      },
+      "required": ["package", "expected", "actual"]
+    },
+    "PackageDifference3": {
+      "type": "object",
+      "properties": {
+        "actual": {
+          "description": "The value recorded in the lockfile.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RequirementReport"
+          }
+        },
+        "expected": {
+          "description": "The value required by the current inputs.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RequirementReport"
+          }
+        },
+        "package": {
+          "$ref": "#/$defs/PackageName"
+        }
+      },
+      "required": ["package", "expected", "actual"]
+    },
+    "PackageDifference4": {
+      "type": "object",
+      "properties": {
+        "actual": {
+          "description": "The value recorded in the lockfile.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtraName"
+          },
+          "uniqueItems": true
+        },
+        "expected": {
+          "description": "The value required by the current inputs.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtraName"
+          },
+          "uniqueItems": true
+        },
+        "package": {
+          "$ref": "#/$defs/PackageName"
+        }
+      },
+      "required": ["package", "expected", "actual"]
+    },
+    "PackageName": {
+      "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "PortablePathBuf": {
+      "type": "string"
+    },
+    "RequirementReport": {
+      "description": "A requirement and its source for command output.",
+      "type": "object",
+      "properties": {
+        "extras": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtraName"
+          },
+          "minItems": 1
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GroupName"
+          },
+          "minItems": 1
+        },
+        "marker": {
+          "type": "string"
+        },
+        "name": {
+          "$ref": "#/$defs/PackageName"
+        },
+        "source": {
+          "$ref": "#/$defs/RequirementSourceReport"
+        }
+      },
+      "required": ["name", "source"]
+    },
+    "RequirementSourceReport": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "index": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "registry"
+            },
+            "specifier": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "specifier"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "url"
+            },
+            "subdirectory": {
+              "$ref": "#/$defs/PortablePathBuf"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "url"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "git"
+            },
+            "lfs": {
+              "type": "boolean"
+            },
+            "path": {
+              "$ref": "#/$defs/PortablePathBuf"
+            },
+            "reference": {
+              "$ref": "#/$defs/GitReference"
+            },
+            "subdirectory": {
+              "$ref": "#/$defs/PortablePathBuf"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "dependentSchemas": {
+            "path": {
+              "properties": {
+                "subdirectory": false
+              }
+            }
+          },
+          "required": ["kind", "url", "reference", "lfs"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "path"
+            },
+            "path": {
+              "$ref": "#/$defs/PortablePathBuf"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "path"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "editable": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "const": "directory"
+            },
+            "path": {
+              "$ref": "#/$defs/PortablePathBuf"
+            },
+            "virtual": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "path", "editable", "virtual"]
+        }
+      ]
+    },
+    "SchemaReport": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "The version of the schema.",
+          "$ref": "#/$defs/SchemaVersion"
+        }
+      },
+      "required": ["version"]
+    },
+    "SchemaVersion": {
+      "oneOf": [
+        {
+          "description": "An unstable, experimental schema.",
+          "type": "string",
+          "const": "preview"
+        }
+      ]
+    },
+    "Status": {
+      "oneOf": [
+        {
+          "description": "The lockfile on disk is up-to-date.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "fresh"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "description": "The lockfile on disk is missing or needs changes.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "stale"
+            },
+            "reason": {
+              "$ref": "#/$defs/LockReason"
+            }
+          },
+          "required": ["kind", "reason"]
+        },
+        {
+          "description": "Freshness was deliberately not checked.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "not-checked"
+            }
+          },
+          "required": ["kind"]
+        },
+        {
+          "description": "The operation could not establish freshness.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "indeterminate"
+            }
+          },
+          "required": ["kind"]
+        }
+      ]
+    }
+  }
+}

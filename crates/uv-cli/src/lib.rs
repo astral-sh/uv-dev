@@ -100,17 +100,17 @@ pub struct JsonlCommand {
 }
 
 impl JsonlCommand {
-    const LOCK: Self = Self::check("lock");
-    const SYNC: Self = Self::check("sync");
-    const VERSION: Self = Self::operation("version");
-    const AUDIT: Self = Self::check("audit");
-    const METADATA: Self = Self::operation("workspace metadata");
-    const TOOL_LIST: Self = Self::operation("tool list");
-    const PIP_CHECK: Self = Self::check("pip check");
-    const TOOL_AUDIT: Self = Self::check("tool audit");
-    const PYTHON_LIST: Self = Self::operation("python list");
-    const PYTHON_UPGRADE: Self = Self::operation("python upgrade");
-    const SELF_VERSION: Self = Self::operation("self version");
+    pub const LOCK: Self = Self::check("lock");
+    pub const SYNC: Self = Self::check("sync");
+    pub const VERSION: Self = Self::operation("version");
+    pub const AUDIT: Self = Self::check("audit");
+    pub const METADATA: Self = Self::operation("workspace metadata");
+    pub const TOOL_LIST: Self = Self::operation("tool list");
+    pub const PIP_CHECK: Self = Self::check("pip check");
+    pub const TOOL_AUDIT: Self = Self::check("tool audit");
+    pub const PYTHON_LIST: Self = Self::operation("python list");
+    pub const PYTHON_UPGRADE: Self = Self::operation("python upgrade");
+    pub const SELF_VERSION: Self = Self::operation("self version");
 
     const fn check(name: &'static str) -> Self {
         Self {

@@ -32,7 +32,9 @@ use crate::{
 )]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[rkyv(derive(Debug))]
-pub struct GroupName(SmallString);
+pub struct GroupName(
+    #[cfg_attr(feature = "schemars", schemars(schema_with = "crate::name_schema"))] SmallString,
+);
 
 impl GroupName {
     /// Create a validated, normalized group name.

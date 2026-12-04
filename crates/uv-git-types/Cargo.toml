@@ -21,6 +21,7 @@ uv-redacted = { workspace = true }
 uv-static = { workspace = true }
 
 percent-encoding = { workspace = true }
+schemars = { workspace = true, optional = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }

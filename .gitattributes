@@ -2,3 +2,4 @@
 *.inc linguist-language=Rust
 
 uv.schema.json linguist-generated=true text=auto eol=lf
+docs/reference/internals/*.schema.json linguist-generated=true text=auto eol=lf

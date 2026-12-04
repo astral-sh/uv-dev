@@ -200,7 +200,8 @@ currently the only supported version. uv rejects an unsupported version and list
 values. Omitting the flag selects the latest supported version. The `schema.version` field
 identifies the version returned.
 
-A full JSON schema for the format will be provided when the format is finalized.
+See the [JSON report schema](metadata.schema.json) and the
+[JSONL record schema](metadata.jsonl.schema.json).
 
 Here is a human-readable annotated example:
 
@@ -283,29 +284,29 @@ Here is a human-readable annotated example:
   //
   // Any attempt to install two things that belong to the same set must be rejected.
   //
-  // There are 3 kinds of item:
+  // The preview format uses these case-sensitive names for conflict items.
   //
-  // * Project -- "kind": "project"
-  // * Extra   -- "kind": { "extra": "extraname" }
-  // * Group   -- "kind": { "group": "groupname" }
+  // * Project -- "kind": "Project"
+  // * Extra   -- "kind": { "Extra": "extraname" }
+  // * Group   -- "kind": { "Group": "groupname" }
   "conflicts": {
     "sets": [
       {
         "items": [
           {
             "package": "mypackage",
-            "kind": { "extra": "myextra" }
+            "kind": { "Extra": "myextra" },
             "id": "mypackage[myextra]==0.1.0@editable+/workspace/packages/mypackage",
-          }
+          },
           {
             "package": "mypackage",
-            "kind": { "group": "mygroup" }
+            "kind": { "Group": "mygroup" },
             "id": "mypackage:mygroup==0.1.0@editable+/workspace/packages/mypackage",
           }
         ]
       }
     ]
-  }
+  },
   // Resolved information about packages and dependencies.
   //
   // Each entry in this map is a node in the dependency graph. There are currently

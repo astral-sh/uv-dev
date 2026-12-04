@@ -76,3 +76,6 @@ $ uv sync --output-format jsonl --no-progress --preview-features jsonl
 
 Expect exactly one final result and compare its `exit_code` with the process exit status. Argument
 parsing errors and signals can terminate uv before it writes a result. `-qq` suppresses output.
+
+See the [report schema catalog](report-schemas.md) for standalone schemas and examples of validating
+individual records.

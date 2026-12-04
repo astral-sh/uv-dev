@@ -43,6 +43,7 @@ clap = { workspace = true, features = ["derive", "string"] }
 clap_complete_command = { workspace = true }
 jiff = { workspace = true }
 rustc-hash = { workspace = true }
+schemars = { workspace = true, optional = true }
 serde = { workspace = true }
 
 [dev-dependencies]

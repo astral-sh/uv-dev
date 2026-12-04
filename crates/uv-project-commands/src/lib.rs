@@ -16,6 +16,8 @@ pub mod format;
 pub mod init;
 pub mod lock;
 mod lock_report;
+#[cfg(feature = "schemars")]
+pub use lock_report::lock_schemas;
 pub mod remove;
 pub mod run;
 pub mod sync;

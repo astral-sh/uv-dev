@@ -57,6 +57,7 @@ owo-colors = { workspace = true }
 percent-encoding = { workspace = true }
 petgraph = { workspace = true }
 rustc-hash = { workspace = true }
+schemars = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 smallvec = { workspace = true }
@@ -72,3 +73,6 @@ uuid = { workspace = true, features = ["v4"] }
 indoc = { workspace = true }
 insta = { workspace = true }
 toml = { workspace = true }
+
+[features]
+schemars = ["dep:schemars", "uv-distribution-types/schemars", "uv-configuration/schemars", "uv-fs/schemars", "uv-pypi-types/schemars"]

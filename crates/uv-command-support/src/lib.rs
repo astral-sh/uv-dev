@@ -250,6 +250,7 @@ pub fn conjunction(names: Vec<String>) -> String {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(serde::Serialize, Debug, Default)]
 #[serde(rename_all = "snake_case")]
 enum SchemaVersion {
@@ -258,6 +259,7 @@ enum SchemaVersion {
     Preview,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(serde::Serialize, Debug, Default)]
 pub struct SchemaReport {
     /// The version of the schema.

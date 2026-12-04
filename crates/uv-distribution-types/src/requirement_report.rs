@@ -13,12 +13,15 @@ use uv_redacted::{ReportUrl, SafeUrl};
 use crate::{Requirement, RequirementSource};
 
 /// A requirement and its source for command output.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RequirementReport {
     name: PackageName,
     #[serde(skip_serializing_if = "<[ExtraName]>::is_empty")]
+    #[cfg_attr(feature = "schemars", schemars(extend("minItems" = 1)))]
     extras: Box<[ExtraName]>,
     #[serde(skip_serializing_if = "<[GroupName]>::is_empty")]
+    #[cfg_attr(feature = "schemars", schemars(extend("minItems" = 1)))]
     groups: Box<[GroupName]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     marker: Option<String>,
@@ -77,23 +80,31 @@ impl From<&Requirement> for RequirementReport {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(deny_unknown_fields))]
 #[derive(Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum RequirementSourceReport {
     Registry {
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
         specifier: VersionSpecifiers,
         #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
         index: Option<ReportUrl>,
     },
     Url {
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
         url: ReportUrl,
         #[serde(skip_serializing_if = "Option::is_none")]
         subdirectory: Option<PortablePathBuf>,
     },
+    #[cfg_attr(feature = "schemars", schemars(extend("dependentSchemas" = {"path": {"properties": {"subdirectory": false}}})))]
     Git {
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
         url: ReportUrl,
         reference: GitReference,
         #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
         commit: Option<GitOid>,
         #[serde(skip_serializing_if = "Option::is_none")]
         subdirectory: Option<PortablePathBuf>,
