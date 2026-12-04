@@ -16,9 +16,15 @@ use self::receipt::{Executable, Receipt, SharedReceipt};
 pub(crate) use self::update::self_update;
 
 mod files;
+mod github;
 mod receipt;
 mod shell;
 mod update;
+
+/// Whether the running executable has a receipt that permits standalone updates.
+pub(crate) fn is_managed() -> bool {
+    receipt::Managed::current().is_ok()
+}
 
 fn env_path(key: &str) -> Option<PathBuf> {
     std::env::var_os(key)

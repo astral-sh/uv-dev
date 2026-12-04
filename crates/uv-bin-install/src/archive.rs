@@ -21,10 +21,46 @@ use super::{ArchiveFormat, Error, download};
 pub struct ReleaseArchive {
     pub(super) urls: Vec<SafeUrl>,
     pub(super) format: ArchiveFormat,
-    pub(super) sha256: Option<Digest<32>>,
+    pub(super) checksum: Option<Checksum>,
+}
+
+#[derive(Debug)]
+pub(super) enum Checksum {
+    Sha256(Digest<32>),
+    Sidecar { url: SafeUrl, filename: String },
 }
 
 impl ReleaseArchive {
+    /// An asset with a digest from its release record or a separate sha256sum file.
+    pub fn from_asset(
+        filename: &str,
+        url: SafeUrl,
+        sha256: Option<Digest<32>>,
+        sidecar: Option<SafeUrl>,
+    ) -> Result<Self, Error> {
+        let format = if Path::new(filename)
+            .extension()
+            .is_some_and(|ext| ext == "zip")
+        {
+            ArchiveFormat::Zip
+        } else if filename.ends_with(".tar.gz") {
+            ArchiveFormat::TarGz
+        } else {
+            return Err(Error::UnsupportedArchiveFormat(filename.to_string()));
+        };
+        let checksum = sha256.map(Checksum::Sha256).or_else(|| {
+            sidecar.map(|url| Checksum::Sidecar {
+                url,
+                filename: filename.to_owned(),
+            })
+        });
+        Ok(Self {
+            urls: vec![url],
+            format,
+            checksum,
+        })
+    }
+
     /// Extract a verified archive beside the destination for atomic replacement.
     pub async fn extract_verified(
         &self,
@@ -34,7 +70,27 @@ impl ReleaseArchive {
         override_url: Option<&SafeUrl>,
         authorization: Option<(&SafeUrl, &str)>,
     ) -> Result<TempDir, Error> {
-        let expected = self.sha256.as_ref().ok_or(Error::MissingChecksum)?;
+        let sidecar;
+        let expected = match self.checksum.as_ref().ok_or(Error::MissingChecksum)? {
+            Checksum::Sha256(hash) => hash,
+            Checksum::Sidecar { url, filename } => {
+                sidecar = fetch_with_url_fallback(
+                    std::slice::from_ref(url),
+                    retry_policy,
+                    "standalone checksum",
+                    |url| async move {
+                        let response = download(client, &url, authorization).await?;
+                        let text = response.text().await.map_err(|source| Error::Stream {
+                            url: url.clone(),
+                            source,
+                        })?;
+                        parse_checksum(&url, &text, filename)
+                    },
+                )
+                .await?;
+                &sidecar
+            }
+        };
         let urls = override_url.map_or(self.urls.as_slice(), std::slice::from_ref);
         let mut file = fetch_with_url_fallback(
             urls,
@@ -94,4 +150,22 @@ impl ReleaseArchive {
         .map_err(|source| Error::Extract { source })?;
         Ok(target)
     }
+}
+
+fn parse_checksum(url: &SafeUrl, text: &str, filename: &str) -> Result<Digest<32>, Error> {
+    let invalid = |source| Error::InvalidChecksum {
+        filename: filename.to_owned(),
+        url: Box::new(url.clone()),
+        source,
+    };
+    let mut fields = text.split_whitespace();
+    let hash = fields.next().ok_or_else(|| invalid(None))?;
+    if fields
+        .next()
+        .is_some_and(|name| name.strip_prefix('*').unwrap_or(name) != filename)
+        || fields.next().is_some()
+    {
+        return Err(invalid(None));
+    }
+    Digest::from_hex(hash).map_err(|err| invalid(Some(err)))
 }

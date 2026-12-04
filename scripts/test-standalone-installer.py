@@ -98,8 +98,14 @@ def run_round_trip(
     assert receipt.read_bytes() == before
     # Only the candidate release has an installer on the local mirror. The
     # released updater needs it on the return trip to the candidate version.
-    for tag in [LEGACY, version]:
-        subprocess.run([uv, "self", "update", tag], env=env, check=True)
+    enterprise = {**env, "UV_INSTALLER_GHE_BASE_URL": env["UV_ASTRAL_MIRROR_URL"]}
+    for tag, source in [
+        (LEGACY, env),
+        (version, env),
+        (LEGACY, enterprise),
+        (version, env),
+    ]:
+        subprocess.run([uv, "self", "update", tag], env=source, check=True)
         assert (
             subprocess.check_output(
                 [uv, "self", "version", "--short"], env=env, text=True
@@ -302,6 +308,20 @@ def main() -> None:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             base = f"http://127.0.0.1:{server.server_port}"
             try:
+                if args.round_trip:
+                    api = mirror / "api/v3/repos/astral-sh/uv/releases/tags"
+                    api.mkdir(parents=True)
+                    asset = {
+                        "name": name,
+                        "url": f"{base}/github/uv/releases/download/{LEGACY}/{name}",
+                        "digest": f"sha256:{LEGACY_SHA256[args.target]}",
+                    }
+                    metadata = {
+                        "tag_name": LEGACY,
+                        "prerelease": False,
+                        "assets": [asset],
+                    }
+                    (api / LEGACY).write_text(json.dumps(metadata))
                 for index, (command, script) in enumerate(commands(scripts)):
                     exercise(
                         root / str(index),

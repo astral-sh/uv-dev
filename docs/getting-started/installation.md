@@ -158,8 +158,8 @@ When uv is installed via the standalone installer, it can update itself on-deman
 $ uv self update
 ```
 
-For official releases, `uv self update` verifies the release archive and replaces the installed
-executables in their current directory.
+`uv self update` verifies the release archive and replaces the installed executables in their
+current directory.
 
 When another installation method is used, self-updates are disabled. Use the package manager's
 upgrade method instead. For example, with `pip`:

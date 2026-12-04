@@ -74,10 +74,6 @@ uv-workspace-commands = { workspace = true }
 
 anstream = { workspace = true }
 anyhow = { workspace = true }
-axoupdater = { workspace = true, features = [
-  "github_releases",
-  "tokio",
-], optional = true }
 clap = { workspace = true, features = ["derive", "string", "wrap_help"] }
 console = { workspace = true }
 diskus = { workspace = true }
@@ -165,7 +161,7 @@ performance-memory-allocator = ["dep:uv-performance-memory-allocator"]
 
 # Adds self-update functionality. This feature is only enabled for standalone uv distributions
 # and should be left unselected when building uv for package managers.
-self-update = ["axoupdater", "dep:same-file", "dep:semver", "dep:uv-dirs", "uv-cli/self-update"]
+self-update = ["dep:same-file", "dep:semver", "dep:uv-dirs", "uv-cli/self-update"]
 
 # Features for development only.
 tracing-durations-export = ["dep:tracing-durations-export", "uv-resolver/tracing-durations-export", "uv-settings/tracing-durations-export", "uv-test/tracing-durations-export"]
