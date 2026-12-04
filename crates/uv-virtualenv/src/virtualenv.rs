@@ -23,7 +23,7 @@ use uv_python_interpreter::{Interpreter, VirtualEnvironment};
 use uv_python_managed::{
     PythonExecutable, PythonMinorVersionLink, UpgradePolicy, replace_link_to_executable,
 };
-use uv_shell::escape_posix_for_single_quotes;
+use uv_shell::{escape_posix_for_single_quotes, quote_posix};
 use uv_version::version;
 
 /// Activation scripts for the environment, with dependent paths templated out.
@@ -515,10 +515,7 @@ pub(crate) fn create(
                 Cow::Borrowed(r"'(dirname -- (dirname -- (realpath -- (status -f))))'")
             }
             (true, "activate.nu") => Cow::Borrowed(r"(path self | path dirname | path dirname)"),
-            (false, "activate.nu") => Cow::Owned(format!(
-                "'{}'",
-                escape_posix_for_single_quotes(location_string)
-            )),
+            (false, "activate.nu") => Cow::Owned(quote_posix(location_string)),
             // Note: `activate.ps1` is already relocatable by default.
             _ => escape_posix_for_single_quotes(location_string),
         };

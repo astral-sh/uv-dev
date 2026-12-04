@@ -1,13 +1,13 @@
-use crate::{Shell, Simplified};
 use std::borrow::Cow;
 use std::path::Path;
 
-/// Quote a path, if necessary, for safe use in a POSIX-compatible shell command.
-pub fn shlex_posix(executable: impl AsRef<Path>) -> String {
-    // Convert to a display path.
-    let executable = executable.as_ref().portable_display().to_string();
+use uv_fs::Simplified;
 
-    // Match Python's `shlex.quote` and leave only shell-safe ASCII characters unquoted.
+use crate::Shell;
+
+/// Quote a path for use in a POSIX-compatible shell command.
+pub fn shlex_posix(executable: impl AsRef<Path>) -> String {
+    let executable = executable.as_ref().portable_display().to_string();
     if !executable.is_empty()
         && executable
             .bytes()
@@ -15,8 +15,12 @@ pub fn shlex_posix(executable: impl AsRef<Path>) -> String {
     {
         executable
     } else {
-        format!("'{}'", escape_posix_for_single_quotes(&executable))
+        quote_posix(&executable)
     }
+}
+
+pub fn quote_posix(value: &str) -> String {
+    format!("'{}'", escape_posix_for_single_quotes(value))
 }
 
 /// Escape a string for being used in single quotes in a POSIX-compatible shell command.
