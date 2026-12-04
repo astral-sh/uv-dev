@@ -8663,7 +8663,6 @@ fn overlapping_resolution_markers() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 45 packages in [TIME]
     ");
 

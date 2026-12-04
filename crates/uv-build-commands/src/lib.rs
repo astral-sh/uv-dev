@@ -601,7 +601,6 @@ async fn build_package(
     )
     .await?
     .into_interpreter();
-    interpreter.warn_if_emudhra_vulnerable();
 
     // Read build constraints.
     let command_line_constraints =

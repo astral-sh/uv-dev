@@ -208,7 +208,6 @@ pub(crate) async fn venv(
     if let Err(err) = project_python.check(&interpreter) {
         warn_user!("{err}");
     }
-    interpreter.warn_if_emudhra_vulnerable();
 
     let with_seed = match seed {
         Seed::Enabled => " with seed packages",

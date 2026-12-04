@@ -237,6 +237,13 @@ impl PythonEnvironment {
         }))
     }
 
+    /// Accept this environment and its interpreter for an operation.
+    #[must_use]
+    pub fn select(self) -> Self {
+        self.interpreter().report_selection();
+        self
+    }
+
     /// Create a [`PythonEnvironment`] from an existing [`Interpreter`] and `--target` directory.
     pub fn with_target(self, target: Target) -> std::io::Result<Self> {
         let inner = Arc::unwrap_or_clone(self.0);

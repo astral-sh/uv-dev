@@ -318,7 +318,7 @@ pub async fn run(
 
     let explicit_from = from.is_some();
     let (from, environment) = match result {
-        Ok(resolution) => resolution,
+        Ok((from, environment)) => (from, environment.select()),
         Err(
             err @ (ToolError::Resolve(_)
             | ToolError::Environment(
@@ -381,7 +381,6 @@ pub async fn run(
         }
         Err(err) => return Err(UvError::from(err).into()),
     };
-    environment.interpreter().warn_if_emudhra_vulnerable();
 
     // TODO(zanieb): Determine the executable command via the package entry points
     let executable = from.executable();
@@ -822,7 +821,7 @@ async fn get_or_create_environment(
     .python_request;
 
     // Discover an interpreter.
-    let interpreter = PythonInstallation::find_or_download(
+    let interpreter = PythonInstallation::find_or_download_candidate(
         python_request.as_ref(),
         EnvironmentPreference::OnlySystem,
         python_preference,

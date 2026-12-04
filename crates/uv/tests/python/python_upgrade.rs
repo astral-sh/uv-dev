@@ -161,7 +161,6 @@ fn python_upgrade_transparent_from_venv() {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.10.17
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     ");
@@ -170,9 +169,6 @@ fn python_upgrade_transparent_from_venv() {
     exit_code: 0 (success)
     ----- stdout -----
     Python 3.10.17
-
-    ----- stderr -----
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     "
     );
 
@@ -183,7 +179,6 @@ fn python_upgrade_transparent_from_venv() {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.10.17
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv2
     Activate with: source .venv2/[BIN]/activate
     ");
@@ -193,9 +188,6 @@ fn python_upgrade_transparent_from_venv() {
     exit_code: 0 (success)
     ----- stdout -----
     Python 3.10.17
-
-    ----- stderr -----
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     "
     );
 
@@ -212,9 +204,6 @@ fn python_upgrade_transparent_from_venv() {
     exit_code: 0 (success)
     ----- stdout -----
     Python 3.10.[LATEST]
-
-    ----- stderr -----
-    warning: CPython 3.10.[LATEST] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     "
     );
 
@@ -224,9 +213,6 @@ fn python_upgrade_transparent_from_venv() {
     exit_code: 0 (success)
     ----- stdout -----
     Python 3.10.[LATEST]
-
-    ----- stderr -----
-    warning: CPython 3.10.[LATEST] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     "
     );
 }
@@ -252,7 +238,6 @@ fn python_upgrade_ignored_with_python_pin() {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.10.17
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     ");
@@ -262,9 +247,6 @@ fn python_upgrade_ignored_with_python_pin() {
     exit_code: 0 (success)
     ----- stdout -----
     Pinned `.python-version` to `3.10.17`
-
-    ----- stderr -----
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // Upgrade patch version
@@ -280,9 +262,6 @@ fn python_upgrade_ignored_with_python_pin() {
     exit_code: 0 (success)
     ----- stdout -----
     Python 3.10.17
-
-    ----- stderr -----
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     "
     );
 }
@@ -310,7 +289,6 @@ fn python_no_transparent_upgrade_with_venv_patch_specification() {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.10.17
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     ");
@@ -319,9 +297,6 @@ fn python_no_transparent_upgrade_with_venv_patch_specification() {
     exit_code: 0 (success)
     ----- stdout -----
     Python 3.10.17
-
-    ----- stderr -----
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     "
     );
 
@@ -338,9 +313,6 @@ fn python_no_transparent_upgrade_with_venv_patch_specification() {
     exit_code: 0 (success)
     ----- stdout -----
     Python 3.10.17
-
-    ----- stderr -----
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     "
     );
 }
@@ -369,7 +341,6 @@ fn python_transparent_upgrade_venv_venv() {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.10.17
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     ");
@@ -389,7 +360,6 @@ fn python_transparent_upgrade_venv_venv() {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.10.17 interpreter at: .venv/[BIN]/python
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv2
     Activate with: source .venv2/[BIN]/activate
     ");
@@ -401,9 +371,6 @@ fn python_transparent_upgrade_venv_venv() {
     exit_code: 0 (success)
     ----- stdout -----
     Python 3.10.17
-
-    ----- stderr -----
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     "
     );
 
@@ -422,9 +389,6 @@ fn python_transparent_upgrade_venv_venv() {
     exit_code: 0 (success)
     ----- stdout -----
     Python 3.10.[LATEST]
-
-    ----- stderr -----
-    warning: CPython 3.10.[LATEST] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     "
     );
 }
@@ -507,7 +471,6 @@ fn python_upgrade_transparent_from_venv_module_in_venv() {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.10.17
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     ");
@@ -519,8 +482,6 @@ fn python_upgrade_transparent_from_venv_module_in_venv() {
         .arg("python").arg("-m").arg("venv").arg(second_venv).arg("--without-pip")
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
     exit_code: 0 (success)
-    ----- stderr -----
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // Check version within second virtual environment
@@ -530,9 +491,6 @@ fn python_upgrade_transparent_from_venv_module_in_venv() {
     exit_code: 0 (success)
     ----- stdout -----
     Python 3.10.17
-
-    ----- stderr -----
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     "
     );
 
@@ -552,9 +510,6 @@ fn python_upgrade_transparent_from_venv_module_in_venv() {
     exit_code: 0 (success)
     ----- stdout -----
     Python 3.10.[LATEST]
-
-    ----- stderr -----
-    warning: CPython 3.10.[LATEST] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     "
     );
 }
@@ -730,7 +685,6 @@ fn python_sync_transparent_patch_upgrade_reuses_environment() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync().arg("--python").arg("3.10"), @r"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.10.[LATEST] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     Checked in [TIME]
     ");
@@ -783,9 +737,6 @@ fn python_sync_honors_pinned_patch_version() -> Result<()> {
     exit_code: 0 (success)
     ----- stdout -----
     Pinned `.python-version` to `3.10.17`
-
-    ----- stderr -----
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     // Create the environment via `uv sync`
@@ -793,7 +744,6 @@ fn python_sync_honors_pinned_patch_version() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.10.17
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     Resolved 1 package in [TIME]
     Checked in [TIME]
@@ -828,7 +778,6 @@ fn python_sync_honors_pinned_patch_version() -> Result<()> {
     Python 3.10.17
 
     ----- stderr -----
-    warning: CPython 3.10.17 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[LATEST] or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     Checked in [TIME]
     ");

@@ -722,7 +722,7 @@ pub async fn check(
         } else {
             // Without syncing, the environment may not satisfy the explicit request.
             let reporter = PythonDownloadReporter::single(printer);
-            let installation = PythonInstallation::find_or_download(
+            let installation = PythonInstallation::find_or_download_candidate(
                 Some(&request),
                 EnvironmentPreference::Any,
                 python_preference,

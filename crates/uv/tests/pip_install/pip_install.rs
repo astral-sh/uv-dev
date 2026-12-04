@@ -7278,7 +7278,6 @@ fn requires_python_source_dist_installed_incompatible_registry() {
         .arg("iniconfig==2.3.0"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -12077,7 +12076,6 @@ fn compatible_build_constraint() -> Result<()> {
         .arg("build_constraints.txt"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.9.25 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -12135,7 +12133,6 @@ build-constraint-dependencies = [
         .arg("requests==1.2"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.8.20 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -12226,7 +12223,6 @@ build-constraint-dependencies = [
         .arg("build_constraints.txt"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.9.25 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -12481,7 +12477,6 @@ fn avoid_cached_wheel() {
         .arg("multiprocess"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[X] or a newer patched release, or check whether your distributor backported the fix.
     Using Python 3.10.[X] environment at: .venv-3.10
     Resolved 2 packages in [TIME]
     Prepared 2 packages in [TIME]

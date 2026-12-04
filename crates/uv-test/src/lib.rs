@@ -96,8 +96,20 @@ macro_rules! get_bin {
     };
 }
 
+// Interpreter fixtures can select different patch versions across platforms. Only tests that
+// exercise the eMudhra advisory include it in their snapshots.
+const EMUDHRA_WARNING_FILTER: (&str, &str) = (
+    concat!(
+        r"(?m)^(?:\n?----- stderr -----\n",
+        r"(?:warning: CPython [^\r\n]+ \(CVE-2026-115557\)\.[^\r\n]*\r?\n)+\z|",
+        r"warning: CPython [^\r\n]+ \(CVE-2026-115557\)\.[^\r\n]*\r?\n)",
+    ),
+    "",
+);
+
 #[doc(hidden)] // Macro and test context only, don't use directly.
 pub const INSTA_FILTERS: &[(&str, &str)] = &[
+    EMUDHRA_WARNING_FILTER,
     (r"--cache-dir [^\s]+", "--cache-dir [CACHE_DIR]"),
     // Operation times
     (r"(\s|\()(\d+m )?(\d+\.)?\d+(ms|s)", "$1[TIME]"),
@@ -2003,6 +2015,13 @@ impl TestContext {
             .collect()
     }
 
+    /// Use the standard snapshot filters and include the eMudhra advisory.
+    pub fn filters_with_emudhra_warnings(&self) -> Vec<(&str, &str)> {
+        let mut filters = self.filters();
+        filters.retain(|filter| *filter != EMUDHRA_WARNING_FILTER);
+        filters
+    }
+
     /// Only the filters added to this test context.
     #[cfg(windows)]
     pub fn filters_without_standard_filters(&self) -> Vec<(&str, &str)> {
@@ -2291,9 +2310,8 @@ fn python_installations_for_versions(
     Ok(python_versions
         .iter()
         .map(|python_version| {
-            // Fixtures do not need warnings about outdated prereleases. Using
-            // `find_existing` saves loading the download catalog in each test process.
-            if let Ok(python) = PythonInstallation::find_existing(
+            // Looking up test fixtures can skip loading the download catalog.
+            if let Ok(python) = PythonInstallation::find_existing_candidate(
                 &PythonRequest::parse(python_version),
                 EnvironmentPreference::OnlySystem,
                 PythonPreference::Managed,

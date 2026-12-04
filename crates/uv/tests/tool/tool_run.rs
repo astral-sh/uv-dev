@@ -3169,7 +3169,6 @@ fn tool_run_with_compatible_build_constraints() -> Result<()> {
      + pytest==8.2.0
      + requests==1.2.0
      + tomli==2.0.1
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     ");
 
     Ok(())

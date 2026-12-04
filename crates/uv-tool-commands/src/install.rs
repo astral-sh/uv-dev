@@ -142,7 +142,7 @@ pub async fn install(
 
     // Pre-emptively identify a Python interpreter. We need an interpreter to resolve any unnamed
     // requirements, even if we end up using a different interpreter for the tool install itself.
-    let interpreter = PythonInstallation::find_or_download(
+    let interpreter = PythonInstallation::find_or_download_candidate(
         python_request.as_ref(),
         EnvironmentPreference::OnlySystem,
         python_preference,
@@ -537,9 +537,7 @@ pub async fn install(
     };
 
     let validation_interpreter = if let Some(environment) = &existing_environment {
-        let interpreter = environment.environment().interpreter();
-        interpreter.warn_if_emudhra_vulnerable();
-        interpreter
+        Interpreter::select(environment.environment().interpreter())
     } else {
         &interpreter
     };
@@ -1038,8 +1036,8 @@ pub async fn install(
         } else {
             HashStrategy::default()
         };
-        interpreter.warn_if_emudhra_vulnerable();
-        let environment = installed_tools.create_environment(package_name, interpreter)?;
+        let environment =
+            installed_tools.create_environment(package_name, Interpreter::select(interpreter))?;
 
         // At this point, we removed any existing environment, so we should remove any of its
         // executables.

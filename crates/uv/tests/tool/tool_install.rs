@@ -1467,7 +1467,6 @@ fn tool_install_with_compatible_build_constraints() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Resolved [N] packages in [TIME]
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Prepared [N] packages in [TIME]
     Installed [N] packages in [TIME]
      + black==24.4.2

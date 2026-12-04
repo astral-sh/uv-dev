@@ -476,7 +476,6 @@ fn incompatible_python_compatible_override_no_compatible_wheels() -> Result<()> 
         # via -r requirements.in
 
     ----- stderr -----
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     warning: The requested Python version 3.11 is not available; 3.9.[X] will be used to build dependencies instead.
     Resolved 1 package in [TIME]
     "
@@ -526,7 +525,6 @@ fn incompatible_python_compatible_override_other_wheel() -> Result<()> {
         # via -r requirements.in
 
     ----- stderr -----
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     warning: The requested Python version 3.11 is not available; 3.9.[X] will be used to build dependencies instead.
     Resolved 1 package in [TIME]
     "
@@ -573,7 +571,6 @@ fn incompatible_python_compatible_override_unavailable_no_wheels() -> Result<()>
         # via -r requirements.in
 
     ----- stderr -----
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     warning: The requested Python version 3.11 is not available; 3.9.[X] will be used to build dependencies instead.
     Resolved 1 package in [TIME]
     "
@@ -617,7 +614,6 @@ fn incompatible_python_compatible_override() -> Result<()> {
         # via -r requirements.in
 
     ----- stderr -----
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     warning: The requested Python version 3.11 is not available; 3.9.[X] will be used to build dependencies instead.
     Resolved 1 package in [TIME]
     "
@@ -660,7 +656,6 @@ fn python_patch_override_no_patch() -> Result<()> {
         , @"
     exit_code: 1 (failure)
     ----- stderr -----
-    warning: CPython 3.9.25 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     error: No solution found when resolving dependencies
       cause: Because the requested Python version (>=3.9) does not satisfy Python>=3.9.4 and a==1.0.0 depends on Python>=3.9.4, we can conclude that a==1.0.0 cannot be used.
              And because you require a==1.0.0, we can conclude that your requirements are unsatisfiable.
@@ -707,7 +702,6 @@ fn python_patch_override_patch_compatible() -> Result<()> {
         # via -r requirements.in
 
     ----- stderr -----
-    warning: CPython 3.9.25 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     warning: The requested Python version 3.9.0 is not available; 3.9.25 will be used to build dependencies instead.
     Resolved 1 package in [TIME]
     "

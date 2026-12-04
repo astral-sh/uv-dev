@@ -232,7 +232,6 @@ pub async fn pip_install(
         )
         .await?;
         report_interpreter(&installation, true, printer)?;
-        installation.interpreter().warn_if_emudhra_vulnerable();
         PythonEnvironment::from_interpreter(installation.into_interpreter())
     } else {
         let environment = find_environment(

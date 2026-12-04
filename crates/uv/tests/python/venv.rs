@@ -106,7 +106,6 @@ fn create_venv_skips_distutils_patch_on_py310() {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -130,7 +129,6 @@ fn create_venv_keeps_distutils_patch_on_py39() {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -155,7 +153,6 @@ fn create_venv_with_removed_distutils_patch_preview() {
     ----- stderr -----
     warning: Unknown preview feature: `no-distutils-patch`
     Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     ");
@@ -179,7 +176,6 @@ fn create_venv_preserves_existing_distutils_patch() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     ");
@@ -964,7 +960,6 @@ fn create_venv_respects_pyproject_requires_python() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[X] or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -1106,7 +1101,6 @@ fn create_venv_respects_group_requires_python() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[X] or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -1135,7 +1129,6 @@ fn create_venv_respects_group_requires_python() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.[X] or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -1396,7 +1389,6 @@ fn seed_skips_distutils_patch_on_py310() {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment with seed packages at: .venv
      + pip==24.0
      + setuptools==69.2.0
@@ -1421,7 +1413,6 @@ fn seed_keeps_distutils_patch_on_py39() {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment with seed packages at: .venv
      + pip==24.0
      + setuptools==69.2.0

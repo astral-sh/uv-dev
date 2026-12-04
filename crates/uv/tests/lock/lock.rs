@@ -5287,7 +5287,6 @@ fn lock_project_with_build_constraint_sources() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 2 packages in [TIME]
     ");
 
@@ -5295,7 +5294,6 @@ fn lock_project_with_build_constraint_sources() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 2 packages in [TIME]
     ");
 
@@ -5303,7 +5301,6 @@ fn lock_project_with_build_constraint_sources() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync().arg("--frozen"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
      + requests==1.2.0
@@ -5777,7 +5774,6 @@ fn lock_conditional_dependency_extra() -> Result<()> {
     uv_snapshot!(context_38.filters(), context_38.sync().arg("--frozen"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.8.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Prepared 6 packages in [TIME]
     Installed 6 packages in [TIME]
      + certifi==2024.2.2
@@ -9245,7 +9241,6 @@ fn lock_requires_python_exact() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @r"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.13.0 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.13.18 or a newer patched release, or check whether your distributor backported the fix.
     warning: The workspace `requires-python` value (`==3.13`) contains an exact match without a patch version. When omitted, the patch version is implicitly `0` (e.g., `==3.13.0`). Did you mean `==3.13.*`?
     Resolved 2 packages in [TIME]
     ");
@@ -9291,7 +9286,6 @@ fn lock_requires_python_exact() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked"), @r###"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.13.0 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.13.18 or a newer patched release, or check whether your distributor backported the fix.
     warning: The workspace `requires-python` value (`==3.13`) contains an exact match without a patch version. When omitted, the patch version is implicitly `0` (e.g., `==3.13.0`). Did you mean `==3.13.*`?
     Resolved 2 packages in [TIME]
     "###);
@@ -9319,7 +9313,6 @@ fn lock_requires_python_compatible_specifier() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     warning: The `requires-python` specifier (`~=3.13`) in `warehouse` uses the tilde specifier (`~=`) without a patch version. This will be interpreted as `>=3.13, <4`. Did you mean `~=3.13.0` to constrain the version as `>=3.13.0, <3.14`? We recommend only using the tilde specifier with a patch version to avoid ambiguity.
-    warning: CPython 3.13.0 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.13.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     ");
 
@@ -9335,7 +9328,6 @@ fn lock_requires_python_compatible_specifier() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @r"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.13.0 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.13.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     ");
 
@@ -9351,7 +9343,6 @@ fn lock_requires_python_compatible_specifier() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @r"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.13.0 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.13.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     ");
     Ok(())
@@ -28961,7 +28952,6 @@ fn lock_non_project_fork() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     warning: No `requires-python` value found in the workspace. Defaulting to `>=3.10`.
     Resolved 6 packages in [TIME]
     ");
@@ -29067,7 +29057,6 @@ fn lock_non_project_fork() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     warning: No `requires-python` value found in the workspace. Defaulting to `>=3.10`.
     Resolved 6 packages in [TIME]
     ");
@@ -29077,7 +29066,6 @@ fn lock_non_project_fork() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked").arg("--offline").arg("--no-cache"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     warning: No `requires-python` value found in the workspace. Defaulting to `>=3.10`.
     Resolved 6 packages in [TIME]
     ");
@@ -29100,7 +29088,6 @@ fn lock_non_project_fork() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     warning: No `requires-python` value found in the workspace. Defaulting to `>=3.10`.
     Resolved 7 packages in [TIME]
     Added iniconfig v2.0.0
@@ -29109,7 +29096,6 @@ fn lock_non_project_fork() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync().arg("--frozen"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Prepared 6 packages in [TIME]
     Installed 6 packages in [TIME]
      + anyio==4.3.0
@@ -29242,7 +29228,6 @@ fn lock_non_project_group() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     warning: No `requires-python` value found in the workspace. Defaulting to `>=3.10`.
     Resolved 6 packages in [TIME]
     ");
@@ -29335,7 +29320,6 @@ fn lock_non_project_group() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     warning: No `requires-python` value found in the workspace. Defaulting to `>=3.10`.
     Resolved 6 packages in [TIME]
     ");
@@ -29345,7 +29329,6 @@ fn lock_non_project_group() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked").arg("--offline").arg("--no-cache"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     warning: No `requires-python` value found in the workspace. Defaulting to `>=3.10`.
     Resolved 6 packages in [TIME]
     ");
@@ -29375,7 +29358,6 @@ fn lock_non_project_group_standard() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     warning: No `requires-python` value found in the workspace. Defaulting to `>=3.10`.
     Resolved 2 packages in [TIME]
     ");
@@ -29423,7 +29405,6 @@ fn lock_non_project_group_standard() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     warning: No `requires-python` value found in the workspace. Defaulting to `>=3.10`.
     Resolved 2 packages in [TIME]
     ");
@@ -29433,7 +29414,6 @@ fn lock_non_project_group_standard() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked").arg("--offline").arg("--no-cache"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     warning: No `requires-python` value found in the workspace. Defaulting to `>=3.10`.
     Resolved 2 packages in [TIME]
     ");
@@ -43847,7 +43827,6 @@ fn lock_conflict_for_disjoint_python_version() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     error: No solution found when resolving dependencies for split (markers: python_full_version >= '3.11')
       cause: Because pandas==1.5.3 depends on numpy{python_full_version >= '3.10'}>=1.21.0 and your project depends on numpy==1.20.3, we can conclude that your project and pandas==1.5.3 are incompatible.
              And because your project depends on pandas==1.5.3, we can conclude that your project's requirements are unsatisfiable.
@@ -43872,7 +43851,6 @@ fn lock_conflict_for_disjoint_python_version() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 6 packages in [TIME]
     ");
 
@@ -46078,7 +46056,6 @@ fn lock_path_dependency_marker_gated_requires_python() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 3 packages in [TIME]
     ");
 
@@ -46086,7 +46063,6 @@ fn lock_path_dependency_marker_gated_requires_python() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--refresh"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 3 packages in [TIME]
     ");
 
