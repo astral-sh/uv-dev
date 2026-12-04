@@ -60,6 +60,20 @@ pub fn shlex_windows(executable: impl AsRef<Path>, shell: Shell) -> String {
     }
 }
 
+impl Shell {
+    /// Format the command the user can paste into their interactive shell.
+    pub fn activation_command(self, scripts: &Path) -> String {
+        match self {
+            Self::Bash | Self::Zsh => format!("source {}", shlex_posix(scripts.join("activate"))),
+            Self::Ksh => format!(". {}", shlex_posix(scripts.join("activate"))),
+            Self::Fish => format!("source {}", shlex_posix(scripts.join("activate.fish"))),
+            Self::Nushell => format!("overlay use {}", shlex_posix(scripts.join("activate.nu"))),
+            Self::Csh => format!("source {}", shlex_posix(scripts.join("activate.csh"))),
+            Self::Powershell | Self::Cmd => shlex_windows(scripts.join("activate"), self),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::shlex_posix;
