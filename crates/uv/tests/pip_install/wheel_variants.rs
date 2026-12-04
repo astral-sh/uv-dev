@@ -527,9 +527,8 @@ fn invalid_variant_metadata() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because ok==1.0.0 has invalid metadata and you require ok==1.0.0, we can conclude that your requirements are unsatisfiable.
-
-    hint: Metadata for `ok` (v1.0.0) could not be parsed:
-      Failed to parse variant metadata `ok-1.0.0-variants.json`: The null variant must not have properties
+      info: Metadata for `ok` (v1.0.0) could not be parsed:
+              Failed to parse variant metadata `ok-1.0.0-variants.json`: The null variant must not have properties
     ");
 
     Ok(())
@@ -594,11 +593,10 @@ fn invalid_variant_metadata_unknown_schema() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because ok==1.0.0 has invalid metadata and you require ok==1.0.0, we can conclude that your requirements are unsatisfiable.
-
-    hint: Metadata for `ok` (v1.0.0) could not be parsed:
-      Failed to parse variant metadata `ok-1.0.0-variants.json`: Unknown variant metadata schema:
-        `https://variants-schema.wheelnext.dev/peps/825/v0.2.0.json`:
-          invalid type: integer `42`, expected a sequence at line 1 column 108
+      info: Metadata for `ok` (v1.0.0) could not be parsed:
+              Failed to parse variant metadata `ok-1.0.0-variants.json`: Unknown variant metadata schema:
+                `https://variants-schema.wheelnext.dev/peps/825/v0.2.0.json`:
+                  invalid type: integer `42`, expected a sequence at line 1 column 108
     ");
     Ok(())
 }

@@ -21,7 +21,7 @@ use owo_colors::{AnsiColors, DynColor, OwoColorize};
 pub use diagnostic::{Diagnostic, DiagnosticFn, Info};
 use diagnostic::{write_hints, write_info};
 use line_wrap::{get_wrap_width, wrap_text};
-use report::resolve_error_chain;
+use report::resolve_report;
 pub use source::{SourceAnnotation, SourceFile, SourceSnippet};
 use source::{SourceLevel, write_snippets};
 use structured::ErrorReport;
@@ -51,7 +51,7 @@ pub enum HintOrdering {
     Last,
 }
 
-/// An actionable suggestion and its preferred display order.
+/// Guidance and its preferred placement in a diagnostic.
 #[derive(Clone)]
 pub struct Hint<'a> {
     message: Cow<'a, str>,
@@ -110,23 +110,38 @@ impl From<String> for Hint<'_> {
 /// Each hint is rendered on its own line, prefixed with the styled `hint:` label.
 /// Hints are grouped by [`HintOrdering`], retaining insertion order within each group.
 #[derive(Clone, Default)]
-pub struct Hints<'a>(Vec<Hint<'a>>);
+pub struct Hints<'a> {
+    explanations: Vec<Cow<'a, str>>,
+    advice: Vec<Hint<'a>>,
+}
 
 impl<'a> Hints<'a> {
     /// No hints.
     pub fn none() -> Self {
-        Self(Vec::new())
+        Self::default()
+    }
+
+    /// Explain a failure beside its cause.
+    pub fn explanation(message: impl Into<Cow<'a, str>>) -> Self {
+        let mut hints = Self::none();
+        hints.push_explanation(message);
+        hints
+    }
+
+    /// Add an explanation alongside any advice.
+    pub fn push_explanation(&mut self, message: impl Into<Cow<'a, str>>) {
+        self.explanations.push(message.into());
     }
 
     /// Add a single hint.
     pub fn push(&mut self, hint: impl Into<Hint<'a>>) {
-        self.0.push(hint.into());
+        self.advice.push(hint.into());
     }
 
-    /// Set the display order of every hint in this collection.
+    /// Set the display order of the actionable hints in this collection.
     #[must_use]
     pub fn with_ordering(mut self, ordering: HintOrdering) -> Self {
-        for hint in &mut self.0 {
+        for hint in &mut self.advice {
             hint.ordering = ordering;
         }
         self
@@ -134,19 +149,27 @@ impl<'a> Hints<'a> {
 
     /// Convert all borrowed hints to owned, extending the lifetime to `'static`.
     pub fn into_owned(self) -> Hints<'static> {
-        Hints(self.0.into_iter().map(Hint::into_owned).collect())
+        Hints {
+            explanations: self
+                .explanations
+                .into_iter()
+                .map(|message| Cow::Owned(message.into_owned()))
+                .collect(),
+            advice: self.advice.into_iter().map(Hint::into_owned).collect(),
+        }
     }
 
     /// Whether the collection is empty.
     fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.advice.is_empty() && self.explanations.is_empty()
     }
 
     /// Iterate over hint messages in display order.
     pub fn iter(&self) -> HintsIter<'_, 'a> {
         HintsIter {
-            hints: &self.0,
-            current: self.0.iter(),
+            explanations: self.explanations.iter(),
+            hints: &self.advice,
+            current: self.advice.iter(),
             ordering: HintOrdering::First,
             remaining: [HintOrdering::Any, HintOrdering::Last].into_iter(),
         }
@@ -154,7 +177,9 @@ impl<'a> Hints<'a> {
 
     /// Iterate over one ordering group without changing insertion order.
     fn iter_for_ordering(&self, ordering: HintOrdering) -> impl Iterator<Item = &Hint<'a>> {
-        self.0.iter().filter(move |hint| hint.ordering == ordering)
+        self.advice
+            .iter()
+            .filter(move |hint| hint.ordering == ordering)
     }
 
     /// Extend with another set of hints, converting borrowed hints to owned.
@@ -162,16 +187,21 @@ impl<'a> Hints<'a> {
     /// Duplicate messages retain their first insertion position and earliest ordering. Exact
     /// edits are retained only when every duplicate refers to the same source suggestion.
     pub fn extend(&mut self, other: Hints<'_>) {
-        for hint in other.0 {
+        for message in other.explanations {
+            if !self.explanations.contains(&message) {
+                self.push_explanation(message.into_owned());
+            }
+        }
+        for hint in other.advice {
             if !self.merge_existing(&hint) {
-                self.0.push(hint.into_owned());
+                self.advice.push(hint.into_owned());
             }
         }
     }
 
     fn merge_existing(&mut self, hint: &Hint<'_>) -> bool {
         if let Some(existing) = self
-            .0
+            .advice
             .iter_mut()
             .find(|existing| existing.message == hint.message)
         {
@@ -190,6 +220,7 @@ impl<'a> Hints<'a> {
 
 /// A borrowed iterator over hint messages in display order.
 pub struct HintsIter<'h, 'a> {
+    explanations: std::slice::Iter<'h, Cow<'a, str>>,
     hints: &'h [Hint<'a>],
     current: std::slice::Iter<'h, Hint<'a>>,
     ordering: HintOrdering,
@@ -200,6 +231,9 @@ impl<'h> Iterator for HintsIter<'h, '_> {
     type Item = &'h str;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if let Some(message) = self.explanations.next() {
+            return Some(message);
+        }
         loop {
             if let Some(hint) = self.current.find(|hint| hint.ordering == self.ordering) {
                 return Some(hint.message.as_ref());
@@ -221,11 +255,17 @@ impl<'h, 'a> IntoIterator for &'h Hints<'a> {
 
 impl<'a> IntoIterator for Hints<'a> {
     type Item = Cow<'a, str>;
-    type IntoIter = std::iter::Map<std::vec::IntoIter<Hint<'a>>, fn(Hint<'a>) -> Cow<'a, str>>;
+    type IntoIter = std::iter::Chain<
+        std::vec::IntoIter<Cow<'a, str>>,
+        std::iter::Map<std::vec::IntoIter<Hint<'a>>, fn(Hint<'a>) -> Cow<'a, str>>,
+    >;
 
     fn into_iter(mut self) -> Self::IntoIter {
-        self.0.sort_by_key(|hint| hint.ordering);
-        self.0.into_iter().map(|hint| hint.message)
+        self.advice.sort_by_key(|hint| hint.ordering);
+        let message: fn(Hint<'a>) -> Cow<'a, str> = |hint| hint.message;
+        self.explanations
+            .into_iter()
+            .chain(self.advice.into_iter().map(message))
     }
 }
 
@@ -270,20 +310,31 @@ impl From<String> for Hints<'_> {
 
 impl<'a> From<Hint<'a>> for Hints<'a> {
     fn from(hint: Hint<'a>) -> Self {
-        Self(vec![hint])
+        Self {
+            advice: vec![hint],
+            ..Self::none()
+        }
     }
 }
 
 impl<'a, T: Into<Hint<'a>>> FromIterator<T> for Hints<'a> {
     fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
-        Self(iter.into_iter().map(Into::into).collect())
+        Self {
+            advice: iter.into_iter().map(Into::into).collect(),
+            ..Self::none()
+        }
     }
 }
 
 impl fmt::Display for Hints<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for hint in self {
-            write!(f, "\n{HintPrefix} {hint}")?;
+        for message in &self.explanations {
+            write!(f, "\n{}{} {message}", "info".bold().cyan(), ":".bold())?;
+        }
+        for ordering in [HintOrdering::First, HintOrdering::Any, HintOrdering::Last] {
+            for item in self.iter_for_ordering(ordering) {
+                write!(f, "\n{HintPrefix} {}", item.message)?;
+            }
         }
         Ok(())
     }
@@ -440,7 +491,14 @@ pub fn write_error_chain_with_options<C: DynColor + Copy, W: fmt::Write>(
     }
     let width = get_wrap_width(width_override);
 
-    let (main, sources) = resolve_error_chain(err, diagnostic);
+    // Explicit advice follows advice collected from the chain in terminal output.
+    let mut advice = hints.clone();
+    let explanations = Hints {
+        explanations: std::mem::take(&mut advice.explanations),
+        ..Hints::none()
+    };
+    let mut sources = resolve_report(err, diagnostic, explanations).into_iter();
+    let main = sources.next().expect("a report always has a root");
     let main_msg = main.message();
     let main_padding = " ".repeat(level.len() + 2);
     let wrapped_main = wrap_text(&main_msg, width, &main_padding, &main_padding, "");
@@ -496,7 +554,7 @@ pub fn write_error_chain_with_options<C: DynColor + Copy, W: fmt::Write>(
         report_hints.extend(source.diagnostic.hints);
     }
 
-    report_hints.extend(hints.clone());
+    report_hints.extend(advice);
     write_hints(&mut stream, &report_hints, width)?;
 
     Ok(())
@@ -1079,6 +1137,31 @@ mod tests {
         error: HTTP error 400 Bad Request
           info: First detail
           info: Second detail
+        ");
+    }
+
+    #[test]
+    fn multiline_explanation_keeps_caret_aligned() {
+        let error = anyhow!("Invalid metadata");
+        let hints = Hints::explanation(indoc! {"
+            Invalid version specifier:
+            >=3.7, !=3.8.*, !=3.9.*, 12
+                                     ^^
+        "});
+        let mut output = String::new();
+        write_error_chain_with_options(
+            error.as_ref(),
+            &hints,
+            ErrorOptions::default()
+                .with_width_override(30)
+                .with_stream(&mut output),
+        )
+        .unwrap();
+        assert_snapshot!(anstream::adapter::strip_str(&output), @"
+        error: Invalid metadata
+          info: Invalid version specifier:
+                >=3.7, !=3.8.*, !=3.9.*, 12
+                                         ^^
         ");
     }
 

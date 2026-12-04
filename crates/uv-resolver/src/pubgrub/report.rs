@@ -1968,6 +1968,43 @@ impl PartialEq for PubGrubHint {
 
 impl Eq for PubGrubHint {}
 
+impl PubGrubHint {
+    /// Classify rejection details separately from steps that can change the resolution.
+    pub(crate) fn add_guidance(&self, hints: &mut uv_errors::Hints<'_>) {
+        match self {
+            Self::MismatchedWheelName { .. }
+            | Self::UnauthorizedIndex { .. }
+            | Self::Offline
+            | Self::IncompatibleBuildRequirement { .. }
+            | Self::InvalidPackageMetadata { .. }
+            | Self::InvalidPackageStructure { .. }
+            | Self::InvalidPackageNetwork { .. }
+            | Self::InvalidVersionMetadata { .. }
+            | Self::InvalidVersionStructure { .. }
+            | Self::InvalidVersionNetwork { .. }
+            | Self::InconsistentVersionMetadata { .. }
+            | Self::NoBuild { .. }
+            | Self::NoBinary { .. }
+            | Self::LanguageTags { .. }
+            | Self::AbiTags { .. }
+            | Self::PlatformTags { .. } => hints.push_explanation(self.to_string()),
+            Self::PrereleaseAvailable { .. }
+            | Self::BuildPrereleaseAvailable { .. }
+            | Self::PrereleaseRequested { .. }
+            | Self::BuildPrereleaseRequested { .. }
+            | Self::NoIndex
+            | Self::RequiresPython { .. }
+            | Self::DependsOnWorkspacePackage { .. }
+            | Self::DependsOnItself { .. }
+            | Self::UncheckedIndex { .. }
+            | Self::ForbiddenIndex { .. }
+            | Self::ExcludeNewer { .. }
+            | Self::DisjointPythonVersion { .. }
+            | Self::DisjointEnvironment => hints.push(self.to_string()),
+        }
+    }
+}
+
 impl std::fmt::Display for PubGrubHint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

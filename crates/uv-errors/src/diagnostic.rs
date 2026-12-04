@@ -160,9 +160,12 @@ pub(crate) fn write_info(
     width: Option<usize>,
 ) -> fmt::Result {
     for info in info {
+        // Multiline explanations can include parser input followed by an aligned caret.
         let message = wrap_text(
             &info.message,
-            width.map(|width| width.saturating_sub(8)),
+            width
+                .filter(|_| !info.message.contains('\n'))
+                .map(|width| width.saturating_sub(8)),
             "",
             "",
             "",

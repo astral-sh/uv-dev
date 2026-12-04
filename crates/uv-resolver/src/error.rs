@@ -973,10 +973,11 @@ impl std::error::Error for NoSolutionError {}
 
 impl uv_errors::Hinted for NoSolutionError {
     fn hints(&self) -> uv_errors::Hints<'_> {
-        self.pubgrub_hints()
-            .iter()
-            .map(ToString::to_string)
-            .collect()
+        let mut hints = uv_errors::Hints::none();
+        for hint in self.pubgrub_hints() {
+            hint.add_guidance(&mut hints);
+        }
+        hints
     }
 }
 
