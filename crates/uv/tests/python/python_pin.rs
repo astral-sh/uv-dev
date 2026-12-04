@@ -433,87 +433,8 @@ fn python_pin_no_python() {
 #[test]
 fn python_pin_compatible_with_requires_python() -> Result<()> {
     let context =
-        uv_test::test_context_with_versions!(&["3.10", "3.11"]).with_filtered_python_sources();
+        uv_test::test_context_with_versions!(&["3.11", "3.12"]).with_filtered_python_sources();
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
-    pyproject_toml.write_str(
-        r#"
-        [project]
-        name = "project"
-        version = "0.1.0"
-        requires-python = ">=3.11"
-        dependencies = ["iniconfig"]
-        "#,
-    )?;
-
-    uv_snapshot!(context.filters(), context.python_pin().arg("3.10"), @"
-    exit_code: 2 (failure)
-    ----- stderr -----
-    error: The requested Python version `3.10` is incompatible with the project `requires-python` value of `>=3.11`.
-    ");
-
-    // Request a implementation version that is incompatible
-    uv_snapshot!(context.filters(), context.python_pin().arg("cpython@3.10"), @"
-    exit_code: 2 (failure)
-    ----- stderr -----
-    error: The requested Python version `cpython@3.10` is incompatible with the project `requires-python` value of `>=3.11`.
-    ");
-
-    // Request an incompatible version with project discovery turned off
-    uv_snapshot!(context.filters(), context.python_pin().arg("cpython@3.10").arg("--no-project"), @"
-    exit_code: 0 (success)
-    ----- stdout -----
-    Pinned `.python-version` to `cpython@3.10`
-    ");
-
-    // And, as an alias, workspace discovery
-    uv_snapshot!(context.filters(), context.python_pin().arg("cpython@3.10").arg("--no-workspace"), @"
-    exit_code: 0 (success)
-    ----- stdout -----
-    Pinned `.python-version` to `cpython@3.10`
-    ");
-
-    // Request a complex version range that resolves to an incompatible version
-    uv_snapshot!(context.filters(), context.python_pin().arg(">3.8,<3.11"), @"
-    exit_code: 0 (success)
-    ----- stdout -----
-    Updated `.python-version` from `cpython@3.10` -> `>3.8, <3.11`
-
-    ----- stderr -----
-    warning: The requested Python version `>3.8, <3.11` resolves to `3.10.[X]` which  is incompatible with the project `requires-python` value of `>=3.11`.
-    ");
-
-    // Request a version that is compatible
-    uv_snapshot!(context.filters(), context.python_pin().arg("3.11"), @"
-    exit_code: 0 (success)
-    ----- stdout -----
-    Updated `.python-version` from `>3.8, <3.11` -> `3.11`
-    ");
-
-    // Request a version that is compatible and uses a Python variant
-    uv_snapshot!(context.filters(), context.python_pin().arg("3.13t"), @"
-    exit_code: 0 (success)
-    ----- stdout -----
-    Updated `.python-version` from `3.11` -> `3.13+freethreaded`
-
-    ----- stderr -----
-    warning: No interpreter found for Python 3.13+freethreaded in [PYTHON SOURCES]
-    ");
-
-    // Request a implementation version that is compatible
-    uv_snapshot!(context.filters(), context.python_pin().arg("cpython@3.11"), @"
-    exit_code: 0 (success)
-    ----- stdout -----
-    Updated `.python-version` from `3.13+freethreaded` -> `cpython@3.11`
-    ");
-
-    let python_version = context.read(PYTHON_VERSION_FILENAME);
-    insta::with_settings!({
-        filters => context.filters(),
-    }, {
-        assert_snapshot!(python_version, @"cpython@3.11");
-    });
-
-    // Updating `requires-python` should affect `uv python pin` compatibilities.
     pyproject_toml.write_str(
         r#"
         [project]
@@ -524,23 +445,102 @@ fn python_pin_compatible_with_requires_python() -> Result<()> {
         "#,
     )?;
 
+    uv_snapshot!(context.filters(), context.python_pin().arg("3.11"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: The requested Python version `3.11` is incompatible with the project `requires-python` value of `>=3.12`.
+    ");
+
+    // Request a implementation version that is incompatible
+    uv_snapshot!(context.filters(), context.python_pin().arg("cpython@3.11"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: The requested Python version `cpython@3.11` is incompatible with the project `requires-python` value of `>=3.12`.
+    ");
+
+    // Request an incompatible version with project discovery turned off
+    uv_snapshot!(context.filters(), context.python_pin().arg("cpython@3.11").arg("--no-project"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Pinned `.python-version` to `cpython@3.11`
+    ");
+
+    // And, as an alias, workspace discovery
+    uv_snapshot!(context.filters(), context.python_pin().arg("cpython@3.11").arg("--no-workspace"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Pinned `.python-version` to `cpython@3.11`
+    ");
+
+    // Request a complex version range that resolves to an incompatible version
+    uv_snapshot!(context.filters(), context.python_pin().arg(">3.8,<3.12"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Updated `.python-version` from `cpython@3.11` -> `>3.8, <3.12`
+
+    ----- stderr -----
+    warning: The requested Python version `>3.8, <3.12` resolves to `3.11.[X]` which  is incompatible with the project `requires-python` value of `>=3.12`.
+    ");
+
+    // Request a version that is compatible
+    uv_snapshot!(context.filters(), context.python_pin().arg("3.12"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Updated `.python-version` from `>3.8, <3.12` -> `3.12`
+    ");
+
+    // Request a version that is compatible and uses a Python variant
+    uv_snapshot!(context.filters(), context.python_pin().arg("3.13t"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Updated `.python-version` from `3.12` -> `3.13+freethreaded`
+
+    ----- stderr -----
+    warning: No interpreter found for Python 3.13+freethreaded in [PYTHON SOURCES]
+    ");
+
+    // Request a implementation version that is compatible
+    uv_snapshot!(context.filters(), context.python_pin().arg("cpython@3.12"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Updated `.python-version` from `3.13+freethreaded` -> `cpython@3.12`
+    ");
+
+    let python_version = context.read(PYTHON_VERSION_FILENAME);
+    insta::with_settings!({
+        filters => context.filters(),
+    }, {
+        assert_snapshot!(python_version, @"cpython@3.12");
+    });
+
+    // Updating `requires-python` should affect `uv python pin` compatibilities.
+    pyproject_toml.write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.13"
+        dependencies = ["iniconfig"]
+        "#,
+    )?;
+
     uv_snapshot!(context.filters(), context.python_pin(), @"
     exit_code: 0 (success)
     ----- stdout -----
-    cpython@3.11
+    cpython@3.12
 
     ----- stderr -----
-    warning: The pinned Python version `cpython@3.11` is incompatible with the project `requires-python` value of `>=3.12`.
+    warning: The pinned Python version `cpython@3.12` is incompatible with the project `requires-python` value of `>=3.13`.
     ");
 
     // Request a implementation that resolves to a compatible version
     uv_snapshot!(context.filters(), context.python_pin().arg("cpython"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Updated `.python-version` from `cpython@3.11` -> `cpython`
+    Updated `.python-version` from `cpython@3.12` -> `cpython`
 
     ----- stderr -----
-    warning: The requested Python version `cpython` resolves to `3.10.[X]` which  is incompatible with the project `requires-python` value of `>=3.12`.
+    warning: The requested Python version `cpython` resolves to `3.11.[X]` which  is incompatible with the project `requires-python` value of `>=3.13`.
     ");
 
     uv_snapshot!(context.filters(), context.python_pin(), @"
@@ -549,26 +549,26 @@ fn python_pin_compatible_with_requires_python() -> Result<()> {
     cpython
 
     ----- stderr -----
-    warning: The pinned Python version `cpython` resolves to `3.10.[X]` which  is incompatible with the project `requires-python` value of `>=3.12`.
+    warning: The pinned Python version `cpython` resolves to `3.11.[X]` which  is incompatible with the project `requires-python` value of `>=3.13`.
     ");
 
     // Request a complex version range that resolves to a compatible version
-    uv_snapshot!(context.filters(), context.python_pin().arg(">3.8,<3.12"), @"
+    uv_snapshot!(context.filters(), context.python_pin().arg(">3.8,<3.13"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Updated `.python-version` from `cpython` -> `>3.8, <3.12`
+    Updated `.python-version` from `cpython` -> `>3.8, <3.13`
 
     ----- stderr -----
-    warning: The requested Python version `>3.8, <3.12` resolves to `3.10.[X]` which  is incompatible with the project `requires-python` value of `>=3.12`.
+    warning: The requested Python version `>3.8, <3.13` resolves to `3.11.[X]` which  is incompatible with the project `requires-python` value of `>=3.13`.
     ");
 
     uv_snapshot!(context.filters(), context.python_pin(), @"
     exit_code: 0 (success)
     ----- stdout -----
-    >3.8, <3.12
+    >3.8, <3.13
 
     ----- stderr -----
-    warning: The pinned Python version `>3.8, <3.12` resolves to `3.10.[X]` which  is incompatible with the project `requires-python` value of `>=3.12`.
+    warning: The pinned Python version `>3.8, <3.13` resolves to `3.11.[X]` which  is incompatible with the project `requires-python` value of `>=3.13`.
     ");
 
     Ok(())

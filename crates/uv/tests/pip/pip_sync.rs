@@ -889,7 +889,7 @@ fn install_sdist_url() -> Result<()> {
 /// archive format (e.g., `.tar.bz2`). This should hard-error.
 #[test]
 fn reject_sdist_archive_type_bz2() -> Result<()> {
-    let context = uv_test::test_context!("3.9");
+    let context = uv_test::test_context!("3.12");
 
     let requirements_txt = context.temp_dir.child("requirements.txt");
     requirements_txt.write_str(&format!(
@@ -1030,6 +1030,7 @@ fn install_numpy_py38() -> Result<()> {
         .arg("--strict"), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: CPython 3.8.20 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -5675,7 +5676,7 @@ fn preserve_markers() -> Result<()> {
 /// Include a `build_constraints.txt` file with an incompatible constraint.
 #[test]
 fn incompatible_build_constraint() -> Result<()> {
-    let context = uv_test::test_context!("3.9");
+    let context = uv_test::test_context!("3.12");
     let requirements_txt = context.temp_dir.child("requirements.txt");
     requirements_txt.write_str("requests==1.2")?;
 
@@ -5702,9 +5703,9 @@ fn incompatible_build_constraint() -> Result<()> {
 /// Include a `build_constraints.txt` file with a compatible constraint.
 #[test]
 fn compatible_build_constraint() -> Result<()> {
-    let context = uv_test::test_context!("3.9");
+    let context = uv_test::test_context!("3.11");
     let requirements_txt = context.temp_dir.child("requirements.txt");
-    requirements_txt.write_str("requests==1.2")?;
+    requirements_txt.write_str("future==0.18.3")?;
 
     let constraints_txt = context.temp_dir.child("build_constraints.txt");
     // Verify mode ignores hashes on unpinned constraints and does not activate extras.
@@ -5732,7 +5733,7 @@ fn compatible_build_constraint() -> Result<()> {
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
-     + requests==1.2.0
+     + future==0.18.3
     "
     );
 
@@ -5741,10 +5742,10 @@ fn compatible_build_constraint() -> Result<()> {
 
 #[test]
 fn sync_seed() -> Result<()> {
-    let context = uv_test::test_context!("3.9");
+    let context = uv_test::test_context!("3.11");
 
     let requirements_txt = context.temp_dir.child("requirements.txt");
-    requirements_txt.write_str("requests==1.2")?;
+    requirements_txt.write_str("idna==3.6")?;
 
     // Add `pip` to the environment.
     uv_snapshot!(context.filters(), context.pip_install()
@@ -5767,8 +5768,8 @@ fn sync_seed() -> Result<()> {
     Prepared 1 package in [TIME]
     Uninstalled 1 package in [TIME]
     Installed 1 package in [TIME]
+     + idna==3.6
      - pip==24.0
-     + requests==1.2.0
     "
     );
 
@@ -5777,7 +5778,7 @@ fn sync_seed() -> Result<()> {
         .arg("--seed"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
+    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
     Creating virtual environment with seed packages at: .venv
      + pip==24.0
      + setuptools==69.2.0
@@ -5793,7 +5794,7 @@ fn sync_seed() -> Result<()> {
     ----- stderr -----
     Resolved 1 package in [TIME]
     Installed 1 package in [TIME]
-     + requests==1.2.0
+     + idna==3.6
     "
     );
 

@@ -3140,16 +3140,17 @@ fn tool_run_verbose_hint_install_failure() -> Result<()> {
 
 #[test]
 fn tool_run_with_compatible_build_constraints() -> Result<()> {
-    let context = uv_test::test_context!("3.9")
+    let context = uv_test::test_context!("3.11")
         .with_exclude_newer("2024-05-04T00:00:00Z")
         .with_filtered_counts()
         .with_filtered_exe_suffix();
     let constraints_txt = context.temp_dir.child("build_constraints.txt");
     constraints_txt.write_str("setuptools>=40")?;
 
+    // This release of future is a source distribution with a legacy setup.py build.
     uv_snapshot!(context.filters(), context.tool_run()
         .arg("--with")
-        .arg("requests==1.2")
+        .arg("future==0.18.3")
         .arg("--build-constraints")
         .arg("build_constraints.txt")
         .arg("pytest")
@@ -3162,13 +3163,11 @@ fn tool_run_with_compatible_build_constraints() -> Result<()> {
     Resolved [N] packages in [TIME]
     Prepared [N] packages in [TIME]
     Installed [N] packages in [TIME]
-     + exceptiongroup==1.2.1
+     + future==0.18.3
      + iniconfig==2.0.0
      + packaging==24.0
      + pluggy==1.5.0
      + pytest==8.2.0
-     + requests==1.2.0
-     + tomli==2.0.1
     ");
 
     Ok(())
@@ -3176,7 +3175,7 @@ fn tool_run_with_compatible_build_constraints() -> Result<()> {
 
 #[test]
 fn tool_run_with_incompatible_build_constraints() -> Result<()> {
-    let context = uv_test::test_context!("3.9")
+    let context = uv_test::test_context!("3.11")
         .with_exclude_newer("2024-05-04T00:00:00Z")
         .with_filtered_counts()
         .with_filtered_exe_suffix()
@@ -3188,7 +3187,7 @@ fn tool_run_with_incompatible_build_constraints() -> Result<()> {
 
     uv_snapshot!(context.filters(), context.tool_run()
         .arg("--with")
-        .arg("requests==1.2")
+        .arg("future==0.18.3")
         .arg("--build-constraints")
         .arg("build_constraints.txt")
         .arg("pytest")
@@ -3196,7 +3195,7 @@ fn tool_run_with_incompatible_build_constraints() -> Result<()> {
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Failed to download and build `requests==1.2.0`
+    error: Failed to download and build `future==0.18.3`
       cause: Failed to resolve requirements from `setup.py` build
       cause: No solution found when resolving: `setuptools>=40.8.0`
       cause: Because you require setuptools>=40.8.0 and setuptools==2, we can conclude that your requirements are unsatisfiable.

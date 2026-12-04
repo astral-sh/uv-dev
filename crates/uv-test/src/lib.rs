@@ -96,20 +96,8 @@ macro_rules! get_bin {
     };
 }
 
-// Interpreter fixtures can select different patch versions across platforms. Only tests that
-// exercise the eMudhra advisory include it in their snapshots.
-const EMUDHRA_WARNING_FILTER: (&str, &str) = (
-    concat!(
-        r"(?m)^(?:\n?----- stderr -----\n",
-        r"(?:warning: CPython [^\r\n]+ \(CVE-2026-115557\)\.[^\r\n]*\r?\n)+\z|",
-        r"warning: CPython [^\r\n]+ \(CVE-2026-115557\)\.[^\r\n]*\r?\n)",
-    ),
-    "",
-);
-
 #[doc(hidden)] // Macro and test context only, don't use directly.
 pub const INSTA_FILTERS: &[(&str, &str)] = &[
-    EMUDHRA_WARNING_FILTER,
     (r"--cache-dir [^\s]+", "--cache-dir [CACHE_DIR]"),
     // Operation times
     (r"(\s|\()(\d+m )?(\d+\.)?\d+(ms|s)", "$1[TIME]"),
@@ -609,6 +597,19 @@ impl TestContext {
         let pattern = "warning: Failed to hardlink files; .*\n.*\n.*\n";
         self.filters.push((pattern.to_string(), String::new()));
         self
+    }
+
+    /// Ignore the eMudhra advisory in tests that require an older interpreter.
+    #[must_use]
+    pub fn with_filtered_emudhra_warning(self) -> Self {
+        self.with_filter((
+            concat!(
+                r"(?m)^(?:\n?----- stderr -----\n",
+                r"(?:warning: CPython [^\r\n]+ \(CVE-2026-115557\)\.[^\r\n]*\r?\n)+\z|",
+                r"warning: CPython [^\r\n]+ \(CVE-2026-115557\)\.[^\r\n]*\r?\n)",
+            ),
+            "",
+        ))
     }
 
     /// Adds a filter for platform-specific errors when a file is not executable.
@@ -2013,13 +2014,6 @@ impl TestContext {
             .map(|(p, r)| (p.as_str(), r.as_str()))
             .chain(INSTA_FILTERS.iter().copied())
             .collect()
-    }
-
-    /// Use the standard snapshot filters and include the eMudhra advisory.
-    pub fn filters_with_emudhra_warnings(&self) -> Vec<(&str, &str)> {
-        let mut filters = self.filters();
-        filters.retain(|filter| *filter != EMUDHRA_WARNING_FILTER);
-        filters
     }
 
     /// Only the filters added to this test context.
