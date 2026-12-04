@@ -5,6 +5,9 @@
 # [tool.uv]
 # no-build = true
 # exclude-newer = "P7D"
+#
+# [tool.ty.environment]
+# extra-paths = ["."]
 # ///
 """Assemble uv's complete release distributions from built and signed artifacts.
 
@@ -14,18 +17,14 @@ and the source distributions unchanged.
 """
 
 import argparse
-import hashlib
 import json
 import os
 import shutil
 from pathlib import Path
 
+from github_release import archive_name, check_checksum, check_inventory
+
 PACKAGES = ("uv", "uv_build")
-
-
-def archive_name(target: str) -> str:
-    extension = "zip" if target.endswith("-pc-windows-msvc") else "tar.gz"
-    return f"uv-{target}.{extension}"
 
 
 def one_file(directory: Path, pattern: str) -> Path:
@@ -48,34 +47,6 @@ def copy_distribution(source: Path, directory: Path) -> None:
     if destination.exists():
         raise ValueError(f"Duplicate release distribution: {source.name}")
     shutil.copyfile(source, destination)
-
-
-def check_inventory(directory: Path, expected: set[str]) -> None:
-    """Require the immediate entries in `directory` to match `expected`.
-
-    `expected` contains filenames, not paths. Report both missing and unexpected
-    entries; subdirectories are not searched.
-    """
-    actual = {path.name for path in directory.iterdir()}
-    if actual != expected:
-        raise ValueError(
-            f"Unexpected files in {directory}: missing={sorted(expected - actual)}, "
-            f"extra={sorted(actual - expected)}"
-        )
-
-
-def check_checksum(archive: Path, checksum: Path) -> None:
-    """Verify an archive's bytes and filename against its SHA-256 sidecar.
-
-    Accept the text and binary forms written by `sha256sum`. Reject a different
-    digest or recorded filename before forwarding the archive to publication.
-    """
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    if checksum.read_text(encoding="utf-8").replace(" *", "  ").split() != [
-        digest,
-        archive.name,
-    ]:
-        raise ValueError(f"Archive checksum differs from input: {archive.name}")
 
 
 def assemble(
