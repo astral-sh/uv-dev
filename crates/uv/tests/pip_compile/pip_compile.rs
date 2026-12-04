@@ -7091,6 +7091,29 @@ fn invalid_local_source_archive_type() -> Result<()> {
     Ok(())
 }
 
+/// The source directory exists, so the backend checks it for project metadata.
+#[test]
+fn invalid_local_project_declared_by_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("private@example.org/demo")
+        .create_dir_all()?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("demo @ file://private@example.org/demo")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `demo @ file://*******@example.org/demo`
+      cause: `file://*******@example.org/demo` does not appear to be a Python project, as neither `pyproject.toml` nor `setup.py` are present in the directory
+    ");
+
+    Ok(())
+}
+
 /// Inferring a package name from a wheel can turn the URL authority into its filename.
 #[test]
 fn invalid_local_wheel_source() -> Result<()> {
