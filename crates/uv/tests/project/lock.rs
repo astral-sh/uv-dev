@@ -9,6 +9,50 @@ use uv_lock::Lock;
 use uv_normalize::DefaultGroups;
 use uv_test::uv_snapshot;
 
+/// A repository path and requested revision can both contain part of a file URL query.
+#[test]
+fn lock_reports_git_preference() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! { r#"
+        [project]
+        name = "project"
+        version = "1.0.0"
+        requires-python = ">=3.12"
+    "# })?;
+    context.temp_dir.child("uv.lock").write_str(indoc! { r#"
+        version = 1
+        requires-python = ">=3.12"
+
+        [[package]]
+        name = "example"
+        version = "1.0.0"
+        source = { git = "file:///repo%3Fkey=private?rev=private.git#1234567890abcdef1234567890abcdef12345678" }
+
+        [[package]]
+        name = "project"
+        version = "1.0.0"
+        source = { virtual = "." }
+        dependencies = [{ name = "example" }]
+
+        [package.metadata]
+        requires-dist = [{ name = "example" }]
+    "# })?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--offline")
+        .env("RUST_LOG", "uv_resolve_operations::locked_requirements=debug,uv_lock_operations::lock=debug")
+        .env_remove("UV_EXCLUDE_NEWER"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    DEBUG Using locked Git reference for `example` at `1234567890abcdef1234567890abcdef12345678`
+    Resolved 1 package in [TIME]
+    Removed example v1.0.0 (12345678)
+    ");
+    Ok(())
+}
+
 /// Record nonstandard workspace member defaults and update them when the selection changes.
 #[test]
 fn member_default_groups_in_lockfile() -> Result<()> {

@@ -128,9 +128,12 @@ impl Source {
 
 impl<P: SerializationPolicy> Debug for VerbatimUrl<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.scheme() == "file"
-            && let Some(declaration) = self.redacted_source_url()
-        {
+        let declaration = if self.scheme() == "file" {
+            self.redacted_source_url()
+        } else {
+            self.absolute_file_url_reference()
+        };
+        if let Some(declaration) = declaration {
             return f.debug_tuple("VerbatimUrl").field(&declaration).finish();
         }
         let given = self.source.input().text.as_deref().map(|given| {
