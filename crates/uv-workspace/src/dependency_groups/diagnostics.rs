@@ -66,7 +66,7 @@ impl DependencyGroupDiagnostic {
         let map = SourceMap::parse(pyproject.diagnostic_source()).ok()?;
         let source = SourceFile::new(
             path.join("pyproject.toml").portable_display().to_string(),
-            pyproject.diagnostic_source(),
+            pyproject.diagnostic_source().clone(),
         );
 
         match error {

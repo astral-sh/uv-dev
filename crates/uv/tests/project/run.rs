@@ -132,12 +132,16 @@ fn run_with_python_version() -> Result<()> {
         .arg("main.py")
         .env_remove(EnvVars::VIRTUAL_ENV);
 
-    uv_snapshot!(context.filters(), command_with_args, @"
+    uv_snapshot!(context.filters(), command_with_args, @r#"
     exit_code: 2 (failure)
     ----- stderr -----
     Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
     error: The requested interpreter resolved to Python 3.9.[X], which is incompatible with the project's Python requirement: `>=3.11, <4` (from `project.requires-python`)
-    ");
+       --> pyproject.toml:4:19
+        |
+      4 | requires-python = ">=3.11, <4"
+        |                   ^^^^^^^^^^^^ project requires Python `>=3.11, <4`
+    "#);
 
     Ok(())
 }
@@ -3961,21 +3965,41 @@ fn run_isolated_incompatible_python() -> Result<()> {
     })?;
 
     // We should reject Python 3.9...
-    uv_snapshot!(context.filters(), context.run().arg("main.py"), @"
+    uv_snapshot!(context.filters(), context.run().arg("main.py"), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
     Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
     error: The Python request from `.python-version` resolved to Python 3.9.[X], which is incompatible with the project's Python requirement: `>=3.12` (from `project.requires-python`)
-    Use `uv python pin` to update the `.python-version` file to a compatible version
-    ");
+       --> .python-version:1:1
+        |
+      1 | 3.9
+        | ^^^ Python request
+        |
+       ::: pyproject.toml:4:19
+        |
+      4 | requires-python = ">=3.12"
+        |                   ^^^^^^^^ project requires Python `>=3.12`
+
+    hint: Select a Python version that satisfies `>=3.12` with `uv python pin <version>`
+    "#);
 
     // ...even if `--isolated` is provided.
-    uv_snapshot!(context.filters(), context.run().arg("--isolated").arg("main.py"), @"
+    uv_snapshot!(context.filters(), context.run().arg("--isolated").arg("main.py"), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
     error: The Python request from `.python-version` resolved to Python 3.9.[X], which is incompatible with the project's Python requirement: `>=3.12` (from `project.requires-python`)
-    Use `uv python pin` to update the `.python-version` file to a compatible version
-    ");
+       --> .python-version:1:1
+        |
+      1 | 3.9
+        | ^^^ Python request
+        |
+       ::: pyproject.toml:4:19
+        |
+      4 | requires-python = ">=3.12"
+        |                   ^^^^^^^^ project requires Python `>=3.12`
+
+    hint: Select a Python version that satisfies `>=3.12` with `uv python pin <version>`
+    "#);
 
     Ok(())
 }
@@ -5859,22 +5883,30 @@ fn run_groups_requires_python_errors() -> Result<()> {
     // Explicitly requesting an out-of-range python fails
     uv_snapshot!(context.filters(), context.run()
         .arg("-p").arg("3.12")
-        .arg("python").arg("--version"), @"
+        .arg("python").arg("--version"), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
     Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
     error: The requested interpreter resolved to Python 3.12.[X], which is incompatible with the project's Python requirement: `>=3.13` (from `tool.uv.dependency-groups.dev.requires-python`).
-    ");
+        --> pyproject.toml:14:35
+         |
+      14 |         dev = { requires-python = ">=3.13" }
+         |                                   ^^^^^^^^ group `dev` requires Python `>=3.13`
+    "#);
 
     // An isolated environment must satisfy the selected groups too.
     uv_snapshot!(context.filters(), context.run()
         .arg("--isolated")
         .arg("-p").arg("3.12")
-        .arg("python").arg("--version"), @"
+        .arg("python").arg("--version"), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
     error: The requested interpreter resolved to Python 3.12.[X], which is incompatible with the project's Python requirement: `>=3.13` (from `tool.uv.dependency-groups.dev.requires-python`).
-    ");
+        --> pyproject.toml:14:35
+         |
+      14 |         dev = { requires-python = ">=3.13" }
+         |                                   ^^^^^^^^ group `dev` requires Python `>=3.13`
+    "#);
 
     // Enabling foo we can't find an interpreter
     uv_snapshot!(context.filters(), context.run()
@@ -5965,12 +5997,16 @@ fn run_groups_include_requires_python() -> Result<()> {
     // Explicitly requesting an out-of-range python fails
     uv_snapshot!(context.filters(), context.run()
         .arg("-p").arg("3.13")
-        .arg("python").arg("-c").arg("import typing_extensions"), @"
+        .arg("python").arg("-c").arg("import typing_extensions"), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
     Using CPython 3.13.[X] interpreter at: [PYTHON-3.13]
     error: The requested interpreter resolved to Python 3.13.[X], which is incompatible with the project's Python requirement: `==3.12.*` (from `tool.uv.dependency-groups.dev.requires-python`).
-    ");
+        --> pyproject.toml:15:32
+         |
+      15 |         foo = {requires-python="<3.13"}
+         |                                ^^^^^^^ group `foo` requires Python `<3.13`
+    "#);
     Ok(())
 }
 
@@ -8248,5 +8284,44 @@ fn run_centralized_environment_path_file() -> Result<()> {
     ----- stderr -----
     warning: Using incompatible environment (`project-cp3.12.[X]-[HASH]`) due to `--no-sync` (The project environment's Python version does not satisfy the request: `Python 3.11`)
     "#);
+    Ok(())
+}
+
+#[test]
+fn run_incompatible_python_version_source() -> Result<()> {
+    let context = uv_test::test_context!("3.11");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "example"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = []
+    "#})?;
+    context
+        .temp_dir
+        .child(PYTHON_VERSION_FILENAME)
+        .write_str("# café\r\nnot-a-supported-python-request\r\n  3.11\r\n3.12\r\n")?;
+
+    uv_snapshot!(context.filters(), context.run().arg("--isolated").arg("python").arg("-V"), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    warning: Ignoring unsupported Python request `not-a-supported-python-request` in version file: [TEMP_DIR]/.python-version
+    error: The Python request from `.python-version` resolved to Python 3.11.[X], which is incompatible with the project's Python requirement: `>=3.12` (from `project.requires-python`)
+       --> .python-version:3:3
+        |
+      3 |   3.11
+        |   ^^^^ Python request
+        |
+       ::: pyproject.toml:4:19
+        |
+      4 | requires-python = ">=3.12"
+        |                   ^^^^^^^^ project requires Python `>=3.12`
+
+    hint: Select a Python version that satisfies `>=3.12` with `uv python pin <version>`
+    "#);
+
     Ok(())
 }
