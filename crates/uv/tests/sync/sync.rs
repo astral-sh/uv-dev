@@ -2568,14 +2568,14 @@ fn sync_jsonl_frozen_configured_file_url() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync()
         .env(EnvVars::UV_CONCURRENT_INSTALLS, "1")
         .args(preview)
-        .args(["--project", "member", "--frozen", "--output-format", "jsonl"]), @r#"
+        .args(["--package", "project", "--frozen", "--output-format", "jsonl"]), @r#"
     exit_code: 0 (success)
     ----- stdout -----
     {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":2}
     {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"parent","version":"1.0.0","url":"file://[TEMP_DIR]/parent-location"},"unit":"packages","completed":1,"total":2}
     {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"child","version":"1.0.0","url":"file://[TEMP_DIR]/public"},"unit":"packages","completed":2,"total":2}
     {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":2,"total":2}
-    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/member","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"child","version":"1.0.0","action":"installed"},{"name":"parent","version":"1.0.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"child","version":"1.0.0","action":"installed"},{"name":"parent","version":"1.0.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
 
     ----- stderr -----
     Installed 2 packages in [TIME]
