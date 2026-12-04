@@ -5,8 +5,8 @@ use std::path::Path;
 use uv_configuration::MetadataOutputVersion;
 use uv_distribution_filename::WheelFilename;
 use uv_distribution_types::{
-    InspectedDist, InstalledDist, InstalledDistKind, InstalledMatch, Name, Requirement,
-    RequiresPython, ResolvedDist, UrlString,
+    InspectedDist, InstalledDist, InstalledDistKind, InstalledMatch, ModuleDiscovery, Name,
+    Requirement, RequiresPython, ResolvedDist, UrlString,
 };
 use uv_fs::{PortablePath, PortablePathBuf};
 use uv_normalize::{ExtraName, GroupName, PackageName};
@@ -99,6 +99,8 @@ struct MetadataInstalledPackage {
     /// Relationship to the selected package with the same name, when one exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     selection: Option<MetadataInstalledSelection>,
+    /// Coverage of static module discovery for this distribution.
+    module_discovery: ModuleDiscovery,
     /// The installation's recorded origin, when available.
     #[serde(skip_serializing_if = "Option::is_none")]
     direct_url: Option<uv_pypi_types::DirectUrl>,
@@ -126,13 +128,18 @@ struct InstalledDeclarations {
 }
 
 impl MetadataInstalledPackage {
-    fn from_dist(dist: &InstalledDist, selection: Option<MetadataInstalledSelection>) -> Self {
+    fn from_dist(
+        dist: &InstalledDist,
+        selection: Option<MetadataInstalledSelection>,
+        module_discovery: ModuleDiscovery,
+    ) -> Self {
         Self {
             selection,
             name: dist.name().clone(),
             version: dist.version().clone(),
             path: PortablePathBuf::from(dist.install_path()),
             editable: dist.is_editable(),
+            module_discovery,
             direct_url: match &dist.kind {
                 InstalledDistKind::Url(origin) => origin.direct_url.for_report(),
                 _ => None,
@@ -1596,15 +1603,27 @@ impl Metadata {
         selected_packages.retain(|_, id| self.resolution.contains_key(id));
         let packages = packages
             .into_iter()
-            .map(|(id, InspectedDist { dist, selection })| {
-                let selection = selected_packages.get(dist.name()).zip(selection).map(
-                    |(resolution_id, relation)| MetadataInstalledSelection {
-                        resolution_id: resolution_id.clone(),
-                        relation,
+            .map(
+                |(
+                    id,
+                    InspectedDist {
+                        dist,
+                        selection,
+                        module_discovery,
                     },
-                );
-                (id, MetadataInstalledPackage::from_dist(&dist, selection))
-            })
+                )| {
+                    let selection = selected_packages.get(dist.name()).zip(selection).map(
+                        |(resolution_id, relation)| MetadataInstalledSelection {
+                            resolution_id: resolution_id.clone(),
+                            relation,
+                        },
+                    );
+                    (
+                        id,
+                        MetadataInstalledPackage::from_dist(&dist, selection, module_discovery),
+                    )
+                },
+            )
             .collect();
         self.environment = Some(MetadataEnvironment {
             root: PortablePathBuf::from(environment.root()),
