@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use uv_cache_info::CacheInfo;
-use uv_distribution_filename::{VariantLabel, WheelFilename};
+use uv_distribution_filename::{VariantLabel, WheelFilename, WheelSource};
 use uv_distribution_types::{BuildInfo, BuiltDist, CachedDist, Dist, Hashed, VariantsJsonContent};
 use uv_metadata::{find_flat_dist_info, read_flat_wheel_metadata, read_wheel_variant};
 use uv_platform_tags::Platform;
@@ -16,41 +16,44 @@ use crate::{Error, supported_variant_properties};
 pub fn check_supported_wheel_variant(dist: &BuiltDist) -> Result<(), Error> {
     let filename = dist.wheel_filename();
     if filename.variant().is_some() && !uv_preview::is_enabled(PreviewFeature::WheelVariants) {
-        return Err(Error::WheelVariantsDisabled(Box::new(filename.clone())));
+        return Err(Error::WheelVariantsDisabled(Box::new(
+            dist.wheel_source().into_owned(),
+        )));
     }
     Ok(())
 }
 
 /// Read and validate the variant metadata from an extracted wheel.
 pub(crate) fn read_extracted_wheel_variant(
-    filename: &WheelFilename,
+    source: &WheelSource<'_>,
     archive: &Path,
-    label: &VariantLabel,
+    label: &WheelSource<'_, VariantLabel>,
 ) -> Result<VariantsJsonContent, Error> {
-    let dist_info = find_flat_dist_info(filename, archive)
+    let dist_info = find_flat_dist_info(source, archive)
         .map_err(|err| Error::WheelMetadata(archive.to_path_buf(), Box::new(err)))?;
     let path = archive.join(format!("{dist_info}.dist-info/variant.json"));
     read_wheel_variant(&path, label).map_err(|err| Error::WheelMetadata(path, Box::new(err)))
 }
 
 /// Check that an extracted wheel's variant properties are supported by the target system.
-pub fn check_wheel_variant_compatibility(
-    filename: &WheelFilename,
+pub fn check_wheel_variant_compatibility<'a>(
+    source: impl Into<WheelSource<'a>>,
     archive: &Path,
     target: &Platform,
 ) -> Result<(), Error> {
-    let Some(label) = filename.variant() else {
+    let source = source.into();
+    let Some(label) = source.variant() else {
         return Ok(());
     };
     if !uv_preview::is_enabled(PreviewFeature::WheelVariants) {
-        return Err(Error::WheelVariantsDisabled(Box::new(filename.clone())));
+        return Err(Error::WheelVariantsDisabled(Box::new(source.into_owned())));
     }
 
-    let metadata = read_extracted_wheel_variant(filename, archive, label)?;
+    let metadata = read_extracted_wheel_variant(&source, archive, &label)?;
     let supported = supported_variant_properties(&metadata, target);
-    if let Some(properties) = metadata.unsupported_variant_properties(label, &supported) {
+    if let Some(properties) = metadata.unsupported_variant_properties(label.value(), &supported) {
         return Err(Error::IncompatibleWheelVariant {
-            label: label.clone(),
+            label: label.value().clone(),
             properties,
         });
     }
@@ -76,6 +79,14 @@ pub struct LocalWheel {
 }
 
 impl LocalWheel {
+    /// The wheel and its source for diagnostics.
+    pub(crate) fn wheel_source(&self) -> WheelSource<'_> {
+        match &self.dist {
+            Dist::Built(dist @ BuiltDist::Path(_)) => dist.wheel_source(),
+            _ => (&self.filename).into(),
+        }
+    }
+
     /// Return the [`Dist`] from which this wheel was downloaded.
     fn remote(&self) -> &Dist {
         &self.dist
@@ -83,7 +94,7 @@ impl LocalWheel {
 
     /// Read the [`ResolutionMetadata`] from a wheel.
     pub(crate) fn metadata(&self) -> Result<ResolutionMetadata, Error> {
-        read_flat_wheel_metadata(&self.filename, &self.archive)
+        read_flat_wheel_metadata(self.wheel_source(), &self.archive)
             .map_err(|err| Error::WheelMetadata(self.archive.to_path_buf(), Box::new(err)))
     }
 }

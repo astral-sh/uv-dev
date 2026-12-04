@@ -7114,6 +7114,60 @@ fn invalid_local_project_declared_by_url() -> Result<()> {
     Ok(())
 }
 
+/// The cache lock name can appear in a trace when uv computes the wheel hash.
+#[test]
+#[cfg(unix)]
+fn local_wheel_cache_key_in_query() -> Result<()> {
+    let context =
+        uv_test::test_context!("3.12").with_filter((r"/url/[0-9a-f]{16}/", "/url/[SHARD]/"));
+    let (_, wheel) = WheelBuilder::new(&"demo".parse()?, &"1.0".parse()?).build();
+    let path = "example.org/?sig=/demo-1.0-1privatebuild-py3-none-any.whl";
+    context.temp_dir.child(path).write_binary(&wheel)?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str(&format!("demo @ file://{path}"))?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .args(["--quiet", "--generate-hashes", "requirements.in", "-o", "requirements.txt"])
+        .env(EnvVars::RUST_LOG, "uv_fs::locked_file=trace"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    TRACE Checking lock for `[CACHE_DIR]/` at `[CACHE_DIR]/.lock`
+    TRACE Acquired shared lock for `[CACHE_DIR]/`
+    TRACE Checking lock for `[CACHE_DIR]/wheels-[VERSION]/url/[SHARD]/demo/6ca21ae421be4557.lock` at `[CACHE_DIR]/wheels-[VERSION]/url/[SHARD]/demo/6ca21ae421be4557.lock`
+    TRACE Acquired exclusive lock for `[CACHE_DIR]/wheels-[VERSION]/url/[SHARD]/demo/6ca21ae421be4557.lock`
+    TRACE Released lock at `[CACHE_DIR]/wheels-[VERSION]/url/[SHARD]/demo/6ca21ae421be4557.lock`
+    TRACE Released lock at `[CACHE_DIR]/.lock`
+    ");
+    Ok(())
+}
+
+/// The parsed wheel exists under a path that includes the declared URL authority.
+#[test]
+fn local_wheel_metadata_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (_, wheel) = WheelBuilder::new(&"other".parse()?, &"1.0".parse()?).build();
+    context
+        .temp_dir
+        .child("private@example.org/demo-1.0-py3-none-any.whl")
+        .write_binary(&wheel)?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("file://private@example.org/demo-1.0-py3-none-any.whl")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to read `demo @ file://*******@example.org/demo-1.0-py3-none-any.whl`
+      cause: Failed to read metadata: file://*******@example.org/demo-1.0-py3-none-any.whl
+      cause: The .dist-info directory `other-1.0` does not start with the normalized package name: demo
+    ");
+
+    Ok(())
+}
+
 /// Inferring a package name from a wheel can turn the URL authority into its filename.
 #[test]
 fn invalid_local_wheel_source() -> Result<()> {

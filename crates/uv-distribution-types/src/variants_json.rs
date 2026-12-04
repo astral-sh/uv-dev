@@ -7,7 +7,7 @@ use itertools::{Either, Itertools};
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
-use uv_distribution_filename::VariantLabel;
+use uv_distribution_filename::{VariantLabel, WheelSource};
 use uv_normalize::{InvalidNameError, PackageName};
 pub use uv_normalize::{VariantFeature, VariantNamespace, VariantValue};
 use uv_pep440::{Version, VersionParseError, VersionSpecifier};
@@ -36,11 +36,12 @@ pub enum VariantsJsonParseError {
     Json(#[from] serde_json::Error),
     /// A wheel's variant metadata does not describe exactly the variant named in its filename.
     #[error(
-        "Expected `variant.json` to describe only the variant `{expected}` from the wheel filename, found {labels:?}",
+        "Expected `variant.json` to describe only the variant{expected} from the wheel filename, found {labels:?}",
+        expected = .expected.as_ref().map(|label| format!(" `{label}`")).unwrap_or_default(),
         labels = .labels.iter().map(ToString::to_string).collect_vec(),
     )]
     WheelLabels {
-        expected: VariantLabel,
+        expected: Option<VariantLabel>,
         labels: Vec<VariantLabel>,
     },
 }
@@ -135,18 +136,19 @@ impl VariantsJsonContent {
     ///
     /// PEP 825 requires a wheel to describe exactly the variant named in its filename.
     /// The index's `variants.json` lists every variant of the release.
-    pub fn from_wheel(
+    pub fn from_wheel<'a>(
         contents: &[u8],
-        label: &VariantLabel,
+        label: impl Into<WheelSource<'a, VariantLabel>>,
     ) -> Result<Self, VariantsJsonParseError> {
+        let label = label.into();
         let metadata = Self::from_slice(contents)?;
         // TODO(konsti): Check that this label has the same set of properties in the wheel's
         // `variant.json` and the index's `variants.json`.
-        if metadata.variants.keys().eq(std::iter::once(label)) {
+        if metadata.variants.keys().eq(std::iter::once(label.value())) {
             Ok(metadata)
         } else {
             Err(VariantsJsonParseError::WheelLabels {
-                expected: label.clone(),
+                expected: label.visible().cloned(),
                 labels: metadata.variants.into_keys().collect(),
             })
         }

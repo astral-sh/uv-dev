@@ -7,7 +7,7 @@ use tokio::task::JoinError;
 use crate::metadata::MetadataError;
 use uv_cache::Error as CacheError;
 use uv_client::WrappedReqwestError;
-use uv_distribution_filename::{VariantLabel, WheelFilename, WheelFilenameError};
+use uv_distribution_filename::{VariantLabel, WheelFilename, WheelFilenameError, WheelSource};
 use uv_distribution_types::{
     InstalledDist, InstalledDistError, IsBuildBackendError, UnsupportedVariantProperties,
 };
@@ -45,7 +45,7 @@ pub enum Error {
     ReadLocalPyproject(String, #[source] std::io::Error),
 
     #[error("Wheel variant `{0}` requires `--preview-features wheel-variants`")]
-    WheelVariantsDisabled(Box<WheelFilename>),
+    WheelVariantsDisabled(Box<WheelSource<'static>>),
     #[error("Wheel variant `{label}` requires unsupported properties: {properties}")]
     IncompatibleWheelVariant {
         label: VariantLabel,

@@ -221,6 +221,17 @@ impl std::fmt::Display for InstalledLegacyEditable {
     }
 }
 
+impl std::fmt::Debug for PathBuiltDist {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut fields = f.debug_struct("PathBuiltDist");
+        if self.url.redacted_path_url().is_none() {
+            fields.field("filename", &self.filename);
+            fields.field("install_path", &self.install_path);
+        }
+        fields.field("url", &self.url).finish()
+    }
+}
+
 impl std::fmt::Display for PathBuiltDist {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}{}", self.name(), self.version_or_url())
