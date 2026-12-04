@@ -48,6 +48,7 @@ tracing = { workspace = true }
 anyhow = { workspace = true }
 indoc = { workspace = true }
 insta = { workspace = true }
+rmp-serde = { workspace = true }
 test-case = { workspace = true }
 url = { workspace = true }
 

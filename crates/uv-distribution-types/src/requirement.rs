@@ -685,9 +685,7 @@ impl CacheKey for Requirement {
 /// We store both the parsed fields (such as the plain url and the subdirectory) and the joined
 /// PEP 508 style url (e.g. `file:///<path>#subdirectory=<subdirectory>`) since we need both in
 /// different locations.
-#[derive(
-    Hash, Debug, Clone, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Hash, Clone, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "RequirementSourceWire", into = "RequirementSourceWire")]
 pub enum RequirementSource {
     /// The requirement has a version specifier, such as `foo >1,<2`.
@@ -762,6 +760,84 @@ pub enum RequirementSource {
         /// `file:///<path>#subdirectory=<subdirectory>`.
         url: VerbatimUrl,
     },
+}
+
+impl std::fmt::Debug for RequirementSource {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Registry {
+                specifier,
+                index,
+                conflict,
+            } => f
+                .debug_struct("Registry")
+                .field("specifier", specifier)
+                .field("index", index)
+                .field("conflict", conflict)
+                .finish(),
+            Self::Url {
+                location,
+                subdirectory,
+                ext,
+                url,
+            } => f
+                .debug_struct("Url")
+                .field("location", location)
+                .field("subdirectory", subdirectory)
+                .field("ext", ext)
+                .field("url", url)
+                .finish(),
+            Self::GitDirectory {
+                git,
+                subdirectory,
+                url,
+            } => f
+                .debug_struct("GitDirectory")
+                .field("git", git)
+                .field("subdirectory", subdirectory)
+                .field("url", url)
+                .finish(),
+            Self::GitPath {
+                git,
+                install_path,
+                ext,
+                url,
+            } => f
+                .debug_struct("GitPath")
+                .field("git", git)
+                .field("install_path", install_path)
+                .field("ext", ext)
+                .field("url", url)
+                .finish(),
+            Self::Path {
+                install_path,
+                ext,
+                url,
+            } => {
+                let mut fields = f.debug_struct("Path");
+                if url.redacted_path_url().is_none() {
+                    fields.field("install_path", install_path);
+                }
+                fields.field("ext", ext).field("url", url).finish()
+            }
+            Self::Directory {
+                install_path,
+                editable,
+                r#virtual,
+                url,
+            } => {
+                let mut fields = f.debug_struct("Directory");
+                if url.redacted_path_url().is_none() {
+                    fields.field("install_path", install_path);
+                }
+                fields
+                    .field("editable", editable)
+                    .field("virtual", r#virtual)
+                    .field("url", url)
+                    .finish()
+            }
+        }
+    }
 }
 
 impl RequirementSource {

@@ -11,9 +11,9 @@ use thiserror::Error;
 use uv_configuration::BuildOutput;
 use uv_distribution_types::IsBuildBackendError;
 use uv_errors::{Hinted, Hints};
-use uv_fs::Simplified;
 use uv_normalize::PackageName;
 use uv_pep440::Version;
+use uv_pep508::RejectedPath;
 use uv_types::AnyErrorBuild;
 
 #[derive(Error, Debug, uv_errors::TransparentError)]
@@ -22,8 +22,10 @@ pub enum Error {
     Io(#[from] io::Error),
     #[error(transparent)]
     Lowering(#[from] uv_distribution::MetadataError),
-    #[error("`{}` does not appear to be a Python project, as neither `pyproject.toml` nor `setup.py` are present in the directory", _0.simplified_display())]
-    InvalidSourceDist(PathBuf),
+    #[error(
+        "`{0}` does not appear to be a Python project, as neither `pyproject.toml` nor `setup.py` are present in the directory"
+    )]
+    InvalidSourceDist(RejectedPath),
     #[error("Invalid `pyproject.toml`")]
     InvalidPyprojectTomlSyntax(#[from] toml_edit::TomlError),
     #[error(

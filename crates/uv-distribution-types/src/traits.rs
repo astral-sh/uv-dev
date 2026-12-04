@@ -103,7 +103,7 @@ impl<P: SerializationPolicy> Verbatim for VerbatimUrl<P> {
         if let Some(given) = self.given() {
             Cow::Borrowed(given)
         } else {
-            Cow::Owned(self.to_string())
+            Cow::Owned(self.raw().to_string())
         }
     }
 }
@@ -221,6 +221,17 @@ impl std::fmt::Display for InstalledLegacyEditable {
     }
 }
 
+impl std::fmt::Debug for PathBuiltDist {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut fields = f.debug_struct("PathBuiltDist");
+        if self.url.redacted_path_url().is_none() {
+            fields.field("filename", &self.filename);
+            fields.field("install_path", &self.install_path);
+        }
+        fields.field("url", &self.url).finish()
+    }
+}
+
 impl std::fmt::Display for PathBuiltDist {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}{}", self.name(), self.version_or_url())
@@ -230,6 +241,23 @@ impl std::fmt::Display for PathBuiltDist {
 impl std::fmt::Display for PathSourceDist {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}{}", self.name(), self.version_or_url())
+    }
+}
+
+impl std::fmt::Debug for DirectorySourceDist {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut fields = f.debug_struct("DirectorySourceDist");
+        fields.field("name", &self.name);
+        // A file URL's authority can become part of the installation path.
+        if self.url.redacted_source_url().is_none() {
+            fields.field("install_path", &self.install_path);
+        }
+        fields
+            .field("editable", &self.editable)
+            .field("virtual", &self.r#virtual)
+            .field("first_party", &self.first_party)
+            .field("url", &self.url)
+            .finish()
     }
 }
 

@@ -702,7 +702,10 @@ impl PyProjectToml {
                 .cloned()
                 .map(Into::into)
                 .collect(),
-            requires_dist: requires_dist.iter().map(ToString::to_string).collect(),
+            requires_dist: requires_dist
+                .iter()
+                .map(|requirement| requirement.display_for_serialization().to_string())
+                .collect(),
             provides_extra: extras.iter().map(ToString::to_string).collect(),
             // Not commonly set.
             provides_dist: vec![],

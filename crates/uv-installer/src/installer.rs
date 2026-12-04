@@ -5,7 +5,8 @@ use tokio::sync::oneshot;
 use tracing::{instrument, warn};
 
 use uv_cache::Cache;
-use uv_distribution_types::CachedDist;
+use uv_cache_info::CacheInfo;
+use uv_distribution_types::{CachedDist, InstalledCacheInfo};
 use uv_install_wheel::{Layout, LinkMode};
 use uv_preview::Preview;
 use uv_python_interpreter::PythonEnvironment;
@@ -20,12 +21,23 @@ pub enum InstallError {
     SymlinkWithoutCache,
     #[error("`install_blocking` task panicked")]
     WorkerPanicked,
-    #[error("Failed to install: {} ({wheel})", wheel.filename())]
+    #[error("Failed to install: {}", install_label(wheel))]
     Wheel {
         wheel: Box<CachedDist>,
         #[source]
         source: uv_install_wheel::Error,
     },
+}
+
+fn install_label(wheel: &CachedDist) -> impl std::fmt::Display {
+    let source = wheel.wheel_source();
+    std::fmt::from_fn(move |f| {
+        write!(f, "{source}")?;
+        if source.visible().is_some() {
+            write!(f, " ({wheel})")?;
+        }
+        Ok(())
+    })
 }
 
 pub struct Installer<'a> {
@@ -166,6 +178,22 @@ impl<'a> Installer<'a> {
     }
 }
 
+/// Cache information and the protected local declaration for an installed distribution.
+fn installed_cache_info(wheel: &CachedDist) -> Option<InstalledCacheInfo<&CacheInfo>> {
+    let cache_info = wheel.cache_info();
+    let path_label = match wheel {
+        CachedDist::Url(dist) => dist.url.verbatim.redacted_path_url(),
+        CachedDist::Registry(_) => None,
+    };
+    if cache_info.is_empty() && path_label.is_none() {
+        return None;
+    }
+    Some(InstalledCacheInfo {
+        cache_info,
+        path_label,
+    })
+}
+
 /// Install a set of wheels into a Python virtual environment synchronously.
 #[instrument(skip_all, fields(num_wheels = %wheels.len()))]
 fn install(
@@ -186,16 +214,12 @@ fn install(
             layout,
             relocatable,
             wheel.path(),
-            wheel.filename(),
+            wheel.wheel_source(),
             wheel
                 .parsed_url()
                 .map(uv_pypi_types::DirectUrl::from)
                 .as_ref(),
-            if wheel.cache_info().is_empty() {
-                None
-            } else {
-                Some(wheel.cache_info())
-            },
+            installed_cache_info(wheel).as_ref(),
             wheel.build_info(),
             installer_name,
             installer_metadata,

@@ -6183,6 +6183,34 @@ fn generate_hashes_unnamed_url() -> Result<()> {
     Ok(())
 }
 
+/// A directory can have the same name as a source archive.
+#[test]
+fn directory_named_like_an_archive() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.temp_dir.child("other-1.0.zip");
+    directory.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "example"
+        version = "1.0"
+    "#})?;
+    let url = SafeUrl::from_file_path(directory.path()).unwrap();
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str(url.as_str())?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in").args(["--no-header", "--no-annotate"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    example @ file://[TEMP_DIR]/other-1.0.zip
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
 /// Given a local directory, include hashes for its dependencies, but not the directory itself.
 #[test]
 fn generate_hashes_local_directory() -> Result<()> {
@@ -6925,6 +6953,282 @@ fn no_upgrade_with_package_constraint() -> Result<()> {
     Resolved 6 packages in [TIME]
     "
     );
+
+    Ok(())
+}
+
+/// A local lookup can retain the rest of an ambiguous authority as a URL fragment.
+#[test]
+fn missing_directory_with_url_fragment() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let requirements_in = context.temp_dir.child("requirements.in");
+    requirements_in.write_str("file://host#account:secret@example.org/demo")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Distribution not found at the local path for `file://host#*******************************`
+    ");
+
+    Ok(())
+}
+
+/// A URL interpreted as a path can have its credentials in a directory name.
+#[test]
+fn missing_named_wheel_from_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let requirements_in = context.temp_dir.child("requirements.in");
+
+    requirements_in.write_str("demo @ htp://user:secret@example.org/demo-1.0-py3-none-any.whl")?;
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .env(EnvVars::RUST_LOG, "uv_requirements::lookahead=trace"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    TRACE Performing lookahead for demo @ htp://user:******@example.org/demo-1.0-py3-none-any.whl
+    error: Distribution not found at the local path for `htp://user:******@example.org/demo-1.0-py3-none-any.whl`
+    ");
+
+    Ok(())
+}
+
+/// An unnamed directory needs metadata before its package name is known.
+#[test]
+fn missing_unnamed_directory_from_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let requirements_in = context.temp_dir.child("requirements.in");
+
+    requirements_in.write_str("file://${UV_TEST_TOKEN}@example.org/demo")?;
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in").env("UV_TEST_TOKEN", "secret"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Distribution not found at the local path for `file://${UV_TEST_TOKEN}@example.org/demo`
+    ");
+
+    Ok(())
+}
+
+/// A regular file in the derived path causes an I/O error when reading source metadata.
+#[cfg(unix)]
+#[test]
+fn unnamed_url_beneath_regular_file() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("user:secret@example.org")
+        .write_str("")?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("file://user:secret@example.org/demo")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to read `pyproject.toml` for `file://user:******@example.org/demo`
+      cause: Not a directory (os error 20)
+    ");
+
+    Ok(())
+}
+
+/// The metadata parser and the name-inference log identify the declared source.
+#[test]
+fn unnamed_project_metadata_log() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("private@example.org/demo/pyproject.toml")
+        .write_str(indoc! {r#"
+            [project]
+            name = "demo"
+            version = "1"
+            requires-python = "invalid"
+        "#})?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("file://private@example.org/demo")?;
+
+    let filters: Vec<_> = [(r"(?m)^ +\d+\.\d+s ", "[TIME] ")]
+        .into_iter()
+        .chain(context.filters())
+        .collect();
+    uv_snapshot!(filters, context.pip_compile()
+        .arg("requirements.in")
+        .env(EnvVars::UV_LOG_CONTEXT, "1")
+        .env(EnvVars::RUST_LOG, "uv_requirements::unnamed=debug,uv_pypi_types::metadata::pyproject_toml=info"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+     uv_pypi_types::metadata::pyproject_toml::toml::from_str uv pypi types source=pyproject.toml for file://*******@example.org/demo
+    [TIME] DEBUG uv_requirements::unnamed Found PEP 621 metadata for `file://*******@example.org/demo` in `pyproject.toml` (demo)
+     uv_pypi_types::metadata::pyproject_toml::toml::from_str uv pypi types source=pyproject.toml for file://*******@example.org/demo
+    error: Failed to build `demo @ file://*******@example.org/demo`
+      cause: Failed to extract static metadata from `pyproject.toml`
+      cause: Failed to parse version: Unexpected end of version specifier, expected operator:
+             invalid
+             ^^^^^^^
+    ");
+
+    Ok(())
+}
+
+/// A literal `#` can split a credential before the authority's closing `@`.
+#[test]
+fn named_url_metadata_with_ambiguous_fragment() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("host/pyproject.toml")
+        .write_binary(&[0xff])?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("demo @ file://host#account:secret@example.org/demo")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to build `demo @ file://host`
+      cause: Failed to read `pyproject.toml` for `file://host#*******************************`
+      cause: stream did not contain valid UTF-8
+    ");
+
+    Ok(())
+}
+
+/// Reject the local source archive after locating it by its declared URL.
+#[test]
+fn invalid_local_source_archive_type() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("private@example.org/demo-1.0.tar.bz2")
+        .touch()?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("demo @ file://private@example.org/demo-1.0.tar.bz2")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Source distribution `file://*******@example.org/demo-1.0.tar.bz2` has a non-PEP 625-compliant filename; only `.tar.gz` and `.zip` archives are accepted
+    ");
+
+    Ok(())
+}
+
+/// The source directory exists, so the backend checks it for project metadata.
+#[test]
+fn invalid_local_project_declared_by_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("private@example.org/demo")
+        .create_dir_all()?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("demo @ file://private@example.org/demo")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `demo @ file://*******@example.org/demo`
+      cause: `file://*******@example.org/demo` does not appear to be a Python project, as neither `pyproject.toml` nor `setup.py` are present in the directory
+    ");
+
+    Ok(())
+}
+
+/// The cache lock name can appear in a trace when uv computes the wheel hash.
+#[test]
+#[cfg(unix)]
+fn local_wheel_cache_key_in_query() -> Result<()> {
+    let context =
+        uv_test::test_context!("3.12").with_filter((r"/url/[0-9a-f]{16}/", "/url/[SHARD]/"));
+    let (_, wheel) = WheelBuilder::new(&"demo".parse()?, &"1.0".parse()?).build();
+    let path = "example.org/?sig=/demo-1.0-1privatebuild-py3-none-any.whl";
+    context.temp_dir.child(path).write_binary(&wheel)?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str(&format!("demo @ file://{path}"))?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .args(["--quiet", "--generate-hashes", "requirements.in", "-o", "requirements.txt"])
+        .env(EnvVars::RUST_LOG, "uv_fs::locked_file=trace"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    TRACE Checking lock for `[CACHE_DIR]/` at `[CACHE_DIR]/.lock`
+    TRACE Acquired shared lock for `[CACHE_DIR]/`
+    TRACE Checking lock for `[CACHE_DIR]/wheels-[VERSION]/url/[SHARD]/demo/6ca21ae421be4557.lock` at `[CACHE_DIR]/wheels-[VERSION]/url/[SHARD]/demo/6ca21ae421be4557.lock`
+    TRACE Acquired exclusive lock for `[CACHE_DIR]/wheels-[VERSION]/url/[SHARD]/demo/6ca21ae421be4557.lock`
+    TRACE Released lock at `[CACHE_DIR]/wheels-[VERSION]/url/[SHARD]/demo/6ca21ae421be4557.lock`
+    TRACE Released lock at `[CACHE_DIR]/.lock`
+    ");
+    Ok(())
+}
+
+/// The parsed wheel exists under a path that includes the declared URL authority.
+#[test]
+fn local_wheel_metadata_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (_, wheel) = WheelBuilder::new(&"other".parse()?, &"1.0".parse()?).build();
+    context
+        .temp_dir
+        .child("private@example.org/demo-1.0-py3-none-any.whl")
+        .write_binary(&wheel)?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("file://private@example.org/demo-1.0-py3-none-any.whl")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to read `demo @ file://*******@example.org/demo-1.0-py3-none-any.whl`
+      cause: Failed to read metadata: file://*******@example.org/demo-1.0-py3-none-any.whl
+      cause: The .dist-info directory `other-1.0` does not start with the normalized package name: demo
+    ");
+
+    Ok(())
+}
+
+/// Inferring a package name from a wheel can turn the URL authority into its filename.
+#[test]
+fn invalid_local_wheel_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let requirements_in = context.temp_dir.child("requirements.in");
+    requirements_in.write_str("file://secret@example.whl")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Invalid wheel filename in the local path for `file://******@example.whl`
+    ");
+
+    Ok(())
+}
+
+/// A query containing a slash can supply the wheel's entire filename.
+#[test]
+#[cfg(unix)]
+fn local_wheel_name_mismatch_in_url_query() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let path = "example.org/?sig=/secret-1.0-py3-none-any.whl";
+    context.temp_dir.child(path).touch()?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str(&format!("demo @ file://{path}"))?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Requested package name `demo` does not match the wheel at the local path for `file://example.org/?********************************`
+    ");
 
     Ok(())
 }

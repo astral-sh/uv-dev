@@ -14,6 +14,7 @@ pub use extension::{
 pub use source_dist::{SourceDistFilename, SourceDistFilenameError};
 pub use variant_label::{InvalidVariantLabel, VariantLabel};
 pub use wheel::{WheelFilename, WheelFilenameError};
+pub use wheel_source::WheelSource;
 
 mod build_tag;
 mod egg;
@@ -23,6 +24,7 @@ mod source_dist;
 mod splitter;
 mod variant_label;
 mod wheel;
+mod wheel_source;
 mod wheel_tag;
 
 fn normalized_package_name_matches(actual: &str, expected: &PackageName) -> bool {

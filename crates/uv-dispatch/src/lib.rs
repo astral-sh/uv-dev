@@ -25,9 +25,9 @@ use uv_configuration::{BuildOutput, Concurrency};
 use uv_distribution::DistributionDatabase;
 use uv_distribution_filename::DistFilename;
 use uv_distribution_types::{
-    CachedDist, ConfigSettings, DependencyMetadata, ExtraBuildRequires, ExtraBuildVariables,
-    Identifier, IndexCapabilities, IndexLocations, IsBuildBackendError, Name,
-    PackageConfigSettings, Requirement, Resolution, SourceDist, VersionOrUrlRef,
+    BuildableSource, CachedDist, ConfigSettings, DependencyMetadata, ExtraBuildRequires,
+    ExtraBuildVariables, Identifier, IndexCapabilities, IndexLocations, IsBuildBackendError, Name,
+    PackageConfigSettings, Requirement, Resolution,
 };
 use uv_git::GitResolver;
 use uv_installer::{InstallationStrategy, Installer, Plan, Planner, Preparer, SitePackages};
@@ -592,22 +592,16 @@ impl BuildContext for BuildDispatch<'_> {
         install_path: &'data Path,
         stop_discovery_at: Option<&'data Path>,
         version_id: Option<&'data str>,
-        dist: Option<&'data SourceDist>,
+        target: Option<&'data BuildableSource<'_>>,
         sources: &'data NoSources,
         build_kind: BuildKind,
         build_output: BuildOutput,
         mut build_stack: BuildStack,
     ) -> Result<SourceBuild, uv_build_frontend::Error> {
-        let dist_name = dist.map(uv_distribution_types::Name::name);
-        let dist_version = dist
-            .map(uv_distribution_types::DistributionMetadata::version_or_url)
-            .and_then(|version| match version {
-                VersionOrUrlRef::Version(version) => Some(version),
-                VersionOrUrlRef::Url(_) => None,
-            });
+        let dist_name = target.and_then(BuildableSource::name);
 
         // Push the current distribution onto the build stack, to prevent cyclic dependencies.
-        if let Some(dist) = dist {
+        if let Some(dist) = target.and_then(BuildableSource::as_dist) {
             build_stack.insert(dist.distribution_id());
         }
 
@@ -639,8 +633,7 @@ impl BuildContext for BuildDispatch<'_> {
             subdirectory,
             install_path,
             stop_discovery_at,
-            dist_name,
-            dist_version,
+            target,
             self.interpreter,
             self,
             self.source_build_context.clone(),

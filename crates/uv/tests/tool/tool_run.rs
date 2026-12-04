@@ -976,6 +976,30 @@ fn tool_run_git() {
     ");
 }
 
+#[test]
+fn tool_run_local_metadata_inference_log() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context
+        .temp_dir
+        .child("private@example.org/demo/pyproject.toml")
+        .write_binary(&[0xff])?;
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .arg("--from")
+        .arg("file://private@example.org/demo")
+        .arg("demo")
+        .env_remove(EnvVars::UV_PYTHON)
+        .env(EnvVars::RUST_LOG, "uv_tool_commands::common=debug"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    DEBUG Failed to infer `requires-python` from source requirement (`file://*******@example.org/demo`): Failed to read `pyproject.toml` for `file://*******@example.org/demo`
+    error: Failed to resolve `--with` requirement
+      cause: Failed to read `pyproject.toml` for `file://*******@example.org/demo`
+      cause: stream did not contain valid UTF-8
+    ");
+    Ok(())
+}
+
 /// Test that running a tool from Git uses statically available `requires-python` metadata before
 /// selecting a global Python pin.
 #[test]
