@@ -8,9 +8,7 @@
 # ///
 """Describe uv's GitHub release using the files produced by release assembly."""
 
-import argparse
 import hashlib
-import json
 import re
 import tomllib
 from pathlib import Path
@@ -21,13 +19,17 @@ SOURCE = "source.tar.gz"
 GLOBAL_FILES = (SOURCE, f"{SOURCE}.sha256", *INSTALLERS, "sha256.sum")
 
 
+def is_prerelease(version: str) -> bool:
+    return "-" in version.split("+")[0]
+
+
 def release_version() -> str:
     with (ROOT / "crates/uv/Cargo.toml").open("rb") as file:
         return tomllib.load(file)["package"]["version"]
 
 
 def configuration() -> dict:
-    with (ROOT / "dist-workspace.toml").open("rb") as file:
+    with (ROOT / "release.toml").open("rb") as file:
         config = tomllib.load(file)["dist"]
     targets = config["targets"]
     if not targets or len(set(targets)) != len(targets):
@@ -269,7 +271,7 @@ def manifest(version: str, config: dict, sums: dict[str, str]) -> dict:
     return {
         "announcement_tag": version,
         "announcement_tag_is_implicit": False,
-        "announcement_is_prerelease": "-" in version.split("+")[0],
+        "announcement_is_prerelease": is_prerelease(version),
         "announcement_title": version,
         "announcement_changelog": notes,
         "announcement_github_body": body,
@@ -290,22 +292,17 @@ def checksum_list(sums: dict[str, str]) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path)
-    args = parser.parse_args()
-    directory = args.directory
-    config = configuration()
-    names = [archive_name(target) for target in config["targets"]]
-    expected = {*names, *(f"{name}.sha256" for name in names), *GLOBAL_FILES}
-    check_inventory(directory, expected)
-    sums = {
-        name: check_checksum(directory / name, directory / f"{name}.sha256")
-        for name in [SOURCE, *names]
-    }
-    unified = (directory / "sha256.sum").read_text(encoding="utf-8")
-    if unified.strip() != checksum_list(sums).strip():
-        raise ValueError("sha256.sum differs from the assembled release")
-    print(json.dumps(manifest(release_version(), config, sums), indent=2))
+    """Print the release metadata used for planning before archives are available."""
+    version = release_version()
+    with (ROOT / "pyproject.toml").open("rb") as file:
+        package_version = tomllib.load(file)["project"]["version"]
+    if package_version != version:
+        raise ValueError(f"Version mismatch: Python {package_version}, Rust {version}")
+    release_notes(version)
+    for target in configuration()["targets"]:
+        platform_label(target)
+    print(f"tag={version}")
+    print(f"prerelease={str(is_prerelease(version)).lower()}")
 
 
 if __name__ == "__main__":
