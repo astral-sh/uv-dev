@@ -9,7 +9,7 @@ use regex::{Captures, regex};
 
 use uv_fs::{PythonExt, Simplified};
 use uv_pypi_types::Scheme;
-use uv_shell::{quote_csh, quote_fish, quote_posix, quote_powershell};
+use uv_shell::{quote_csh, quote_fish, quote_nushell, quote_posix, quote_powershell};
 
 use crate::batch;
 
@@ -80,8 +80,8 @@ pub(crate) fn write(
 
     write_script!(
         "activate.nu",
-        "VIRTUAL_ENV_DIR" => &directory("(path self | path dirname | path dirname)", quote_posix),
-        "VIRTUAL_PROMPT" => prompt,
+        "VIRTUAL_ENV_DIR" => &directory("(path self | path dirname | path dirname)", quote_nushell),
+        "VIRTUAL_PROMPT" => &quote_nushell(prompt),
     );
 
     // The template starts with a UTF-8 BOM so Windows PowerShell 5.1 decodes

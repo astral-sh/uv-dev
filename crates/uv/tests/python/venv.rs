@@ -2385,6 +2385,28 @@ fn activate_powershell_literal_prompt() {
     ");
 }
 
+/// Nushell treats adjacent POSIX quotes as part of the path.
+#[test]
+#[cfg(unix)]
+fn create_venv_apostrophe_nushell() {
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    let venv = context.temp_dir.child("Testing's");
+
+    context
+        .venv()
+        .arg(venv.path())
+        .args(["--no-relocatable", "--prompt", r#"It's "quoted"\here"#])
+        .assert()
+        .success();
+
+    let activate = venv.child("bin/activate.nu");
+    activate.assert(predicates::str::contains(format!(
+        r#"const virtual_env = "{}""#,
+        venv.path().display()
+    )));
+    activate.assert(predicates::str::contains(r#""It's \"quoted\"\\here""#));
+}
+
 /// Xonsh expands variables when it reads PATH, even if the path was quoted on assignment.
 #[test]
 #[cfg(unix)]

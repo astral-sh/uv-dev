@@ -60,17 +60,27 @@ pub fn quote_csh(value: &str) -> String {
     quoted
 }
 
+/// Quote a literal string for Nushell. Double quotes only interpolate expressions
+/// when prefixed with a dollar sign.
+pub fn quote_nushell(value: &str) -> String {
+    quote_backslash(value, '"')
+}
+
 /// Fish recognizes backslash escapes even inside single quotes.
 pub fn quote_fish(value: &str) -> String {
+    quote_backslash(value, '\'')
+}
+
+fn quote_backslash(value: &str, delimiter: char) -> String {
     let mut quoted = String::with_capacity(value.len() + 2);
-    quoted.push('\'');
+    quoted.push(delimiter);
     for character in value.chars() {
-        if matches!(character, '\\' | '\'') {
+        if character == '\\' || character == delimiter {
             quoted.push('\\');
         }
         quoted.push(character);
     }
-    quoted.push('\'');
+    quoted.push(delimiter);
     quoted
 }
 
