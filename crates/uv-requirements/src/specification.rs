@@ -743,14 +743,7 @@ async fn read_file(
 ) -> Result<String> {
     match input {
         RequirementsInput::Stdin => Ok(uv_fs::read_stdin_to_string_transcode()?),
-        RequirementsInput::Remote(url) => {
-            let client = client_builder.build()?;
-            let response = client.for_host(url).get(url.clone()).send().await?;
-
-            response.error_for_status_ref()?;
-
-            Ok(response.text().await?)
-        }
+        RequirementsInput::Remote(url) => Ok(client_builder.build()?.fetch_text(url).await?),
         RequirementsInput::Local(path) => Ok(uv_fs::read_to_string_transcode(path).await?),
     }
 }

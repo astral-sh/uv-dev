@@ -6,7 +6,7 @@ pub use base_client::{
 };
 pub use cached_client::{CacheControl, CachedClient, CachedClientError, DataWithCachePolicy};
 pub use error::{
-    Error, ErrorKind, ProblemDetails, RequestFailureKind, WrappedReqwestError,
+    Error, ErrorKind, FileFetchError, ProblemDetails, RequestFailureKind, WrappedReqwestError,
     distribution_read_error,
 };
 pub use file_hash::FileHashError;

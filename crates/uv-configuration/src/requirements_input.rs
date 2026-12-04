@@ -1,4 +1,4 @@
-use std::fmt::Display;
+use std::fmt::{self, Display};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -9,7 +9,7 @@ use uv_pep508::split_scheme;
 use uv_redacted::{SafeUrl, SafeUrlError};
 
 /// A requirements input.
-#[derive(Debug, Clone, Eq, PartialEq, Hash)]
+#[derive(Clone, Eq, PartialEq, Hash)]
 pub enum RequirementsInput {
     /// Requirements read from stdin.
     Stdin,
@@ -19,13 +19,23 @@ pub enum RequirementsInput {
     Remote(SafeUrl),
 }
 
+impl fmt::Debug for RequirementsInput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Stdin => f.write_str("Stdin"),
+            Self::Local(path) => f.debug_tuple("Local").field(path).finish(),
+            Self::Remote(url) => f.debug_tuple("Remote").field(&url.to_report_url()).finish(),
+        }
+    }
+}
+
 impl RequirementsInput {
     /// Render this input for user-facing display.
     pub fn user_display(&self) -> impl Display + '_ {
         std::fmt::from_fn(|f| match self {
             Self::Stdin => f.write_str("-"),
             Self::Local(path) => path.user_display().fmt(f),
-            Self::Remote(url) => url.fmt(f),
+            Self::Remote(url) => url.to_report_url().fmt(f),
         })
     }
 
