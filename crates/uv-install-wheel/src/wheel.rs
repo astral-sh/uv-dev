@@ -18,9 +18,12 @@ use sha2::{Digest, Sha256};
 use tracing::{debug, instrument, trace, warn};
 use walkdir::WalkDir;
 
-use uv_fs::{PortablePath, Simplified, normalize_path_under, persist_with_retry_sync, relative_to};
+use uv_fs::{
+    PortablePath, Simplified, is_same_file_allow_missing, normalize_path_under,
+    persist_with_retry_sync, relative_to,
+};
 use uv_normalize::PackageName;
-use uv_pypi_types::DirectUrl;
+use uv_pypi_types::{DirectUrl, Scheme};
 use uv_shell::escape_posix_for_single_quotes;
 use uv_trampoline_builder::windows_script_launcher;
 use uv_warnings::warn_user_once;
@@ -220,7 +223,7 @@ pub fn reserved_script_name(name: &str) -> Option<&str> {
     .then_some(normalized_name)
 }
 
-/// An unpacked wheel whose data directories cannot overwrite a reserved script.
+/// An unpacked wheel whose data destinations have been checked before linking.
 pub(crate) struct ValidatedWheel<'wheel> {
     path: &'wheel Path,
 }
@@ -232,25 +235,22 @@ impl<'wheel> ValidatedWheel<'wheel> {
         dist_info_prefix: &str,
     ) -> Result<Self, Error> {
         let data_dir = wheel.join(format!("{dist_info_prefix}.data"));
-        for (source, destination) in [
-            (data_dir.join("scripts"), &layout.scheme.scripts),
-            (data_dir.join("data"), &layout.scheme.data),
+        // Only the data scheme can contain an entire installation prefix. In the
+        // other schemes, only direct children can be scripts or distribution metadata.
+        for (source, destination, depth) in [
+            (data_dir.join("scripts"), &layout.scheme.scripts, 1),
+            (data_dir.join("purelib"), &layout.scheme.purelib, 1),
+            (data_dir.join("platlib"), &layout.scheme.platlib, 1),
+            (data_dir.join("data"), &layout.scheme.data, usize::MAX),
         ] {
             if !source.is_dir() {
                 continue;
             }
 
-            for entry in WalkDir::new(&source).min_depth(1) {
+            for entry in WalkDir::new(&source).min_depth(1).max_depth(depth) {
                 let entry = entry?;
-                if entry.file_type().is_dir() {
-                    continue;
-                }
-
                 let relative = relative_to(entry.path(), &source)?;
-                validate_data_script_destination(
-                    &destination.join(relative),
-                    &layout.scheme.scripts,
-                )?;
+                validate_data_destination(&destination.join(relative), &layout.scheme)?;
             }
         }
 
@@ -262,14 +262,37 @@ impl<'wheel> ValidatedWheel<'wheel> {
     }
 }
 
-fn validate_data_script_destination(target: &Path, scripts: &Path) -> Result<(), Error> {
+fn validate_data_destination(target: &Path, scheme: &Scheme) -> Result<(), Error> {
+    // A wheel's only top-level .dist-info directory must come from its root.
+    // Relocating wheel data into one could overwrite another distribution's RECORD.
+    if target
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("dist-info"))
+        && let Some(parent) = target.parent()
+        && [&scheme.purelib, &scheme.platlib]
+            .into_iter()
+            .any(|lib| is_same_file_allow_missing(parent, lib) == Some(true))
+    {
+        return Err(Error::InvalidWheel(format!(
+            "Wheel data cannot install a top-level .dist-info directory: {}",
+            target.user_display()
+        )));
+    }
+
+    script_filename(target, &scheme.scripts)?;
+    Ok(())
+}
+
+/// Return the filename of a direct child of the scripts directory, rejecting reserved launchers.
+/// Both paths may be relative to site-packages, as in an installed `RECORD`.
+pub fn script_filename<'a>(target: &'a Path, scripts: &Path) -> Result<Option<&'a str>, Error> {
     let Some(name) = target
         .strip_prefix(scripts)
         .ok()
-        .filter(|relative| relative.components().count() == 1)
+        .filter(|relative| relative.file_name() == Some(relative.as_os_str()))
         .and_then(Path::to_str)
     else {
-        return Ok(());
+        return Ok(None);
     };
 
     let normalized_name = name.to_ascii_lowercase();
@@ -283,7 +306,7 @@ fn validate_data_script_destination(target: &Path, scripts: &Path) -> Result<(),
         });
     }
 
-    Ok(())
+    Ok(Some(name))
 }
 
 /// A form of [`Script`] guaranteed by [`ValidatedScript::try_from_script`] to be constrained to
@@ -500,7 +523,7 @@ pub(crate) enum LibKind {
 fn move_folder_recorded(
     src_dir: &Path,
     dest_dir: &Path,
-    scripts: &Path,
+    scheme: &Scheme,
     site_packages: &Path,
     record: &mut [RecordEntry],
 ) -> Result<(), Error> {
@@ -520,10 +543,10 @@ fn move_folder_recorded(
             .strip_prefix(site_packages)
             .expect("prefix must not change");
         let target = dest_dir.join(relative_to_data);
+        validate_data_destination(&target, scheme)?;
         if entry.file_type().is_dir() {
             fs::create_dir_all(&target)?;
         } else {
-            validate_data_script_destination(&target, scripts)?;
             rename_or_copy.rename_or_copy(src, &target)?;
             let entry = record
                 .iter_mut()
@@ -577,7 +600,7 @@ fn install_script(
     }
 
     let script_absolute = layout.scheme.scripts.join(file.file_name());
-    validate_data_script_destination(&script_absolute, &layout.scheme.scripts)?;
+    script_filename(&script_absolute, &layout.scheme.scripts)?;
     let script_relative =
         pathdiff::diff_paths(&script_absolute, site_packages).ok_or_else(|| {
             Error::Io(io::Error::other(format!(
@@ -790,7 +813,7 @@ pub(crate) fn install_data(
                 move_folder_recorded(
                     &path,
                     &layout.scheme.data,
-                    &layout.scheme.scripts,
+                    &layout.scheme,
                     site_packages,
                     record,
                 )?;
@@ -845,13 +868,7 @@ pub(crate) fn install_data(
                     "Installing data/headers to `{}`",
                     target_path.user_display()
                 );
-                move_folder_recorded(
-                    &path,
-                    &target_path,
-                    &layout.scheme.scripts,
-                    site_packages,
-                    record,
-                )?;
+                move_folder_recorded(&path, &target_path, &layout.scheme, site_packages, record)?;
             }
             Some("purelib") => {
                 trace!(
@@ -862,7 +879,7 @@ pub(crate) fn install_data(
                 move_folder_recorded(
                     &path,
                     &layout.scheme.purelib,
-                    &layout.scheme.scripts,
+                    &layout.scheme,
                     site_packages,
                     record,
                 )?;
@@ -876,7 +893,7 @@ pub(crate) fn install_data(
                 move_folder_recorded(
                     &path,
                     &layout.scheme.platlib,
-                    &layout.scheme.scripts,
+                    &layout.scheme,
                     site_packages,
                     record,
                 )?;
@@ -1277,12 +1294,40 @@ mod test {
     use anyhow::Result;
     use assert_fs::prelude::*;
     use indoc::{formatdoc, indoc};
+    use test_case::test_case;
 
     use super::{
         Error, RecordEntry, Script, WheelFile, find_script_encoding, format_shebang,
         get_script_executable, parse_email_message_file, parse_scripts, read_record,
-        write_installer_metadata,
+        script_filename, write_installer_metadata,
     };
+
+    #[test_case("../../../bin/command", Some("command"); "wrapper")]
+    #[test_case("../../../bin/tool++", Some("tool++"); "wheel data script")]
+    #[test_case("../../../bin/../pyvenv.cfg", None; "parent")]
+    #[test_case("../../../bin/nested/../tool", None; "nested traversal")]
+    #[test_case("../../../bin/subdir/tool", None; "nested file")]
+    #[test_case("../../../bin/..", None; "no filename")]
+    #[test_case("../../../bin", None; "scripts directory")]
+    #[test_case("other/command", None; "unrelated file")]
+    fn record_script_filename(path: &str, expected: Option<&str>) -> Result<()> {
+        assert_eq!(
+            script_filename(Path::new(path), Path::new("../../../bin"))?,
+            expected
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reserved_record_script_filename() {
+        assert_matches!(
+            script_filename(
+                Path::new("../../Scripts/Python3.EXE"),
+                Path::new("../../Scripts")
+            ),
+            Err(Error::ReservedScriptName { .. })
+        );
+    }
 
     #[test]
     fn test_parse_email_message_file() {

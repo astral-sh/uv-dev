@@ -11,7 +11,7 @@ use tracing::{debug, warn};
 use uv_cache::Cache;
 use uv_dirs::user_executable_directory;
 use uv_fs::{LockedFile, LockedFileError, LockedFileMode, Simplified};
-use uv_install_wheel::read_record;
+use uv_install_wheel::{read_record, script_filename};
 use uv_installer::SitePackages;
 use uv_normalize::PackageName;
 use uv_pep440::Version;
@@ -74,7 +74,7 @@ pub enum Error {
     ReceiptRead(PathBuf, #[source] Box<toml::de::Error>),
     #[error(transparent)]
     VirtualEnvError(#[from] uv_virtualenv::Error),
-    #[error("Failed to read package entry points {0}")]
+    #[error("Failed to read package entry points")]
     EntrypointRead(#[from] uv_install_wheel::Error),
     #[error("Failed to find a directory to install executables into")]
     NoExecutableDirectory,
@@ -413,7 +413,7 @@ fn find_dist_info<'a>(
 
 /// Find the paths to the entry points provided by a package in an environment.
 ///
-/// Entry points can either be true Python entrypoints (defined in `entrypoints.txt`) or scripts in
+/// Entry points can either be Python entry points (defined in `entry_points.txt`) or scripts in
 /// the `.data` directory.
 ///
 /// Returns a list of `(name, path)` tuples.
@@ -432,7 +432,8 @@ pub fn entrypoint_paths(
     // Read the RECORD file.
     let record = read_record(File::open(dist_info_path.join("RECORD"))?)?;
 
-    // The RECORD file uses relative paths, so we're looking for the relative path to be a prefix.
+    // A RECORD path can start with `..` to reach the scripts directory from site-packages.
+    // Only a single filename may follow that prefix.
     let layout = site_packages.interpreter().layout();
     let script_relative = pathdiff::diff_paths(&layout.scheme.scripts, &layout.scheme.purelib)
         .ok_or_else(|| {
@@ -445,18 +446,13 @@ pub fn entrypoint_paths(
     // Identify any installed binaries (both entrypoints and scripts from the `.data` directory).
     let mut entrypoints = vec![];
     for entry in record {
-        let relative_path = PathBuf::from(&entry.path);
-        let Ok(path_in_scripts) = relative_path.strip_prefix(&script_relative) else {
+        let Some(name) = script_filename(Path::new(&entry.path), &script_relative)? else {
             continue;
         };
-
-        let absolute_path = layout.scheme.scripts.join(path_in_scripts);
-        let script_name = relative_path
-            .file_name()
-            .and_then(|filename| filename.to_str())
-            .map(ToString::to_string)
-            .unwrap_or(entry.path);
-        entrypoints.push((script_name, absolute_path));
+        let path = layout.scheme.scripts.join(name);
+        if path.is_file() {
+            entrypoints.push((name.to_owned(), path));
+        }
     }
 
     Ok(entrypoints)

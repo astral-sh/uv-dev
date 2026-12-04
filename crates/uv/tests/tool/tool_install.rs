@@ -444,6 +444,43 @@ fn tool_install_from_directory_uses_global_pin_within_requires_python_range() {
     ");
 }
 
+/// A dependency cannot replace the tool's RECORD by relocating wheel data into site-packages.
+#[test]
+fn tool_install_dependency_dist_info() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheels = context.temp_dir.child("wheels");
+    let bin = context.temp_dir.child("bin");
+    bin.create_dir_all()?;
+
+    let (filename, wheel) = WheelBuilder::new(&"example".parse()?, &"1.0.0".parse()?)
+        .requires(&["dependency".parse()?])
+        .entry_points(&["example".to_owned()])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"dependency".parse()?, &"1.0.0".parse()?)
+        .files(&[(
+            "dependency-1.0.0.data/purelib/example-1.0.0.dist-info/RECORD",
+            "../../../bin/../pyvenv.cfg,,\n",
+        )])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+
+    uv_snapshot!(context.filters(), context.tool_install()
+        .arg("example")
+        .arg("--no-index")
+        .arg("--find-links").arg("wheels")
+        .env(EnvVars::PATH, bin.as_os_str()), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Prepared 2 packages in [TIME]
+    error: Failed to install: dependency-1.0.0-py3-none-any.whl (dependency==1.0.0)
+      cause: The wheel is invalid: Wheel data cannot install a top-level .dist-info directory: tools/example/[PYTHON-LIB]/site-packages/example-1.0.0.dist-info
+    ");
+    assert!(bin.read_dir()?.next().is_none());
+    Ok(())
+}
+
 /// Provide a named tool that reports the interpreter used by its installed entry point.
 fn with_python_version_tool(context: TestContext) -> Result<TestContext> {
     let wheels = context.temp_dir.child("wheels");
