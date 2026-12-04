@@ -2737,6 +2737,51 @@ fn add_workspace_member_from_url_validates_existing_lock() -> Result<()> {
     Ok(())
 }
 
+/// A URL inside the child's physical path can obscure the inherited location in a frozen install.
+#[cfg(unix)]
+#[test]
+fn add_workspace_member_retains_protected_child_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    uv_test::make_project(context.temp_dir.path(), "parent", "")?;
+    let member = context.temp_dir.child("private@host/member");
+    uv_test::make_project(
+        member.path(),
+        "member",
+        indoc! {r#"
+            dependencies = [
+                "leaf @ file://${MEMBER}/leaf?query/http://user:pass@site",
+                "local @ ${MEMBER}/local/file://user:pass@site",
+            ]
+        "#},
+    )?;
+    let leaf = member.child("leaf?query/http://user:pass@site");
+    uv_test::make_project(leaf.path(), "leaf", "")?;
+    let local = member.child("local/file://user:pass@site");
+    uv_test::make_project(local.path(), "local", "")?;
+
+    context
+        .add()
+        .args([
+            "--offline",
+            "--no-sync",
+            "member @ file://private@host/member",
+        ])
+        .env("MEMBER", member.path())
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.sync().args(["--offline", "--frozen", "--dry-run", "--no-install-workspace"]), @r#"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Would use project environment at: .venv
+    Would download 2 packages
+    Would install 2 packages
+     + leaf @ file://[TEMP_DIR]/************/member/leaf
+     + local @ file://[TEMP_DIR]/************/member/local/file:/**************
+    "#);
+    Ok(())
+}
+
 /// A versioned metadata override can identify dependencies of a dynamic workspace member.
 #[cfg(unix)]
 #[test]
