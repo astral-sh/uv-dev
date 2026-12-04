@@ -3359,9 +3359,15 @@ impl Lock {
         dependency_metadata: &DependencyMetadata,
         declarations: impl FnOnce() -> Vec<Requirement>,
     ) {
+        #[derive(PartialEq, Eq, Hash)]
+        enum Location {
+            Path(PathBuf),
+            Git(SmallString, GitSourceKind),
+        }
+
         if !self.packages.iter().any(|package| {
             package.file_url.is_none()
-                && package.id.source.is_local()
+                && package.id.source.is_file_source()
                 && !package.id.source.is_implicit_root()
         }) {
             return;
@@ -3384,34 +3390,67 @@ impl Lock {
                     .iter()
                     .flat_map(Override::requirements),
             )
-            .chain(self.packages.iter().flat_map(|package| {
-                package
-                    .metadata
-                    .requires_dist
-                    .iter()
-                    .chain(package.metadata.dependency_groups.values().flatten())
-            }))
             .chain(&declarations);
-        let mut references = FxHashMap::default();
-        for requirement in requirements {
-            if let RequirementSource::Path {
-                install_path, url, ..
-            }
-            | RequirementSource::Directory {
-                install_path, url, ..
-            } = &requirement.source
-                && let Some(reference) = url.file_url_reference()
-            {
-                // Distinct declarations can resolve to the same physical file.
-                references
-                    .entry(normalize_path(root.join(install_path)).into_owned())
-                    .and_modify(|stored: &mut SmallString| {
-                        if **stored != reference {
-                            *stored = SmallString::from(uv_pep508::HIDDEN_FILE_URL);
-                        }
+        let path_key = |path: &Path| Location::Path(normalize_path(root.join(path)).into_owned());
+        // A path dependency inside a checkout shares the repository and
+        // requested reference. The lock URL encodes its own selectors in
+        // the query and the resolved commit in the fragment.
+        let git_key = |url: &str, kind: GitSourceKind| {
+            let repository = url.split_once(['?', '#']).map_or(url, |(prefix, _)| prefix);
+            Location::Git(SmallString::from(repository), kind)
+        };
+        let requirement_location = |requirement: &Requirement| {
+            let (key, label) = match &requirement.source {
+                RequirementSource::Path {
+                    install_path, url, ..
+                }
+                | RequirementSource::Directory {
+                    install_path, url, ..
+                } => url
+                    .file_url_reference()
+                    .map(|label| (path_key(install_path), label)),
+                RequirementSource::GitDirectory { git, url, .. }
+                | RequirementSource::GitPath { git, url, .. } => {
+                    url.absolute_file_url_reference().map(|label| {
+                        let key = git_key(git.url().as_str(), git.reference().clone().into());
+                        (key, label)
                     })
-                    .or_insert_with(|| SmallString::from(reference));
-            }
+                }
+                RequirementSource::Registry { .. } | RequirementSource::Url { .. } => None,
+            }?;
+            Some((key, SmallString::from(label)))
+        };
+        let stored_locations = self.packages.iter().flat_map(|package| {
+            // A lock written without metadata can record the location on the
+            // parent package alone. Its path dependencies share the checkout.
+            let repository = match (&package.id.source, &package.file_url) {
+                (Source::Git(url, git), Some(label)) => {
+                    Some((git_key(url.as_ref(), git.kind.clone()), label.clone()))
+                }
+                _ => None,
+            };
+            let declared = package
+                .metadata
+                .requires_dist
+                .iter()
+                .chain(package.metadata.dependency_groups.values().flatten())
+                .filter_map(requirement_location);
+            repository.into_iter().chain(declared)
+        });
+        let mut references = FxHashMap::default();
+        for (key, label) in requirements
+            .filter_map(requirement_location)
+            .chain(stored_locations)
+        {
+            // Distinct declarations can resolve to the same source.
+            references
+                .entry(key)
+                .and_modify(|stored: &mut SmallString| {
+                    if *stored != label {
+                        *stored = SmallString::from(uv_pep508::HIDDEN_FILE_URL);
+                    }
+                })
+                .or_insert(label);
         }
         if references.is_empty() {
             return;
@@ -3420,16 +3459,15 @@ impl Lock {
             if package.file_url.is_some() {
                 continue;
             }
-            let (Source::Path(path)
-            | Source::Directory(path)
-            | Source::Editable(path)
-            | Source::Virtual(path)) = &package.id.source
-            else {
-                continue;
+            let key = match &package.id.source {
+                Source::Path(path)
+                | Source::Directory(path)
+                | Source::Editable(path)
+                | Source::Virtual(path) => path_key(path),
+                Source::Git(url, source) => git_key(url.as_ref(), source.kind.clone()),
+                Source::Registry(_) | Source::Direct(..) => continue,
             };
-            package.file_url = references
-                .get(normalize_path(root.join(path)).as_ref())
-                .cloned();
+            package.file_url = references.get(&key).cloned();
         }
     }
 
@@ -7293,7 +7331,12 @@ impl Package {
                 id: self.id.clone(),
                 err,
             })?;
-        Ok(url.with_file_url_reference(self.file_url.as_ref().map(ToString::to_string)))
+        Ok(self.with_file_url(url))
+    }
+
+    /// Attach the protected display location to a reconstructed source URL.
+    fn with_file_url(&self, url: VerbatimUrl) -> VerbatimUrl {
+        url.with_file_url_reference(self.file_url.as_ref().map(ToString::to_string))
     }
 
     pub fn is_from_pypi_registry(&self) -> bool {
@@ -7478,7 +7521,7 @@ impl Package {
                             filename,
                             git: Box::new(git_url),
                             install_path: install_path.clone(),
-                            url: VerbatimUrl::from_url(url),
+                            url: self.with_file_url(VerbatimUrl::from_url(url)),
                         };
                         let built_dist = BuiltDist::GitPath(git_dist);
                         Dist::Built(built_dist)
@@ -7691,7 +7734,7 @@ impl Package {
 
                     let git_dist = GitPathSourceDist {
                         name: self.id.name.clone(),
-                        url: VerbatimUrl::from_url(url),
+                        url: self.with_file_url(VerbatimUrl::from_url(url)),
                         git: Box::new(git_url),
                         install_path: install_path.clone(),
                         ext,
@@ -7706,7 +7749,7 @@ impl Package {
 
                     let git_dist = GitDirectorySourceDist {
                         name: self.id.name.clone(),
-                        url: VerbatimUrl::from_url(url),
+                        url: self.with_file_url(VerbatimUrl::from_url(url)),
                         git: Box::new(git_url),
                         subdirectory: git.subdirectory.clone(),
                     };
@@ -8755,6 +8798,11 @@ impl Source {
             Self::Directory(path) | Self::Editable(path) | Self::Virtual(path) => Some(path),
             Self::Path(..) | Self::Git(..) | Self::Registry(..) | Self::Direct(..) => None,
         }
+    }
+
+    /// Whether the locked source can have a protected file URL.
+    fn is_file_source(&self) -> bool {
+        self.is_local() || matches!(self, Self::Git(url, _) if url.as_ref().starts_with("file:"))
     }
 
     /// Check if a package is local by examining its source.

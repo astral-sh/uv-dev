@@ -118,7 +118,7 @@ impl<'a, 'client> StaticMetadataDatabase<'a, 'client> {
                 let fetch = fetch_git_source_tree(
                     self.git,
                     git,
-                    url.to_url(),
+                    url,
                     subdirectory.as_deref(),
                     client.git_http_settings(git.url()),
                     self.cache,
@@ -174,16 +174,25 @@ impl<'a, 'client> StaticMetadataDatabase<'a, 'client> {
 async fn fetch_git_source_tree(
     git_resolver: &GitResolver,
     git: &GitUrl,
-    url: SafeUrl,
+    url: &VerbatimUrl,
     subdirectory: Option<&Path>,
     http_settings: GitHttpSettings,
     cache: &Cache,
     reporter: Option<Arc<dyn uv_git::Reporter>>,
 ) -> Result<Fetch, Error> {
     let fetch = git_resolver
-        .fetch(git, http_settings, cache.bucket(CacheBucket::Git), reporter)
+        .fetch_with_location(
+            git,
+            url.file_url_for_report(),
+            http_settings,
+            cache.bucket(CacheBucket::Git),
+            reporter,
+        )
         .await?;
 
+    let url = url
+        .file_url_for_report()
+        .map_or_else(|| url.to_url(), uv_redacted::ReportUrl::into_url);
     if let Some(subdirectory) = subdirectory
         && !fetch.path().join(subdirectory).is_dir()
     {
@@ -1829,8 +1838,9 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         let fetch = self
             .build_context
             .git()
-            .fetch(
+            .fetch_with_location(
                 resource.git,
+                resource.url.file_url_for_report(),
                 client.unmanaged.git_http_settings(resource.git.url()),
                 self.build_context.cache().bucket(CacheBucket::Git),
                 self.reporter
@@ -1928,8 +1938,9 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         let fetch = self
             .build_context
             .git()
-            .fetch(
+            .fetch_with_location(
                 resource.git,
+                resource.url.file_url_for_report(),
                 client.unmanaged.git_http_settings(resource.git.url()),
                 self.build_context.cache().bucket(CacheBucket::Git),
                 self.reporter
@@ -2084,7 +2095,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         let fetch = fetch_git_source_tree(
             self.build_context.git(),
             resource.git,
-            resource.url.to_url(),
+            resource.url,
             resource.subdirectory,
             client.unmanaged.git_http_settings(resource.git.url()),
             self.build_context.cache(),
@@ -2259,7 +2270,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         let fetch = fetch_git_source_tree(
             self.build_context.git(),
             resource.git,
-            resource.url.to_url(),
+            resource.url,
             resource.subdirectory,
             client.unmanaged.git_http_settings(resource.git.url()),
             self.build_context.cache(),
@@ -2471,11 +2482,11 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         source: &BuildableSource<'_>,
         client: &ManagedClient<'_>,
     ) -> Result<Option<GitOid>, Error> {
-        let git = match source {
-            BuildableSource::Dist(SourceDist::GitDirectory(source)) => &*source.git,
-            BuildableSource::Dist(SourceDist::GitPath(source)) => &*source.git,
-            BuildableSource::Url(SourceUrl::GitDirectory(source)) => source.git,
-            BuildableSource::Url(SourceUrl::GitPath(source)) => source.git,
+        let (git, url) = match source {
+            BuildableSource::Dist(SourceDist::GitDirectory(source)) => (&*source.git, &source.url),
+            BuildableSource::Dist(SourceDist::GitPath(source)) => (&*source.git, &source.url),
+            BuildableSource::Url(SourceUrl::GitDirectory(source)) => (source.git, source.url),
+            BuildableSource::Url(SourceUrl::GitPath(source)) => (source.git, source.url),
             _ => {
                 return Ok(None);
             }
@@ -2505,8 +2516,9 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         let fetch = self
             .build_context
             .git()
-            .fetch(
+            .fetch_with_location(
                 git,
+                url.file_url_for_report(),
                 client.unmanaged.git_http_settings(git.url()),
                 self.build_context.cache().bucket(CacheBucket::Git),
                 self.reporter

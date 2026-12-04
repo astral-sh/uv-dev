@@ -3773,6 +3773,194 @@ fn sync_jsonl_git_checkout_and_build_events() -> Result<()> {
     Ok(())
 }
 
+/// A query in a file URL can supply both the repository path and a revision.
+#[test]
+#[cfg(all(unix, feature = "test-git"))]
+fn sync_jsonl_local_git_with_query() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+
+    let repository = context.temp_dir.child("repository?token=private");
+    uv_test::make_project(repository.path(), "example", "")?;
+    Command::new("git")
+        .args(["init", "--initial-branch=private.git"])
+        .arg(repository.path())
+        .assert()
+        .success();
+    Command::new("git")
+        .current_dir(repository.path())
+        .args(["add", "."])
+        .assert()
+        .success();
+    Command::new("git")
+        .current_dir(repository.path())
+        .args([
+            "-c",
+            "user.name=Example",
+            "-c",
+            "user.email=example@example.com",
+        ])
+        .args(["commit", "-m", "Initial commit"])
+        .assert()
+        .success();
+    let commit = Command::new("git")
+        .current_dir(repository.path())
+        .args(["rev-parse", "HEAD"])
+        .output()?
+        .assert()
+        .success();
+    let commit = String::from_utf8(commit.get_output().stdout.clone())?;
+    let context = context.with_filter((commit.trim().to_owned(), "[COMMIT]"));
+    let directory =
+        SafeUrl::from_directory_path(context.temp_dir.path()).expect("absolute project path");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12,<3.13"
+        dependencies = ["example @ {directory}repository?token=private@private.git"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"checkout","status":"started","id":"1","subject":{"kind":"repository","url":"file://[TEMP_DIR]/repository","revision":"HEAD"}}
+    {"type":"progress","protocol_version":1,"phase":"checkout","status":"completed","id":"1","subject":{"kind":"repository","url":"file://[TEMP_DIR]/repository","revision":"[COMMIT]"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"started"}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"project","version":"0.1.0","url":"file://[TEMP_DIR]/"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"example","version":"0.1.0","url":"file://[TEMP_DIR]/repository"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"completed"}
+    {"type":"result","protocol_version":1,"command":"lock","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"path":"[TEMP_DIR]/uv.lock","status":{"kind":"fresh"},"previous_status":{"kind":"stale","reason":{"kind":"missing-lockfile"}},"action":"create","dry_run":false}}
+
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    "#);
+
+    // A matching Git requirement supplies the location for a lock storing only the repository.
+    let lock = context.temp_dir.child("uv.lock");
+    let saved = fs_err::read_to_string(lock.path())?;
+    let location = format!("file-url = \"{directory}repository\"");
+    let metadata_only = saved.replace(&format!("\n{location}\n"), "\n");
+    let old = metadata_only.replace(&format!(", {location}"), "");
+    assert_ne!(metadata_only, saved);
+    assert_ne!(old, metadata_only);
+    assert!(!old.contains("file-url"), "{old}");
+    lock.write_str(&old)?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"build","status":"started","id":"1","subject":{"kind":"package","name":"example","url":"file://[TEMP_DIR]/repository"}}
+    {"type":"progress","protocol_version":1,"phase":"build","status":"completed","id":"1","subject":{"kind":"package","name":"example","url":"file://[TEMP_DIR]/repository"}}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"updated","subject":{"kind":"package","name":"example","version":"0.1.0","url":"file://[TEMP_DIR]/repository"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"example","version":"0.1.0","url":"file://[TEMP_DIR]/repository"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"example","version":"0.1.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + example==0.1.0 (from file://[TEMP_DIR]/repository)
+    "#);
+    assert_eq!(fs_err::read_to_string(lock.path())?, old);
+    Ok(())
+}
+
+/// A path dependency in a checkout identifies a second package in the same repository.
+#[test]
+#[cfg(all(unix, feature = "test-git"))]
+fn sync_local_git_path_dependency_with_query() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let repository = context.temp_dir.child("repository?token=private.git");
+    uv_test::make_project(
+        repository.path(),
+        "parent",
+        indoc! {r#"
+            dependencies = ["child"]
+
+            [tool.uv.sources]
+            child = { path = "child" }
+        "#},
+    )?;
+    uv_test::make_project(repository.child("child").path(), "child", "")?;
+    Command::new("git")
+        .arg("init")
+        .arg(repository.path())
+        .assert()
+        .success();
+    Command::new("git")
+        .current_dir(repository.path())
+        .args(["add", "."])
+        .assert()
+        .success();
+    Command::new("git")
+        .current_dir(repository.path())
+        .args([
+            "-c",
+            "user.name=Example",
+            "-c",
+            "user.email=example@example.com",
+        ])
+        .args(["commit", "-m", "Initial commit"])
+        .assert()
+        .success();
+
+    let directory = SafeUrl::from_directory_path(context.temp_dir.path()).expect("absolute path");
+    uv_test::make_project(
+        context.temp_dir.path(),
+        "project",
+        &format!(r#"dependencies = ["parent @ {directory}repository?token=private.git"]"#),
+    )?;
+
+    context
+        .lock()
+        .args(["--preview-features", "lock-without-metadata"])
+        .assert()
+        .success();
+
+    // Simulate a lock that records the location only on the parent.
+    let mut lock = context.read("uv.lock").parse::<toml_edit::DocumentMut>()?;
+    let child = lock["package"]
+        .as_array_of_tables_mut()
+        .expect("locked packages")
+        .iter_mut()
+        .find(|item| item["name"].as_str() == Some("child"))
+        .expect("locked child");
+    let label = child
+        .remove("file-url")
+        .expect("child inherits the location");
+    assert_eq!(
+        label.as_str(),
+        Some(format!("{directory}repository").as_str())
+    );
+    context
+        .temp_dir
+        .child("uv.lock")
+        .write_str(&lock.to_string())?;
+    fs_err::remove_file(context.temp_dir.child("pyproject.toml").path())?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--no-install-project", "--no-install-package", "parent"])
+        .args(["--preview-features", "frozen-lockfile,lock-without-metadata"]), @r"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + child==0.1.0 (from file://[TEMP_DIR]/repository)
+    ");
+    Ok(())
+}
+
 /// An unavailable Git revision closes the checkout operation with its original identity.
 #[test]
 #[cfg(feature = "test-git")]

@@ -1089,8 +1089,9 @@ impl RegistryClient {
             BuiltDist::GitPath(wheel) => {
                 // Fetch the Git repository.
                 let fetch = git
-                    .fetch(
+                    .fetch_with_location(
                         &wheel.git,
+                        wheel.url.file_url_for_report(),
                         self.git_http_settings(wheel.git.url()),
                         self.cache.bucket(CacheBucket::Git),
                         reporter,

@@ -469,6 +469,13 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
         self
     }
 
+    /// Construct a URL for a commit or path in the same Git repository.
+    /// Its protected file location still identifies that repository.
+    #[must_use]
+    pub fn derive_git_url(&self, url: SafeUrl<P>) -> Self {
+        Self::from_url(url).with_file_url_reference(self.absolute_file_url_reference())
+    }
+
     /// Prepare a URL for command output, using the declared location for a local file
     /// whose resolved path contains the query.
     pub fn to_report_url(&self) -> ReportUrl {
@@ -507,7 +514,7 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     /// a fragment that may be the rest of a credential.
     pub fn redacted_path_url(&self) -> Option<String> {
         if self.scheme() != "file" {
-            return None;
+            return self.absolute_file_url_reference();
         }
         if self.fragment().is_none() {
             return self.redacted_source_url();

@@ -1060,7 +1060,7 @@ fn git_directory_source_from_path(
     Ok(RequirementSource::GitDirectory {
         git,
         subdirectory,
-        url: VerbatimUrl::from_url(url),
+        url: git_member.git_source.url.derive_git_url(url),
     })
 }
 
@@ -1085,7 +1085,7 @@ fn git_archive_source_from_path(
         git,
         install_path,
         ext,
-        url: VerbatimUrl::from_url(url),
+        url: git_member.git_source.url.derive_git_url(url),
     })
 }
 

@@ -20,6 +20,8 @@ use crate::git::{GitDatabase, GitRemote};
 pub(crate) struct GitSource {
     /// The Git reference from the manifest file.
     git: GitUrl,
+    /// Repository and reference derived from a protected local declaration.
+    report: Option<GitUrl>,
     /// Whether to disable SSL verification.
     disable_ssl: bool,
     /// Whether to operate without network connectivity.
@@ -32,9 +34,15 @@ pub(crate) struct GitSource {
 
 impl GitSource {
     /// Initialize a [`GitSource`] with the given Git URL, HTTP client, and cache path.
-    pub(crate) fn new(git: GitUrl, cache: impl Into<PathBuf>, offline: bool) -> Self {
+    pub(crate) fn new(
+        git: GitUrl,
+        report: Option<GitUrl>,
+        cache: impl Into<PathBuf>,
+        offline: bool,
+    ) -> Self {
         Self {
             git,
+            report,
             disable_ssl: false,
             offline,
             cache: cache.into(),
@@ -61,8 +69,9 @@ impl GitSource {
     }
 
     /// Fetch the underlying Git repository at the given revision.
-    #[instrument(skip(self), fields(repository = %self.git.url(), rev = ?self.git.precise()))]
+    #[instrument(skip(self), fields(repository = %self.report.as_ref().unwrap_or(&self.git).url(), rev = ?self.git.precise()))]
     pub(crate) fn fetch(self) -> Result<Fetch> {
+        let label = self.report.as_ref().unwrap_or(&self.git);
         let lfs_requested = self.git.lfs().enabled();
 
         // The path to the repo, within the Git database.
@@ -87,7 +96,7 @@ impl GitSource {
             // When requested, we also check if LFS artifacts have been fetched and validated.
             if let (Some(rev), Some(db)) = (self.git.precise(), &maybe_db) {
                 if db.contains(rev) && (!lfs_requested || db.contains_lfs_artifacts(rev)) {
-                    debug!("Using existing Git source `{}`", self.git.url());
+                    debug!("Using existing Git source `{}`", label.url());
                     return Ok((
                         maybe_db
                             .unwrap()
@@ -100,13 +109,16 @@ impl GitSource {
             // ... otherwise, we use this state to update the Git database. Note that we still check
             // for being offline here, for example in the situation that we have a locked revision
             // but the database doesn't have it.
-            debug!("Updating Git source `{}`", self.git.url());
+            debug!("Updating Git source `{}`", label.url());
 
             // Report the checkout operation to the reporter.
             if let Some(sender) = self.reporter {
                 let _ = sender.send((
-                    remote.as_ref().clone(),
-                    self.git.reference().as_rev().to_owned(),
+                    self.report
+                        .as_ref()
+                        .map_or(remote.as_ref(), GitUrl::url)
+                        .clone(),
+                    label.reference().as_rev().to_owned(),
                 ));
             }
 
