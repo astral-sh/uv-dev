@@ -578,7 +578,7 @@ impl ManagedPythonDownload {
             .await?
         } else {
             // Avoid overlong log lines
-            debug!("Downloading `{url}`");
+            debug!("Downloading `{}`", url.to_report_url());
             debug!(
                 "Extracting `{filename}` to temporary location `{}`",
                 temp_dir.path().simplified_display()
@@ -681,7 +681,7 @@ impl ManagedPythonDownload {
     ) -> Result<(), Error> {
         debug!(
             "Downloading `{}` to `{}`",
-            url,
+            url.to_report_url(),
             target_cache_file.simplified_display()
         );
 

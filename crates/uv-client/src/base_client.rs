@@ -40,6 +40,7 @@ use uv_warnings::warn_user_once_with_chain;
 use crate::error::WrappedReqwestError;
 use crate::linehaul::LineHaul;
 use crate::middleware::{AzureStorageMiddleware, OfflineMiddleware, StatusCodeMiddleware};
+use crate::retry::redact_request_url;
 use crate::tls::{Certificates, read_identity};
 use crate::{Connectivity, MetadataRangeRequest, RetriableError, RetryState, UvRetryMiddleware};
 
@@ -1110,7 +1111,7 @@ fn request_into_redirect(
     *req.url_mut() = redirect_url.into_unsafe_url();
     debug!(
         "Received HTTP {status}. Redirecting to `{}`",
-        SafeUrl::ref_cast(req.url())
+        SafeUrl::ref_cast(req.url()).to_report_url()
     );
     Ok(Some(req))
 }
@@ -1244,8 +1245,10 @@ where
                 Err(err) => {
                     if !is_last && err.should_try_next_url() {
                         warn!(
-                            "Failed to fetch {subject} from `{url}` ({err}); falling back to `{}`",
-                            urls[i + 1]
+                            "Failed to fetch {subject} from `{}` ({}); falling back to `{}`",
+                            url.to_report_url(),
+                            redact_request_url(url, &err.to_string()),
+                            urls[i + 1].to_report_url()
                         );
                         continue;
                     }
@@ -1512,6 +1515,25 @@ mod tests {
                 .unwrap();
         assert_eq!(redirect_request.method(), Method::GET);
 
+        Ok(())
+    }
+
+    #[test]
+    #[tracing_test::traced_test]
+    fn redirect_log_redacts_location() -> Result<()> {
+        let request = Client::new().get("https://example.org/start").build()?;
+        let target = "https://example.org/wheel?token=private-token#private-fragment";
+        let response = Response::from(
+            http::Response::builder()
+                .status(302)
+                .header(LOCATION, target)
+                .body("")?,
+        );
+        let redirected =
+            request_into_redirect(request, &response, CrossOriginCredentialsPolicy::Secure)?
+                .context("expected a redirect request")?;
+        assert_eq!(redirected.url().as_str(), target);
+        assert!(logs_contain("Redirecting to `https://example.org/wheel`"));
         Ok(())
     }
 
