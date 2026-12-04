@@ -19,7 +19,7 @@ pub enum MakeEditableError {
 
 impl Hinted for MakeEditableError {
     fn hints(&self) -> Hints<'_> {
-        Hints::from("Editable requirements must refer to a local directory")
+        Hints::from("Use a local directory for an editable requirement")
     }
 }
 

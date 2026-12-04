@@ -83,8 +83,8 @@ impl uv_errors::Hinted for AddDependencyError {
     fn hints(&self) -> uv_errors::Hints<'_> {
         let mut hints = uv_errors::Hints::none();
         if let Some(package) = &self.standard_library_package {
-            hints.push(format!(
-                "The module `{package}` is included in the Python standard library and usually should not be added as a dependency"
+            hints.push_explanation(format!(
+                "The module `{package}` is included in the Python standard library"
             ));
         }
         hints.push(format!(

@@ -373,7 +373,7 @@ mod tests {
         let error = LoweringError::MissingIndex {
             package,
             index: IndexName::from_str("private")?,
-            hint: Some("Declare the index in the project configuration".to_string()),
+            hint: None,
             diagnostic: Some(Box::new(snippet)),
         };
         assert!(diagnostic_for_error(&error).is_some());
@@ -394,8 +394,6 @@ mod tests {
             |
           2 | "Demo.Pkg" = [{ url = 'https://user:***************@example.com/demo_pkg-1.0.0-py3-none-any.whl', marker = "sys_platform == 'sentinel-secret'" }, { index = 'private', marker = "sys_platform != 'sentinel-secret'" }]
             |                                                                                                                                                             ^^^^^^^^^ undeclared index
-
-        hint: Declare the index in the project configuration
         "#);
         Ok(())
     }

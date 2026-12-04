@@ -92,23 +92,23 @@ impl Hinted for NoExecutablesError {
         match matching_dependency_packages.as_slice() {
             [] => {}
             [dep] => {
-                let command = format!("uv tool install {dep}");
-                hints.push(format!(
-                    "An executable with the name `{}` is available via dependency `{}`.\n      Did you mean `{}`?",
-                    package.cyan(),
+                hints.push_explanation(format!(
+                    "Dependency `{}` provides the `{}` executable",
                     dep.cyan(),
-                    command.bold(),
+                    package.cyan()
                 ));
+                hints.push(format!("Select `{}` as the tool to install", dep.cyan()));
             }
             deps => {
                 let dep_list = deps
                     .iter()
                     .map(|dep| format!("- {}", dep.cyan()))
                     .join("\n");
-                hints.push(format!(
-                    "An executable with the name `{}` is available via the following dependencies:\n{dep_list}\n      Did you mean to install one of them instead?",
-                    package.cyan(),
+                hints.push_explanation(format!(
+                    "These dependencies provide the `{}` executable:\n{dep_list}",
+                    package.cyan()
                 ));
+                hints.push("Select one of these dependencies as the tool to install");
             }
         }
         hints
