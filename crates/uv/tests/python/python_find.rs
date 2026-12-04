@@ -482,7 +482,7 @@ fn python_find_pin_arbitrary_name() {
 
 #[test]
 fn python_find_project() {
-    let context = uv_test::test_context_with_versions!(&["3.10", "3.11", "3.12"]);
+    let context = uv_test::test_context_with_versions!(&["3.11", "3.12", "3.13"]);
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml
@@ -490,7 +490,7 @@ fn python_find_project() {
         [project]
         name = "project"
         version = "0.1.0"
-        requires-python = ">=3.11"
+        requires-python = ">=3.12"
         dependencies = ["anyio==3.7.0"]
     "#})
         .unwrap();
@@ -499,53 +499,53 @@ fn python_find_project() {
     uv_snapshot!(context.filters(), context.python_find(), @"
     exit_code: 0 (success)
     ----- stdout -----
-    [PYTHON-3.11]
+    [PYTHON-3.12]
     ");
 
     // Unless explicitly requested
-    uv_snapshot!(context.filters(), context.python_find().arg("3.10"), @"
+    uv_snapshot!(context.filters(), context.python_find().arg("3.11"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    [PYTHON-3.10]
+    [PYTHON-3.11]
 
     ----- stderr -----
-    warning: The requested interpreter resolved to Python 3.10.[X], which is incompatible with the project's Python requirement: `>=3.11` (from `project.requires-python`)
+    warning: The requested interpreter resolved to Python 3.11.[X], which is incompatible with the project's Python requirement: `>=3.12` (from `project.requires-python`)
     ");
 
     // Or `--no-project` is used
     uv_snapshot!(context.filters(), context.python_find().arg("--no-project"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    [PYTHON-3.10]
+    [PYTHON-3.11]
     ");
 
     // But a pin should take precedence
-    uv_snapshot!(context.filters(), context.python_pin().arg("3.12"), @"
+    uv_snapshot!(context.filters(), context.python_pin().arg("3.13"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Pinned `.python-version` to `3.12`
+    Pinned `.python-version` to `3.13`
     ");
     uv_snapshot!(context.filters(), context.python_find(), @"
     exit_code: 0 (success)
     ----- stdout -----
-    [PYTHON-3.12]
+    [PYTHON-3.13]
     ");
 
     // Create a pin that's incompatible with the project
-    uv_snapshot!(context.filters(), context.python_pin().arg("3.10").arg("--no-workspace"), @"
+    uv_snapshot!(context.filters(), context.python_pin().arg("3.11").arg("--no-workspace"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Updated `.python-version` from `3.12` -> `3.10`
+    Updated `.python-version` from `3.13` -> `3.11`
     ");
 
     // We should warn on subsequent uses, but respect the pinned version?
     uv_snapshot!(context.filters(), context.python_find(), @"
     exit_code: 0 (success)
     ----- stdout -----
-    [PYTHON-3.10]
+    [PYTHON-3.11]
 
     ----- stderr -----
-    warning: The Python request from `.python-version` resolved to Python 3.10.[X], which is incompatible with the project's Python requirement: `>=3.11` (from `project.requires-python`)
+    warning: The Python request from `.python-version` resolved to Python 3.11.[X], which is incompatible with the project's Python requirement: `>=3.12` (from `project.requires-python`)
     Use `uv python pin` to update the `.python-version` file to a compatible version
     ");
 
@@ -559,7 +559,7 @@ fn python_find_project() {
         [project]
         name = "project"
         version = "0.1.0"
-        requires-python = ">=3.11"
+        requires-python = ">=3.12"
         dependencies = ["anyio==3.7.0"]
     "#})
         .unwrap();
@@ -567,14 +567,14 @@ fn python_find_project() {
     uv_snapshot!(context.filters(), context.python_find().current_dir(&child_dir), @"
     exit_code: 0 (success)
     ----- stdout -----
-    [PYTHON-3.11]
+    [PYTHON-3.12]
     ");
 }
 
 #[test]
 fn virtual_empty() {
     // testing how `uv python find` reacts to a pyproject with no `[project]` and nothing useful to it
-    let context = uv_test::test_context_with_versions!(&["3.10", "3.11", "3.12"]);
+    let context = uv_test::test_context_with_versions!(&["3.11", "3.12", "3.13"]);
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml
@@ -588,7 +588,7 @@ fn virtual_empty() {
     uv_snapshot!(context.filters(), context.python_find(), @"
     exit_code: 0 (success)
     ----- stdout -----
-    [PYTHON-3.10]
+    [PYTHON-3.11]
     ");
 
     // Ask for the python (--no-project)
@@ -596,42 +596,42 @@ fn virtual_empty() {
         .arg("--no-project"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    [PYTHON-3.10]
-    ");
-
-    // Ask for specific python (3.11)
-    uv_snapshot!(context.filters(), context.python_find().arg("3.11"), @"
-    exit_code: 0 (success)
-    ----- stdout -----
     [PYTHON-3.11]
     ");
 
-    // Create a pin
-    uv_snapshot!(context.filters(), context.python_pin().arg("3.12"), @"
+    // Ask for specific python (3.12)
+    uv_snapshot!(context.filters(), context.python_find().arg("3.12"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Pinned `.python-version` to `3.12`
+    [PYTHON-3.12]
+    ");
+
+    // Create a pin
+    uv_snapshot!(context.filters(), context.python_pin().arg("3.13"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Pinned `.python-version` to `3.13`
     ");
 
     // Ask for the python
     uv_snapshot!(context.filters(), context.python_find(), @"
     exit_code: 0 (success)
     ----- stdout -----
-    [PYTHON-3.12]
+    [PYTHON-3.13]
     ");
 
-    // Ask for specific python (3.11)
-    uv_snapshot!(context.filters(), context.python_find().arg("3.11"), @"
+    // Ask for specific python (3.12)
+    uv_snapshot!(context.filters(), context.python_find().arg("3.12"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    [PYTHON-3.11]
+    [PYTHON-3.12]
     ");
 
     // Ask for the python (--no-project)
     uv_snapshot!(context.filters(), context.python_find(), @"
     exit_code: 0 (success)
     ----- stdout -----
-    [PYTHON-3.12]
+    [PYTHON-3.13]
     ");
 }
 
@@ -640,7 +640,7 @@ fn virtual_dependency_group() {
     // testing basic `uv python find` functionality
     // when the pyproject.toml is fully virtual (no `[project]`, but `[dependency-groups]` defined,
     // which really shouldn't matter)
-    let context = uv_test::test_context_with_versions!(&["3.10", "3.11", "3.12"]);
+    let context = uv_test::test_context_with_versions!(&["3.11", "3.12", "3.13"]);
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml
@@ -656,7 +656,7 @@ fn virtual_dependency_group() {
     uv_snapshot!(context.filters(), context.python_find(), @"
     exit_code: 0 (success)
     ----- stdout -----
-    [PYTHON-3.10]
+    [PYTHON-3.11]
     ");
 
     // Ask for the python (--no-project)
@@ -664,42 +664,42 @@ fn virtual_dependency_group() {
         .arg("--no-project"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    [PYTHON-3.10]
-    ");
-
-    // Ask for specific python (3.11)
-    uv_snapshot!(context.filters(), context.python_find().arg("3.11"), @"
-    exit_code: 0 (success)
-    ----- stdout -----
     [PYTHON-3.11]
     ");
 
-    // Create a pin
-    uv_snapshot!(context.filters(), context.python_pin().arg("3.12"), @"
+    // Ask for specific python (3.12)
+    uv_snapshot!(context.filters(), context.python_find().arg("3.12"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Pinned `.python-version` to `3.12`
+    [PYTHON-3.12]
+    ");
+
+    // Create a pin
+    uv_snapshot!(context.filters(), context.python_pin().arg("3.13"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Pinned `.python-version` to `3.13`
     ");
 
     // Ask for the python
     uv_snapshot!(context.filters(), context.python_find(), @"
     exit_code: 0 (success)
     ----- stdout -----
-    [PYTHON-3.12]
+    [PYTHON-3.13]
     ");
 
-    // Ask for specific python (3.11)
-    uv_snapshot!(context.filters(), context.python_find().arg("3.11"), @"
+    // Ask for specific python (3.12)
+    uv_snapshot!(context.filters(), context.python_find().arg("3.12"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    [PYTHON-3.11]
+    [PYTHON-3.12]
     ");
 
     // Ask for the python (--no-project)
     uv_snapshot!(context.filters(), context.python_find(), @"
     exit_code: 0 (success)
     ----- stdout -----
-    [PYTHON-3.12]
+    [PYTHON-3.13]
     ");
 }
 
@@ -1363,7 +1363,7 @@ fn python_find_show_version() {
 fn python_find_emudhra_warning() {
     let context = uv_test::test_context_with_versions!(&["3.13.0", "3.13.18"]);
 
-    uv_snapshot!(context.filters_with_emudhra_warnings(), context.python_find().arg("--offline").arg("--show-version").arg("3.13.0"), @"
+    uv_snapshot!(context.filters(), context.python_find().arg("--offline").arg("--show-version").arg("3.13.0"), @"
     exit_code: 0 (success)
     ----- stdout -----
     3.13.0
@@ -1372,7 +1372,7 @@ fn python_find_emudhra_warning() {
     warning: CPython 3.13.0 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.13.18 or a newer patched release, or check whether your distributor backported the fix.
     ");
 
-    uv_snapshot!(context.filters_with_emudhra_warnings(), context.python_find().arg("--offline").arg("--show-version").arg("3.13.18"), @"
+    uv_snapshot!(context.filters(), context.python_find().arg("--offline").arg("--show-version").arg("3.13.18"), @"
     exit_code: 0 (success)
     ----- stdout -----
     3.13.18
@@ -1642,6 +1642,7 @@ fn python_find_version_range_installation_key_order() {
 #[cfg(feature = "test-python-managed")]
 fn python_find_prerelease_version_specifiers() {
     let context = uv_test::test_context_with_versions!(&[])
+        .with_filtered_emudhra_warning()
         .with_filtered_python_keys()
         .with_filtered_python_sources()
         .with_managed_python_dirs()
@@ -1719,6 +1720,7 @@ fn python_find_prerelease_version_specifiers() {
 #[cfg(feature = "test-python-managed")]
 fn python_find_prerelease_with_patch_request() {
     let context = uv_test::test_context_with_versions!(&[])
+        .with_filtered_emudhra_warning()
         .with_filtered_python_keys()
         .with_filtered_python_sources()
         .with_managed_python_dirs()

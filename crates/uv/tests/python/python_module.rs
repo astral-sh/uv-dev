@@ -431,6 +431,7 @@ fn find_uv_bin_error_message() -> anyhow::Result<()> {
 #[test]
 fn find_uv_bin_py38() -> anyhow::Result<()> {
     let context = uv_test::test_context!("3.8")
+        .with_filtered_emudhra_warning()
         .with_filtered_python_names()
         .with_filtered_virtualenv_bin()
         .with_filtered_exe_suffix()
@@ -467,6 +468,7 @@ fn find_uv_bin_py38() -> anyhow::Result<()> {
 #[test]
 fn find_uv_bin_py39() -> anyhow::Result<()> {
     let context = uv_test::test_context!("3.9")
+        .with_filtered_emudhra_warning()
         .with_filtered_python_names()
         .with_filtered_virtualenv_bin()
         .with_filtered_exe_suffix()
@@ -503,6 +505,7 @@ fn find_uv_bin_py39() -> anyhow::Result<()> {
 #[test]
 fn find_uv_bin_py310() -> anyhow::Result<()> {
     let context = uv_test::test_context!("3.10")
+        .with_filtered_emudhra_warning()
         .with_filtered_python_names()
         .with_filtered_virtualenv_bin()
         .with_filtered_exe_suffix()

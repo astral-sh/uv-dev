@@ -1098,7 +1098,7 @@ fn run_pep723_script_excludes() -> Result<()> {
 /// Run a PEP 723-compatible script with `tool.uv` build constraints.
 #[test]
 fn run_pep723_script_build_constraints() -> Result<()> {
-    let context = uv_test::test_context!("3.9");
+    let context = uv_test::test_context!("3.11");
 
     let test_script = context.temp_dir.child("main.py");
 
@@ -1108,7 +1108,7 @@ fn run_pep723_script_build_constraints() -> Result<()> {
         # requires-python = ">=3.9"
         # dependencies = [
         #   "anyio>=3",
-        #   "requests==1.2"
+        #   "future==0.18.3"
         # ]
         #
         # [tool.uv]
@@ -1122,7 +1122,7 @@ fn run_pep723_script_build_constraints() -> Result<()> {
     uv_snapshot!(context.filters(), context.run().arg("main.py"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Failed to download and build `requests==1.2.0`
+    error: Failed to download and build `future==0.18.3`
       cause: Failed to resolve requirements from `setup.py` build
       cause: No solution found when resolving: `setuptools>=40.8.0`
       cause: Because you require setuptools>=40.8.0 and setuptools==1, we can conclude that your requirements are unsatisfiable.
@@ -1134,7 +1134,7 @@ fn run_pep723_script_build_constraints() -> Result<()> {
         # requires-python = ">=3.9"
         # dependencies = [
         #   "anyio>=3",
-        #   "requests==1.2"
+        #   "future==0.18.3"
         # ]
         #
         # [tool.uv]
@@ -1148,15 +1148,13 @@ fn run_pep723_script_build_constraints() -> Result<()> {
     uv_snapshot!(context.filters(), context.run().arg("main.py"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolved 6 packages in [TIME]
-    Prepared 6 packages in [TIME]
-    Installed 6 packages in [TIME]
+    Resolved 4 packages in [TIME]
+    Prepared 4 packages in [TIME]
+    Installed 4 packages in [TIME]
      + anyio==4.3.0
-     + exceptiongroup==1.2.0
+     + future==0.18.3
      + idna==3.6
-     + requests==1.2.0
      + sniffio==1.3.1
-     + typing-extensions==4.10.0
     ");
 
     Ok(())
@@ -2025,7 +2023,7 @@ fn run_with_overlay_interpreter() -> Result<()> {
 
 #[test]
 fn run_with_build_constraints() -> Result<()> {
-    let context = uv_test::test_context!("3.9");
+    let context = uv_test::test_context!("3.11");
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(indoc! { r#"
@@ -2046,25 +2044,23 @@ fn run_with_build_constraints() -> Result<()> {
        "
     })?;
 
-    // Installing requests with incompatible build constraints should fail.
-    uv_snapshot!(context.filters(), context.run().arg("--with").arg("requests==1.2").arg("main.py"), @"
+    // Installing future with incompatible build constraints should fail.
+    uv_snapshot!(context.filters(), context.run().arg("--with").arg("future==0.18.3").arg("main.py"), @"
     exit_code: 1 (failure)
     ----- stderr -----
     Resolved 6 packages in [TIME]
-    Prepared 5 packages in [TIME]
-    Installed 5 packages in [TIME]
+    Prepared 3 packages in [TIME]
+    Installed 3 packages in [TIME]
      + anyio==4.3.0
-     + exceptiongroup==1.2.0
      + idna==3.6
      + sniffio==1.3.1
-     + typing-extensions==4.10.0
-    error: Failed to download and build `requests==1.2.0`
+    error: Failed to download and build `future==0.18.3`
       cause: Failed to resolve requirements from `setup.py` build
       cause: No solution found when resolving: `setuptools>=40.8.0`
       cause: Because you require setuptools>=40.8.0 and setuptools==1, we can conclude that your requirements are unsatisfiable.
     ");
 
-    // Change the build constraint to be compatible with `requests==1.2`.
+    // Change the build constraint to be compatible with `future==0.18.3`.
     pyproject_toml.write_str(indoc! { r#"
         [project]
         name = "foo"
@@ -2077,15 +2073,15 @@ fn run_with_build_constraints() -> Result<()> {
         "#
     })?;
 
-    uv_snapshot!(context.filters(), context.run().arg("--with").arg("requests==1.2").arg("main.py"), @"
+    uv_snapshot!(context.filters(), context.run().arg("--with").arg("future==0.18.3").arg("main.py"), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 6 packages in [TIME]
-    Checked 5 packages in [TIME]
+    Checked 3 packages in [TIME]
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
-     + requests==1.2.0
+     + future==0.18.3
     ");
 
     Ok(())
@@ -2886,7 +2882,7 @@ fn run_no_sync_emudhra_warning() -> Result<()> {
             requires-python = ">=3.13"
         "#})?;
 
-    uv_snapshot!(context.filters_with_emudhra_warnings(), context.run().arg("--no-sync").arg("--offline").arg("--").arg("python").arg("--version"), @"
+    uv_snapshot!(context.filters(), context.run().arg("--no-sync").arg("--offline").arg("--").arg("python").arg("--version"), @"
     exit_code: 0 (success)
     ----- stdout -----
     Python 3.13.0
@@ -2919,7 +2915,7 @@ fn run_replaces_emudhra_affected_environment() -> Result<()> {
             requires-python = ">=3.13.18"
         "#})?;
 
-    uv_snapshot!(context.filters_with_emudhra_warnings(), context.run().arg("--offline").arg("--python").arg("3.13.18").arg("--").arg("python").arg("--version"), @"
+    uv_snapshot!(context.filters(), context.run().arg("--offline").arg("--python").arg("3.13.18").arg("--").arg("python").arg("--version"), @"
     exit_code: 0 (success)
     ----- stdout -----
     Python 3.13.18
@@ -3309,21 +3305,21 @@ fn run_editable() -> Result<()> {
 
 #[test]
 fn run_from_directory() -> Result<()> {
-    // Default to 3.11 so that the `.python-version` is meaningful.
-    let context = uv_test::test_context_with_versions!(&["3.10", "3.11", "3.12"])
+    // Use distinct versions for the first interpreter on the search path and the two pins.
+    let context = uv_test::test_context_with_versions!(&["3.11", "3.12", "3.13"])
         .with_filtered_missing_file_error();
 
     let project_dir = context.temp_dir.child("project");
     project_dir
         .child(PYTHON_VERSION_FILENAME)
-        .write_str("3.12")?;
+        .write_str("3.13")?;
 
     let pyproject_toml = project_dir.child("pyproject.toml");
     pyproject_toml.write_str(indoc! { r#"
         [project]
         name = "foo"
         version = "1.0.0"
-        requires-python = ">=3.10"
+        requires-python = ">=3.11"
         dependencies = []
 
         [project.scripts]
@@ -3363,11 +3359,11 @@ fn run_from_directory() -> Result<()> {
     uv_snapshot!(filters.clone(), context.run().arg("--project").arg("project").arg("main"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    3.12.[X]
+    3.13.[X]
 
     ----- stderr -----
     warning: `VIRTUAL_ENV=.venv` does not match the project environment path `[PROJECT_VENV]/` and will be ignored; use `--active` to target the active environment instead
-    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Using CPython 3.13.[X] interpreter at: [PYTHON-3.13]
     Creating virtual environment at: [PROJECT_VENV]/
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
@@ -3380,7 +3376,7 @@ fn run_from_directory() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     warning: `VIRTUAL_ENV=.venv` does not match the project environment path `[PROJECT_VENV]/` and will be ignored; use `--active` to target the active environment instead
-    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Using CPython 3.13.[X] interpreter at: [PYTHON-3.13]
     Creating virtual environment at: [PROJECT_VENV]/
     Resolved 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -3392,11 +3388,11 @@ fn run_from_directory() -> Result<()> {
     uv_snapshot!(filters.clone(), context.run().arg("--directory").arg("project").arg("main"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    3.12.[X]
+    3.13.[X]
 
     ----- stderr -----
     warning: `VIRTUAL_ENV=[VENV]/` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
-    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Using CPython 3.13.[X] interpreter at: [PYTHON-3.13]
     Creating virtual environment at: .venv
     Resolved 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -3408,7 +3404,7 @@ fn run_from_directory() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     warning: `VIRTUAL_ENV=[VENV]/` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
-    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Using CPython 3.13.[X] interpreter at: [PYTHON-3.13]
     Creating virtual environment at: .venv
     Resolved 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -3420,7 +3416,7 @@ fn run_from_directory() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     warning: `VIRTUAL_ENV=[VENV]/` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
-    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Using CPython 3.13.[X] interpreter at: [PYTHON-3.13]
     Creating virtual environment at: .venv
     Resolved 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -3434,21 +3430,21 @@ fn run_from_directory() -> Result<()> {
     context
         .temp_dir
         .child(PYTHON_VERSION_FILENAME)
-        .write_str("3.11")?;
+        .write_str("3.12")?;
 
     project_dir
         .child(PYTHON_VERSION_FILENAME)
-        .write_str("3.10")?;
+        .write_str("3.11")?;
 
     fs_err::remove_dir_all(context.temp_dir.join("project").join(".venv"))?;
     uv_snapshot!(filters.clone(), context.run().arg("--project").arg("project").arg("main"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    3.10.[X]
+    3.11.[X]
 
     ----- stderr -----
     warning: `VIRTUAL_ENV=.venv` does not match the project environment path `[PROJECT_VENV]/` and will be ignored; use `--active` to target the active environment instead
-    Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
+    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
     Creating virtual environment at: [PROJECT_VENV]/
     Resolved 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -3459,11 +3455,11 @@ fn run_from_directory() -> Result<()> {
     uv_snapshot!(filters.clone(), context.run().arg("--directory").arg("project").arg("main"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    3.10.[X]
+    3.11.[X]
 
     ----- stderr -----
     warning: `VIRTUAL_ENV=[VENV]/` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
-    Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
+    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
     Creating virtual environment at: .venv
     Resolved 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -3523,7 +3519,7 @@ fn run_without_output() -> Result<()> {
 /// Ensure that we can import from the root project when layering `--with` requirements.
 #[test]
 fn run_isolated_python_version() -> Result<()> {
-    let context = uv_test::test_context_with_versions!(&["3.9", "3.12"]);
+    let context = uv_test::test_context_with_versions!(&["3.11", "3.12"]);
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(indoc! { r#"
@@ -3556,36 +3552,32 @@ fn run_isolated_python_version() -> Result<()> {
     uv_snapshot!(context.filters(), context.run().arg("main.py"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    (3, 9)
+    (3, 11)
 
     ----- stderr -----
-    Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
+    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
     Creating virtual environment at: .venv
     Resolved 6 packages in [TIME]
-    Prepared 6 packages in [TIME]
-    Installed 6 packages in [TIME]
+    Prepared 4 packages in [TIME]
+    Installed 4 packages in [TIME]
      + anyio==4.3.0
-     + exceptiongroup==1.2.0
      + foo==1.0.0 (from file://[TEMP_DIR]/)
      + idna==3.6
      + sniffio==1.3.1
-     + typing-extensions==4.10.0
     ");
 
     uv_snapshot!(context.filters(), context.run().arg("--isolated").arg("main.py"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    (3, 9)
+    (3, 11)
 
     ----- stderr -----
     Resolved 6 packages in [TIME]
-    Installed 6 packages in [TIME]
+    Installed 4 packages in [TIME]
      + anyio==4.3.0
-     + exceptiongroup==1.2.0
      + foo==1.0.0 (from file://[TEMP_DIR]/)
      + idna==3.6
      + sniffio==1.3.1
-     + typing-extensions==4.10.0
     ");
 
     // Set the `.python-version` to `3.12`.

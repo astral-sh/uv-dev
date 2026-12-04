@@ -1446,7 +1446,7 @@ fn tool_install_workspace_members_honor_source_editable_flag() -> Result<()> {
 
 #[test]
 fn tool_install_with_compatible_build_constraints() -> Result<()> {
-    let context = uv_test::test_context!("3.9")
+    let context = uv_test::test_context!("3.11")
         .with_exclude_newer("2024-05-04T00:00:00Z")
         .with_filtered_counts()
         .with_filtered_exe_suffix()
@@ -1457,10 +1457,11 @@ fn tool_install_with_compatible_build_constraints() -> Result<()> {
     let constraints_txt = context.temp_dir.child("build_constraints.txt");
     constraints_txt.write_str("setuptools>=40")?;
 
+    // This release of future is a source distribution with a legacy setup.py build.
     uv_snapshot!(context.filters(), context.tool_install()
         .arg("black")
         .arg("--with")
-        .arg("requests==1.2")
+        .arg("future==0.18.3")
         .arg("--build-constraints")
         .arg("build_constraints.txt")
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
@@ -1471,13 +1472,11 @@ fn tool_install_with_compatible_build_constraints() -> Result<()> {
     Installed [N] packages in [TIME]
      + black==24.4.2
      + click==8.1.7
+     + future==0.18.3
      + mypy-extensions==1.0.0
      + packaging==24.0
      + pathspec==0.12.1
      + platformdirs==4.2.1
-     + requests==1.2.0
-     + tomli==2.0.1
-     + typing-extensions==4.11.0
     Installed 2 executables: black, blackd
     ");
 
@@ -1494,7 +1493,7 @@ fn tool_install_with_compatible_build_constraints() -> Result<()> {
         [tool]
         requirements = [
             { name = "black" },
-            { name = "requests", specifier = "==1.2" },
+            { name = "future", specifier = "==0.18.3" },
         ]
         build-constraint-dependencies = [{ name = "setuptools", specifier = ">=40" }]
         entrypoints = [
@@ -1512,7 +1511,7 @@ fn tool_install_with_compatible_build_constraints() -> Result<()> {
 
 #[test]
 fn tool_install_with_incompatible_build_constraints() -> Result<()> {
-    let context = uv_test::test_context!("3.9")
+    let context = uv_test::test_context!("3.11")
         .with_exclude_newer("2024-05-04T00:00:00Z")
         .with_filtered_counts()
         .with_filtered_exe_suffix()
@@ -1526,13 +1525,13 @@ fn tool_install_with_incompatible_build_constraints() -> Result<()> {
     uv_snapshot!(context.filters(), context.tool_install()
         .arg("black")
         .arg("--with")
-        .arg("requests==1.2")
+        .arg("future==0.18.3")
         .arg("--build-constraints")
         .arg("build_constraints.txt")
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Failed to download and build `requests==1.2.0`
+    error: Failed to download and build `future==0.18.3`
       cause: Failed to resolve requirements from `setup.py` build
       cause: No solution found when resolving: `setuptools>=40.8.0`
       cause: Because you require setuptools>=40.8.0 and setuptools==2, we can conclude that your requirements are unsatisfiable.

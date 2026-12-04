@@ -2366,6 +2366,7 @@ fn group_requires_python_useful_defaults() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     Using CPython 3.8.[X] interpreter at: [PYTHON-3.8]
+    warning: CPython 3.8.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     error: No solution found when resolving dependencies for split (markers: python_full_version == '3.8.*')
       cause: Because the requested Python version (>=3.8) does not satisfy Python>=3.9 and sphinx==7.2.6 depends on Python>=3.9, we can conclude that sphinx==7.2.6 cannot be used.
@@ -2379,6 +2380,7 @@ fn group_requires_python_useful_defaults() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync(), @"
     exit_code: 1 (failure)
     ----- stderr -----
+    warning: CPython 3.8.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     error: No solution found when resolving dependencies for split (markers: python_full_version == '3.8.*')
       cause: Because the requested Python version (>=3.8) does not satisfy Python>=3.9 and sphinx==7.2.6 depends on Python>=3.9, we can conclude that sphinx==7.2.6 cannot be used.
              And because only sphinx<=7.2.6 is available, we can conclude that sphinx>=7.2.6 cannot be used.
@@ -2410,6 +2412,7 @@ fn group_requires_python_useful_defaults() -> Result<()> {
         .arg("--no-dev"), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: CPython 3.8.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 29 packages in [TIME]
     Prepared 5 packages in [TIME]
     Installed 5 packages in [TIME]
@@ -2425,6 +2428,7 @@ fn group_requires_python_useful_defaults() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
+    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Removed virtual environment at: .venv
     Creating virtual environment at: .venv
     Resolved 29 packages in [TIME]
@@ -2498,6 +2502,7 @@ fn group_requires_python_useful_non_defaults() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     Using CPython 3.8.[X] interpreter at: [PYTHON-3.8]
+    warning: CPython 3.8.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Creating virtual environment at: .venv
     error: No solution found when resolving dependencies for split (markers: python_full_version == '3.8.*')
       cause: Because the requested Python version (>=3.8) does not satisfy Python>=3.9 and sphinx==7.2.6 depends on Python>=3.9, we can conclude that sphinx==7.2.6 cannot be used.
@@ -2512,6 +2517,7 @@ fn group_requires_python_useful_non_defaults() -> Result<()> {
         .arg("--group").arg("mygroup"), @"
     exit_code: 1 (failure)
     ----- stderr -----
+    warning: CPython 3.8.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     error: No solution found when resolving dependencies for split (markers: python_full_version == '3.8.*')
       cause: Because the requested Python version (>=3.8) does not satisfy Python>=3.9 and sphinx==7.2.6 depends on Python>=3.9, we can conclude that sphinx==7.2.6 cannot be used.
              And because only sphinx<=7.2.6 is available, we can conclude that sphinx>=7.2.6 cannot be used.
@@ -2542,6 +2548,7 @@ fn group_requires_python_useful_non_defaults() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync(), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: CPython 3.8.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 29 packages in [TIME]
     Prepared 5 packages in [TIME]
     Installed 5 packages in [TIME]
@@ -2559,6 +2566,7 @@ fn group_requires_python_useful_non_defaults() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
+    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Removed virtual environment at: .venv
     Creating virtual environment at: .venv
     Resolved 29 packages in [TIME]
@@ -11577,14 +11585,14 @@ fn sync_no_sources_package() -> Result<()> {
 
 #[test]
 fn sync_python_version() -> Result<()> {
-    let context = uv_test::test_context_with_versions!(&["3.10", "3.11", "3.12"]);
+    let context = uv_test::test_context_with_versions!(&["3.11", "3.12", "3.13"]);
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(indoc::indoc! {r#"
         [project]
         name = "project"
         version = "0.1.0"
-        requires-python = ">=3.11"
+        requires-python = ">=3.12"
         dependencies = ["anyio==3.7.0"]
     "#})?;
 
@@ -11592,7 +11600,7 @@ fn sync_python_version() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
     Creating virtual environment at: .venv
     Resolved 4 packages in [TIME]
     Prepared 3 packages in [TIME]
@@ -11603,24 +11611,24 @@ fn sync_python_version() -> Result<()> {
     ");
 
     // Unless explicitly requested...
-    uv_snapshot!(context.filters(), context.sync().arg("--python").arg("3.10"), @"
+    uv_snapshot!(context.filters(), context.sync().arg("--python").arg("3.11"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
-    error: The requested interpreter resolved to Python 3.10.[X], which is incompatible with the project's Python requirement: `>=3.11` (from `project.requires-python`)
+    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
+    error: The requested interpreter resolved to Python 3.11.[X], which is incompatible with the project's Python requirement: `>=3.12` (from `project.requires-python`)
     ");
 
     // But a pin should take precedence
-    uv_snapshot!(context.filters(), context.python_pin().arg("3.12"), @"
+    uv_snapshot!(context.filters(), context.python_pin().arg("3.13"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Pinned `.python-version` to `3.12`
+    Pinned `.python-version` to `3.13`
     ");
 
     uv_snapshot!(context.filters(), context.sync(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Using CPython 3.13.[X] interpreter at: [PYTHON-3.13]
     Removed virtual environment at: .venv
     Creating virtual environment at: .venv
     Resolved 4 packages in [TIME]
@@ -11631,18 +11639,18 @@ fn sync_python_version() -> Result<()> {
     ");
 
     // Create a pin that's incompatible with the project
-    uv_snapshot!(context.filters(), context.python_pin().arg("3.10").arg("--no-workspace"), @"
+    uv_snapshot!(context.filters(), context.python_pin().arg("3.11").arg("--no-workspace"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Updated `.python-version` from `3.12` -> `3.10`
+    Updated `.python-version` from `3.13` -> `3.11`
     ");
 
     // We should warn on subsequent uses, but respect the pinned version?
     uv_snapshot!(context.filters(), context.sync(), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
-    error: The Python request from `.python-version` resolved to Python 3.10.[X], which is incompatible with the project's Python requirement: `>=3.11` (from `project.requires-python`)
+    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
+    error: The Python request from `.python-version` resolved to Python 3.11.[X], which is incompatible with the project's Python requirement: `>=3.12` (from `project.requires-python`)
     Use `uv python pin` to update the `.python-version` file to a compatible version
     ");
 
@@ -11656,7 +11664,7 @@ fn sync_python_version() -> Result<()> {
         [project]
         name = "project"
         version = "0.1.0"
-        requires-python = ">=3.11"
+        requires-python = ">=3.12"
         dependencies = ["anyio==3.7.0"]
     "#})
         .unwrap();
@@ -11664,7 +11672,7 @@ fn sync_python_version() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync().current_dir(&child_dir), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
     Creating virtual environment at: .venv
     Resolved 4 packages in [TIME]
     Installed 3 packages in [TIME]
@@ -11680,13 +11688,13 @@ fn sync_python_version() -> Result<()> {
 /// `requires-python` is ignored, falling back to the project's requirement.
 #[test]
 fn sync_ignores_incompatible_global_python_version() -> Result<()> {
-    let context = uv_test::test_context_with_versions!(&["3.10", "3.11"]);
+    let context = uv_test::test_context_with_versions!(&["3.11", "3.12"]);
 
     // Create a global pin before creating the project (to avoid pin compatibility check)
-    uv_snapshot!(context.filters(), context.python_pin().arg("--global").arg("3.10"), @"
+    uv_snapshot!(context.filters(), context.python_pin().arg("--global").arg("3.11"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Pinned `[UV_USER_CONFIG_DIR]/.python-version` to `3.10`
+    Pinned `[UV_USER_CONFIG_DIR]/.python-version` to `3.11`
     ");
 
     // Now create a project that requires a different Python version
@@ -11695,7 +11703,7 @@ fn sync_ignores_incompatible_global_python_version() -> Result<()> {
         [project]
         name = "project"
         version = "0.1.0"
-        requires-python = ">=3.11"
+        requires-python = ">=3.12"
         dependencies = ["anyio==3.7.0"]
     "#})?;
 
@@ -11703,7 +11711,7 @@ fn sync_ignores_incompatible_global_python_version() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
     Creating virtual environment at: .venv
     Resolved 4 packages in [TIME]
     Prepared 3 packages in [TIME]
@@ -13766,7 +13774,7 @@ fn find_links_relative_in_config_works_from_subdir() -> Result<()> {
 
 #[test]
 fn sync_dry_run() -> Result<()> {
-    let context = uv_test::test_context_with_versions!(&["3.9", "3.12"]);
+    let context = uv_test::test_context_with_versions!(&["3.11", "3.12"]);
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(
@@ -13834,7 +13842,7 @@ fn sync_dry_run() -> Result<()> {
         [project]
         name = "project"
         version = "0.1.0"
-        requires-python = "==3.9.*"
+        requires-python = "==3.11.*"
         dependencies = ["iniconfig"]
         "#,
     )?;
@@ -13842,9 +13850,9 @@ fn sync_dry_run() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync().arg("--dry-run"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
+    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
     Would replace project environment at: .venv
-    warning: Resolving despite existing lockfile due to fork markers being disjoint with `requires-python`: `python_full_version >= '3.12'` vs `python_full_version == '3.9.*'`
+    warning: Resolving despite existing lockfile due to fork markers being disjoint with `requires-python`: `python_full_version >= '3.12'` vs `python_full_version == '3.11.*'`
     Resolved 2 packages in [TIME]
     Would update lockfile at: uv.lock
     Would install 1 package
@@ -13855,10 +13863,10 @@ fn sync_dry_run() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
+    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
     Removed virtual environment at: .venv
     Creating virtual environment at: .venv
-    warning: Resolving despite existing lockfile due to fork markers being disjoint with `requires-python`: `python_full_version >= '3.12'` vs `python_full_version == '3.9.*'`
+    warning: Resolving despite existing lockfile due to fork markers being disjoint with `requires-python`: `python_full_version >= '3.12'` vs `python_full_version == '3.11.*'`
     Resolved 2 packages in [TIME]
     Installed 1 package in [TIME]
      + iniconfig==2.0.0
@@ -14033,12 +14041,12 @@ fn sync_dry_run_and_frozen() -> Result<()> {
 
 #[test]
 fn sync_script() -> Result<()> {
-    let context = uv_test::test_context_with_versions!(&["3.9", "3.12"]);
+    let context = uv_test::test_context_with_versions!(&["3.11", "3.12"]);
 
     let script = context.temp_dir.child("script.py");
     script.write_str(indoc! { r#"
         # /// script
-        # requires-python = ">=3.11"
+        # requires-python = ">=3.12"
         # dependencies = [
         #   "anyio",
         # ]
@@ -14066,7 +14074,7 @@ fn sync_script() -> Result<()> {
     // Modify the script's dependencies.
     script.write_str(indoc! { r#"
         # /// script
-        # requires-python = ">=3.11"
+        # requires-python = ">=3.12"
         # dependencies = [
         #   "anyio",
         #   "iniconfig",
@@ -14090,7 +14098,7 @@ fn sync_script() -> Result<()> {
     // Remove a dependency.
     script.write_str(indoc! { r#"
         # /// script
-        # requires-python = ">=3.11"
+        # requires-python = ">=3.12"
         # dependencies = [
         #   "anyio",
         # ]
@@ -14112,7 +14120,7 @@ fn sync_script() -> Result<()> {
     // Modify the `requires-python`.
     script.write_str(indoc! { r#"
         # /// script
-        # requires-python = ">=3.8, <3.11"
+        # requires-python = ">=3.8, <3.12"
         # dependencies = [
         #   "anyio",
         # ]
@@ -14126,14 +14134,11 @@ fn sync_script() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Updating script environment at: [CACHE_DIR]/environments-[VERSION]/script-[HASH]
-    Resolved 5 packages in [TIME]
-    Prepared 2 packages in [TIME]
-    Installed 5 packages in [TIME]
+    Resolved 3 packages in [TIME]
+    Installed 3 packages in [TIME]
      + anyio==4.3.0
-     + exceptiongroup==1.2.0
      + idna==3.6
      + sniffio==1.3.1
-     + typing-extensions==4.10.0
     ");
 
     // `--locked` and `--frozen` should fail with helpful error messages.
@@ -14245,12 +14250,12 @@ fn sync_frozen_script_lockfile_before_environment() -> Result<()> {
 
 #[test]
 fn sync_locked_script() -> Result<()> {
-    let context = uv_test::test_context_with_versions!(&["3.9", "3.12"]);
+    let context = uv_test::test_context_with_versions!(&["3.11", "3.12"]);
 
     let script = context.temp_dir.child("script.py");
     script.write_str(indoc! { r#"
         # /// script
-        # requires-python = ">=3.11"
+        # requires-python = ">=3.12"
         # dependencies = [
         #   "anyio",
         # ]
@@ -14276,7 +14281,7 @@ fn sync_locked_script() -> Result<()> {
             lock, @r#"
         version = 1
         revision = 5
-        requires-python = ">=3.11"
+        requires-python = ">=3.12"
 
         [options]
         exclude-newer = "2024-03-25T00:00:00Z"
@@ -14333,7 +14338,7 @@ fn sync_locked_script() -> Result<()> {
     // Modify the script's dependencies.
     script.write_str(indoc! { r#"
         # /// script
-        # requires-python = ">=3.11"
+        # requires-python = ">=3.12"
         # dependencies = [
         #   "anyio",
         #   "iniconfig",
@@ -14384,7 +14389,7 @@ fn sync_locked_script() -> Result<()> {
             lock, @r#"
         version = 1
         revision = 5
-        requires-python = ">=3.11"
+        requires-python = ">=3.12"
 
         [options]
         exclude-newer = "2024-03-25T00:00:00Z"
@@ -14441,7 +14446,7 @@ fn sync_locked_script() -> Result<()> {
     // Modify the `requires-python`.
     script.write_str(indoc! { r#"
         # /// script
-        # requires-python = ">=3.8, <3.11"
+        # requires-python = ">=3.8, <3.12"
         # dependencies = [
         #   "anyio",
         #   "iniconfig",
@@ -14457,7 +14462,7 @@ fn sync_locked_script() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     Updating script environment at: [CACHE_DIR]/environments-[VERSION]/script-[HASH]
-    warning: Resolving despite existing lockfile due to fork markers being disjoint with `requires-python`: `python_full_version >= '3.11'` vs `python_full_version >= '3.8' and python_full_version < '3.11'`
+    warning: Resolving despite existing lockfile due to fork markers being disjoint with `requires-python`: `python_full_version >= '3.12'` vs `python_full_version >= '3.8' and python_full_version < '3.12'`
     Resolved 6 packages in [TIME]
     error: The lockfile at `script.py.lock` needs to be updated, but `--locked` was provided.
       cause: Locked forks do not cover the required Python versions
@@ -14469,16 +14474,13 @@ fn sync_locked_script() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Using script environment at: [CACHE_DIR]/environments-[VERSION]/script-[HASH]
-    warning: Resolving despite existing lockfile due to fork markers being disjoint with `requires-python`: `python_full_version >= '3.11'` vs `python_full_version >= '3.8' and python_full_version < '3.11'`
+    warning: Resolving despite existing lockfile due to fork markers being disjoint with `requires-python`: `python_full_version >= '3.12'` vs `python_full_version >= '3.8' and python_full_version < '3.12'`
     Resolved 6 packages in [TIME]
-    Prepared 2 packages in [TIME]
-    Installed 6 packages in [TIME]
+    Installed 4 packages in [TIME]
      + anyio==4.3.0
-     + exceptiongroup==1.2.0
      + idna==3.6
      + iniconfig==2.0.0
      + sniffio==1.3.1
-     + typing-extensions==4.10.0
     ");
 
     Ok(())
@@ -14486,7 +14488,7 @@ fn sync_locked_script() -> Result<()> {
 
 #[test]
 fn sync_script_with_compatible_build_constraints() -> Result<()> {
-    let context = uv_test::test_context!("3.9");
+    let context = uv_test::test_context!("3.11");
 
     let test_script = context.temp_dir.child("script.py");
 
@@ -14496,7 +14498,7 @@ fn sync_script_with_compatible_build_constraints() -> Result<()> {
         # requires-python = ">=3.9"
         # dependencies = [
         #   "anyio>=3",
-        #   "requests==1.2"
+        #   "future==0.18.3"
         # ]
         #
         # [tool.uv]
@@ -14511,15 +14513,13 @@ fn sync_script_with_compatible_build_constraints() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Creating script environment at: [CACHE_DIR]/environments-[VERSION]/script-[HASH]
-    Resolved 6 packages in [TIME]
-    Prepared 6 packages in [TIME]
-    Installed 6 packages in [TIME]
+    Resolved 4 packages in [TIME]
+    Prepared 4 packages in [TIME]
+    Installed 4 packages in [TIME]
      + anyio==4.3.0
-     + exceptiongroup==1.2.0
+     + future==0.18.3
      + idna==3.6
-     + requests==1.2.0
      + sniffio==1.3.1
-     + typing-extensions==4.10.0
     ");
 
     Ok(())
@@ -14527,7 +14527,7 @@ fn sync_script_with_compatible_build_constraints() -> Result<()> {
 
 #[test]
 fn sync_script_with_incompatible_build_constraints() -> Result<()> {
-    let context = uv_test::test_context!("3.9");
+    let context = uv_test::test_context!("3.11");
 
     let test_script = context.temp_dir.child("script.py");
 
@@ -14537,7 +14537,7 @@ fn sync_script_with_incompatible_build_constraints() -> Result<()> {
         # requires-python = ">=3.9"
         # dependencies = [
         #   "anyio>=3",
-        #   "requests==1.2"
+        #   "future==0.18.3"
         # ]
         #
         # [tool.uv]
@@ -14552,7 +14552,7 @@ fn sync_script_with_incompatible_build_constraints() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     Creating script environment at: [CACHE_DIR]/environments-[VERSION]/script-[HASH]
-    error: Failed to download and build `requests==1.2.0`
+    error: Failed to download and build `future==0.18.3`
       cause: Failed to resolve requirements from `setup.py` build
       cause: No solution found when resolving: `setuptools>=40.8.0`
       cause: Because you require setuptools>=40.8.0 and setuptools==1, we can conclude that your requirements are unsatisfiable.

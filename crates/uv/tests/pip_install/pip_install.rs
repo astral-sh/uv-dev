@@ -4871,7 +4871,7 @@ fn install_copy_long_paths() -> Result<()> {
             format!("long_paths/{}.txt", "a".repeat(220)),
             format!("long_paths/{}/{}/{}/data.txt", "b".repeat(80), "c".repeat(80), "d".repeat(80)),
         ] {
-            let context = TestContext::new_with_bin("3.10", uv_bin.clone());
+            let context = TestContext::new_with_bin("3.12", uv_bin.clone());
             let destination = context.site_packages().join(&file);
             assert!(destination.as_os_str().encode_wide().count() > 260);
             let (filename, wheel) = WheelBuilder::new(&"long-paths".parse()?, &"1.0.0".parse()?)
@@ -7281,6 +7281,7 @@ fn requires_python_source_dist_installed_incompatible_registry() {
         .arg("iniconfig==2.3.0"), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -12068,13 +12069,13 @@ fn incompatible_build_constraint_from_stdin() -> Result<()> {
 /// Include a `build_constraints.txt` file with a compatible constraint.
 #[test]
 fn compatible_build_constraint() -> Result<()> {
-    let context = uv_test::test_context!("3.9");
+    let context = uv_test::test_context!("3.11");
 
     let constraints_txt = context.temp_dir.child("build_constraints.txt");
     constraints_txt.write_str("setuptools>=40")?;
 
     uv_snapshot!(context.pip_install()
-        .arg("requests==1.2")
+        .arg("future==0.18.3")
         .arg("--build-constraint")
         .arg("build_constraints.txt"), @"
     exit_code: 0 (success)
@@ -12082,7 +12083,7 @@ fn compatible_build_constraint() -> Result<()> {
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
-     + requests==1.2.0
+     + future==0.18.3
     "
     );
 
@@ -12118,28 +12119,27 @@ build-constraint-dependencies = [
 }
 
 /// Include a `build_constraints.txt` file with a compatible constraint.
-#[cfg(feature = "test-python-eol")]
 #[test]
 fn compatible_build_constraint_in_pyproject_toml() -> Result<()> {
-    let context = uv_test::test_context!("3.8");
+    let context = uv_test::test_context!("3.11");
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(
         r#"[tool.uv]
 build-constraint-dependencies = [
-    "setuptools==40.8.0",
+    "setuptools==69.2.0",
 ]
 "#,
     )?;
 
     uv_snapshot!(context.pip_install()
-        .arg("requests==1.2"), @"
+        .arg("future==0.18.3"), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
-     + requests==1.2.0
+     + future==0.18.3
     "
     );
 
@@ -12207,7 +12207,7 @@ build-constraint-dependencies = [
 /// Merge `build_constraints.txt` with `build-constraint-dependencies` in pyproject.toml with a compatible constraint.
 #[test]
 fn compatible_build_constraint_merged_with_pyproject_toml() -> Result<()> {
-    let context = uv_test::test_context!("3.9");
+    let context = uv_test::test_context!("3.11");
 
     let constraints_txt = context.temp_dir.child("build_constraints.txt");
     constraints_txt.write_str("setuptools>=40")?;
@@ -12221,7 +12221,7 @@ build-constraint-dependencies = [
     )?;
 
     uv_snapshot!(context.pip_install()
-        .arg("requests==1.2")
+        .arg("future==0.18.3")
         .arg("--build-constraint")
         .arg("build_constraints.txt"), @"
     exit_code: 0 (success)
@@ -12229,7 +12229,7 @@ build-constraint-dependencies = [
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
-     + requests==1.2.0
+     + future==0.18.3
     "
     );
     Ok(())
@@ -12463,31 +12463,7 @@ fn stale_egg_info() -> Result<()> {
 /// See: <https://github.com/astral-sh/uv/issues/12273>
 #[test]
 fn avoid_cached_wheel() {
-    let context = uv_test::test_context_with_versions!(&["3.10", "3.11"]);
-
-    // Create a Python 3.10 environment.
-    context
-        .venv()
-        .arg("--python")
-        .arg("3.10")
-        .arg(".venv-3.10")
-        .assert()
-        .success();
-
-    uv_snapshot!(context.filters(), context.pip_install()
-        .arg("--python")
-        .arg(".venv-3.10")
-        .arg("multiprocess"), @"
-    exit_code: 0 (success)
-    ----- stderr -----
-    Using Python 3.10.[X] environment at: .venv-3.10
-    Resolved 2 packages in [TIME]
-    Prepared 2 packages in [TIME]
-    Installed 2 packages in [TIME]
-     + dill==0.3.8
-     + multiprocess==0.70.16
-    "
-    );
+    let context = uv_test::test_context_with_versions!(&["3.11", "3.12"]);
 
     // Create a Python 3.11 environment.
     context
@@ -12498,7 +12474,6 @@ fn avoid_cached_wheel() {
         .assert()
         .success();
 
-    // `multiprocessing` should be re-downloaded (i.e., we should have a `Prepare` step here).
     uv_snapshot!(context.filters(), context.pip_install()
         .arg("--python")
         .arg(".venv-3.11")
@@ -12506,6 +12481,31 @@ fn avoid_cached_wheel() {
     exit_code: 0 (success)
     ----- stderr -----
     Using Python 3.11.[X] environment at: .venv-3.11
+    Resolved 2 packages in [TIME]
+    Prepared 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     + dill==0.3.8
+     + multiprocess==0.70.16
+    "
+    );
+
+    // Create a Python 3.12 environment.
+    context
+        .venv()
+        .arg("--python")
+        .arg("3.12")
+        .arg(".venv-3.12")
+        .assert()
+        .success();
+
+    // `multiprocessing` should be re-downloaded (i.e., we should have a `Prepare` step here).
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--python")
+        .arg(".venv-3.12")
+        .arg("multiprocess"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Using Python 3.12.[X] environment at: .venv-3.12
     Resolved 2 packages in [TIME]
     Prepared 1 package in [TIME]
     Installed 2 packages in [TIME]

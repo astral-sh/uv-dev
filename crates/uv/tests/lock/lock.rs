@@ -5265,7 +5265,7 @@ fn lock_project_with_build_constraints() -> Result<()> {
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_project_with_build_constraint_sources() -> Result<()> {
-    let context = uv_test::test_context!("3.9");
+    let context = uv_test::test_context!("3.11");
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(
@@ -5274,7 +5274,7 @@ fn lock_project_with_build_constraint_sources() -> Result<()> {
         name = "project"
         version = "0.1.0"
         requires-python = ">=3.8"
-        dependencies = ["requests==1.2"]
+        dependencies = ["future==0.18.3"]
 
         [tool.uv]
         build-constraint-dependencies = ["setuptools==75.8.0"]
@@ -5303,7 +5303,7 @@ fn lock_project_with_build_constraint_sources() -> Result<()> {
     ----- stderr -----
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
-     + requests==1.2.0
+     + future==0.18.3
     ");
 
     Ok(())
@@ -5758,7 +5758,7 @@ fn lock_conditional_dependency_extra() -> Result<()> {
     ");
 
     // Validate that the extra is included on relevant Python versions.
-    let context_38 = uv_test::test_context!("3.8");
+    let context_38 = uv_test::test_context!("3.8").with_filtered_emudhra_warning();
 
     fs_err::copy(pyproject_toml, context_38.temp_dir.join("pyproject.toml"))?;
     fs_err::copy(lockfile, context_38.temp_dir.join("uv.lock"))?;
@@ -9285,7 +9285,7 @@ fn lock_requires_python_upper() -> Result<()> {
 #[cfg(all(feature = "test-universal", feature = "test-python-patch"))]
 #[test]
 fn lock_requires_python_exact() -> Result<()> {
-    let context = uv_test::test_context!("3.13.0");
+    let context = uv_test::test_context!("3.13.0").with_filtered_emudhra_warning();
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(
@@ -9357,7 +9357,7 @@ fn lock_requires_python_exact() -> Result<()> {
 #[cfg(all(feature = "test-universal", feature = "test-python-patch"))]
 #[test]
 fn lock_requires_python_compatible_specifier() -> Result<()> {
-    let context = uv_test::test_context!("3.13.0");
+    let context = uv_test::test_context!(LATEST_PYTHON_3_13);
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(
@@ -28950,7 +28950,7 @@ fn lock_overlapping_environment() -> Result<()> {
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_non_project_fork() -> Result<()> {
-    let context = uv_test::test_context!("3.10");
+    let context = uv_test::test_context!("3.10").with_filtered_emudhra_warning();
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(
@@ -29225,7 +29225,7 @@ fn lock_non_project_conditional() -> Result<()> {
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_non_project_group() -> Result<()> {
-    let context = uv_test::test_context!("3.10");
+    let context = uv_test::test_context!("3.10").with_filtered_emudhra_warning();
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(
@@ -29361,7 +29361,7 @@ fn lock_non_project_group() -> Result<()> {
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_non_project_group_standard() -> Result<()> {
-    let context = uv_test::test_context!("3.10");
+    let context = uv_test::test_context!("3.11");
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(
@@ -29375,7 +29375,7 @@ fn lock_non_project_group_standard() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: No `requires-python` value found in the workspace. Defaulting to `>=3.10`.
+    warning: No `requires-python` value found in the workspace. Defaulting to `>=3.11`.
     Resolved 2 packages in [TIME]
     ");
 
@@ -29388,7 +29388,7 @@ fn lock_non_project_group_standard() -> Result<()> {
             lock, @r#"
         version = 1
         revision = 5
-        requires-python = ">=3.10"
+        requires-python = ">=3.11"
 
         [options]
         exclude-newer = "2024-03-25T00:00:00Z"
@@ -29422,7 +29422,7 @@ fn lock_non_project_group_standard() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: No `requires-python` value found in the workspace. Defaulting to `>=3.10`.
+    warning: No `requires-python` value found in the workspace. Defaulting to `>=3.11`.
     Resolved 2 packages in [TIME]
     ");
 
@@ -29431,7 +29431,7 @@ fn lock_non_project_group_standard() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked").arg("--offline").arg("--no-cache"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: No `requires-python` value found in the workspace. Defaulting to `>=3.10`.
+    warning: No `requires-python` value found in the workspace. Defaulting to `>=3.11`.
     Resolved 2 packages in [TIME]
     ");
 
@@ -43808,7 +43808,7 @@ fn lock_omit_attached_artifacts_exclude_newer() -> Result<()> {
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_conflict_for_disjoint_python_version() -> Result<()> {
-    let context = uv_test::test_context!("3.9");
+    let context = uv_test::test_context!("3.9").with_filtered_emudhra_warning();
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(
@@ -43863,8 +43863,9 @@ fn lock_conflict_for_disjoint_python_version() -> Result<()> {
 fn lock_requires_python_empty_lock_file() -> Result<()> {
     // Use two patch versions from `.python-versions` to exercise disjoint requirements.
     let (v1, v2) = ("3.13.0", LATEST_PYTHON_3_13);
-    let context =
-        uv_test::test_context_with_versions!(&[v1, v2]).with_filtered_latest_python_versions();
+    let context = uv_test::test_context_with_versions!(&[v1, v2])
+        .with_filtered_latest_python_versions()
+        .with_filtered_emudhra_warning();
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(&format!(
@@ -46021,10 +46022,10 @@ fn lock_path_dependency_no_index() -> Result<()> {
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_path_dependency_marker_gated_requires_python() -> Result<()> {
-    // Use Python 3.9 as the interpreter to reproduce the issue: the installed Python (3.9)
+    // Use Python 3.11 as the interpreter to reproduce the issue: the installed Python (3.11)
     // does not satisfy the child's `requires-python = ">=3.12"`, but the child is gated
     // behind `python_version >= '3.12'`, so it should still resolve.
-    let context = uv_test::test_context!("3.9");
+    let context = uv_test::test_context!("3.11");
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(

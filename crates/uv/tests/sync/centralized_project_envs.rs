@@ -12,7 +12,9 @@ use uv_python_interpreter::virtualenv_python_executable;
 use uv_static::EnvVars;
 #[cfg(unix)]
 use uv_test::ReadOnlyDirectoryGuard;
-use uv_test::{TestContext, assert_link_target, assert_path_missing, uv_snapshot};
+use uv_test::{
+    LATEST_PYTHON_3_12, TestContext, assert_link_target, assert_path_missing, uv_snapshot,
+};
 
 fn write_project(
     context: &TestContext,
@@ -170,7 +172,9 @@ fn sync_centralized_env_distinguishes_python_patch() -> Result<()> {
 #[test]
 #[cfg(feature = "test-python-managed")]
 fn sync_centralized_env_survives_python_patch_upgrade() -> Result<()> {
-    let context = uv_test::test_context_with_versions!(&[]).with_managed_python_dirs();
+    let context = uv_test::test_context_with_versions!(&[])
+        .with_managed_python_dirs()
+        .with_filtered_latest_python_versions();
     context.python_install().arg("3.12.9").assert().success();
     write_project(&context, ">=3.12", &[])?;
 
@@ -194,11 +198,15 @@ fn sync_centralized_env_survives_python_patch_upgrade() -> Result<()> {
     } else {
         first.join("bin/python")
     };
-    context.python_install().arg("3.12.11").assert().success();
+    context
+        .python_install()
+        .arg(LATEST_PYTHON_3_12)
+        .assert()
+        .success();
     uv_snapshot!(context.filters(), Command::new(&python).arg("--version"), @r#"
     exit_code: 0 (success)
     ----- stdout -----
-    Python 3.12.11
+    Python 3.12.[LATEST]
     "#);
 
     // Should reuse the same environment without re-creating after the transparent upgrade.

@@ -143,24 +143,25 @@ fn python_upgrade_without_version() {
 #[test]
 fn python_upgrade_transparent_from_venv() {
     let context = uv_test::test_context_with_versions!(&["3.13"])
+        .with_filtered_emudhra_warning()
         .with_filtered_python_keys()
         .with_filtered_exe_suffix()
         .with_managed_python_dirs()
         .with_filtered_latest_python_versions();
 
     // Install an earlier patch version
-    uv_snapshot!(context.filters(), context.python_install().arg("3.10.17"), @"
+    uv_snapshot!(context.filters(), context.python_install().arg("3.12.9"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Installed Python 3.10.17 in [TIME]
-     + cpython-3.10.17-[PLATFORM] (python3.10)
+    Installed Python 3.12.9 in [TIME]
+     + cpython-3.12.9-[PLATFORM] (python3.12)
     ");
 
     // Create a virtual environment
     uv_snapshot!(context.filters(), context.venv(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.10.17
+    Using CPython 3.12.9
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     ");
@@ -168,17 +169,17 @@ fn python_upgrade_transparent_from_venv() {
     uv_snapshot!(context.filters(), context.run().arg("python").arg("--version"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Python 3.10.17
+    Python 3.12.9
     "
     );
 
     let second_venv = ".venv2";
 
     // Create a second virtual environment with minor version request
-    uv_snapshot!(context.filters(), context.venv().arg(second_venv).arg("-p").arg("3.10"), @"
+    uv_snapshot!(context.filters(), context.venv().arg(second_venv).arg("-p").arg("3.12"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.10.17
+    Using CPython 3.12.9
     Creating virtual environment at: .venv2
     Activate with: source .venv2/[BIN]/activate
     ");
@@ -187,23 +188,23 @@ fn python_upgrade_transparent_from_venv() {
         .env(EnvVars::VIRTUAL_ENV, second_venv), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Python 3.10.17
+    Python 3.12.9
     "
     );
 
     // Upgrade patch version
-    uv_snapshot!(context.filters(), context.python_upgrade().arg("3.10"), @"
+    uv_snapshot!(context.filters(), context.python_upgrade().arg("3.12"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Installed Python 3.10.[LATEST] in [TIME]
-     + cpython-3.10.[LATEST]-[PLATFORM] (python3.10)
+    Installed Python 3.12.[LATEST] in [TIME]
+     + cpython-3.12.[LATEST]-[PLATFORM] (python3.12)
     ");
 
     // First virtual environment should reflect upgraded patch
     uv_snapshot!(context.filters(), context.run().arg("python").arg("--version"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Python 3.10.[LATEST]
+    Python 3.12.[LATEST]
     "
     );
 
@@ -212,7 +213,7 @@ fn python_upgrade_transparent_from_venv() {
         .env(EnvVars::VIRTUAL_ENV, second_venv), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Python 3.10.[LATEST]
+    Python 3.12.[LATEST]
     "
     );
 }
@@ -220,6 +221,7 @@ fn python_upgrade_transparent_from_venv() {
 #[test]
 fn python_upgrade_ignored_with_python_pin() {
     let context = uv_test::test_context_with_versions!(&["3.13"])
+        .with_filtered_emudhra_warning()
         .with_filtered_python_keys()
         .with_filtered_exe_suffix()
         .with_managed_python_dirs()
@@ -271,6 +273,7 @@ fn python_upgrade_ignored_with_python_pin() {
 #[test]
 fn python_no_transparent_upgrade_with_venv_patch_specification() {
     let context = uv_test::test_context_with_versions!(&["3.13"])
+        .with_filtered_emudhra_warning()
         .with_filtered_python_keys()
         .with_filtered_exe_suffix()
         .with_managed_python_dirs()
@@ -322,6 +325,7 @@ fn python_no_transparent_upgrade_with_venv_patch_specification() {
 #[test]
 fn python_transparent_upgrade_venv_venv() {
     let context = uv_test::test_context_with_versions!(&["3.13"])
+        .with_filtered_emudhra_warning()
         .with_filtered_python_keys()
         .with_filtered_exe_suffix()
         .with_filtered_virtualenv_bin()
@@ -329,18 +333,18 @@ fn python_transparent_upgrade_venv_venv() {
         .with_filtered_latest_python_versions();
 
     // Install an earlier patch version
-    uv_snapshot!(context.filters(), context.python_install().arg("3.10.17"), @"
+    uv_snapshot!(context.filters(), context.python_install().arg("3.12.9"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Installed Python 3.10.17 in [TIME]
-     + cpython-3.10.17-[PLATFORM] (python3.10)
+    Installed Python 3.12.9 in [TIME]
+     + cpython-3.12.9-[PLATFORM] (python3.12)
     ");
 
     // Create an initial virtual environment
-    uv_snapshot!(context.filters(), context.venv().arg("-p").arg("3.10"), @"
+    uv_snapshot!(context.filters(), context.venv().arg("-p").arg("3.12"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.10.17
+    Using CPython 3.12.9
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     ");
@@ -359,7 +363,7 @@ fn python_transparent_upgrade_venv_venv() {
         .arg("-p").arg(venv_python.as_os_str()), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.10.17 interpreter at: .venv/[BIN]/python
+    Using CPython 3.12.9 interpreter at: .venv/[BIN]/python
     Creating virtual environment at: .venv2
     Activate with: source .venv2/[BIN]/activate
     ");
@@ -370,16 +374,16 @@ fn python_transparent_upgrade_venv_venv() {
         .env(EnvVars::VIRTUAL_ENV, second_venv), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Python 3.10.17
+    Python 3.12.9
     "
     );
 
     // Upgrade patch version
-    uv_snapshot!(context.filters(), context.python_upgrade().arg("3.10"), @"
+    uv_snapshot!(context.filters(), context.python_upgrade().arg("3.12"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Installed Python 3.10.[LATEST] in [TIME]
-     + cpython-3.10.[LATEST]-[PLATFORM] (python3.10)
+    Installed Python 3.12.[LATEST] in [TIME]
+     + cpython-3.12.[LATEST]-[PLATFORM] (python3.12)
     ");
 
     // Should have transparently upgraded in second virtual environment
@@ -388,7 +392,7 @@ fn python_transparent_upgrade_venv_venv() {
         .env(EnvVars::VIRTUAL_ENV, second_venv), @"
     exit_code: 0 (success)
     ----- stdout -----
-    Python 3.10.[LATEST]
+    Python 3.12.[LATEST]
     "
     );
 }
@@ -398,6 +402,7 @@ fn python_transparent_upgrade_venv_venv() {
 #[test]
 fn python_upgrade_transparent_from_venv_module() {
     let context = uv_test::test_context_with_versions!(&["3.13"])
+        .with_filtered_emudhra_warning()
         .with_filtered_python_keys()
         .with_filtered_exe_suffix()
         .with_managed_python_dirs()
@@ -450,6 +455,7 @@ fn python_upgrade_transparent_from_venv_module() {
 #[test]
 fn python_upgrade_transparent_from_venv_module_in_venv() {
     let context = uv_test::test_context_with_versions!(&["3.13"])
+        .with_filtered_emudhra_warning()
         .with_filtered_python_keys()
         .with_filtered_exe_suffix()
         .with_managed_python_dirs()
@@ -654,15 +660,15 @@ fn python_sync_transparent_patch_upgrade_reuses_environment() -> Result<()> {
         [project]
         name = "project"
         version = "0.1.0"
-        requires-python = ">=3.10"
+        requires-python = ">=3.12"
         "#,
     )?;
 
-    context.python_install().arg("3.10.17").assert().success();
+    context.python_install().arg("3.12.9").assert().success();
     context
         .sync()
         .arg("--python")
-        .arg("3.10")
+        .arg("3.12")
         .assert()
         .success();
 
@@ -673,16 +679,16 @@ fn python_sync_transparent_patch_upgrade_reuses_environment() -> Result<()> {
         home = [PYTHON_HOME]
         implementation = CPython
         uv = [UV_VERSION]
-        version_info = 3.10
+        version_info = 3.12
         include-system-site-packages = false
         prompt = project
         ");
     });
 
-    context.python_upgrade().arg("3.10").assert().success();
+    context.python_upgrade().arg("3.12").assert().success();
 
     // The sync should not report removing or creating the environment.
-    uv_snapshot!(context.filters(), context.sync().arg("--python").arg("3.10"), @r"
+    uv_snapshot!(context.filters(), context.sync().arg("--python").arg("3.12"), @r"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 1 package in [TIME]
@@ -693,7 +699,7 @@ fn python_sync_transparent_patch_upgrade_reuses_environment() -> Result<()> {
     uv_snapshot!(context.filters(), context.python_command().arg("--version"), @r"
     exit_code: 0 (success)
     ----- stdout -----
-    Python 3.10.[LATEST]
+    Python 3.12.[LATEST]
     ");
 
     Ok(())
@@ -708,6 +714,7 @@ fn python_sync_transparent_patch_upgrade_reuses_environment() -> Result<()> {
 #[test]
 fn python_sync_honors_pinned_patch_version() -> Result<()> {
     let context = uv_test::test_context_with_versions!(&[])
+        .with_filtered_emudhra_warning()
         .with_filtered_python_keys()
         .with_filtered_exe_suffix()
         .with_managed_python_dirs()

@@ -8595,7 +8595,9 @@ fn duplicate_torch_and_sympy_because_of_wrong_inferences() -> Result<()> {
 
 #[test]
 fn overlapping_resolution_markers() -> Result<()> {
-    let context = uv_test::test_context!("3.10").with_exclude_newer("2025-01-30T00:00Z");
+    let context = uv_test::test_context!("3.10")
+        .with_exclude_newer("2025-01-30T00:00Z")
+        .with_filtered_emudhra_warning();
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(
