@@ -89,7 +89,7 @@ impl std::fmt::Display for ShortSpecifier<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Version(version) => version.fmt(f),
-            Self::Url(url) => write!(f, " @ {url}"),
+            Self::Url(url) => VersionOrUrlRef::Url(*url).fmt(f),
         }
     }
 }
@@ -105,7 +105,7 @@ impl std::fmt::Display for LongSpecifier<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InstalledVersion(version) => version.fmt(f),
-            Self::Url(url) => write!(f, " @ {url}"),
+            Self::Url(url) => VersionOrUrlRef::Url(*url).fmt(f),
         }
     }
 }

@@ -1,3 +1,4 @@
+use crate::DistributionUrl;
 use std::path::PathBuf;
 use uv_normalize::PackageName;
 use uv_redacted::SafeUrl;
@@ -19,7 +20,7 @@ pub enum Error {
     #[error("Could not extract wheel filename from path: {}", _0.display())]
     MissingWheelFilename(PathBuf),
 
-    #[error("Distribution not found at: {0}")]
+    #[error("Distribution not found at: {url}", url = DistributionUrl(.0))]
     NotFound(SafeUrl),
 
     #[error("Requested package name `{0}` does not match `{1}` in the distribution filename: {2}")]

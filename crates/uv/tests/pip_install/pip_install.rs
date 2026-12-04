@@ -5598,10 +5598,10 @@ fn install_git_source_respects_offline_mode() {
 
     uv_snapshot!(context.filters(), context.pip_install()
             .arg("--offline")
-            .arg("uv-public-pypackage @ git+https://github.com/astral-test/uv-public-pypackage"), @"
+            .arg("uv-public-pypackage @ git+https://github.com/astral-test/uv-public-pypackage?ticket=private#subdirectory=package&extra=private"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Failed to download and build `uv-public-pypackage @ git+https://github.com/astral-test/uv-public-pypackage`
+    error: Failed to download and build `uv-public-pypackage @ git+https://github.com/astral-test/uv-public-pypackage#subdirectory=package`
       cause: Git operation failed
       cause: failed to clone into: [CACHE_DIR]/git-[VERSION]/db/8dab139913c4b566
       cause: Remote Git fetches are not allowed because network connectivity is disabled (i.e., with `--offline`)
@@ -7596,7 +7596,7 @@ fn check_install() {
 fn dry_run_install_url_dependency() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let context = uv_test::test_context!("3.12");
     let requirements_txt = context.temp_dir.child("requirements.txt");
-    requirements_txt.write_str("anyio @ https://files.pythonhosted.org/packages/2d/b8/7333d87d5f03247215d86a86362fd3e324111788c6cdd8d2e6196a6ba833/anyio-4.2.0.tar.gz")?;
+    requirements_txt.write_str("anyio @ https://files.pythonhosted.org/packages/2d/b8/7333d87d5f03247215d86a86362fd3e324111788c6cdd8d2e6196a6ba833/anyio-4.2.0.tar.gz?token=secret#private=secret")?;
 
     uv_snapshot!(context.pip_install()
         .arg("-r")
@@ -13347,7 +13347,7 @@ fn direct_url_json_query() -> Result<()> {
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
-     + six==1.17.0 (from https://username:****@files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl?st=2026-09-15T16%3A34%3A14Z&sig=****)
+     + six==1.17.0 (from https://username:****@files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl)
     ");
 
     let direct_url = context.venv.child(if cfg!(windows) {

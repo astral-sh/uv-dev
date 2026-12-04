@@ -13,8 +13,8 @@ use uv_normalize::PackageName;
 use uv_redacted::SafeUrl;
 
 use crate::{
-    DirectorySourceDist, DistributionMetadata, GitDirectorySourceDist, GitPathSourceDist, Name,
-    PathSourceDist, SourceDist,
+    DirectorySourceDist, DistributionMetadata, DistributionUrl, GitDirectorySourceDist,
+    GitPathSourceDist, Name, PathSourceDist, SourceDist,
 };
 
 /// A reference to a source that can be built into a built distribution.
@@ -182,7 +182,7 @@ pub struct DirectSourceUrl<'a> {
 
 impl std::fmt::Display for DirectSourceUrl<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{url}", url = self.url)
+        write!(f, "{}", DistributionUrl(self.url))
     }
 }
 
@@ -197,7 +197,7 @@ pub struct GitPathSourceUrl<'a> {
 
 impl std::fmt::Display for GitPathSourceUrl<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{url}", url = self.url)
+        write!(f, "{}", DistributionUrl(self.url))
     }
 }
 
@@ -223,7 +223,7 @@ pub struct GitDirectorySourceUrl<'a> {
 
 impl std::fmt::Display for GitDirectorySourceUrl<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{url}", url = self.url)
+        write!(f, "{}", DistributionUrl(self.url))
     }
 }
 
@@ -246,7 +246,7 @@ pub struct PathSourceUrl<'a> {
 
 impl std::fmt::Display for PathSourceUrl<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{url}", url = self.url)
+        write!(f, "{}", DistributionUrl(self.url))
     }
 }
 
@@ -269,7 +269,7 @@ pub struct DirectorySourceUrl<'a> {
 
 impl std::fmt::Display for DirectorySourceUrl<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{url}", url = self.url)
+        write!(f, "{}", DistributionUrl(self.url))
     }
 }
 
