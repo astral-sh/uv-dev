@@ -3,6 +3,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::error::Error;
 use std::fmt::{Debug, Display, Write as _};
+use std::hash::Hash;
 use std::io;
 use std::iter;
 use std::path::{Path, PathBuf};
@@ -3367,6 +3368,91 @@ impl Lock {
         })
     }
 
+    /// When an edit promotes a protected declaration to a workspace member, the
+    /// manifest records its physical path. Save the locations that later installs
+    /// will need once the declaration from the edit is gone.
+    pub fn with_promoted_locations(
+        &self,
+        root: &Path,
+        origins: &DirectoryOrigins,
+        recover: impl FnOnce(&mut Self),
+    ) -> Option<Self> {
+        let inherited = |path: &Path,
+                         previous: Option<&str>,
+                         known: Option<&FxHashMap<PathBuf, SmallString>>| {
+            let path = normalize_path(root.join(path));
+            let origin = origins.find(path.as_ref())?;
+            let location = previous.or_else(|| known?.get(path.as_ref()).map(AsRef::as_ref));
+            let mut url = VerbatimUrl::from_normalized_path(&path)
+                .ok()?
+                .with_file_url_reference(location.map(str::to_owned));
+            url.inherit_directory_origin(&origin);
+            url.file_url_reference()
+                .filter(|location| Some(location.as_str()) != previous)
+        };
+        let package_reference = |package: &Package| {
+            inherited(
+                package.id.source.local_path()?,
+                package.file_url.as_deref(),
+                None,
+            )
+        };
+        let requirement_reference = |requirement: &Requirement, known| {
+            let (RequirementSource::Path {
+                install_path, url, ..
+            }
+            | RequirementSource::Directory {
+                install_path, url, ..
+            }) = &requirement.source
+            else {
+                return None;
+            };
+            inherited(install_path, url.file_url_reference().as_deref(), known)
+        };
+        let mut requirements = self.manifest.iter_requirements().chain(
+            self.packages
+                .iter()
+                .flat_map(|package| package.metadata.requirements()),
+        );
+        if self.packages.iter().find_map(package_reference).is_none()
+            && requirements
+                .find_map(|requirement| requirement_reference(requirement, None))
+                .is_none()
+        {
+            return None;
+        }
+
+        // Check what is stored before recovering in-memory locations. A missing
+        // package location may be available on one of its requirements and vice versa.
+        let mut next = self.clone();
+        recover(&mut next);
+        let known = file_references(next.packages.iter().filter_map(|package| {
+            let reference = package.file_url.clone()?;
+            let path = normalize_path(root.join(package.id.source.local_path()?)).into_owned();
+            Some((path, reference))
+        }));
+        let update = |requirement: &mut Requirement| {
+            if let Some(location) = requirement_reference(requirement, Some(&known)) {
+                requirement.source.set_file_url_reference(location);
+            }
+        };
+        for package in &mut next.packages {
+            if let Some(location) = package_reference(package) {
+                package.file_url = Some(location.into());
+            }
+            for requirement in package
+                .metadata
+                .requires_dist
+                .iter_mut()
+                .chain(package.metadata.dependency_groups.values_mut().flatten())
+            {
+                update(requirement);
+            }
+        }
+        next.manifest.update_requirements(update);
+        Some(next)
+    }
+
     /// Fill missing report locations on a reused lock from declarations that identify
     /// the same file. A path alone cannot distinguish a query from an encoded question
     /// mark in a filename. A declaration in the lock or target can supply that distinction.
@@ -3411,25 +3497,7 @@ impl Lock {
         declarations.extend(self.packages.iter().flat_map(|package| {
             dependency_metadata.local_requirements(package.name(), package.version())
         }));
-        let requirements = self
-            .manifest
-            .requirements
-            .iter()
-            .chain(self.manifest.dependency_groups.values().flatten())
-            .chain(self.manifest.constraints.iter())
-            .chain(
-                self.manifest
-                    .build_constraints
-                    .iter()
-                    .map(|spec| &spec.requirement),
-            )
-            .chain(
-                self.manifest
-                    .overrides
-                    .iter()
-                    .flat_map(Override::requirements),
-            )
-            .chain(&declarations);
+        let requirements = self.manifest.iter_requirements().chain(&declarations);
         let requirement_location = |requirement: &Requirement| {
             let label = requirement.source.file_url_reference()?;
             Some((requirement_key(requirement)?, SmallString::from(label)))
@@ -3445,42 +3513,30 @@ impl Lock {
             };
             let declared = package
                 .metadata
-                .requires_dist
-                .iter()
-                .chain(package.metadata.dependency_groups.values().flatten())
+                .requirements()
                 .filter_map(requirement_location);
             repository.into_iter().chain(declared)
         });
-        let mut references = FxHashMap::default();
-        for (key, label) in requirements
-            .filter_map(requirement_location)
-            .chain(stored_locations)
-        {
-            // Distinct declarations can resolve to the same source.
-            references
-                .entry(key)
-                .and_modify(|stored: &mut SmallString| {
-                    if *stored != label {
-                        *stored = SmallString::from(uv_pep508::HIDDEN_FILE_URL);
-                    }
-                })
-                .or_insert(label);
-        }
+        let references = file_references(
+            requirements
+                .filter_map(requirement_location)
+                .chain(stored_locations),
+        );
         if references.is_empty() {
             return;
         }
         // Frozen builds use the recorded constraints, including their hashes and markers.
         if restore_constraints {
-            for mut spec in std::mem::take(&mut self.manifest.build_constraints) {
-                if let Some(key) = requirement_key(&spec.requirement)
+            update_set(&mut self.manifest.build_constraints, |spec| {
+                if spec.requirement.source.file_url_reference().is_none()
+                    && let Some(key) = requirement_key(&spec.requirement)
                     && let Some(reference) = references.get(&key)
                 {
                     spec.requirement
                         .source
-                        .restore_file_url_reference(reference.as_ref());
+                        .set_file_url_reference(reference.to_string());
                 }
-                self.manifest.build_constraints.insert(spec);
-            }
+            });
         }
         for package in &mut self.packages {
             if package.file_url.is_some() {
@@ -7202,6 +7258,15 @@ fn collect_member_group_metadata(
 }
 
 impl ResolverManifest {
+    fn iter_requirements(&self) -> impl Iterator<Item = &Requirement> {
+        self.requirements
+            .iter()
+            .chain(self.dependency_groups.values().flatten())
+            .chain(self.constraints.iter())
+            .chain(self.build_constraints.iter().map(|spec| &spec.requirement))
+            .chain(self.overrides.iter().flat_map(Override::requirements))
+    }
+
     /// Initialize a [`ResolverManifest`] with the given members, requirements, constraints, and
     /// overrides.
     pub fn new(
@@ -7301,6 +7366,51 @@ impl ResolverManifest {
             dependency_metadata: self.dependency_metadata,
         })
     }
+
+    /// Apply a display change to the requirements saved in the manifest.
+    fn update_requirements(&mut self, update: impl Fn(&mut Requirement)) {
+        for requirements in [&mut self.requirements, &mut self.constraints]
+            .into_iter()
+            .chain(self.dependency_groups.values_mut())
+        {
+            update_set(requirements, &update);
+        }
+        update_set(&mut self.build_constraints, |spec| {
+            update(&mut spec.requirement);
+        });
+        update_set(&mut self.overrides, |entry| match entry {
+            Override::Requirement(requirement) => update(requirement),
+            Override::Package(package) => package.dependencies.iter_mut().for_each(&update),
+        });
+    }
+}
+
+fn file_references<K: Hash + Eq>(
+    locations: impl Iterator<Item = (K, SmallString)>,
+) -> FxHashMap<K, SmallString> {
+    let mut references = FxHashMap::default();
+    for (key, label) in locations {
+        // Distinct declarations can resolve to the same source.
+        references
+            .entry(key)
+            .and_modify(|stored: &mut SmallString| {
+                if *stored != label {
+                    *stored = SmallString::from(uv_pep508::HIDDEN_FILE_URL);
+                }
+            })
+            .or_insert(label);
+    }
+    references
+}
+
+fn update_set<T: Ord>(set: &mut BTreeSet<T>, update: impl Fn(&mut T)) {
+    *set = std::mem::take(set)
+        .into_iter()
+        .map(|mut value| {
+            update(&mut value);
+            value
+        })
+        .collect();
 }
 
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -8319,6 +8429,14 @@ struct PackageMetadata {
     requires_dist: Box<[Requirement]>,
     provides_extra: Box<[ExtraName]>,
     dependency_groups: BTreeMap<GroupName, Box<[Requirement]>>,
+}
+
+impl PackageMetadata {
+    fn requirements(&self) -> impl Iterator<Item = &Requirement> {
+        self.requires_dist
+            .iter()
+            .chain(self.dependency_groups.values().flatten())
+    }
 }
 
 #[derive(serde::Deserialize)]

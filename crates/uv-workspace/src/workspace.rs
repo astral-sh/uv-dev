@@ -226,6 +226,12 @@ impl WorkspaceCache {
         Self::from_member_origins(self.directory_origins().as_ref())
     }
 
+    /// Locations collected during an edit that promotes protected workspace members.
+    pub fn promoted_origins(&self) -> Option<DirectoryOrigins> {
+        self.discoveries.member_origins.as_ref()?;
+        self.directory_origins()
+    }
+
     /// Snapshot the members and the dependency locations read so far.
     pub fn directory_origins(&self) -> Option<DirectoryOrigins> {
         self.discoveries

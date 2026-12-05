@@ -2782,6 +2782,83 @@ fn add_workspace_member_retains_protected_child_url() -> Result<()> {
     Ok(())
 }
 
+/// Adding an existing member through a protected declaration updates its locked locations.
+#[cfg(unix)]
+#[test]
+fn add_workspace_member_updates_locked_child_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str("[tool.uv.workspace]\nmembers = []\n")?;
+    let member = context.temp_dir.child("private@host/member");
+    uv_test::make_project(
+        member.path(),
+        "member",
+        r#"dependencies = ["leaf @ file://${MEMBER}/leaf?query"]"#,
+    )?;
+    uv_test::make_project(member.child("leaf?query").path(), "leaf", "")?;
+
+    context
+        .add()
+        .args(["--offline", "--no-sync", "--dev", "./private@host/member"])
+        .env("MEMBER", member.path())
+        .assert()
+        .success();
+    context
+        .add()
+        .args([
+            "--offline",
+            "--no-sync",
+            "--dev",
+            "member @ file://private@host/member",
+        ])
+        .env("MEMBER", member.path())
+        .assert()
+        .success();
+
+    let lock = context.read("uv.lock");
+    insta::with_settings!({
+        filters => context.filters(),
+    }, {
+        assert_snapshot!(lock, @r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.11, <3.13"
+
+        [options]
+        exclude-newer = "2024-03-25T00:00:00Z"
+
+        [manifest]
+        members = [
+            "member",
+        ]
+
+        [manifest.dependency-groups]
+        dev = [{ name = "member", editable = "private@host/member", file-url = "../************/member" }]
+
+        [[package]]
+        name = "leaf"
+        version = "0.1.0"
+        source = { directory = "private@host/member/leaf?query" }
+        file-url = "../../************/member/leaf"
+
+        [[package]]
+        name = "member"
+        version = "0.1.0"
+        source = { editable = "private@host/member" }
+        file-url = "../************/member"
+        dependencies = [
+            { name = "leaf" },
+        ]
+
+        [package.metadata]
+        requires-dist = [{ name = "leaf", directory = "private@host/member/leaf?query", file-url = "../../************/member/leaf" }]
+        "#);
+    });
+    Ok(())
+}
+
 /// A versioned metadata override can identify dependencies of a dynamic workspace member.
 #[cfg(unix)]
 #[test]
