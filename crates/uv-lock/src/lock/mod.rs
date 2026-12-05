@@ -7480,9 +7480,28 @@ impl Package {
         root: &Path,
         origins: Option<&DirectoryOrigins>,
     ) -> Option<String> {
-        let origins = origins?;
-        let path = root.join(self.id.source.local_path()?);
-        Some(origins.find(&path)?.label(&path))
+        if let Some(path) = self.id.source.local_path() {
+            return self
+                .verbatim_url(&root.join(path), origins)
+                .ok()?
+                .redacted_path_url();
+        }
+
+        let Source::Git(url, source) = &self.id.source else {
+            return None;
+        };
+        let url = url.to_url().ok()?;
+        let location = self
+            .with_file_url(VerbatimUrl::from_url(url.clone()))
+            .file_url_for_report()?;
+        let git = source
+            .to_git_url(url)
+            .ok()?
+            .with_file_url_for_report(location);
+        let mut url = locked_git_url(&git, source.subdirectory.as_deref(), source.path.as_deref());
+        // The protected URL can omit the requested revision. The commit still identifies the checkout.
+        url.set_fragment(Some(&source.precise.to_string()));
+        Some(url.to_string())
     }
 
     fn needs_file_url(&self) -> bool {
@@ -7651,19 +7670,8 @@ impl Package {
                             .into());
                         };
 
-                        // Remove the fragment and query from the URL; they're already present in the
-                        // `GitSource`.
-                        let mut url = url.to_url().map_err(LockErrorKind::InvalidUrl)?;
-                        url.set_fragment(None);
-                        url.set_query(None);
-
-                        // Reconstruct the `GitUrl` from the `GitSource`.
-                        let git_url = GitUrl::from_commit(
-                            url,
-                            GitReference::from(git.kind.clone()),
-                            git.precise,
-                            git.lfs,
-                        )?;
+                        let git_url =
+                            git.to_git_url(url.to_url().map_err(LockErrorKind::InvalidUrl)?)?;
 
                         // Reconstruct the PEP 508-compatible URL from the `GitSource`.
                         let url = SafeUrl::from(ParsedGitPathUrl {
@@ -7864,18 +7872,7 @@ impl Package {
                 uv_distribution_types::SourceDist::Directory(dir_dist)
             }
             Source::Git(url, git) => {
-                // Remove the fragment and query from the URL; they're already present in the
-                // `GitSource`.
-                let mut url = url.to_url().map_err(LockErrorKind::InvalidUrl)?;
-                url.set_fragment(None);
-                url.set_query(None);
-
-                let git_url = GitUrl::from_commit(
-                    url,
-                    GitReference::from(git.kind.clone()),
-                    git.precise,
-                    git.lfs,
-                )?;
+                let git_url = git.to_git_url(url.to_url().map_err(LockErrorKind::InvalidUrl)?)?;
 
                 if let Some(install_path) = git.path.as_ref() {
                     // A direct path source can also be a wheel, so validate the extension.
@@ -9166,15 +9163,7 @@ impl TryFrom<SourceWire> for Source {
                 })?;
 
                 // Downstream consumers assume that locked Git sources use supported URL schemes.
-                let mut repository_url = url.clone();
-                repository_url.set_query(None);
-                repository_url.set_fragment(None);
-                GitUrl::from_commit(
-                    repository_url,
-                    git_source.kind.clone().into(),
-                    git_source.precise,
-                    git_source.lfs,
-                )?;
+                git_source.to_git_url(url.clone())?;
 
                 Ok(Self::Git(UrlString::from(url), git_source))
             }
@@ -9295,6 +9284,13 @@ enum GitSourceError {
 }
 
 impl GitSource {
+    /// Reconstruct the repository and its requested and resolved revisions.
+    fn to_git_url(&self, mut url: SafeUrl) -> Result<GitUrl, GitUrlParseError> {
+        url.set_query(None);
+        url.set_fragment(None);
+        GitUrl::from_commit(url, self.kind.clone().into(), self.precise, self.lfs)
+    }
+
     /// Extracts a Git source reference from the query pairs and the hash
     /// fragment in the given URL.
     fn from_url(url: &SafeUrl) -> Result<Self, GitSourceError> {

@@ -12356,6 +12356,66 @@ fn no_build_path_dependency() -> Result<()> {
 }
 
 #[test]
+fn no_build_protected_file_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("uv.lock").write_str(indoc! {r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+
+        [[package]]
+        name = "project"
+        version = "1"
+        source = { virtual = "." }
+        dependencies = [{ name = "local" }]
+
+        [[package]]
+        name = "local"
+        version = "1"
+        source = { directory = "local?key=private" }
+        file-url = "local"
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.sync().args(["--frozen", "--quiet", "--no-build"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Distribution `local==1 @ directory+file://[TEMP_DIR]/local` can't be installed because it is marked as `--no-build` but has no binary distribution
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn no_build_protected_git_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("uv.lock").write_str(indoc! {r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+
+        [[package]]
+        name = "project"
+        version = "1"
+        source = { virtual = "." }
+        dependencies = [{ name = "checkout" }]
+
+        [[package]]
+        name = "checkout"
+        version = "1"
+        source = { git = "file:///repo%3Fkey=private?subdirectory=child&rev=private.git#0123456789abcdef0123456789abcdef01234567" }
+        file-url = "file:///repo"
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.sync().args(["--frozen", "--quiet", "--no-build"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Distribution `checkout==1 @ git+file://repo?subdirectory=child#0123456789abcdef0123456789abcdef01234567` can't be installed because it is marked as `--no-build` but has no binary distribution
+    ");
+
+    Ok(())
+}
+
+#[test]
 fn sync_wheel_url_source_error() -> Result<()> {
     let context = uv_test::test_context!("3.12");
 
