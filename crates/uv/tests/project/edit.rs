@@ -9618,7 +9618,7 @@ fn sorted_dependencies_new_dependency_after_include_group() -> Result<()> {
 
     [dependency-groups]
     dev = [
-        { include-group = "coverage" },
+        { include-group = "coverage" }  # needed for coverage
     ]
     coverage = [
         "coverage>=7.4.4",
@@ -9640,6 +9640,7 @@ fn sorted_dependencies_new_dependency_after_include_group() -> Result<()> {
 
     let pyproject_toml = context.read("pyproject.toml");
 
+    // Appending moves the include-group's comment to the opening bracket (astral-sh/uv#23556).
     insta::with_settings!({
         filters => context.filters(),
     }, {
@@ -9651,7 +9652,7 @@ fn sorted_dependencies_new_dependency_after_include_group() -> Result<()> {
         requires-python = ">=3.12"
 
         [dependency-groups]
-        dev = [
+        dev = [  # needed for coverage
             { include-group = "coverage" },
             "pytest>=8.1.1",
         ]
@@ -12060,6 +12061,50 @@ fn add_preserves_end_of_line_comment_on_non_last_deps() -> Result<()> {
         "#
         );
     });
+    Ok(())
+}
+
+#[test]
+fn add_moves_end_of_line_comment_when_appending() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(indoc! {r#"
+        [project]
+        name = "comment-repro"
+        version = "0.1.0"
+        requires-python = ">=3.9"
+        dependencies = [
+            "idna",
+            "iniconfig"  # needed for config
+        ]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.add().arg("sniffio").arg("--frozen").arg("--offline"), @"
+    exit_code: 0 (success)
+    ");
+
+    let pyproject_toml = context.read("pyproject.toml");
+
+    // Without a trailing comma, appending moves the comment from iniconfig to idna (astral-sh/uv#23556).
+    insta::with_settings!({
+        filters => context.filters(),
+    }, {
+        assert_snapshot!(
+            pyproject_toml, @r#"
+        [project]
+        name = "comment-repro"
+        version = "0.1.0"
+        requires-python = ">=3.9"
+        dependencies = [
+            "idna",  # needed for config
+            "iniconfig",
+            "sniffio",
+        ]
+        "#
+        );
+    });
+
     Ok(())
 }
 
