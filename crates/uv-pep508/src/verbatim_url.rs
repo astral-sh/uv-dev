@@ -29,6 +29,7 @@ enum SourceKind {
     Declaration,
     Expanded,
     CachedLabel,
+    LockedPath,
 }
 
 /// A wrapper around [`SafeUrl`] that preserves the original string.
@@ -481,15 +482,20 @@ struct DirectoryMask {
 }
 
 impl DirectoryMask {
-    /// Mask components inherited from a protected directory in a stored location.
-    fn protect_url(&self, location: ReportUrl) -> Option<ReportUrl> {
-        let mut url = location.into_url();
-        let path = self.apply(url.path().to_owned());
-        if path == url.path() {
+    /// Mask directory components and nested URL credentials using the same
+    /// decoded filename. A concealed component may itself identify a scheme.
+    fn protect_url(mask: Option<&Self>, location: &ReportUrl) -> Option<ReportUrl> {
+        let path = location.as_url().to_file_path().ok()?;
+        let path = path.to_string_lossy();
+        let ranges = mask.map_or_else(Vec::new, |mask| mask.ranges(&path));
+        let Cow::Owned(masked) = uv_redacted::redact_url_value_with_ranges(&path, ranges) else {
             return None;
-        }
-        url.set_path(&path);
-        Some(url.into_report_url())
+        };
+        Some(
+            SafeUrl::from_file_path(masked)
+                .unwrap_or_else(|()| SafeUrl::parse(HIDDEN_FILE_URL).expect("valid file URL"))
+                .into_report_url(),
+        )
     }
 
     /// Extend the closest location when another declaration conceals a component
@@ -579,8 +585,15 @@ impl DirectoryMask {
     /// Mask a repeated component in a declaration or derived path. The original
     /// component can be literal in a local path and percent-encoded in a file URL.
     fn apply(&self, label: String) -> String {
+        match uv_redacted::mask_ranges(&label, &self.ranges(&label)) {
+            Cow::Borrowed(_) => label,
+            Cow::Owned(protected) => protected,
+        }
+    }
+
+    fn ranges(&self, label: &str) -> Vec<std::ops::Range<usize>> {
         if self.components.is_empty() {
-            return label;
+            return Vec::new();
         }
         let mut ranges = Vec::new();
         let mut start = 0;
@@ -591,10 +604,7 @@ impl DirectoryMask {
             }
             start = end + 1;
         }
-        match uv_redacted::mask_ranges(&label, &ranges) {
-            Cow::Borrowed(_) => label,
-            Cow::Owned(protected) => protected,
-        }
+        ranges
     }
 
     /// Select concealed names from declarations outside this directory.
@@ -987,9 +997,19 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     pub fn with_given(mut self, given: impl AsRef<str>) -> Self {
         let input = self.source.input_mut();
         input.text = Some(ArcStr::from(given.as_ref()));
-        if input.kind == SourceKind::CachedLabel {
+        if matches!(input.kind, SourceKind::CachedLabel | SourceKind::LockedPath) {
             input.kind = SourceKind::Declaration;
         }
+        self
+    }
+
+    /// Use the lockfile's path when exporting a requirement. A saved location
+    /// identifies the same file in diagnostics.
+    #[must_use]
+    pub fn with_locked_path(mut self, path: &str) -> Self {
+        let input = self.source.input_mut();
+        input.text = Some(ArcStr::from(path));
+        input.kind = SourceKind::LockedPath;
         self
     }
 
@@ -1011,7 +1031,9 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     /// from the metadata cache the input is the resolved URL.
     pub fn given(&self) -> Option<&str> {
         match self.source.input().kind {
-            SourceKind::Declaration | SourceKind::Expanded => self.source.input().text.as_deref(),
+            SourceKind::Declaration | SourceKind::Expanded | SourceKind::LockedPath => {
+                self.source.input().text.as_deref()
+            }
             SourceKind::CachedLabel => Some(self.url.as_str()),
         }
     }
@@ -1019,7 +1041,17 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     /// Return the sanitized location relative to the resolved path for storage.
     pub fn file_url_reference(&self) -> Option<String> {
         match &self.source {
-            Source::Protected(source) => Some(source.file_url.clone()),
+            Source::Protected(source) => {
+                if let Some(origin) = self.directory_origin.as_ref()
+                    && let Some(masked) = DirectoryMask::protect_url(
+                        Some(&origin.mask),
+                        &self.resolve_file_url(&source.file_url),
+                    )
+                {
+                    return Some(masked.relative_to(&self.url));
+                }
+                Some(source.file_url.clone())
+            }
             Source::Plain(_) => self
                 .file_url_for_report()
                 .map(|url| url.relative_to(&self.url)),
@@ -1067,9 +1099,11 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
                 .scopes(&path)
                 .any(|scope| path.starts_with(scope))
                 .then(|| {
-                    origin
-                        .mask
-                        .protect_url(self.url.to_report_url())
+                    // The child's declaration can identify credentials that normalization
+                    // obscures. Its mask also contains the inherited components.
+                    let declared = self.declared_directory_origin();
+                    let mask = &declared.as_ref().unwrap_or(origin).mask;
+                    DirectoryMask::protect_url(Some(mask), &self.url.to_report_url())
                         .unwrap_or_else(Self::unknown_location)
                 })
         })
@@ -1079,12 +1113,17 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
         let Source::Protected(source) = &self.source else {
             return None;
         };
-        let location = self
-            .url
-            .join(&source.file_url)
+        let location = self.resolve_file_url(&source.file_url);
+        let mask = self.directory_origin.as_ref().map(|origin| &origin.mask);
+        Some(DirectoryMask::protect_url(mask, &location).unwrap_or(location))
+    }
+
+    fn resolve_file_url(&self, reference: &str) -> ReportUrl {
+        self.url
+            .join(reference)
             .ok()
-            .filter(|url| url.scheme() == "file");
-        Some(location.map_or_else(Self::unknown_location, SafeUrl::into_report_url))
+            .filter(|url| url.scheme() == "file")
+            .map_or_else(Self::unknown_location, SafeUrl::into_report_url)
     }
 
     fn unknown_location() -> ReportUrl {
@@ -1240,7 +1279,13 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
             .text
             .as_deref()
             .and_then(|source| match self.source.input().kind {
-                SourceKind::Declaration => redact(source),
+                SourceKind::LockedPath
+                    if self.directory_origin.is_none()
+                        && matches!(self.source, Source::Protected(_)) =>
+                {
+                    None
+                }
+                SourceKind::Declaration | SourceKind::LockedPath => redact(source),
                 SourceKind::Expanded => redact_expanded_source(source, redact),
                 SourceKind::CachedLabel => Some(protect(source.to_owned())),
             })
@@ -1922,6 +1967,25 @@ mod tests {
                 Some("file:./member?*********")
             );
         }
+        Ok(())
+    }
+
+    /// The parent's query conceals its whole authority. A sibling inherits the
+    /// concealed `http:` component, which also identifies the sibling's password.
+    #[test]
+    fn stored_location_combines_overlapping_masks() -> Result<(), VerbatimUrlError> {
+        let directory = std::path::absolute("member?x/http:").unwrap();
+        let mut member = VerbatimUrl::from_absolute_path(directory.join("owner:one@host"))?;
+        let origin = member
+            .clone()
+            .with_given("file:./member?x/http://owner:one@host")
+            .directory_origin()
+            .unwrap();
+        member.inherit_directory_origin(&origin);
+        let mut sibling = VerbatimUrl::from_absolute_path(directory.join("user:two@host"))?;
+        sibling.inherit_directory_origin(&origin);
+        assert_snapshot!(member.file_url_reference().unwrap(), @"../../********/*****/**************");
+        assert_snapshot!(sibling.file_url_reference().unwrap(), @"../../********/*****/user:***@host");
         Ok(())
     }
 
