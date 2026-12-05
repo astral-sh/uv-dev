@@ -814,8 +814,8 @@ impl RequirementSource {
         }
     }
 
-    /// Fill a missing display location on a requirement from an older lockfile.
-    pub fn restore_file_url_reference(&mut self, reference: &str) {
+    /// Set the protected location stored with a file requirement.
+    pub fn set_file_url_reference(&mut self, reference: String) {
         let (Self::Path { url, .. }
         | Self::Directory { url, .. }
         | Self::GitPath { url, .. }
@@ -823,11 +823,7 @@ impl RequirementSource {
         else {
             return;
         };
-        if url.file_url_reference().is_none() {
-            *url = url
-                .clone()
-                .with_file_url_reference(Some(reference.to_owned()));
-        }
+        *url = url.clone().with_file_url_reference(Some(reference));
     }
 
     /// Construct a [`RequirementSource`] for a URL source, given a URL parsed into components and
