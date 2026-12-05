@@ -121,14 +121,23 @@ struct DirectoryLocation {
     declaration: Arc<DirectoryOrigin>,
     /// Components concealed by any declaration of this location.
     protected: Arc<DirectoryOrigin>,
-    member: bool,
+    kind: LocationKind,
+}
+
+/// Prefer the current spelling of a directory as it is discovered during validation.
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
+enum LocationKind {
+    Member,
+    Dependency,
+    Recorded,
 }
 
 impl DirectoryLocation {
-    fn priority(&self, path: &Path) -> (bool, bool, &DirectoryOrigin) {
+    fn priority(&self, path: &Path) -> (bool, bool, LocationKind, &DirectoryOrigin) {
         (
+            self.kind == LocationKind::Recorded,
             self.declaration.directory != *path,
-            !self.member,
+            self.kind,
             &self.declaration,
         )
     }
@@ -137,9 +146,18 @@ impl DirectoryLocation {
 impl DirectoryOrigins {
     /// Record a member and other paths sharing a protected component of its location.
     pub fn insert(&mut self, path: &Path, origin: &Arc<DirectoryOrigin>) {
+        self.insert_location(path, origin, LocationKind::Member);
+    }
+
+    /// Identify a path by its saved location until a live declaration names that directory.
+    pub fn insert_recorded(&mut self, path: &Path, origin: &Arc<DirectoryOrigin>) {
+        self.insert_location(path, origin, LocationKind::Recorded);
+    }
+
+    fn insert_location(&mut self, path: &Path, origin: &Arc<DirectoryOrigin>, kind: LocationKind) {
         let path = uv_fs::normalize_path(path);
         for scope in std::iter::once(path.as_ref()).chain(origin.mask.prefix.as_deref()) {
-            self.register(scope, origin, true);
+            self.register(scope, origin, kind);
         }
         self.index_names(origin);
     }
@@ -158,7 +176,7 @@ impl DirectoryOrigins {
                 .chain(origin.mask.prefix.as_deref())
                 .chain(origin.repeated_prefix(&path))
             {
-                self.register(scope, origin, false);
+                self.register(scope, origin, LocationKind::Dependency);
             }
             self.index_names(origin);
         }
@@ -185,7 +203,7 @@ impl DirectoryOrigins {
                 .mask
                 .additional_location(&path, self.find(&path).as_ref())
         {
-            self.register(&path, &location, false);
+            self.register(&path, &location, LocationKind::Dependency);
         }
         Arc::make_mut(&mut self.0)
             .referrers
@@ -215,11 +233,11 @@ impl DirectoryOrigins {
     }
 
     /// Prefer an exact location over a shared prefix and an explicit member over a dependency.
-    fn register(&mut self, path: &Path, origin: &Arc<DirectoryOrigin>, member: bool) {
+    fn register(&mut self, path: &Path, origin: &Arc<DirectoryOrigin>, kind: LocationKind) {
         let mut location = DirectoryLocation {
             declaration: origin.clone(),
             protected: origin.clone(),
-            member,
+            kind,
         };
         if let Some(previous) = self.0.paths.get(path) {
             if previous.priority(path) <= location.priority(path) {
@@ -246,8 +264,9 @@ impl DirectoryOrigins {
     /// Their protection applies to the member and its dependencies.
     pub fn member_with_scoped_components(&self, path: &Path) -> Option<&Arc<DirectoryOrigin>> {
         let location = self.0.paths.get(path)?;
-        (location.member && self.has_scoped_components(&location.protected))
-            .then_some(&location.protected)
+        (location.kind != LocationKind::Dependency
+            && self.has_scoped_components(&location.protected))
+        .then_some(&location.protected)
     }
 
     fn has_scoped_components(&self, origin: &DirectoryOrigin) -> bool {
@@ -275,9 +294,16 @@ impl DirectoryOrigins {
                 self.0
                     .paths
                     .get(path)
-                    .map(|location| location.protected.clone())
+                    .map(|location| (location.kind, location.protected.clone()))
             })
-            .reduce(|nearest, enclosing| nearest.with_mask(&enclosing.mask));
+            .reduce(|(kind, nearest), (parent_kind, enclosing)| {
+                if kind == LocationKind::Recorded && parent_kind != LocationKind::Recorded {
+                    (parent_kind, enclosing.with_mask(&nearest.mask))
+                } else {
+                    (kind, nearest.with_mask(&enclosing.mask))
+                }
+            })
+            .map(|(_, location)| location);
 
         self.0
             .declared_names
@@ -1161,7 +1187,18 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
             location
         } else {
             let directory = self.url.to_file_path().ok()?;
-            let mask = DirectoryMask::from_cached_label(&directory, &declaration);
+            // A saved file reference is relative to the operational URL. Comparing the two
+            // resolved paths identifies the protected prefix shared by a workspace root
+            // and its members. Cached input labels can have an unknown working directory.
+            let mask = self
+                .declared_file_url()
+                .filter(|_| {
+                    self.source.input().kind != SourceKind::CachedLabel
+                        && declaration != HIDDEN_FILE_URL
+                })
+                .and_then(|location| location.into_url().to_file_path().ok())
+                .and_then(|path| DirectoryMask::from_paths(&directory, &directory, &path))
+                .unwrap_or_else(|| DirectoryMask::from_cached_label(&directory, &declaration));
             (directory, mask)
         };
         if let Some(origin) = &self.directory_origin {
@@ -1986,6 +2023,20 @@ mod tests {
         sibling.inherit_directory_origin(&origin);
         assert_snapshot!(member.file_url_reference().unwrap(), @"../../********/*****/**************");
         assert_snapshot!(sibling.file_url_reference().unwrap(), @"../../********/*****/user:***@host");
+        Ok(())
+    }
+
+    #[test]
+    fn recorded_file_reference_identifies_protected_parent() -> Result<(), VerbatimUrlError> {
+        let parent = std::path::absolute("private@host").unwrap();
+        let member = parent.join("member");
+        let url = VerbatimUrl::from_absolute_path(&member)?
+            .with_file_url_reference(Some("../************/member".to_owned()));
+        let origin = url.directory_origin().unwrap();
+        let mut locations = DirectoryOrigins::default();
+        locations.insert(&member, &origin);
+        assert_eq!(locations.find(&parent.join("pyproject.toml")), Some(origin));
+        assert!(locations.find(&parent.with_file_name("neighbor")).is_none());
         Ok(())
     }
 
