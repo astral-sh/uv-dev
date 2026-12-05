@@ -3397,6 +3397,53 @@ fn add_workspace_member_from_url_validates_transitive_location() -> Result<()> {
     Ok(())
 }
 
+/// The previous member's declaration is available in the lock when its old manifest fails to parse.
+#[test]
+fn add_workspace_member_from_url_validates_recorded_location() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let previous = context.temp_dir.child("private@example.org/member");
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    uv_test::make_project(previous.path(), "member", "")?;
+    context
+        .add()
+        .args([
+            "--workspace",
+            "--offline",
+            "--no-sync",
+            "member @ file://private@example.org/member",
+        ])
+        .assert()
+        .success();
+
+    // The current edit refers to a different directory with the same project name.
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    uv_test::make_project(context.temp_dir.child("new").path(), "member", "")?;
+    previous.child("pyproject.toml").write_str("[project\n")?;
+    uv_snapshot!(context.filters(), context.add().args([
+        "--workspace",
+        "--offline",
+        "--locked",
+        "./new",
+    ]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Added `new` to workspace members
+    warning: Failed to validate existing lockfile
+      cause: Failed to parse `pyproject.toml for file://[TEMP_DIR]/*******************/member`
+      cause: Invalid `pyproject.toml`
+      cause: unclosed table, expected `]`
+       --> pyproject.toml for file://[TEMP_DIR]/*******************/member:1:9
+        |
+      1 | [project
+        |         ^
+    Resolved 2 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+    Ok(())
+}
+
 /// The member's recorded path shares a concealed component with its new declaration.
 #[test]
 fn add_workspace_member_from_url_validates_moved_member() -> Result<()> {
