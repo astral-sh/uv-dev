@@ -7294,6 +7294,7 @@ version = "0.0.105"
 dependencies = [
  "anstream",
  "anyhow",
+ "astral-reqwest-retry",
  "astral_async_zip",
  "clap",
  "ctrlc",
