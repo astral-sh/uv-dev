@@ -4667,8 +4667,9 @@ impl Lock {
         {
             let expected = dependency_metadata
                 .values()
-                .filter(|entry| filter.includes_metadata(entry))
+                .filter(|entry| filter.includes_metadata(&entry.name))
                 .cloned()
+                .map(LockedStaticMetadata::from)
                 .collect::<BTreeSet<_>>();
             let actual = &self.manifest.dependency_metadata;
             if expected != *actual {
@@ -6411,7 +6412,10 @@ pub enum LockSatisfactionError {
     ),
     /// The lockfile uses different static metadata.
     #[error("Configured dependency metadata entries {}", metadata_difference(.0, .1))]
-    MismatchedStaticMetadata(BTreeSet<StaticMetadata>, BTreeSet<StaticMetadata>),
+    MismatchedStaticMetadata(
+        BTreeSet<LockedStaticMetadata>,
+        BTreeSet<LockedStaticMetadata>,
+    ),
     /// The lockfile is missing a workspace member.
     #[error("Workspace member `{name}` is missing from the lockfile", name = .0.cyan())]
     MissingRoot(PackageName),
@@ -6591,8 +6595,8 @@ fn build_constraint_difference(
 }
 
 fn metadata_difference(
-    requested: &BTreeSet<StaticMetadata>,
-    locked: &BTreeSet<StaticMetadata>,
+    requested: &BTreeSet<LockedStaticMetadata>,
+    locked: &BTreeSet<LockedStaticMetadata>,
 ) -> String {
     formatted_set_difference(requested, locked, |item| {
         package_label(&item.name, item.version.as_ref())
@@ -6895,8 +6899,13 @@ pub struct ResolverManifest {
     build_constraints: BTreeSet<NameRequirementSpecification>,
     /// The static metadata provided to the resolver.
     #[serde(default)]
-    dependency_metadata: BTreeSet<StaticMetadata>,
+    dependency_metadata: BTreeSet<LockedStaticMetadata>,
 }
+
+/// Configured metadata recorded for comparison with the current resolver inputs.
+/// Classifying a file URL here would consult a path from the original resolution
+/// that may have moved.
+type LockedStaticMetadata = StaticMetadata<SafeUrl>;
 
 /// Omit entries equivalent to the implicit `dev` default.
 fn nonstandard_member_default_groups(
@@ -6986,7 +6995,10 @@ impl ResolverManifest {
                     )
                 })
                 .collect(),
-            dependency_metadata: dependency_metadata.into_iter().collect(),
+            dependency_metadata: dependency_metadata
+                .into_iter()
+                .map(LockedStaticMetadata::from)
+                .collect(),
         }
     }
 

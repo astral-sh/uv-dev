@@ -32,6 +32,7 @@ use url::Url;
 
 use uv_cache_key::{CacheKey, CacheKeyHasher};
 use uv_normalize::{ExtraName, PackageName};
+use uv_redacted::SafeUrl;
 
 use crate::cursor::Cursor;
 pub(crate) use crate::marker::MarkerValue;
@@ -149,6 +150,22 @@ pub struct Requirement<T: Pep508Url = VerbatimUrl> {
 }
 
 impl<T: Pep508Url> Requirement<T> {
+    /// Map the URL of a direct reference, if present, to another URL type.
+    pub fn map_url<U: Pep508Url>(self, map: impl FnOnce(T) -> U) -> Requirement<U> {
+        Requirement {
+            name: self.name,
+            extras: self.extras,
+            version_or_url: self.version_or_url.map(|value| match value {
+                VersionOrUrl::VersionSpecifier(specifier) => {
+                    VersionOrUrl::VersionSpecifier(specifier)
+                }
+                VersionOrUrl::Url(url) => VersionOrUrl::Url(map(url)),
+            }),
+            marker: self.marker,
+            origin: self.origin,
+        }
+    }
+
     /// Removes the URL specifier from this requirement.
     pub fn clear_url(&mut self) {
         if matches!(self.version_or_url, Some(VersionOrUrl::Url(_))) {
@@ -337,6 +354,27 @@ pub trait Pep508Url: Display + Debug + Sized {
 
     /// Returns a [`Display`] implementation that doesn't mask credentials.
     fn displayable_with_credentials(&self) -> impl Display;
+}
+
+/// Accept requirement URLs recorded on another platform.
+impl Pep508Url for SafeUrl {
+    type Err = VerbatimUrlError;
+
+    fn parse_url(url: &str, working_dir: Option<&Path>) -> Result<Self, Self::Err> {
+        match <VerbatimUrl as Pep508Url>::parse_url(url, working_dir) {
+            Ok(url) => Ok(url.into_url()),
+            // An absolute file URL such as `file:///home/user/project` has no drive
+            // letter on Windows. It is still a valid URL for comparing resolver inputs.
+            Err(VerbatimUrlError::WorkingDirectory(_)) if url.starts_with("file://") => {
+                Ok(Self::parse(url)?)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn displayable_with_credentials(&self) -> impl Display {
+        self.displayable_with_credentials()
+    }
 }
 
 #[cfg(feature = "unsafe-url")]
