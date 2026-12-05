@@ -3181,6 +3181,8 @@ pub struct InitArgs {
 
     /// Initialize a build-backend of choice for the project [env: UV_INIT_BUILD_BACKEND=]
     ///
+    /// Defaults to `uv` for packaged projects.
+    ///
     /// Implicitly sets `--package`.
     #[arg(long, value_enum, conflicts_with_all=["script", "no_package"])]
     build_backend: Option<ProjectBuildBackend>,
