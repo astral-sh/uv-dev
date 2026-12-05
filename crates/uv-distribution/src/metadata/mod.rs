@@ -204,7 +204,7 @@ impl Metadata {
 
     /// Associate local dependencies with the directory that supplied their metadata.
     #[must_use]
-    pub(crate) fn with_requirement_origins(mut self, workspace_cache: &WorkspaceCache) -> Self {
+    pub fn with_requirement_origins(mut self, workspace_cache: &WorkspaceCache) -> Self {
         workspace_cache.inherit_requirement_origins(self.requirements_mut());
         self
     }

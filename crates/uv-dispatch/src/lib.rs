@@ -638,9 +638,8 @@ impl BuildContext for BuildDispatch<'_> {
 
         // Resolving a backend's requirements may read another local workspace.
         let mut dispatch = Cow::Borrowed(self);
-        if let Cow::Owned(workspace_cache) = self
-            .workspace_cache
-            .with_directory_origin(target.and_then(BuildableSource::directory_origin))
+        if let Some(target) = target
+            && let Cow::Owned(workspace_cache) = self.workspace_cache.for_source(target)
         {
             dispatch.to_mut().workspace_cache = workspace_cache;
         }
