@@ -1,12 +1,9 @@
 //! Resolve command settings from CLI arguments, environment variables, and configuration files.
 
-use std::env::VarError;
 use std::ffi::OsString;
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::process;
-use std::str::FromStr;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
@@ -16,6 +13,7 @@ use uv_audit::{VulnerabilityID, VulnerabilityServiceFormat};
 use uv_auth::Service;
 use uv_cache::{CacheArgs, Refresh};
 use uv_client::{Certificates, Connectivity, MetadataRangeRequest};
+use uv_configuration::ToolListOutput;
 use uv_configuration::{
     ActiveEnvironment, AddBoundsKind, AnnotationStyle, BuildIsolation, BuildOptions, Concurrency,
     DependencyGroups, DependencyMode, DevMode, DryRun, EditableMode, EnvFile, ExcludeDependency,
@@ -60,13 +58,13 @@ use crate::comma::CommaSeparatedRequirements;
 use crate::{
     AddArgs, AuditArgs, AuditCommonArgs, AuditOutputFormat, AuthLoginArgs, AuthLogoutArgs,
     AuthTokenArgs, ColorChoice, DependencyConstraintsArgs, ExternalCommand, GlobalArgs, InitArgs,
-    ListFormat, LockArgs, Maybe, MetadataArgs, PipCheckArgs, PipCompileArgs, PipFreezeArgs,
-    PipInstallArgs, PipInstallFormat, PipListArgs, PipShowArgs, PipSyncArgs, PipTreeArgs,
-    PipUninstallArgs, ProjectDependencyGroupsArgs, PythonFindArgs, PythonInstallArgs,
+    ListFormat, LockArgs, Maybe, MetadataArgs, MetadataOutputFormat, PipCheckArgs, PipCompileArgs,
+    PipFreezeArgs, PipInstallArgs, PipInstallFormat, PipListArgs, PipShowArgs, PipSyncArgs,
+    PipTreeArgs, PipUninstallArgs, ProjectDependencyGroupsArgs, PythonFindArgs, PythonInstallArgs,
     PythonListArgs, PythonListFormat, PythonPinArgs, PythonUninstallArgs, PythonUpgradeArgs,
-    RemoveArgs, RunArgs, SyncArgs, SyncFormat, ToolAuditArgs, ToolDirArgs, ToolInstallArgs,
-    ToolListArgs, ToolRunArgs, ToolUninstallArgs, TreeArgs, TreeFormat, UpgradeArgs, VenvArgs,
-    VersionArgs, VersionBumpSpec, VersionFormat,
+    RemoveArgs, ReportOutputFormat, RunArgs, SyncArgs, SyncFormat, ToolAuditArgs, ToolDirArgs,
+    ToolInstallArgs, ToolListArgs, ToolRunArgs, ToolUninstallArgs, TreeArgs, TreeFormat,
+    UpgradeArgs, VenvArgs, VersionArgs, VersionBumpSpec, VersionFormat,
 };
 use crate::{
     AuthorFrom, BuildArgs, BuildOptionsArgs, CheckArgs, ExcludeNewerArgs, ExportArgs, FormatArgs,
@@ -153,7 +151,7 @@ impl GlobalSettings {
                 "python-downloads",
             )?
             .map(PythonDownloads::from)
-            .combine(env(env::UV_PYTHON_DOWNLOADS))
+            .combine(python_downloads()?)
             .combine(workspace.and_then(|workspace| workspace.globals.python_downloads))
             .unwrap_or_default(),
             // Disable the progress bar with `RUST_LOG` to avoid progress fragments interleaving
@@ -1233,11 +1231,8 @@ impl ToolUpgradeSettings {
 /// The resolved settings to use for a `tool list` invocation.
 #[derive(Debug, Clone)]
 pub struct ToolListSettings {
-    pub show_paths: bool,
-    pub show_version_specifiers: bool,
-    pub show_with: bool,
-    pub show_extras: bool,
-    pub show_python: bool,
+    pub output_format: ReportOutputFormat,
+    pub output: ToolListOutput,
     pub outdated: bool,
     pub args: ResolverInstallerOptions,
     pub filesystem: ResolverInstallerOptions,
@@ -1251,6 +1246,7 @@ impl ToolListSettings {
         environment: &EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let ToolListArgs {
+            output_format,
             show_paths,
             show_version_specifiers,
             show_with,
@@ -1279,12 +1275,16 @@ impl ToolListSettings {
             ..ResolverInstallerOptions::default()
         };
 
+        let mut output = ToolListOutput::empty();
+        output.set(ToolListOutput::PATHS, show_paths);
+        output.set(ToolListOutput::VERSION_SPECIFIERS, show_version_specifiers);
+        output.set(ToolListOutput::WITH, show_with);
+        output.set(ToolListOutput::EXTRAS, show_extras);
+        output.set(ToolListOutput::PYTHON, show_python);
+
         Ok(Self {
-            show_paths,
-            show_version_specifiers,
-            show_with,
-            show_extras,
-            show_python,
+            output,
+            output_format,
             outdated: flag(outdated, no_outdated, "outdated")?.unwrap_or(false),
             args: ResolverInstallerOptions {
                 exclude_newer,
@@ -1553,6 +1553,7 @@ impl PythonInstallSettings {
 #[expect(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone)]
 pub struct PythonUpgradeSettings {
+    pub output_format: ReportOutputFormat,
     pub install_dir: Option<PathBuf>,
     pub targets: Vec<String>,
     pub force: bool,
@@ -1592,6 +1593,7 @@ impl PythonUpgradeSettings {
         let PythonUpgradeArgs {
             install_dir,
             targets,
+            output_format,
             mirror: _,
             pypy_mirror: _,
             graalpy_mirror: _,
@@ -1604,6 +1606,7 @@ impl PythonUpgradeSettings {
         Ok(Self {
             install_dir,
             targets,
+            output_format,
             force,
             registry,
             install_mirrors,
@@ -1972,6 +1975,7 @@ impl SyncSettings {
 #[derive(Debug, Clone)]
 pub struct LockSettings {
     pub lock_check: LockCheck,
+    pub output_format: ReportOutputFormat,
     pub frozen: Option<FrozenSource>,
     pub dry_run: DryRun,
     pub script: Option<PathBuf>,
@@ -1990,6 +1994,7 @@ impl LockSettings {
     ) -> anyhow::Result<Self> {
         let LockArgs {
             check,
+            output_format,
             locked,
             no_locked,
             check_exists,
@@ -2033,6 +2038,7 @@ impl LockSettings {
 
         Ok(Self {
             lock_check: locked,
+            output_format,
             frozen,
             dry_run: DryRun::from_args(dry_run),
             script,
@@ -2101,6 +2107,7 @@ pub struct MetadataSettings {
     pub refresh: Refresh,
     pub settings: ResolverSettings,
     pub malware_settings: MalwareCheckSettings,
+    pub output_format: MetadataOutputFormat,
 }
 
 impl MetadataSettings {
@@ -2124,6 +2131,7 @@ impl MetadataSettings {
             exact,
             active,
             python,
+            output_format,
         } = *args;
 
         let filesystem_install_mirrors = filesystem
@@ -2156,6 +2164,7 @@ impl MetadataSettings {
                 .install_mirrors
                 .combine(filesystem_install_mirrors),
             malware_settings,
+            output_format,
         })
     }
 }
@@ -4113,6 +4122,7 @@ impl PipTreeSettings {
 /// The resolved settings to use for a `pip check` invocation.
 #[derive(Debug, Clone)]
 pub struct PipCheckSettings {
+    pub output_format: ReportOutputFormat,
     pub settings: PipSettings,
 }
 
@@ -4124,6 +4134,7 @@ impl PipCheckSettings {
         environment: EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let PipCheckArgs {
+            output_format,
             python,
             system,
             no_system,
@@ -4132,6 +4143,7 @@ impl PipCheckSettings {
         } = args;
 
         Ok(Self {
+            output_format,
             settings: PipSettings::combine(
                 PipOptions {
                     python: python.and_then(Maybe::into_option),
@@ -5091,43 +5103,34 @@ impl AuthLoginSettings {
     }
 }
 
-// Environment variables that are not exposed as CLI arguments.
-mod env {
-    use uv_static::EnvVars;
-    pub(super) const UV_PYTHON_DOWNLOADS: (&str, &str) = (
-        EnvVars::UV_PYTHON_DOWNLOADS,
-        "one of 'auto', 'true', 'manual', 'never', or 'false'",
-    );
+/// An invalid value for the Python download policy in the environment.
+#[derive(Debug)]
+pub struct InvalidPythonDownloads;
+
+impl fmt::Display for InvalidPythonDownloads {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "invalid value for {}, expected one of 'auto', 'true', 'manual', 'never', or 'false'",
+            EnvVars::UV_PYTHON_DOWNLOADS,
+        )
+    }
 }
 
-/// Attempt to load and parse an environment variable with the given name.
-///
-/// Exits the program and prints an error message containing the expected type if
-/// parsing values.
-fn env<T>((name, expected): (&str, &str)) -> Option<T>
-where
-    T: FromStr,
-{
-    let val = match std::env::var(name) {
-        Ok(val) => val,
-        Err(VarError::NotPresent) => return None,
-        Err(VarError::NotUnicode(_)) => parse_failure(name, expected),
+impl std::error::Error for InvalidPythonDownloads {}
+
+fn python_downloads() -> Result<Option<PythonDownloads>, InvalidPythonDownloads> {
+    let Some(value) = std::env::var_os(EnvVars::UV_PYTHON_DOWNLOADS) else {
+        return Ok(None);
     };
-    Some(
-        val.parse()
-            .unwrap_or_else(|_| parse_failure(name, expected)),
-    )
-}
-
-/// Prints a parse error and exits the process.
-#[expect(clippy::exit, clippy::print_stderr)]
-fn parse_failure(name: &str, expected: &str) -> ! {
-    eprintln!("error: invalid value for {name}, expected {expected}");
-    process::exit(1)
+    let value = value.to_str().ok_or(InvalidPythonDownloads)?;
+    value.parse().map(Some).map_err(|_| InvalidPythonDownloads)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::str::FromStr;
+
     use uv_auth::AuthPolicy;
     use uv_distribution_types::ProxyIndex;
 

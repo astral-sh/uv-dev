@@ -22,7 +22,7 @@ use uv_configuration::{
 };
 use uv_distribution_types::RequiresPython;
 use uv_environment_operations::resolve_project_env;
-use uv_fs::{CWD, Simplified};
+use uv_fs::Simplified;
 use uv_git::GIT;
 use uv_install_wheel::reserved_script_name;
 use uv_normalize::PackageName;
@@ -280,7 +280,7 @@ async fn init_script(
     let requires_python = init_script_python_requirement(
         python.as_deref(),
         &install_mirrors,
-        script_path.parent().unwrap_or(&CWD),
+        uv_fs::parent_or_cwd(Some(script_path))?,
         !pin_python,
         python_preference,
         python_arch,

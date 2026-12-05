@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use owo_colors::OwoColorize;
 
@@ -11,14 +11,15 @@ use uv_command_support::UvError;
 use uv_configuration::{ExcludeNewerChange, ForkStrategy, ResolutionMode};
 use uv_distribution::{LoweringError, MetadataError};
 use uv_distribution_types::{
-    ExtraBuildRequiresError, IndexCredentialsError, IndexUrlError, RequiresPython,
+    ExcludeNewerOverride, ExtraBuildRequiresError, IndexCredentialsError, IndexUrlError,
+    RequiresPython,
 };
 use uv_errors::{Hinted, Hints};
 use uv_lock::{
     Lock, LockError as LockDataError, LockParseError, LockPreviewError, LockSatisfactionError,
 };
 use uv_macros::DebugNoInline;
-use uv_normalize::{GroupName, PackageName};
+use uv_normalize::GroupName;
 use uv_pep440::VersionSpecifiers;
 use uv_pep508::MarkerTreeContents;
 use uv_platform_tags::TagsError;
@@ -26,10 +27,102 @@ use uv_python_discovery::PythonSelectionError;
 use uv_requirements::ScriptRequirementsError;
 use uv_resolve_operations::Error as ResolveError;
 use uv_settings::{FrozenSource, LockedSource};
+use uv_static::{EnvVars, parse_boolish_environment_variable};
 use uv_types::HashStrategyError;
 use uv_workspace::dependency_groups::DependencyGroupError;
 use uv_workspace::{DefaultGroupsError, WorkspaceError};
 use uv_workspace::{MarkerLabel, MarkerReplacement};
+
+use crate::LockTarget;
+
+/// The input and environment restrictions to account for when creating a lockfile.
+#[derive(Debug)]
+pub struct LockfileCreationHint {
+    target: LockfileCreationTarget,
+    project_dir: PathBuf,
+    locked: bool,
+    frozen: bool,
+    retry_edit: bool,
+}
+
+/// The input to select when creating a missing lockfile.
+#[derive(Debug)]
+enum LockfileCreationTarget {
+    Project,
+    Script(PathBuf),
+    UnsavedScript,
+}
+
+impl LockfileCreationHint {
+    /// A script from stdin or a URL has no local lock target until it is saved.
+    pub fn new(target: Option<LockTarget<'_>>, project_dir: &Path) -> Self {
+        // An absolute path identifies the input even when the command changes directory.
+        let absolute =
+            |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let project_dir = absolute(project_dir);
+        let target = match target {
+            Some(LockTarget::Workspace(_)) => LockfileCreationTarget::Project,
+            Some(LockTarget::Script(script)) => {
+                LockfileCreationTarget::Script(absolute(&script.path))
+            }
+            None => LockfileCreationTarget::UnsavedScript,
+        };
+        // A fresh invocation inherits both environment settings, including any shadowed by flags.
+        let enabled = |var| matches!(parse_boolish_environment_variable(var), Ok(Some(true)));
+        Self {
+            target,
+            project_dir,
+            locked: enabled(EnvVars::UV_LOCKED),
+            frozen: enabled(EnvVars::UV_FROZEN),
+            retry_edit: false,
+        }
+    }
+}
+
+impl fmt::Display for LockfileCreationHint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let locked = if self.locked { " --no-locked" } else { "" };
+        let frozen = if self.frozen { " --no-frozen" } else { "" };
+        // An edit only writes a script lockfile if one already exists.
+        if self.retry_edit && matches!(self.target, LockfileCreationTarget::Script(_)) {
+            write!(
+                f,
+                "To edit the script, rerun the command with `--no-locked{frozen}`. "
+            )?;
+        } else if self.retry_edit {
+            return write!(
+                f,
+                "To allow this command to create the lockfile with your changes, rerun it with `--no-locked{frozen}`."
+            );
+        }
+        let (script, script_shell) = match &self.target {
+            LockfileCreationTarget::Project => (String::new(), None),
+            LockfileCreationTarget::Script(path) => {
+                let (argument, shell) = uv_shell::quote_path_argument(path);
+                (format!(" --script {argument}"), shell)
+            }
+            LockfileCreationTarget::UnsavedScript => (" --script <path>".to_string(), None),
+        };
+        // The invoking shell can start elsewhere, including when uv changes directory
+        // or discovers configuration beside a script. Select the same discovery root.
+        let (project, project_shell) = uv_shell::quote_path_argument(&self.project_dir);
+        let unsaved = matches!(self.target, LockfileCreationTarget::UnsavedScript);
+        if unsaved {
+            f.write_str("Save the script to a local file, then run ")?;
+        } else {
+            f.write_str("To create the lockfile, run ")?;
+        }
+        write!(f, "`uv lock{script} --project {project}{locked}{frozen}`")?;
+        if let Some(shell) = script_shell.or(project_shell) {
+            write!(f, " in {shell}")?;
+        }
+        f.write_str(" with the same global and resolution options.")?;
+        if unsaved {
+            f.write_str(" Run the saved file to use its lockfile.")?;
+        }
+        Ok(())
+    }
+}
 
 /// The source of a missing lockfile error.
 #[derive(Debug, Clone, Copy)]
@@ -86,8 +179,12 @@ pub enum LockMismatchReason {
         locked: ForkStrategy,
         requested: ForkStrategy,
     },
-    #[error("{0}")]
-    ExcludeNewer(ExcludeNewerChange),
+    #[error("{change}")]
+    ExcludeNewer {
+        change: ExcludeNewerChange,
+        locked: Option<ExcludeNewerOverride>,
+        requested: Option<ExcludeNewerOverride>,
+    },
     #[error("Locked forks do not cover the supported environments")]
     ForkEnvironmentCoverage,
     #[error("Locked forks do not cover the required Python versions")]
@@ -135,15 +232,11 @@ pub enum LockError {
     )]
     LockFormat(PathBuf, usize, LockedSource),
 
-    #[error(
-        "Unable to find lockfile at `{1}`, but {0} was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag."
-    )]
-    MissingLockfile(MissingLockfileSource, PathBuf),
+    #[error("Unable to find lockfile at `{1}`, but {0} was provided.")]
+    MissingLockfile(MissingLockfileSource, PathBuf, LockfileCreationHint),
 
-    #[error(
-        "The lockfile at `uv.lock` needs to be updated, but {1} was provided: Missing workspace member `{0}`."
-    )]
-    LockWorkspaceMismatch(PackageName, MissingLockfileSource),
+    #[error("The lockfile at `uv.lock` needs to be updated, but {1} was provided.")]
+    LockWorkspaceMismatch(#[source] Box<LockSatisfactionError>, MissingLockfileSource),
 
     #[error(
         "The lockfile at `uv.lock` uses an unsupported schema version (v{1}, but only v{0} is supported). Downgrade to a compatible uv version, or remove the `uv.lock` prior to running `uv lock` or `uv sync`."
@@ -302,6 +395,18 @@ impl From<LockError> for UvError {
     }
 }
 
+impl LockError {
+    /// An edit is rolled back on failure, so creating a lockfile separately would
+    /// resolve the manifest without the requested changes.
+    #[must_use]
+    pub fn for_edit(mut self) -> Self {
+        if let Self::MissingLockfile(_, _, hint) = &mut self {
+            hint.retry_edit = true;
+        }
+        self
+    }
+}
+
 impl Hinted for LockError {
     fn hints(&self) -> Hints<'_> {
         match self {
@@ -324,8 +429,8 @@ impl Hinted for LockError {
             Self::Resolve(error) => error.hints(),
             Self::Lock(error) => error.hints(),
             Self::PythonSelection(error) => error.hints(),
-            Self::MissingLockfile(..)
-            | Self::UnsupportedLockVersion(..)
+            Self::MissingLockfile(_, _, hint) => Hints::from(hint.to_string()),
+            Self::UnsupportedLockVersion(..)
             | Self::UnparsableLockVersion(..)
             | Self::LockSerialization(_)
             | Self::DisjointEnvironment(..)

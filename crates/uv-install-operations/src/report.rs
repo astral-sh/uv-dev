@@ -4,25 +4,19 @@ use uv_normalize::PackageName;
 
 use crate::{ChangedDist, Changelog};
 
-#[derive(Serialize, Debug, Default)]
-#[serde(rename_all = "snake_case")]
-enum SchemaVersion {
-    /// An unstable, experimental schema.
-    #[default]
-    Preview,
-}
-
-#[derive(Serialize, Debug, Default)]
-pub struct SchemaReport {
-    /// The version of the schema.
-    version: SchemaVersion,
-}
+pub use uv_command_support::SchemaReport;
 
 /// A summary of all package changes made or planned during an installation.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Serialize, Debug, Clone, Default)]
 pub struct PackageChangesReport(Vec<PackageChangeReport>);
 
 impl PackageChangesReport {
+    /// Whether the report has no installations, uninstallations or reinstallations.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub fn from_changelog(changelog: &Changelog) -> Self {
         let mut changes: Vec<_> =
             changelog
@@ -48,12 +42,14 @@ impl PackageChangesReport {
 }
 
 /// A summary of a single package change made or planned during an installation.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Serialize, Debug, Clone)]
 struct PackageChangeReport {
     /// The normalized package name.
     name: PackageName,
     /// The resolved version of the package.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schemars", schemars(with = "Option<String>"))]
     version: Option<uv_pep440::Version>,
     /// The action that was taken for the package.
     action: PackageChangeAction,
@@ -70,6 +66,7 @@ impl PackageChangeReport {
 }
 
 /// The action taken or planned for an individual package.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 enum PackageChangeAction {

@@ -55,7 +55,7 @@ pub(crate) fn url_to_precise(url: VerbatimParsedUrl, git: &GitResolver) -> Verba
 /// Given a [`VerbatimUrl`] and a redirect, apply the redirect to the URL while preserving as much
 /// of the verbatim representation as possible.
 fn apply_redirect(url: &VerbatimUrl, redirect: SafeUrl) -> VerbatimUrl {
-    let redirect = VerbatimUrl::from_url(redirect);
+    let redirect = url.derive_git_url(redirect);
 
     // The redirect should be the "same" URL, but with a specific commit hash added after the `@`.
     // We take advantage of this to preserve as much of the verbatim representation as possible.
@@ -107,6 +107,20 @@ mod tests {
     use uv_redacted::SafeUrl;
 
     use crate::redirect::apply_redirect;
+
+    #[test]
+    fn debug_pinned_file_repository() -> Result<(), VerbatimUrlError> {
+        let input = VerbatimUrl::parse_url("file:///repo%3Ftoken=private.git")?
+            .with_file_url_reference(Some("file:///repo".to_owned()));
+        let resolved = apply_redirect(
+            &input,
+            SafeUrl::parse(
+                "git+file:///repo%3Ftoken=private.git@b90a4f1f4a370e92054b9cc9db0efcb864f87ebe",
+            )?,
+        );
+        insta::assert_snapshot!(format!("{resolved:?}"), @r#"VerbatimUrl("file:///repo")"#);
+        Ok(())
+    }
 
     #[test]
     fn test_apply_redirect() -> Result<(), VerbatimUrlError> {

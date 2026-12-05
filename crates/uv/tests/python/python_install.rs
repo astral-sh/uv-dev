@@ -25,6 +25,80 @@ use uv_fs::Simplified;
 use uv_python_managed::platform_key_from_env;
 use uv_static::EnvVars;
 use walkdir::WalkDir;
+use wiremock::matchers::{method, path, path_regex};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+/// A redirected request can carry credentials even when the original mirror URL is public.
+#[tokio::test]
+async fn python_install_redacts_redirected_status_error() {
+    let context = uv_test::test_context_with_versions!(&[])
+        .with_filtered_python_keys()
+        .with_managed_python_dirs()
+        .without_python_download_cache()
+        .with_filter((r"/mirror/[^`\s]+", "/mirror/[ARCHIVE]"));
+    let server = MockServer::start().await;
+    let location = format!(
+        "http://user:fake-password@{}/denied?X-Amz-Signature=fake-signature&token=fake-token#fake-fragment",
+        server.address()
+    );
+
+    Mock::given(method("GET"))
+        .and(path_regex("^/mirror/"))
+        .respond_with(ResponseTemplate::new(302).insert_header("Location", location))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/denied"))
+        .respond_with(ResponseTemplate::new(403))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context.python_install()
+        .arg("3.15.0")
+        .env(EnvVars::UV_PYTHON_INSTALL_MIRROR, format!("{}/mirror", server.uri()))
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to install cpython-3.15.0-[PLATFORM]
+      cause: Failed to download `http://[LOCALHOST]/mirror/[ARCHIVE]`
+      cause: HTTP status client error (403 Forbidden) for url (http://[LOCALHOST]/denied)
+    ");
+}
+
+#[tokio::test]
+async fn python_install_redacts_archive_cache_log() {
+    let context = uv_test::test_context_with_versions!(&[])
+        .with_filtered_python_keys()
+        .with_managed_python_dirs()
+        .with_filtered_http_retries()
+        .with_filter((r"[/\\][0-9a-f]+-archive\.tar\.gz", "/[HASH]-archive.tar.gz"));
+    let server = MockServer::start().await;
+    let archive = format!("{}/archive.tar.gz", server.uri());
+    Mock::given(method("GET"))
+        .and(path("/archive.tar.gz"))
+        .and(wiremock::matchers::query_param("token", "fake-token"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(2)
+        .mount(&server)
+        .await;
+    uv_snapshot!(context.filters(), context.python_install()
+        .arg("3.15.0")
+        .env("RUST_LOG", "uv_python_managed::downloads=debug,uv_client::retry=debug")
+        .env(EnvVars::UV_HTTP_RETRIES, "1")
+        .env(EnvVars::UV_PYTHON_INSTALL_MIRROR, format!("{archive}?token=fake-token#fake-fragment"))
+        .env(EnvVars::UV_PYTHON_CACHE_DIR, context.temp_dir.child("archives").path()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    DEBUG Downloading `http://[LOCALHOST]/archive.tar.gz` to `[TEMP_DIR]/archives/[HASH]-archive.tar.gz`
+    DEBUG Transient failure while handling response from `http://[LOCALHOST]/archive.tar.gz`; retrying after [TIME]...
+    DEBUG Downloading `http://[LOCALHOST]/archive.tar.gz` to `[TEMP_DIR]/archives/[HASH]-archive.tar.gz`
+    error: Failed to install cpython-3.15.0-[PLATFORM]
+      cause: Failed to download `http://[LOCALHOST]/archive.tar.gz`
+      cause: HTTP status server error (503 Service Unavailable) for url (http://[LOCALHOST]/archive.tar.gz)
+    ");
+}
 
 #[test]
 fn python_install() {

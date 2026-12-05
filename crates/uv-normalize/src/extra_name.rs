@@ -112,7 +112,9 @@ impl Default for DefaultExtras {
 )]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[rkyv(derive(Debug))]
-pub struct ExtraName(SmallString);
+pub struct ExtraName(
+    #[cfg_attr(feature = "schemars", schemars(schema_with = "crate::name_schema"))] SmallString,
+);
 
 impl ExtraName {
     /// Create a validated, normalized extra name.

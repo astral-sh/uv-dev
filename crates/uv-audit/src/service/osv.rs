@@ -19,12 +19,14 @@ use futures::{StreamExt as _, TryStreamExt as _};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uv_cache::{Cache, CacheBucket, CacheEntry};
-use uv_client::{CacheControl, CachedClient, CachedClientError};
+use uv_client::{
+    CacheControl, CachedClient, CachedClientError, RequestFailureKind, WrappedReqwestError,
+};
 use uv_configuration::Concurrency;
 use uv_normalize::PackageName;
 use uv_pep440::Version;
 use uv_redacted::policy::Raw;
-use uv_redacted::{SafeUrl, SafeUrlError};
+use uv_redacted::{ReportUrl, SafeUrl, SafeUrlError};
 
 pub static API_BASE: LazyLock<SafeUrl> = LazyLock::new(|| {
     SafeUrl::parse("https://api.osv.dev/").expect("embedded OSV URL is a valid URL")
@@ -38,17 +40,39 @@ pub enum Error {
     Client(#[from] uv_client::Error),
     /// An error during an HTTP request, including middleware errors.
     #[error(transparent)]
-    ReqwestMiddleware(#[from] reqwest_middleware::Error),
+    ReqwestMiddleware(WrappedReqwestError),
     /// An error when constructing the URL for an API request.
     #[error("Invalid API URL: {0}")]
-    Url(SafeUrl, #[source] SafeUrlError),
+    Url(ReportUrl, #[source] SafeUrlError),
+    /// An error while downloading the body of an OSV vulnerability record.
+    #[error("Failed to download vulnerability record `{id}` from OSV")]
+    FetchRecord {
+        id: String,
+        #[source]
+        err: WrappedReqwestError,
+    },
+    /// The response must include one result for each query in the batch.
+    #[error(
+        "Invalid result count from OSV at {url} (expected {query_count}, received {result_count})"
+    )]
+    InvalidBatchResponse {
+        url: ReportUrl,
+        query_count: usize,
+        result_count: usize,
+    },
     /// An error when OSV returns an invalid vulnerability record.
     #[error("OSV returned a malformed vulnerability record for `{id}`")]
     MalformedRecord {
         id: String,
         #[source]
-        err: reqwest_middleware::Error,
+        err: WrappedReqwestError,
     },
+}
+
+impl From<reqwest_middleware::Error> for Error {
+    fn from(err: reqwest_middleware::Error) -> Self {
+        Self::ReqwestMiddleware(WrappedReqwestError::with_retry_context(err))
+    }
 }
 
 /// Package specification for OSV queries.
@@ -307,6 +331,16 @@ impl Osv {
         dependencies: &'a [types::Dependency],
         filter: Filter,
     ) -> Result<IndexMap<&'a types::Dependency, FxHashSet<VulnerabilityID>>, Error> {
+        self.query_identifiers_with_progress(dependencies, filter, |_| {})
+            .await
+    }
+
+    async fn query_identifiers_with_progress<'a>(
+        &self,
+        dependencies: &'a [types::Dependency],
+        filter: Filter,
+        mut on_complete: impl FnMut(&types::Dependency),
+    ) -> Result<IndexMap<&'a types::Dependency, FxHashSet<VulnerabilityID>>, Error> {
         if dependencies.is_empty() {
             return Ok(IndexMap::default());
         }
@@ -321,7 +355,7 @@ impl Osv {
         let url = self
             .base_url
             .join("v1/querybatch")
-            .map_err(|err| Error::Url(self.base_url.clone(), err))?;
+            .map_err(|err| Error::Url(self.base_url.to_report_url(), err))?;
 
         loop {
             let mut next_pending = Vec::new();
@@ -342,7 +376,7 @@ impl Osv {
 
                 // NOTE: we need `uncached` here to access the underlying
                 // client for our POST request.
-                let batch_response: QueryBatchResponse = self
+                let response = self
                     .client
                     .uncached()
                     .for_host(&url)
@@ -352,10 +386,20 @@ impl Osv {
                     .send()
                     .await?
                     .error_for_status()
-                    .map_err(reqwest_middleware::Error::Reqwest)?
+                    .map_err(reqwest_middleware::Error::Reqwest)?;
+                let response_url = SafeUrl::from_url(response.url().clone());
+                let batch_response: QueryBatchResponse = response
                     .json()
                     .await
                     .map_err(reqwest_middleware::Error::Reqwest)?;
+
+                if batch_response.results.len() != pending_batch.len() {
+                    return Err(Error::InvalidBatchResponse {
+                        url: response_url.into_report_url(),
+                        query_count: pending_batch.len(),
+                        result_count: batch_response.results.len(),
+                    });
+                }
 
                 for ((dep, _), batch_result) in
                     pending_batch.iter().zip(batch_response.results.iter())
@@ -370,6 +414,8 @@ impl Osv {
                     );
                     if let Some(token) = &batch_result.next_page_token {
                         next_pending.push((*dep, Some(token.clone())));
+                    } else {
+                        on_complete(dep);
                     }
                 }
             }
@@ -384,12 +430,26 @@ impl Osv {
     }
 
     /// Query OSV for vulnerabilities affecting the given dependencies, returning full vulnerability records.
-    pub async fn query_batch(
+    #[cfg(test)]
+    async fn query_batch(
         &self,
         dependencies: &[types::Dependency],
         filter: Filter,
     ) -> Result<Vec<types::Finding>, Error> {
-        let dep_vuln_ids = self.query_identifiers(dependencies, filter).await?;
+        self.query_batch_with_progress(dependencies, filter, |_| {})
+            .await
+    }
+
+    /// Query OSV and report each dependency after its last page of identifiers arrives.
+    pub async fn query_batch_with_progress(
+        &self,
+        dependencies: &[types::Dependency],
+        filter: Filter,
+        on_complete: impl FnMut(&types::Dependency),
+    ) -> Result<Vec<types::Finding>, Error> {
+        let dep_vuln_ids = self
+            .query_identifiers_with_progress(dependencies, filter, on_complete)
+            .await?;
 
         // Collect unique vuln IDs to minimize fetches.
         let unique_ids: FxHashSet<_> = dep_vuln_ids
@@ -430,7 +490,7 @@ impl Osv {
         let url = self
             .base_url
             .join(&format!("v1/vulns/{id}"))
-            .map_err(|e| Error::Url(self.base_url.clone(), e))?;
+            .map_err(|e| Error::Url(self.base_url.to_report_url(), e))?;
 
         let cache_entry = self.vuln_cache_entry(id);
         let req = self
@@ -453,10 +513,21 @@ impl Osv {
             .await
             .map_err(|err| match err {
                 CachedClientError::Client(err) => Error::Client(err),
-                CachedClientError::Callback { err, .. } => Error::MalformedRecord {
-                    id: id.to_string(),
-                    err: reqwest_middleware::Error::Reqwest(err),
-                },
+                CachedClientError::Callback { err, .. } => {
+                    let id = id.to_string();
+                    match RequestFailureKind::from(&err) {
+                        RequestFailureKind::InvalidResponse => Error::MalformedRecord {
+                            id,
+                            err: err.into(),
+                        },
+                        RequestFailureKind::HttpStatus(_) | RequestFailureKind::Network => {
+                            Error::FetchRecord {
+                                id,
+                                err: err.into(),
+                            }
+                        }
+                    }
+                }
             })?;
 
         Ok(vuln)
@@ -1084,10 +1155,15 @@ mod tests {
             ),
         ];
 
+        let mut completed = Vec::new();
         let findings = osv
-            .query_batch(&dependencies, Filter::All)
+            .query_batch_with_progress(&dependencies, Filter::All, |dep| {
+                completed.push(dep.name().to_string());
+            })
             .await
             .expect("Failed to query batch");
+
+        assert_eq!(completed, ["package-b", "package-a"]);
 
         // package-a has VULN-1 (page 1) and VULN-3 (page 2); package-b has VULN-2.
         assert_eq!(findings.len(), 3);

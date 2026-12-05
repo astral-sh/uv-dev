@@ -21,8 +21,7 @@ use uv_warnings::warn_user;
 use uv_audit_operations::{
     AuditResults, artifact_uri, audit_lock, json, sarif, warn_unmatched_ignores,
 };
-use uv_command_support::ExitStatus;
-use uv_command_support::Printer;
+use uv_command_support::{ExitStatus, ReportWriter};
 
 /// Audit selected installed tools, or every installed tool if no names are provided.
 pub async fn audit(
@@ -36,9 +35,10 @@ pub async fn audit(
     client_builder: BaseClientBuilder<'_>,
     concurrency: Concurrency,
     cache: &Cache,
-    printer: Printer,
+    writer: ReportWriter<'_>,
     preview: Preview,
 ) -> Result<ExitStatus> {
+    let printer = writer.printer();
     if client_builder.is_offline() {
         bail!("Auditing requires network access and cannot be performed in offline mode");
     }
@@ -80,7 +80,7 @@ pub async fn audit(
                 writeln!(printer.stderr(), "No tools installed")?;
                 return Ok(ExitStatus::Success);
             }
-            return render_audits(&[], output_format, printer);
+            return render_audits(&[], output_format, writer);
         }
         Err(error) => return Err(error.into()),
     };
@@ -111,7 +111,7 @@ pub async fn audit(
             writeln!(printer.stderr(), "No tools installed")?;
             return Ok(ExitStatus::Success);
         }
-        return render_audits(&[], output_format, printer);
+        return render_audits(&[], output_format, writer);
     }
 
     let extras = ExtrasSpecification::default().with_defaults(DefaultExtras::default());
@@ -224,7 +224,6 @@ pub async fn audit(
         audits.push((
             name,
             AuditResults {
-                printer,
                 n_packages: outcome.n_packages,
                 output_format,
                 findings: outcome.findings,
@@ -245,14 +244,15 @@ pub async fn audit(
         return Ok(ExitStatus::Success);
     }
 
-    render_audits(&audits, output_format, printer)
+    render_audits(&audits, output_format, writer)
 }
 
 fn render_audits(
     audits: &[(PackageName, AuditResults)],
     output_format: AuditOutputFormat,
-    printer: Printer,
+    writer: ReportWriter<'_>,
 ) -> Result<ExitStatus> {
+    let printer = writer.printer();
     match output_format {
         AuditOutputFormat::Text => {
             for (name, results) in audits {
@@ -260,24 +260,16 @@ fn render_audits(
                 if !results.findings.is_empty() {
                     writeln!(printer.stdout_important(), "Tool `{name}`:")?;
                 }
-                results.render()?;
+                results.render(writer)?;
             }
         }
-        AuditOutputFormat::Json => {
+        AuditOutputFormat::Json | AuditOutputFormat::Jsonl => {
             let report = json::ToolReports::from_audits(audits);
-            writeln!(
-                printer.stdout_important(),
-                "{}",
-                serde_json::to_string_pretty(&report)?
-            )?;
+            writer.write(&report)?;
         }
         AuditOutputFormat::Sarif => {
             let report = sarif::Report::from_audits(audits);
-            writeln!(
-                printer.stdout_important(),
-                "{}",
-                serde_json::to_string_pretty(&report)?
-            )?;
+            printer.write_json(&serde_json::to_string_pretty(&report)?)?;
         }
     }
 

@@ -5,10 +5,10 @@ use anyhow::{Context, Result};
 
 use uv_cache::{Cache, Refresh};
 use uv_client::BaseClientBuilder;
-use uv_command_support::{ExitStatus, Printer, Stdout, UvError};
+use uv_command_support::{ExitStatus, ReportWriter, Stdout, UvError};
 use uv_configuration::{
-    ActiveEnvironment, Concurrency, DependencyGroupsWithDefaults, DryRun, MetadataOutputVersion,
-    Modifications,
+    ActiveEnvironment, Concurrency, DependencyGroupsWithDefaults, DryRun, MetadataOutputFormat,
+    MetadataOutputVersion, Modifications,
 };
 use uv_dispatch::UniversalState;
 use uv_environment_operations::install_target::{InstallTarget, PackageSelection};
@@ -59,13 +59,16 @@ pub async fn metadata(
     python_preference: PythonPreference,
     python_arch: Option<PythonArchitecture>,
     python_downloads: PythonDownloads,
+    installer_metadata: bool,
     concurrency: Concurrency,
     config_discovery: ConfigDiscovery,
     cache: &Cache,
     workspace_cache: &WorkspaceCache,
-    printer: Printer,
+    writer: ReportWriter<'_>,
     preview: Preview,
+    output_format: MetadataOutputFormat,
 ) -> Result<ExitStatus> {
+    let printer = writer.printer();
     if !preview.is_enabled(PreviewFeature::WorkspaceMetadata) {
         warn_user!(
             "The `uv workspace metadata` command is experimental and may change without warning. Pass `--preview-features {}` to disable this warning.",
@@ -82,6 +85,7 @@ pub async fn metadata(
             &DiscoveryOptions::default(),
             None,
             frozen,
+            &settings.dependency_metadata,
             preview,
             cache,
             workspace_cache,
@@ -181,7 +185,7 @@ pub async fn metadata(
                     preview,
                 )
                 .with_refresh(&refresh)
-                .execute(target),
+                .execute(target, project_dir),
             )
             .await
             {
@@ -281,7 +285,7 @@ pub async fn metadata(
                 ProjectInterpreter::discover_existing(workspace.install_path(), active, cache)?
             }
             MetadataSource::Manifest(LockTarget::Script(script)) => {
-                ScriptInterpreter::discover_existing((*script).into(), active, cache)
+                ScriptInterpreter::discover_existing((*script).into(), active, cache)?
             }
             MetadataSource::Lockfile(workspace) => {
                 ProjectInterpreter::discover_existing(workspace.root(), active, cache)?
@@ -303,21 +307,27 @@ pub async fn metadata(
             &settings,
             &client_builder,
             &state,
+            installer_metadata,
             &concurrency,
             cache,
             workspace_cache,
             preview,
             &malware_settings,
             sync,
+            printer,
         )
         .await
         .context("Failed to inspect environment")?;
         export = export
-            .with_environment(&environment, collected.packages)
+            .with_environment(
+                &environment,
+                collected.packages,
+                collected.selected_packages,
+            )
             .with_modules(collected.module_owners);
     }
 
-    print_metadata(&export, printer)
+    print_metadata(&export, output_format, writer)
 }
 
 fn metadata_for_target(
@@ -346,12 +356,22 @@ fn metadata_for_target(
     }
 }
 
-fn print_metadata(export: &Metadata, printer: Printer) -> Result<ExitStatus> {
-    if printer.stdout_important() == Stdout::Enabled {
-        let mut stdout = BufWriter::new(anstream::stdout().lock());
-        export.write_json(&mut stdout)?;
-        writeln!(stdout)?;
-        stdout.flush()?;
+fn print_metadata(
+    export: &Metadata,
+    output_format: MetadataOutputFormat,
+    writer: ReportWriter<'_>,
+) -> Result<ExitStatus> {
+    let printer = writer.printer();
+    match output_format {
+        MetadataOutputFormat::Json => {
+            if printer.stdout_important() == Stdout::Enabled {
+                let mut stdout = BufWriter::new(std::io::stdout().lock());
+                export.write_json(&mut stdout)?;
+                writeln!(stdout)?;
+                stdout.flush()?;
+            }
+        }
+        MetadataOutputFormat::Jsonl => writer.write(export)?,
     }
 
     Ok(ExitStatus::Success)

@@ -1,4 +1,3 @@
-use std::env;
 use std::error::Error;
 use std::fmt;
 
@@ -22,11 +21,41 @@ use crate::{
 
 /// An error caused by an invalid combination of command-line arguments.
 #[derive(Debug)]
-pub struct ArgumentError(String);
+pub enum ArgumentError {
+    Conflict {
+        first: ConflictingFlag,
+        second: ConflictingFlag,
+    },
+    OppositeFlags {
+        enabled: String,
+        disabled: String,
+    },
+    UnsupportedInPip(&'static str),
+}
 
 impl fmt::Display for ArgumentError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(formatter)
+        match self {
+            Self::Conflict { first, second } => write!(
+                formatter,
+                "the argument {} cannot be used with {}",
+                first.green(),
+                second.green()
+            ),
+            Self::OppositeFlags { enabled, disabled } => write!(
+                formatter,
+                "`{}` and `{}` cannot be used together. \
+                Boolean flags on different levels are currently not supported \
+                (https://github.com/clap-rs/clap/issues/6049)",
+                enabled.green(),
+                disabled.green()
+            ),
+            Self::UnsupportedInPip(option) => write!(
+                formatter,
+                "`{}` is not supported in `uv pip` commands",
+                option.green()
+            ),
+        }
     }
 }
 
@@ -43,15 +72,10 @@ pub(crate) fn flag(yes: bool, no: bool, name: &str) -> anyhow::Result<Option<boo
         (true, false) => Ok(Some(true)),
         (false, true) => Ok(Some(false)),
         (false, false) => Ok(None),
-        (..) => {
-            bail!(ArgumentError(format!(
-                "`{}` and `{}` cannot be used together. \
-                Boolean flags on different levels are currently not supported \
-                (https://github.com/clap-rs/clap/issues/6049)",
-                format!("--{name}").green(),
-                format!("--no-{name}").green(),
-            )));
-        }
+        (..) => bail!(ArgumentError::OppositeFlags {
+            enabled: format!("--{name}"),
+            disabled: format!("--no-{name}"),
+        }),
     }
 }
 
@@ -64,6 +88,35 @@ pub(crate) enum FlagSource {
     Env(&'static str),
     /// The flag was set via workspace/project configuration.
     Config,
+}
+
+/// An operand of a conflict, including the source that supplied its value.
+#[derive(Debug)]
+pub struct ConflictingFlag {
+    pub name: String,
+    source: FlagSource,
+}
+
+impl ConflictingFlag {
+    fn new(source: FlagSource, name: &str) -> Self {
+        let name = match source {
+            FlagSource::Cli => format!("--{name}"),
+            FlagSource::Env(env) => env.to_owned(),
+            FlagSource::Config => name.to_owned(),
+        };
+        Self { name, source }
+    }
+}
+
+impl fmt::Display for ConflictingFlag {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let suffix = match self.source {
+            FlagSource::Cli => "",
+            FlagSource::Env(_) => " (environment variable)",
+            FlagSource::Config => " (workspace configuration)",
+        };
+        write!(formatter, "`{}`{suffix}", self.name)
+    }
 }
 
 impl fmt::Display for FlagSource {
@@ -196,21 +249,10 @@ pub(crate) fn check_conflicts(flag_a: Flag, flag_b: Flag) -> anyhow::Result<()> 
         },
     ) = (flag_a, flag_b)
     {
-        let display_a = match source_a {
-            FlagSource::Cli => format!("`--{name_a}`"),
-            FlagSource::Env(env) => format!("`{env}` (environment variable)"),
-            FlagSource::Config => format!("`{name_a}` (workspace configuration)"),
-        };
-        let display_b = match source_b {
-            FlagSource::Cli => format!("`--{name_b}`"),
-            FlagSource::Env(env) => format!("`{env}` (environment variable)"),
-            FlagSource::Config => format!("`{name_b}` (workspace configuration)"),
-        };
-        bail!(ArgumentError(format!(
-            "the argument {} cannot be used with {}",
-            display_a.green(),
-            display_b.green()
-        )));
+        bail!(ArgumentError::Conflict {
+            first: ConflictingFlag::new(source_a, name_a),
+            second: ConflictingFlag::new(source_b, name_b),
+        });
     }
     Ok(())
 }
@@ -285,10 +327,7 @@ impl IntoPipOptions for ResolverArgs {
         } = self;
 
         if !upgrade_group.is_empty() {
-            bail!(ArgumentError(format!(
-                "`{}` is not supported in `uv pip` commands",
-                "--upgrade-group".green()
-            )));
+            bail!(ArgumentError::UnsupportedInPip("--upgrade-group"));
         }
 
         Ok(PipOptions {
@@ -454,10 +493,7 @@ impl IntoPipOptions for ResolverInstallerArgs {
         } = self;
 
         if !upgrade_group.is_empty() {
-            bail!(ArgumentError(format!(
-                "`{}` is not supported in `uv pip` commands",
-                "--upgrade-group".green()
-            )));
+            bail!(ArgumentError::UnsupportedInPip("--upgrade-group"));
         }
 
         Ok(PipOptions {
@@ -573,7 +609,7 @@ impl IntoPipOptions for IndexArgs {
     fn into_pip_options(self, configured_indexes: &[Index]) -> anyhow::Result<PipOptions> {
         Ok(PipOptions::from(
             self.resolve(configured_indexes)?
-                .relative_to(&env::current_dir()?)?,
+                .relative_to(&uv_fs::current_dir()?)?,
         ))
     }
 }
@@ -629,7 +665,7 @@ pub(crate) fn upgrade_options(
         )?,
         ..ResolverInstallerOptions::default()
     }
-    .relative_to(&env::current_dir()?)?;
+    .relative_to(&uv_fs::current_dir()?)?;
 
     Ok((packages, exclude, options))
 }
@@ -768,6 +804,6 @@ pub(crate) fn resolver_installer_options(
         },
         torch_backend: None,
     }
-    .relative_to(&env::current_dir()?)
+    .relative_to(&uv_fs::current_dir()?)
     .map_err(Into::into)
 }

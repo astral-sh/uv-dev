@@ -1,0 +1,81 @@
+{
+  "$id": "tag:astral.sh,2026:uv/schema/pip-list/sha256/85fecf689b34ffee5e434861185b56011dcb856895b900a5ed7f899b09ccd481",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "uv pip list JSON report",
+  "description": "Installed distributions and their versions, including available updates when requested.",
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/Entry"
+  },
+  "$defs": {
+    "Entry": {
+      "description": "An entry in a JSON list of installed packages.",
+      "type": "object",
+      "properties": {
+        "editable_project_location": {
+          "type": "string"
+        },
+        "name": {
+          "$ref": "#/$defs/PackageName"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Latest"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "latest_filetype": false,
+            "latest_version": false
+          }
+        }
+      ],
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "FileType": {
+      "oneOf": [
+        {
+          "description": "A wheel distribution (i.e., a `.whl` file).",
+          "type": "string",
+          "const": "wheel"
+        },
+        {
+          "description": "A source distribution (e.g., a `.tar.gz` file).",
+          "type": "string",
+          "const": "sdist"
+        }
+      ]
+    },
+    "Latest": {
+      "description": "The latest version and the distribution providing it.",
+      "type": "object",
+      "properties": {
+        "latest_filetype": {
+          "$ref": "#/$defs/FileType"
+        },
+        "latest_version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "latest_version",
+        "latest_filetype"
+      ]
+    },
+    "PackageName": {
+      "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    }
+  }
+}

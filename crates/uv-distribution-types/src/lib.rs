@@ -84,12 +84,16 @@ pub use crate::index_entry::*;
 pub use crate::index_name::*;
 pub use crate::index_url::*;
 pub use crate::installed::*;
+pub use crate::installed_modules::*;
 pub use crate::minimum_libc_version::MinimumLibcVersion;
 pub use crate::origin::*;
 pub use crate::pip_index::*;
 pub use crate::proxy_index::*;
 pub use crate::requested::*;
 pub use crate::requirement::*;
+#[cfg(feature = "schemars")]
+pub use crate::requirement_report::omit_alternative;
+pub use crate::requirement_report::{LocalSourceLocation, RequirementReport};
 pub use crate::requires_python::*;
 pub use crate::resolution::*;
 pub use crate::resolution_recorder::*;
@@ -127,6 +131,7 @@ mod pip_index;
 mod proxy_index;
 mod requested;
 mod requirement;
+mod requirement_report;
 mod requires_python;
 mod resolution;
 mod resolution_recorder;
@@ -302,7 +307,7 @@ pub struct PathBuiltDist {
 }
 
 /// A built distribution (wheel) that exists in a Git repository.
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 pub struct GitPathBuiltDist {
     pub filename: WheelFilename,
     /// The URL without the revision and path fragment.
@@ -353,7 +358,7 @@ pub struct DirectUrlSourceDist {
 }
 
 /// A source distribution that exists at the root or in a subdirectory of a Git repository.
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 pub struct GitDirectorySourceDist {
     pub name: PackageName,
     /// The URL without the revision and subdirectory fragment.
@@ -366,7 +371,7 @@ pub struct GitDirectorySourceDist {
 
 /// A source distribution that exists in a local archive (e.g., a `.tar.gz` file) within a Git
 /// repository.
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 pub struct GitPathSourceDist {
     pub name: PackageName,
     /// The URL without the revision and subdirectory fragment.

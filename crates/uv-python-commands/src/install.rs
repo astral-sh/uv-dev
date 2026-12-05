@@ -6,15 +6,20 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Error, Result};
 use futures::{StreamExt, join};
-use indexmap::IndexSet;
+use indexmap::{IndexMap, IndexSet};
 use itertools::Itertools;
 use owo_colors::{AnsiColors, OwoColorize};
 use rustc_hash::{FxHashMap, FxHashSet};
 use tokio::sync::mpsc;
 use tracing::{debug, trace, warn};
 
+use crate::upgrade_report::{
+    ExecutableChange, InstallationAction, InstallationReport, UpgradeEntry, UpgradeError,
+    UpgradeInventory, request_label,
+};
 use uv_cache::Cache;
 use uv_client::BaseClientBuilder;
+use uv_configuration::ReportOutputFormat;
 use uv_configuration::{Concurrency, PythonUpgrade, PythonUpgradeSource};
 use uv_errors::{ErrorOptions, Hints, write_error_chain_with_options};
 use uv_fs::Simplified;
@@ -35,7 +40,7 @@ use uv_python_managed::{
 };
 use uv_python_types::{
     ArchRequest, ImplementationName, PythonArchitecture, PythonDownloadRequest, PythonDownloads,
-    PythonInstallationKey, PythonRequest, VersionRequest,
+    PythonInstallationKey, PythonInstallationMinorVersionKey, PythonRequest, VersionRequest,
 };
 use uv_settings::PythonInstallMirrors;
 use uv_shell::Shell;
@@ -43,7 +48,7 @@ use uv_trampoline_builder::{Launcher, LauncherKind};
 use uv_warnings::warn_user;
 
 use crate::{ChangeEvent, ChangeEventKind};
-use uv_command_support::{ExitStatus, Printer, UvError, conjunction, elapsed};
+use uv_command_support::{ExitStatus, Printer, ReportWriter, UvError, conjunction, elapsed};
 use uv_python_discovery::PythonDownloadReporter;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -56,25 +61,32 @@ struct InstallRequest<'a> {
     download: &'a ManagedPythonDownload,
 }
 
-impl<'a> InstallRequest<'a> {
-    fn new(
-        request: PythonRequest,
-        arch: Option<PythonArchitecture>,
-        download_list: &'a ManagedPythonDownloadList,
-    ) -> Result<Self> {
-        // Make sure the request is a valid download request and fill platform information
+/// A platform-specific selector can identify installed versions before the catalog is loaded.
+struct PreparedRequest {
+    request: PythonRequest,
+    download_request: PythonDownloadRequest,
+}
+
+impl PreparedRequest {
+    fn new(request: PythonRequest, arch: Option<PythonArchitecture>) -> Result<Self> {
         let download_request = PythonDownloadRequest::from_request(&request)
             .ok_or_else(|| {
                 anyhow::anyhow!(
                     "`{}` is not a valid Python download request; see `uv help python` for supported formats and `uv python list --only-downloads` for available versions",
-                    request.to_canonical_string()
+                    request_label(&request)
                 )
             })?
             .with_default_arch(arch.map(PythonArchitecture::into_inner))
             .fill()?;
 
-        // Find a matching download
-        let download = match download_list.find(&download_request) {
+        Ok(Self {
+            request,
+            download_request,
+        })
+    }
+
+    fn resolve(self, download_list: &ManagedPythonDownloadList) -> Result<InstallRequest<'_>> {
+        let download = match download_list.find(&self.download_request) {
             Ok(download) => download,
             Err(downloads::Error::NoDownloadFound(request))
                 if request.libc().is_some_and(Libc::is_musl)
@@ -89,13 +101,15 @@ impl<'a> InstallRequest<'a> {
             Err(err) => return Err(err.into()),
         };
 
-        Ok(Self {
-            request,
-            download_request,
+        Ok(InstallRequest {
+            request: self.request,
+            download_request: self.download_request,
             download,
         })
     }
+}
 
+impl InstallRequest<'_> {
     fn matches_installation(&self, installation: &ManagedPythonInstallation) -> bool {
         self.download_request.satisfied_by_key(installation.key())
     }
@@ -123,9 +137,34 @@ struct Changelog {
     installed: FxHashSet<PythonInstallationKey>,
     uninstalled: FxHashSet<PythonInstallationKey>,
     installed_executables: FxHashMap<PythonInstallationKey, FxHashSet<PathBuf>>,
+    report: Option<UpgradeChanges>,
+}
+
+#[derive(Debug, Default)]
+struct UpgradeChanges {
+    executables: BTreeMap<PathBuf, ExecutableHistory>,
+    /// Each selected installation finishes setup when its shared minor version link is handled.
+    minor_links: FxHashMap<PythonInstallationMinorVersionKey, Result<(), UpgradeError>>,
+}
+
+/// The initial owner and any direct write to a candidate launcher path.
+#[derive(Debug, Default)]
+struct ExecutableHistory {
+    before: Option<ManagedPythonInstallation>,
+    written_by: Option<PythonInstallationKey>,
 }
 
 impl Changelog {
+    fn record_executable_change(&mut self, path: &Path, owner: &ManagedPythonInstallation) {
+        if let Some(report) = &mut self.report {
+            report
+                .executables
+                .entry(path.to_path_buf())
+                .or_default()
+                .written_by = Some(owner.key().clone());
+        }
+    }
+
     fn events(&self) -> impl Iterator<Item = ChangeEvent> {
         let reinstalled = self
             .uninstalled
@@ -188,6 +227,7 @@ pub async fn install(
     targets: Vec<String>,
     reinstall: bool,
     upgrade: PythonUpgrade,
+    output_format: ReportOutputFormat,
     bin: Option<bool>,
     registry: Option<bool>,
     force: bool,
@@ -201,24 +241,41 @@ pub async fn install(
     concurrency: &Concurrency,
     cache: &Cache,
     preview: Preview,
-    printer: Printer,
+    writer: ReportWriter<'_>,
 ) -> Result<ExitStatus> {
+    let printer = writer.printer();
     let (sender, mut receiver) = mpsc::unbounded_channel();
+    let structured_output = matches!(
+        output_format,
+        ReportOutputFormat::Json | ReportOutputFormat::Jsonl
+    );
+    let mut report = structured_output.then(UpgradeInventory::default);
+    let mut compiler_failed_key = None;
+    let mut compiled = FxHashSet::default();
     let compiler = async {
         let mut total_files = 0;
         let mut total_elapsed = std::time::Duration::default();
         let mut total_skipped = 0;
         while let Some(installation) = receiver.recv().await {
-            if let Some((files, elapsed)) =
-                compile_stdlib_bytecode(&installation, concurrency, cache)
-                    .await
-                    .with_context(|| {
-                        format!(
-                            "Failed to bytecode-compile Python standard library for: {}",
-                            installation.key()
-                        )
-                    })?
-            {
+            let result = compile_stdlib_bytecode(&installation, concurrency, cache)
+                .await
+                .with_context(|| {
+                    format!(
+                        "Failed to bytecode-compile Python standard library for: {}",
+                        installation.key()
+                    )
+                });
+            let result = match result {
+                Ok(result) => result,
+                Err(err) => {
+                    compiler_failed_key = Some(installation.key().clone());
+                    return Err(err);
+                }
+            };
+            if structured_output {
+                compiled.insert(installation.key().clone());
+            }
+            if let Some((files, elapsed)) = result {
                 total_files += files;
                 total_elapsed += elapsed;
             } else {
@@ -234,6 +291,8 @@ pub async fn install(
         targets,
         reinstall,
         upgrade,
+        output_format,
+        &mut report,
         bin,
         registry,
         force,
@@ -251,6 +310,27 @@ pub async fn install(
     );
 
     let (installer_result, compiler_result) = join!(installer, compiler);
+
+    if let Some(mut report) = report {
+        if installer_result.is_err() {
+            report.errors.push(UpgradeError::Operation);
+        }
+        if compiler_result.is_err() {
+            // The first compiler error stops the worker with installations still in its queue.
+            for entry in &mut report.upgrades {
+                if let Some(selected) = &mut entry.selected
+                    && !compiled.contains(&selected.target.key)
+                {
+                    selected.completed = None;
+                }
+            }
+            if let Some(key) = compiler_failed_key.as_ref() {
+                report.fail_installation(key, UpgradeError::Bytecode);
+            }
+            report.errors.push(UpgradeError::Bytecode);
+        }
+        writer.write(&report.into_report())?;
+    }
 
     let (total_files, total_elapsed, total_skipped) = compiler_result?;
     if total_files > 0 {
@@ -292,6 +372,8 @@ async fn perform_install(
     targets: Vec<String>,
     reinstall: bool,
     upgrade: PythonUpgrade,
+    output_format: ReportOutputFormat,
+    report: &mut Option<UpgradeInventory>,
     bin: Option<bool>,
     registry: Option<bool>,
     force: bool,
@@ -309,6 +391,15 @@ async fn perform_install(
 ) -> Result<ExitStatus> {
     let start = std::time::Instant::now();
 
+    if matches!(output_format, ReportOutputFormat::Json)
+        && !preview.is_enabled(PreviewFeature::JsonOutput)
+    {
+        warn_user!(
+            "The `--output-format json` option is experimental and the schema may change without warning. Pass `--preview-features {}` to disable this warning.",
+            PreviewFeature::JsonOutput
+        );
+    }
+
     // TODO(zanieb): We should consider marking the Python installation as the default when
     // `--default` is used. It's not clear how this overlaps with a global Python pin, but I'd be
     // surprised if `uv python find` returned the "newest" Python version rather than the one I just
@@ -318,6 +409,14 @@ async fn perform_install(
             "The `--default` option is experimental and may change without warning. Pass `--preview-features {}` to disable this warning",
             PreviewFeature::PythonInstallDefault
         );
+    }
+
+    let mut targets = targets
+        .iter()
+        .map(|target| PythonRequest::parse(target))
+        .collect::<Vec<_>>();
+    if let Some(report) = report {
+        report.start_requests(&targets);
     }
 
     if default && targets.len() > 1 {
@@ -334,9 +433,55 @@ async fn perform_install(
         .inspect(|installation| trace!("Found existing installation {}", installation.key()))
         .collect();
 
-    // Resolve the requests
-    let mut is_default_install = false;
-    let mut is_unspecified_upgrade = false;
+    let is_unspecified_upgrade = targets.is_empty()
+        && matches!(
+            upgrade,
+            PythonUpgrade::Enabled(PythonUpgradeSource::Upgrade)
+        );
+    if is_unspecified_upgrade {
+        // Derive a minor version request from each installation. Stable and pre-release
+        // installations can share a selector while using different download policies.
+        let mut minor_version_requests = IndexMap::<PythonDownloadRequest, Vec<_>>::new();
+        for installation in &existing_installations {
+            let mut request = PythonDownloadRequest::from(installation);
+            // We should always have a version in the request from an existing installation
+            let version = request.take_version().unwrap();
+            // Drop the patch and prerelease parts from the request
+            request = request.with_version(version.only_minor());
+            let from = minor_version_requests.entry(request).or_default();
+            if report.is_some() {
+                from.push(installation.into());
+            }
+        }
+        for (request, from) in minor_version_requests {
+            let request = PythonRequest::Key(request);
+            if let Some(report) = report {
+                report.upgrades.push(UpgradeEntry::pending(&request, from));
+            }
+            targets.push(request);
+        }
+    }
+
+    let prepare_requests = |targets: Vec<PythonRequest>, report: Option<&mut UpgradeInventory>| {
+        // Report selector errors in input order after loading the catalog.
+        let requests = targets
+            .into_iter()
+            .map(|request| PreparedRequest::new(request, python_arch))
+            .collect::<Vec<_>>();
+        if let Some(report) = report
+            && !is_unspecified_upgrade
+        {
+            for (entry, request) in report.upgrades.iter_mut().zip(&requests) {
+                if let Ok(request) = request {
+                    entry.from =
+                        previous_installations(&request.download_request, &existing_installations);
+                }
+            }
+        }
+        requests
+    };
+    let mut requests = prepare_requests(targets, report.as_mut());
+
     let retry_policy = client_builder.retry_policy();
     let download_list = ManagedPythonDownloadList::new(
         &client_builder,
@@ -347,67 +492,66 @@ async fn perform_install(
     // Python downloads are performing their own retries to catch stream errors, disable the
     // default retries to avoid the middleware from performing uncontrolled retries.
     let client = client_builder.retries(0).build()?;
+    let mut is_default_install = false;
     // TODO(zanieb): We use this variable to special-case .python-version files, but it'd be nice to
     // have generalized request source tracking instead
     let mut is_from_python_version_file = false;
-    let requests: Vec<_> = if targets.is_empty() {
-        if matches!(
-            upgrade,
-            PythonUpgrade::Enabled(PythonUpgradeSource::Upgrade)
-        ) {
-            is_unspecified_upgrade = true;
-            // On upgrade, derive requests for all of the existing installations
-            let mut minor_version_requests = IndexSet::<InstallRequest>::default();
-            for installation in &existing_installations {
-                let mut request = PythonDownloadRequest::from(installation);
-                // We should always have a version in the request from an existing installation
-                let version = request.take_version().unwrap();
-                // Drop the patch and prerelease parts from the request
-                request = request.with_version(version.only_minor());
-                let install_request =
-                    InstallRequest::new(PythonRequest::Key(request), python_arch, &download_list)?;
-                minor_version_requests.insert(install_request);
-            }
-            minor_version_requests.into_iter().collect::<Vec<_>>()
-        } else {
-            PythonVersionFile::discover(
-                project_dir,
-                &VersionFileDiscoveryOptions::default()
-                    .with_config_discovery(config_discovery)
-                    .with_preference(VersionFilePreference::Versions),
-            )
-            .await?
-            .inspect(|file| {
-                debug!(
-                    "Found Python version file at: {}",
-                    file.path().user_display()
-                );
-            })
-            .map(PythonVersionFile::into_versions)
-            .inspect(|_| is_from_python_version_file = true)
-            .unwrap_or_else(|| {
-                // If no version file is found and no requests were made
-                // TODO(zanieb): We should consider differentiating between a global Python version
-                // file here, allowing a request from there to enable `is_default_install`.
-                is_default_install = true;
-                vec![if reinstall {
-                    // On bare `--reinstall`, reinstall all Python versions
-                    PythonRequest::Any
-                } else {
-                    PythonRequest::Default
-                }]
-            })
-            .into_iter()
-            .map(|request| InstallRequest::new(request, python_arch, &download_list))
-            .collect::<Result<Vec<_>>>()?
+    if requests.is_empty() && !is_unspecified_upgrade {
+        let targets = PythonVersionFile::discover(
+            project_dir,
+            &VersionFileDiscoveryOptions::default()
+                .with_config_discovery(config_discovery)
+                .with_preference(VersionFilePreference::Versions),
+        )
+        .await?
+        .inspect(|file| {
+            debug!(
+                "Found Python version file at: {}",
+                file.path().user_display()
+            );
+        })
+        .map(PythonVersionFile::into_versions)
+        .inspect(|_| is_from_python_version_file = true)
+        .unwrap_or_else(|| {
+            // If no version file is found and no requests were made
+            // TODO(zanieb): We should consider differentiating between a global Python version
+            // file here, allowing a request from there to enable `is_default_install`.
+            is_default_install = true;
+            vec![if reinstall {
+                // On bare `--reinstall`, reinstall all Python versions
+                PythonRequest::Any
+            } else {
+                PythonRequest::Default
+            }]
+        });
+        if let Some(report) = report {
+            report.start_requests(&targets);
         }
-    } else {
-        targets
-            .iter()
-            .map(|target| PythonRequest::parse(target.as_str()))
-            .map(|request| InstallRequest::new(request, python_arch, &download_list))
-            .collect::<Result<Vec<_>>>()?
-    };
+        requests = prepare_requests(targets, report.as_mut());
+    }
+
+    let requests = requests
+        .into_iter()
+        .enumerate()
+        .map(|(index, request)| {
+            request
+                .and_then(|request| request.resolve(&download_list))
+                .inspect(|request| {
+                    if let Some(report) = report
+                        && !(reinstall && matches!(request.request, PythonRequest::Any))
+                    {
+                        report.upgrades[index]
+                            .select(request.download.key(), request.download.build());
+                    }
+                })
+                .map_err(|error| {
+                    if let Some(report) = report {
+                        report.fail_request(index, UpgradeError::Resolve);
+                    }
+                    UvError::argument(error)
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
 
     if requests.is_empty() {
         match upgrade {
@@ -442,9 +586,12 @@ async fn perform_install(
         .collect::<IndexSet<_>>();
 
     if let PythonUpgrade::Enabled(source) = upgrade {
-        if let Some(request) = requests.iter().find(|request| {
+        if let Some((index, request)) = requests.iter().enumerate().find(|(_, request)| {
             request.request.includes_patch() || request.request.includes_prerelease()
         }) {
+            if let Some(report) = report {
+                report.fail_request(index, UpgradeError::InvalidRequest);
+            }
             return Err(UvError::user(InvalidUpgradeRequestError {
                 command: source,
                 request: request.request.to_canonical_string().into_owned(),
@@ -455,15 +602,20 @@ async fn perform_install(
     }
 
     // Find requests that are already satisfied
-    let mut changelog = Changelog::default();
+    let mut changelog = Changelog {
+        report: report.as_ref().map(|_| UpgradeChanges::default()),
+        ..Changelog::default()
+    };
+    let mut unresolved_reinstalls = Vec::new();
     let (satisfied, unsatisfied): (Vec<_>, Vec<_>) = if reinstall {
         // In the reinstall case, we want to iterate over all matching installations instead of
         // stopping at the first match.
 
-        let mut unsatisfied: Vec<Cow<InstallRequest>> =
+        // Keep each resolved operation paired with its originating request for reporting.
+        let mut unsatisfied: Vec<(usize, Cow<InstallRequest>)> =
             Vec::with_capacity(existing_installations.len() + requests.len());
 
-        for request in &requests {
+        for (request_index, request) in requests.iter().enumerate() {
             let mut matching_installations = existing_installations
                 .iter()
                 .filter(|installation| request.matches_installation(installation))
@@ -471,7 +623,7 @@ async fn perform_install(
 
             if matching_installations.peek().is_none() {
                 debug!("No installation found for request `{}`", request);
-                unsatisfied.push(Cow::Borrowed(request));
+                unsatisfied.push((request_index, Cow::Borrowed(request)));
             }
 
             for installation in matching_installations {
@@ -482,23 +634,30 @@ async fn perform_install(
                 {
                     // An upgrade must reinstall the latest patch, not every matching patch.
                     debug!("Will reinstall the latest patch for `{}`", request);
-                    unsatisfied.push(Cow::Borrowed(request));
+                    unsatisfied.push((request_index, Cow::Borrowed(request)));
                     break;
                 }
 
                 // Construct an install request matching the existing installation.
-                match InstallRequest::new(
-                    PythonRequest::Key(installation.into()),
-                    python_arch,
-                    &download_list,
-                ) {
+                match PreparedRequest::new(PythonRequest::Key(installation.into()), python_arch)
+                    .and_then(|request| request.resolve(&download_list))
+                {
                     Ok(request) => {
                         debug!("Will reinstall `{}`", installation.key());
-                        unsatisfied.push(Cow::Owned(request));
+                        unsatisfied.push((request_index, Cow::Owned(request)));
                     }
                     Err(err) => {
-                        // This shouldn't really happen, but maybe a new version of uv dropped
-                        // support for a key we previously supported.
+                        // The catalog may have dropped an installed key. Include the failed
+                        // expansion alongside any other installations selected for this request.
+                        if report.is_some() {
+                            let mut entry = UpgradeEntry::pending(
+                                request.python_request(),
+                                vec![installation.into()],
+                            );
+                            entry.select(installation.key(), None);
+                            entry.errors.push(UpgradeError::Resolve);
+                            unresolved_reinstalls.push(entry);
+                        }
                         warn_user!(
                             "Failed to create reinstall request for existing installation `{}`: {err}",
                             installation.key().green()
@@ -513,7 +672,7 @@ async fn perform_install(
         let mut satisfied = Vec::new();
         let mut unsatisfied = Vec::new();
 
-        for request in &requests {
+        for (request_index, request) in requests.iter().enumerate() {
             if matches!(upgrade, PythonUpgrade::Enabled(_)) {
                 // If this is an upgrade, the requested version is a minor version but the
                 // requested download is the highest patch for that minor version. We need to
@@ -532,11 +691,11 @@ async fn perform_install(
                             installation.key()
                         );
                         changelog.existing.insert(installation.key().clone());
-                        unsatisfied.push(Cow::Borrowed(request));
+                        unsatisfied.push((request_index, Cow::Borrowed(request)));
                     }
                 } else {
                     debug!("No installation found for request `{}`", request);
-                    unsatisfied.push(Cow::Borrowed(request));
+                    unsatisfied.push((request_index, Cow::Borrowed(request)));
                 }
             } else if let Some(installation) = existing_installations
                 .iter()
@@ -546,12 +705,40 @@ async fn perform_install(
                 satisfied.push(installation);
             } else {
                 debug!("No installation found for request `{}`", request);
-                unsatisfied.push(Cow::Borrowed(request));
+                unsatisfied.push((request_index, Cow::Borrowed(request)));
             }
         }
 
         (satisfied, unsatisfied)
     };
+
+    if let Some(report) = report {
+        if is_unspecified_upgrade {
+            // A bare upgrade can select the same download via both stable and pre-release
+            // policies. Report one operation with all of its originating installations.
+            let mut selected: IndexMap<_, UpgradeEntry> = IndexMap::new();
+            for (request, entry) in requests.iter().zip(std::mem::take(&mut report.upgrades)) {
+                let key = request.download.key();
+                if let Some(first) = selected.get_mut(key) {
+                    first.from.extend(entry.from);
+                } else {
+                    selected.insert(key, entry);
+                }
+            }
+            report.upgrades = selected.into_values().collect();
+        } else if reinstall {
+            report.upgrades = expand_reinstall_requests(
+                &requests,
+                std::mem::take(&mut report.upgrades),
+                &unsatisfied,
+                &existing_installations,
+            );
+        }
+        report.upgrades.extend(unresolved_reinstalls);
+        for installation in &satisfied {
+            report.record_installation(installation);
+        }
+    }
 
     // For all satisfied installs, bytecode compile them now before any future
     // early return.
@@ -571,12 +758,58 @@ async fn perform_install(
     if matches!(python_downloads, PythonDownloads::Never) && !unsatisfied.is_empty() {
         let message = "Python downloads are not allowed (`python-downloads = \"never\"`). Change to `python-downloads = \"manual\"` to allow explicit installs.";
         printer.write_error_message(message)?;
+        if let Some(report) = report.as_mut() {
+            for (_, request) in &unsatisfied {
+                report.fail_installation(request.download.key(), UpgradeError::DownloadsDisabled);
+            }
+        }
         return Ok(ExitStatus::Failure);
+    }
+
+    // TODO(zanieb): We want more feedback on the `is_default_install` behavior before stabilizing
+    // it. In particular, it may be confusing because it does not apply when versions are loaded
+    // from a `.python-version` file.
+    let should_create_default_links =
+        default || (is_default_install && preview.is_enabled(PreviewFeature::PythonInstallDefault));
+
+    // Capture existing executable targets under the install lock. A download can
+    // repair a dangling link or replace its target with a different build.
+    // Surface bin directory errors when setting up the executables.
+    let bin_dir = (bin != Some(false)).then(python_executable_dir);
+    if let (Some(report), Some(changes), Some(Ok(bin))) =
+        (report.as_ref(), &mut changelog.report, &bin_dir)
+    {
+        let owner = executable_owners(existing_installations.iter());
+        changes.executables = report
+            .upgrades
+            .iter()
+            .filter_map(UpgradeEntry::selected_key)
+            // Finalization also handles minor-version links for other installed versions.
+            .chain(
+                existing_installations
+                    .iter()
+                    .map(ManagedPythonInstallation::key),
+            )
+            // Existing default aliases can follow the shared minor-version link.
+            .flat_map(|key| executable_paths(key, bin, true))
+            .unique()
+            .map(|path| {
+                let before = owner(&path).cloned();
+                (
+                    path,
+                    ExecutableHistory {
+                        before,
+                        written_by: None,
+                    },
+                )
+            })
+            .collect();
     }
 
     // Find downloads for the requests
     let downloads = unsatisfied
         .iter()
+        .map(|(_, request)| request)
         .inspect(|request| {
             debug!(
                 "Found download `{}` for request `{}`",
@@ -623,12 +856,17 @@ async fn perform_install(
                     DownloadResult::Fetched(path) => path,
                 };
 
-                let installation = ManagedPythonInstallation::new(path, download)?;
-                if let Some(ref sender) = bytecode_compilation_sender {
-                    sender
-                        .send(installation.clone())
-                        .map_err(|err| anyhow::anyhow!(err))?;
-                }
+                let installation =
+                    ManagedPythonInstallation::new(path, download).inspect_err(|_| {
+                        if let Some(report) = report.as_mut() {
+                            report.fail_installation(download.key(), UpgradeError::Finalize);
+                        }
+                    })?;
+                record_downloaded_installation(
+                    report,
+                    bytecode_compilation_sender.as_ref(),
+                    &installation,
+                )?;
                 changelog.installed.insert(installation.key().clone());
                 for request in &requests {
                     // Take note of which installations satisfied which requests
@@ -645,6 +883,9 @@ async fn perform_install(
                 downloaded.push(installation.clone());
             }
             Err(err) => {
+                if let Some(report) = report.as_mut() {
+                    report.fail_installation(download.key(), UpgradeError::Download);
+                }
                 errors.push((
                     InstallErrorKind::DownloadUnpack,
                     download.key().clone(),
@@ -654,21 +895,34 @@ async fn perform_install(
         }
     }
 
-    let bin_dir = if matches!(bin, Some(false)) {
-        None
-    } else {
-        Some(python_executable_dir()?)
-    };
-
     let installations: Vec<_> = downloaded.iter().chain(satisfied.iter().copied()).collect();
+    let bin_dir = bin_dir.transpose()?;
 
     // Ensure that the installations are _complete_ for both downloaded installations and existing
     // installations that match the request
     for installation in &installations {
-        installation.ensure_externally_managed().await?;
-        installation.ensure_sysconfig_patched().await?;
-        installation.ensure_canonical_executables().await?;
-        installation.ensure_build_file().await?;
+        let finalize = async {
+            installation.ensure_externally_managed().await?;
+            installation.ensure_sysconfig_patched().await?;
+            installation.ensure_canonical_executables().await?;
+            installation.ensure_build_file().await?;
+            Ok::<(), anyhow::Error>(())
+        }
+        .await;
+        if let Err(error) = finalize {
+            if let Some(report) = report.as_mut() {
+                finish_upgrade_report(
+                    report,
+                    &existing_installations,
+                    &installations,
+                    &downloaded,
+                    &changelog,
+                    &errors,
+                );
+                report.fail_installation(installation.key(), UpgradeError::Finalize);
+            }
+            return Err(error);
+        }
         if let Err(e) = installation.ensure_dylib_patched() {
             e.warn_user(installation);
         }
@@ -689,12 +943,11 @@ async fn perform_install(
                     upgrade,
                     PythonUpgrade::Enabled(PythonUpgradeSource::Upgrade)
                 ),
-                is_default_install,
+                should_create_default_links,
                 &existing_installations,
                 &installations,
                 &mut changelog,
                 &mut errors,
-                preview,
             );
         }
 
@@ -722,8 +975,36 @@ async fn perform_install(
             .chain(existing_installations.iter()),
     );
 
-    for installation in minor_versions.values() {
-        installation.ensure_minor_version_link().await?;
+    let mut link_error = None;
+    for (minor_key, installation) in minor_versions {
+        let result = installation.ensure_minor_version_link().await;
+        if let Some(changes) = &mut changelog.report {
+            changes.minor_links.insert(
+                minor_key,
+                result
+                    .as_ref()
+                    .copied()
+                    .map_err(|_| UpgradeError::MinorVersionLink),
+            );
+        }
+        if let Err(error) = result {
+            link_error = Some(error);
+            break;
+        }
+    }
+    if let Some(report) = report.as_mut() {
+        finish_upgrade_report(
+            report,
+            &existing_installations,
+            &installations,
+            &downloaded,
+            &changelog,
+            &errors,
+        );
+    }
+
+    if let Some(error) = link_error {
+        return Err(error.into());
     }
 
     if changelog.installed.is_empty() && errors.is_empty() {
@@ -961,6 +1242,179 @@ async fn perform_install(
     Ok(ExitStatus::Success)
 }
 
+fn record_downloaded_installation(
+    report: &mut Option<UpgradeInventory>,
+    bytecode_sender: Option<&mpsc::UnboundedSender<ManagedPythonInstallation>>,
+    installation: &ManagedPythonInstallation,
+) -> Result<()> {
+    if let Some(report) = report.as_mut() {
+        report.record_installation(installation);
+    }
+    if let Some(sender) = bytecode_sender {
+        sender
+            .send(installation.clone())
+            .map_err(|err| anyhow::anyhow!(err))?;
+    }
+    Ok(())
+}
+
+fn previous_installations(
+    request: &PythonDownloadRequest,
+    before: &[ManagedPythonInstallation],
+) -> Vec<InstallationReport> {
+    // A minor version request can reinstall a pre-release or upgrade it to a stable release.
+    let previous = request.clone().with_prereleases(true);
+    before
+        .iter()
+        .filter(|installation| previous.satisfied_by_key(installation.key()))
+        .map(InstallationReport::from)
+        .collect()
+}
+
+/// Expand `--reinstall any` into the exact-key operations selected by the installer.
+fn expand_reinstall_requests(
+    requests: &[InstallRequest<'_>],
+    pending: Vec<UpgradeEntry>,
+    unsatisfied: &[(usize, Cow<'_, InstallRequest<'_>>)],
+    before: &[ManagedPythonInstallation],
+) -> Vec<UpgradeEntry> {
+    let mut entries = Vec::new();
+    for (index, (request, entry)) in requests.iter().zip(pending).enumerate() {
+        if !matches!(request.request, PythonRequest::Any) {
+            entries.push(entry);
+            continue;
+        }
+        for resolved in unsatisfied
+            .iter()
+            .filter(|(origin, _)| *origin == index)
+            .map(|(_, resolved)| resolved)
+            .unique_by(|resolved| resolved.download.key())
+        {
+            let mut entry = UpgradeEntry::pending(
+                &request.request,
+                previous_installations(&resolved.download_request, before),
+            );
+            entry.select(resolved.download.key(), resolved.download.build());
+            entries.push(entry);
+        }
+    }
+    entries
+}
+
+/// Capture finalized installations and executable changes while holding the install lock.
+fn finish_upgrade_report(
+    report: &mut UpgradeInventory,
+    before: &[ManagedPythonInstallation],
+    available: &[&ManagedPythonInstallation],
+    downloaded: &[ManagedPythonInstallation],
+    changelog: &Changelog,
+    errors: &[(InstallErrorKind, PythonInstallationKey, Error)],
+) {
+    let selected = report
+        .upgrades
+        .iter()
+        .filter_map(UpgradeEntry::selected_key)
+        .collect::<FxHashSet<_>>();
+
+    // Finalization points each minor-version link at the highest installed patch, which can be
+    // newer than every selected patch (e.g., an installed prerelease after a stable request).
+    // Attribute an indirect repair in that family to its highest selected patch.
+    let selected_for_minor = |installation: &ManagedPythonInstallation| {
+        selected
+            .iter()
+            .copied()
+            .filter(|key| {
+                PythonInstallationMinorVersionKey::ref_cast(key) == installation.minor_version_key()
+            })
+            .max()
+    };
+    let mut executable_changes = FxHashMap::default();
+    if let Some(changes) = &changelog.report {
+        let owner = executable_owners(before.iter().chain(available.iter().copied()));
+        for (path, history) in &changes.executables {
+            let target = owner(path);
+            let previous_key = history.before.as_ref().map(ManagedPythonInstallation::key);
+            let target_key = target.map(ManagedPythonInstallation::key);
+            if history.written_by.is_none() && previous_key == target_key {
+                continue;
+            }
+            let request = target_key
+                .filter(|key| selected.contains(key))
+                .or_else(|| {
+                    history
+                        .written_by
+                        .as_ref()
+                        .filter(|key| selected.contains(key))
+                })
+                .or_else(|| target.and_then(selected_for_minor))
+                .or_else(|| history.before.as_ref().and_then(selected_for_minor));
+            let change = ExecutableChange {
+                path: path.as_path().into(),
+                from: history.before.as_ref().map(InstallationReport::from),
+                to: target.map(InstallationReport::from),
+            };
+            if let Some(key) = request {
+                executable_changes
+                    .entry(key.clone())
+                    .or_insert_with(Vec::new)
+                    .push(change);
+            } else {
+                report.additional_executables.push(change);
+            }
+        }
+    }
+    for (kind, key, _) in errors {
+        match kind {
+            InstallErrorKind::DownloadUnpack => {} // Recorded as each download returned.
+            InstallErrorKind::Bin => report.fail_installation(key, UpgradeError::Executable),
+            InstallErrorKind::Registry => report.fail_installation(key, UpgradeError::Registry),
+        }
+    }
+    for entry in &mut report.upgrades {
+        let Some(selected) = &mut entry.selected else {
+            continue;
+        };
+        let key = &selected.target.key;
+        entry.executables = executable_changes.get(key).cloned().unwrap_or_default();
+        let Some(installation) = available
+            .iter()
+            .find(|installation| installation.key() == key)
+        else {
+            continue;
+        };
+        let link = changelog
+            .report
+            .as_ref()
+            .and_then(|changes| changes.minor_links.get(installation.minor_version_key()));
+        match link {
+            Some(Ok(())) => {
+                selected.completed = Some(
+                    if downloaded
+                        .iter()
+                        .any(|installation| installation.key() == key)
+                    {
+                        InstallationAction::Downloaded
+                    } else {
+                        InstallationAction::Reused
+                    },
+                );
+            }
+            Some(Err(error)) => entry.errors.push(*error),
+            None => {}
+        }
+    }
+}
+
+fn executable_paths(
+    key: &PythonInstallationKey,
+    bin: &Path,
+    include_default_aliases: bool,
+) -> impl Iterator<Item = PathBuf> {
+    std::iter::once(bin.join(key.executable_name_minor()))
+        .chain(include_default_aliases.then(|| bin.join(key.executable_name_major())))
+        .chain(include_default_aliases.then(|| bin.join(key.executable_name())))
+}
+
 /// Link the binaries of a managed Python installation to the bin directory.
 ///
 /// This function is fallible, but errors are pushed to `errors` instead of being thrown.
@@ -973,33 +1427,15 @@ fn create_bin_links(
     default: bool,
     upgradeable: bool,
     upgrade: bool,
-    is_default_install: bool,
+    should_create_default_links: bool,
     existing_installations: &[ManagedPythonInstallation],
     installations: &[&ManagedPythonInstallation],
     changelog: &mut Changelog,
     errors: &mut Vec<(InstallErrorKind, PythonInstallationKey, Error)>,
-    preview: Preview,
 ) {
-    // TODO(zanieb): We want more feedback on the `is_default_install` behavior before stabilizing
-    // it. In particular, it may be confusing because it does not apply when versions are loaded
-    // from a `.python-version` file.
-    let should_create_default_links =
-        default || (is_default_install && preview.is_enabled(PreviewFeature::PythonInstallDefault));
-
-    let targets = if should_create_default_links {
-        vec![
-            installation.key().executable_name_minor(),
-            installation.key().executable_name_major(),
-            installation.key().executable_name(),
-        ]
-    } else {
-        vec![installation.key().executable_name_minor()]
-    };
-
     let mut existing_unmanaged = Vec::new();
 
-    for target in targets {
-        let target = bin.join(target);
+    for target in executable_paths(installation.key(), bin, should_create_default_links) {
         if upgrade && !target.try_exists().unwrap_or_default() {
             continue;
         }
@@ -1017,6 +1453,8 @@ fn create_bin_links(
 
         match create_link_to_executable(&target, PythonExecutable::console(&executable)) {
             Ok(()) => {
+                changelog.record_executable_change(&target, installation);
+
                 debug!(
                     "Installed executable at `{}` for {}",
                     target.simplified_display(),
@@ -1157,6 +1595,9 @@ fn create_bin_links(
                     continue;
                 }
 
+                // The removal is a completed change even if creating the new link fails.
+                changelog.record_executable_change(&target, installation);
+
                 if let Some(existing) = existing {
                     // Ensure we do not report installation of this executable for an existing
                     // key if we undo it
@@ -1173,10 +1614,10 @@ fn create_bin_links(
                     errors.push((
                         InstallErrorKind::Bin,
                         installation.key().clone(),
-                        anyhow::anyhow!(
-                            "Failed to create link at `{}`: {err}",
+                        Error::new(err).context(format!(
+                            "Failed to create link at `{}`",
                             target.simplified_display()
-                        ),
+                        )),
                     ));
                     continue;
                 }
@@ -1334,6 +1775,20 @@ fn warn_if_not_on_path(bin: &Path) {
     }
 }
 
+/// Index the resolved interpreters at one point in the upgrade. The installation directory
+/// itself can be a symlink or junction. Later entries take precedence after a reinstall.
+fn executable_owners<'a>(
+    installations: impl Iterator<Item = &'a ManagedPythonInstallation>,
+) -> impl Fn(&Path) -> Option<&'a ManagedPythonInstallation> {
+    let owners: FxHashMap<_, _> = installations
+        .filter_map(|installation| {
+            let path = dunce::canonicalize(installation.executable(false)).ok()?;
+            Some((path, installation))
+        })
+        .collect();
+    move |path| owners.get(&bin_link_target(path)?).copied()
+}
+
 /// Find the [`ManagedPythonInstallation`] corresponding to an executable link installed at the
 /// given path, if any.
 ///
@@ -1342,21 +1797,22 @@ fn find_matching_bin_link<'a>(
     mut installations: impl Iterator<Item = &'a ManagedPythonInstallation>,
     path: &Path,
 ) -> Option<&'a ManagedPythonInstallation> {
+    let target = bin_link_target(path)?;
+    installations.find(|installation| installation.executable(false) == target)
+}
+
+fn bin_link_target(path: &Path) -> Option<PathBuf> {
     if cfg!(unix) {
         if !path.is_symlink() {
             return None;
         }
-        let target = fs_err::canonicalize(path).ok()?;
-
-        installations.find(|installation| installation.executable(false) == target)
+        fs_err::canonicalize(path).ok()
     } else if cfg!(windows) {
         let launcher = Launcher::try_from_path(path).ok()??;
         if !matches!(launcher.kind, LauncherKind::Python) {
             return None;
         }
-        let target = dunce::canonicalize(launcher.python_path).ok()?;
-
-        installations.find(|installation| installation.executable(false) == target)
+        dunce::canonicalize(launcher.python_path).ok()
     } else {
         unreachable!("Only Unix and Windows are supported")
     }

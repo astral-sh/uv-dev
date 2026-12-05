@@ -1,19 +1,54 @@
 use std::borrow::Cow;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf, Prefix};
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
 use either::Either;
 use path_slash::PathExt;
 
-/// The current working directory.
-#[expect(clippy::print_stderr)]
-pub static CWD: LazyLock<PathBuf> = LazyLock::new(|| {
-    std::env::current_dir().unwrap_or_else(|_e| {
-        eprintln!("Current directory does not exist");
-        std::process::exit(1);
-    })
-});
+/// Context attached to the I/O error from a failed working directory lookup.
+#[derive(Debug, thiserror::Error)]
+#[error("Failed to determine the current working directory")]
+pub struct WorkingDirectoryError(#[source] std::io::Error);
+
+/// Look up the current working directory without caching it.
+pub fn current_dir() -> std::io::Result<PathBuf> {
+    std::env::current_dir()
+        .map_err(|err| std::io::Error::new(err.kind(), WorkingDirectoryError(err)))
+}
+
+/// Return the working directory, caching the first successful lookup.
+pub fn cwd() -> std::io::Result<&'static Path> {
+    static CWD: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(path) = CWD.get() {
+        return Ok(path);
+    }
+    let path = current_dir()?;
+    Ok(CWD.get_or_init(|| path))
+}
+
+/// Return the parent of the given file, defaulting to the working directory.
+pub fn parent_or_cwd(file: Option<&Path>) -> std::io::Result<&Path> {
+    if let Some(parent) = file.and_then(Path::parent) {
+        Ok(parent)
+    } else {
+        cwd()
+    }
+}
+
+/// Resolve a relative path against the cached working directory.
+pub fn absolute_path(path: &Path) -> std::io::Result<PathBuf> {
+    if path.is_absolute() {
+        Ok(path.to_path_buf())
+    } else {
+        Ok(cwd()?.join(path))
+    }
+}
+
+/// Display paths relative to the working directory when it exists below the filesystem root.
+fn display_cwd() -> Option<&'static Path> {
+    cwd().ok().filter(|path| path.parent().is_some())
+}
 
 pub trait Simplified {
     /// Simplify a [`Path`].
@@ -63,14 +98,13 @@ impl<T: AsRef<Path>> Simplified for T {
     fn user_display(&self) -> impl std::fmt::Display {
         let path = dunce::simplified(self.as_ref());
 
-        // If current working directory is root, display the path as-is.
-        if CWD.ancestors().nth(1).is_none() {
+        let Some(cwd) = display_cwd() else {
             return path.display();
-        }
+        };
 
         // Attempt to strip the current working directory, then the canonicalized current working
         // directory, in case they differ.
-        let path = path.strip_prefix(CWD.simplified()).unwrap_or(path);
+        let path = path.strip_prefix(cwd.simplified()).unwrap_or(path);
 
         if path.as_os_str() == "" {
             // Avoid printing an empty string for the current directory
@@ -83,16 +117,15 @@ impl<T: AsRef<Path>> Simplified for T {
     fn user_display_from(&self, base: impl AsRef<Path>) -> impl std::fmt::Display {
         let path = dunce::simplified(self.as_ref());
 
-        // If current working directory is root, display the path as-is.
-        if CWD.ancestors().nth(1).is_none() {
+        let Some(cwd) = display_cwd() else {
             return path.display();
-        }
+        };
 
         // Attempt to strip the base, then the current working directory, then the canonicalized
         // current working directory, in case they differ.
         let path = path
             .strip_prefix(base.as_ref())
-            .unwrap_or_else(|_| path.strip_prefix(CWD.simplified()).unwrap_or(path));
+            .unwrap_or_else(|_| path.strip_prefix(cwd.simplified()).unwrap_or(path));
 
         if path.as_os_str() == "" {
             // Avoid printing an empty string for the current directory
@@ -107,7 +140,10 @@ impl<T: AsRef<Path>> Simplified for T {
 
         // Attempt to strip the current working directory, then the canonicalized current working
         // directory, in case they differ.
-        let path = path.strip_prefix(CWD.simplified()).unwrap_or(path);
+        let path = cwd()
+            .ok()
+            .and_then(|cwd| path.strip_prefix(cwd.simplified()).ok())
+            .unwrap_or(path);
 
         // Use a portable representation for relative paths.
         path.to_slash()
@@ -473,7 +509,10 @@ pub fn verbatim_path(path: &Path) -> Cow<'_, Path> {
     // std::path::absolute calls GetFullPathNameW which defeats the purpose of this function
     // as it results in Win32 default path normalization.
     let resolved_path = if path.is_relative() {
-        Cow::Owned(CWD.join(path))
+        let Ok(cwd) = cwd() else {
+            return Cow::Borrowed(path);
+        };
+        Cow::Owned(cwd.join(path))
     } else {
         Cow::Borrowed(path)
     };
@@ -546,7 +585,7 @@ pub fn verbatim_path(path: &Path) -> Cow<'_, Path> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortablePath<'a>(&'a Path);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PortablePathBuf(Box<Path>);
 
 #[cfg(feature = "schemars")]
@@ -895,17 +934,29 @@ mod tests {
     }
 
     #[cfg(windows)]
-    #[test_case(r".\path\to\.\logging.", CWD.as_path(); "relative_with_dot")]
-    #[test_case(r"path\to\..\to\logging.", CWD.as_path(); "relative_with_parent")]
-    #[test_case(r"./path/to/logging.", CWD.as_path(); "relative_with_forward_slashes")]
+    #[test_case(r".\path\to\.\logging.", false; "relative_with_dot")]
+    #[test_case(r"path\to\..\to\logging.", false; "relative_with_parent")]
+    #[test_case(r"./path/to/logging.", false; "relative_with_forward_slashes")]
     #[test_case(
         r"\path\to\logging.",
-        Path::new(CWD.components().next().expect("expected a drive letter prefix").as_os_str());
+        true;
         "root_relative"
     )]
-    fn test_verbatim_relative_path(input: &str, base: &Path) {
+    fn test_verbatim_relative_path(input: &str, root_relative: bool) -> std::io::Result<()> {
+        let cwd = cwd()?;
+        let base = if root_relative {
+            Path::new(
+                cwd.components()
+                    .next()
+                    .expect("expected a drive letter prefix")
+                    .as_os_str(),
+            )
+        } else {
+            cwd
+        };
         let expected = format!(r"\\?\{}\path\to\logging.", base.simplified_display());
         assert_eq!(verbatim_path(Path::new(input)), Path::new(&expected));
+        Ok(())
     }
 
     #[cfg(unix)]

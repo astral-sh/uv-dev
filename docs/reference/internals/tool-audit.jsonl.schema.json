@@ -1,0 +1,1159 @@
+{
+  "$id": "tag:astral.sh,2026:uv/schema/tool-audit.jsonl/sha256/0e5bc2516f2d33e30ce6a63a69f122a2d1f39002b9537a7b00589e6dd5b66f28",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "uv tool audit JSONL record",
+  "description": "A progress update or terminal result from uv tool audit. The data field contains the command's JSON report when available.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/JsonlProgressEvent"
+    },
+    {
+      "$ref": "#/$defs/JsonlResult"
+    }
+  ],
+  "$defs": {
+    "AdverseStatus": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/PackageName"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "status",
+        "reason"
+      ]
+    },
+    "CommandFailure": {
+      "description": "The failure category and context recovered from typed errors.",
+      "type": "object",
+      "properties": {
+        "message": {
+          "description": "A summary suitable for display. Match on `kind` for programmatic decisions.",
+          "type": "string"
+        },
+        "origin": {
+          "description": "HTTP(S) scheme, host, and non-default port of the failed request.",
+          "type": "string",
+          "pattern": "^https?://[^/?#@\\s]+$"
+        },
+        "package": {
+          "description": "The normalized name of the affected package, when known.",
+          "$ref": "#/$defs/PackageName"
+        }
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "no-solution"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "http_status": {
+              "type": "integer",
+              "maximum": 999,
+              "minimum": 100
+            },
+            "kind": {
+              "type": "string",
+              "const": "http-error"
+            }
+          },
+          "required": [
+            "kind",
+            "http_status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "network-error"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "git-error"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "build-failed"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "invalid-response"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "project-not-found"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "offline-cache-miss"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "lockfile-out-of-date"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "environment-out-of-date"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "installation-failed"
+            },
+            "reason": {
+              "$ref": "#/$defs/InstallationFailureReason"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "invalid-request"
+            },
+            "reason": {
+              "$ref": "#/$defs/InvalidRequestReason"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "command-failed"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ],
+      "required": [
+        "message"
+      ],
+      "unevaluatedProperties": false
+    },
+    "Dependency": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/PackageName"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "ExtraName": {
+      "description": "The normalized name of an extra dependency.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee:\n- <https://peps.python.org/pep-0685/#specification/>\n- <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "GroupName": {
+      "description": "The normalized name of a dependency group.\n\nSee:\n- <https://peps.python.org/pep-0735/>\n- <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "InputDocument": {
+      "description": "The source of a configuration or metadata error.",
+      "type": "string",
+      "enum": [
+        "project",
+        "settings",
+        "script"
+      ]
+    },
+    "InstallationFailureReason": {
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "build-disabled"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "binary-disabled"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "build-and-binary-disabled"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "cyclic-build-dependency"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "symlink-without-cache"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "InvalidRequestReason": {
+      "description": "A recognized input error. Names identify settings or normalized dependencies.",
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "invalid-environment-variable"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "document": {
+              "$ref": "#/$defs/InputDocument"
+            },
+            "kind": {
+              "type": "string",
+              "const": "invalid-configuration"
+            },
+            "span": {
+              "description": "Half-open byte offsets in the input file, when the parser identifies a span.",
+              "$ref": "#/$defs/Range_of_uint"
+            }
+          },
+          "required": [
+            "kind",
+            "document"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-script"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-script-metadata"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "invalid-project-path"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "working-directory-unavailable"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "interpreter-not-found"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "incompatible-interpreter"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "incompatible-uv-version"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "first": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "conflicting-settings"
+            },
+            "second": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "first",
+            "second"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-dependency-group"
+            },
+            "name": {
+              "$ref": "#/$defs/GroupName"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-extra"
+            },
+            "name": {
+              "$ref": "#/$defs/ExtraName"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-workspace-package"
+            },
+            "name": {
+              "$ref": "#/$defs/PackageName"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "JsonlProgressEvent": {
+      "description": "A progress record emitted before a command's final JSONL result.",
+      "type": "object",
+      "properties": {
+        "protocol_version": {
+          "description": "Version of the JSONL stream protocol.",
+          "type": "integer",
+          "const": 1,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "type": {
+          "type": "string",
+          "const": "progress"
+        }
+      },
+      "oneOf": [
+        {
+          "description": "Count packages whose vulnerability identifiers have been queried. The phase completes\nwhen full vulnerability records and project statuses are available.",
+          "type": "object",
+          "properties": {
+            "phase": {
+              "type": "string",
+              "const": "audit"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/PackageProgress"
+            }
+          ],
+          "required": [
+            "phase"
+          ]
+        }
+      ],
+      "required": [
+        "type",
+        "protocol_version"
+      ],
+      "unevaluatedProperties": false
+    },
+    "JsonlResult": {
+      "description": "The final record of a JSONL stream.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "tool audit"
+        },
+        "producer": {
+          "$ref": "#/$defs/ReportProducer"
+        },
+        "protocol_version": {
+          "description": "Version of the JSONL stream protocol.",
+          "type": "integer",
+          "const": 1,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "type": {
+          "const": "result"
+        }
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "data": {
+              "type": "object",
+              "properties": {
+                "tools": {
+                  "type": "array",
+                  "items": {
+                    "allOf": [
+                      {
+                        "$ref": "#/$defs/ToolReport"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "vulnerabilities": {
+                            "type": "array",
+                            "maxItems": 0
+                          }
+                        },
+                        "required": [
+                          "vulnerabilities"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              },
+              "allOf": [
+                {
+                  "$ref": "#/$defs/ToolReports"
+                }
+              ],
+              "required": [
+                "tools"
+              ]
+            },
+            "exit_code": {
+              "const": 0
+            },
+            "outcome": {
+              "type": "string",
+              "const": "completed"
+            }
+          },
+          "required": [
+            "outcome",
+            "exit_code",
+            "data"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/ToolReports"
+            },
+            "error": {
+              "$ref": "#/$defs/CommandFailure"
+            },
+            "exit_code": {
+              "type": "integer",
+              "maximum": 2,
+              "minimum": 1
+            },
+            "outcome": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "required": [
+            "outcome",
+            "exit_code",
+            "error"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "data": {
+              "type": "object",
+              "properties": {
+                "tools": {
+                  "type": "array",
+                  "contains": {
+                    "type": "object",
+                    "properties": {
+                      "vulnerabilities": {
+                        "type": "array",
+                        "minItems": 1
+                      }
+                    },
+                    "required": [
+                      "vulnerabilities"
+                    ]
+                  },
+                  "items": {
+                    "$ref": "#/$defs/ToolReport"
+                  },
+                  "minItems": 1
+                }
+              },
+              "allOf": [
+                {
+                  "$ref": "#/$defs/ToolReports"
+                }
+              ],
+              "required": [
+                "tools"
+              ]
+            },
+            "exit_code": {
+              "const": 1
+            },
+            "outcome": {
+              "type": "string",
+              "const": "completed"
+            }
+          },
+          "required": [
+            "outcome",
+            "exit_code",
+            "data"
+          ]
+        }
+      ],
+      "required": [
+        "protocol_version",
+        "command",
+        "producer",
+        "type"
+      ],
+      "unevaluatedProperties": false
+    },
+    "PackageIdentity": {
+      "description": "A package being processed. A direct reference may identify a source before its version is known.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/PackageName"
+        },
+        "url": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "PackageName": {
+      "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "PackageProgress": {
+      "description": "A phase with a fixed set of packages. Each update identifies a finished package.",
+      "type": "object",
+      "properties": {
+        "completed": {
+          "description": "Number of packages processed so far in this phase.",
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        },
+        "total": {
+          "description": "Number of packages to process in this phase.",
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        },
+        "unit": {
+          "$ref": "#/$defs/PackageUnit"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "started"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "completed": {
+                "const": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "updated"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "completed": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      ],
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "started"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "updated"
+            },
+            "subject": {
+              "$ref": "#/$defs/PackageSubject"
+            }
+          },
+          "required": [
+            "status",
+            "subject"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "completed"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        }
+      ],
+      "required": [
+        "unit",
+        "completed",
+        "total"
+      ]
+    },
+    "PackageSubject": {
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "package"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/PackageIdentity"
+            }
+          ],
+          "required": [
+            "kind"
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "PackageUnit": {
+      "type": "string",
+      "enum": [
+        "packages"
+      ]
+    },
+    "Range_of_uint": {
+      "type": "object",
+      "properties": {
+        "end": {
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        },
+        "start": {
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ]
+    },
+    "ReportProducer": {
+      "description": "Identifies the build of uv that serialized the payload.",
+      "type": "object",
+      "properties": {
+        "commit": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "version": {
+          "description": "Version reported by this build of uv.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "unevaluatedProperties": false
+    },
+    "Schema": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/SchemaVersion"
+        }
+      },
+      "required": [
+        "version"
+      ]
+    },
+    "SchemaVersion": {
+      "type": "string",
+      "enum": [
+        "preview"
+      ]
+    },
+    "Summary": {
+      "type": "object",
+      "properties": {
+        "adverse_statuses": {
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        },
+        "audited_packages": {
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        },
+        "vulnerabilities": {
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "audited_packages",
+        "vulnerabilities",
+        "adverse_statuses"
+      ]
+    },
+    "ToolReport": {
+      "type": "object",
+      "properties": {
+        "adverse_statuses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdverseStatus"
+          }
+        },
+        "name": {
+          "$ref": "#/$defs/PackageName"
+        },
+        "summary": {
+          "$ref": "#/$defs/Summary"
+        },
+        "vulnerabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Vulnerability"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "else": {
+            "properties": {
+              "vulnerabilities": {
+                "type": "array",
+                "minItems": 1
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "summary": {
+                "type": "object",
+                "properties": {
+                  "vulnerabilities": {
+                    "const": 0
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "vulnerabilities": {
+                "type": "array",
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "else": {
+            "properties": {
+              "adverse_statuses": {
+                "type": "array",
+                "minItems": 1
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "summary": {
+                "type": "object",
+                "properties": {
+                  "adverse_statuses": {
+                    "const": 0
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "adverse_statuses": {
+                "type": "array",
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      ],
+      "required": [
+        "name",
+        "summary",
+        "vulnerabilities",
+        "adverse_statuses"
+      ]
+    },
+    "ToolReports": {
+      "description": "JSON report containing separate findings for each audited tool.",
+      "type": "object",
+      "properties": {
+        "schema": {
+          "$ref": "#/$defs/Schema"
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ToolReport"
+          }
+        }
+      },
+      "required": [
+        "schema",
+        "tools"
+      ]
+    },
+    "Vulnerability": {
+      "type": "object",
+      "properties": {
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dependency": {
+          "$ref": "#/$defs/Dependency"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "display_id": {
+          "type": "string"
+        },
+        "fix_versions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "type": "string"
+        },
+        "link": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "modified": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "published": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "dependency",
+        "id",
+        "display_id",
+        "aliases",
+        "summary",
+        "description",
+        "link",
+        "fix_versions",
+        "published",
+        "modified"
+      ]
+    }
+  }
+}

@@ -138,7 +138,7 @@ pub async fn pip_list(
             requires_python: Some(&requires_python),
         };
 
-        let reporter = LatestVersionReporter::from(printer).with_length(results.len() as u64);
+        let reporter = LatestVersionReporter::new(printer, results.len() as u64);
 
         // Fetch the latest version for each package.
         let mut fetches = futures::stream::iter(&results)
@@ -152,11 +152,7 @@ pub async fn pip_list(
 
         let mut map = FxHashMap::default();
         while let Some((package, version)) = fetches.next().await.transpose()? {
-            if let Some(version) = version.as_ref() {
-                reporter.on_fetch_version(package, version.version());
-            } else {
-                reporter.on_fetch_progress();
-            }
+            reporter.on_fetch_progress(package, version.as_ref().map(DistFilename::version));
             map.insert(package, version);
         }
         reporter.on_fetch_complete();
@@ -187,15 +183,13 @@ pub async fn pip_list(
                 .map(|dist| Entry {
                     name: dist.name().clone(),
                     version: dist.version().clone(),
-                    latest_version: latest
+                    latest: latest
                         .get(dist.name())
-                        .and_then(|filename| filename.as_ref())
-                        .map(DistFilename::version)
-                        .cloned(),
-                    latest_filetype: latest
-                        .get(dist.name())
-                        .and_then(|filename| filename.as_ref())
-                        .map(FileType::from),
+                        .and_then(Option::as_ref)
+                        .map(|filename| Latest {
+                            latest_version: filename.version().clone(),
+                            latest_filetype: FileType::from(filename),
+                        }),
                     editable_project_location: dist
                         .as_editable()
                         .and_then(|url| url.to_file_path().ok())
@@ -203,7 +197,7 @@ pub async fn pip_list(
                 })
                 .collect_vec();
             let output = serde_json::to_string(&rows)?;
-            writeln!(printer.stdout_important(), "{output}")?;
+            printer.write_json(&output)?;
         }
         ListFormat::Columns if results.is_empty() => {}
         ListFormat::Columns => {
@@ -315,11 +309,14 @@ pub async fn pip_list(
     Ok(ExitStatus::Success)
 }
 
-#[derive(Debug)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Serialize)]
 enum FileType {
     /// A wheel distribution (i.e., a `.whl` file).
+    #[serde(rename = "wheel")]
     Wheel,
     /// A source distribution (e.g., a `.tar.gz` file).
+    #[serde(rename = "sdist")]
     SourceDistribution,
 }
 
@@ -328,18 +325,6 @@ impl std::fmt::Display for FileType {
         match self {
             Self::Wheel => write!(f, "wheel"),
             Self::SourceDistribution => write!(f, "sdist"),
-        }
-    }
-}
-
-impl Serialize for FileType {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        match self {
-            Self::Wheel => serializer.serialize_str("wheel"),
-            Self::SourceDistribution => serializer.serialize_str("sdist"),
         }
     }
 }
@@ -354,16 +339,45 @@ impl From<&DistFilename> for FileType {
 }
 
 /// An entry in a JSON list of installed packages.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 struct Entry {
     name: PackageName,
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     version: Version,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    latest_version: Option<Version>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    latest_filetype: Option<FileType>,
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schemars", schemars(schema_with = "optional_latest"))]
+    latest: Option<Latest>,
     #[serde(skip_serializing_if = "Option::is_none")]
     editable_project_location: Option<String>,
+}
+
+/// The latest version and the distribution providing it.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Serialize)]
+struct Latest {
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
+    latest_version: Version,
+    latest_filetype: FileType,
+}
+
+#[cfg(feature = "schemars")]
+fn optional_latest(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "oneOf": [
+            generator.subschema_for::<Latest>(),
+            {"type": "object", "properties": {"latest_version": false, "latest_filetype": false}}
+        ]
+    })
+}
+
+/// Schema for the array of distributions emitted by `uv pip list --format json`.
+#[cfg(feature = "schemars")]
+pub fn pip_list_schema() -> schemars::Schema {
+    schemars::generate::SchemaSettings::draft2020_12()
+        .for_serialize()
+        .into_generator()
+        .into_root_schema_for::<Vec<Entry>>()
 }
 
 /// A column in a table.

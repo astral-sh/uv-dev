@@ -1611,7 +1611,9 @@ fn check_no_sync_locked_requires_existing_lock() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     warning: `uv check` is experimental and may change without warning. Pass `--preview-features check-command` to disable this warning.
-    error: Unable to find lockfile at `uv.lock`, but `--locked` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--locked` was provided.
+
+    hint: To create the lockfile, run `uv lock --project [TEMP_DIR]/` with the same global and resolution options.
     "
     );
 
@@ -1698,7 +1700,9 @@ fn check_no_sync_frozen_requires_existing_lock() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     warning: `uv check` is experimental and may change without warning. Pass `--preview-features check-command` to disable this warning.
-    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided.
+
+    hint: To create the lockfile, run `uv lock --project [TEMP_DIR]/` with the same global and resolution options.
     "
     );
 
@@ -2433,7 +2437,7 @@ fn check_respects_exclude_newer_package_for_ty_selection() -> Result<()> {
     All checks passed!
 
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer override removed for package `ty`
+    Resolving despite existing lockfile: `exclude-newer` override removed for package `ty`
     Using ty 0.0.16
     ");
 

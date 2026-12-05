@@ -9,7 +9,7 @@ use tracing::{debug, trace, warn};
 
 use uv_netrc::Netrc;
 use uv_preview::{Preview, PreviewFeature};
-use uv_redacted::SafeUrl;
+use uv_redacted::{ReportUrl, SafeUrl};
 use uv_static::EnvVars;
 
 use crate::providers::{
@@ -350,10 +350,8 @@ impl Middleware for AuthMiddleware {
         // Check for credentials attached to the request already
         let request_credentials = Credentials::from_request(&request)?.map(Authentication::from);
 
-        // In the middleware, existing credentials are already moved from the URL
-        // to the headers so for display purposes we restore some information
-        let url = tracing_url(&request, request_credentials.as_ref());
         let request_url = SafeUrl::ref_cast(request.url());
+        let url = request_url.to_report_url();
         let index = self.indexes.index_for(request_url);
         let auth_policy = index.map_or(AuthPolicy::Auto, |index| index.auth_policy);
         trace!("Handling request for `{url}` with authentication policy {auth_policy}");
@@ -412,7 +410,6 @@ impl Middleware for AuthMiddleware {
                 && !*IS_DEPENDABOT);
 
         let (mut retry_request, response) = if !must_authenticate {
-            let url = tracing_url(&request, credentials.as_deref());
             if credentials.is_none() {
                 trace!("Attempting unauthenticated request for `{url}`");
             } else {
@@ -474,7 +471,7 @@ impl Middleware for AuthMiddleware {
 
         if let Some(credentials) = credentials.as_ref() {
             if credentials.is_authenticated() {
-                trace!("Retrying request for `{url}` with credentials from cache {credentials:?}");
+                trace!("Retrying request for `{url}` with credentials from cache");
                 retry_request = credentials.authenticate(retry_request).await?;
                 return self
                     .complete_request(None, retry_request, extensions, next, auth_policy)
@@ -507,7 +504,7 @@ impl Middleware for AuthMiddleware {
 
         if let Some(credentials) = fetched_credentials {
             retry_request = credentials.authenticate(retry_request).await?;
-            trace!("Retrying request for `{url}` with {credentials:?}");
+            trace!("Retrying request for `{url}` with fetched credentials");
             return self
                 .complete_request(
                     Some(credentials),
@@ -521,7 +518,7 @@ impl Middleware for AuthMiddleware {
 
         if let Some(credentials) = credentials.as_ref() {
             if !attempt_has_username {
-                trace!("Retrying request for `{url}` with username from cache {credentials:?}");
+                trace!("Retrying request for `{url}` with username from cache");
                 retry_request = credentials.authenticate(retry_request).await?;
                 return self
                     .complete_request(None, retry_request, extensions, next, auth_policy)
@@ -558,7 +555,8 @@ impl AuthMiddleware {
         let url = SafeUrl::from_url(request.url().clone());
         if matches!(auth_policy, AuthPolicy::Always) && !credentials.is_authenticated() {
             return Err(Error::Middleware(format_err!(
-                "Incomplete credentials for `{url}`"
+                "Incomplete credentials for `{}`",
+                url.to_report_url()
             )));
         }
         let result = next.run(request, extensions).await;
@@ -569,7 +567,7 @@ impl AuthMiddleware {
             .is_ok_and(|response| response.error_for_status_ref().is_ok())
         {
             // TODO(zanieb): Consider also updating the system keyring after successful use
-            trace!("Updating cached credentials for `{url}` to {credentials:?}");
+            trace!("Updating cached credentials for `{}`", url.to_report_url());
             self.cache().insert(&url, credentials);
         }
 
@@ -583,7 +581,7 @@ impl AuthMiddleware {
         mut request: Request,
         extensions: &mut Extensions,
         next: Next<'_>,
-        url: &SafeUrl,
+        url: &ReportUrl,
         index: Option<&Index>,
         auth_policy: AuthPolicy,
     ) -> reqwest_middleware::Result<Response> {
@@ -707,7 +705,10 @@ impl AuthMiddleware {
             .map(Authentication::from)
             .map(Arc::new)
         {
-            debug!("Found Hugging Face credentials for `{url}`");
+            debug!(
+                "Found Hugging Face credentials for `{}`",
+                url.to_report_url()
+            );
             self.cache().fetches.done(key, Some(credentials.clone()));
             return Ok(Some(credentials));
         }
@@ -718,7 +719,7 @@ impl AuthMiddleware {
             // If the S3 credential state is uninitialized, initialize it.
             let credentials = match &*s3_state {
                 S3CredentialState::Uninitialized => {
-                    trace!("Initializing S3 credentials for `{url}`");
+                    trace!("Initializing S3 credentials for `{}`", url.to_report_url());
                     let signer = S3EndpointProvider::create_signer();
                     let credentials = Arc::new(Authentication::from(signer));
                     *s3_state = S3CredentialState::Initialized(Some(credentials.clone()));
@@ -728,7 +729,7 @@ impl AuthMiddleware {
             };
 
             if let Some(credentials) = credentials {
-                debug!("Found S3 credentials for `{url}`");
+                debug!("Found S3 credentials for `{}`", url.to_report_url());
                 self.cache().fetches.done(key, Some(credentials.clone()));
                 return Ok(Some(credentials));
             }
@@ -740,7 +741,7 @@ impl AuthMiddleware {
             // If the GCS credential state is uninitialized, initialize it.
             let credentials = match &*gcs_state {
                 GcsCredentialState::Uninitialized => {
-                    trace!("Initializing GCS credentials for `{url}`");
+                    trace!("Initializing GCS credentials for `{}`", url.to_report_url());
                     let signer = GcsEndpointProvider::create_signer();
                     let credentials = Arc::new(Authentication::from(signer));
                     *gcs_state = GcsCredentialState::Initialized(Some(credentials.clone()));
@@ -750,7 +751,7 @@ impl AuthMiddleware {
             };
 
             if let Some(credentials) = credentials {
-                debug!("Found GCS credentials for `{url}`");
+                debug!("Found GCS credentials for `{}`", url.to_report_url());
                 self.cache().fetches.done(key, Some(credentials.clone()));
                 return Ok(Some(credentials));
             }
@@ -762,7 +763,10 @@ impl AuthMiddleware {
             // If the Azure credential state is uninitialized, initialize it.
             let credentials = match &*azure_state {
                 AzureCredentialState::Uninitialized => {
-                    trace!("Initializing Azure credentials for `{url}`");
+                    trace!(
+                        "Initializing Azure credentials for `{}`",
+                        url.to_report_url()
+                    );
                     let signer = AzureEndpointProvider::create_signer();
                     let credentials = Arc::new(Authentication::from(signer));
                     *azure_state = AzureCredentialState::Initialized(Some(credentials.clone()));
@@ -772,7 +776,7 @@ impl AuthMiddleware {
             };
 
             if let Some(credentials) = credentials {
-                debug!("Found Azure credentials for `{url}`");
+                debug!("Found Azure credentials for `{}`", url.to_report_url());
                 self.cache().fetches.done(key, Some(credentials.clone()));
                 return Ok(Some(credentials));
             }
@@ -780,7 +784,10 @@ impl AuthMiddleware {
 
         // Netrc support based on: <https://github.com/gribouille/netrc>.
         let credentials = if let Some(credentials) = self.netrc.get().and_then(|netrc| {
-            debug!("Checking netrc for credentials for `{url}`");
+            debug!(
+                "Checking netrc for credentials for `{}`",
+                url.to_report_url()
+            );
             Credentials::from_netrc(
                 netrc,
                 url,
@@ -789,12 +796,18 @@ impl AuthMiddleware {
                     .and_then(|credentials| credentials.username()),
             )
         }) {
-            debug!("Found credentials in netrc file for `{url}`");
+            debug!(
+                "Found credentials in netrc file for `{}`",
+                url.to_report_url()
+            );
             Some(credentials)
 
         // Text credential store support.
         } else if let Some(credentials) = self.text_store.get().await.and_then(|text_store| {
-            debug!("Checking text store for credentials for `{url}`");
+            debug!(
+                "Checking text store for credentials for `{}`",
+                url.to_report_url()
+            );
             match text_store.get_credentials(
                 url,
                 credentials
@@ -808,29 +821,27 @@ impl AuthMiddleware {
                 }
             }
         }) {
-            debug!("Found credentials in plaintext store for `{url}`");
+            debug!(
+                "Found credentials in plaintext store for `{}`",
+                url.to_report_url()
+            );
             Some(credentials)
         } else if let Some(credentials) = {
             if self.preview.is_enabled(PreviewFeature::NativeAuth) {
                 let native_store = KeyringProvider::native();
                 let username = credentials.and_then(|credentials| credentials.username());
-                let display_username = if let Some(username) = username {
-                    format!("{username}@")
-                } else {
-                    String::new()
-                };
                 if let Some(index) = index {
                     // N.B. The native store performs an exact look up right now, so we use the root
                     // URL of the index instead of relying on prefix-matching.
                     debug!(
-                        "Checking native store for credentials for index URL {}{}",
-                        display_username, index.root_url
+                        "Checking native store for credentials for index URL `{}`",
+                        index.root_url.to_report_url()
                     );
                     native_store.fetch(&index.root_url, username).await
                 } else {
                     debug!(
-                        "Checking native store for credentials for URL `{}{}`",
-                        display_username, url
+                        "Checking native store for credentials for URL `{}`",
+                        url.to_report_url()
                     );
                     native_store.fetch(url, username).await
                 }
@@ -839,7 +850,10 @@ impl AuthMiddleware {
                 None
             }
         } {
-            debug!("Found credentials in native store for `{url}`");
+            debug!(
+                "Found credentials in native store for `{}`",
+                url.to_report_url()
+            );
             Some(credentials)
         // N.B. The keyring provider performs lookups for the exact URL then falls back to the host.
         //      But, in the absence of an index URL, we cache the result per realm. So in that case,
@@ -853,14 +867,14 @@ impl AuthMiddleware {
                 if let Some(username) = credentials.and_then(|credentials| credentials.username()) {
                     if let Some(index) = index {
                         debug!(
-                            "Checking keyring for credentials for index URL `{}@{}`",
-                            username, index.url
+                            "Checking keyring for credentials for index URL `{}` with a username",
+                            index.url.to_report_url()
                         );
                         keyring.fetch(&index.url, Some(username)).await
                     } else {
                         debug!(
-                            "Checking keyring for credentials for full URL `{}@{}`",
-                            username, url
+                            "Checking keyring for credentials for full URL `{}` with a username",
+                            url.to_report_url()
                         );
                         keyring.fetch(url, Some(username)).await
                     }
@@ -868,7 +882,7 @@ impl AuthMiddleware {
                     if let Some(index) = index {
                         debug!(
                             "Checking keyring for credentials for index URL `{}` without username due to `authenticate = always`",
-                            index.url
+                            index.url.to_report_url()
                         );
                         keyring.fetch(&index.url, None).await
                     } else {
@@ -876,14 +890,15 @@ impl AuthMiddleware {
                     }
                 } else {
                     debug!(
-                        "Skipping keyring fetch for `{url}` without username; use `authenticate = always` to force"
+                        "Skipping keyring fetch for `{}` without username; use `authenticate = always` to force",
+                        url.to_report_url()
                     );
                     None
                 }
             }
             None => None,
         } {
-            debug!("Found credentials in keyring for `{url}`");
+            debug!("Found credentials in keyring for `{}`", url.to_report_url());
             Some(credentials)
         } else {
             None
@@ -898,33 +913,18 @@ impl AuthMiddleware {
     }
 }
 
-fn tracing_url(request: &Request, credentials: Option<&Authentication>) -> SafeUrl {
-    let mut url = SafeUrl::from_url(request.url().clone());
-    if let Some(Authentication::Credentials(creds)) = credentials {
-        if let Some(username) = creds.username() {
-            let _ = url.set_username(username);
-        }
-        if let Some(password) = creds.password() {
-            let _ = url.set_password(Some(password));
-        }
-    }
-    url
-}
-
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
     use std::io::{self, Write};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use http::Method;
     use reqwest::Client;
     use tempfile::NamedTempFile;
     use test_log::test;
     use wiremock::matchers::{basic_auth, method, path_regex};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    use crate::credentials::Password;
     use crate::{CredentialsPromptError, Index};
 
     use super::*;
@@ -2764,36 +2764,6 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn test_tracing_url() {
-        // No credentials
-        let req = create_request("https://pypi-proxy.fly.dev/basic-auth/simple");
-        assert_eq!(
-            tracing_url(&req, None),
-            SafeUrl::parse("https://pypi-proxy.fly.dev/basic-auth/simple").unwrap()
-        );
-
-        let creds = Authentication::from(Credentials::Basic {
-            username: Username::new(Some(String::from("user"))),
-            password: None,
-        });
-        let req = create_request("https://pypi-proxy.fly.dev/basic-auth/simple");
-        assert_eq!(
-            tracing_url(&req, Some(&creds)),
-            SafeUrl::parse("https://user@pypi-proxy.fly.dev/basic-auth/simple").unwrap()
-        );
-
-        let creds = Authentication::from(Credentials::Basic {
-            username: Username::new(Some(String::from("user"))),
-            password: Some(Password::new(String::from("password"))),
-        });
-        let req = create_request("https://pypi-proxy.fly.dev/basic-auth/simple");
-        assert_eq!(
-            tracing_url(&req, Some(&creds)),
-            SafeUrl::parse("https://user:password@pypi-proxy.fly.dev/basic-auth/simple").unwrap()
-        );
-    }
-
     #[test(tokio::test)]
     async fn test_text_store_basic_auth() -> Result<(), Error> {
         let username = "user";
@@ -2918,10 +2888,6 @@ mod tests {
         );
 
         Ok(())
-    }
-
-    fn create_request(url: &str) -> Request {
-        Request::new(Method::GET, SafeUrl::parse(url).unwrap().into_unsafe_url())
     }
 
     /// Test for <https://github.com/astral-sh/uv/issues/17343>

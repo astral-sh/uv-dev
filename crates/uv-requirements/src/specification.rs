@@ -46,7 +46,7 @@ use uv_distribution_types::{
     IndexUrl, NameRequirementSpecification, UnresolvedRequirement,
     UnresolvedRequirementSpecification,
 };
-use uv_fs::{CWD, Simplified};
+use uv_fs::Simplified;
 use uv_normalize::{ExtraName, PackageName, PipGroupName};
 use uv_pypi_types::PyProjectToml;
 use uv_requirements_txt::{DeclaredIndex, IndexConflict, NamedInput, RequirementsTxt, SourceCache};
@@ -285,7 +285,7 @@ impl RequirementsSpecification {
 
                 let requirements_txt = RequirementsTxt::parse_with_cache(
                     input.clone(),
-                    &*CWD,
+                    uv_fs::cwd()?,
                     client_builder,
                     cache,
                     named,
@@ -394,7 +394,7 @@ impl RequirementsSpecification {
                     let requirements_txt = RequirementsTxt::parse_str(
                         content,
                         input.clone(),
-                        &*CWD,
+                        uv_fs::cwd()?,
                         client_builder,
                         cache,
                         named,

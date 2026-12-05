@@ -23,6 +23,7 @@ bitflags = { workspace = true }
 memchr = { workspace = true }
 rkyv = { workspace = true}
 rustc-hash = { workspace = true }
+schemars = { workspace = true, optional = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 

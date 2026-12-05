@@ -130,7 +130,7 @@ pub enum BearerAuthError {
 
 #[derive(Debug, Error, PartialEq)]
 pub enum LookupError {
-    #[error("Multiple credentials found for URL `{0}`, specify which username to use")]
+    #[error("Multiple credentials found for URL `{}`, specify which username to use", .0.to_report_url())]
     AmbiguousUsername(SafeUrl),
 }
 
@@ -713,12 +713,17 @@ password = "pass2"
         store.insert(service.clone(), user1_creds);
         store.insert(service.clone(), user2_creds);
 
-        let url = SafeUrl::parse("https://example.com/api/v1").unwrap();
+        let url =
+            SafeUrl::parse("https://example.com/api/v1?token=fake-token#fake-fragment").unwrap();
 
         // When no username is specified, should return an error because there are multiple matches with same specificity
         let result = store.get_credentials(&url, None);
         assert!(result.is_err());
         assert_eq!(result, Err(LookupError::AmbiguousUsername(url.clone())));
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "Multiple credentials found for URL `https://example.com/api/v1`, specify which username to use"
+        );
 
         // When a specific username is provided, should return the correct credentials
         let result = store.get_credentials(&url, Some("user1")).unwrap();

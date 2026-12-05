@@ -20,7 +20,7 @@ use insta::{allow_duplicates, assert_snapshot};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tokio_stream::wrappers::ReceiverStream;
-use wiremock::matchers::{any, method};
+use wiremock::matchers::{any, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 #[cfg(feature = "test-pypi")]
@@ -298,6 +298,36 @@ async fn invalid_ssl_cert_dir_warns_default_roots_are_disabled() {
     ");
 }
 
+/// A failed response from the redirect target identifies the resource without its access token.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn simple_redirected_content_type() {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/tqdm/"))
+        .respond_with(
+            ResponseTemplate::new(302).insert_header("Location", "/project?ticket=private"),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/project"))
+        .and(query_param("ticket", "private"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw("response", "text/xml"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("tqdm")
+        .arg("--index-url")
+        .arg(server.uri()), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Unsupported `Content-Type` "text/xml" for `http://[LOCALHOST]/project`. Expected JSON or HTML.
+    "#);
+}
+
 /// Check the simple index error message when the server returns HTTP status 500, a retryable error.
 #[tokio::test]
 async fn simple_http_500() {
@@ -316,6 +346,47 @@ async fn simple_http_500() {
     error: Request failed after 3 retries in [TIME]
       cause: Failed to fetch: http://[LOCALHOST]/tqdm/
       cause: HTTP status server error (500 Internal Server Error) for url (http://[LOCALHOST]/tqdm/)
+    ");
+}
+
+/// The uncached OSV batch query reports the retries from the request middleware.
+#[cfg(all(feature = "test-python", feature = "test-pypi"))]
+#[tokio::test]
+async fn audit_query_retries() {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+            [project]
+            name = "project"
+            version = "0.1.0"
+            requires-python = ">=3.12"
+            dependencies = ["iniconfig==2.0.0"]
+        "#})
+        .unwrap();
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/querybatch"))
+        .respond_with_err(connection_reset)
+        .expect(3)
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context
+        .audit()
+        .args(["--preview-features", "audit", "--service-url"])
+        .arg(server.uri())
+        .env(EnvVars::UV_HTTP_RETRIES, "2")
+        .env(EnvVars::UV_INTERNAL__TEST_NO_HTTP_RETRY_DELAY, "true"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    error: Request failed after 2 retries
+      cause: error sending request for url (http://[LOCALHOST]/v1/querybatch)
+      cause: client error (SendRequest)
+      cause: connection closed before message completed
     ");
 }
 
@@ -1140,6 +1211,109 @@ fn connect_timeout_stream() {
     );
 }
 
+/// An invalid gzip stream in a complete HTTP response is a decoding failure.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn sync_jsonl_invalid_content_encoding() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Content-Encoding", "gzip")
+                .set_body_raw("invalid gzip header", "text/html"),
+        )
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["example"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--index-url").arg(server.uri())
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl", "--no-progress"])
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","package":"example","origin":"http://[LOCALHOST]","message":"The server returned an invalid response at http://[LOCALHOST] for package `example`"}}
+
+    ----- stderr -----
+    error: Failed to fetch: http://[LOCALHOST]/example/
+      cause: error decoding response body for url (http://[LOCALHOST]/example/)
+      cause: request or response body error
+      cause: Invalid gzip header
+    "#);
+    Ok(())
+}
+
+/// A malformed mirror URL can contain credentials even when the parser rejects it.
+#[test]
+fn format_invalid_mirror_url() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context
+        .format()
+        .args(["--version", "latest", "--show-version"])
+        .env("UV_ASTRAL_MIRROR_URL", "https://token@example.org:bad?ticket=private"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    warning: `uv format` is experimental and may change without warning. Pass `--preview-features format-command` to disable this warning.
+    error: Failed to find latest ruff version
+      cause: Failed to parse binary download URL
+      cause: invalid port number
+    ");
+}
+
+/// Download failures must omit signed URL parameters from both retry logs and the error chain.
+#[tokio::test]
+async fn format_binary_download_redacts_url() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]).with_http_retries("0");
+    let server = MockServer::start().await;
+    let manifest = json!({
+        "version": "1.0.0",
+        "date": "2025-01-01T00:00:00Z",
+        "artifacts": [{
+            "platform": uv_platform::Platform::from_env()?.as_cargo_dist_triple(),
+            "url": format!("{}/ruff.tar.gz?ticket=private", server.uri()),
+            "archive_format": "tar.gz",
+        }],
+    });
+    Mock::given(path("/github/versions/main/v1/ruff.ndjson"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(manifest.to_string()))
+        .mount(&server)
+        .await;
+    Mock::given(path("/ruff.tar.gz"))
+        .and(query_param("ticket", "private"))
+        .respond_with_err(connection_reset)
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context
+        .format()
+        .args(["--version", "latest", "--show-version"])
+        .env("UV_ASTRAL_MIRROR_URL", server.uri())
+        .env(EnvVars::RUST_LOG, "uv_client::retry=trace"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    warning: `uv format` is experimental and may change without warning. Pass `--preview-features format-command` to disable this warning.
+    ruff 1.0.0
+    TRACE Considering retry of request for `http://[LOCALHOST]/ruff.tar.gz`
+    TRACE Transient nested reqwest error
+    error: Failed to install ruff 1.0.0
+      cause: Failed to download from: http://[LOCALHOST]/ruff.tar.gz
+      cause: error sending request for url (http://[LOCALHOST]/ruff.tar.gz)
+      cause: client error (SendRequest)
+      cause: connection closed before message completed
+    ");
+    Ok(())
+}
+
 #[tokio::test]
 async fn retry_read_timeout_index() {
     let context = uv_test::test_context!("3.12").with_fast_http_retry();
@@ -1159,6 +1333,55 @@ async fn retry_read_timeout_index() {
       cause: request or response body error
       cause: operation timed out
     ");
+}
+
+/// A vulnerability record can be interrupted after a successful batch query.
+#[cfg(feature = "test-python")]
+#[test]
+fn audit_interrupted_vulnerability_record() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_http_retries("0");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+            [project]
+            name = "example"
+            version = "0.1.0"
+            requires-python = ">=3.12"
+            dependencies = ["simple-launcher==0.1.0"]
+        "#})?;
+
+    let (server, _guard) = streaming_server(|request| {
+        let response = hyper::Response::builder();
+        match request.uri().path() {
+            "/v1/querybatch" => {
+                let batch = json!({ "results": [{ "vulns": [{ "id": "PYSEC-2026-0001" }] }] });
+                response.body(http_body_util::Full::new(Bytes::from(batch.to_string())).boxed())
+            }
+            "/v1/vulns/PYSEC-2026-0001" => response
+                .header(CONTENT_LENGTH, "100")
+                .body(delayed_body(Bytes::from_static(b"{"), Duration::ZERO)),
+            _ => response
+                .status(StatusCode::NOT_FOUND)
+                .body(http_body_util::Empty::new().boxed()),
+        }
+    });
+
+    uv_snapshot!(context.filters(), context.audit()
+        .args(["--preview-features", "audit", "--no-index", "--find-links"])
+        .arg(context.workspace_root.join("test/links"))
+        .arg("--service-url")
+        .arg(server), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    error: Failed to download vulnerability record `PYSEC-2026-0001` from OSV
+      cause: error decoding response body for url (http://[LOCALHOST]/v1/vulns/PYSEC-2026-0001)
+      cause: request or response body error
+      cause: error reading a body from connection
+      cause: end of file before message length reached
+    ");
+    Ok(())
 }
 
 #[tokio::test]
@@ -1183,6 +1406,158 @@ async fn retry_read_timeout_python_downloads_json() {
     ");
 }
 
+/// The diagnostic for a malformed wheel identifies the final resource after a signed redirect.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn redirected_wheel_metadata_error() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("HEAD"))
+        .respond_with(ResponseTemplate::new(405))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/ok-1.0-py3-none-any.whl"))
+        .respond_with(
+            ResponseTemplate::new(302).insert_header("Location", "/artifact?ticket=private"),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/artifact"))
+        .and(query_param("ticket", "private"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes([0; 4]))
+        .expect(1)
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str(&format!("ok @ {}/ok-1.0-py3-none-any.whl", server.uri()))?;
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to download `ok @ http://[LOCALHOST]/ok-1.0-py3-none-any.whl`
+      cause: Failed to read metadata: http://[LOCALHOST]/artifact
+      cause: Failed to read from zip file
+      cause: Encountered an unexpected header (actual: 0x0, expected: 0x4034b50).
+    ");
+    Ok(())
+}
+
+/// A failed metadata transfer for the newest wheel must not lock an older release.
+#[cfg(feature = "test-python")]
+#[test]
+fn lock_wheel_metadata_read_failure() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let links = context.workspace_root.join("test/links");
+    let older = Bytes::from(context.read_bytes(links.join("ok-1.0.0-py3-none-any.whl")));
+    let newer = Bytes::from(context.read_bytes(links.join("ok-2.0.0-py3-none-any.whl")));
+    let (server, _guard) = streaming_server(move |request| {
+        let response = hyper::Response::builder();
+        match request.uri().path() {
+            "/ok/" => response.header("Content-Type", "text/html").body(
+                http_body_util::Full::new(Bytes::from_static(
+                    br#"<a href="/ok-1.0.0-py3-none-any.whl">ok-1.0.0-py3-none-any.whl</a>
+                        <a href="/ok-2.0.0-py3-none-any.whl?ticket=private">ok-2.0.0-py3-none-any.whl</a>"#,
+                ))
+                .boxed(),
+            ),
+            "/ok-1.0.0-py3-none-any.whl" => {
+                response.body(http_body_util::Full::new(older.clone()).boxed())
+            }
+            "/ok-2.0.0-py3-none-any.whl" => response
+                .header(CONTENT_LENGTH, newer.len())
+                .body(delayed_body(newer.slice(..4), Duration::from_millis(50))),
+            _ => response
+                .status(StatusCode::NOT_FOUND)
+                .body(http_body_util::Empty::new().boxed()),
+        }
+    });
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["ok"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--index-url").arg(server)
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to read the wheel response: http://[LOCALHOST]/ok-2.0.0-py3-none-any.whl
+      cause: error decoding response body
+      cause: request or response body error
+      cause: error reading a body from connection
+      cause: end of file before message length reached
+    ");
+    assert!(!context.temp_dir.child("uv.lock").exists());
+    Ok(())
+}
+
+/// An interrupted interpreter archive identifies the server that supplied the response body.
+#[tokio::test]
+async fn sync_jsonl_interrupted_python_download() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[])
+        .with_managed_python_dirs()
+        .without_python_download_cache()
+        .with_filter((r"cpython-[^\s]+\.tar\.gz", "[ARCHIVE].tar.gz"));
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+            [project]
+            name = "example"
+            version = "0.1.0"
+            requires-python = "==3.12.*"
+        "#})?;
+
+    let (server, _guard) = streaming_server(|_| {
+        hyper::Response::builder()
+            .header(CONTENT_LENGTH, "128")
+            .body(delayed_body(
+                Bytes::from_static(&[0x1f, 0x8b]),
+                Duration::ZERO,
+            ))
+    });
+
+    let mut filters = context.filters();
+    filters.insert(0, (&server, "http://[ARTIFACT]"));
+    let redirect = MockServer::start().await;
+    Mock::given(any())
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("Location", format!("{server}/archive?token=secret")),
+        )
+        .mount(&redirect)
+        .await;
+    uv_snapshot!(filters, context.sync()
+        .env(EnvVars::UV_PYTHON_INSTALL_MIRROR, redirect.uri())
+        .env(EnvVars::UV_HTTP_RETRIES, "0")
+        .args(["--managed-python", "--no-progress", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"network-error","origin":"http://[ARTIFACT]","message":"A network request failed at http://[ARTIFACT]"}}
+
+    ----- stderr -----
+    error: Failed to extract archive: [ARCHIVE].tar.gz
+      cause: Invalid tar file
+      cause: at byte 0: failed to read tar data
+      cause: failed to read tar data
+      cause: error decoding response body
+      cause: request or response body error
+      cause: error reading a body from connection
+      cause: end of file before message length reached
+    "#);
+    Ok(())
+}
+
 #[tokio::test]
 async fn retry_read_timeout_stream() {
     let context = uv_test::test_context!("3.12").with_fast_http_retry();
@@ -1192,13 +1567,11 @@ async fn retry_read_timeout_stream() {
     uv_snapshot!(context.filters(), context
         .pip_install()
         .arg(format!("{server}/tqdm-0.1-py3-none-any.whl")), @"
-    exit_code: 1 (failure)
+    exit_code: 2 (failure)
     ----- stderr -----
     error: Failed to download `tqdm @ http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl`
       cause: Request failed after 1 retry in [TIME]
-      cause: Failed to read metadata: http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl
-      cause: Failed to read from zip file
-      cause: an upstream reader returned an error: Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: [TIME]).
+      cause: Failed to read the wheel response: http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl
       cause: Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: [TIME]).
     ");
 }
@@ -1433,7 +1806,7 @@ fn assert_wheel_download_timeout(
         Resolved 1 package in [TIME]
         WARN Streaming failed for `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`; downloading wheel to disk (I/O operation failed during extraction)
         error: Failed to download `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`
-          cause: Failed to write to the distribution cache
+          cause: Failed to read the wheel response
           cause: Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: [TIME]).
         ");
     }
@@ -1472,7 +1845,7 @@ fn remote_wheel_metadata_error_redacts_url() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: Failed to download `tqdm @ http://user:****@[LOCALHOST]/tqdm-1.0.0-py3-none-any.whl?sig=****&keep=value`
-      cause: Failed to read metadata: http://user:****@[LOCALHOST]/tqdm-1.0.0-py3-none-any.whl?sig=****&keep=value
+      cause: Failed to read metadata: http://[LOCALHOST]/tqdm-1.0.0-py3-none-any.whl
       cause: The .dist-info directory `build_tag-1.0.0` does not start with the normalized package name: tqdm
     ");
 }
@@ -1499,6 +1872,62 @@ fn direct_url_content_length_mismatch() -> Result<()> {
     ");
     // The first fallback response fails on its headers without consuming a full-download retry.
     assert_eq!(requests.full.load(Ordering::Relaxed), 3);
+    Ok(())
+}
+
+/// A continued wheel transfer can fail at a signed URL inside the retry middleware.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn redirected_wheel_continuation_error() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let destination = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/continued"))
+        .and(query_param("token", "private"))
+        .respond_with_err(connection_reset)
+        .expect(3)
+        .mount(&destination)
+        .await;
+    let location = format!("{}/continued?token=private", destination.uri());
+    let wheel = Bytes::from(
+        context.read_bytes(
+            context
+                .workspace_root
+                .join("test/links/build_tag-1.0.0-1-py2.py3-none-any.whl"),
+        ),
+    );
+    let size = wheel.len();
+    let hash = hex::encode(Sha256::digest(&wheel));
+    let (server, _guard) = streaming_server(move |request| {
+        let response = hyper::Response::builder();
+        if request.headers().contains_key(RANGE) {
+            return response
+                .status(StatusCode::FOUND)
+                .header("Location", &location)
+                .body(http_body_util::Empty::new().boxed());
+        }
+        response
+            .header(CONTENT_LENGTH, size)
+            .header(ACCEPT_RANGES, "bytes")
+            .body(delayed_body(
+                wheel.slice(..size / 2),
+                Duration::from_millis(50),
+            ))
+    });
+    write_wheel_lockfile(&context, &server, size as u64, &hash)?;
+
+    uv_snapshot!(context.filters(), context.pip_sync()
+        .args(["--preview", "pylock.toml"])
+        .env(EnvVars::UV_HTTP_RETRIES, "2")
+        .env(EnvVars::UV_INTERNAL__TEST_NO_HTTP_RETRY_DELAY, "true"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to download `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`
+      cause: Request failed after 2 retries
+      cause: error sending request for url (http://[LOCALHOST]/continued)
+      cause: client error (SendRequest)
+      cause: connection closed before message completed
+    ");
     Ok(())
 }
 
@@ -1544,6 +1973,49 @@ fn direct_url_unsatisfiable_range_does_not_bypass_retry() {
     assert_wheel_download_timeout(RangeResponse::Unsatisfiable, 1, 3, 1);
 }
 
+/// The wheel reader reports a timeout from the server that received the redirected request.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn sync_jsonl_wheel_read_timeout() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (server, _guard, _, _) = wheel_server(&context, RangeResponse::NotAdvertised, 0);
+    let mut filters = context.filters();
+    filters.insert(0, (&server, "http://[ARTIFACT]"));
+    let redirect = MockServer::start().await;
+    Mock::given(any())
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("Location", format!("{server}/archive?token=secret")),
+        )
+        .mount(&redirect)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["build-tag @ {server}/build_tag-1.0.0-1-py2.py3-none-any.whl"]
+    "#, server = redirect.uri()})?;
+
+    uv_snapshot!(filters, context.sync()
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl", "--no-progress"])
+        .env(EnvVars::UV_HTTP_RETRIES, "0")
+        .env(EnvVars::UV_HTTP_TIMEOUT, "1"), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"network-error","package":"build-tag","origin":"http://[ARTIFACT]","message":"A network request failed at http://[ARTIFACT] for package `build-tag`"}}
+
+    ----- stderr -----
+    error: Failed to download `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`
+      cause: Failed to read the wheel response
+      cause: Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: [TIME]).
+    "#);
+    Ok(())
+}
+
 /// An invalid continuation response does not bypass regular retry handling.
 #[test]
 fn direct_url_invalid_range_does_not_bypass_retry() {
@@ -1566,7 +2038,7 @@ fn direct_url_invalid_range_does_not_bypass_retry() {
     WARN Streaming failed for `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`; downloading wheel to disk (I/O operation failed during extraction)
     WARN Invalid range request response from server that declares HTTP range request support, abandoning resumed download: http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl
     error: Failed to download `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`
-      cause: Failed to write to the distribution cache
+      cause: Failed to read the wheel response
       cause: Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: [TIME]).
     ");
     assert_eq!(requests.full.load(Ordering::Relaxed), 3);
@@ -1611,4 +2083,62 @@ fn direct_url_range_resume_retry_limit() {
 #[test]
 fn direct_url_range_resume_success_does_not_reset_retries() {
     assert_wheel_download_timeout(RangeResponse::LimitedThenInterrupted, 1, 3, 2);
+}
+
+/// A server ignoring a resume request closes the partial attempt and starts fresh accounting.
+#[test]
+#[cfg(feature = "test-python")]
+fn ignored_range_restarts_jsonl_download_progress() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let (server, _guard, _, _) = wheel_server(&context, RangeResponse::Ignored, 1);
+    let wheel_url = format!("{server}/build_tag-1.0.0-1-py2.py3-none-any.whl");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["build-tag @ {wheel_url}"]
+    "#})?;
+    let mut filters = context.filters();
+    filters.push((
+        r#"(?m)^\{"type":"progress","protocol_version":1,"phase":"download","status":"updated",[^\n]*\}\n"#,
+        "",
+    ));
+    uv_snapshot!(filters, context.sync()
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"])
+        .env(EnvVars::UV_HTTP_RETRIES, "1")
+        .env(EnvVars::UV_HTTP_TIMEOUT, "1")
+        .env(EnvVars::UV_INTERNAL__TEST_NO_HTTP_RETRY_DELAY, "true")
+        , @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"download","status":"started","id":"1","subject":{"kind":"package","name":"build-tag","version":"1.0.0","url":"http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl"},"unit":"bytes","completed":0,"total":932}
+    {"type":"progress","protocol_version":1,"phase":"download","status":"failed","id":"1","subject":{"kind":"package","name":"build-tag","version":"1.0.0","url":"http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl"},"unit":"bytes","completed":466,"total":932}
+    {"type":"progress","protocol_version":1,"phase":"download","status":"started","id":"2","subject":{"kind":"package","name":"build-tag","version":"1.0.0","url":"http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl"},"unit":"bytes","completed":0,"total":932}
+    {"type":"progress","protocol_version":1,"phase":"download","status":"failed","id":"2","subject":{"kind":"package","name":"build-tag","version":"1.0.0","url":"http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl"},"unit":"bytes","completed":466,"total":932}
+    {"type":"progress","protocol_version":1,"phase":"download","status":"started","id":"3","subject":{"kind":"package","name":"build-tag","version":"1.0.0","url":"http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl"},"unit":"bytes","completed":0,"total":932}
+    {"type":"progress","protocol_version":1,"phase":"download","status":"failed","id":"3","subject":{"kind":"package","name":"build-tag","version":"1.0.0","url":"http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl"},"unit":"bytes","completed":466,"total":932}
+    {"type":"progress","protocol_version":1,"phase":"download","status":"started","id":"4","subject":{"kind":"package","name":"build-tag","version":"1.0.0","url":"http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl"},"unit":"bytes","completed":0,"total":932}
+    {"type":"progress","protocol_version":1,"phase":"download","status":"completed","id":"4","subject":{"kind":"package","name":"build-tag","version":"1.0.0","url":"http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl"},"unit":"bytes","completed":932,"total":932}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"started"}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"project","version":"0.1.0","url":"file://[TEMP_DIR]/"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"build-tag","version":"1.0.0","url":"http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"completed"}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"build-tag","version":"1.0.0","url":"http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"build-tag","version":"1.0.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"create"},"dry_run":false}}
+
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Installed 1 package in [TIME]
+     + build-tag==1.0.0 (from http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl)
+    "#);
+    Ok(())
 }

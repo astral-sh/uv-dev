@@ -7,6 +7,7 @@ use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use uv_static::EnvVars;
+use uv_test::osv::mock_clean_batch;
 use uv_test::packse::PackseServer;
 use uv_test::uv_snapshot;
 
@@ -192,6 +193,35 @@ async fn audit_no_vulnerabilities() {
     ");
 }
 
+/// Audit a project when OSV omits the result for a query.
+#[tokio::test]
+async fn audit_missing_batch_result() {
+    let context = uv_test::test_context!("3.12");
+    let proxy = crate::pypi_proxy::start().await;
+    write_audit_output_project(&context.temp_dir, &proxy.url("/simple"));
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/v1/querybatch"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "results": []
+        })))
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context
+        .audit()
+        .arg("--preview-features")
+        .arg("audit")
+        .arg("--frozen")
+        .arg("--service-url")
+        .arg(server.uri()), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Invalid result count from OSV at http://[LOCALHOST]/v1/querybatch (expected 1, received 0)
+    ");
+}
+
 /// Audit a project with no vulnerabilities found, emitting JSON output.
 #[tokio::test]
 async fn audit_json_no_vulnerabilities() {
@@ -232,6 +262,123 @@ async fn audit_json_no_vulnerabilities() {
       "vulnerabilities": [],
       "adverse_statuses": []
     }
+    "#);
+}
+
+#[tokio::test]
+async fn audit_jsonl_no_vulnerabilities() {
+    let context = uv_test::test_context!("3.12");
+    let proxy = crate::pypi_proxy::start().await;
+    write_audit_output_project(&context.temp_dir, &proxy.url("/simple"));
+
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/v1/querybatch"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "results": [{"vulns": []}]
+        })))
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context
+        .audit()
+        .arg("--preview-features")
+        .arg("audit,jsonl")
+        .arg("--output-format")
+        .arg("jsonl")
+        .arg("--frozen")
+        .arg("--service-url")
+        .arg(server.uri()), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"updated","subject":{"kind":"package","name":"iniconfig","version":"2.0.0"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"result","protocol_version":1,"command":"audit","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"summary":{"audited_packages":1,"vulnerabilities":0,"adverse_statuses":0},"vulnerabilities":[],"adverse_statuses":[]}}
+    "#
+    );
+}
+
+/// Service errors terminate the audit operation without a successful result.
+#[tokio::test]
+async fn audit_jsonl_service_error() {
+    let context = uv_test::test_context!("3.12").with_filtered_http_retries();
+    let proxy = crate::pypi_proxy::start().await;
+    write_audit_output_project(&context.temp_dir, &proxy.url("/simple"));
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/querybatch"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context.audit()
+        .args(["--preview-features", "audit,jsonl", "--output-format", "jsonl", "--frozen", "--service-url"])
+        .arg(server.uri())
+        .env(EnvVars::UV_INTERNAL__TEST_NO_HTTP_RETRY_DELAY, "true"), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"failed","unit":"packages","completed":0,"total":1}
+    {"type":"result","protocol_version":1,"command":"audit","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"http-error","http_status":500,"origin":"http://[LOCALHOST]","message":"The server returned HTTP 500 at http://[LOCALHOST]"}}
+
+    ----- stderr -----
+    error: HTTP status server error (500 Internal Server Error) for url (http://[LOCALHOST]/v1/querybatch)
+    "#);
+}
+
+/// Response decoding failures also terminate the audit operation.
+#[tokio::test]
+async fn audit_jsonl_malformed_response() {
+    let context = uv_test::test_context!("3.12");
+    let proxy = crate::pypi_proxy::start().await;
+    write_audit_output_project(&context.temp_dir, &proxy.url("/simple"));
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/querybatch"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("invalid json"))
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context.audit()
+        .args(["--preview-features", "audit,jsonl", "--output-format", "jsonl", "--frozen", "--service-url"])
+        .arg(server.uri()), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"failed","unit":"packages","completed":0,"total":1}
+    {"type":"result","protocol_version":1,"command":"audit","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","origin":"http://[LOCALHOST]","message":"The server returned an invalid response at http://[LOCALHOST]"}}
+
+    ----- stderr -----
+    error: error decoding response body for url (http://[LOCALHOST]/v1/querybatch)
+      cause: expected value at line 1 column 1
+    "#);
+}
+
+#[tokio::test]
+async fn audit_jsonl_extra_batch_result() {
+    let context = uv_test::test_context!("3.12");
+    let proxy = crate::pypi_proxy::start().await;
+    write_audit_output_project(&context.temp_dir, &proxy.url("/simple"));
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/querybatch"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"results":[{},{}]})))
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context.audit()
+        .args(["--preview-features", "audit,jsonl", "--output-format", "jsonl", "--frozen", "--service-url"])
+        .arg(server.uri()), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"failed","unit":"packages","completed":0,"total":1}
+    {"type":"result","protocol_version":1,"command":"audit","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","origin":"http://[LOCALHOST]","message":"The server returned an invalid response at http://[LOCALHOST]"}}
+
+    ----- stderr -----
+    error: Invalid result count from OSV at http://[LOCALHOST]/v1/querybatch (expected 1, received 2)
     "#);
 }
 
@@ -392,6 +539,17 @@ async fn audit_malformed_vulnerability_record() {
 
     Mock::given(method("GET"))
         .and(path("/v1/vulns/PYSEC-2023-0001"))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("Location", "/record.json?token=fake-token#fake-fragment"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/record.json"))
+        .and(wiremock::matchers::query_param("token", "fake-token"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "id": "PYSEC-2023-0001",
             "modified": "2026-01-01T00:00:00Z",
@@ -424,7 +582,7 @@ async fn audit_malformed_vulnerability_record() {
     ----- stderr -----
     Resolved 2 packages in [TIME]
     error: OSV returned a malformed vulnerability record for `PYSEC-2023-0001`
-      cause: error decoding response body for url (http://[LOCALHOST]/v1/vulns/PYSEC-2023-0001)
+      cause: error decoding response body for url (http://[LOCALHOST]/record.json)
       cause: expected value at line 1 column 56
     ");
 }
@@ -865,11 +1023,10 @@ async fn audit_no_dev() {
 
     let server = MockServer::start().await;
 
-    Mock::given(method("POST"))
-        .and(path("/v1/querybatch"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "results": [{"vulns": []}]
-        })))
+    mock_clean_batch(&[("iniconfig", "2.0.0")])
+        .mount(&server)
+        .await;
+    mock_clean_batch(&[("iniconfig", "2.0.0"), ("typing-extensions", "4.10.0")])
         .mount(&server)
         .await;
 
@@ -924,11 +1081,10 @@ async fn audit_extras() {
 
     let server = MockServer::start().await;
 
-    Mock::given(method("POST"))
-        .and(path("/v1/querybatch"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "results": [{"vulns": []}]
-        })))
+    mock_clean_batch(&[("iniconfig", "2.0.0"), ("typing-extensions", "4.10.0")])
+        .mount(&server)
+        .await;
+    mock_clean_batch(&[("iniconfig", "2.0.0")])
         .mount(&server)
         .await;
 
@@ -986,11 +1142,20 @@ async fn audit_dependency_groups() {
 
     let server = MockServer::start().await;
 
-    Mock::given(method("POST"))
-        .and(path("/v1/querybatch"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "results": [{"vulns": []}]
-        })))
+    mock_clean_batch(&[
+        ("iniconfig", "2.0.0"),
+        ("sniffio", "1.3.1"),
+        ("typing-extensions", "4.10.0"),
+    ])
+    .mount(&server)
+    .await;
+    mock_clean_batch(&[("iniconfig", "2.0.0"), ("sniffio", "1.3.1")])
+        .mount(&server)
+        .await;
+    mock_clean_batch(&[("iniconfig", "2.0.0"), ("typing-extensions", "4.10.0")])
+        .mount(&server)
+        .await;
+    mock_clean_batch(&[("sniffio", "1.3.1")])
         .mount(&server)
         .await;
 
@@ -1079,11 +1244,14 @@ async fn audit_no_default_groups() {
 
     let server = MockServer::start().await;
 
-    Mock::given(method("POST"))
-        .and(path("/v1/querybatch"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "results": [{"vulns": []}]
-        })))
+    mock_clean_batch(&[
+        ("iniconfig", "2.0.0"),
+        ("sniffio", "1.3.1"),
+        ("typing-extensions", "4.10.0"),
+    ])
+    .mount(&server)
+    .await;
+    mock_clean_batch(&[("iniconfig", "2.0.0")])
         .mount(&server)
         .await;
 
@@ -2139,7 +2307,9 @@ async fn audit_script_frozen_missing_lockfile() {
         .arg(server.uri()), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `script.py.lock`, but `--frozen` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `script.py.lock`, but `--frozen` was provided.
+
+    hint: To create the lockfile, run `uv lock --script [TEMP_DIR]/script.py --project [TEMP_DIR]/` with the same global and resolution options.
     ");
 }
 

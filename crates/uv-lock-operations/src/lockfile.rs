@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 
 use uv_configuration::{DependencyGroups, DependencyGroupsWithDefaults};
+use uv_distribution_types::{DependencyMetadata, Requirement};
 use uv_lock::{Lock, Package};
 use uv_normalize::PackageName;
 use uv_preview::{Preview, PreviewFeature};
@@ -21,15 +22,19 @@ impl FrozenWorkspace {
     ///
     /// A remaining member manifest is identified by its path in the lockfile. Other nested manifests
     /// take precedence, so an unrelated project cannot use an ancestor's lockfile.
-    pub(crate) async fn discover(project_dir: &Path, preview: Preview) -> Result<Option<Self>> {
+    pub(crate) async fn discover(
+        project_dir: &Path,
+        dependency_metadata: &DependencyMetadata,
+        preview: Preview,
+    ) -> Result<Option<Self>> {
         let absolute = std::path::absolute(project_dir)?;
         let project_dir = uv_fs::normalize_path(&absolute);
-        let mut manifest_root = None;
+        let mut member = None;
         for directory in project_dir.ancestors() {
             let pyproject_path = directory.join("pyproject.toml");
             if pyproject_path.is_file() {
                 // Like manifest discovery, stop at the first manifest above the current project.
-                if manifest_root.is_some() {
+                if member.is_some() {
                     return Ok(None);
                 }
                 // An explicit workspace root is a discovery boundary, even without a lockfile.
@@ -41,7 +46,7 @@ impl FrozenWorkspace {
                 if pyproject.is_workspace_root() {
                     return Ok(None);
                 }
-                manifest_root = Some(directory);
+                member = Some((directory, Box::new(pyproject)));
             }
             let path = directory.join("uv.lock");
             if path.is_file() {
@@ -49,20 +54,23 @@ impl FrozenWorkspace {
                     return Ok(None);
                 }
 
-                let workspace = match Self::read(&path).await {
+                let mut workspace = match Self::read(&path).await {
                     Ok(workspace) => workspace,
-                    Err(_) if manifest_root.is_some() => return Ok(None),
+                    Err(_) if member.is_some() => return Ok(None),
                     Err(error) => return Err(error),
                 };
-                if let Some(manifest_root) = manifest_root {
+                let discovered = if let Some((manifest_root, _)) = &member {
                     let manifest_root = normalize_member_path(manifest_root);
-                    if !workspace
+                    let Some((name, _)) = workspace
                         .member_paths()
-                        .any(|(_, path)| path == manifest_root)
-                    {
+                        .find(|(_, path)| *path == manifest_root)
+                    else {
                         return Ok(None);
-                    }
-                }
+                    };
+                    Some(name)
+                } else {
+                    None
+                };
                 // Only enforce the ancestor's requirements once we know it owns this member.
                 workspace
                     .lock
@@ -79,10 +87,48 @@ impl FrozenWorkspace {
                         PreviewFeature::FrozenLockfile
                     );
                 }
+                let additional = workspace.additional_file_requirements(discovered).await;
+                workspace
+                    .lock
+                    .restore_file_urls(&workspace.root, dependency_metadata, || {
+                        Requirement::file_requirements(
+                            member
+                                .iter()
+                                .flat_map(|(_, project)| project.url_requirements()),
+                        )
+                        .chain(additional)
+                        .collect()
+                    });
                 return Ok(Some(workspace));
             }
         }
         Ok(None)
+    }
+
+    /// Collect declarations from other surviving members that can identify a locked file.
+    async fn additional_file_requirements(
+        &self,
+        discovered: Option<&PackageName>,
+    ) -> Vec<Requirement> {
+        let mut requirements = Vec::new();
+        for (name, directory) in self.lock.members_with_unlabeled_file_dependencies() {
+            if Some(name) == discovered {
+                continue;
+            }
+            // These manifests are optional when installing from a frozen lock.
+            let path = self.root.join(directory).join("pyproject.toml");
+            if !path.is_file() {
+                continue;
+            }
+            let Ok(contents) = fs_err::tokio::read_to_string(&path).await else {
+                continue;
+            };
+            let Ok(project) = PyProjectToml::from_string(contents, &path) else {
+                continue;
+            };
+            requirements.extend(Requirement::file_requirements(project.url_requirements()));
+        }
+        requirements
     }
 
     /// Read a lockfile, using its parent as the base for relative sources.

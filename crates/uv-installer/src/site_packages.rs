@@ -12,23 +12,26 @@ use uv_configuration::{
     Override, Overrides,
 };
 use uv_distribution_filename::EggInfoFilename;
+use uv_distribution_filename::ExpandedTags;
 use uv_distribution_types::{
     ConfigSettings, DependencyMetadata, Diagnostic, ExtraBuildRequires, ExtraBuildVariables,
-    InstalledDist, InstalledDistKind, Name, NameRequirementSpecification, PackageConfigSettings,
-    Requirement, RequiresPython, UnresolvedRequirement, UnresolvedRequirementSpecification,
+    InstalledDist, InstalledDistKind, InstalledMatch, MatchEvidence, Name,
+    NameRequirementSpecification, PackageConfigSettings, Requirement, RequirementReport,
+    RequirementSource, RequiresPython, ResolvedDist, UnresolvedRequirement,
+    UnresolvedRequirementSpecification,
 };
 use uv_fs::Simplified;
 use uv_normalize::PackageName;
 use uv_pep440::{Version, VersionSpecifiers};
 use uv_pep508::{DirectoryOrigins, VersionOrUrl};
-use uv_platform_tags::Tags;
+use uv_platform_tags::{AbiTag, IncompatibleTag, LanguageTag, PlatformTag, TagCompatibility, Tags};
 use uv_pypi_types::{ResolverMarkerEnvironment, VerbatimParsedUrl};
 use uv_python_interpreter::{Interpreter, PythonEnvironment};
 use uv_redacted::SafeUrl;
 use uv_types::InstalledPackagesProvider;
 use uv_warnings::warn_user;
 
-use crate::satisfies::{BuildSettings, RequirementSatisfaction};
+use crate::satisfies::{BuildSettings, RequirementSatisfaction, SourceComparison};
 
 /// An index over the packages installed in an environment.
 ///
@@ -193,6 +196,63 @@ impl SitePackages {
             .collect()
     }
 
+    /// Compare installations with the selected package of the same name.
+    pub fn compare_installations(
+        &self,
+        resolved: &ResolvedDist,
+    ) -> Vec<(&InstalledDist, InstalledMatch)> {
+        let name = resolved.name();
+        let source = RequirementSource::from(resolved);
+        // A wheel filename may carry a local version suffix absent from the
+        // package metadata. Compare with the version selected from the lockfile.
+        let version = match resolved {
+            ResolvedDist::Installable { version, .. } => version.as_ref(),
+            ResolvedDist::Installed { dist } => Some(dist.version()),
+        };
+        let compare = |installed: &InstalledDist| {
+            let mut evidence = vec![MatchEvidence::Name];
+            if let Some(version) = version {
+                if installed.version() != version {
+                    return InstalledMatch::VersionMismatch;
+                }
+                evidence.push(MatchEvidence::Version);
+            }
+            // Registry installations and --no-installer-metadata can lack a direct origin.
+            if matches!(installed.kind, InstalledDistKind::Url(_)) {
+                if !matches!(
+                    RequirementSatisfaction::check_source(
+                        name,
+                        installed,
+                        &source,
+                        SourceComparison::Origin,
+                    ),
+                    RequirementSatisfaction::Satisfied
+                ) {
+                    return InstalledMatch::OriginMismatch;
+                }
+                evidence.push(MatchEvidence::Origin);
+            }
+            InstalledMatch::Matched { evidence }
+        };
+
+        let mut candidates: Vec<_> = self
+            .get_packages(name)
+            .into_iter()
+            .map(|installed| (installed, compare(installed)))
+            .collect();
+        let mut matching = candidates.iter_mut().filter_map(|(_, relation)| {
+            matches!(relation, InstalledMatch::Matched { .. }).then_some(relation)
+        });
+        if let (Some(first), Some(second)) = (matching.next(), matching.next()) {
+            *first = InstalledMatch::Ambiguous;
+            *second = InstalledMatch::Ambiguous;
+            for relation in matching {
+                *relation = InstalledMatch::Ambiguous;
+            }
+        }
+        candidates
+    }
+
     /// Remove the given packages from the index, returning all installed versions, if any.
     pub(crate) fn remove_packages(&mut self, name: &PackageName) -> Vec<InstalledDist> {
         let Some(indexes) = self.by_name.get(name) else {
@@ -278,7 +338,7 @@ impl SitePackages {
                 {
                     diagnostics.push(SitePackagesDiagnostic::IncompatiblePythonVersion {
                         package: package.clone(),
-                        version: self.interpreter.python_version().clone(),
+                        target_version: markers.python_full_version().version.clone(),
                         requires_python: requires_python.clone(),
                     });
                 }
@@ -286,10 +346,14 @@ impl SitePackages {
                 // Verify that the package is compatible with the current tags.
                 match distribution.read_tags() {
                     Ok(Some(wheel_tags)) => {
-                        if !wheel_tags.is_compatible(tags) {
-                            // TODO(charlie): Show the expanded tag hint, that explains _why_ it doesn't match.
+                        if let TagCompatibility::Incompatible(reason) =
+                            wheel_tags.compatibility(tags)
+                        {
                             diagnostics.push(SitePackagesDiagnostic::IncompatiblePlatform {
                                 package: package.clone(),
+                                wheel_tags: wheel_tags.clone(),
+                                target_tag: tags.preferred_tag().cloned(),
+                                reason,
                             });
                         }
                     }
@@ -731,14 +795,20 @@ pub enum SitePackagesDiagnostic {
     IncompatiblePythonVersion {
         /// The package that requires a different version of Python.
         package: PackageName,
-        /// The version of Python that is installed.
-        version: Version,
+        /// The version of Python used to evaluate the requirement.
+        target_version: Version,
         /// The version of Python that is required.
         requires_python: VersionSpecifiers,
     },
     IncompatiblePlatform {
-        /// The package that was built for a different platform.
+        /// The package with incompatible wheel tags.
         package: PackageName,
+        /// Parsed rows from the installed distribution.
+        wheel_tags: ExpandedTags,
+        /// The highest-priority wheel tag for the checked target.
+        target_tag: Option<(LanguageTag, AbiTag, PlatformTag)>,
+        /// The incompatibility of the closest matching row.
+        reason: IncompatibleTag,
     },
     MissingDependency {
         /// The package that is missing a dependency.
@@ -776,18 +846,24 @@ impl Diagnostic for SitePackagesDiagnostic {
             ),
             Self::IncompatiblePythonVersion {
                 package,
-                version,
+                target_version,
                 requires_python,
             } => format!(
-                "The package `{package}` requires Python {requires_python}, but `{version}` is installed"
+                "The package `{package}` requires Python {requires_python}, but the target is Python `{target_version}`"
             ),
-            Self::IncompatiblePlatform { package } => {
+            Self::IncompatiblePlatform { package, .. } => {
                 format!("The package `{package}` was built for a different platform")
             }
             Self::MissingDependency {
                 package,
                 requirement,
             } => {
+                let requirement =
+                    if matches!(requirement.version_or_url, Some(VersionOrUrl::Url(_))) {
+                        RequirementReport::from(requirement).to_string()
+                    } else {
+                        requirement.to_string()
+                    };
                 format!("The package `{package}` requires `{requirement}`, but it's not installed")
             }
             Self::IncompatibleDependency {
@@ -815,7 +891,7 @@ impl Diagnostic for SitePackagesDiagnostic {
             Self::MetadataUnavailable { package, .. } => name == package,
             Self::TagsUnavailable { package, .. } => name == package,
             Self::IncompatiblePythonVersion { package, .. } => name == package,
-            Self::IncompatiblePlatform { package } => name == package,
+            Self::IncompatiblePlatform { package, .. } => name == package,
             Self::MissingDependency { package, .. } => name == package,
             Self::IncompatibleDependency {
                 package,

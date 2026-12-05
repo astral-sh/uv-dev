@@ -1,0 +1,252 @@
+{
+  "$id": "tag:astral.sh,2026:uv/schema/audit/sha256/14713739161699f228e9064c21ce7b15d89363ef52e13a00b6e8afb3d39be970",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "uv audit JSON report",
+  "description": "Security findings for the selected project dependencies.",
+  "type": "object",
+  "properties": {
+    "adverse_statuses": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/AdverseStatus"
+      }
+    },
+    "schema": {
+      "$ref": "#/$defs/Schema"
+    },
+    "summary": {
+      "$ref": "#/$defs/Summary"
+    },
+    "vulnerabilities": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Vulnerability"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "else": {
+        "properties": {
+          "vulnerabilities": {
+            "type": "array",
+            "minItems": 1
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "summary": {
+            "type": "object",
+            "properties": {
+              "vulnerabilities": {
+                "const": 0
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "vulnerabilities": {
+            "type": "array",
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "else": {
+        "properties": {
+          "adverse_statuses": {
+            "type": "array",
+            "minItems": 1
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "summary": {
+            "type": "object",
+            "properties": {
+              "adverse_statuses": {
+                "const": 0
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "adverse_statuses": {
+            "type": "array",
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ],
+  "required": [
+    "schema",
+    "summary",
+    "vulnerabilities",
+    "adverse_statuses"
+  ],
+  "$defs": {
+    "AdverseStatus": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/PackageName"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "status",
+        "reason"
+      ]
+    },
+    "Dependency": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/PackageName"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "PackageName": {
+      "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "Schema": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/SchemaVersion"
+        }
+      },
+      "required": [
+        "version"
+      ]
+    },
+    "SchemaVersion": {
+      "type": "string",
+      "enum": [
+        "preview"
+      ]
+    },
+    "Summary": {
+      "type": "object",
+      "properties": {
+        "adverse_statuses": {
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        },
+        "audited_packages": {
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        },
+        "vulnerabilities": {
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "audited_packages",
+        "vulnerabilities",
+        "adverse_statuses"
+      ]
+    },
+    "Vulnerability": {
+      "type": "object",
+      "properties": {
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dependency": {
+          "$ref": "#/$defs/Dependency"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "display_id": {
+          "type": "string"
+        },
+        "fix_versions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "type": "string"
+        },
+        "link": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "modified": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "published": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "dependency",
+        "id",
+        "display_id",
+        "aliases",
+        "summary",
+        "description",
+        "link",
+        "fix_versions",
+        "published",
+        "modified"
+      ]
+    }
+  }
+}

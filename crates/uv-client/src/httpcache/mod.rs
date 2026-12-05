@@ -141,6 +141,8 @@ use bitflags::bitflags;
 use http::header::HeaderValue;
 use rkyv::primitive::ArchivedU64;
 
+use uv_redacted::SafeUrl;
+
 use crate::rkyvutil::OwnedArchive;
 
 use self::control::CacheControl;
@@ -321,8 +323,8 @@ impl ArchivedCachePolicy {
         if !self.is_storable() {
             tracing::trace!(
                 "Request `{}` does not match cache request `{}` because it isn't storable",
-                request.url(),
-                self.request.uri,
+                SafeUrl::ref_cast(request.url()).to_report_url(),
+                self.request.display_uri(),
             );
             return BeforeRequest::NoMatch;
         }
@@ -334,8 +336,8 @@ impl ArchivedCachePolicy {
         if self.request.uri != request.url().as_str() {
             tracing::trace!(
                 "Request `{}` does not match cache URL of `{}`",
-                request.url(),
-                self.request.uri,
+                SafeUrl::ref_cast(request.url()).to_report_url(),
+                self.request.display_uri(),
             );
             return BeforeRequest::NoMatch;
         }
@@ -345,7 +347,7 @@ impl ArchivedCachePolicy {
             tracing::trace!(
                 "Method {} for request `{}` is not supported by this cache",
                 request.method().as_str(),
-                request.url(),
+                SafeUrl::ref_cast(request.url()).to_report_url(),
             );
             return BeforeRequest::NoMatch;
         }
@@ -357,7 +359,7 @@ impl ArchivedCachePolicy {
         if !self.vary.matches(request.headers()) {
             tracing::trace!(
                 "Request `{}` does not match cached request because of the 'Vary' header",
-                request.url(),
+                SafeUrl::ref_cast(request.url()).to_report_url(),
             );
             self.set_revalidation_headers(request);
             return BeforeRequest::Stale(self.new_cache_policy_builder(request));
@@ -568,7 +570,7 @@ impl ArchivedCachePolicy {
         ) {
             tracing::trace!(
                 "Response from {} is not storable because of the request method {:?}",
-                self.request.uri,
+                self.request.display_uri(),
                 self.request.method
             );
             return false;
@@ -581,7 +583,7 @@ impl ArchivedCachePolicy {
             tracing::trace!(
                 "Response from {} is not storable because it has \
                 a non-final status code {:?}",
-                self.request.uri,
+                self.request.display_uri(),
                 self.response.status,
             );
             return false;
@@ -597,7 +599,7 @@ impl ArchivedCachePolicy {
             tracing::trace!(
                 "Response from {} is not storable because it has \
                 an unsupported status code {:?}",
-                self.request.uri,
+                self.request.display_uri(),
                 self.response.status,
             );
             return false;
@@ -611,7 +613,7 @@ impl ArchivedCachePolicy {
             tracing::trace!(
                 "Response from {} is not storable because its request has \
                  a 'no-store' cache-control directive",
-                self.request.uri,
+                self.request.display_uri(),
             );
             return false;
         }
@@ -620,7 +622,7 @@ impl ArchivedCachePolicy {
             tracing::trace!(
                 "Response from {} is not storable because it has \
                  a 'no-store' cache-control directive",
-                self.request.uri,
+                self.request.display_uri(),
             );
             return false;
         }
@@ -637,7 +639,7 @@ impl ArchivedCachePolicy {
                 tracing::trace!(
                     "Response from {} is not storable because this is a shared \
                      cache and has a 'private' cache-control directive",
-                    self.request.uri,
+                    self.request.display_uri(),
                 );
                 return false;
             }
@@ -650,7 +652,7 @@ impl ArchivedCachePolicy {
                      cache and the request has an 'Authorization' header set and \
                      the response has indicated that caching requests with an \
                      'Authorization' header is allowed",
-                    self.request.uri,
+                    self.request.display_uri(),
                 );
                 return false;
             }
@@ -663,7 +665,7 @@ impl ArchivedCachePolicy {
             tracing::trace!(
                 "Response from {} is storable because it has \
                  a 'public' cache-control directive",
-                self.request.uri,
+                self.request.display_uri(),
             );
             return true;
         }
@@ -672,7 +674,7 @@ impl ArchivedCachePolicy {
             tracing::trace!(
                 "Response from {} is storable because this is a shared cache \
                  and has a 'private' cache-control directive",
-                self.request.uri,
+                self.request.display_uri(),
             );
             return true;
         }
@@ -687,7 +689,7 @@ impl ArchivedCachePolicy {
             tracing::trace!(
                 "Response from {} is storable because it has an \
                  'Expires' header set",
-                self.request.uri,
+                self.request.display_uri(),
             );
             return true;
         }
@@ -696,7 +698,7 @@ impl ArchivedCachePolicy {
             tracing::trace!(
                 "Response from {} is storable because it has an \
                  'max-age' cache-control directive",
-                self.request.uri,
+                self.request.display_uri(),
             );
             return true;
         }
@@ -705,7 +707,7 @@ impl ArchivedCachePolicy {
             tracing::trace!(
                 "Response from {} is storable because this is a shared cache \
                  and has a 's-maxage' cache-control directive",
-                self.request.uri,
+                self.request.display_uri(),
             );
             return true;
         }
@@ -717,7 +719,7 @@ impl ArchivedCachePolicy {
             tracing::trace!(
                 "Response from {} is storable because it has a \
                  heuristically cacheable status code {:?}",
-                self.request.uri,
+                self.request.display_uri(),
                 self.response.status,
             );
             return true;
@@ -726,7 +728,7 @@ impl ArchivedCachePolicy {
             "Response from {} is not storable because it does not meet any \
              of the necessary criteria (e.g., it doesn't have an 'Expires' \
              header set or a 'max-age' cache-control directive)",
-            self.request.uri,
+            self.request.display_uri(),
         );
         false
     }
@@ -778,7 +780,7 @@ impl ArchivedCachePolicy {
                 tracing::trace!(
                     "Request to `{}` does not have a fresh cache entry because \
                  it has a 'no-cache' cache-control directive",
-                    request.url(),
+                    SafeUrl::ref_cast(request.url()).to_report_url(),
                 );
                 return false;
             }
@@ -793,7 +795,7 @@ impl ArchivedCachePolicy {
                         "Request to `{}` does not have a fresh cache entry because \
                      the cached response's age is {} seconds and the max age \
                      allowed by the request is {} seconds",
-                        request.url(),
+                        SafeUrl::ref_cast(request.url()).to_report_url(),
                         age,
                         max_age,
                     );
@@ -814,7 +816,7 @@ impl ArchivedCachePolicy {
                      the request set a 'min-fresh' cache-control directive, \
                      and its time-to-live is {} seconds but it needs to be \
                      at least {} seconds",
-                        request.url(),
+                        SafeUrl::ref_cast(request.url()).to_report_url(),
                         time_to_live,
                         min_fresh,
                     );
@@ -836,7 +838,7 @@ impl ArchivedCachePolicy {
                      its age is {} seconds, it is greater than or equal to the \
                      freshness lifetime of {} seconds and stale cached responses \
                      are not allowed",
-                    request.url(),
+                    SafeUrl::ref_cast(request.url()).to_report_url(),
                     age,
                     freshness_lifetime,
                 );
@@ -863,7 +865,7 @@ impl ArchivedCachePolicy {
                 "Request to {} has a cached response that does not \
                  permit staleness because the response has a 'must-revalidate' \
                  cache-control directive set",
-                self.request.uri,
+                self.request.display_uri(),
             );
             return false;
         }
@@ -883,7 +885,7 @@ impl ArchivedCachePolicy {
                      in this case because the stale amount is {} seconds and the \
                      'max-stale' cache-control directive set by the cached request \
                      is {} seconds",
-                    self.request.uri,
+                    self.request.display_uri(),
                     stale_amount,
                     max_stale,
                 );
@@ -900,7 +902,7 @@ impl ArchivedCachePolicy {
         // [RFC 9111 S4.2.4]: https://www.rfc-editor.org/rfc/rfc9111.html#section-4.2.4
         tracing::trace!(
             "Request to {} has a cached response that does not allow staleness",
-            self.request.uri,
+            self.request.display_uri(),
         );
         false
     }
@@ -1048,6 +1050,16 @@ struct Request {
     method: Method,
     headers: RequestHeaders,
     unix_timestamp: u64,
+}
+
+impl ArchivedRequest {
+    /// The cache matches the complete request URI. Apply the URL display policy when logging it.
+    fn display_uri(&self) -> String {
+        SafeUrl::parse(self.uri.as_str()).map_or_else(
+            |_| "<invalid URL>".to_string(),
+            |url| url.into_report_url().to_string(),
+        )
+    }
 }
 
 impl<'a> From<&'a reqwest::Request> for Request {
@@ -1513,6 +1525,35 @@ mod tests {
         CachePolicyBuilder::new(request)
             .build(&response)
             .to_archived()
+    }
+
+    #[test]
+    #[tracing_test::traced_test]
+    fn cache_logs_redact_signed_urls() {
+        let stored = http_request(
+            http::Method::GET,
+            "https://user:private-password@example.com/wheel?sig=old-signature&token=private-token#private-fragment",
+        );
+        let policy = archived_cache_policy(
+            &stored,
+            http::Response::builder().status(http::StatusCode::OK),
+        );
+        let mut request = http_request(
+            http::Method::GET,
+            "https://user:private-password@example.com/wheel?sig=new-signature&token=private-token#private-fragment",
+        );
+        assert_matches!(policy.before_request(&mut request), BeforeRequest::NoMatch);
+
+        logs_assert(|lines| {
+            let logs = lines.join("\n");
+            assert!(logs.contains("https://example.com/wheel"));
+            assert!(!logs.contains("private-token"));
+            assert!(!logs.contains("private-fragment"));
+            assert!(!logs.contains("private-password"));
+            assert!(!logs.contains("old-signature"));
+            assert!(!logs.contains("new-signature"));
+            Ok(())
+        });
     }
 
     #[test_case(0; "no age")]

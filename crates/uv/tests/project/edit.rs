@@ -2621,7 +2621,7 @@ fn add_workspace_member_from_url_changed_requirement() -> Result<()> {
     Added `file://*******@example.org/member` to workspace members
     Resolved 3 packages in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
-      cause: Requirements for `member==0.1.0` changed from `leaf @ old for file://*******@example.org/member` to `leaf @ new for file://*******@example.org/member`
+      cause: Requirements for `member==0.1.0` changed from `leaf @ file://[TEMP_DIR]/*******************/member/old` to `leaf @ file://[TEMP_DIR]/*******************/member/new`
 
     hint: To update the lockfile, run `uv lock`.
     ");
@@ -3276,7 +3276,7 @@ fn add_workspace_member_from_url_validates_moved_member() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
-      cause: Requirements for `root==0.1.0` changed from `member @ file://[TEMP_DIR]/old/******` to `member @ file:./unused`
+      cause: Requirements for `root==0.1.0` differ; changed: member @ file://[TEMP_DIR]/***/****** (editable)
 
     hint: To update the lockfile, run `uv lock`.
     ");
@@ -9735,6 +9735,130 @@ fn remove_include_default_groups() -> Result<()> {
 
     assert!(context.temp_dir.join("uv.lock").exists());
 
+    Ok(())
+}
+
+/// Retrying the edit must include the requested dependency and allow the lockfile to be written.
+#[test]
+fn add_locked_missing_lockfile() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.add()
+        .env(EnvVars::UV_FROZEN, "1")
+        .args(["iniconfig", "--locked", "--no-sync"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    warning: Ignoring `UV_FROZEN` because `--locked` was provided
+    error: Unable to find lockfile at `uv.lock`, but `--locked` was provided.
+
+    hint: To allow this command to create the lockfile with your changes, rerun it with `--no-locked --no-frozen`.
+    ");
+
+    context
+        .add()
+        .env(EnvVars::UV_FROZEN, "1")
+        .args(["iniconfig", "--no-locked", "--no-frozen", "--no-sync"])
+        .assert()
+        .success();
+    insta::with_settings!({
+        filters => context.filters(),
+    }, {
+        assert_snapshot!(context.read("uv.lock"), @r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+
+        [options]
+        exclude-newer = "2024-03-25T00:00:00Z"
+
+        [[package]]
+        name = "iniconfig"
+        version = "2.0.0"
+        source = { registry = "https://pypi.org/simple" }
+        sdist = { url = "https://files.pythonhosted.org/packages/d7/4b/cbd8e699e64a6f16ca3a8220661b5f83792b3017d0f79807cb8708d33913/iniconfig-2.0.0.tar.gz", hash = "sha256:2d91e135bf72d31a410b17c16da610a82cb55f6b0477d1a902134b24a455b8b3", size = 4646, upload-time = "2023-01-07T11:08:11.254Z" }
+        wheels = [
+            { url = "https://files.pythonhosted.org/packages/ef/a6/62565a6e1cf69e10f5727360368e451d4b7f58beeac6173dc9db836a5b46/iniconfig-2.0.0-py3-none-any.whl", hash = "sha256:b6a85871a79d2e3b22d2d1b94ac2824226a63c6b741c88f7ae975f18b6778374", size = 5892, upload-time = "2023-01-07T11:08:09.864Z" },
+        ]
+
+        [[package]]
+        name = "project"
+        version = "0.1.0"
+        source = { virtual = "." }
+        dependencies = [
+            { name = "iniconfig" },
+        ]
+
+        [package.metadata]
+        requires-dist = [{ name = "iniconfig", specifier = ">=2.0.0" }]
+        "#);
+    });
+    Ok(())
+}
+
+/// A script edit leaves a new lockfile for an explicit lock command to create.
+#[test]
+fn add_locked_script_missing_lockfile() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("app.py").write_str(indoc! {r#"
+        # /// script
+        # requires-python = ">=3.12"
+        # dependencies = []
+        # ///
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.add().args(["--script", "app.py", "iniconfig", "--locked"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Unable to find lockfile at `app.py.lock`, but `--locked` was provided.
+
+    hint: To edit the script, rerun the command with `--no-locked`. To create the lockfile, run `uv lock --script [TEMP_DIR]/app.py --project [TEMP_DIR]/` with the same global and resolution options.
+    ");
+
+    context
+        .add()
+        .args(["--script", "app.py", "iniconfig", "--no-locked"])
+        .assert()
+        .success();
+    assert!(!context.temp_dir.child("app.py.lock").exists());
+    context
+        .lock()
+        .arg("--script")
+        .arg(context.temp_dir.join("app.py"))
+        .assert()
+        .success();
+    insta::with_settings!({
+        filters => context.filters(),
+    }, {
+        assert_snapshot!(context.read("app.py.lock"), @r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+
+        [options]
+        exclude-newer = "2024-03-25T00:00:00Z"
+
+        [manifest]
+        requirements = [{ name = "iniconfig", specifier = ">=2.0.0" }]
+
+        [[package]]
+        name = "iniconfig"
+        version = "2.0.0"
+        source = { registry = "https://pypi.org/simple" }
+        sdist = { url = "https://files.pythonhosted.org/packages/d7/4b/cbd8e699e64a6f16ca3a8220661b5f83792b3017d0f79807cb8708d33913/iniconfig-2.0.0.tar.gz", hash = "sha256:2d91e135bf72d31a410b17c16da610a82cb55f6b0477d1a902134b24a455b8b3", size = 4646, upload-time = "2023-01-07T11:08:11.254Z" }
+        wheels = [
+            { url = "https://files.pythonhosted.org/packages/ef/a6/62565a6e1cf69e10f5727360368e451d4b7f58beeac6173dc9db836a5b46/iniconfig-2.0.0-py3-none-any.whl", hash = "sha256:b6a85871a79d2e3b22d2d1b94ac2824226a63c6b741c88f7ae975f18b6778374", size = 5892, upload-time = "2023-01-07T11:08:09.864Z" },
+        ]
+        "#);
+    });
     Ok(())
 }
 

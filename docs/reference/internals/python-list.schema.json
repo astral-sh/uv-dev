@@ -1,0 +1,131 @@
+{
+  "$id": "tag:astral.sh,2026:uv/schema/python-list/sha256/d0b0fa541729668f1d1f2b12869391bb12bfd8e0c0d989a4ccb4041486ca491a",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "uv python list JSON report",
+  "description": "Python installations and available downloads matching the request.",
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/PythonListEntry"
+  },
+  "$defs": {
+    "PythonListEntry": {
+      "description": "A Python installation key and its version and platform components.",
+      "type": "object",
+      "properties": {
+        "arch": {
+          "description": "Target architecture of the interpreter.",
+          "type": "string"
+        },
+        "implementation": {
+          "description": "Implementation name, such as `cpython`.",
+          "type": "string"
+        },
+        "key": {
+          "description": "Canonical installation key, shared across builds of the same interpreter.",
+          "type": "string"
+        },
+        "libc": {
+          "description": "Target C library (`none` where inapplicable).",
+          "type": "string"
+        },
+        "os": {
+          "description": "Operating system of the interpreter.",
+          "type": "string"
+        },
+        "variant": {
+          "description": "Interpreter build variant, such as `freethreaded`.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Python version, including any pre-release suffix.",
+          "type": "string"
+        },
+        "version_parts": {
+          "$ref": "#/$defs/PythonVersionParts"
+        }
+      },
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "description": "Path to the discovered Python executable.",
+              "type": "string"
+            },
+            "symlink": {
+              "description": "Recorded target when the executable is a symbolic link.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "url": {
+              "type": "null"
+            }
+          },
+          "required": [
+            "path",
+            "symlink",
+            "url"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "null"
+            },
+            "symlink": {
+              "type": "null"
+            },
+            "url": {
+              "description": "Download URL from the catalog. Custom URLs can contain sensitive query parameters.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "symlink",
+            "url"
+          ]
+        }
+      ],
+      "required": [
+        "key",
+        "version",
+        "version_parts",
+        "os",
+        "variant",
+        "implementation",
+        "arch",
+        "libc"
+      ]
+    },
+    "PythonVersionParts": {
+      "description": "Numeric release components of the Python version.",
+      "type": "object",
+      "properties": {
+        "major": {
+          "type": "integer",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "minor": {
+          "type": "integer",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "patch": {
+          "type": "integer",
+          "maximum": 255,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "major",
+        "minor",
+        "patch"
+      ]
+    }
+  }
+}

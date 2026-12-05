@@ -22,6 +22,8 @@ use uv_test::packse::{PackseServer, WheelBuilder, scenario::Scenario};
 #[cfg(all(feature = "test-universal", feature = "test-git"))]
 use uv_test::{READ_ONLY_GITHUB_SSH_DEPLOY_KEY, READ_ONLY_GITHUB_TOKEN, decode_token};
 use uv_test::{TestContext, apply_filters, uv_snapshot};
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 /// The workspace discovered while resolving settings is reused by a normal `uv export`.
 #[test]
@@ -5880,6 +5882,57 @@ fn pep_751_missing_hashes() -> Result<()> {
     Ok(())
 }
 
+/// Pylock requires hashes, so exporting can fetch a signed artifact from a frozen lockfile.
+#[tokio::test]
+async fn pep_751_missing_hash_download_failure() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/ok-1.0.0-py3-none-any.whl"))
+        .and(query_param("token", "private"))
+        .respond_with(ResponseTemplate::new(403))
+        .expect(1)
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "1.0"
+        requires-python = ">=3.12"
+        dependencies = ["ok"]
+    "#})?;
+    context
+        .temp_dir
+        .child("uv.lock")
+        .write_str(&formatdoc! {r#"
+        version = 1
+        requires-python = ">=3.12"
+
+        [[package]]
+        name = "project"
+        version = "1.0"
+        source = {{ virtual = "." }}
+        dependencies = [{{ name = "ok" }}]
+
+        [[package]]
+        name = "ok"
+        version = "1.0.0"
+        source = {{ registry = "{index}/simple/" }}
+        wheels = [{{ url = "{index}/ok-1.0.0-py3-none-any.whl?token=private#fragment" }}]
+    "#, index = server.uri()})?;
+
+    uv_snapshot!(context.filters(), context.export().args(["--frozen", "--format", "pylock.toml"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to download `http://[LOCALHOST]/ok-1.0.0-py3-none-any.whl` to compute missing hashes
+      cause: HTTP status client error (403 Forbidden) for url (http://[LOCALHOST]/ok-1.0.0-py3-none-any.whl)
+    ");
+    Ok(())
+}
+
 /// Wheels and source distributions from local `--find-links` directories have `file://` URLs but
 /// no hashes, so uv reads the files from disk and computes the hashes.
 #[cfg(feature = "test-universal")]
@@ -7291,7 +7344,8 @@ fn export_lock_workspace_mismatch_with_frozen() -> Result<()> {
     uv_snapshot!(context.filters(), context.export().arg("--frozen"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: The lockfile at `uv.lock` needs to be updated, but `--frozen` was provided: Missing workspace member `foo`.
+    error: The lockfile at `uv.lock` needs to be updated, but `--frozen` was provided.
+      cause: Workspace member `foo` is missing from the lockfile
 
     hint: To update the lockfile, run `uv lock`.
     ");
@@ -8203,6 +8257,107 @@ fn cyclonedx_export_project_extra_with_optional_flag() -> Result<()> {
     warning: `uv export --format=cyclonedx1.5` is experimental and may change without warning. Pass `--preview-features sbom-export` to disable this warning.
     "#);
 
+    Ok(())
+}
+
+#[test]
+fn cyclonedx_export_preserves_workspace_path_without_color() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_cyclonedx_filters()
+        .with_filter((r"\x7f", "[DEL]"));
+    let member_path = "member\u{7f}path";
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "root"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["member"]
+
+        [tool.uv.sources]
+        member = { workspace = true }
+
+        [tool.uv.workspace]
+        members = ["member\u007fpath"]
+    "#})?;
+    context
+        .temp_dir
+        .child(member_path)
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+    "#})?;
+
+    let output = uv_snapshot!(context.filters(), context.export()
+        .args(["--format=cyclonedx1.5", "--color=never", "-o", "bom.json"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {
+      "bomFormat": "CycloneDX",
+      "specVersion": "1.5",
+      "version": 1,
+      "serialNumber": "[SERIAL_NUMBER]",
+      "metadata": {
+        "timestamp": "[TIMESTAMP]",
+        "tools": [
+          {
+            "vendor": "Astral Software Inc.",
+            "name": "uv",
+            "version": "[VERSION]"
+          }
+        ],
+        "component": {
+          "type": "library",
+          "bom-ref": "root-1@0.1.0",
+          "name": "root",
+          "version": "0.1.0",
+          "properties": [
+            {
+              "name": "uv:package:is_project_root",
+              "value": "true"
+            }
+          ]
+        }
+      },
+      "components": [
+        {
+          "type": "library",
+          "bom-ref": "member-2@0.1.0",
+          "name": "member",
+          "version": "0.1.0",
+          "properties": [
+            {
+              "name": "uv:workspace:path",
+              "value": "member[DEL]path"
+            }
+          ]
+        }
+      ],
+      "dependencies": [
+        {
+          "ref": "member-2@0.1.0"
+        },
+        {
+          "ref": "root-1@0.1.0",
+          "dependsOn": [
+            "member-2@0.1.0"
+          ]
+        }
+      ]
+    }
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    warning: `uv export --format=cyclonedx1.5` is experimental and may change without warning. Pass `--preview-features sbom-export` to disable this warning.
+    "#);
+    assert_eq!(
+        output.stdout,
+        fs_err::read(context.temp_dir.join("bom.json"))?
+    );
     Ok(())
 }
 
@@ -14067,6 +14222,7 @@ fn frozen_lockfile_non_editable_root() -> Result<()> {
 #[test]
 fn frozen_lockfile_non_project_workspace() -> Result<()> {
     let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
         .with_filtered_python_names()
         .with_filtered_virtualenv_bin();
     let root = context.temp_dir.path();
@@ -14228,9 +14384,14 @@ fn frozen_lockfile_non_project_workspace() -> Result<()> {
       "environment": {
         "root": "[VENV]/",
         "python": {
+          "key": "cpython-3.12.[X]-[PLATFORM]",
           "path": "[VENV]/[BIN]/[PYTHON]",
           "version": "3.12.[X]",
           "implementation": "cpython"
+        },
+        "selected_packages": {
+          "member": "member==1.0.0@editable+[TEMP_DIR]/member",
+          "other": "other==1.0.0@editable+[TEMP_DIR]/other"
         },
         "packages": {}
       },
@@ -14436,7 +14597,9 @@ fn frozen_lockfile_nested_project() -> Result<()> {
         .current_dir(nested.path()), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided.
+
+    hint: To create the lockfile, run `uv lock --project [TEMP_DIR]/nested` with the same global and resolution options.
     ");
 
     // Remove the ancestor manifest to ensure the nested project still takes precedence.
@@ -14445,7 +14608,9 @@ fn frozen_lockfile_nested_project() -> Result<()> {
         .current_dir(nested.path()), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided.
+
+    hint: To create the lockfile, run `uv lock --project [TEMP_DIR]/nested` with the same global and resolution options.
     ");
 
     uv_snapshot!(context.filters(), context.lock().current_dir(nested.path()).arg("--offline"), @"
@@ -14551,7 +14716,9 @@ fn frozen_lockfile_workspace_root_without_lock() -> Result<()> {
     uv_snapshot!(context.filters(), frozen_export(&context).current_dir(member.path()), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided.
+
+    hint: To create the lockfile, run `uv lock --project [TEMP_DIR]/nested/member` with the same global and resolution options.
     ");
 
     // An intervening workspace root must also stop discovery from a member directory.
@@ -14571,7 +14738,9 @@ fn frozen_lockfile_workspace_root_without_lock() -> Result<()> {
     uv_snapshot!(context.filters(), frozen_export(&context).current_dir(member.path()), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided.
+
+    hint: To create the lockfile, run `uv lock --project [TEMP_DIR]/nested/member` with the same global and resolution options.
     ");
 
     Ok(())
@@ -14626,7 +14795,9 @@ fn frozen_lockfile_member_inside_project() -> Result<()> {
     uv_snapshot!(context.filters(), frozen_export(&context).arg("--project").arg("nested/member"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided.
+
+    hint: To create the lockfile, run `uv lock --project [TEMP_DIR]/nested/member` with the same global and resolution options.
     ");
 
     // The intervening project remains a boundary when the workspace manifest is absent.
@@ -14634,7 +14805,9 @@ fn frozen_lockfile_member_inside_project() -> Result<()> {
     uv_snapshot!(context.filters(), frozen_export(&context).arg("--project").arg("nested/member"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided.
+
+    hint: To create the lockfile, run `uv lock --project [TEMP_DIR]/nested/member` with the same global and resolution options.
     ");
 
     // With the boundary removed, the remaining member manifest belongs to the frozen workspace.

@@ -1,6 +1,7 @@
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
+use uv_fs::Simplified;
 use uv_platform::{Arch, Os};
 use uv_python_managed::platform_key_from_env;
 use uv_static::EnvVars;
@@ -52,6 +53,19 @@ fn python_list_default_arch() {
     exit_code: 0 (success)
     ----- stdout -----
     pypy-3.11.15-windows-x86_64-none <download available>
+    ");
+}
+
+#[test]
+fn python_list_json_quiet() {
+    let context = uv_test::test_context_with_versions!(&[]);
+
+    uv_snapshot!(context.filters(), context.python_list()
+        .args(["--only-installed", "--managed-python", "--output-format", "json", "-q"])
+        .env(EnvVars::UV_PYTHON_INSTALL_DIR, context.temp_dir.join("managed")), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    []
     ");
 }
 
@@ -166,6 +180,91 @@ fn python_list_unknown_managed_implementation() -> Result<()> {
     Ok(())
 }
 
+/// Array-valued Python listings retain their complete results inside the JSONL envelope.
+#[test]
+fn python_list_jsonl() -> Result<()> {
+    let platform = uv_platform::Platform::from_env()?;
+    // Unix fixtures use symlinks; Windows discovers the installed executables directly.
+    let context = uv_test::test_context_with_versions!(&["3.11", "3.12"])
+        .with_filtered_python_keys()
+        .with_filter((r#"("patch":)\d+"#, "${1}\"[X]\""))
+        .with_filter((format!(r#""os":"{}""#, platform.os), r#""os":"[OS]""#))
+        .with_filter((
+            format!(r#""arch":"{}""#, platform.arch),
+            r#""arch":"[ARCH]""#,
+        ))
+        .with_filter((
+            format!(r#""libc":"{}""#, platform.libc),
+            r#""libc":"[LIBC]""#,
+        ))
+        .with_filter((
+            r#""path":"\[PYTHON-3\.12\]","symlink":"\[PYTHON-3\.12\]""#,
+            r#""path":"[PYTHON-3.12]","symlink":null"#,
+        ))
+        .with_filter((
+            r#""path":"\[PYTHON-3\.11\]","symlink":"\[PYTHON-3\.11\]""#,
+            r#""path":"[PYTHON-3.11]","symlink":null"#,
+        ));
+
+    // Match JSON-escaped executable paths before the ordinary context path filters.
+    let mut filters = context
+        .python_versions
+        .iter()
+        .map(|(version, path)| {
+            Ok((
+                regex::escape(&serde_json::to_string(
+                    &path.simplified_display().to_string(),
+                )?),
+                format!("\"[PYTHON-{version}]\""),
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    filters.extend(
+        context
+            .filters()
+            .into_iter()
+            .map(|(pattern, replacement)| (pattern.to_owned(), replacement.to_owned())),
+    );
+
+    uv_snapshot!(filters, context.python_list()
+        .arg("cpython")
+        .arg("--only-installed")
+        .arg("--output-format").arg("jsonl")
+        .arg("--preview-features").arg("jsonl"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"python list","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":[{"key":"cpython-3.12.[X]-[PLATFORM]","version":"3.12.[X]","version_parts":{"major":3,"minor":12,"patch":"[X]"},"path":"[PYTHON-3.12]","symlink":null,"url":null,"os":"[OS]","variant":"default","implementation":"cpython","arch":"[ARCH]","libc":"[LIBC]"},{"key":"cpython-3.11.[X]-[PLATFORM]","version":"3.11.[X]","version_parts":{"major":3,"minor":11,"patch":"[X]"},"path":"[PYTHON-3.11]","symlink":null,"url":null,"os":"[OS]","variant":"default","implementation":"cpython","arch":"[ARCH]","libc":"[LIBC]"}]}
+    "#);
+
+    uv_snapshot!(filters, context.python_list()
+        .arg("pypy")
+        .arg("--only-installed")
+        .arg("--output-format").arg("jsonl")
+        .arg("--preview-features").arg("jsonl"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"python list","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":[]}
+    "#);
+    Ok(())
+}
+
+#[test]
+fn python_list_jsonl_offline_catalog() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.python_list()
+        .args(["--only-downloads", "--offline"])
+        .arg("--python-downloads-json-url").arg("https://example.org/downloads.json")
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"python list","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"offline-cache-miss","message":"Required data is unavailable in the offline cache"}}
+
+    ----- stderr -----
+    error: Error while fetching remote python downloads json from `https://example.org/downloads.json`
+      cause: Network connectivity is disabled, but the requested data wasn't found in the cache: https://example.org/downloads.json
+    "#);
+}
+
 #[cfg(unix)]
 #[test]
 fn python_list_warns_on_noncritical_explicit_path_errors() -> Result<()> {
@@ -273,6 +372,7 @@ fn python_list_warns_on_non_native_search_path_interpreters() -> Result<()> {
     ");
 
     uv_snapshot!(context.filters(), context.python_find()
+        .arg("--system")
         .env(EnvVars::UV_PYTHON_SEARCH_PATH, &python_search_path), @"
     exit_code: 2 (failure)
     ----- stderr -----
@@ -653,6 +753,146 @@ async fn python_list_only_installed_skips_download_metadata() {
     ");
 }
 
+/// A transient failure exercises the cache, retry, and authentication diagnostics.
+#[tokio::test]
+async fn python_list_catalog_logs_redact_request_url() {
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_http_retries();
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/catalog.json"))
+        .and(wiremock::matchers::query_param("token", "private-token"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/catalog.json"))
+        .and(wiremock::matchers::query_param("token", "private-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let url = format!(
+        "http://private-user:private-password@{}/catalog.json?token=private-token#private-fragment",
+        server.address()
+    );
+    uv_snapshot!(context.filters(), context.python_list()
+        .arg("--only-downloads")
+        .env("RUST_LOG", "uv_auth::middleware=trace,uv_auth::cache=trace,uv_client::cached_client=debug,uv_client::retry=debug")
+        .env(EnvVars::UV_HTTP_RETRIES, "1")
+        .env_remove(EnvVars::UV_PYTHON_DOWNLOADS)
+        .env(EnvVars::UV_PYTHON_DOWNLOADS_JSON_URL, url), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    DEBUG No cache entry for: http://[LOCALHOST]/catalog.json
+    DEBUG Sending fresh GET request for: http://[LOCALHOST]/catalog.json
+    TRACE Handling request for `http://[LOCALHOST]/catalog.json` with authentication policy auto
+    TRACE Request for `http://[LOCALHOST]/catalog.json` already contains complete authentication
+    DEBUG Transient request failure for: http://[LOCALHOST]/catalog.json
+    TRACE Handling request for `http://[LOCALHOST]/catalog.json` with authentication policy auto
+    TRACE Request for `http://[LOCALHOST]/catalog.json` already contains complete authentication
+    TRACE Updating cached credentials for `http://[LOCALHOST]/catalog.json`
+    ");
+}
+
+/// A username without a password triggers a lookup using the complete service URL.
+#[cfg(all(target_os = "linux", feature = "native-auth"))]
+#[tokio::test]
+async fn python_list_catalog_native_auth_logs_redact_request_url() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/catalog.json"))
+        .and(wiremock::matchers::query_param("token", "private-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let url = format!(
+        "http://private-user@{}/catalog.json?token=private-token#private-fragment",
+        server.address()
+    );
+    uv_snapshot!(context.filters(), context.python_list()
+        .args(["--preview-features", "native-auth", "--only-downloads"])
+        .env("RUST_LOG", "uv_auth::keyring=trace")
+        // Make the keyring unavailable even when the host has a running secret service.
+        .env("DBUS_SESSION_BUS_ADDRESS", "unavailable:")
+        .env_remove(EnvVars::UV_PYTHON_DOWNLOADS)
+        .env(EnvVars::UV_PYTHON_DOWNLOADS_JSON_URL, url), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    TRACE Checking keyring for `http://[LOCALHOST]/catalog.json`
+    warning: Unable to fetch credentials for http://[LOCALHOST]/catalog.json from system keyring
+      cause: Platform secure storage failure
+      cause: no secret service provider or dbus session found
+    TRACE Checking keyring for `[LOCALHOST]`
+    warning: Unable to fetch credentials for [LOCALHOST] from system keyring
+      cause: Platform secure storage failure
+      cause: no secret service provider or dbus session found
+    TRACE Checking keyring for `http://[LOCALHOST]`
+    warning: Unable to fetch credentials for http://[LOCALHOST] from system keyring
+      cause: Platform secure storage failure
+      cause: no secret service provider or dbus session found
+    ");
+}
+
+#[tokio::test]
+async fn python_list_catalog_error_redacts_url() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let server = MockServer::start().await;
+    let url = format!(
+        "{}/catalog.json?token=fake-token#fake-fragment",
+        server.uri()
+    );
+    Mock::given(method("GET"))
+        .and(path("/catalog.json"))
+        .and(wiremock::matchers::query_param("token", "fake-token"))
+        .respond_with(ResponseTemplate::new(403))
+        .expect(1)
+        .mount(&server)
+        .await;
+    uv_snapshot!(context.filters(), context.python_list()
+        .env("RUST_LOG", "uv_client::cached_client=debug")
+        .env_remove(EnvVars::UV_PYTHON_DOWNLOADS)
+        .arg("--python-downloads-json-url").arg(url), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    DEBUG No cache entry for: http://[LOCALHOST]/catalog.json
+    DEBUG Sending fresh GET request for: http://[LOCALHOST]/catalog.json
+    error: Error while fetching remote python downloads json from `http://[LOCALHOST]/catalog.json`
+      cause: Failed to fetch: http://[LOCALHOST]/catalog.json
+      cause: HTTP status client error (403 Forbidden) for url (http://[LOCALHOST]/catalog.json)
+    ");
+}
+
+/// Tabs and newlines between authority delimiters are ignored when parsing a URL.
+#[test]
+fn python_list_rejects_unsupported_catalog_scheme() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.python_list()
+        .env_remove(EnvVars::UV_PYTHON_DOWNLOADS)
+        .arg("--python-downloads-json-url")
+        .arg("ssh:\t/\n/user:fake-password@example.org/catalog.json?token=fake-token"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Unsupported Python download URL scheme `ssh` (expected `http`, `https`, or `file`)
+    ");
+}
+
+#[test]
+fn python_list_rejects_ftp_catalog_without_authority_delimiter() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.python_list()
+        .env_remove(EnvVars::UV_PYTHON_DOWNLOADS)
+        .arg("--python-downloads-json-url")
+        .arg("ftp:user:fake-password@example.org/catalog.json?token=fake-token"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Unsupported Python download URL scheme `ftp` (expected `http`, `https`, or `file`)
+    ");
+}
+
 #[tokio::test]
 async fn python_list_remote_python_downloads_json_url() -> Result<()> {
     let context = uv_test::test_context_with_versions!(&[]).with_filtered_http_retries();
@@ -751,7 +991,8 @@ async fn python_list_remote_python_downloads_json_url() -> Result<()> {
     uv_snapshot!(context.filters(), context
         .python_list()
         .env_remove(EnvVars::UV_PYTHON_DOWNLOADS)
-        .arg("--python-downloads-json-url").arg(format!("{}/invalid", server.uri())), @"
+        .arg("--python-downloads-json-url")
+        .arg(format!("{}/invalid?token=fake-token#fake-fragment", server.uri())), @"
     exit_code: 2 (failure)
     ----- stderr -----
     error: Unable to parse the JSON Python download list at `http://[LOCALHOST]/invalid`

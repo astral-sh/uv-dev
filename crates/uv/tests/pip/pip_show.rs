@@ -23,6 +23,160 @@ fn show_empty() {
 }
 
 #[test]
+#[cfg(feature = "test-python")]
+fn show_lenient_requirement_warning_omits_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context
+        .site_packages()
+        .join("metadata_warning-1.0.0.dist-info");
+    fs_err::create_dir(&directory)?;
+    let metadata_path = directory.join("METADATA");
+    let metadata = indoc! {"
+        Metadata-Version: 2.3
+        Name: metadata-warning
+        Version: 1.0.0
+        Requires-Dist: dependency @ 'https://user:requires-secret@example.com/private-1.0-py3-none-any.whl?sig=signature-secret'
+    "};
+    fs_err::write(&metadata_path, metadata)?;
+
+    uv_snapshot!(context.filters(), context.pip_show().arg("metadata-warning").env(EnvVars::RUST_LOG, "warn"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Name: metadata-warning
+    Version: 1.0.0
+    Location: [SITE_PACKAGES]/
+    Requires: dependency
+    Required-by:
+
+    ----- stderr -----
+    WARN Fixing invalid requirement by removing stray quotes
+    ");
+    assert_eq!(fs_err::read_to_string(metadata_path)?, metadata);
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "test-python")]
+fn show_invalid_legacy_file_name_omits_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let metadata_path = context.site_packages().join("legacy_warning.egg-info");
+    let metadata = indoc! {"
+        Metadata-Version: 1.1
+        Name: https://user:legacy-secret@example.com/private.whl?sig=signature-secret
+        Version: 1.0.0
+    "};
+    fs_err::write(&metadata_path, metadata)?;
+
+    uv_snapshot!(context.filters(), context.pip_show().arg("legacy-warning").env(EnvVars::RUST_LOG, "warn"), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    WARN Failed to parse metadata at `[SITE_PACKAGES]/legacy_warning.egg-info`: invalid `Name` field
+    warning: Package(s) not found for: legacy-warning
+    "#);
+    assert_eq!(fs_err::read_to_string(metadata_path)?, metadata);
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "test-python")]
+fn show_invalid_legacy_directory_name_omits_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.site_packages().join("legacy_warning.egg-info");
+    fs_err::create_dir(&directory)?;
+    let metadata_path = directory.join("PKG-INFO");
+    let metadata = indoc! {"
+        Metadata-Version: 1.1
+        Name: https://user:legacy-secret@example.com/private.whl?sig=signature-secret
+        Version: 1.0.0
+    "};
+    fs_err::write(&metadata_path, metadata)?;
+
+    uv_snapshot!(context.filters(), context.pip_show().arg("legacy-warning").env(EnvVars::RUST_LOG, "warn"), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    WARN Failed to parse metadata at `[SITE_PACKAGES]/legacy_warning.egg-info/PKG-INFO`: invalid `Name` field
+    warning: Package(s) not found for: legacy-warning
+    "#);
+    assert_eq!(fs_err::read_to_string(metadata_path)?, metadata);
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "test-python")]
+fn show_invalid_legacy_editable_name_omits_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let source = context.temp_dir.join("legacy-source");
+    let directory = source.join("legacy_warning.egg-info");
+    fs_err::create_dir_all(&directory)?;
+    fs_err::write(
+        context.site_packages().join("legacy-warning.egg-link"),
+        format!("{}\n", source.display()),
+    )?;
+    let metadata_path = directory.join("PKG-INFO");
+    let metadata = indoc! {"
+        Metadata-Version: 1.1
+        Name: https://user:legacy-secret@example.com/private.whl?sig=signature-secret
+        Version: 1.0.0
+    "};
+    fs_err::write(&metadata_path, metadata)?;
+
+    uv_snapshot!(context.filters(), context.pip_show().arg("legacy-warning").env(EnvVars::RUST_LOG, "warn"), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    WARN Failed to parse metadata at `legacy-source/legacy_warning.egg-info/PKG-INFO`: invalid `Name` field
+    warning: Package(s) not found for: legacy-warning
+    "#);
+    assert_eq!(fs_err::read_to_string(metadata_path)?, metadata);
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "test-python")]
+fn show_invalid_legacy_file_version_omits_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let metadata_path = context.site_packages().join("legacy_warning.egg-info");
+    let metadata = indoc! {"
+        Metadata-Version: 1.1
+        Name: legacy-warning
+        Version: 0.1-https://user:legacy-secret@example.com/private.whl?sig=signature-secret
+    "};
+    fs_err::write(&metadata_path, metadata)?;
+
+    uv_snapshot!(context.filters(), context.pip_show().arg("legacy-warning").env(EnvVars::RUST_LOG, "warn"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to read metadata from: [SITE_PACKAGES]/legacy_warning.egg-info
+      cause: Invalid `Version` field in installed metadata: `[SITE_PACKAGES]/legacy_warning.egg-info`
+    ");
+    assert_eq!(fs_err::read_to_string(metadata_path)?, metadata);
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "test-python")]
+fn show_invalid_legacy_directory_version_omits_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.site_packages().join("legacy_warning.egg-info");
+    fs_err::create_dir(&directory)?;
+    let metadata_path = directory.join("PKG-INFO");
+    let metadata = indoc! {"
+        Metadata-Version: 1.1
+        Name: legacy-warning
+        Version: 0.1-https://user:legacy-secret@example.com/private.whl?sig=signature-secret
+    "};
+    fs_err::write(&metadata_path, metadata)?;
+
+    uv_snapshot!(context.filters(), context.pip_show().arg("legacy-warning").env(EnvVars::RUST_LOG, "warn"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to read metadata from: [SITE_PACKAGES]/legacy_warning.egg-info
+      cause: Invalid `Version` field in installed metadata: `[SITE_PACKAGES]/legacy_warning.egg-info/PKG-INFO`
+    ");
+    assert_eq!(fs_err::read_to_string(metadata_path)?, metadata);
+    Ok(())
+}
+
+#[test]
 #[cfg(feature = "test-pypi")]
 fn show_requires_multiple() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -412,6 +566,37 @@ fn show_required_by_multiple() -> Result<()> {
     "
     );
 
+    Ok(())
+}
+
+/// Installed `RECORD` entries can give the absolute path to files outside site-packages.
+#[test]
+#[cfg(feature = "test-python")]
+fn show_files_absolute_record_path() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.site_packages().join("example-1.0.dist-info");
+    fs_err::create_dir(&directory)?;
+    fs_err::write(
+        directory.join("METADATA"),
+        "Metadata-Version: 2.1\nName: example\nVersion: 1.0\n",
+    )?;
+    fs_err::write(
+        directory.join("RECORD"),
+        "example.py,,\n/opt/bin/example,,\n",
+    )?;
+
+    uv_snapshot!(context.filters(), context.pip_show().args(["--files", "example"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Name: example
+    Version: 1.0
+    Location: [SITE_PACKAGES]/
+    Requires:
+    Required-by:
+    Files:
+      example.py
+      /opt/bin/example
+    ");
     Ok(())
 }
 

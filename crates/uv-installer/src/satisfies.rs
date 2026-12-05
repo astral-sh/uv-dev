@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::fmt::Debug;
+use std::path::Path;
 
 use same_file::is_same_file;
 use tracing::{debug, trace};
@@ -16,7 +17,7 @@ use uv_git_types::GitLfs;
 use uv_normalize::PackageName;
 use uv_pep440::Version;
 use uv_platform_tags::{AbiTag, IncompatibleTag, TagCompatibility, Tags};
-use uv_pypi_types::{DirInfo, DirectUrl, VcsInfo, VcsKind};
+use uv_pypi_types::{DirectUrl, VcsInfo, VcsKind};
 
 use crate::InstallationStrategy;
 
@@ -29,12 +30,30 @@ pub struct BuildSettings<'a> {
     pub extra_build_variables: &'a ExtraBuildVariables,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum SourceComparison {
+    /// Identify an installed source using the origin recorded in `direct_url.json`.
+    Origin,
+    /// Determine whether a distribution can be reused for an installation.
+    Reuse(InstallationStrategy),
+}
+
 #[derive(Debug, Copy, Clone)]
 pub(crate) enum RequirementSatisfaction {
     Mismatch,
     Satisfied,
     OutOfDate,
     CacheInvalid,
+}
+
+/// Compare explicit source roots in the form used when reading a lockfile. A portable
+/// path serializes the empty path as `.`, then deserializes `.` as an empty path.
+fn locked_subdirectory(path: &Path) -> &Path {
+    if path == Path::new(".") {
+        Path::new("")
+    } else {
+        path
+    }
 }
 
 /// Paths derived from a declaration may contain credentials as literal filenames.
@@ -89,6 +108,57 @@ impl RequirementSatisfaction {
         }
 
         // Filter out already-installed packages.
+        match Self::check_source(
+            name,
+            distribution,
+            source,
+            SourceComparison::Reuse(installation),
+        ) {
+            Self::Satisfied => {}
+            other => return other,
+        }
+
+        // If the distribution isn't compatible with the current platform, it is a mismatch.
+        if let Ok(Some(wheel_tags)) = distribution.read_tags() {
+            if !wheel_tags.is_compatible(tags) {
+                if let Some(hint) = generate_dist_compatibility_hint(wheel_tags, tags) {
+                    debug!("Platform tags mismatch for `{distribution}`: {hint}");
+                } else {
+                    debug!("Platform tags mismatch for `{distribution}`");
+                }
+                return Self::Mismatch;
+            }
+        }
+
+        // TODO(konsti): Check the installed wheel's variant against the current system properties.
+        // Those can change even when the wheel and its platform tags stay the same.
+
+        // If a resolved version is provided, check that it matches the installed version.
+        // This is needed for sources that don't include explicit version specifiers (e.g.,
+        // directory dependencies with dynamic versioning), where the resolver may have determined
+        // a new version should be installed.
+        if let Some(version) = version {
+            if distribution.version() != version {
+                debug!(
+                    "Installed version does not match resolved version for {name}: {} vs. {}",
+                    distribution.version(),
+                    version
+                );
+                return Self::OutOfDate;
+            }
+        }
+
+        // Otherwise, assume the requirement is up-to-date.
+        Self::Satisfied
+    }
+
+    /// Compare the recorded source with a requirement for inspection or installation.
+    pub(crate) fn check_source(
+        name: &PackageName,
+        distribution: &InstalledDist,
+        source: &RequirementSource,
+        comparison: SourceComparison,
+    ) -> Self {
         match source {
             // If the requirement comes from a registry, check by name.
             RequirementSource::Registry { specifier, .. } => {
@@ -105,7 +175,11 @@ impl RequirementSatisfaction {
                 // declaratively ahead-of-time. So if you `uv sync` to install `./path/to/idna` and
                 // later `uv sync` to install `anyio`, we'll know (during that second sync) if the
                 // already-installed `idna` should come from the registry or not.
-                if installation == InstallationStrategy::Strict {
+                if matches!(
+                    comparison,
+                    SourceComparison::Origin
+                        | SourceComparison::Reuse(InstallationStrategy::Strict)
+                ) {
                     if !matches!(distribution.kind, InstalledDistKind::Registry { .. }) {
                         debug!("Distribution type mismatch for {name}: {distribution:?}");
                         return Self::Mismatch;
@@ -147,18 +221,28 @@ impl RequirementSatisfaction {
                     return Self::Mismatch;
                 }
 
-                if requested_subdirectory != installed_subdirectory {
-                    return Self::Mismatch;
-                }
-
-                if CanonicalUrl::new(installed_url.as_url().clone())
-                    != CanonicalUrl::new(requested_url.as_url().clone())
+                if requested_subdirectory.as_deref().map(locked_subdirectory)
+                    != installed_subdirectory.as_deref().map(locked_subdirectory)
                 {
                     return Self::Mismatch;
                 }
 
+                let mut installed = installed_url.as_url().clone();
+                let mut requested = requested_url.as_url().clone();
+                if matches!(comparison, SourceComparison::Origin) {
+                    // A legacy direct_url.json can retain a hash fragment after a lockfile
+                    // update. Archive origin is the location and the subdirectory checked above.
+                    installed.set_fragment(None);
+                    requested.set_fragment(None);
+                }
+                if CanonicalUrl::new(installed) != CanonicalUrl::new(requested) {
+                    return Self::Mismatch;
+                }
+
                 // If the requirement came from a local path, check freshness.
-                if requested_url.scheme() == "file" {
+                if matches!(comparison, SourceComparison::Reuse(_))
+                    && requested_url.scheme() == "file"
+                {
                     if let Ok(archive) = requested_url.to_file_path() {
                         let Some(cache_info) = cache_info.as_ref() else {
                             return Self::OutOfDate;
@@ -209,7 +293,9 @@ impl RequirementSatisfaction {
                 };
                 let installed_url = installed_vcs.url();
 
-                if requested_subdirectory != installed_subdirectory {
+                if requested_subdirectory.as_deref().map(locked_subdirectory)
+                    != installed_subdirectory.as_deref().map(locked_subdirectory)
+                {
                     debug!(
                         "Subdirectory mismatch: {:?} vs. {:?}",
                         installed_subdirectory, requested_subdirectory
@@ -369,6 +455,9 @@ impl RequirementSatisfaction {
                     return Self::Mismatch;
                 }
 
+                if matches!(comparison, SourceComparison::Origin) {
+                    return Self::Satisfied;
+                }
                 let Some(cache_info) = cache_info.as_ref() else {
                     return Self::OutOfDate;
                 };
@@ -394,29 +483,26 @@ impl RequirementSatisfaction {
                 url,
             } => {
                 let InstalledDistKind::Url(InstalledDirectUrlDist {
-                    origin, cache_info, ..
+                    origin,
+                    editable: installed_editable,
+                    cache_info,
+                    ..
                 }) = &distribution.kind
                 else {
                     return Self::Mismatch;
                 };
                 let DirectUrl::LocalDirectory {
                     url: installed_url,
-                    dir_info:
-                        DirInfo {
-                            editable: installed_editable,
-                        },
+                    dir_info: _,
                     subdirectory: None,
                 } = &origin.metadata
                 else {
                     return Self::Mismatch;
                 };
 
-                if requested_editable != installed_editable {
-                    trace!(
-                        "Editable mismatch: {:?} vs. {:?}",
-                        *requested_editable,
-                        installed_editable.unwrap_or_default()
-                    );
+                let requested_editable = requested_editable.unwrap_or_default();
+                if requested_editable != *installed_editable {
+                    trace!("Editable mismatch: {requested_editable} vs. {installed_editable}");
                     return Self::Mismatch;
                 }
 
@@ -435,6 +521,9 @@ impl RequirementSatisfaction {
                     return Self::Mismatch;
                 }
 
+                if matches!(comparison, SourceComparison::Origin) {
+                    return Self::Satisfied;
+                }
                 let Some(cache_info) = cache_info.as_ref() else {
                     return Self::OutOfDate;
                 };
@@ -455,37 +544,6 @@ impl RequirementSatisfaction {
             }
         }
 
-        // If the distribution isn't compatible with the current platform, it is a mismatch.
-        if let Ok(Some(wheel_tags)) = distribution.read_tags() {
-            if !wheel_tags.is_compatible(tags) {
-                if let Some(hint) = generate_dist_compatibility_hint(wheel_tags, tags) {
-                    debug!("Platform tags mismatch for `{distribution}`: {hint}");
-                } else {
-                    debug!("Platform tags mismatch for `{distribution}`");
-                }
-                return Self::Mismatch;
-            }
-        }
-
-        // TODO(konsti): Check the installed wheel's variant against the current system properties.
-        // Those can change even when the wheel and its platform tags stay the same.
-
-        // If a resolved version is provided, check that it matches the installed version.
-        // This is needed for sources that don't include explicit version specifiers (e.g.,
-        // directory dependencies with dynamic versioning), where the resolver may have determined
-        // a new version should be installed.
-        if let Some(version) = version {
-            if distribution.version() != version {
-                debug!(
-                    "Installed version does not match resolved version for {name}: {} vs. {}",
-                    distribution.version(),
-                    version
-                );
-                return Self::OutOfDate;
-            }
-        }
-
-        // Otherwise, assume the requirement is up-to-date.
         Self::Satisfied
     }
 }

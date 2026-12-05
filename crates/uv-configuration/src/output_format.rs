@@ -7,6 +7,8 @@ pub enum PythonListFormat {
     Text,
     /// JSON (for computers).
     Json,
+    /// Newline-delimited JSON, including progress updates.
+    Jsonl,
 }
 
 /// The output format for audit findings.
@@ -18,6 +20,8 @@ pub enum AuditOutputFormat {
     Text,
     /// Display the result in JSON format.
     Json,
+    /// Stream progress updates and the result as newline-delimited JSON.
+    Jsonl,
     /// Display the result in SARIF format.
     Sarif,
 }
@@ -29,6 +33,8 @@ pub enum VersionFormat {
     Text,
     /// Display the version as JSON.
     Json,
+    /// Stream progress updates and the version as newline-delimited JSON.
+    Jsonl,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -39,6 +45,18 @@ pub enum SyncFormat {
     Text,
     /// Display the result in JSON format.
     Json,
+    /// Stream progress updates and the result as newline-delimited JSON.
+    Jsonl,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
+pub enum MetadataOutputFormat {
+    /// Display workspace metadata as JSON.
+    #[default]
+    Json,
+    /// Stream progress updates and workspace metadata as newline-delimited JSON.
+    Jsonl,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -49,6 +67,19 @@ pub enum PipInstallFormat {
     Text,
     /// Display the result in JSON format.
     Json,
+}
+
+/// The output format for command reports such as `uv lock` and `uv pip check`.
+#[derive(Debug, Default, Clone, Copy)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
+pub enum ReportOutputFormat {
+    /// Display the result in a human-readable format.
+    #[default]
+    Text,
+    /// Display the result as JSON.
+    Json,
+    /// Stream newline-delimited JSON.
+    Jsonl,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -62,21 +93,14 @@ pub enum TreeFormat {
 }
 
 /// The output version for workspace metadata. The default is the latest supported version.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Default, Clone, Copy, serde::Serialize)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
 #[serde(rename_all = "snake_case")]
 pub enum MetadataOutputVersion {
     /// An unstable, experimental schema.
     #[default]
     Preview,
-}
-
-impl From<&str> for MetadataOutputVersion {
-    fn from(version: &str) -> Self {
-        match version {
-            "preview" => Self::Preview,
-            _ => Self::default(),
-        }
-    }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -90,4 +114,16 @@ pub enum ListFormat {
     Freeze,
     /// Display the list of packages in a machine-readable JSON format.
     Json,
+}
+
+bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    /// Display options for a human-readable tool list.
+    pub struct ToolListOutput: u8 {
+        const PATHS = 1 << 0;
+        const VERSION_SPECIFIERS = 1 << 1;
+        const WITH = 1 << 2;
+        const EXTRAS = 1 << 3;
+        const PYTHON = 1 << 4;
+    }
 }

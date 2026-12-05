@@ -817,6 +817,7 @@ fn lock_baseline() {
     }
     LockSettings {
         lock_check: Disabled,
+        output_format: Text,
         frozen: None,
         dry_run: Disabled,
         script: None,
@@ -4167,6 +4168,7 @@ fn preview_features() {
     +            WheelVariants,
     +            Http2KeepAlive,
     +            ProxyIndex,
+    +            Jsonl,
     +        ],
          },
          python_preference: Managed,

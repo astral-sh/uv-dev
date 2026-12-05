@@ -17,7 +17,19 @@ use tracing::{debug, trace};
 
 use uv_redacted::SafeUrl;
 
+use crate::error::{WheelRequestError, as_reqwest_error, find_source};
 use crate::{RequestBuilder, WrappedReqwestError};
+
+/// Return the number of retries attached to a middleware failure.
+pub(crate) fn middleware_retries(error: &reqwest_middleware::Error) -> Option<u32> {
+    let reqwest_middleware::Error::Middleware(error) = error else {
+        return None;
+    };
+    match error.downcast_ref::<reqwest_retry::RetryError>()? {
+        reqwest_retry::RetryError::WithRetries { retries, .. } => Some(*retries),
+        reqwest_retry::RetryError::Error(_) => None,
+    }
+}
 
 /// Passes the request method to the retry strategy.
 pub(crate) struct UvRetryMiddleware(pub(crate) ExponentialBackoff);
@@ -56,21 +68,23 @@ impl RetryableStrategy for UvRetryableStrategy {
                 Ok(response) => {
                     debug!(
                         "Transient request failure for: {}",
-                        SafeUrl::ref_cast(response.url())
+                        SafeUrl::ref_cast(response.url()).to_report_url()
                     );
                 }
                 Err(err) => {
-                    let url = request_error_url(err);
-                    let redact = |message: &str| {
-                        url.map_or_else(|| message.to_owned(), |url| url.redact_in(message))
+                    // An error can contain credentials even when reqwest didn't attach a URL.
+                    let Some(url) = request_error_url(err) else {
+                        debug!("Transient request failure, retrying");
+                        return retryable;
                     };
+                    let redact = |message: &str| redact_request_url(url, message);
                     let context = iter::successors(err.source(), |&err| err.source())
                         .map(|err| format!("  Caused by: {}", redact(&err.to_string())))
                         .join("\n");
                     let error = redact(&err.to_string());
                     debug!(
                         "Transient request failure for `{}`, retrying: {error}\n{context}",
-                        url.map_or_else(|| "unknown URL".to_owned(), ToString::to_string)
+                        url.to_report_url()
                     );
                 }
             }
@@ -142,13 +156,7 @@ impl RetryState {
                 .extensions()
                 .get::<reqwest_retry::RetryCount>()
                 .map_or(0, |retries| retries.value()),
-            Err(reqwest_middleware::Error::Middleware(err)) => {
-                match err.downcast_ref::<reqwest_retry::RetryError>() {
-                    Some(reqwest_retry::RetryError::WithRetries { retries, .. }) => *retries,
-                    Some(reqwest_retry::RetryError::Error(_)) | None => 0,
-                }
-            }
-            Err(reqwest_middleware::Error::Reqwest(_)) => 0,
+            Err(err) => middleware_retries(err).unwrap_or_default(),
         };
         self.total_retries += retries;
     }
@@ -195,7 +203,7 @@ impl RetryState {
     pub async fn sleep_backoff(&self, duration: Duration) {
         debug!(
             "Transient failure while handling response from `{}`; retrying after {:.1}s...",
-            self.url,
+            self.url.to_report_url(),
             duration.as_secs_f32(),
         );
         // TODO(konsti): Should we show a spinner plus a message in the CLI while
@@ -226,15 +234,11 @@ fn retryable_on_request_failure_inner(
     {
         trace!(
             "Considering retry of response HTTP {status} for `{url}`",
-            url = SafeUrl::from_url(url.clone())
+            url = SafeUrl::ref_cast(url).to_report_url()
         );
     } else if let Some(url) = request_error_url(err) {
-        trace!(
-            "Considering retry of error: {}",
-            url.redact_in(&format!("{err:?}"))
-        );
-    } else {
-        trace!("Considering retry of error: {err:?}");
+        // The outer error can retain a different URL from the request that failed.
+        trace!("Considering retry of request for `{}`", url.to_report_url());
     }
 
     let mut has_known_error = false;
@@ -242,23 +246,7 @@ fn retryable_on_request_failure_inner(
     // crates
     let mut current_source = Some(err);
     while let Some(source) = current_source {
-        // Handle different kinds of reqwest error nesting not accessible by downcast.
-        let reqwest_err = if let Some(reqwest_err) = source.downcast_ref::<reqwest::Error>() {
-            Some(reqwest_err)
-        } else if let Some(reqwest_err) = source
-            .downcast_ref::<WrappedReqwestError>()
-            .and_then(|err| err.inner())
-        {
-            Some(reqwest_err)
-        } else if let Some(reqwest_middleware::Error::Reqwest(reqwest_err)) =
-            source.downcast_ref::<reqwest_middleware::Error>()
-        {
-            Some(reqwest_err)
-        } else {
-            None
-        };
-
-        if let Some(reqwest_err) = reqwest_err {
+        if let Some(reqwest_err) = as_reqwest_error(source) {
             has_known_error = true;
             if is_tls_certificate_error(reqwest_err) {
                 trace!("Fatal nested reqwest TLS certificate error");
@@ -314,7 +302,13 @@ fn retryable_on_request_failure_inner(
             );
         }
 
-        current_source = source.source();
+        // The rendered wheel error omits wrappers that can carry credentials.
+        // Inspect its original causes when deciding whether to retry.
+        current_source = if let Some(error) = source.downcast_ref::<WheelRequestError>() {
+            Some(error.retry_source())
+        } else {
+            source.source()
+        };
     }
 
     if !has_known_error {
@@ -380,6 +374,19 @@ fn is_tls_certificate_error(reqwest_err: &reqwest::Error) -> bool {
     }
 }
 
+/// Lower layers can include either the raw URL or its partially redacted display form.
+pub(crate) fn redact_request_url(url: &SafeUrl, message: &str) -> String {
+    let report_url = url.to_report_url();
+    let replacement = report_url.as_url().as_str();
+    let message = message.replace(url.as_str(), replacement);
+    let display = url.to_string();
+    if display == url.as_str() {
+        message
+    } else {
+        message.replace(&display, replacement)
+    }
+}
+
 /// Finds the request URL for diagnostics, including transparent middleware and retry wrappers.
 fn request_error_url<'a>(err: &'a (dyn Error + 'static)) -> Option<&'a SafeUrl> {
     iter::successors(Some(err), |&err| {
@@ -404,30 +411,6 @@ fn request_error_url<'a>(err: &'a (dyn Error + 'static)) -> Option<&'a SafeUrl> 
             })
     })
     .map(SafeUrl::ref_cast)
-}
-
-/// Find the first source error of a specific type, including errors wrapped by [`io::Error`].
-///
-/// Inspired by <https://github.com/seanmonstar/reqwest/issues/1602#issuecomment-1220996681>
-/// See <https://github.com/hyperium/h2/issues/862>
-fn find_source<E: Error + 'static>(orig: &dyn Error) -> Option<&E> {
-    let mut cause = orig.source();
-    while let Some(err) = cause {
-        if let Some(concrete_err) = err.downcast_ref() {
-            return Some(concrete_err);
-        }
-        if let Some(io_err) = err.downcast_ref::<io::Error>()
-            && let Some(inner_err) = io_err.get_ref()
-        {
-            if let Some(concrete_err) = inner_err.downcast_ref() {
-                return Some(concrete_err);
-            }
-            cause = Some(inner_err);
-            continue;
-        }
-        cause = err.source();
-    }
-    None
 }
 
 #[cfg(test)]
@@ -476,6 +459,17 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn redact_raw_and_masked_request_urls() {
+        let raw = "https://example.org/file?sig=azure-secret&token=private-token";
+        let url = SafeUrl::parse(raw).unwrap();
+        let message = format!("failed to download {url} ({raw})");
+        assert_eq!(
+            redact_request_url(&url, &message),
+            "failed to download https://example.org/file (https://example.org/file)"
+        );
+    }
+
     #[tokio::test]
     #[traced_test]
     async fn retry_logs_redact_signed_urls() -> Result<()> {
@@ -486,7 +480,7 @@ mod tests {
             .await;
         let response = Client::new()
             .get(format!(
-                "{}/wheel?sig=azure-secret&X-Amz-Signature=aws-secret",
+                "{}/wheel?sig=azure-secret&X-Amz-Signature=aws-secret&token=private-token",
                 server.uri()
             ))
             .send()
@@ -498,7 +492,7 @@ mod tests {
 
         let response = Client::new()
             .get(format!(
-                "{}/wheel?sig=azure-secret&X-Amz-Signature=aws-secret",
+                r"{}/wheel?sig=azure-secret&X-Amz-Signature=aws-secret&token=private-token&path=a\b",
                 server.uri()
             ))
             .send()
@@ -513,7 +507,7 @@ mod tests {
 
         let response = Client::new()
             .get(format!(
-                "{}/wheel?sig=azure-secret&X-Amz-Signature=aws-secret",
+                "{}/wheel?sig=azure-secret&X-Amz-Signature=aws-secret&token=private-token",
                 server.uri()
             ))
             .send()
@@ -534,12 +528,30 @@ mod tests {
             let logs = lines.join("\n");
             assert!(logs.contains("Transient request failure"));
             assert!(logs.contains("Considering retry"));
-            assert!(logs.contains("sig=****&X-Amz-Signature=****"));
+            assert!(logs.contains("/wheel"));
+            assert!(!logs.contains("private-token"));
             assert!(!logs.contains("azure-secret"));
             assert!(!logs.contains("aws-secret"));
             Ok(())
         });
         Ok(())
+    }
+
+    /// A response callback can include a signed URL in an otherwise unstructured error.
+    #[test]
+    #[traced_test]
+    fn retry_logs_omit_unstructured_error_text() {
+        let source = io::Error::new(io::ErrorKind::InvalidData, "invalid JSON");
+        let err = anyhow::Error::new(source)
+            .context("failed to read https://example.org/catalog.json?token=private-token");
+        let err = reqwest_middleware::Error::Middleware(err);
+        assert!(matches!(
+            UvRetryableStrategy(Method::GET).handle(&Err(err)),
+            Some(Retryable::Transient)
+        ));
+        assert!(logs_contain("Transient IO error"));
+        assert!(logs_contain("Transient request failure, retrying"));
+        assert!(!logs_contain("private-token"));
     }
 
     /// Enumerate which status codes we are retrying.

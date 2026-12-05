@@ -686,7 +686,7 @@ impl ProjectInterpreter {
         active: ActiveEnvironment,
         cache: &Cache,
     ) -> Result<Option<PythonEnvironment>, EnvironmentError> {
-        let selection = ProjectEnvironmentSelection::from_install_path(install_path, active);
+        let selection = ProjectEnvironmentSelection::from_install_path(install_path, active)?;
         let Ok(root) = ProjectEnvironmentRoot::from_selection(&selection, install_path, cache)
         else {
             return Ok(None);
@@ -732,7 +732,7 @@ impl ProjectInterpreter {
             UpgradePolicy::from_request(python_request.unwrap_or(&PythonRequest::Default));
 
         let environment_selection =
-            ProjectEnvironmentSelection::from_install_path(target.install_path(), active);
+            ProjectEnvironmentSelection::from_install_path(target.install_path(), active)?;
         let centralized = centralized_environments_enabled(&environment_selection, cache);
 
         // Prefer `.venv`'s interpreter to keep its compatible cached environment selected; derive
@@ -957,7 +957,7 @@ impl ProjectEnvironment {
         printer: Printer,
     ) -> Result<Self, EnvironmentError> {
         let environment_selection =
-            ProjectEnvironmentSelection::from_install_path(target.install_path(), active);
+            ProjectEnvironmentSelection::from_install_path(target.install_path(), active)?;
         let centralized = centralized_environments_enabled(&environment_selection, cache);
 
         // Lock the project environment to avoid synchronization issues.
@@ -1310,14 +1310,14 @@ impl ScriptEnvironment {
             ScriptInterpreter::Interpreter(requested) => {
                 let upgrade_policy = UpgradePolicy::from_request(requested.request());
                 let interpreter = requested.into_interpreter();
-                let root = ScriptInterpreter::root(script, active, cache);
+                let root = ScriptInterpreter::root(script, active, cache)?;
 
                 // The derived cache entry is owned by uv and can be repaired, but an active
                 // destination may contain user data.
                 let is_cache_entry = match active {
                     ActiveEnvironment::Ignore | ActiveEnvironment::Warn => true,
                     ActiveEnvironment::Prefer => {
-                        root == ScriptInterpreter::root(script, ActiveEnvironment::Ignore, cache)
+                        root == ScriptInterpreter::root(script, ActiveEnvironment::Ignore, cache)?
                     }
                 };
                 let replace_environment = is_cache_entry || uv_fs::is_virtualenv_base(&root);
@@ -1654,7 +1654,6 @@ pub async fn resolve_environment(
 
             // Populate the Git resolver.
             for ResolvedRepositoryReference { reference, sha } in git {
-                debug!("Inserting Git reference into resolver: `{reference:?}` at `{sha}`");
                 state.git().insert(reference, sha);
             }
 

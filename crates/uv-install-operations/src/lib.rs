@@ -20,7 +20,7 @@ use uv_distribution_types::{
     ExtraBuildRequires, ExtraBuildVariables, IndexLocations, InstalledDist, InstalledMetadata,
     InstalledVersion, LocalDist, Name, PackageConfigSettings, Resolution, VersionOrUrlRef,
 };
-use uv_fs::{CWD, Simplified, normalize_path_under};
+use uv_fs::{Simplified, normalize_path_under};
 use uv_install_wheel::{LinkMode, installed_dist_info_path, read_record_into_iter};
 use uv_installer::{InstallationStrategy, Plan, Planner, Preparer, SitePackages};
 use uv_normalize::PackageName;
@@ -518,7 +518,7 @@ impl InstallationPlan {
                     compile_bytecode(venv, concurrency, cache, printer).await?;
                 }
                 BytecodeCompilation::Installed => {
-                    let files = python_source_files_for_installs(venv, &installs);
+                    let files = python_source_files_for_installs(venv, &installs)?;
                     compile_bytecode_files(files, venv, concurrency, cache, printer).await?;
                 }
             }
@@ -540,24 +540,28 @@ type PythonSourceFileIterator = Box<dyn Iterator<Item = anyhow::Result<PathBuf>>
 fn python_source_files_for_installs<'a>(
     venv: &'a PythonEnvironment,
     installs: &'a [CachedDist],
-) -> impl Iterator<Item = anyhow::Result<PathBuf>> + 'a {
+) -> std::io::Result<impl Iterator<Item = anyhow::Result<PathBuf>> + 'a> {
     let layout = venv.interpreter().layout();
     let site_packages = [
-        CWD.join(&layout.scheme.purelib),
-        CWD.join(&layout.scheme.platlib),
+        uv_fs::absolute_path(&layout.scheme.purelib)?,
+        uv_fs::absolute_path(&layout.scheme.platlib)?,
     ];
-    installs.iter().flat_map(move |install| {
+    Ok(installs.iter().flat_map(move |install| {
         let dist_info = match installed_dist_info_path(&layout, install.path()).with_context(|| {
             format!("Failed to locate installed distribution for bytecode compilation: {install}")
         }) {
             Ok(dist_info) => dist_info,
             Err(err) => return Box::new(std::iter::once(Err(err))) as PythonSourceFileIterator,
         };
-        let Some(record_root) = dist_info.parent().map(|path| CWD.join(path)) else {
+        let Some(record_root) = dist_info.parent() else {
             return Box::new(std::iter::once(Err(anyhow!(
                 "Invalid installed distribution path: {}",
                 dist_info.user_display()
             ))));
+        };
+        let record_root = match uv_fs::absolute_path(record_root) {
+            Ok(root) => root,
+            Err(err) => return Box::new(std::iter::once(Err(err.into()))),
         };
         let record_path = dist_info.join("RECORD");
         let record_file = match fs_err::File::open(&record_path) {
@@ -586,7 +590,7 @@ fn python_source_files_for_installs<'a>(
             let path = python_source_path_from_record(&record_root, &entry.path, &site_packages)?;
             path.is_file().then_some(Ok(path))
         }))
-    })
+    }))
 }
 
 /// Resolve a Python source path from an installed `RECORD` entry.
@@ -701,6 +705,7 @@ async fn execute_plan(
     } else {
         let start = std::time::Instant::now();
 
+        let reporter = Arc::new(PrepareReporter::new(printer, remote.len() as u64));
         let preparer = Preparer::new(
             cache,
             tags,
@@ -712,11 +717,12 @@ async fn execute_plan(
                 concurrency.downloads_semaphore.clone(),
             ),
         )
-        .with_reporter(Arc::new(
-            PrepareReporter::from(printer).with_length(remote.len() as u64),
-        ));
+        .with_reporter(reporter.clone());
 
-        let wheels = preparer.prepare(remote, in_flight, resolution).await?;
+        let wheels = preparer
+            .prepare(remote, in_flight, resolution)
+            .await
+            .inspect_err(|_| reporter.on_failed())?;
 
         logger.on_prepare(
             wheels.len(),
@@ -774,17 +780,17 @@ async fn execute_plan(
     let mut installs = wheels.into_iter().chain(cached).collect::<Vec<_>>();
     if !installs.is_empty() {
         let start = std::time::Instant::now();
+        let reporter = Arc::new(InstallReporter::new(printer, installs.len() as u64));
         installs = uv_installer::Installer::new(venv, preview)
             .with_link_mode(link_mode)
             .with_cache(cache)
             .with_installer_metadata(installer_metadata)
-            .with_reporter(Arc::new(
-                InstallReporter::from(printer).with_length(installs.len() as u64),
-            ))
+            .with_reporter(reporter.clone())
             // This technically can block the runtime, but we are on the main thread and
             // have no other running tasks at this point, so this lets us avoid spawning a blocking
             // task.
-            .install_blocking(installs)?;
+            .install_blocking(installs)
+            .inspect_err(|_| reporter.on_failed())?;
 
         logger.on_install(installs.len(), start, printer, DryRun::Disabled)?;
     }

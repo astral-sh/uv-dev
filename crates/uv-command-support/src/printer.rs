@@ -1,3 +1,5 @@
+use std::io::{self, Write};
+
 use anstream::{eprint, print};
 use indicatif::ProgressDrawTarget;
 
@@ -13,6 +15,8 @@ enum PrinterMode {
     Verbose,
     /// A printer that prints to standard streams, excluding all progress outputs
     NoProgress,
+    /// A printer that streams progress updates to stdout as newline-delimited JSON.
+    Jsonl,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +79,20 @@ impl Printer {
         }
     }
 
+    /// Enable structured progress unless progress output has been explicitly suppressed.
+    #[must_use]
+    pub fn with_jsonl_progress(mut self) -> Self {
+        if matches!(self.mode, PrinterMode::Default | PrinterMode::Verbose) {
+            self.mode = PrinterMode::Jsonl;
+        }
+        self
+    }
+
+    /// Whether progress updates should be streamed as newline-delimited JSON.
+    pub fn emits_jsonl_progress(self) -> bool {
+        matches!(self.mode, PrinterMode::Jsonl)
+    }
+
     /// Return whether this printer suppresses progress output.
     pub const fn suppresses_progress(self) -> bool {
         match self.mode {
@@ -84,7 +102,7 @@ impl Printer {
             // Confusingly, hide the progress bar when in verbose mode.
             // Otherwise, it gets interleaved with debug messages.
             PrinterMode::Verbose => true,
-            PrinterMode::NoProgress => true,
+            PrinterMode::NoProgress | PrinterMode::Jsonl => true,
         }
     }
 
@@ -104,7 +122,18 @@ impl Printer {
             PrinterMode::Quiet => Stdout::Enabled,
             PrinterMode::Default => Stdout::Enabled,
             PrinterMode::Verbose => Stdout::Enabled,
-            PrinterMode::NoProgress => Stdout::Enabled,
+            PrinterMode::NoProgress | PrinterMode::Jsonl => Stdout::Enabled,
+        }
+    }
+
+    /// Write a serialized report verbatim. Terminal color filters can strip valid JSON data.
+    pub fn write_json(self, json: &str) -> io::Result<()> {
+        if self.stdout_important() == Stdout::Disabled {
+            return Ok(());
+        }
+        match writeln!(io::stdout().lock(), "{json}") {
+            Err(err) if err.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+            result => result,
         }
     }
 
@@ -115,7 +144,7 @@ impl Printer {
             PrinterMode::Quiet => Stdout::Disabled,
             PrinterMode::Default => Stdout::Enabled,
             PrinterMode::Verbose => Stdout::Enabled,
-            PrinterMode::NoProgress => Stdout::Enabled,
+            PrinterMode::NoProgress | PrinterMode::Jsonl => Stdout::Enabled,
         }
     }
 
@@ -126,7 +155,7 @@ impl Printer {
             PrinterMode::Quiet => Stderr::Enabled,
             PrinterMode::Default => Stderr::Enabled,
             PrinterMode::Verbose => Stderr::Enabled,
-            PrinterMode::NoProgress => Stderr::Enabled,
+            PrinterMode::NoProgress | PrinterMode::Jsonl => Stderr::Enabled,
         }
     }
 
@@ -137,7 +166,7 @@ impl Printer {
             PrinterMode::Quiet => Stderr::Disabled,
             PrinterMode::Default => Stderr::Enabled,
             PrinterMode::Verbose => Stderr::Enabled,
-            PrinterMode::NoProgress => Stderr::Enabled,
+            PrinterMode::NoProgress | PrinterMode::Jsonl => Stderr::Enabled,
         }
     }
 }

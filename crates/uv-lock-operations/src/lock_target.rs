@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -14,8 +15,8 @@ use uv_configuration::{
 };
 use uv_distribution::LoweredRequirement;
 use uv_distribution_types::{
-    Index, IndexLocations, MinimumLibcVersion, NameRequirementSpecification, Requirement,
-    RequiresPython,
+    DependencyMetadata, Index, IndexLocations, MinimumLibcVersion, NameRequirementSpecification,
+    Requirement, RequiresPython,
 };
 use uv_lock::Lock;
 use uv_normalize::{GroupName, PackageName};
@@ -29,6 +30,7 @@ use uv_workspace::dependency_groups::{
 use uv_workspace::pyproject::{BuildConstraintDependency, OverrideDependency};
 use uv_workspace::{Editability, Workspace, WorkspaceCache, WorkspaceMember};
 
+use crate::error::LockfileCreationHint;
 use crate::{LockError, MissingLockfileSource};
 
 /// A target that can be resolved into a lockfile.
@@ -354,30 +356,81 @@ impl<'lock> LockTarget<'lock> {
     /// Read the lockfile from the workspace.
     ///
     /// Returns `Ok(None)` if the lockfile does not exist.
-    pub async fn read(self) -> Result<Option<Lock>, LockError> {
+    pub async fn read(
+        self,
+        dependency_metadata: &DependencyMetadata,
+    ) -> Result<Option<Lock>, LockError> {
         Ok(self
             .read_with_contents(false)
             .await?
-            .map(|(lock, _contents)| lock))
+            .map(|(mut lock, _contents)| {
+                self.apply_file_urls(&mut lock, dependency_metadata);
+                lock
+            }))
+    }
+
+    /// Report a missing lockfile with a command to create it for this target.
+    pub fn missing_lockfile(self, source: MissingLockfileSource, project_dir: &Path) -> LockError {
+        LockError::MissingLockfile(
+            source,
+            self.lock_filename(),
+            LockfileCreationHint::new(Some(self), project_dir),
+        )
+    }
+
+    /// A reused lock may contain only the filename of a local dependency. Recover
+    /// the display location when the target supplies a declaration for that file.
+    pub(crate) fn apply_file_urls(self, lock: &mut Lock, dependency_metadata: &DependencyMetadata) {
+        lock.restore_file_urls(self.install_path(), dependency_metadata, || {
+            let requirements = match self {
+                Self::Workspace(workspace) => Either::Left(workspace.url_requirements()),
+                Self::Script(script) => {
+                    Either::Right(script.metadata.dependencies.iter().map(Cow::Borrowed))
+                }
+            };
+            let overrides = self.overrides().into_iter().flat_map(|entry| match entry {
+                OverrideDependency::Requirement(requirement) => {
+                    Either::Left(std::iter::once(requirement))
+                }
+                OverrideDependency::Package(entry) => {
+                    Either::Right(entry.dependencies.into_vec().into_iter())
+                }
+            });
+            Requirement::file_requirements(
+                requirements.chain(
+                    self.constraints()
+                        .into_iter()
+                        .chain(overrides)
+                        .chain(
+                            self.build_constraints()
+                                .into_iter()
+                                .map(|entry| entry.into_parts().0),
+                        )
+                        .map(Cow::Owned),
+                ),
+            )
+            .collect()
+        });
     }
 
     /// Read an existing lockfile and validate that it contains the discovered workspace members.
-    pub async fn read_frozen(self, source: MissingLockfileSource) -> Result<Lock, LockError> {
-        let lock_filename = self.lock_filename();
+    pub async fn read_frozen(
+        self,
+        source: MissingLockfileSource,
+        project_dir: &Path,
+        dependency_metadata: &DependencyMetadata,
+    ) -> Result<Lock, LockError> {
         let existing = self
-            .read()
+            .read(dependency_metadata)
             .await?
-            .ok_or(LockError::MissingLockfile(source, lock_filename))?;
+            .ok_or_else(|| self.missing_lockfile(source, project_dir))?;
 
         // Check if the discovered workspace members match the locked workspace members.
         if let Self::Workspace(workspace) = self {
             for package_name in workspace.packages().keys() {
                 existing
-                    .find_by_name(package_name)
-                    .map_err(|_| LockError::LockWorkspaceMismatch(package_name.clone(), source))?
-                    .ok_or_else(|| {
-                        LockError::LockWorkspaceMismatch(package_name.clone(), source)
-                    })?;
+                    .find_workspace_member(package_name)
+                    .map_err(|reason| LockError::LockWorkspaceMismatch(Box::new(reason), source))?;
             }
         }
         Ok(existing)

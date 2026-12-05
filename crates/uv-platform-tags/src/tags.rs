@@ -33,7 +33,9 @@ pub struct TagsOptions {
     pub is_cross: bool,
 }
 
-#[derive(Debug, Eq, Ord, PartialEq, PartialOrd, Copy, Clone)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd, Copy, Clone, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum IncompatibleTag {
     /// The wheel has a variant label, which is not supported yet.
     Variant,
@@ -44,6 +46,7 @@ pub enum IncompatibleTag {
     /// The ABI tag is incompatible.
     Abi,
     /// The wheel uses an ABI, e.g., `abi3`, which is incompatible with free-threaded Python.
+    #[serde(rename = "free-threaded-abi")]
     FreethreadedAbi,
     /// The Python version component of the ABI tag is incompatible with `requires-python`.
     AbiPythonVersion,
@@ -435,6 +438,11 @@ impl Tags {
         };
 
         TagCompatibility::Compatible(priority)
+    }
+
+    /// Return the highest-priority wheel tag supported by this target.
+    pub fn preferred_tag(&self) -> Option<&(LanguageTag, AbiTag, PlatformTag)> {
+        self.best.as_ref()
     }
 
     /// Return the highest-priority Python tag for the [`Tags`].

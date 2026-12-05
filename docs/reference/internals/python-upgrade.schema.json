@@ -1,0 +1,689 @@
+{
+  "$id": "tag:astral.sh,2026:uv/schema/python-upgrade/sha256/a11475ac693c72ef7db5ab329951de19d9eee45c625bdf42965c23d28480e028",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "uv python upgrade JSON report",
+  "description": "Per-request upgrade outcomes and changes to managed Python executables.",
+  "type": "object",
+  "properties": {
+    "additional_executables": {
+      "description": "Changes to launchers outside the requested upgrades. Finalization also\nupdates minor-version links for other installed versions of Python.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ExecutableChange"
+      },
+      "minItems": 1
+    },
+    "errors": {
+      "description": "Failures affecting the overall operation.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/UpgradeError"
+      }
+    },
+    "schema": {
+      "$ref": "#/$defs/SchemaReport"
+    },
+    "upgrades": {
+      "description": "One outcome per requested target, ordered by selector and installation key.\nReinstalling `any` can expand a selector to several targets.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ReportedUpgrade"
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "upgrades",
+    "errors"
+  ],
+  "$defs": {
+    "ExecutableChange": {
+      "description": "A change to a launcher for a managed Python installation.",
+      "type": "object",
+      "properties": {
+        "from": {
+          "description": "Managed installation reached by this path before the upgrade, if any.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PythonInstallation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "description": "Path of the launcher.",
+          "type": "string"
+        },
+        "to": {
+          "description": "Managed installation reached by this path after the upgrade, if any.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PythonInstallation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "from",
+        "to"
+      ]
+    },
+    "PythonInstallation": {
+      "description": "A Python installation key and its version and platform components.",
+      "type": "object",
+      "properties": {
+        "arch": {
+          "description": "Target architecture of the interpreter.",
+          "type": "string"
+        },
+        "build": {
+          "description": "Build identifier read from the managed installation, when available.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "implementation": {
+          "description": "Implementation name, such as `cpython`.",
+          "type": "string"
+        },
+        "key": {
+          "description": "Canonical installation key, shared across builds of the same interpreter.",
+          "type": "string"
+        },
+        "libc": {
+          "description": "Target C library (`none` where inapplicable).",
+          "type": "string"
+        },
+        "os": {
+          "description": "Operating system of the interpreter.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Root directory of the managed installation.",
+          "type": "string"
+        },
+        "variant": {
+          "description": "Interpreter build variant, such as `freethreaded`.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Python version, including any pre-release suffix.",
+          "type": "string"
+        },
+        "version_parts": {
+          "$ref": "#/$defs/PythonVersionParts"
+        }
+      },
+      "required": [
+        "key",
+        "version",
+        "version_parts",
+        "path",
+        "build",
+        "os",
+        "variant",
+        "implementation",
+        "arch",
+        "libc"
+      ]
+    },
+    "PythonVersionParts": {
+      "description": "Numeric release components of the Python version.",
+      "type": "object",
+      "properties": {
+        "major": {
+          "type": "integer",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "minor": {
+          "type": "integer",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "patch": {
+          "type": "integer",
+          "maximum": 255,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "major",
+        "minor",
+        "patch"
+      ]
+    },
+    "ReportedUpgrade": {
+      "description": "An individual upgrade and the changes already made on its behalf.\n`target` identifies the selection and `to` describes the resulting installation, if any.",
+      "type": "object",
+      "properties": {
+        "request": {
+          "description": "Canonical selector, inferred from the installed versions when omitted on the command line.",
+          "type": "string"
+        }
+      },
+      "oneOf": [
+        {
+          "description": "Work stopped before this request completed.",
+          "type": "object",
+          "properties": {
+            "executables": {
+              "description": "Launcher paths changed before the operation stopped.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ExecutableChange"
+              }
+            },
+            "from": {
+              "description": "Matching installations observed before the upgrade.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PythonInstallation"
+              }
+            },
+            "outcome": {
+              "type": "string",
+              "const": "not-completed"
+            }
+          },
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "null"
+                },
+                "to": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "target",
+                "to"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "$ref": "#/$defs/UpgradeTarget"
+                },
+                "to": {
+                  "description": "Installation present before the operation stopped, if available.",
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/PythonInstallation"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "target",
+                "to"
+              ]
+            }
+          ],
+          "required": [
+            "outcome",
+            "from",
+            "executables"
+          ]
+        },
+        {
+          "description": "The selected installation and its executables were already available.",
+          "type": "object",
+          "properties": {
+            "executables": {
+              "description": "Launcher paths changed during this operation.",
+              "type": "array",
+              "maxItems": 0
+            },
+            "from": {
+              "description": "Matching installations observed before the upgrade. Older versions can remain installed.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PythonInstallation"
+              },
+              "minItems": 1
+            },
+            "outcome": {
+              "type": "string",
+              "const": "no-op"
+            },
+            "target": {
+              "$ref": "#/$defs/UpgradeTarget"
+            },
+            "to": {
+              "$ref": "#/$defs/PythonInstallation"
+            }
+          },
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
+        },
+        {
+          "description": "Installed a Python for a selector with no previous matching installation.",
+          "type": "object",
+          "properties": {
+            "executables": {
+              "description": "Launcher paths changed during this operation.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ExecutableChange"
+              }
+            },
+            "from": {
+              "description": "Matching installations observed before the upgrade. Older versions can remain installed.",
+              "type": "array",
+              "maxItems": 0
+            },
+            "outcome": {
+              "type": "string",
+              "const": "installed"
+            },
+            "target": {
+              "$ref": "#/$defs/UpgradeTarget"
+            },
+            "to": {
+              "$ref": "#/$defs/PythonInstallation"
+            }
+          },
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
+        },
+        {
+          "description": "Installed a different version or build for this selector.",
+          "type": "object",
+          "properties": {
+            "executables": {
+              "description": "Launcher paths changed during this operation.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ExecutableChange"
+              }
+            },
+            "from": {
+              "description": "Matching installations observed before the upgrade. Older versions can remain installed.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PythonInstallation"
+              },
+              "minItems": 1
+            },
+            "outcome": {
+              "type": "string",
+              "const": "upgraded"
+            },
+            "target": {
+              "$ref": "#/$defs/UpgradeTarget"
+            },
+            "to": {
+              "$ref": "#/$defs/PythonInstallation"
+            }
+          },
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
+        },
+        {
+          "description": "Installed the same version and build again.",
+          "type": "object",
+          "properties": {
+            "executables": {
+              "description": "Launcher paths changed during this operation.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ExecutableChange"
+              }
+            },
+            "from": {
+              "description": "Matching installations observed before the upgrade. Older versions can remain installed.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PythonInstallation"
+              },
+              "minItems": 1
+            },
+            "outcome": {
+              "type": "string",
+              "const": "reinstalled"
+            },
+            "target": {
+              "$ref": "#/$defs/UpgradeTarget"
+            },
+            "to": {
+              "$ref": "#/$defs/PythonInstallation"
+            }
+          },
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
+        },
+        {
+          "description": "Reused the selected installation and updated its executables.",
+          "type": "object",
+          "properties": {
+            "executables": {
+              "description": "Launcher paths changed during this operation.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ExecutableChange"
+              },
+              "minItems": 1
+            },
+            "from": {
+              "description": "Matching installations observed before the upgrade. Older versions can remain installed.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PythonInstallation"
+              },
+              "minItems": 1
+            },
+            "outcome": {
+              "type": "string",
+              "const": "updated-executables"
+            },
+            "target": {
+              "$ref": "#/$defs/UpgradeTarget"
+            },
+            "to": {
+              "$ref": "#/$defs/PythonInstallation"
+            }
+          },
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
+        },
+        {
+          "description": "One or more stages of this request failed.",
+          "type": "object",
+          "properties": {
+            "errors": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/UpgradeError"
+              },
+              "minItems": 1
+            },
+            "executables": {
+              "description": "Launcher paths changed before the operation stopped.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ExecutableChange"
+              }
+            },
+            "from": {
+              "description": "Matching installations observed before the upgrade.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PythonInstallation"
+              }
+            },
+            "outcome": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "null"
+                },
+                "to": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "target",
+                "to"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "$ref": "#/$defs/UpgradeTarget"
+                },
+                "to": {
+                  "description": "Installation present before the operation stopped, if available.",
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/PythonInstallation"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "target",
+                "to"
+              ]
+            }
+          ],
+          "required": [
+            "outcome",
+            "from",
+            "executables",
+            "errors"
+          ]
+        }
+      ],
+      "required": [
+        "request"
+      ],
+      "unevaluatedProperties": false
+    },
+    "SchemaReport": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "The version of the schema.",
+          "$ref": "#/$defs/SchemaVersion"
+        }
+      },
+      "required": [
+        "version"
+      ]
+    },
+    "SchemaVersion": {
+      "oneOf": [
+        {
+          "description": "An unstable, experimental schema.",
+          "type": "string",
+          "const": "preview"
+        }
+      ]
+    },
+    "UpgradeError": {
+      "description": "Stage where the upgrade encountered a problem.",
+      "oneOf": [
+        {
+          "description": "Resolving the selector against the download catalog.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "resolve"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Validating the selector for a patch upgrade.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "invalid-request"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Downloading or extracting the selected Python.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "download"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Creating an executable in the binary directory.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "executable"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Registering an installation in the Windows registry.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "registry"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The download was prohibited by the Python download policy.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "downloads-disabled"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Preparing the installed interpreter for use.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "finalize"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Updating the shared minor-version link.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "minor-version-link"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Compiling standard library bytecode.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "bytecode"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The installation operation terminated with an error.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "operation"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "UpgradeTarget": {
+      "description": "The installation selected for this request, even if its download or installation failed.",
+      "type": "object",
+      "properties": {
+        "build": {
+          "description": "Build identifier from the catalog, when available.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "Installation key as used by `uv python list`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "build"
+      ]
+    }
+  }
+}

@@ -5,9 +5,7 @@ use std::collections::HashMap;
 use std::fmt::Display;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::str::FromStr;
-use std::task::{Context, Poll};
 use std::time::{Duration, Instant, SystemTimeError};
 use std::{env, io};
 use uv_python_types::{PythonDownloadRequest, PythonDownloadRequestError};
@@ -16,12 +14,11 @@ use futures::TryStreamExt;
 use itertools::Itertools;
 use owo_colors::OwoColorize;
 use reqwest::Response;
-use reqwest_retry::RetryError;
 use reqwest_retry::policies::ExponentialBackoff;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use thiserror::Error;
-use tokio::io::{AsyncRead, AsyncWriteExt, BufWriter, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWriteExt, BufWriter};
 use tokio_util::compat::FuturesAsyncReadCompatExt;
 use tokio_util::either::Either;
 use tracing::{debug, instrument};
@@ -40,7 +37,7 @@ use uv_fs::{Simplified, rename_with_retry};
 use uv_macros::DebugNoInline;
 use uv_platform::{Arch, Libc, Os, Platform};
 use uv_pypi_types::{Digest, HashAlgorithm, HashDigest};
-use uv_redacted::{SafeUrl, SafeUrlError};
+use uv_redacted::{ReportUrl, SafeUrl, SafeUrlError};
 use uv_static::{
     EnvVars, TarBackend, astral_mirror_base_url, astral_mirror_url_from_env,
     custom_astral_mirror_url,
@@ -58,9 +55,9 @@ pub enum Error {
     #[error(transparent)]
     Request(#[from] PythonDownloadRequestError),
     #[error("Expected download URL (`{0}`) to end in a supported file extension: {1}")]
-    MissingExtension(String, ExtensionError),
+    MissingExtension(ReportUrl, ExtensionError),
     #[error("Failed to download `{0}`")]
-    NetworkError(SafeUrl, #[source] WrappedReqwestError),
+    NetworkError(ReportUrl, #[source] WrappedReqwestError),
     #[error(
         "Request failed after {retries} {subject} in {duration:.1}s",
         subject = if *retries > 1 { "retries" } else { "retry" },
@@ -72,10 +69,12 @@ pub enum Error {
         retries: u32,
         duration: Duration,
     },
-    #[error("Failed to download `{0}`")]
-    NetworkMiddlewareError(SafeUrl, #[source] anyhow::Error),
-    #[error("Failed to extract archive: {0}")]
-    ExtractError(String, #[source] uv_extract::Error),
+    #[error("Failed to extract archive: {filename}")]
+    ExtractError {
+        filename: String,
+        url: Option<Box<ReportUrl>>,
+        source: Box<uv_extract::Error>,
+    },
     #[error("Failed to hash installation")]
     HashExhaustion(#[source] io::Error),
     #[error("Hash mismatch for `{installation}`\n\nExpected:\n{expected}\n\nComputed:\n{actual}")]
@@ -86,10 +85,12 @@ pub enum Error {
     },
     #[error("Invalid download URL")]
     InvalidUrl(#[from] SafeUrlError),
+    #[error("Unsupported Python download URL scheme `{0}` (expected `http`, `https`, or `file`)")]
+    UnsupportedScheme(String),
     #[error("Invalid download URL: {0}")]
-    InvalidUrlFormat(SafeUrl),
+    InvalidUrlFormat(ReportUrl),
     #[error("Invalid path in file URL: {0}")]
-    InvalidFileUrl(String),
+    InvalidFileUrl(ReportUrl),
     #[error("Failed to create download directory")]
     DownloadDirError(#[source] io::Error),
     #[error("Failed to copy to: {0}", to.user_display())]
@@ -107,13 +108,13 @@ pub enum Error {
     #[error("No download found for request: {}", _0.green())]
     NoDownloadFound(PythonDownloadRequest),
     #[error("A mirror was provided via `{0}`, but the URL does not match the expected format: {1}")]
-    Mirror(&'static str, SafeUrl),
+    Mirror(&'static str, ReportUrl),
     #[error("Unable to parse the JSON Python download list at `{0}`")]
-    InvalidPythonDownloadsJSON(String, #[source] serde_json::Error),
+    InvalidPythonDownloadsJSON(CatalogSource, #[source] serde_json::Error),
     #[error("This version of uv is too old to support the JSON Python download list at `{0}`")]
-    UnsupportedPythonDownloadsJSON(String),
+    UnsupportedPythonDownloadsJSON(CatalogSource),
     #[error("Error while fetching remote python downloads json from `{0}`")]
-    FetchingPythonDownloadsJSONError(String, #[source] Box<Self>),
+    FetchingPythonDownloadsJSONError(ReportUrl, #[source] Box<Self>),
     #[error(transparent)]
     RemotePythonDownloadsJSONClient(Box<uv_client::Error>),
     #[error(transparent)]
@@ -121,7 +122,7 @@ pub enum Error {
     #[error("An offline Python installation was requested, but `{file}` (from `{url}`) is missing in `{}`", python_builds_dir.user_display())]
     OfflinePythonMissing {
         file: Box<PythonInstallationKey>,
-        url: Box<SafeUrl>,
+        url: Box<ReportUrl>,
         python_builds_dir: PathBuf,
     },
     #[error("No download URL found for Python")]
@@ -131,24 +132,12 @@ pub enum Error {
 }
 
 impl RetriableError for Error {
-    // Return the number of retries that were made to complete this request before this error was
-    // returned.
-    //
-    // Note that e.g. 3 retries equates to 4 attempts.
     fn retries(&self) -> u32 {
-        // Unfortunately different variants of `Error` track retry counts in different ways. We
-        // could consider unifying the variants we handle here in `Error::from_reqwest_middleware`
-        // instead, but both approaches will be fragile as new variants get added over time.
-        if let Self::NetworkErrorWithRetries { retries, .. } = self {
-            return *retries;
+        match self {
+            Self::NetworkErrorWithRetries { retries, .. } => *retries,
+            Self::NetworkError(_, err) => err.retries(),
+            _ => 0,
         }
-        if let Self::NetworkMiddlewareError(_, anyhow_error) = self
-            && let Some(RetryError::WithRetries { retries, .. }) =
-                anyhow_error.downcast_ref::<RetryError>()
-        {
-            return *retries;
-        }
-        0
     }
 
     /// Returns `true` if trying an alternative URL makes sense after this error.
@@ -162,9 +151,7 @@ impl RetriableError for Error {
             // - HTTP/DNS/TCP/etc errors due to a mirror being blocked at various layers
             // - HTTP 404s from the mirror, which may mean the next URL still works
             // So we catch all network-level errors here.
-            Self::NetworkError(..)
-            | Self::NetworkMiddlewareError(..)
-            | Self::NetworkErrorWithRetries { .. } => true,
+            Self::NetworkError(..) | Self::NetworkErrorWithRetries { .. } => true,
             // `Io` uses `#[error(transparent)]`, so `source()` delegates to the inner error's
             // own source rather than returning the `io::Error` itself. We must unwrap it
             // explicitly so that `retryable_on_request_failure` can inspect the io error kind.
@@ -207,6 +194,47 @@ pub struct ManagedPythonDownload {
 
 const BUILTIN_PYTHON_DOWNLOADS_ZSTD: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/download-metadata.json.zst"));
+
+/// The location of a Python download catalog. Requests use [`SafeUrl`], and
+/// errors use [`ReportUrl`] to identify the catalog.
+pub enum CatalogSource<Url = ReportUrl> {
+    BuiltIn,
+    Path(PathBuf),
+    Http(Url),
+}
+
+impl CatalogSource<SafeUrl> {
+    fn parse(input: &str) -> Result<Self, Error> {
+        if !SafeUrl::looks_like_url(input) {
+            return Ok(Self::Path(PathBuf::from(input)));
+        }
+        let url = SafeUrl::parse(input)?;
+        match url.scheme() {
+            "http" | "https" => Ok(Self::Http(url)),
+            "file" => url
+                .to_file_path()
+                .map(Self::Path)
+                .map_err(|()| Error::InvalidUrlFormat(url.to_report_url())),
+            scheme => Err(Error::UnsupportedScheme(scheme.to_string())),
+        }
+    }
+}
+
+impl Display for CatalogSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BuiltIn => f.write_str("EMBEDDED IN THE BINARY"),
+            Self::Path(path) => Display::fmt(&path.display(), f),
+            Self::Http(url) => Display::fmt(url, f),
+        }
+    }
+}
+
+impl std::fmt::Debug for CatalogSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        Display::fmt(self, f)
+    }
+}
 
 pub struct ManagedPythonDownloadList {
     downloads: Vec<ManagedPythonDownload>,
@@ -284,39 +312,17 @@ impl ManagedPythonDownloadList {
         cache: &Cache,
         python_downloads_json_url: Option<&str>,
     ) -> Result<Self, Error> {
-        // file:// URLs are converted to local file reads, and we also support parsing bare
-        // filenames like "/tmp/py.json", not just "file:///tmp/py.json". Note that
-        // "C:\Temp\py.json" should be considered a filename, even though Url::parse would
-        // successfully misparse it as a URL with scheme "C".
-        enum Source<'a> {
-            BuiltIn,
-            Path(Cow<'a, Path>),
-            Http(SafeUrl),
-        }
-
-        let json_source = if let Some(url_or_path) = python_downloads_json_url {
-            if let Ok(url) = SafeUrl::parse(url_or_path) {
-                match url.scheme() {
-                    "http" | "https" => Source::Http(url),
-                    "file" => Source::Path(Cow::Owned(
-                        url.to_file_path().or(Err(Error::InvalidUrlFormat(url)))?,
-                    )),
-                    _ => Source::Path(Cow::Borrowed(Path::new(url_or_path))),
-                }
-            } else {
-                Source::Path(Cow::Borrowed(Path::new(url_or_path)))
-            }
-        } else {
-            Source::BuiltIn
+        let json_source = match python_downloads_json_url {
+            Some(input) => CatalogSource::parse(input)?,
+            None => CatalogSource::BuiltIn,
         };
 
         let json_downloads = match json_source {
-            Source::BuiltIn => parse_builtin_downloads()?,
-            Source::Path(ref path) => parse_downloads_json(
-                &fs_err::read(path.as_ref())?,
-                path.to_string_lossy().to_string(),
-            )?,
-            Source::Http(ref url) => {
+            CatalogSource::BuiltIn => parse_builtin_downloads()?,
+            CatalogSource::Path(path) => {
+                parse_downloads_json(&fs_err::read(&path)?, CatalogSource::Path(path))?
+            }
+            CatalogSource::Http(ref url) => {
                 let client = CachedClient::new(
                     client_builder
                         .build()
@@ -327,7 +333,10 @@ impl ManagedPythonDownloadList {
                     .map_err(|e| match e {
                         e @ (Error::InvalidPythonDownloadsJSON(..)
                         | Error::UnsupportedPythonDownloadsJSON(..)) => e,
-                        e => Error::FetchingPythonDownloadsJSONError(url.to_string(), Box::new(e)),
+                        e => Error::FetchingPythonDownloadsJSONError(
+                            url.to_report_url(),
+                            Box::new(e),
+                        ),
                     })?
             }
         };
@@ -349,7 +358,7 @@ impl ManagedPythonDownloadList {
 fn parse_builtin_downloads() -> Result<HashMap<String, JsonPythonDownload>, Error> {
     let mut json = Vec::new();
     Decoder::with_buffer(BUILTIN_PYTHON_DOWNLOADS_ZSTD)?.read_to_end(&mut json)?;
-    parse_downloads_json(&json, "EMBEDDED IN THE BINARY".to_owned())
+    parse_downloads_json(&json, CatalogSource::BuiltIn)
 }
 
 /// Parse the downloads JSON.
@@ -357,7 +366,7 @@ fn parse_builtin_downloads() -> Result<HashMap<String, JsonPythonDownload>, Erro
 /// `source` is where the JSON came from for error reporting.
 fn parse_downloads_json(
     buf: &[u8],
-    source: String,
+    source: CatalogSource,
 ) -> Result<HashMap<String, JsonPythonDownload>, Error> {
     match serde_json::from_slice(buf) {
         Ok(data) => Ok(data),
@@ -400,14 +409,15 @@ async fn fetch_downloads_from_url(
         .for_host(url)
         .get(url.clone())
         .build()
-        .map_err(|err| Error::NetworkError(url.clone(), WrappedReqwestError::from(err)))?;
+        .map_err(|err| Error::network(url, err))?;
 
     let response_callback = async |response: Response, _: &mut RetryState| {
+        let response_url = SafeUrl::from_url(response.url().clone());
         let bytes = response
             .bytes()
             .await
-            .map_err(|err| Error::NetworkError(url.clone(), WrappedReqwestError::from(err)))?;
-        parse_downloads_json(&bytes, url.to_string())
+            .map_err(|err| Error::network(&response_url, err))?;
+        parse_downloads_json(&bytes, CatalogSource::Http(response_url.into_report_url()))
     };
 
     client
@@ -507,9 +517,9 @@ impl ManagedPythonDownload {
         // decodes to.
         let filename = url
             .path_segments()
-            .ok_or_else(|| Error::InvalidUrlFormat(url.clone()))?
+            .ok_or_else(|| Error::InvalidUrlFormat(url.to_report_url()))?
             .next_back()
-            .ok_or_else(|| Error::InvalidUrlFormat(url.clone()))?
+            .ok_or_else(|| Error::InvalidUrlFormat(url.to_report_url()))?
             .replace("%2B", "-");
         debug_assert!(
             filename
@@ -518,7 +528,7 @@ impl ManagedPythonDownload {
             "Unexpected char in filename: {filename}"
         );
         let ext = SourceDistExtension::from_path(&filename)
-            .map_err(|err| Error::MissingExtension(url.to_string(), err))?;
+            .map_err(|err| Error::MissingExtension(url.to_report_url(), err))?;
 
         let temp_dir = tempfile::tempdir_in(scratch_dir).map_err(Error::DownloadDirError)?;
 
@@ -555,7 +565,7 @@ impl ManagedPythonDownload {
                         if client.connectivity().is_offline() {
                             return Err(Error::OfflinePythonMissing {
                                 file: Box::new(self.key().clone()),
-                                url: Box::new(url.clone()),
+                                url: Box::new(url.to_report_url()),
                                 python_builds_dir,
                             });
                         }
@@ -586,19 +596,19 @@ impl ManagedPythonDownload {
                 ext,
                 size,
                 reporter,
-                Direction::Extract,
+                None,
                 tar_backend,
             )
             .await?
         } else {
             // Avoid overlong log lines
-            debug!("Downloading `{url}`");
+            debug!("Downloading `{}`", url.to_report_url());
             debug!(
                 "Extracting `{filename}` to temporary location `{}`",
                 temp_dir.path().simplified_display()
             );
 
-            let (reader, size) = read_url(&url, client).await?;
+            let (reader, size, response_url) = read_url(&url, client).await?;
             self.extract_reader(
                 reader,
                 temp_dir,
@@ -606,7 +616,7 @@ impl ManagedPythonDownload {
                 ext,
                 size,
                 reporter,
-                Direction::Download,
+                Some(&response_url),
                 tar_backend,
             )
             .await?
@@ -616,7 +626,13 @@ impl ManagedPythonDownload {
         let mut extracted = match uv_extract::strip_component(temp_dir.path()) {
             Ok(top_level) => top_level,
             Err(uv_extract::Error::NonSingularArchive(_)) => temp_dir.path().to_path_buf(),
-            Err(err) => return Err(Error::ExtractError(filename, err)),
+            Err(err) => {
+                return Err(Error::ExtractError {
+                    filename,
+                    url: None,
+                    source: Box::new(err),
+                });
+            }
         };
 
         // If the distribution is a `full` archive, the Python installation is in the `install` directory.
@@ -695,27 +711,32 @@ impl ManagedPythonDownload {
     ) -> Result<(), Error> {
         debug!(
             "Downloading `{}` to `{}`",
-            url,
+            url.to_report_url(),
             target_cache_file.simplified_display()
         );
 
-        let (mut reader, size) = read_url(url, client).await?;
+        let (mut reader, size, _) = read_url(url, client).await?;
         let temp_dir = tempfile::tempdir_in(python_builds_dir)?;
         let temp_file = temp_dir.path().join("download");
+
+        let progress = reporter
+            .map(|reporter| RequestGuard::new(reporter, Direction::Download, &self.key, size));
 
         // Download to a temporary file. We verify the hash when unpacking the file.
         {
             let mut archive_writer = BufWriter::new(fs_err::tokio::File::create(&temp_file).await?);
 
             // Download with or without progress bar.
-            if let Some(reporter) = reporter {
-                let key = reporter.on_request_start(Direction::Download, &self.key, size);
+            if let Some(progress) = progress.as_ref() {
                 tokio::io::copy(
-                    &mut ProgressReader::new(reader, key, reporter),
+                    &mut uv_fs::ProgressReader::new(reader, |bytes| {
+                        progress
+                            .reporter
+                            .on_request_progress(progress.id, bytes as u64);
+                    }),
                     &mut archive_writer,
                 )
                 .await?;
-                reporter.on_request_complete(Direction::Download, key);
             } else {
                 tokio::io::copy(&mut reader, &mut archive_writer).await?;
             }
@@ -727,6 +748,9 @@ impl ManagedPythonDownload {
             Ok(()) => {}
             Err(_) if target_cache_file.is_file() => {}
             Err(err) => return Err(err.into()),
+        }
+        if let Some(progress) = progress {
+            progress.complete();
         }
         Ok(())
     }
@@ -741,29 +765,35 @@ impl ManagedPythonDownload {
         ext: SourceDistExtension,
         size: Option<u64>,
         reporter: Option<&dyn Reporter>,
-        direction: Direction,
+        download: Option<&SafeUrl>,
         tar_backend: TarBackend,
     ) -> Result<TempDir, Error> {
+        let direction = if download.is_some() {
+            Direction::Download
+        } else {
+            Direction::Extract
+        };
+        let progress =
+            reporter.map(|reporter| RequestGuard::new(reporter, direction, &self.key, size));
+        let reader = uv_fs::ProgressReader::new(reader, |bytes| {
+            if let Some(progress) = progress.as_ref() {
+                progress
+                    .reporter
+                    .on_request_progress(progress.id, bytes as u64);
+            }
+        });
         let mut hashers = self
             .sha256
             .as_ref()
             .map(|_| Hasher::from(HashAlgorithm::Sha256));
         let mut hasher = uv_extract::hash::HashReader::new(reader, hashers.as_mut_slice());
-
-        let target = if let Some(reporter) = reporter {
-            let progress_key = reporter.on_request_start(direction, &self.key, size);
-            let mut reader = ProgressReader::new(&mut hasher, progress_key, reporter);
-            let (target, _) = uv_extract::stream::archive(&mut reader, ext, target, tar_backend)
-                .await
-                .map_err(|err| Error::ExtractError(filename.to_owned(), err))?;
-            reporter.on_request_complete(direction, progress_key);
-            target
-        } else {
-            let (target, _) = uv_extract::stream::archive(&mut hasher, ext, target, tar_backend)
-                .await
-                .map_err(|err| Error::ExtractError(filename.to_owned(), err))?;
-            target
-        };
+        let (target, _) = uv_extract::stream::archive(&mut hasher, ext, target, tar_backend)
+            .await
+            .map_err(|err| Error::ExtractError {
+                filename: filename.to_owned(),
+                url: download.map(|url| Box::new(url.to_report_url())),
+                source: Box::new(err),
+            })?;
         hasher.finish().await.map_err(Error::HashExhaustion)?;
 
         // Check the hash
@@ -778,6 +808,9 @@ impl ManagedPythonDownload {
             }
         }
 
+        if let Some(progress) = progress {
+            progress.complete();
+        }
         Ok(target)
     }
 
@@ -809,10 +842,7 @@ impl ManagedPythonDownload {
                 if let Some(mirror) = mirrors.cpython {
                     // User-configured mirror: use it exclusively, no automatic fallback.
                     let Some(suffix) = self.url.strip_prefix(CPYTHON_DOWNLOADS_URL_PREFIX) else {
-                        return Err(Error::Mirror(
-                            EnvVars::UV_PYTHON_INSTALL_MIRROR,
-                            SafeUrl::parse(&self.url)?,
-                        ));
+                        return Err(self.invalid_mirror(EnvVars::UV_PYTHON_INSTALL_MIRROR));
                     };
                     return Ok(vec![SafeUrl::parse(
                         format!("{}/{}", mirror.trim_end_matches('/'), suffix).as_str(),
@@ -838,10 +868,7 @@ impl ManagedPythonDownload {
                 if let Some(mirror) = mirrors.pypy {
                     let Some(suffix) = self.url.strip_prefix("https://downloads.python.org/pypy/")
                     else {
-                        return Err(Error::Mirror(
-                            EnvVars::UV_PYPY_INSTALL_MIRROR,
-                            SafeUrl::parse(&self.url)?,
-                        ));
+                        return Err(self.invalid_mirror(EnvVars::UV_PYPY_INSTALL_MIRROR));
                     };
                     return Ok(vec![SafeUrl::parse(
                         format!("{}/{}", mirror.trim_end_matches('/'), suffix).as_str(),
@@ -855,10 +882,7 @@ impl ManagedPythonDownload {
                         .url
                         .strip_prefix("https://github.com/oracle/graalpython/releases/download/")
                     else {
-                        return Err(Error::Mirror(
-                            EnvVars::UV_GRAALPY_INSTALL_MIRROR,
-                            SafeUrl::parse(&self.url)?,
-                        ));
+                        return Err(self.invalid_mirror(EnvVars::UV_GRAALPY_INSTALL_MIRROR));
                     };
                     return Ok(vec![SafeUrl::parse(
                         format!("{}/{}", mirror.trim_end_matches('/'), suffix).as_str(),
@@ -872,10 +896,7 @@ impl ManagedPythonDownload {
                         .url
                         .strip_prefix("https://github.com/pyodide/pyodide/releases/download/")
                     else {
-                        return Err(Error::Mirror(
-                            EnvVars::UV_PYODIDE_INSTALL_MIRROR,
-                            SafeUrl::parse(&self.url)?,
-                        ));
+                        return Err(self.invalid_mirror(EnvVars::UV_PYODIDE_INSTALL_MIRROR));
                     };
                     return Ok(vec![SafeUrl::parse(
                         format!("{}/{}", mirror.trim_end_matches('/'), suffix).as_str(),
@@ -887,6 +908,13 @@ impl ManagedPythonDownload {
         }
 
         Ok(vec![SafeUrl::parse(&self.url)?])
+    }
+
+    fn invalid_mirror(&self, variable: &'static str) -> Error {
+        match SafeUrl::parse(&self.url) {
+            Ok(url) => Error::Mirror(variable, url.into_report_url()),
+            Err(err) => err.into(),
+        }
     }
 
     /// Whether this download satisfies the requested Python and build.
@@ -1030,13 +1058,20 @@ fn parse_json_downloads(
 }
 
 impl Error {
+    fn network(url: &SafeUrl, err: impl Into<reqwest_middleware::Error>) -> Self {
+        Self::NetworkError(
+            url.to_report_url(),
+            WrappedReqwestError::with_retry_context(err.into()),
+        )
+    }
+
     fn from_reqwest(
-        url: SafeUrl,
+        url: &SafeUrl,
         err: reqwest::Error,
         retries: Option<u32>,
         start: Instant,
     ) -> Self {
-        let err = Self::NetworkError(url, WrappedReqwestError::from(err));
+        let err = Self::network(url, err);
         if let Some(retries) = retries {
             Self::NetworkErrorWithRetries {
                 err: Box::new(err),
@@ -1045,17 +1080,6 @@ impl Error {
             }
         } else {
             err
-        }
-    }
-
-    fn from_reqwest_middleware(url: SafeUrl, err: reqwest_middleware::Error) -> Self {
-        match err {
-            reqwest_middleware::Error::Middleware(error) => {
-                Self::NetworkMiddlewareError(url, error)
-            }
-            reqwest_middleware::Error::Reqwest(error) => {
-                Self::NetworkError(url, WrappedReqwestError::from(error))
-            }
         }
     }
 }
@@ -1095,42 +1119,42 @@ pub trait Reporter: Send + Sync {
         size: Option<u64>,
     ) -> usize;
     fn on_request_progress(&self, id: usize, inc: u64);
-    fn on_request_complete(&self, direction: Direction, id: usize);
+    fn on_request_complete(&self, id: usize);
+    fn on_request_failed(&self, id: usize);
 }
 
-/// An asynchronous reader that reports progress as bytes are read.
-struct ProgressReader<'a, R> {
-    reader: R,
-    index: usize,
+/// Finish every started request, including attempts abandoned by errors or cancellation.
+struct RequestGuard<'a> {
     reporter: &'a dyn Reporter,
+    id: usize,
+    completed: bool,
 }
 
-impl<'a, R> ProgressReader<'a, R> {
-    /// Create a new [`ProgressReader`] that wraps another reader.
-    fn new(reader: R, index: usize, reporter: &'a dyn Reporter) -> Self {
+impl<'a> RequestGuard<'a> {
+    fn new(
+        reporter: &'a dyn Reporter,
+        direction: Direction,
+        name: &PythonInstallationKey,
+        size: Option<u64>,
+    ) -> Self {
         Self {
-            reader,
-            index,
             reporter,
+            id: reporter.on_request_start(direction, name, size),
+            completed: false,
         }
+    }
+
+    fn complete(mut self) {
+        self.reporter.on_request_complete(self.id);
+        self.completed = true;
     }
 }
 
-impl<R> AsyncRead for ProgressReader<'_, R>
-where
-    R: AsyncRead + Unpin,
-{
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.as_mut().reader)
-            .poll_read(cx, buf)
-            .map_ok(|()| {
-                self.reporter
-                    .on_request_progress(self.index, buf.filled().len() as u64);
-            })
+impl Drop for RequestGuard<'_> {
+    fn drop(&mut self) {
+        if !self.completed {
+            self.reporter.on_request_failed(self.id);
+        }
     }
 }
 
@@ -1138,17 +1162,17 @@ where
 async fn read_url(
     url: &SafeUrl,
     client: &BaseClient,
-) -> Result<(impl AsyncRead + Unpin, Option<u64>), Error> {
+) -> Result<(impl AsyncRead + Unpin, Option<u64>, SafeUrl), Error> {
     if url.scheme() == "file" {
         // Loads downloaded distribution from the given `file://` URL.
         let path = url
             .to_file_path()
-            .map_err(|()| Error::InvalidFileUrl(url.to_string()))?;
+            .map_err(|()| Error::InvalidFileUrl(url.to_report_url()))?;
 
         let size = fs_err::tokio::metadata(&path).await?.len();
         let reader = fs_err::tokio::File::open(&path).await?;
 
-        Ok((Either::Left(reader), Some(size)))
+        Ok((Either::Left(reader), Some(size), url.clone()))
     } else {
         let start = Instant::now();
         let response = client
@@ -1156,7 +1180,7 @@ async fn read_url(
             .get(url.clone())
             .send()
             .await
-            .map_err(|err| Error::from_reqwest_middleware(url.clone(), err))?;
+            .map_err(|err| Error::network(url, err))?;
 
         let retry_count = response
             .extensions()
@@ -1166,15 +1190,16 @@ async fn read_url(
         // Check the status code.
         let response = response
             .error_for_status()
-            .map_err(|err| Error::from_reqwest(url.clone(), err, retry_count, start))?;
+            .map_err(|err| Error::from_reqwest(url, err, retry_count, start))?;
 
+        let response_url = SafeUrl::from_url(response.url().clone());
         let size = response.content_length();
         let stream = response
             .bytes_stream()
             .map_err(io::Error::other)
             .into_async_read();
 
-        Ok((Either::Right(stream.compat()), size))
+        Ok((Either::Right(stream.compat()), size, response_url))
     }
 }
 
@@ -1182,6 +1207,9 @@ async fn read_url(
 mod tests {
     #[cfg(unix)]
     use crate::ManagedPythonInstallation;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
     #[cfg(target_arch = "aarch64")]
     use uv_python_types::ArchRequest;
     use uv_python_types::VersionRequest;
@@ -1196,13 +1224,140 @@ mod tests {
 
     use super::*;
 
+    #[derive(Default)]
+    struct RequestReporter {
+        next_id: AtomicUsize,
+        bytes: AtomicU64,
+        events: Mutex<Vec<String>>,
+    }
+
+    impl Reporter for RequestReporter {
+        fn on_request_start(
+            &self,
+            direction: Direction,
+            _name: &PythonInstallationKey,
+            _size: Option<u64>,
+        ) -> usize {
+            let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+            self.events
+                .lock()
+                .expect("events lock")
+                .push(format!("{id}: {direction} started"));
+            id
+        }
+
+        fn on_request_progress(&self, _id: usize, inc: u64) {
+            self.bytes.fetch_add(inc, Ordering::Relaxed);
+        }
+
+        fn on_request_complete(&self, id: usize) {
+            self.events
+                .lock()
+                .expect("events lock")
+                .push(format!("{id}: completed"));
+        }
+
+        fn on_request_failed(&self, id: usize) {
+            self.events
+                .lock()
+                .expect("events lock")
+                .push(format!("{id}: failed"));
+        }
+    }
+
+    /// A recovered body-read failure must terminate its request before a subsequent attempt starts.
+    #[tokio::test]
+    async fn failed_extraction_closes_request_before_next_attempt() -> anyhow::Result<()> {
+        let mut download = cpython_download_for_url("https://example.com/python.tar.gz");
+        download.sha256 = None;
+        let reporter = RequestReporter::default();
+        let filename = "python.tar.gz".to_owned();
+        let broken = futures::stream::once(futures::future::ready(Err::<Vec<u8>, _>(
+            io::Error::new(io::ErrorKind::ConnectionReset, "download interrupted"),
+        )))
+        .into_async_read()
+        .compat();
+        download
+            .extract_reader(
+                broken,
+                tempfile::tempdir()?,
+                &filename,
+                SourceDistExtension::TarGz,
+                None,
+                Some(&reporter),
+                Some(&SafeUrl::parse(&download.url)?),
+                TarBackend::default(),
+            )
+            .await
+            .expect_err("interrupted body must fail extraction");
+
+        download
+            .extract_reader(
+                include_bytes!("../../../test/links/basic_package-0.1.0.tar.gz").as_slice(),
+                tempfile::tempdir()?,
+                &filename,
+                SourceDistExtension::TarGz,
+                None,
+                Some(&reporter),
+                Some(&SafeUrl::parse(&download.url)?),
+                TarBackend::default(),
+            )
+            .await?;
+        insta::assert_debug_snapshot!(*reporter.events.lock().expect("events lock"), @r#"
+        [
+            "0: download started",
+            "0: failed",
+            "1: download started",
+            "1: completed",
+        ]
+        "#);
+        Ok(())
+    }
+
+    /// Hash verification drains and reports bytes after archive extraction is complete.
+    #[tokio::test]
+    async fn extraction_reports_hash_drain_bytes() -> anyhow::Result<()> {
+        let mut archive = include_bytes!("../../../test/links/basic_package-0.1.0.tar.gz").to_vec();
+        archive.resize(archive.len() + 256 * 1024, 0);
+        let mut hasher = Hasher::from(HashAlgorithm::Sha256);
+        hasher.update(&archive);
+        let HashDigest::Sha256(digest) = HashDigest::from(hasher) else {
+            unreachable!("SHA-256 hasher produces SHA-256 digest");
+        };
+        let mut download = cpython_download_for_url("https://example.com/python.tar.gz");
+        download.sha256 = Some(digest);
+        let reporter = RequestReporter::default();
+        download
+            .extract_reader(
+                archive.as_slice(),
+                tempfile::tempdir()?,
+                &"python.tar.gz".to_owned(),
+                SourceDistExtension::TarGz,
+                Some(archive.len() as u64),
+                Some(&reporter),
+                Some(&SafeUrl::parse(&download.url)?),
+                TarBackend::default(),
+            )
+            .await?;
+        assert_eq!(reporter.bytes.load(Ordering::Relaxed), archive.len() as u64);
+        insta::assert_debug_snapshot!(*reporter.events.lock().expect("events lock"), @r#"
+        [
+            "0: download started",
+            "0: completed",
+        ]
+        "#);
+        Ok(())
+    }
+
     #[test]
     fn test_download_error_debug() {
         let errors = [
             Error::Request(PythonDownloadRequestError::EmptyRequest),
             Error::Mirror(
                 "UV_PYTHON_INSTALL_MIRROR",
-                SafeUrl::parse("file:///mirror").expect("mirror URL should be valid"),
+                SafeUrl::parse("file:///mirror")
+                    .expect("mirror URL should be valid")
+                    .into_report_url(),
             ),
             Error::NetworkErrorWithRetries {
                 err: Box::new(Error::Request(
@@ -1404,7 +1559,7 @@ mod tests {
             )
             .expect_err("the download URL should not match the CPython mirror format");
 
-        insta::assert_snapshot!(error, @"A mirror was provided via `UV_PYTHON_INSTALL_MIRROR`, but the URL does not match the expected format: https://user:****@example.com/cpython.tar.gz?X-Amz-Signature=****&safe=value");
+        insta::assert_snapshot!(error, @"A mirror was provided via `UV_PYTHON_INSTALL_MIRROR`, but the URL does not match the expected format: https://example.com/cpython.tar.gz");
     }
 
     #[test]
@@ -1509,10 +1664,14 @@ mod tests {
     /// a network failure — a different URL would produce the same outcome.
     #[test]
     fn test_should_try_next_url_extract_error_filesystem() {
-        let err = Error::ExtractError(
-            "archive.tar.gz".to_string(),
-            uv_extract::Error::Io(io::Error::new(io::ErrorKind::PermissionDenied, "")),
-        );
+        let err = Error::ExtractError {
+            filename: "archive.tar.gz".to_string(),
+            url: None,
+            source: Box::new(uv_extract::Error::Io(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "",
+            ))),
+        };
         assert!(!err.should_try_next_url());
     }
 
@@ -1532,6 +1691,25 @@ mod tests {
         assert!(err.should_try_next_url());
     }
 
+    #[test]
+    fn network_middleware_error_redacts_retry_urls() -> anyhow::Result<()> {
+        let mirror = SafeUrl::parse("https://example.org/archive?ticket=mirror-token")?;
+        let destination = "https://example.org/redirect?ticket=redirect-token";
+        let error = reqwest::Client::new()
+            .get("invalid")
+            .build()
+            .expect_err("expected a URL error")
+            .with_url(destination.parse()?);
+        let retry = reqwest_middleware::Error::middleware(reqwest_retry::RetryError::WithRetries {
+            retries: 2,
+            err: error.into(),
+        });
+        let error = Error::network(&mirror, retry);
+        assert_eq!(error.retries(), 2);
+        insta::assert_snapshot!(format!("{:#}", anyhow::Error::new(error)), @"Failed to download `https://example.org/archive`: Request failed after 2 retries: builder error for url (https://example.org/redirect): relative URL without a base");
+        Ok(())
+    }
+
     /// A 404 HTTP response from the mirror becomes `Error::NetworkError` — it should trigger a
     /// URL fallback, because a 404 on the mirror does not mean the file is absent from GitHub.
     #[test]
@@ -1544,7 +1722,7 @@ mod tests {
             reqwest_middleware::Error::Middleware(anyhow::anyhow!("404 Not Found")),
             None,
         );
-        let err = Error::NetworkError(url, wrapped);
+        let err = Error::NetworkError(url.into_report_url(), wrapped);
         assert!(err.should_try_next_url());
     }
 

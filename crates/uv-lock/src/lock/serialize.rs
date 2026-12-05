@@ -290,6 +290,9 @@ fn write_package(
 ) -> Result<(), WriteError> {
     writer.array_of_tables(&["package"])?;
     write_package_id(writer, &package.id, None, PackageIdLocation::Table)?;
+    if let Some(file_url) = &package.file_url {
+        writer.key_value("file-url", file_url.as_ref())?;
+    }
     if let Some(groups) = &package.default_groups {
         writer.key_value("default-groups", serialize_value(groups)?)?;
     }

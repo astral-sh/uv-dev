@@ -6,12 +6,12 @@ use std::fmt::Write;
 use std::io::stdout;
 #[cfg(feature = "self-update")]
 use std::ops::Bound;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
 use std::sync::atomic::Ordering;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::error::{ContextKind, ContextValue};
 use clap::{CommandFactory, Error, Parser};
 use futures::FutureExt;
@@ -39,10 +39,10 @@ use uv_cli::{
     TopLevelArgs, WorkspaceCommand, WorkspaceNamespace, compat::CompatArgs, options::ArgumentError,
 };
 use uv_client::BaseClientBuilder;
-use uv_command_support::{ExitStatus, Printer, UvError};
+use uv_command_support::{ExitStatus, Printer, ReportWriter, UvError};
 use uv_configuration::{PythonUpgrade, PythonUpgradeSource, ToolRunCommand};
 use uv_flags::EnvironmentFlags;
-use uv_fs::{CWD, Simplified, normalize_path};
+use uv_fs::{Simplified, normalize_path};
 #[cfg(feature = "self-update")]
 use uv_pep440::release_specifiers_to_ranges;
 use uv_pep508::VersionOrUrl;
@@ -64,6 +64,7 @@ use crate::commands::{ParsedRunCommand, RunCommand, ScriptPath};
 mod commands;
 #[cfg(not(feature = "self-update"))]
 mod install_source;
+mod jsonl;
 mod logging;
 
 /// Construct the shared HTTP client builder from the resolved global settings.
@@ -132,6 +133,32 @@ impl uv_errors::Hinted for ExternallyInstalledError {
 #[instrument(skip_all)]
 #[doc(hidden)]
 pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Result<ExitStatus> {
+    let stream = jsonl::Stream::for_command(&cli);
+    let pending = stream.as_ref().map(|stream| &stream.pending);
+    let result = Box::pin(run_inner(cli, global_initialization, pending)).await;
+    let Some(stream) = stream else {
+        return result;
+    };
+    let result = result.map_err(command_error);
+    stream.finish(&result)?;
+    result.map_err(Into::into)
+}
+
+/// Select the error status used by both the entrypoint and the terminal report.
+fn command_error(err: anyhow::Error) -> UvError {
+    match err.downcast::<UvError>() {
+        Ok(error) => error,
+        Err(err) if err.is::<ArgumentError>() => UvError::argument(err),
+        Err(err) if err.is::<settings::InvalidPythonDownloads>() => UvError::user(err),
+        Err(err) => UvError::unexpected(err),
+    }
+}
+
+async fn run_inner(
+    cli: Cli,
+    global_initialization: GlobalInitialization,
+    pending: Option<&uv_command_support::report::PendingReport>,
+) -> Result<ExitStatus> {
     let config_discovery = ConfigDiscovery::from_args(cli.top_level.no_config);
 
     // Configure color before resolving settings so argument errors retain their styling.
@@ -143,10 +170,12 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
     }
 
     // Respect `UV_WORKING_DIRECTORY` for backwards compatibility.
-    let directory =
-        cli.top_level.global_args.directory.clone().or_else(|| {
-            std::env::var_os(EnvVars::UV_WORKING_DIRECTORY).map(std::path::PathBuf::from)
-        });
+    let directory = cli
+        .top_level
+        .global_args
+        .directory
+        .clone()
+        .or_else(|| std::env::var_os(EnvVars::UV_WORKING_DIRECTORY).map(PathBuf::from));
 
     // Switch directories as early as possible.
     if let Some(directory) = directory.as_ref() {
@@ -209,7 +238,12 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
     // If `--project` points to a `pyproject.toml` file, resolve to its parent directory,
     // since downstream code (e.g., `FilesystemOptions::find`) expects a directory.
     let project_dir: Cow<'_, Path> = if let Some(project) = &cli.top_level.global_args.project {
-        let path = normalize_path(std::path::absolute(project)?);
+        let path = normalize_path(std::path::absolute(project).with_context(|| {
+            format!(
+                "Failed to resolve the project path `{}`",
+                project.user_display()
+            )
+        })?);
         if let Some(name) = path.file_name()
             && name == "pyproject.toml"
             && path.is_file()
@@ -224,9 +258,14 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
     {
         // When running a target, discover the workspace starting from the target's directory
         // rather than the current working directory.
-        Cow::Owned(std::path::absolute(dir)?)
+        Cow::Owned(std::path::absolute(dir).with_context(|| {
+            format!(
+                "Failed to resolve the script directory `{}`",
+                dir.user_display()
+            )
+        })?)
     } else {
-        Cow::Borrowed(&*CWD)
+        Cow::Borrowed(uv_fs::cwd().map_err(UvError::user)?)
     };
 
     // Validate that the project directory exists if explicitly provided via --project, except for
@@ -239,17 +278,11 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
     if !skip_project_validation {
         if let Some(project_path) = cli.top_level.global_args.project.as_ref() {
             if !project_dir.exists() {
-                bail!(
-                    "Project directory `{}` does not exist",
-                    project_path.user_display()
-                );
+                bail!(SetupError::MissingProject(project_path.clone()));
             } else if !project_dir.is_dir() {
                 // `--project path/to/pyproject.toml` is resolved to its parent above,
                 // so this only triggers for other file types (see #18508).
-                bail!(
-                    "Project path `{}` is not a directory",
-                    project_path.user_display()
-                );
+                bail!(SetupError::InvalidProjectPath(project_path.clone()));
             }
         }
     }
@@ -365,6 +398,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
     } else {
         (None, None)
     };
+    let mut lock_script_error = None;
     let script = if let Some(run_script) = run_script {
         Some(run_script)
     } else if let Commands::Project(command) = &*cli.command {
@@ -381,6 +415,11 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
             }) => match Pep723Script::read(script).await {
                 Ok(Some(script)) => Some(Pep723Item::Script(script)),
                 Ok(None) => None,
+                // A lock report can describe a failure during script discovery.
+                Err(error) if matches!(&**command, ProjectCommand::Lock(_)) => {
+                    lock_script_error = Some(error);
+                    None
+                }
                 Err(err) => return Err(err.into()),
             },
             // For the remaining commands, the PEP 723 tag must exist already.
@@ -407,24 +446,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
             | ProjectCommand::Check(uv_cli::CheckArgs {
                 script: Some(script),
                 ..
-            }) => match Pep723Script::read(script).await {
-                Ok(Some(script)) => Some(Pep723Item::Script(script)),
-                Ok(None) => {
-                    bail!(
-                        "`{}` does not contain a PEP 723 metadata tag; run `{}` to initialize the script",
-                        script.user_display().cyan(),
-                        format!("uv init --script {}", script.user_display()).green()
-                    )
-                }
-                Err(Pep723Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
-                    bail!(
-                        "Failed to read `{}` (not found); run `{}` to create a PEP 723 script",
-                        script.user_display().cyan(),
-                        format!("uv init --script {}", script.user_display()).green()
-                    )
-                }
-                Err(err) => return Err(err.into()),
-            },
+            }) => Some(read_required_script(script).await?),
             _ => None,
         }
     } else if let Commands::Workspace(WorkspaceNamespace {
@@ -432,24 +454,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
     }) = &*cli.command
         && let Some(script) = args.script.as_ref()
     {
-        match Pep723Script::read(script).await {
-            Ok(Some(script)) => Some(Pep723Item::Script(script)),
-            Ok(None) => {
-                bail!(
-                    "`{}` does not contain a PEP 723 metadata tag; run `{}` to initialize the script",
-                    script.user_display().cyan(),
-                    format!("uv init --script {}", script.user_display()).green()
-                )
-            }
-            Err(Pep723Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
-                bail!(
-                    "Failed to read `{}` (not found); run `{}` to create a PEP 723 script",
-                    script.user_display().cyan(),
-                    format!("uv init --script {}", script.user_display()).green()
-                )
-            }
-            Err(err) => return Err(err.into()),
-        }
+        Some(read_required_script(script).await?)
     } else if let Commands::Python(uv_cli::PythonNamespace {
         command:
             PythonCommand::Find(uv_cli::PythonFindArgs {
@@ -458,24 +463,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
             }),
     }) = &*cli.command
     {
-        match Pep723Script::read(&script).await {
-            Ok(Some(script)) => Some(Pep723Item::Script(script)),
-            Ok(None) => {
-                bail!(
-                    "`{}` does not contain a PEP 723 metadata tag; run `{}` to initialize the script",
-                    script.user_display().cyan(),
-                    format!("uv init --script {}", script.user_display()).green()
-                )
-            }
-            Err(Pep723Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
-                bail!(
-                    "Failed to read `{}` (not found); run `{}` to create a PEP 723 script",
-                    script.user_display().cyan(),
-                    format!("uv init --script {}", script.user_display()).green()
-                )
-            }
-            Err(err) => return Err(err.into()),
-        }
+        Some(read_required_script(script).await?)
     } else {
         None
     };
@@ -539,6 +527,8 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
         }
     }
 
+    let jsonl_output = pending.is_some();
+
     // Resolve the cache settings.
     let cache_settings =
         CacheSettings::resolve(*cli.top_level.cache_args, filesystem.as_ref(), &environment);
@@ -560,12 +550,25 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
     // Configure the `Printer`, which controls user-facing output in the CLI.
     let printer = Printer::new(globals.quiet, globals.verbose, globals.no_progress)
         .with_error_format(error_format(cli.top_level.global_args.error_format));
+    let printer = if jsonl_output && !globals.no_progress {
+        printer.with_jsonl_progress()
+    } else {
+        printer
+    };
+    let writer = ReportWriter::new(printer, pending);
 
     // Configure the `warn!` macros, which control user-facing warnings in the CLI.
     if globals.quiet > 0 {
         uv_warnings::disable();
     } else {
         uv_warnings::enable();
+    }
+
+    if jsonl_output && !globals.preview.is_enabled(PreviewFeature::Jsonl) {
+        warn_user!(
+            "The JSONL output format is experimental and the schema may change without warning. Pass `--preview-features {}` to disable this warning.",
+            PreviewFeature::Jsonl
+        );
     }
 
     anstream::ColorChoice::write_global(globals.color.into());
@@ -603,7 +606,12 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
     // This check happens after the first (fallible) workspace discovery, which we need to resolve
     // the settings that go into the cache constructor, but the check happens before the first
     // workspace discovery that's used beyond settings discovery.
-    let cache_dir = std::path::absolute(cache.root())?;
+    let cache_dir = std::path::absolute(cache.root()).with_context(|| {
+        format!(
+            "Failed to resolve the cache directory `{}`",
+            cache.root().user_display()
+        )
+    })?;
     // PEP 517 hooks run from uv-managed source trees, including source distributions extracted
     // into the cache, and can invoke uv recursively.
     let project_is_in_build_dir =
@@ -1265,6 +1273,8 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
             let cache = cache.init().await?;
 
             commands::pip_check(
+                args.output_format,
+                globals.preview,
                 globals.python_arch,
                 args.settings.python.as_deref(),
                 args.settings.system,
@@ -1272,7 +1282,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 args.settings.python_platform.as_ref(),
                 &args.settings.dependency_metadata,
                 &cache,
-                printer,
+                writer,
             )
         }
         Commands::Pip(PipNamespace {
@@ -1462,6 +1472,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 &project_dir,
                 run_command,
                 script,
+                lock_script_error,
                 globals,
                 config_discovery,
                 cli.top_level.global_args.project.is_some(),
@@ -1469,7 +1480,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 filesystem,
                 cache,
                 &workspace_cache,
-                printer,
+                writer,
             ))
             .await
         }
@@ -1498,16 +1509,14 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                     output_format,
                 },
         }) => {
-            commands::self_version(short, output_format, printer)?;
+            commands::self_version(short, output_format, writer)?;
             Ok(ExitStatus::Success)
         }
         #[cfg(not(feature = "self-update"))]
-        Commands::Self_(_) => {
-            return Err(ExternallyInstalledError {
-                install_source: InstallSource::detect(),
-            }
-            .into());
+        Commands::Self_(_) => Err(ExternallyInstalledError {
+            install_source: InstallSource::detect(),
         }
+        .into()),
         Commands::GenerateShellCompletion(args) => {
             args.shell.generate(&mut Cli::command(), &mut stdout());
             Ok(ExitStatus::Success)
@@ -1753,18 +1762,16 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
             let cache = cache.init().await?;
 
             commands::tool_list(
-                args.show_paths,
-                args.show_version_specifiers,
-                args.show_with,
-                args.show_extras,
-                args.show_python,
+                args.output,
                 args.outdated,
+                args.output_format,
                 args.args,
                 args.filesystem,
                 client_builder.subcommand(vec!["tool".to_owned(), "list".to_owned()]),
                 globals.concurrency,
                 &cache,
-                printer,
+                writer,
+                globals.preview,
             )
             .await
         }
@@ -1787,7 +1794,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 client_builder.subcommand(vec!["tool".to_owned(), "audit".to_owned()]),
                 globals.concurrency,
                 &cache,
-                printer,
+                writer,
                 globals.preview,
             )
             .await
@@ -1875,7 +1882,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 globals.python_downloads,
                 &client_builder.subcommand(vec!["python".to_owned(), "list".to_owned()]),
                 &cache,
-                printer,
+                writer,
             )
             .await
         }
@@ -1895,6 +1902,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 args.targets,
                 args.reinstall,
                 args.upgrade,
+                uv_configuration::ReportOutputFormat::Text,
                 args.bin,
                 args.registry,
                 args.force,
@@ -1908,7 +1916,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 &globals.concurrency,
                 &cache,
                 globals.preview,
-                printer,
+                writer,
             )
             .await
         }
@@ -1929,6 +1937,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 args.targets,
                 args.reinstall,
                 upgrade,
+                args.output_format,
                 args.bin,
                 args.registry,
                 args.force,
@@ -1942,7 +1951,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 &globals.concurrency,
                 &cache,
                 globals.preview,
-                printer,
+                writer,
             )
             .await
         }
@@ -2132,12 +2141,14 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                     globals.python_preference,
                     globals.python_arch,
                     globals.python_downloads,
+                    globals.installer_metadata,
                     globals.concurrency,
                     config_discovery,
                     &cache,
                     &workspace_cache,
-                    printer,
+                    writer,
                     globals.preview,
+                    args.output_format,
                 ))
                 .await
             }
@@ -2218,6 +2229,36 @@ fn map_settings_error(err: uv_settings::Error) -> anyhow::Error {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+enum SetupError {
+    #[error("Project directory `{}` does not exist", .0.user_display())]
+    MissingProject(PathBuf),
+    #[error("Project path `{}` is not a directory", .0.user_display())]
+    InvalidProjectPath(PathBuf),
+    #[error("Failed to read `{}` (not found); run `{}` to create a PEP 723 script",
+        .0.user_display().cyan(), format!("uv init --script {}", .0.user_display()).green())]
+    MissingScript(PathBuf),
+    #[error("`{}` does not contain a PEP 723 metadata tag; run `{}` to initialize the script",
+        .0.user_display().cyan(), format!("uv init --script {}", .0.user_display()).green())]
+    MissingScriptMetadata(PathBuf),
+    #[error("{error}{hint}")]
+    UvVersion {
+        error: Box<uv_settings::Error>,
+        hint: String,
+    },
+}
+
+async fn read_required_script(path: &Path) -> Result<Pep723Item> {
+    match Pep723Script::read(path).await {
+        Ok(Some(script)) => Ok(Pep723Item::Script(script)),
+        Ok(None) => Err(SetupError::MissingScriptMetadata(path.to_owned()).into()),
+        Err(Pep723Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
+            Err(SetupError::MissingScript(path.to_owned()).into())
+        }
+        Err(err) => Err(err.into()),
+    }
+}
+
 fn required_version_error(
     required_version: &uv_configuration::RequiredVersion,
     package_version: &uv_pep440::Version,
@@ -2248,11 +2289,16 @@ fn required_version_error(
         }
     };
     #[cfg(not(feature = "self-update"))]
-    let hint = "";
+    let hint = String::new();
 
-    anyhow!(
-        "Required uv version `{required_version}` does not match the running version `{package_version}`{hint}",
-    )
+    SetupError::UvVersion {
+        error: Box::new(uv_settings::Error::RequiredVersion {
+            required_version: required_version.clone(),
+            package_version: package_version.clone(),
+        }),
+        hint,
+    }
+    .into()
 }
 
 /// Run a [`ProjectCommand`].
@@ -2261,6 +2307,7 @@ async fn run_project(
     project_dir: &Path,
     command: Option<RunCommand>,
     script: Option<Pep723Item>,
+    lock_script_error: Option<uv_scripts::Pep723Error>,
     globals: GlobalSettings,
     config_discovery: ConfigDiscovery,
     explicit_project: bool,
@@ -2268,8 +2315,9 @@ async fn run_project(
     filesystem: Option<FilesystemOptions>,
     cache: Cache,
     workspace_cache: &WorkspaceCache,
-    printer: Printer,
+    writer: ReportWriter<'_>,
 ) -> Result<ExitStatus> {
+    let printer = writer.printer();
     // Write out any resolved settings.
     macro_rules! show_settings {
         ($arg:expr) => {
@@ -2458,7 +2506,7 @@ async fn run_project(
                 config_discovery,
                 &cache,
                 workspace_cache,
-                printer,
+                writer,
                 globals.preview,
                 args.output_format,
                 args.malware_settings,
@@ -2498,6 +2546,7 @@ async fn run_project(
             Box::pin(commands::lock(
                 project_dir,
                 args.lock_check,
+                args.output_format,
                 args.frozen,
                 args.dry_run,
                 args.refresh,
@@ -2505,7 +2554,7 @@ async fn run_project(
                 args.install_mirrors,
                 args.settings,
                 client_builder.subcommand(vec!["lock".to_owned()]),
-                script,
+                lock_script_error.map_or_else(|| Ok(script), |error| Err(error.into())),
                 globals.python_preference,
                 globals.python_arch,
                 globals.python_downloads,
@@ -2513,7 +2562,7 @@ async fn run_project(
                 config_discovery,
                 &cache,
                 workspace_cache,
-                printer,
+                writer,
                 globals.preview,
             ))
             .await
@@ -2782,7 +2831,7 @@ async fn run_project(
                 config_discovery,
                 &cache,
                 workspace_cache,
-                printer,
+                writer,
                 globals.preview,
                 args.malware_settings,
             ))
@@ -3007,7 +3056,7 @@ async fn run_project(
                 config_discovery,
                 cache,
                 workspace_cache,
-                printer,
+                writer,
                 globals.preview,
                 args.output_format,
                 args.service_format,
@@ -3147,35 +3196,21 @@ where
     match result {
         Ok(code) => code.into(),
         Err(err) => {
-            let error = match err.downcast::<UvError>() {
-                Ok(error) => error,
-                Err(err) if err.is::<ArgumentError>() => UvError::argument(err),
-                Err(err) => UvError::unexpected(err),
-            };
-            match error {
-                UvError::User(err) => {
-                    commands::diagnostics::write_error_chain(&err, printer)
-                        .expect("writing to stderr should not fail");
-                    ExitStatus::Failure.into()
-                }
-                UvError::Argument(err) => {
-                    commands::diagnostics::write_error_chain(&err, printer)
-                        .expect("writing to stderr should not fail");
-                    ExitStatus::Error.into()
-                }
-                UvError::Unexpected(err) => {
-                    trace!(
-                        "Error chain:\n{}",
-                        uv_errors::debug_error_chain(err.as_ref())
-                    );
-                    if err.backtrace().status() == std::backtrace::BacktraceStatus::Captured {
-                        trace!("Error backtrace:\n{}", err.backtrace());
-                    }
-                    commands::diagnostics::write_error_chain(&err, printer)
-                        .expect("writing to stderr should not fail");
-                    ExitStatus::Error.into()
+            let error = command_error(err);
+            let status = error.exit_status();
+            if let UvError::Unexpected(err) = &error {
+                trace!(
+                    "Error chain:\n{}",
+                    uv_errors::debug_error_chain(err.as_ref())
+                );
+                if err.backtrace().status() == std::backtrace::BacktraceStatus::Captured {
+                    trace!("Error backtrace:\n{}", err.backtrace());
                 }
             }
+            let (UvError::User(err) | UvError::Argument(err) | UvError::Unexpected(err)) = error;
+            commands::diagnostics::write_error_chain(&err, printer)
+                .expect("writing to stderr should not fail");
+            status.into()
         }
     }
 }

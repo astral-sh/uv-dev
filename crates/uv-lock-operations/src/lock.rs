@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::Arc;
 
 use itertools::Itertools;
 use rustc_hash::FxHashSet;
-use tracing::debug;
 
 use uv_cache::{Cache, Refresh};
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
@@ -39,8 +39,8 @@ use uv_workspace::{MarkerLabel, MarkerReplacement, WorkspaceCache};
 use crate::environment_markers::EnvironmentMarkersKind;
 use crate::lock_target::find_lock_format_error;
 use crate::{
-    LockError, LockMismatchReason, LockTarget, LockValidationError, MissingLockfileSource,
-    ValidatedLock,
+    LockError, LockMismatchReason, LockReporter, LockTarget, LockValidationError,
+    MissingLockfileSource, ValidatedLock,
 };
 
 /// The result of running a lock operation.
@@ -49,26 +49,49 @@ use crate::{
 pub enum LockResult {
     /// The lock was unchanged.
     Unchanged(Lock),
-    /// The lock was changed.
-    Changed(Option<Lock>, Lock),
+    /// A new lockfile was created.
+    Created(Lock),
+    /// An existing lockfile was discarded and replaced.
+    Replaced(Lock),
+    /// An existing lockfile was updated.
+    Updated(Lock, Lock),
 }
 
 impl LockResult {
-    /// Return the resolved lockfile.
+    /// Return the resulting lockfile.
     pub fn lock(&self) -> &Lock {
         match self {
-            Self::Unchanged(lock) => lock,
-            Self::Changed(_, lock) => lock,
+            Self::Unchanged(lock)
+            | Self::Created(lock)
+            | Self::Replaced(lock)
+            | Self::Updated(_, lock) => lock,
         }
     }
 
-    /// Consume the result and return the resolved lockfile.
+    /// Consume the result and return the resulting lockfile.
     pub fn into_lock(self) -> Lock {
         match self {
-            Self::Unchanged(lock) => lock,
-            Self::Changed(_, lock) => lock,
+            Self::Unchanged(lock)
+            | Self::Created(lock)
+            | Self::Replaced(lock)
+            | Self::Updated(_, lock) => lock,
         }
     }
+
+    /// The locks used to report package changes. A discarded lock cannot be compared.
+    pub fn changes(&self) -> Option<(Option<&Lock>, &Lock)> {
+        match self {
+            Self::Unchanged(_) => None,
+            Self::Created(lock) | Self::Replaced(lock) => Some((None, lock)),
+            Self::Updated(previous, lock) => Some((Some(previous), lock)),
+        }
+    }
+}
+
+enum LockInput {
+    Missing,
+    Discarded,
+    Parsed(Box<Lock>),
 }
 
 /// The validation and persistence policy for a lock operation.
@@ -92,6 +115,7 @@ pub struct LockOperation<'env> {
     refresh: Option<&'env Refresh>,
     allow_preview_downgrade: bool,
     check_lockfile_contents: bool,
+    reporter: Option<&'env mut dyn LockReporter>,
     settings: &'env ResolverSettings,
     client_builder: &'env BaseClientBuilder<'env>,
     state: &'env UniversalState,
@@ -124,6 +148,7 @@ impl<'env> LockOperation<'env> {
             refresh: None,
             allow_preview_downgrade: false,
             check_lockfile_contents: false,
+            reporter: None,
             settings,
             client_builder,
             state,
@@ -171,26 +196,40 @@ impl<'env> LockOperation<'env> {
         self
     }
 
+    /// Report structured diagnostics while validating the existing lockfile.
+    #[must_use]
+    pub fn with_reporter(mut self, reporter: Option<&'env mut dyn LockReporter>) -> Self {
+        self.reporter = reporter;
+        self
+    }
+
     /// Perform a [`LockOperation`].
-    pub async fn execute(self, target: LockTarget<'_>) -> Result<LockResult, LockError> {
+    pub async fn execute(
+        self,
+        target: LockTarget<'_>,
+        project_dir: &Path,
+    ) -> Result<LockResult, LockError> {
         if !matches!(&self.mode, LockMode::Frozen(_)) {
             target.validate_upgrade_groups(&self.settings.upgrade)?;
         }
 
+        let noop = &mut ();
+        let reporter = self.reporter.unwrap_or(noop);
         match self.mode {
             LockMode::Frozen(source) => {
                 // Read the existing lockfile, but don't attempt to lock the project.
-                Ok(LockResult::Unchanged(target.read_frozen(source).await?))
+                Ok(LockResult::Unchanged(
+                    target
+                        .read_frozen(source, project_dir, &self.settings.dependency_metadata)
+                        .await?,
+                ))
             }
             LockMode::Locked(interpreter, lock_source) => {
                 // Read the existing lockfile.
                 let lock_filename = target.lock_filename();
                 let Some((existing, existing_contents)) = target.read_with_contents(false).await?
                 else {
-                    return Err(LockError::MissingLockfile(
-                        lock_source.into(),
-                        lock_filename,
-                    ));
+                    return Err(target.missing_lockfile(lock_source.into(), project_dir));
                 };
 
                 if self.preview.is_enabled(PreviewFeature::LockfileFormatCheck)
@@ -209,9 +248,10 @@ impl<'env> LockOperation<'env> {
                 let (result, reason) = Box::pin(do_lock(
                     target,
                     interpreter,
-                    Some(existing),
+                    LockInput::Parsed(Box::new(existing)),
                     self.mode,
                     check_lockfile_contents,
+                    reporter,
                     self.constraints,
                     self.first_party_exclusions,
                     self.refresh,
@@ -228,11 +268,11 @@ impl<'env> LockOperation<'env> {
                 .await?;
 
                 // If the lockfile changed, return an error.
-                if let LockResult::Changed(_, resolved) = result {
+                if result.changes().is_some() {
                     return Err(LockError::LockMismatch {
                         filename: lock_filename,
                         lock_source,
-                        resolved: Some(Box::new(resolved)),
+                        resolved: Some(Box::new(result.into_lock())),
                         reason: reason.map(Box::new),
                     });
                 }
@@ -241,25 +281,26 @@ impl<'env> LockOperation<'env> {
             }
             LockMode::Write(interpreter) | LockMode::DryRun(interpreter) => {
                 // Read the existing lockfile.
-                let (existing, existing_contents) = match target
+                let existing = target
                     .read_with_contents(self.allow_preview_downgrade)
-                    .await
-                {
-                    Ok(Some((existing, existing_contents))) => {
-                        (Some(existing), Some(existing_contents))
-                    }
-                    Ok(None) => (None, None),
+                    .await;
+                let (existing, existing_contents) = match existing {
+                    Ok(Some((existing, existing_contents))) => (
+                        LockInput::Parsed(Box::new(existing)),
+                        Some(existing_contents),
+                    ),
+                    Ok(None) => (LockInput::Missing, None),
                     Err(LockError::Preview(err))
                         if self.allow_preview_downgrade && self.settings.upgrade.is_all() =>
                     {
                         warn_user!("{err}. Regenerating the lockfile without locked hashes.");
-                        (None, None)
+                        (LockInput::Discarded, None)
                     }
                     Err(LockError::Lock(err)) => {
                         warn_user!(
                             "Failed to read existing lockfile; ignoring locked requirements: {err}"
                         );
-                        (None, None)
+                        (LockInput::Discarded, None)
                     }
                     Err(err) => return Err(err),
                 };
@@ -277,6 +318,7 @@ impl<'env> LockOperation<'env> {
                     existing,
                     self.mode,
                     check_lockfile_contents,
+                    reporter,
                     self.constraints,
                     self.first_party_exclusions,
                     self.refresh,
@@ -294,7 +336,7 @@ impl<'env> LockOperation<'env> {
 
                 // If the lockfile changed, write it to disk.
                 if !matches!(self.mode, LockMode::DryRun(_)) {
-                    if let LockResult::Changed(_, lock) = &result {
+                    if let Some((_, lock)) = result.changes() {
                         target.commit(lock).await?;
                     }
                 }
@@ -309,9 +351,10 @@ impl<'env> LockOperation<'env> {
 async fn do_lock(
     target: LockTarget<'_>,
     interpreter: &Interpreter,
-    existing_lock: Option<Lock>,
+    input: LockInput,
     mode: LockMode<'_>,
     check_lockfile_contents: Option<String>,
+    reporter: &mut dyn LockReporter,
     external: Vec<NameRequirementSpecification>,
     first_party_exclusions: BTreeSet<PackageName>,
     refresh: Option<&Refresh>,
@@ -326,6 +369,15 @@ async fn do_lock(
     preview: Preview,
 ) -> Result<(LockResult, Option<LockMismatchReason>), LockError> {
     let start = std::time::Instant::now();
+
+    let (existing_lock, missing) = match input {
+        LockInput::Parsed(lock) => (Some(lock), false),
+        LockInput::Discarded => (None, false),
+        LockInput::Missing => {
+            reporter.missing();
+            (None, true)
+        }
+    };
 
     // Extract the project settings.
     let ResolverSettings {
@@ -673,6 +725,7 @@ async fn do_lock(
         .artifact_environments(artifact_environments.clone())
         .minimum_libc_version(minimum_libc_version)
         .build();
+
     // Checking an existing lockfile may build metadata and install build dependencies. Verify any
     // artifacts recorded in that lockfile, including for an ordinary unlocked command.
     let (locked_hasher, locked_build_hasher) = if let Some(existing_lock) = existing_lock.as_ref() {
@@ -794,7 +847,7 @@ async fn do_lock(
         )
         .with_first_party_packages(&first_party_packages);
         match Box::pin(ValidatedLock::validate(
-            existing_lock,
+            *existing_lock,
             target.install_path(),
             packages,
             &members,
@@ -859,6 +912,15 @@ async fn do_lock(
         None
     };
 
+    if let Some(
+        ValidatedLock::Unusable(_, reason)
+        | ValidatedLock::Preferable(_, reason)
+        | ValidatedLock::Versions(_, reason),
+    ) = &existing_lock
+    {
+        reporter.mismatch(reason);
+    }
+
     match existing_lock {
         // A known-invalid selection can be reported in locked mode without resolving again.
         Some(ValidatedLock::Preferable(_, LockMismatchReason::Satisfaction(mismatch)))
@@ -877,7 +939,8 @@ async fn do_lock(
             })
         }
         // Resolution from the lockfile succeeded.
-        Some(ValidatedLock::Satisfies(lock)) => {
+        Some(ValidatedLock::Satisfies(mut lock)) => {
+            target.apply_file_urls(&mut lock, dependency_metadata);
             // Print the success message after completing resolution.
             logger.on_complete(lock.len(), start, printer)?;
 
@@ -921,7 +984,6 @@ async fn do_lock(
 
             // Populate the Git resolver.
             for ResolvedRepositoryReference { reference, sha } in git {
-                debug!("Inserting Git reference into resolver: `{reference:?}` at `{sha}`");
                 state.git().insert(reference, sha);
             }
 
@@ -1089,7 +1151,13 @@ async fn do_lock(
             if unchanged {
                 Ok((LockResult::Unchanged(lock), None))
             } else {
-                Ok((LockResult::Changed(previous, lock), reason))
+                let result = match previous {
+                    Some(previous) => LockResult::Updated(previous, lock),
+                    None if missing => LockResult::Created(lock),
+                    None => LockResult::Replaced(lock),
+                };
+                reporter.resolved(&result);
+                Ok((result, reason))
             }
         }
     }

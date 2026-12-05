@@ -460,7 +460,7 @@ impl BuildContext for BuildDispatch<'_> {
     }
 
     #[instrument(
-        skip(self, requirements, venv),
+        skip_all,
         fields(
             resolution = requirements.resolution().distributions().map(ToString::to_string).join(", "),
             venv = ?venv.root()
@@ -521,9 +521,9 @@ impl BuildContext for BuildDispatch<'_> {
         for dist in &remote {
             let id = dist.distribution_id();
             if build_stack.contains(&id) {
-                return Err(BuildDispatchError::BuildFrontend(
-                    uv_build_frontend::Error::CyclicBuildDependency(dist.name().clone()).into(),
-                ));
+                return Err(
+                    uv_installer::PrepareError::CyclicBuildDependency(dist.name().clone()).into(),
+                );
             }
         }
 

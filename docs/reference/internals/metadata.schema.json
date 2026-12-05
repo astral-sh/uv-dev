@@ -1,0 +1,1469 @@
+{
+  "$id": "tag:astral.sh,2026:uv/schema/metadata/sha256/d7ae1acdf253d0e92a3f18a9254f09e5a9e9e470ab1ff35e0436fcf70c7ab959",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "uv workspace metadata JSON report",
+  "description": "The workspace dependency graph, selected packages and installed environment.",
+  "type": "object",
+  "properties": {
+    "conflicts": {
+      "description": "Info about conflicting packages",
+      "$ref": "#/$defs/MetadataConflicts"
+    },
+    "environment": {
+      "description": "Information about the existing or synchronized environment, when available.",
+      "$ref": "#/$defs/MetadataEnvironment"
+    },
+    "members": {
+      "description": "An index of which nodes are workspace members\n\nThese entries are often what you should use as the entry-points into the `resolve` graph.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/MetadataWorkspaceMember"
+      },
+      "minItems": 1
+    },
+    "modules": {
+      "description": "Information about importable modules, keyed by module name.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/MetadataModule"
+      },
+      "minProperties": 1
+    },
+    "requires_python": {
+      "description": "The version of python required by the workspace\n\nEvery `marker` we emit implicitly assumes this constraint to keep things clean",
+      "type": "string"
+    },
+    "resolution": {
+      "description": "The dependency graph.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/MetadataNode"
+      },
+      "minProperties": 1
+    },
+    "schema": {
+      "description": "Format information",
+      "$ref": "#/$defs/SchemaReport"
+    },
+    "workspace_root": {
+      "description": "Absolute path to the workspace root\n\nIdeally absolute paths to things that are found in subdirs of this should have exactly\nthis as a prefix so it can be stripped to get relative paths if one wants.",
+      "type": "string"
+    }
+  },
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "script": {
+          "$ref": "#/$defs/MetadataScript"
+        },
+        "workspace": false
+      },
+      "required": [
+        "script"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "script": false,
+        "workspace": {
+          "$ref": "#/$defs/MetadataWorkspace"
+        }
+      },
+      "required": [
+        "workspace"
+      ]
+    }
+  ],
+  "required": [
+    "schema",
+    "workspace_root",
+    "requires_python",
+    "conflicts",
+    "resolution"
+  ],
+  "unevaluatedProperties": false,
+  "$defs": {
+    "ArchiveInfo": {
+      "type": "object",
+      "properties": {
+        "hash": {
+          "description": "Legacy `algorithm=digest` pair. If `hashes` is present it contains this digest.",
+          "type": "string",
+          "not": {
+            "pattern": "\n"
+          },
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._/-]*=(?:[a-fA-F0-9]{2})+$"
+        },
+        "hashes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "not": {
+              "pattern": "\n"
+            },
+            "pattern": "^(?:[a-fA-F0-9]{2})+$"
+          },
+          "propertyNames": {
+            "type": "string",
+            "not": {
+              "pattern": "\n"
+            },
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._/-]*$"
+          }
+        }
+      }
+    },
+    "DirInfo": {
+      "type": "object",
+      "properties": {
+        "editable": {
+          "type": "boolean"
+        }
+      }
+    },
+    "DirectUrl": {
+      "description": "Metadata for a distribution that was installed via a direct URL.\n\nSee: <https://packaging.python.org/en/latest/specifications/direct-url-data-structure/>",
+      "anyOf": [
+        {
+          "description": "The direct URL is a local directory. For example:\n```json\n{\"url\": \"file:///home/user/project\", \"dir_info\": {}}\n```",
+          "type": "object",
+          "properties": {
+            "dir_info": {
+              "$ref": "#/$defs/DirInfo"
+            },
+            "subdirectory": {
+              "type": "string",
+              "not": {
+                "pattern": "^(?:[/\\\\]|[a-zA-Z]:)|\\u0000"
+              }
+            },
+            "url": {
+              "type": "string",
+              "pattern": "^file://[^/]*/"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "url",
+            "dir_info"
+          ]
+        },
+        {
+          "description": "The direct URL is a path to an archive. For example:\n```json\n{\"archive_info\": {\"hash\": \"sha256=75909db2664838d015e3d9139004ee16711748a52c8f336b52882266540215d8\", \"hashes\": {\"sha256\": \"75909db2664838d015e3d9139004ee16711748a52c8f336b52882266540215d8\"}}, \"url\": \"https://files.pythonhosted.org/packages/b8/8b/31273bf66016be6ad22bb7345c37ff350276cfd46e389a0c2ac5da9d9073/wheel-0.41.2-py3-none-any.whl\"}\n```",
+          "type": "object",
+          "properties": {
+            "archive_info": {
+              "$ref": "#/$defs/ArchiveInfo"
+            },
+            "subdirectory": {
+              "type": "string",
+              "not": {
+                "pattern": "^(?:[/\\\\]|[a-zA-Z]:)|\\u0000"
+              }
+            },
+            "url": {
+              "description": "The archive URL without a subdirectory fragment.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "url",
+            "archive_info"
+          ]
+        },
+        {
+          "description": "The direct URL is path to a VCS repository. For example:\n```json\n{\"url\": \"https://github.com/pallets/flask.git\", \"vcs_info\": {\"commit_id\": \"8d9519df093864ff90ca446d4af2dc8facd3c542\", \"vcs\": \"git\", \"git_lfs\": true }}\n```",
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "subdirectory": {
+              "type": "string",
+              "not": {
+                "pattern": "^(?:[/\\\\]|[a-zA-Z]:)|\\u0000"
+              }
+            },
+            "url": {
+              "type": "string",
+              "pattern": "^(file:/|[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#])"
+            },
+            "vcs_info": {
+              "$ref": "#/$defs/VcsInfo"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "url",
+            "vcs_info"
+          ]
+        }
+      ]
+    },
+    "ExtraName": {
+      "description": "The normalized name of an extra dependency.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee:\n- <https://peps.python.org/pep-0685/#specification/>\n- <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "GroupName": {
+      "description": "The normalized name of a dependency group.\n\nSee:\n- <https://peps.python.org/pep-0735/>\n- <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "InstalledDeclarations": {
+      "description": "Dependency declarations read from a distribution's installed metadata.",
+      "type": "object",
+      "properties": {
+        "provides_extra": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtraName"
+          }
+        },
+        "requires_dist": {
+          "description": "Dependencies with their unevaluated markers.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "requires_python": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "requires_dist",
+        "provides_extra"
+      ]
+    },
+    "MatchEvidence": {
+      "description": "An attribute compared when matching an installed distribution.",
+      "type": "string",
+      "enum": [
+        "name",
+        "version",
+        "origin"
+      ]
+    },
+    "MetadataBuildSystem": {
+      "type": "object",
+      "properties": {
+        "build_backend": {
+          "description": "The `build-backend` specified in the pyproject.toml",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "build_backend",
+        "id"
+      ]
+    },
+    "MetadataConflictItem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Key of the corresponding node in `resolution`, when present.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/MetadataConflictKind"
+        },
+        "package": {
+          "description": "Name of the workspace member involved in the conflict.",
+          "$ref": "#/$defs/PackageName"
+        }
+      },
+      "required": [
+        "package",
+        "kind",
+        "id"
+      ]
+    },
+    "MetadataConflictKind": {
+      "description": "The preview metadata format represents a project conflict as `\"Project\"`,\na group as `{\"Group\": \"name\"}` and an extra as `{\"Extra\": \"name\"}`.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "Project"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "Group": {
+              "$ref": "#/$defs/GroupName"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "Group"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "Extra": {
+              "$ref": "#/$defs/ExtraName"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "Extra"
+          ]
+        }
+      ]
+    },
+    "MetadataConflictSet": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MetadataConflictItem"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ]
+    },
+    "MetadataConflicts": {
+      "description": "Conflicts",
+      "type": "object",
+      "properties": {
+        "sets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MetadataConflictSet"
+          }
+        }
+      },
+      "required": [
+        "sets"
+      ]
+    },
+    "MetadataDependency": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "marker": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "MetadataEnvironment": {
+      "description": "Information about the existing or synchronized environment for the workspace.",
+      "type": "object",
+      "properties": {
+        "packages": {
+          "description": "Installed distributions, keyed by selected resolution IDs or generated IDs for unmanaged\ndistributions.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/MetadataInstalledPackage"
+          }
+        },
+        "python": {
+          "description": "Information about the Python interpreter in the environment.",
+          "$ref": "#/$defs/PythonReport"
+        },
+        "root": {
+          "description": "Absolute path to the environment root.",
+          "type": "string"
+        },
+        "selected_packages": {
+          "description": "Locked packages selected for the inspected interpreter, by normalized name.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/PackageName"
+          }
+        }
+      },
+      "required": [
+        "root",
+        "python",
+        "selected_packages",
+        "packages"
+      ]
+    },
+    "MetadataExtra": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "$ref": "#/$defs/ExtraName"
+        }
+      },
+      "required": [
+        "name",
+        "id"
+      ]
+    },
+    "MetadataGroup": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "$ref": "#/$defs/GroupName"
+        }
+      },
+      "required": [
+        "name",
+        "id"
+      ]
+    },
+    "MetadataInstalledPackage": {
+      "description": "A distribution installed in a Python environment.",
+      "type": "object",
+      "properties": {
+        "direct_url": {
+          "description": "The installation's recorded origin, when available.",
+          "$ref": "#/$defs/DirectUrl"
+        },
+        "editable": {
+          "description": "Whether the distribution was installed as editable.",
+          "type": "boolean"
+        },
+        "module_discovery": {
+          "description": "Coverage of static module discovery for this distribution.",
+          "$ref": "#/$defs/ModuleDiscovery"
+        },
+        "name": {
+          "description": "The normalized name of the distribution.",
+          "$ref": "#/$defs/PackageName"
+        },
+        "path": {
+          "description": "The absolute path to the distribution's installed metadata.",
+          "type": "string"
+        },
+        "selection": {
+          "description": "Relationship to the selected package with the same name, when one exists.",
+          "$ref": "#/$defs/MetadataInstalledSelection"
+        },
+        "version": {
+          "description": "The installed version of the distribution.",
+          "type": "string"
+        }
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/InstalledDeclarations"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "provides_extra": false,
+            "requires_dist": false,
+            "requires_python": false
+          }
+        }
+      ],
+      "required": [
+        "name",
+        "version",
+        "path",
+        "editable",
+        "module_discovery"
+      ]
+    },
+    "MetadataInstalledSelection": {
+      "description": "Comparison with the resolution node selected for this interpreter.",
+      "type": "object",
+      "properties": {
+        "resolution_id": {
+          "description": "The selected node's key in the resolution graph.",
+          "type": "string"
+        }
+      },
+      "oneOf": [
+        {
+          "description": "Only this installation matches all available attributes.",
+          "type": "object",
+          "properties": {
+            "evidence": {
+              "type": "array",
+              "contains": {
+                "const": "name"
+              },
+              "items": {
+                "$ref": "#/$defs/MatchEvidence"
+              },
+              "uniqueItems": true
+            },
+            "kind": {
+              "type": "string",
+              "const": "matched"
+            }
+          },
+          "required": [
+            "kind",
+            "evidence"
+          ]
+        },
+        {
+          "description": "Multiple installed distributions match the selected package.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ambiguous"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The installed version differs from the locked version.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "version-mismatch"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The recorded direct origin differs from the locked source.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "origin-mismatch"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ],
+      "required": [
+        "resolution_id"
+      ],
+      "unevaluatedProperties": false
+    },
+    "MetadataModule": {
+      "description": "Information about an importable module.",
+      "type": "object",
+      "properties": {
+        "owners": {
+          "description": "Installed distributions that provide this module.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MetadataModuleOwner"
+          }
+        }
+      },
+      "required": [
+        "owners"
+      ]
+    },
+    "MetadataModuleOwner": {
+      "description": "An installed distribution that provides an importable module.",
+      "type": "object",
+      "properties": {
+        "package_id": {
+          "description": "Key in `environment.packages` and, for a matched distribution, `resolution`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "package_id"
+      ]
+    },
+    "MetadataNode": {
+      "description": "A node in the metadata report.\n\nThere are 6 kinds of nodes:\n\n* workspaces: `workspace+/workspace`\n* scripts:    `script+/workspace/script.py`\n* packages:   `mypackage==1.0.0@registry+https://pypi.org/simple`\n* extras:     `mypackage[myextra]==1.0.0@registry+https://pypi.org/simple`\n* groups:     `mypackage:mygroup==1.0.0@registry+https://pypi.org/simple`\n* build:      `mypackage(build)==1.0.0@registry+https://pypi.org/simple`\n\nWorkspace and script nodes are special cases that only ever exist in the root of the graph.\n\nA workspace node is only ever used to hang `dependency-groups` off of, to represent the fact\nthat workspaces can define groups that aren't otherwise associated with any package\n(in this way there's technically two kinds of group nodes, since this changes their id format).\n\nA script node is basically just a package, but, it's a script so it's identified by path\ninstead of name/version.\n\nBuild nodes are stubbed out, but never actually used yet, so they're under-defined.\n\n\n# What's an Edge?\n\nStrictly speaking the only edges of the graph are the `dependencies` field of each node.\nThese are the things that must be installed for the node's requirements to be satisfied\n(possibly qualified by a marker).\n\n`optional-dependencies`, `dependency-groups` and `build-system` define things that *look*\nlike edges but aren't really -- there is no dependency from `mypackage` to\n`mypackage[extra]` or `mypackage:group`. There *is* a dependency from `mypackage[extra]`\nto `mypackage`, and that is expressed by including `mypackage` in the `dependencies` of\n`mypackage[extra]`.\n\nThe `optional_dependencies` entry on a `mypackage` node is essentially just a listing\nthat the `mypackage[extra]` node *exists*. In this way if `mypackage` is a workspace\nmember then `mypackage`, `mypackage[extra]`, and `mypackage:group` are all equally \"roots\"\nof the dependency graph (and arguably `workspace` isn't a root at all even though\n`workspace:group` is).\n\n\n# Simple Example\n\nA package like this:\n\n```toml\n[project]\nname = \"mypackage\"\nversion = 1.0.0\n\ndependencies = [\"httpx\"]\n\n[project.optional-dependencies]\ncli = [\"rich\"]\n\n[dependency-groups]\ndev = [\"typing-extensions\"]\n\n[build-system]\nrequires = [\"hatchling\"]\n```\n\nwill get 4 nodes with the following edges (Version and Source omitted here for brevity):\n\n* `mypackage`\n  * `httpx`\n* `mypackage(build)`\n  * `hatchling`\n* `mypackage[cli]`\n  * `mypackage`\n  * `rich`\n* `mypackage:dev`\n  * `typing-extensions`\n\nNote that `mypackage[cli]` has a dependency edge on `mypackage` while `mypackage:dev` does not.\nThis is because `mypackage[cli]` is fundamentally an augmentation of `mypackage` while `mypackage:dev`\nis just a list of packages that happens to be defined by `mypackage`'s pyproject.toml.\n\n---------\n\nWorkspace nodes and script nodes",
+      "type": "object",
+      "properties": {
+        "build_system": {
+          "description": "Info about building the package",
+          "$ref": "#/$defs/MetadataBuildSystem"
+        },
+        "dependencies": {
+          "description": "Dependencies of this node (the edges of The Graph)",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MetadataDependency"
+          }
+        },
+        "dependency_groups": {
+          "description": "Groups",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MetadataGroup"
+          },
+          "minItems": 1
+        },
+        "latest_version": {
+          "description": "The latest known version of this package, when requested by the caller.",
+          "type": "string"
+        },
+        "optional_dependencies": {
+          "description": "Extras",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MetadataExtra"
+          },
+          "minItems": 1
+        },
+        "sdist": {
+          "description": "The source distribution found",
+          "$ref": "#/$defs/MetadataSourceDist"
+        },
+        "wheels": {
+          "description": "Wheels we found",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MetadataWheel"
+          },
+          "minItems": 1
+        }
+      },
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MetadataPackageNodeId"
+        },
+        {
+          "$ref": "#/$defs/MetadataScriptNodeId"
+        },
+        {
+          "$ref": "#/$defs/MetadataWorkspaceNodeId"
+        },
+        {
+          "$ref": "#/$defs/MetadataWorkspaceGroupNodeId"
+        }
+      ],
+      "required": [
+        "dependencies"
+      ]
+    },
+    "MetadataNodeKind": {
+      "description": "The kind a node can have in the dependency graph",
+      "oneOf": [
+        {
+          "description": "The node is the package itself\nits edges are `project.dependencies`",
+          "type": "string",
+          "const": "package"
+        },
+        {
+          "description": "The node is for building the package's sdist into a wheel\nits edges are `build-system.requires`",
+          "type": "string",
+          "const": "build"
+        },
+        {
+          "description": "The node is for an extra defined on the package\nits edges are `project.optional-dependencies.myextra`",
+          "type": "object",
+          "properties": {
+            "extra": {
+              "$ref": "#/$defs/ExtraName"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "extra"
+          ]
+        },
+        {
+          "description": "The node is for a dependency-group defined on the package\nits edges are `dependency-groups.mygroup`",
+          "type": "object",
+          "properties": {
+            "group": {
+              "$ref": "#/$defs/GroupName"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "group"
+          ]
+        }
+      ]
+    },
+    "MetadataOutputVersion": {
+      "description": "The output version for workspace metadata. The default is the latest supported version.",
+      "oneOf": [
+        {
+          "description": "An unstable, experimental schema.",
+          "type": "string",
+          "const": "preview"
+        }
+      ]
+    },
+    "MetadataPackageNodeId": {
+      "description": "The unique key for a package-derived node.\n\n(It's not entirely clear to me that two nodes can differ only by `source` but it doesn't hurt.)",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "What kind of node is this?",
+          "$ref": "#/$defs/MetadataNodeKind"
+        },
+        "name": {
+          "description": "The name of the package",
+          "$ref": "#/$defs/PackageName"
+        },
+        "source": {
+          "description": "The source of the package (directory, registry, URL...)",
+          "$ref": "#/$defs/MetadataSource"
+        },
+        "version": {
+          "description": "The version of the package, if any could be found (source trees may have no version)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "kind"
+      ]
+    },
+    "MetadataRegistrySource": {
+      "oneOf": [
+        {
+          "description": "Ex) `https://pypi.org/simple`",
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "url"
+          ]
+        },
+        {
+          "description": "Ex) `/path/to/local/index`",
+          "type": "object",
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/PortablePathBuf"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ]
+        }
+      ]
+    },
+    "MetadataScript": {
+      "description": "The script entry-point.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Key for the script's node in the `resolution` graph.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Absolute path to the script.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "id"
+      ]
+    },
+    "MetadataScriptNodeId": {
+      "description": "The unique key for a script node.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/MetadataScriptNodeKind"
+        },
+        "path": {
+          "description": "Absolute path to the script.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "path"
+      ]
+    },
+    "MetadataScriptNodeKind": {
+      "type": "string",
+      "enum": [
+        "script"
+      ]
+    },
+    "MetadataSource": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "registry": {
+              "$ref": "#/$defs/MetadataRegistrySource"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "registry"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "git": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "git"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "subdirectory": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "url",
+            "subdirectory"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "directory": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "directory"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "editable": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "editable"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "virtual": {
+              "$ref": "#/$defs/PortablePathBuf"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "virtual"
+          ]
+        },
+        {
+          "description": "An unmanaged distribution found installed in the environment, identified by its metadata path.",
+          "type": "object",
+          "properties": {
+            "unmanaged": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "unmanaged"
+          ]
+        }
+      ]
+    },
+    "MetadataSourceDist": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "hashes": {
+              "description": "A hash of the source distribution.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "minProperties": 1
+            },
+            "size": {
+              "description": "The size of the source distribution in bytes.\n\nThis is only present for source distributions that come from registries.",
+              "type": "integer",
+              "maximum": 18446744073709551615,
+              "minimum": 0
+            },
+            "upload_time": {
+              "description": "The upload time of the source distribution.",
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "url"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "hashes": {
+              "description": "A hash of the source distribution.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "minProperties": 1
+            },
+            "path": {
+              "type": "string"
+            },
+            "size": {
+              "description": "The size of the source distribution in bytes.\n\nThis is only present for source distributions that come from registries.",
+              "type": "integer",
+              "maximum": 18446744073709551615,
+              "minimum": 0
+            },
+            "upload_time": {
+              "description": "The upload time of the source distribution.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "hashes": {
+              "description": "A hash of the source distribution.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "minProperties": 1
+            },
+            "size": {
+              "description": "The size of the source distribution in bytes.\n\nThis is only present for source distributions that come from registries.",
+              "type": "integer",
+              "maximum": 18446744073709551615,
+              "minimum": 0
+            },
+            "upload_time": {
+              "description": "The upload time of the source distribution.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "MetadataWheel": {
+      "description": "A locked wheel. Its URL or path, when known, records the original location.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "filename": {
+              "description": "The filename of the wheel.",
+              "type": "string"
+            },
+            "hashes": {
+              "description": "A hash of the built distribution.\n\nThis is only present for wheels that come from registries and direct\nURLs. Wheels from git or path dependencies do not have hashes\nassociated with them.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "minProperties": 1
+            },
+            "size": {
+              "description": "The size of the built distribution in bytes.\n\nThis is only present for wheels that come from registries.",
+              "type": "integer",
+              "maximum": 18446744073709551615,
+              "minimum": 0
+            },
+            "upload_time": {
+              "description": "The upload time of the built distribution.\n\nThis is only present for wheels that come from registries.",
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "url",
+            "filename"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "filename": {
+              "description": "The filename of the wheel.",
+              "type": "string"
+            },
+            "hashes": {
+              "description": "A hash of the built distribution.\n\nThis is only present for wheels that come from registries and direct\nURLs. Wheels from git or path dependencies do not have hashes\nassociated with them.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "minProperties": 1
+            },
+            "path": {
+              "$ref": "#/$defs/PortablePathBuf"
+            },
+            "size": {
+              "description": "The size of the built distribution in bytes.\n\nThis is only present for wheels that come from registries.",
+              "type": "integer",
+              "maximum": 18446744073709551615,
+              "minimum": 0
+            },
+            "upload_time": {
+              "description": "The upload time of the built distribution.\n\nThis is only present for wheels that come from registries.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "filename"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "filename": {
+              "description": "The filename of the wheel.",
+              "type": "string"
+            },
+            "hashes": {
+              "description": "A hash of the built distribution.\n\nThis is only present for wheels that come from registries and direct\nURLs. Wheels from git or path dependencies do not have hashes\nassociated with them.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "minProperties": 1
+            },
+            "size": {
+              "description": "The size of the built distribution in bytes.\n\nThis is only present for wheels that come from registries.",
+              "type": "integer",
+              "maximum": 18446744073709551615,
+              "minimum": 0
+            },
+            "upload_time": {
+              "description": "The upload time of the built distribution.\n\nThis is only present for wheels that come from registries.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "filename"
+          ]
+        }
+      ]
+    },
+    "MetadataWorkspace": {
+      "description": "The workspace entry-point.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Key for the workspace's node in the `resolution` graph.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Absolute path to the workspace root.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "id"
+      ]
+    },
+    "MetadataWorkspaceGroupNodeId": {
+      "description": "The unique key for a dependency group defined on the workspace root.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/MetadataWorkspaceGroupNodeKind"
+        },
+        "path": {
+          "description": "Absolute path to the workspace root.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "path"
+      ]
+    },
+    "MetadataWorkspaceGroupNodeKind": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "group": {
+              "$ref": "#/$defs/GroupName"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "group"
+          ]
+        }
+      ]
+    },
+    "MetadataWorkspaceMember": {
+      "description": "Info for looking up workspace members, most information is stored in the node behind `id`",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Key for the package's node in the `resolve` graph",
+          "type": "string"
+        },
+        "name": {
+          "description": "Package name",
+          "$ref": "#/$defs/PackageName"
+        },
+        "path": {
+          "description": "Absolute path to the member",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "id"
+      ]
+    },
+    "MetadataWorkspaceNodeId": {
+      "description": "The unique key for a workspace node.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/MetadataWorkspaceNodeKind"
+        },
+        "path": {
+          "description": "Absolute path to the workspace root.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "path"
+      ]
+    },
+    "MetadataWorkspaceNodeKind": {
+      "type": "string",
+      "enum": [
+        "workspace"
+      ]
+    },
+    "ModuleDiscovery": {
+      "description": "Coverage of the installed distribution's statically discoverable modules.",
+      "oneOf": [
+        {
+          "description": "The importable file paths in the installation record were inspected.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "record"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The installation record gives a partial view of the distribution's modules.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "partial"
+            },
+            "limitations": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ModuleDiscoveryLimitation"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "limitations"
+          ]
+        },
+        {
+          "description": "There is no usable installation record.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "reason": {
+              "$ref": "#/$defs/ModuleDiscoveryFailure"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "ModuleDiscoveryFailure": {
+      "description": "Why the distribution's recorded file paths could not be inspected.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "missing-record",
+            "unreadable-record"
+          ]
+        },
+        {
+          "description": "The installation uses a metadata format other than `.dist-info`.",
+          "type": "string",
+          "const": "unsupported-layout"
+        }
+      ]
+    },
+    "ModuleDiscoveryLimitation": {
+      "description": "A limitation of statically inspecting an installed distribution.",
+      "oneOf": [
+        {
+          "description": "An editable installation can expose modules from the source tree.",
+          "type": "string",
+          "const": "editable"
+        },
+        {
+          "description": "A path configuration file can add import paths or install import hooks.",
+          "type": "string",
+          "const": "path-file"
+        },
+        {
+          "description": "At least one row of the installation record could not be read.",
+          "type": "string",
+          "const": "invalid-record"
+        }
+      ]
+    },
+    "PackageName": {
+      "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "PortablePathBuf": {
+      "type": "string"
+    },
+    "PythonReport": {
+      "description": "Information about the Python interpreter in an existing environment.",
+      "type": "object",
+      "properties": {
+        "implementation": {
+          "description": "Python implementation name.",
+          "type": "string"
+        },
+        "key": {
+          "description": "Interpreter installation key, as shown by `uv python list`.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Absolute path to the Python executable.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Full Python version.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "path",
+        "version",
+        "implementation"
+      ]
+    },
+    "SchemaReport": {
+      "description": "The schema metadata for the metadata report.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "The version of the schema.",
+          "$ref": "#/$defs/MetadataOutputVersion"
+        }
+      },
+      "required": [
+        "version"
+      ]
+    },
+    "VcsInfo": {
+      "type": "object",
+      "properties": {
+        "commit_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "git_lfs": {
+          "type": "boolean"
+        },
+        "requested_revision": {
+          "type": "string"
+        },
+        "vcs": {
+          "$ref": "#/$defs/VcsKind"
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "commit_id": {
+              "type": "string",
+              "not": {
+                "pattern": "[^a-fA-F0-9]"
+              },
+              "oneOf": [
+                {
+                  "maxLength": 40,
+                  "minLength": 40
+                },
+                {
+                  "maxLength": 64,
+                  "minLength": 64
+                }
+              ]
+            },
+            "vcs": {
+              "const": "git"
+            }
+          }
+        },
+        {
+          "properties": {
+            "commit_id": {
+              "type": "string",
+              "not": {
+                "pattern": "[^a-fA-F0-9]"
+              },
+              "oneOf": [
+                {
+                  "maxLength": 40,
+                  "minLength": 40
+                }
+              ]
+            },
+            "vcs": {
+              "const": "hg"
+            }
+          }
+        },
+        {
+          "properties": {
+            "commit_id": {
+              "type": "string",
+              "not": {
+                "pattern": "[\\u0000-\\u0020\\u007f-\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+              }
+            },
+            "vcs": {
+              "const": "bzr"
+            }
+          }
+        },
+        {
+          "properties": {
+            "commit_id": {
+              "type": "string",
+              "not": {
+                "pattern": "[^0-9]"
+              }
+            },
+            "vcs": {
+              "const": "svn"
+            }
+          }
+        }
+      ],
+      "required": [
+        "vcs",
+        "commit_id"
+      ]
+    },
+    "VcsKind": {
+      "type": "string",
+      "enum": [
+        "git",
+        "hg",
+        "bzr",
+        "svn"
+      ]
+    }
+  }
+}

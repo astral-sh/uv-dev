@@ -18,10 +18,13 @@ const GIT_REFERENCE_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'~');
 
 /// A reference to commit or commit-ish.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(deny_unknown_fields))]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 pub enum GitReference {
     /// A specific commit, identified by its full object ID.
-    Commit(GitOid),
+    Commit(#[cfg_attr(feature = "schemars", schemars(with = "String"))] GitOid),
     /// A specific branch.
     Branch(String),
     /// A specific tag.
@@ -96,7 +99,7 @@ impl GitReference {
     }
 
     /// Percent-encode a revision string for use in a URL.
-    fn encode_rev(rev: &str) -> Cow<'_, str> {
+    pub fn encode_rev(rev: &str) -> Cow<'_, str> {
         utf8_percent_encode(rev, GIT_REFERENCE_ENCODE_SET).into()
     }
 

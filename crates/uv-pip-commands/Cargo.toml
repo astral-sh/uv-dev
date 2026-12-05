@@ -60,6 +60,7 @@ itertools = { workspace = true }
 owo-colors = { workspace = true }
 petgraph = { workspace = true }
 rustc-hash = { workspace = true }
+schemars = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 textwrap = { workspace = true }
@@ -67,3 +68,6 @@ thiserror = { workspace = true }
 toml = { workspace = true }
 tracing = { workspace = true }
 unicode-width = { workspace = true }
+
+[features]
+schemars = ["dep:schemars", "uv-platform-tags/schemars", "uv-command-support/schemars", "uv-distribution-types/schemars", "uv-lock/schemars", "uv-install-operations/schemars"]

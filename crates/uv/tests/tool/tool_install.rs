@@ -6030,6 +6030,46 @@ fn tool_install_lock_dynamic_version_scope() -> Result<()> {
     Ok(())
 }
 
+/// A relative file URL can encode part of a filename before the query.
+#[test]
+fn tool_install_relative_file_url_receipt() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_tool_dirs()
+        .with_filtered_exe_suffix();
+    let (name, wheel) = WheelBuilder::new(&"demo".parse()?, &"1.0".parse()?)
+        .entry_points(&["demo".to_owned()])
+        .build();
+    context.temp_dir.child(&name).write_binary(&wheel)?;
+    context
+        .tool_install()
+        .arg(format!("file://pkg%3Fname?key=/../{name}"))
+        .arg("--offline")
+        .assert()
+        .success();
+
+    insta::with_settings!({filters => context.filters()}, {
+        assert_snapshot!(context.read("tools/demo/uv-receipt.toml"), @r#"
+        [tool]
+        requirements = [{ name = "demo", path = "[TEMP_DIR]/demo-1.0-py3-none-any.whl", file-url = "pkg%3Fname" }]
+        entrypoints = [
+            { name = "demo", install-path = "[TEMP_DIR]/bin/demo", from = "demo" },
+        ]
+
+        [tool.options]
+        exclude-newer = "2024-03-25T00:00:00Z"
+        "#);
+    });
+
+    fs_err::remove_file(context.temp_dir.child(name))?;
+    uv_snapshot!(context.filters(), context.tool_upgrade().args(["demo", "--offline"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to upgrade demo
+      cause: Distribution not found at the local path for `file://[TEMP_DIR]/pkg%3Fname`
+    ");
+    Ok(())
+}
+
 #[test]
 fn tool_install_lock_supports_local_wheel() {
     let context = uv_test::test_context!("3.12").with_tool_dirs();
@@ -6069,6 +6109,45 @@ fn tool_install_lock_supports_local_wheel() {
         ]
         "#);
     });
+}
+
+/// A tool lock can identify a local wheel by its path alone.
+#[test]
+#[cfg(unix)]
+fn tool_install_lock_recovers_file_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheel = "simple_launcher-0.1.0-py3-none-any.whl";
+    let directory = context.temp_dir.child("wheels?key=private");
+    directory.create_dir_all()?;
+    fs_err::copy(
+        context.workspace_root.join("test/links").join(wheel),
+        directory.child(wheel),
+    )?;
+
+    let mut install = context.tool_install();
+    install
+        .arg(format!("file:./wheels?key=private/{wheel}"))
+        .arg("--offline")
+        .env(EnvVars::UV_PREVIEW_FEATURES, "tool-install-locks")
+        .env(EnvVars::PATH, context.temp_dir.child("bin").as_os_str());
+    install.assert().success();
+    let path = context.temp_dir.child("tools/simple-launcher/uv.lock");
+    let mut lock = fs_err::read_to_string(&path)?.parse::<toml_edit::DocumentMut>()?;
+    lock["package"][0]
+        .as_table_mut()
+        .unwrap()
+        .remove("file-url")
+        .expect("saved package location");
+    fs_err::write(path, lock.to_string())?;
+
+    uv_snapshot!(context.filters(), install.arg("--force"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Installed 1 package in [TIME]
+     + simple-launcher==0.1.0 (from file://[TEMP_DIR]/wheels)
+    Installed 1 executable: simple_launcher
+    ");
+    Ok(())
 }
 
 #[test]

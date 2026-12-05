@@ -5,13 +5,13 @@ use anyhow::{Context, Result};
 use console::Term;
 
 use uv_configuration::RequirementsInput;
-use uv_fs::{CWD, Simplified};
+use uv_fs::Simplified;
 use uv_pep508::redact_requirement_urls;
 use uv_requirements_txt::RequirementsTxtRequirement;
 
 /// Parse a command-line requirement and identify the rejected input on failure.
 pub(crate) fn parse_requirement(input: &str, editable: bool) -> Result<RequirementsTxtRequirement> {
-    RequirementsTxtRequirement::parse(input, &*CWD, editable)
+    RequirementsTxtRequirement::parse(input, uv_fs::cwd()?, editable)
         .with_context(|| format!("Failed to parse: `{}`", redact_requirement_urls(input)))
 }
 

@@ -7,8 +7,10 @@ use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use uv_cache::{Cache, Refresh};
 use uv_client::BaseClientBuilder;
-use uv_command_support::{ExitStatus, Printer, UvError};
-use uv_configuration::{ActiveEnvironment, Concurrency, DependencyGroupsWithDefaults, DryRun};
+use uv_command_support::{ExitStatus, Printer, ReportWriter, UvError};
+use uv_configuration::{
+    ActiveEnvironment, Concurrency, DependencyGroupsWithDefaults, DryRun, ReportOutputFormat,
+};
 use uv_dispatch::UniversalState;
 use uv_environment_operations::{
     ProjectEnvironmentPolicy, ProjectEnvironmentTarget, ProjectInterpreter,
@@ -16,7 +18,7 @@ use uv_environment_operations::{
 use uv_git_types::GitOid;
 use uv_lock::{Lock, Package};
 use uv_lock_operations::{
-    LockError, LockMode, LockOperation, LockResult, LockTarget, MissingLockfileSource,
+    LockError, LockMode, LockOperation, LockReporter, LockResult, LockTarget, MissingLockfileSource,
 };
 use uv_normalize::PackageName;
 use uv_pep440::Version;
@@ -34,9 +36,76 @@ use uv_warnings::warn_user;
 use uv_workspace::{DiscoveryOptions, VirtualProject, WorkspaceCache};
 
 use crate::ScriptPath;
+use crate::lock_report::LockReport;
 
 /// Resolve the project requirements into a lockfile.
 pub async fn lock(
+    project_dir: &Path,
+    lock_check: LockCheck,
+    output_format: ReportOutputFormat,
+    frozen: Option<FrozenSource>,
+    dry_run: DryRun,
+    refresh: Refresh,
+    python: Option<String>,
+    install_mirrors: PythonInstallMirrors,
+    settings: ResolverSettings,
+    client_builder: BaseClientBuilder<'_>,
+    script: anyhow::Result<Option<ScriptPath>>,
+    python_preference: PythonPreference,
+    python_arch: Option<PythonArchitecture>,
+    python_downloads: PythonDownloads,
+    concurrency: Concurrency,
+    config_discovery: ConfigDiscovery,
+    cache: &Cache,
+    workspace_cache: &WorkspaceCache,
+    writer: ReportWriter<'_>,
+    preview: Preview,
+) -> anyhow::Result<ExitStatus> {
+    let printer = writer.printer();
+    let mut report = match output_format {
+        ReportOutputFormat::Text => None,
+        ReportOutputFormat::Json | ReportOutputFormat::Jsonl => {
+            if matches!(output_format, ReportOutputFormat::Json)
+                && !preview.is_enabled(PreviewFeature::JsonOutput)
+            {
+                warn_user!(
+                    "The `--output-format json` option is experimental and the schema may change without warning. Pass `--preview-features {}` to disable this warning.",
+                    PreviewFeature::JsonOutput
+                );
+            }
+            Some(LockReport::new(lock_check, frozen, dry_run))
+        }
+    };
+    let result = Box::pin(lock_inner(
+        project_dir,
+        lock_check,
+        frozen,
+        dry_run,
+        refresh,
+        python,
+        install_mirrors,
+        settings,
+        client_builder,
+        script,
+        python_preference,
+        python_arch,
+        python_downloads,
+        concurrency,
+        config_discovery,
+        cache,
+        workspace_cache,
+        printer,
+        preview,
+        &mut report,
+    ))
+    .await;
+    if let Some(report) = report {
+        writer.write(&report)?;
+    }
+    result
+}
+
+async fn lock_inner(
     project_dir: &Path,
     lock_check: LockCheck,
     frozen: Option<FrozenSource>,
@@ -46,7 +115,7 @@ pub async fn lock(
     install_mirrors: PythonInstallMirrors,
     settings: ResolverSettings,
     client_builder: BaseClientBuilder<'_>,
-    script: Option<ScriptPath>,
+    script: anyhow::Result<Option<ScriptPath>>,
     python_preference: PythonPreference,
     python_arch: Option<PythonArchitecture>,
     python_downloads: PythonDownloads,
@@ -56,9 +125,10 @@ pub async fn lock(
     workspace_cache: &WorkspaceCache,
     printer: Printer,
     preview: Preview,
+    report: &mut Option<LockReport>,
 ) -> anyhow::Result<ExitStatus> {
     // If necessary, initialize the PEP 723 script.
-    let script = match script {
+    let script = match script? {
         Some(ScriptPath::Path(path)) => {
             let reporter = PythonDownloadReporter::single(printer);
             let requires_python = init_script_python_requirement(
@@ -95,6 +165,9 @@ pub async fn lock(
         .await?;
         LockTarget::Workspace(workspace.workspace())
     };
+    if let Some(report) = report {
+        report.set_path(&target.lock_path());
+    }
 
     // Determine the lock mode.
     let interpreter;
@@ -160,7 +233,7 @@ pub async fn lock(
     let state = UniversalState::default();
 
     // Perform the lock operation.
-    match Box::pin(
+    let result = Box::pin(
         LockOperation::new(
             mode,
             &settings,
@@ -178,10 +251,21 @@ pub async fn lock(
             matches!(&refresh, Refresh::All(..))
                 && preview.is_enabled(PreviewFeature::LockfileFormatCheck),
         )
-        .execute(target),
+        .with_reporter(
+            report
+                .as_mut()
+                .map(|report| report as &mut dyn LockReporter),
+        )
+        .execute(target, project_dir),
     )
-    .await
-    {
+    .await;
+    if let Some(report) = report {
+        match &result {
+            Ok(lock) => report.operation_success(&mode, lock),
+            Err(error) => report.operation_error(error),
+        }
+    }
+    match result {
         Ok(lock) => {
             if let Some(frozen_source) = frozen {
                 warn_user!(
@@ -192,9 +276,9 @@ pub async fn lock(
 
             if dry_run.enabled() {
                 // In `--dry-run` mode, show all changes.
-                if let LockResult::Changed(previous, lock) = &lock {
+                if let Some((previous, lock)) = lock.changes() {
                     let mut changed = false;
-                    for event in LockEvent::detect_changes(previous.as_ref(), lock, dry_run) {
+                    for event in LockEvent::detect_changes(previous, lock, dry_run) {
                         changed = true;
                         writeln!(printer.stderr(), "{event}")?;
                     }
@@ -211,7 +295,7 @@ pub async fn lock(
                     )?;
                 }
             } else {
-                if let LockResult::Changed(Some(previous), lock) = &lock {
+                if let LockResult::Updated(previous, lock) = &lock {
                     for event in LockEvent::detect_changes(Some(previous), lock, dry_run) {
                         writeln!(printer.stderr(), "{event}")?;
                     }

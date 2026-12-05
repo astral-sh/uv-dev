@@ -1,0 +1,1485 @@
+{
+  "$id": "tag:astral.sh,2026:uv/schema/python-upgrade.jsonl/sha256/ea6a35098cad54f95da445e5d7513f5e1ffc312c3aae5ffdd004b4d0543779b3",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "uv python upgrade JSONL record",
+  "description": "A progress update or terminal result from uv python upgrade. The data field contains the command's JSON report when available.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/JsonlProgressEvent"
+    },
+    {
+      "$ref": "#/$defs/JsonlResult"
+    }
+  ],
+  "$defs": {
+    "CommandFailure": {
+      "description": "The failure category and context recovered from typed errors.",
+      "type": "object",
+      "properties": {
+        "message": {
+          "description": "A summary suitable for display. Match on `kind` for programmatic decisions.",
+          "type": "string"
+        },
+        "origin": {
+          "description": "HTTP(S) scheme, host, and non-default port of the failed request.",
+          "type": "string",
+          "pattern": "^https?://[^/?#@\\s]+$"
+        },
+        "package": {
+          "description": "The normalized name of the affected package, when known.",
+          "$ref": "#/$defs/PackageName"
+        }
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "no-solution"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "http_status": {
+              "type": "integer",
+              "maximum": 999,
+              "minimum": 100
+            },
+            "kind": {
+              "type": "string",
+              "const": "http-error"
+            }
+          },
+          "required": [
+            "kind",
+            "http_status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "network-error"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "git-error"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "build-failed"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "invalid-response"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "project-not-found"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "offline-cache-miss"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "lockfile-out-of-date"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "environment-out-of-date"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "installation-failed"
+            },
+            "reason": {
+              "$ref": "#/$defs/InstallationFailureReason"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "invalid-request"
+            },
+            "reason": {
+              "$ref": "#/$defs/InvalidRequestReason"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "command-failed"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ],
+      "required": [
+        "message"
+      ],
+      "unevaluatedProperties": false
+    },
+    "ExecutableChange": {
+      "description": "A change to a launcher for a managed Python installation.",
+      "type": "object",
+      "properties": {
+        "from": {
+          "description": "Managed installation reached by this path before the upgrade, if any.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PythonInstallation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "description": "Path of the launcher.",
+          "type": "string"
+        },
+        "to": {
+          "description": "Managed installation reached by this path after the upgrade, if any.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PythonInstallation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "from",
+        "to"
+      ]
+    },
+    "ExtraName": {
+      "description": "The normalized name of an extra dependency.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee:\n- <https://peps.python.org/pep-0685/#specification/>\n- <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "GroupName": {
+      "description": "The normalized name of a dependency group.\n\nSee:\n- <https://peps.python.org/pep-0735/>\n- <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "InputDocument": {
+      "description": "The source of a configuration or metadata error.",
+      "type": "string",
+      "enum": [
+        "project",
+        "settings",
+        "script"
+      ]
+    },
+    "InstallationFailureReason": {
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "build-disabled"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "binary-disabled"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "build-and-binary-disabled"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "cyclic-build-dependency"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "symlink-without-cache"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "InvalidRequestReason": {
+      "description": "A recognized input error. Names identify settings or normalized dependencies.",
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "invalid-environment-variable"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "document": {
+              "$ref": "#/$defs/InputDocument"
+            },
+            "kind": {
+              "type": "string",
+              "const": "invalid-configuration"
+            },
+            "span": {
+              "description": "Half-open byte offsets in the input file, when the parser identifies a span.",
+              "$ref": "#/$defs/Range_of_uint"
+            }
+          },
+          "required": [
+            "kind",
+            "document"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-script"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-script-metadata"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "invalid-project-path"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "working-directory-unavailable"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "interpreter-not-found"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "incompatible-interpreter"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "incompatible-uv-version"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "first": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "conflicting-settings"
+            },
+            "second": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "first",
+            "second"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-dependency-group"
+            },
+            "name": {
+              "$ref": "#/$defs/GroupName"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-extra"
+            },
+            "name": {
+              "$ref": "#/$defs/ExtraName"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-workspace-package"
+            },
+            "name": {
+              "$ref": "#/$defs/PackageName"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "JsonlProgressEvent": {
+      "description": "A progress record emitted before a command's final JSONL result.",
+      "type": "object",
+      "properties": {
+        "protocol_version": {
+          "description": "Version of the JSONL stream protocol.",
+          "type": "integer",
+          "const": 1,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "type": {
+          "type": "string",
+          "const": "progress"
+        }
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "phase": {
+              "type": "string",
+              "const": "download"
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/TransferProgress"
+            }
+          ],
+          "required": [
+            "phase"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "phase": {
+              "type": "string",
+              "const": "extract"
+            },
+            "subject": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "python"
+                }
+              }
+            }
+          },
+          "allOf": [
+            {
+              "$ref": "#/$defs/TransferProgress"
+            }
+          ],
+          "required": [
+            "phase"
+          ]
+        }
+      ],
+      "required": [
+        "type",
+        "protocol_version"
+      ],
+      "unevaluatedProperties": false
+    },
+    "JsonlResult": {
+      "description": "The final record of a JSONL stream.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "python upgrade"
+        },
+        "producer": {
+          "$ref": "#/$defs/ReportProducer"
+        },
+        "protocol_version": {
+          "description": "Version of the JSONL stream protocol.",
+          "type": "integer",
+          "const": 1,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "type": {
+          "const": "result"
+        }
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/UpgradeReport"
+            },
+            "exit_code": {
+              "const": 0
+            },
+            "outcome": {
+              "type": "string",
+              "const": "completed"
+            }
+          },
+          "required": [
+            "outcome",
+            "exit_code",
+            "data"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/UpgradeReport"
+            },
+            "error": {
+              "$ref": "#/$defs/CommandFailure"
+            },
+            "exit_code": {
+              "type": "integer",
+              "maximum": 2,
+              "minimum": 1
+            },
+            "outcome": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "required": [
+            "outcome",
+            "exit_code",
+            "error"
+          ]
+        }
+      ],
+      "required": [
+        "protocol_version",
+        "command",
+        "producer",
+        "type"
+      ],
+      "unevaluatedProperties": false
+    },
+    "PackageName": {
+      "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "PythonInstallation": {
+      "description": "A Python installation key and its version and platform components.",
+      "type": "object",
+      "properties": {
+        "arch": {
+          "description": "Target architecture of the interpreter.",
+          "type": "string"
+        },
+        "build": {
+          "description": "Build identifier read from the managed installation, when available.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "implementation": {
+          "description": "Implementation name, such as `cpython`.",
+          "type": "string"
+        },
+        "key": {
+          "description": "Canonical installation key, shared across builds of the same interpreter.",
+          "type": "string"
+        },
+        "libc": {
+          "description": "Target C library (`none` where inapplicable).",
+          "type": "string"
+        },
+        "os": {
+          "description": "Operating system of the interpreter.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Root directory of the managed installation.",
+          "type": "string"
+        },
+        "variant": {
+          "description": "Interpreter build variant, such as `freethreaded`.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Python version, including any pre-release suffix.",
+          "type": "string"
+        },
+        "version_parts": {
+          "$ref": "#/$defs/PythonVersionParts"
+        }
+      },
+      "required": [
+        "key",
+        "version",
+        "version_parts",
+        "path",
+        "build",
+        "os",
+        "variant",
+        "implementation",
+        "arch",
+        "libc"
+      ]
+    },
+    "PythonVersionParts": {
+      "description": "Numeric release components of the Python version.",
+      "type": "object",
+      "properties": {
+        "major": {
+          "type": "integer",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "minor": {
+          "type": "integer",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "patch": {
+          "type": "integer",
+          "maximum": 255,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "major",
+        "minor",
+        "patch"
+      ]
+    },
+    "Range_of_uint": {
+      "type": "object",
+      "properties": {
+        "end": {
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        },
+        "start": {
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ]
+    },
+    "ReportProducer": {
+      "description": "Identifies the build of uv that serialized the payload.",
+      "type": "object",
+      "properties": {
+        "commit": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "version": {
+          "description": "Version reported by this build of uv.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "unevaluatedProperties": false
+    },
+    "ReportedUpgrade": {
+      "description": "An individual upgrade and the changes already made on its behalf.\n`target` identifies the selection and `to` describes the resulting installation, if any.",
+      "type": "object",
+      "properties": {
+        "request": {
+          "description": "Canonical selector, inferred from the installed versions when omitted on the command line.",
+          "type": "string"
+        }
+      },
+      "oneOf": [
+        {
+          "description": "Work stopped before this request completed.",
+          "type": "object",
+          "properties": {
+            "executables": {
+              "description": "Launcher paths changed before the operation stopped.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ExecutableChange"
+              }
+            },
+            "from": {
+              "description": "Matching installations observed before the upgrade.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PythonInstallation"
+              }
+            },
+            "outcome": {
+              "type": "string",
+              "const": "not-completed"
+            }
+          },
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "null"
+                },
+                "to": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "target",
+                "to"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "$ref": "#/$defs/UpgradeTarget"
+                },
+                "to": {
+                  "description": "Installation present before the operation stopped, if available.",
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/PythonInstallation"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "target",
+                "to"
+              ]
+            }
+          ],
+          "required": [
+            "outcome",
+            "from",
+            "executables"
+          ]
+        },
+        {
+          "description": "The selected installation and its executables were already available.",
+          "type": "object",
+          "properties": {
+            "executables": {
+              "description": "Launcher paths changed during this operation.",
+              "type": "array",
+              "maxItems": 0
+            },
+            "from": {
+              "description": "Matching installations observed before the upgrade. Older versions can remain installed.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PythonInstallation"
+              },
+              "minItems": 1
+            },
+            "outcome": {
+              "type": "string",
+              "const": "no-op"
+            },
+            "target": {
+              "$ref": "#/$defs/UpgradeTarget"
+            },
+            "to": {
+              "$ref": "#/$defs/PythonInstallation"
+            }
+          },
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
+        },
+        {
+          "description": "Installed a Python for a selector with no previous matching installation.",
+          "type": "object",
+          "properties": {
+            "executables": {
+              "description": "Launcher paths changed during this operation.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ExecutableChange"
+              }
+            },
+            "from": {
+              "description": "Matching installations observed before the upgrade. Older versions can remain installed.",
+              "type": "array",
+              "maxItems": 0
+            },
+            "outcome": {
+              "type": "string",
+              "const": "installed"
+            },
+            "target": {
+              "$ref": "#/$defs/UpgradeTarget"
+            },
+            "to": {
+              "$ref": "#/$defs/PythonInstallation"
+            }
+          },
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
+        },
+        {
+          "description": "Installed a different version or build for this selector.",
+          "type": "object",
+          "properties": {
+            "executables": {
+              "description": "Launcher paths changed during this operation.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ExecutableChange"
+              }
+            },
+            "from": {
+              "description": "Matching installations observed before the upgrade. Older versions can remain installed.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PythonInstallation"
+              },
+              "minItems": 1
+            },
+            "outcome": {
+              "type": "string",
+              "const": "upgraded"
+            },
+            "target": {
+              "$ref": "#/$defs/UpgradeTarget"
+            },
+            "to": {
+              "$ref": "#/$defs/PythonInstallation"
+            }
+          },
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
+        },
+        {
+          "description": "Installed the same version and build again.",
+          "type": "object",
+          "properties": {
+            "executables": {
+              "description": "Launcher paths changed during this operation.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ExecutableChange"
+              }
+            },
+            "from": {
+              "description": "Matching installations observed before the upgrade. Older versions can remain installed.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PythonInstallation"
+              },
+              "minItems": 1
+            },
+            "outcome": {
+              "type": "string",
+              "const": "reinstalled"
+            },
+            "target": {
+              "$ref": "#/$defs/UpgradeTarget"
+            },
+            "to": {
+              "$ref": "#/$defs/PythonInstallation"
+            }
+          },
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
+        },
+        {
+          "description": "Reused the selected installation and updated its executables.",
+          "type": "object",
+          "properties": {
+            "executables": {
+              "description": "Launcher paths changed during this operation.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ExecutableChange"
+              },
+              "minItems": 1
+            },
+            "from": {
+              "description": "Matching installations observed before the upgrade. Older versions can remain installed.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PythonInstallation"
+              },
+              "minItems": 1
+            },
+            "outcome": {
+              "type": "string",
+              "const": "updated-executables"
+            },
+            "target": {
+              "$ref": "#/$defs/UpgradeTarget"
+            },
+            "to": {
+              "$ref": "#/$defs/PythonInstallation"
+            }
+          },
+          "required": [
+            "outcome",
+            "from",
+            "target",
+            "to",
+            "executables"
+          ]
+        },
+        {
+          "description": "One or more stages of this request failed.",
+          "type": "object",
+          "properties": {
+            "errors": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/UpgradeError"
+              },
+              "minItems": 1
+            },
+            "executables": {
+              "description": "Launcher paths changed before the operation stopped.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ExecutableChange"
+              }
+            },
+            "from": {
+              "description": "Matching installations observed before the upgrade.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PythonInstallation"
+              }
+            },
+            "outcome": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "null"
+                },
+                "to": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "target",
+                "to"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "$ref": "#/$defs/UpgradeTarget"
+                },
+                "to": {
+                  "description": "Installation present before the operation stopped, if available.",
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/PythonInstallation"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "target",
+                "to"
+              ]
+            }
+          ],
+          "required": [
+            "outcome",
+            "from",
+            "executables",
+            "errors"
+          ]
+        }
+      ],
+      "required": [
+        "request"
+      ],
+      "unevaluatedProperties": false
+    },
+    "SchemaReport": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "The version of the schema.",
+          "$ref": "#/$defs/SchemaVersion"
+        }
+      },
+      "required": [
+        "version"
+      ]
+    },
+    "SchemaVersion": {
+      "oneOf": [
+        {
+          "description": "An unstable, experimental schema.",
+          "type": "string",
+          "const": "preview"
+        }
+      ]
+    },
+    "TransferProgress": {
+      "type": "object",
+      "properties": {
+        "completed": {
+          "description": "Number of bytes transferred in this attempt.",
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        },
+        "id": {
+          "description": "Opaque identifier shared by all records for this attempt in the current process.",
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "$ref": "#/$defs/TransferStatus"
+        },
+        "subject": {
+          "$ref": "#/$defs/TransferSubject"
+        },
+        "total": {
+          "description": "Expected length of the transfer, when known.",
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        },
+        "unit": {
+          "$ref": "#/$defs/TransferUnit"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "started"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "completed": {
+                "const": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "updated"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "completed": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      ],
+      "required": [
+        "status",
+        "id",
+        "subject",
+        "unit",
+        "completed"
+      ]
+    },
+    "TransferStatus": {
+      "type": "string",
+      "enum": [
+        "started",
+        "updated",
+        "completed",
+        "failed"
+      ]
+    },
+    "TransferSubject": {
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "implementation": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "python"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "key",
+            "implementation",
+            "version"
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "TransferUnit": {
+      "type": "string",
+      "enum": [
+        "bytes"
+      ]
+    },
+    "UpgradeError": {
+      "description": "Stage where the upgrade encountered a problem.",
+      "oneOf": [
+        {
+          "description": "Resolving the selector against the download catalog.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "resolve"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Validating the selector for a patch upgrade.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "invalid-request"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Downloading or extracting the selected Python.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "download"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Creating an executable in the binary directory.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "executable"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Registering an installation in the Windows registry.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "registry"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The download was prohibited by the Python download policy.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "downloads-disabled"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Preparing the installed interpreter for use.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "finalize"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Updating the shared minor-version link.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "minor-version-link"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Compiling standard library bytecode.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "bytecode"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The installation operation terminated with an error.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "operation"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "UpgradeReport": {
+      "description": "The managed Python upgrade results, including partial work when the command fails.",
+      "type": "object",
+      "properties": {
+        "additional_executables": {
+          "description": "Changes to launchers outside the requested upgrades. Finalization also\nupdates minor-version links for other installed versions of Python.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExecutableChange"
+          },
+          "minItems": 1
+        },
+        "errors": {
+          "description": "Failures affecting the overall operation.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UpgradeError"
+          }
+        },
+        "schema": {
+          "$ref": "#/$defs/SchemaReport"
+        },
+        "upgrades": {
+          "description": "One outcome per requested target, ordered by selector and installation key.\nReinstalling `any` can expand a selector to several targets.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReportedUpgrade"
+          }
+        }
+      },
+      "required": [
+        "schema",
+        "upgrades",
+        "errors"
+      ]
+    },
+    "UpgradeTarget": {
+      "description": "The installation selected for this request, even if its download or installation failed.",
+      "type": "object",
+      "properties": {
+        "build": {
+          "description": "Build identifier from the catalog, when available.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "Installation key as used by `uv python list`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "build"
+      ]
+    }
+  }
+}

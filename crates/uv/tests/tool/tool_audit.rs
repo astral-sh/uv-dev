@@ -8,6 +8,7 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use uv_static::EnvVars;
+use uv_test::osv::mock_clean_batch;
 use uv_test::{TestContext, uv_snapshot};
 
 fn install_tool(context: &TestContext, name: &str, locked: bool) {
@@ -469,11 +470,10 @@ async fn tool_audit_shared_dependencies() {
     install_tool(&context, "basic-app", true);
 
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/v1/querybatch"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "results": [{ "vulns": [] }, { "vulns": [] }]
-        })))
+    mock_clean_batch(&[("basic-app", "0.1.0")])
+        .mount(&server)
+        .await;
+    mock_clean_batch(&[("basic-app", "0.1.0"), ("simple-launcher", "0.1.0")])
         .mount(&server)
         .await;
 
@@ -619,6 +619,31 @@ async fn tool_audit_json() {
       ]
     }
     "#);
+}
+
+#[tokio::test]
+async fn tool_audit_jsonl() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    install_tool(&context, "simple-launcher", true);
+
+    let server = MockServer::start().await;
+    mount_clean_service(&server).await;
+
+    uv_snapshot!(context.filters(), context.tool_audit()
+        .arg("--all")
+        .arg("--output-format")
+        .arg("jsonl")
+        .arg("--service-url")
+        .arg(server.uri())
+        .env(EnvVars::UV_PREVIEW_FEATURES, "audit,tool-install-locks,jsonl"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"updated","subject":{"kind":"package","name":"simple-launcher","version":"0.1.0"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"result","protocol_version":1,"command":"tool audit","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"tools":[{"name":"simple-launcher","summary":{"audited_packages":1,"vulnerabilities":0,"adverse_statuses":0},"vulnerabilities":[],"adverse_statuses":[]}]}}
+    "#
+    );
 }
 
 #[tokio::test]

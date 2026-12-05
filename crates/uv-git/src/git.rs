@@ -11,7 +11,7 @@ use owo_colors::OwoColorize;
 use tracing::{debug, instrument, warn};
 
 use uv_fs::Simplified;
-use uv_git_types::{GitOid, GitReference};
+use uv_git_types::{GitOid, GitReference, GitUrl};
 use uv_redacted::SafeUrl;
 use uv_static::EnvVars;
 use uv_warnings::warn_user_once;
@@ -77,6 +77,8 @@ enum RefspecStrategy {
 pub(crate) struct GitRemote {
     /// URL to a remote repository.
     url: SafeUrl,
+    /// A local declaration whose URL components became part of the path or revision.
+    report: Option<GitUrl>,
 }
 
 /// A local clone of a remote repository's database. Multiple [`GitCheckout`]s
@@ -143,7 +145,7 @@ impl GitRepository {
 
     /// Resolve a [`GitReference`] using the objects already in this repository.
     fn resolve(&self, reference: &GitReference) -> Result<GitOid> {
-        let result = match reference {
+        match reference {
             // `^0` peels tags and verifies that the object refers to a commit.
             GitReference::Tag(tag) => self.rev_parse(&format!("refs/remotes/origin/tags/{tag}^0")),
             GitReference::Branch(branch) => self.rev_parse(&format!("origin/{branch}^0")),
@@ -157,9 +159,7 @@ impl GitRepository {
             GitReference::DefaultBranch => self.rev_parse("refs/remotes/origin/HEAD"),
             GitReference::NamedRef(reference) => self.rev_parse(&format!("{reference}^0")),
             GitReference::Commit(commit) => self.rev_parse(&format!("{commit}^0")),
-        };
-
-        result.with_context(|| format!("failed to find {} `{reference}`", reference.kind_str()))
+        }
     }
 
     /// Parses the object ID of the given `refname`.
@@ -217,13 +217,41 @@ impl GitRepository {
 
 impl GitRemote {
     /// Creates an instance for a remote repository URL.
-    pub(crate) fn new(url: SafeUrl) -> Self {
-        Self { url }
+    pub(crate) fn new(url: SafeUrl, report: Option<GitUrl>) -> Self {
+        Self { url, report }
     }
 
     /// Gets the remote repository URL.
-    pub(crate) fn url(&self) -> &SafeUrl {
+    fn url(&self) -> &SafeUrl {
         &self.url
+    }
+
+    fn describe_reference(&self, reference: &GitReference) -> String {
+        let visible = self.report.as_ref().map_or(reference, GitUrl::reference);
+        if matches!(visible, GitReference::DefaultBranch) && visible != reference {
+            format!("requested {}", reference.kind_str())
+        } else {
+            format!("{} `{visible}`", reference.kind_str())
+        }
+    }
+
+    /// Git may echo a local repository as a URL, a decoded path or part of a refspec.
+    /// Identify process failures using the declared location and the exit status.
+    fn protect_process_error(&self, mut error: anyhow::Error) -> anyhow::Error {
+        let Some(location) = &self.report else {
+            return error;
+        };
+        let Some(process) = error.downcast_mut::<ProcessError>() else {
+            return error;
+        };
+        let url = SafeUrl::from(location.clone());
+        process.desc = match process.code {
+            Some(status) => format!("Git exited with status {status} while checking out `{url}`"),
+            None => format!("Git failed to check out `{url}`"),
+        };
+        process.stdout = None;
+        process.stderr = None;
+        error
     }
 
     /// Fetches and checkouts to a reference or a revision from this remote
@@ -251,12 +279,13 @@ impl GitRemote {
         let locked_reference = locked_rev.map(GitReference::Commit);
         let reference = locked_reference.as_ref().unwrap_or(reference);
         if let Some(mut db) = db {
-            fetch(&mut db.repo, &self.url, reference, disable_ssl, offline)
+            fetch(&mut db.repo, &self, reference, disable_ssl, offline)
                 .with_context(|| format!("failed to fetch into: {}", into.user_display()))?;
 
             if let Ok(rev) = db.repo.resolve(reference) {
                 if with_lfs {
                     let lfs_ready = fetch_lfs(&mut db.repo, &self.url, &rev, disable_ssl)
+                        .map_err(|error| self.protect_process_error(error))
                         .with_context(|| format!("failed to fetch LFS objects at {rev}"))?;
                     db = db.with_lfs_ready(Some(lfs_ready));
                 }
@@ -275,12 +304,16 @@ impl GitRemote {
 
         fs_err::create_dir_all(into)?;
         let mut repo = GitRepository::init(into)?;
-        fetch(&mut repo, &self.url, reference, disable_ssl, offline)
+        fetch(&mut repo, &self, reference, disable_ssl, offline)
             .with_context(|| format!("failed to clone into: {}", into.user_display()))?;
-        let rev = repo.resolve(reference)?;
+        let rev = repo
+            .resolve(reference)
+            .map_err(|error| self.protect_process_error(error))
+            .with_context(|| format!("failed to find {}", self.describe_reference(reference)))?;
         let lfs_ready = with_lfs
             .then(|| {
                 fetch_lfs(&mut repo, &self.url, &rev, disable_ssl)
+                    .map_err(|error| self.protect_process_error(error))
                     .with_context(|| format!("failed to fetch LFS objects at {rev}"))
             })
             .transpose()?;
@@ -319,7 +352,8 @@ impl GitDatabase {
             .filter(GitCheckout::is_fresh)
         {
             Some(co) => co.with_lfs_ready(self.lfs_ready),
-            None => GitCheckout::clone_into(destination, self, rev, self.remote.url())?,
+            None => GitCheckout::clone_into(destination, self, rev, self.remote.url())
+                .map_err(|error| self.remote.protect_process_error(error))?,
         };
         Ok(checkout)
     }
@@ -609,10 +643,10 @@ fn remote_url_root(mut url: SafeUrl) -> SafeUrl {
 /// * Turns [`GitReference`] into refspecs accordingly.
 /// * Dispatches `git fetch` using the git CLI.
 ///
-/// The `remote_url` argument is the git remote URL where we want to fetch from.
+/// The `remote` argument identifies the repository to fetch.
 fn fetch(
     repo: &mut GitRepository,
-    remote_url: &SafeUrl,
+    remote: &GitRemote,
     reference: &GitReference,
     disable_ssl: bool,
     offline: bool,
@@ -675,7 +709,10 @@ fn fetch(
         }
     }
 
-    debug!("Performing a Git fetch for: {remote_url}");
+    let remote_url = remote.url();
+    let report = remote.report.as_ref();
+    let label = report.map_or(remote_url, GitUrl::url);
+    debug!("Performing a Git fetch for: {label}");
     let result = match refspec_strategy {
         RefspecStrategy::All => fetch_with_cli(
             repo,
@@ -702,7 +739,9 @@ fn fetch(
                     // Stop after the first success and log failures
                     match fetch_result {
                         Err(ref err) => {
-                            debug!("Failed to fetch refspec `{refspec}`: {err}");
+                            if report.is_none() {
+                                debug!("Failed to fetch refspec `{refspec}`: {err}");
+                            }
                             Some(fetch_result)
                         }
                         Ok(()) => None,
@@ -723,6 +762,7 @@ fn fetch(
             }
         }
     };
+    let result = result.map_err(|error| remote.protect_process_error(error));
     match reference {
         // With the default branch, adding context is confusing
         GitReference::DefaultBranch => result,
@@ -731,13 +771,8 @@ fn fetch(
         | GitReference::Tag(_)
         | GitReference::BranchOrTag(_)
         | GitReference::BranchOrTagOrCommit(_)
-        | GitReference::NamedRef(_) => result.with_context(|| {
-            format!(
-                "failed to fetch {} `{}`",
-                reference.kind_str(),
-                reference.as_rev()
-            )
-        }),
+        | GitReference::NamedRef(_) => result
+            .with_context(|| format!("failed to fetch {}", remote.describe_reference(reference))),
     }
 }
 
