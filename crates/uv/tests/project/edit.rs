@@ -2590,6 +2590,153 @@ fn add_workspace_path() -> Result<()> {
     Ok(())
 }
 
+/// Comparing a retained requirement with the new declaration can involve two protected paths.
+#[test]
+fn add_workspace_member_from_url_changed_requirement() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let member = context.temp_dir.child("private@example.org/member");
+    let project = r#"
+        dependencies = ["leaf"]
+
+        [tool.uv.sources]
+        leaf = { path = "old" }
+    "#;
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    uv_test::make_project(member.path(), "member", project)?;
+    uv_test::make_project(member.child("old").path(), "leaf", "")?;
+    let args = [
+        "--offline",
+        "--no-sync",
+        "member @ file://private@example.org/member",
+    ];
+    context.add().args(args).assert().success();
+
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    uv_test::make_project(member.path(), "member", &project.replace("old", "new"))?;
+    uv_test::make_project(member.child("new").path(), "leaf", "")?;
+
+    uv_snapshot!(context.filters(), context.add().args(args).arg("--locked"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Added `file://*******@example.org/member` to workspace members
+    Resolved 3 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
+      cause: Requirements for `member==0.1.0` changed from `leaf @ old for file://*******@example.org/member` to `leaf @ new for file://*******@example.org/member`
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+    Ok(())
+}
+
+/// Validating a dynamic version checks the static extras and requirements in the retained lock.
+#[test]
+fn add_workspace_member_from_url_validates_dynamic_version() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    let member = context.temp_dir.child("private@example.org/member");
+    member.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "member"
+        dynamic = ["version"]
+
+        [build-system]
+        requires = []
+        build-backend = "backend"
+        backend-path = ["."]
+    "#})?;
+    member.child("backend.py").write_str(indoc! {r#"
+        from pathlib import Path
+
+        def prepare_metadata_for_build_editable(metadata_directory, config_settings=None):
+            info = Path(metadata_directory) / "member-1.dist-info"
+            info.mkdir()
+            (info / "METADATA").write_text("Metadata-Version: 2.4\nName: member\nVersion: 1\n")
+            return info.name
+    "#})?;
+
+    let args = [
+        "--workspace",
+        "--offline",
+        "--no-sync",
+        "member @ file://private@example.org/member",
+    ];
+    context.add().args(args).assert().success();
+
+    // Re-add the member using the lockfile that records its editable path.
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    uv_snapshot!(context.filters(), context.add().args(args).env(EnvVars::RUST_LOG, "uv_lock::lock=debug"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Added `file://*******@example.org/member` to workspace members
+    DEBUG Static `provides-extra` for `member @ editable+file://*******@example.org/member` is up-to-date
+    DEBUG Static `requires-dist` for `member @ editable+file://*******@example.org/member` is up-to-date
+    Resolved 2 packages in [TIME]
+    ");
+    Ok(())
+}
+
+/// The retained lock stores the external member and its leaf as paths relative to the workspace.
+#[test]
+fn add_workspace_member_from_url_validates_existing_lock() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let root = context.temp_dir.child("root");
+    uv_test::make_project(root.path(), "root", "")?;
+    let member = context.temp_dir.child("private@example.org/member");
+    uv_test::make_project(
+        member.path(),
+        "member",
+        indoc! {r#"
+        dependencies = ["leaf"]
+
+        [tool.uv.sources]
+        leaf = { path = "leaf" }
+        "#},
+    )?;
+    uv_test::make_project(member.child("leaf").path(), "leaf", "")?;
+    let args = [
+        "--project",
+        "root",
+        "--workspace",
+        "--offline",
+        "--no-sync",
+        "member @ file://private@example.org/member",
+    ];
+    context.add().args(args).assert().success();
+
+    // Remove the member from the manifest while retaining the lockfile.
+    uv_test::make_project(root.path(), "root", "")?;
+    member
+        .child("leaf/pyproject.toml")
+        .write_str("[project\n")?;
+
+    uv_snapshot!(context.filters(), context.add().args(args), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Added `file://*******@example.org/member` to workspace members
+    warning: Failed to validate existing lockfile
+      cause: Failed to parse `leaf/pyproject.toml for file://*******@example.org/member`
+      cause: Invalid `pyproject.toml`
+      cause: unclosed table, expected `]`
+       --> leaf/pyproject.toml for file://*******@example.org/member:1:9
+        |
+      1 | [project
+        |         ^
+    error: Failed to add dependencies
+      cause: Failed to build `leaf @ leaf for file://*******@example.org/member`
+      cause: Failed to parse metadata from built wheel
+      cause: Invalid `pyproject.toml`
+      cause: unclosed table, expected `]`
+       --> leaf/pyproject.toml:1:9
+        |
+      1 | [project
+        |         ^
+
+    hint: If you want to add the package regardless of the failed resolution, provide the `--frozen` flag to skip locking and syncing
+    ");
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn add_invalid_workspace_member_from_url() -> Result<()> {

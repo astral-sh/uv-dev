@@ -193,6 +193,7 @@ pub trait Installable<'lock> {
             } else {
                 FirstParty::No
             },
+            None,
         )?;
         let version = package.version().cloned();
         let dist = ResolvedDist::Installable {
