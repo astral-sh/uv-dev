@@ -25,7 +25,7 @@ use uv_python_discovery::ConfigDiscovery;
 use uv_python_discovery::ProjectPythonRequest;
 use uv_python_discovery::ScriptInterpreter;
 use uv_python_types::{PythonArchitecture, PythonDownloads, PythonPreference, PythonRequest};
-use uv_resolve_operations::loggers::DefaultResolveLogger;
+use uv_resolve_operations::ResolveSummary;
 use uv_scripts::Pep723Script;
 use uv_settings::{
     FrozenSource, LockCheck, MalwareCheckSettings, PythonInstallMirrors, ResolverSettings,
@@ -173,7 +173,7 @@ pub async fn metadata(
                     &settings,
                     &client_builder,
                     &state,
-                    Box::new(DefaultResolveLogger),
+                    ResolveSummary::Display,
                     &concurrency,
                     cache,
                     workspace_cache,

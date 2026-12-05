@@ -54,8 +54,8 @@ use uv_environment_operations::{
 };
 use uv_install_operations::loggers::DefaultInstallLogger;
 use uv_resolve_operations as operations;
+use uv_resolve_operations::ResolveSummary;
 use uv_resolve_operations::latest::LatestClient;
-use uv_resolve_operations::loggers::{DefaultResolveLogger, SummaryResolveLogger};
 use uv_resolve_operations::{resolution_markers, resolution_tags};
 use uv_settings::{ResolverInstallerSettings, ResolverSettings};
 
@@ -747,7 +747,7 @@ pub async fn install(
                     &settings.resolver,
                     &client_builder,
                     &state,
-                    Box::new(SummaryResolveLogger),
+                    ResolveSummary::Suppress,
                     &concurrency,
                     &cache,
                     workspace_cache,
@@ -875,7 +875,7 @@ pub async fn install(
                 &settings,
                 &client_builder,
                 &state,
-                Box::new(DefaultResolveLogger),
+                ResolveSummary::Display,
                 Box::new(DefaultInstallLogger),
                 installer_metadata,
                 &concurrency,
@@ -941,7 +941,7 @@ pub async fn install(
                 &settings.resolver,
                 &client_builder,
                 &state,
-                Box::new(DefaultResolveLogger),
+                ResolveSummary::Display,
                 &concurrency,
                 &cache,
                 workspace_cache,
@@ -996,7 +996,7 @@ pub async fn install(
                             &settings.resolver,
                             &client_builder,
                             &state,
-                            Box::new(DefaultResolveLogger),
+                            ResolveSummary::Display,
                             &concurrency,
                             &cache,
                             workspace_cache,
