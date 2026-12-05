@@ -1525,10 +1525,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
             return Err(Error::HashesNotSupportedSourceTree(source.to_string()));
         }
 
-        let workspace_cache = self
-            .build_context
-            .workspace_cache()
-            .with_directory_origin(source.directory_origin());
+        let workspace_cache = self.build_context.workspace_cache().for_source(source);
 
         // Project-style resolution always lowers workspace members as editable. Tool-style
         // resolution preserves an explicit local requirement choice instead, defaulting implicit
@@ -1799,14 +1796,16 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         pyproject_toml: &PyProjectToml,
         credentials_cache: &CredentialsCache,
     ) -> Result<Option<RequiresDist>, Error> {
+        let workspace_cache = self.build_context.workspace_cache().for_locked_source(path);
+
         // Attempt to read static metadata from the `pyproject.toml`.
         match uv_pypi_types::RequiresDist::from_pyproject_toml(pyproject_toml.clone()) {
             Ok(requires_dist) => {
                 debug!(
                     "Found static `requires-dist` for: {}",
-                    self.build_context.workspace_cache().rejected_path(path)
+                    workspace_cache.rejected_path(path)
                 );
-                let requires_dist = RequiresDist::from_project_maybe_workspace(
+                let mut requires_dist = RequiresDist::from_project_maybe_workspace(
                     requires_dist,
                     None,
                     path,
@@ -1817,10 +1816,16 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                         .source_tree_editable_policy()
                         .workspace_member_editable(None),
                     self.build_context.cache(),
-                    self.build_context.workspace_cache(),
+                    &workspace_cache,
                     credentials_cache,
                 )
                 .await?;
+                workspace_cache.inherit_requirement_origins(
+                    requires_dist
+                        .requires_dist
+                        .iter_mut()
+                        .chain(requires_dist.dependency_groups.values_mut().flatten()),
+                );
                 Ok(Some(requires_dist))
             }
             Err(
@@ -1831,7 +1836,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
             ) => {
                 debug!(
                     "No static `requires-dist` available for: {} ({err:?})",
-                    self.build_context.workspace_cache().rejected_path(path)
+                    workspace_cache.rejected_path(path)
                 );
                 Ok(None)
             }

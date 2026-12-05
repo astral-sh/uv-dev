@@ -807,10 +807,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             .boxed_local()
             .await?;
 
-        let workspace_cache = self
-            .build_context
-            .workspace_cache()
-            .with_directory_origin(source.directory_origin());
+        let workspace_cache = self.workspace_cache().for_source(source);
 
         // This also handles external dependencies, so force relative paths by default.
         // For explicit inputs and current project/workspace metadata, this is later overridden with

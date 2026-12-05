@@ -2737,6 +2737,44 @@ fn add_workspace_member_from_url_validates_existing_lock() -> Result<()> {
     Ok(())
 }
 
+/// Re-adding a member can reuse a lock whose path for a direct dependency includes its query.
+#[cfg(unix)]
+#[test]
+fn add_workspace_member_from_url_reuses_direct_declaration() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    uv_test::make_project(context.temp_dir.path(), "parent", "")?;
+    let member = context.temp_dir.child("member");
+    uv_test::make_project(
+        member.path(),
+        "member",
+        r#"dependencies = ["leaf @ file://${MEMBER}/leaf?private"]"#,
+    )?;
+    uv_test::make_project(member.child("leaf?private").path(), "leaf", "")?;
+
+    context
+        .add()
+        .env("MEMBER", member.path())
+        .args(["--offline", "--no-sync", "member @ file:./member"])
+        .assert()
+        .success();
+    uv_test::make_project(context.temp_dir.path(), "parent", "")?;
+
+    uv_snapshot!(context.filters(), context.add()
+        .env("MEMBER", member.path())
+        .args(["--offline", "--no-sync", "member @ file:./member"])
+        .env("RUST_LOG", "uv_distribution::source=debug,uv_lock_operations::validated_lock=debug"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Added `member` to workspace members
+    DEBUG Found static `requires-dist` for: [TEMP_DIR]/member
+    DEBUG Found static `requires-dist` for: [TEMP_DIR]/
+    DEBUG Found static `requires-dist` for: file://${MEMBER}/leaf?*******
+    DEBUG Existing `uv.lock` satisfies workspace requirements
+    Resolved 3 packages in [TIME]
+    ");
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn add_invalid_workspace_member_from_url() -> Result<()> {
@@ -2949,6 +2987,281 @@ fn add_workspace_member_from_url_cross_member_dependency() -> Result<()> {
     hint: If you want to add the package regardless of the failed resolution, provide the `--frozen` flag to skip locking and syncing
     ");
 
+    Ok(())
+}
+
+/// The locked leaf repeats a component of the first member beneath the second member's
+/// protected prefix. The intervening dependency's path has neither component.
+#[test]
+fn add_workspace_member_from_url_validates_transitive_location() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let first = context.temp_dir.child("private@example.org/first/hidden");
+    let second = context.temp_dir.child("shared@example.org/second");
+    let bridge = context.temp_dir.child("bridge");
+    let leaf = context
+        .temp_dir
+        .child("shared@example.org/private@example.org/hidden/leaf");
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    uv_test::make_project(
+        first.path(),
+        "first",
+        indoc! {r#"
+        dependencies = ["bridge"]
+
+        [tool.uv.sources]
+        bridge = { path = "../../../bridge" }
+    "#},
+    )?;
+    uv_test::make_project(second.path(), "second", "")?;
+    uv_test::make_project(
+        bridge.path(),
+        "bridge",
+        indoc! {r#"
+        dependencies = ["leaf"]
+
+        [tool.uv.sources]
+        leaf = { path = "../shared@example.org/private@example.org/hidden/leaf" }
+    "#},
+    )?;
+    uv_test::make_project(leaf.path(), "leaf", "")?;
+
+    let members = [
+        // Normalize away the query delimiter to use portable filenames.
+        "first @ file://private@example.org/unused?key=value/../first/hidden",
+        "second @ file://shared@example.org/second",
+    ];
+    context
+        .add()
+        .args(["--offline", "--no-sync"])
+        .args(members)
+        .assert()
+        .success();
+
+    // Reset the manifest to re-add both members against the retained lockfile.
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    uv_test::make_project(leaf.path(), "leaf", "[tool.uv]\nsources = false")?;
+    uv_snapshot!(context.filters(), context.add().args(["--offline", "--no-sync", "--locked", "--quiet"]).args(members), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to generate package metadata for `leaf==0.1.0 @ directory+../*******************/******/leaf for file://******@example.org/second`
+      cause: Failed to parse: ../*******************/******/leaf/pyproject.toml for file://******@example.org/second
+      cause: invalid type: boolean `false`, expected a map with unique keys
+       --> ../*******************/******/leaf/pyproject.toml for file://******@example.org/second:6:11
+        |
+      6 | sources = false
+        |           ^^^^^
+    ");
+    Ok(())
+}
+
+/// The member's recorded path shares a concealed component with its new declaration.
+#[test]
+fn add_workspace_member_from_url_validates_moved_member() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    uv_test::make_project(context.temp_dir.child("old/hidden").path(), "member", "")?;
+    context
+        .add()
+        .args([
+            "--offline",
+            "--no-sync",
+            "member @ file:./unused?key=value/../old/hidden",
+        ])
+        .assert()
+        .success();
+
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    uv_test::make_project(context.temp_dir.child("new/hidden").path(), "member", "")?;
+    uv_snapshot!(context.filters(), context.add().args([
+        "--offline", "--no-sync", "--locked", "--quiet", "member @ file:./unused?key=value/../new/hidden",
+    ]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
+      cause: Requirements for `root==0.1.0` changed from `member @ file://[TEMP_DIR]/old/******` to `member @ file:./unused`
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+    Ok(())
+}
+
+/// A metadata-free lock requires a separate early read of the dependency sources.
+#[test]
+fn add_workspace_member_from_url_validates_metadata_free_transitive_location() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    uv_test::make_project(
+        context.temp_dir.child("tree/hidden").path(),
+        "member",
+        indoc! {r#"
+        dependencies = ["bridge"]
+
+        [tool.uv.sources]
+        bridge = { path = "../../bridge" }
+    "#},
+    )?;
+    uv_test::make_project(
+        context.temp_dir.child("bridge").path(),
+        "bridge",
+        indoc! {r#"
+        dependencies = ["leaf"]
+
+        [tool.uv.sources]
+        leaf = { path = "../other/hidden/leaf" }
+    "#},
+    )?;
+    let leaf = context.temp_dir.child("other/hidden/leaf");
+    uv_test::make_project(leaf.path(), "leaf", "")?;
+
+    let member = "member @ file:./unused?key=value/../tree/hidden";
+    context
+        .add()
+        .args([
+            "--offline",
+            "--no-sync",
+            "--preview-features",
+            "lock-without-metadata",
+            member,
+        ])
+        .assert()
+        .success();
+
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    uv_test::make_project(leaf.path(), "leaf", "[tool.uv]\nsources = false")?;
+    uv_snapshot!(context.filters(), context.add().args([
+        "--offline", "--no-sync", "--locked", "--quiet", "--preview-features", "lock-without-metadata", member,
+    ]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to generate package metadata for `leaf==0.1.0 @ directory+file://[TEMP_DIR]/other/******/leaf`
+      cause: Failed to parse: pyproject.toml for file://[TEMP_DIR]/other/******/leaf
+      cause: invalid type: boolean `false`, expected a map with unique keys
+       --> pyproject.toml for file://[TEMP_DIR]/other/******/leaf:6:11
+        |
+      6 | sources = false
+        |           ^^^^^
+    ");
+    Ok(())
+}
+
+/// The bridge can declare a new location absent from its retained lock.
+#[test]
+fn add_workspace_member_from_url_validates_moved_transitive_location() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    uv_test::make_project(
+        context.temp_dir.child("tree/hidden").path(),
+        "member",
+        indoc! {r#"
+        dependencies = ["bridge"]
+
+        [tool.uv.sources]
+        bridge = { path = "../../bridge" }
+    "#},
+    )?;
+    let bridge = context.temp_dir.child("bridge");
+    let dependencies = indoc! {r#"
+        dependencies = ["leaf"]
+
+        [tool.uv.sources]
+        leaf = { path = "../leaf" }
+    "#};
+    uv_test::make_project(bridge.path(), "bridge", dependencies)?;
+    uv_test::make_project(context.temp_dir.child("leaf").path(), "leaf", "")?;
+
+    let member = "member @ file:./unused?key=value/../tree/hidden";
+    context
+        .add()
+        .args(["--offline", "--no-sync", member])
+        .assert()
+        .success();
+
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    uv_test::make_project(
+        bridge.path(),
+        "bridge",
+        &dependencies.replace("../leaf", "../other/hidden/leaf"),
+    )?;
+    uv_test::make_project(
+        context.temp_dir.child("other/hidden/leaf").path(),
+        "leaf",
+        "",
+    )?;
+    uv_snapshot!(context.filters(), context.add().args(["--offline", "--no-sync", "--locked", "--quiet", member]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
+      cause: Requirements for `bridge==0.1.0` changed from `leaf @ file://[TEMP_DIR]/leaf` to `leaf @ file://[TEMP_DIR]/other/******/leaf`
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+    Ok(())
+}
+
+/// The backend can introduce a local requirement that repeats its referrer's protected name.
+#[test]
+fn add_workspace_member_from_url_validates_backend_requirement() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    uv_test::make_project(
+        context.temp_dir.child("tree/hidden").path(),
+        "member",
+        indoc! {r#"
+        dependencies = ["bridge"]
+
+        [tool.uv.sources]
+        bridge = { path = "../../bridge" }
+    "#},
+    )?;
+    let bridge = context.temp_dir.child("bridge");
+    uv_test::make_project(bridge.path(), "bridge", "")?;
+
+    let member = "member @ file:./unused?key=value/../tree/hidden";
+    context
+        .add()
+        .args(["--offline", "--no-sync", member])
+        .assert()
+        .success();
+
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    uv_test::make_project(
+        context.temp_dir.child("other/hidden/leaf").path(),
+        "leaf",
+        "",
+    )?;
+    bridge.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "bridge"
+        version = "0.1.0"
+        requires-python = ">=3.11,<3.13"
+        dynamic = ["dependencies"]
+
+        [build-system]
+        requires = []
+        build-backend = "backend"
+        backend-path = ["."]
+    "#})?;
+    bridge.child("backend.py").write_str(indoc! {r#"
+        from pathlib import Path
+
+        def prepare_metadata_for_build_wheel(metadata_directory, config_settings=None):
+            info = Path(metadata_directory) / "bridge-0.1.0.dist-info"
+            info.mkdir()
+            leaf = Path(__file__).resolve().parent.parent / "other/hidden/leaf"
+            (info / "METADATA").write_text(
+                "Metadata-Version: 2.4\nName: bridge\nVersion: 0.1.0\n"
+                f"Requires-Dist: leaf @ {leaf.as_uri()}\n"
+            )
+            return info.name
+    "#})?;
+    uv_snapshot!(context.filters(), context.add().args(["--offline", "--no-sync", "--locked", "--quiet", member]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
+      cause: Requirements for `bridge==0.1.0` differ; added: leaf @ file://[TEMP_DIR]/other/******/leaf
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
     Ok(())
 }
 

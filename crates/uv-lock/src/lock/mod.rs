@@ -70,7 +70,7 @@ use uv_small_str::SmallString;
 use uv_types::{BuildContext, HashStrategy};
 use uv_warnings::{warn_user_once, warn_user_once_with_chain};
 use uv_workspace::dependency_groups::{DependencyGroupError, FlatDependencyGroups};
-use uv_workspace::{Editability, WorkspaceMember};
+use uv_workspace::{Editability, WorkspaceCache, WorkspaceMember};
 
 pub use crate::lock::deserialize::Error as CanonicalLockError;
 pub use crate::lock::export::RequirementsTxtExport;
@@ -4345,6 +4345,55 @@ impl Lock {
         }
     }
 
+    /// Register local dependencies that repeat protected components of workspace members.
+    /// A shorter chain can reach a shared dependency before the manifests connecting
+    /// it to another member are read. A lock provides all the referring chains.
+    fn register_member_dependencies(
+        &self,
+        root: &Path,
+        members: &BTreeMap<PackageName, WorkspaceMember>,
+        cache: &WorkspaceCache,
+    ) {
+        let Some(origins) = cache.directory_origins() else {
+            return;
+        };
+        for (name, &index) in &self.workspace_members {
+            let Some(path) = self.package(index).id.source.local_path() else {
+                continue;
+            };
+            // A member can move, with a different member now at its recorded location.
+            let recorded = normalize_path(root.join(path));
+            let moved = members
+                .get(name)
+                .map(|member| member.root().as_path())
+                .filter(|&path| path != recorded);
+            let Some(origin) = std::iter::once(recorded.as_ref())
+                .chain(moved)
+                .filter_map(|path| origins.member_with_scoped_components(path))
+                .cloned()
+                .reduce(|previous, current| previous.closest_for(&recorded, &current))
+            else {
+                continue;
+            };
+
+            let mut seen = FxHashSet::default();
+            let mut stack = vec![index];
+            seen.insert(index);
+            while let Some(index) = stack.pop() {
+                let package = self.package(index);
+                let Some(path) = package.id.source.local_path() else {
+                    continue;
+                };
+                cache.add_referrer(&normalize_path(root.join(path)), &origin);
+                for dependency in package.all_dependencies() {
+                    if seen.insert(dependency.index) {
+                        stack.push(dependency.index);
+                    }
+                }
+            }
+        }
+    }
+
     /// Check whether the lock matches the project structure, requirements and configuration.
     #[instrument(skip_all)]
     pub async fn satisfies<Context: BuildContext>(
@@ -4495,6 +4544,8 @@ impl Lock {
                 }));
             }
         }
+
+        self.register_member_dependencies(root, packages, database.workspace_cache());
 
         let origins = database.workspace_cache().directory_origins();
         let normalizer = RequirementNormalizer::new(root, &self.requires_python, origins.as_ref());
@@ -6163,7 +6214,10 @@ impl Lock {
         }) && locked_hashes.is_none_or(|validation| {
             ArchiveHashPolicy::from(validation).matches(archive.hashes.as_slice())
         }) {
-            return Ok(archive.metadata.clone());
+            return Ok(archive
+                .metadata
+                .clone()
+                .with_requirement_origins(&database.workspace_cache().for_distribution(&dist)));
         }
 
         let metadata_hashes = if let Some(validation) = locked_hashes {
