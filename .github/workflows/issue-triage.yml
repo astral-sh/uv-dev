@@ -150,7 +150,6 @@ jobs:
         uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec # v1.14
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TMPDIR: ${{ runner.temp }}
         with:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
           codex-version: "0.169.0"
@@ -158,6 +157,9 @@ jobs:
           model: gpt-6.2-sol
           effort: high
           permission-profile: "issue-triage"
+          # The Linux sudo launch strips TMPDIR, so grant the context path explicitly.
+          codex-args: >-
+            ["--config", "permissions.issue-triage.filesystem={\"${{ runner.temp }}/issue-context\"=\"write\"}"]
           safety-strategy: drop-sudo
           allow-users: "*"
           prompt-file: "${{ runner.temp }}/triage-issue-prompt.md"
