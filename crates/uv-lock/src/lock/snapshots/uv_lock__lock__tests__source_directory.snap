@@ -49,6 +49,7 @@ Ok(
                     {},
                 ),
             },
+            index_strategy: None,
         },
         packages: [
             Package {
