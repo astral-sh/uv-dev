@@ -46,8 +46,8 @@ pub use crate::origin::RequirementOrigin;
 #[cfg(feature = "non-pep508-extensions")]
 pub use crate::unnamed::{UnnamedRequirement, UnnamedRequirementUrl};
 pub use crate::verbatim_url::{
-    DirectoryOrigin, DirectoryOrigins, RejectedPath, Scheme, VerbatimUrl, VerbatimUrlError,
-    expand_env_vars, looks_like_git_repository, split_scheme,
+    DirectoryOrigin, DirectoryOrigins, HIDDEN_FILE_URL, RejectedPath, Scheme, VerbatimUrl,
+    VerbatimUrlError, expand_env_vars, looks_like_git_repository, split_scheme,
 };
 /// Version and version specifiers used in requirements (reexport).
 // https://github.com/konstin/pep508_rs/issues/19
@@ -278,12 +278,20 @@ impl<T: Pep508Url> Requirement<T> {
 
     /// Returns a [`Display`] implementation that doesn't mask credentials.
     pub fn displayable_with_credentials(&self) -> impl Display {
-        std::fmt::from_fn(|f| fmt_requirement(self, f, Pep508Url::displayable_with_credentials))
+        self.display_with_url(Pep508Url::displayable_with_credentials)
     }
 
     /// Format the requirement for a consumer that will parse it again.
     pub fn display_for_serialization(&self) -> impl Display {
-        std::fmt::from_fn(|f| fmt_requirement(self, f, Pep508Url::display_for_serialization))
+        self.display_with_url(Pep508Url::display_for_serialization)
+    }
+
+    /// Display the requirement using the given formatter for its URL, if present.
+    pub fn display_with_url<'a, U: Display>(
+        &'a self,
+        display_url: impl Fn(&'a T) -> U,
+    ) -> impl Display {
+        std::fmt::from_fn(move |f| fmt_requirement(self, f, &display_url))
     }
 }
 
@@ -293,10 +301,10 @@ impl<T: Pep508Url + Display> Display for Requirement<T> {
     }
 }
 
-fn fmt_requirement<'a, T: Pep508Url, D: Display>(
+fn fmt_requirement<'a, T: Pep508Url, U: Display>(
     requirement: &'a Requirement<T>,
     f: &mut Formatter<'_>,
-    display_url: impl FnOnce(&'a T) -> D,
+    display_url: impl FnOnce(&'a T) -> U,
 ) -> std::fmt::Result {
     write!(f, "{}", requirement.name)?;
     if !requirement.extras.is_empty() {

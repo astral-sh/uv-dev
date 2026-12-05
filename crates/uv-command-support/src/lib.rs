@@ -13,10 +13,12 @@ pub mod child;
 mod diagnostics;
 mod printer;
 pub mod progress;
+pub mod report;
 pub mod update_shell;
 
 pub use diagnostics::diagnostic_for_error;
 pub use printer::{Printer, Stderr, Stdout};
+pub use report::ReportWriter;
 
 /// The process status for a command that completed without a final error to render.
 #[derive(Copy, Clone)]
@@ -51,6 +53,13 @@ pub enum UvError {
 }
 
 impl UvError {
+    pub fn exit_status(&self) -> ExitStatus {
+        match self {
+            Self::User(_) => ExitStatus::Failure,
+            Self::Argument(_) | Self::Unexpected(_) => ExitStatus::Error,
+        }
+    }
+
     /// Create a user-facing error.
     pub fn user(error: impl Into<anyhow::Error>) -> Self {
         Self::User(error.into())
@@ -77,14 +86,20 @@ impl UvError {
     }
 }
 
+impl ExitStatus {
+    pub fn code(self) -> u8 {
+        match self {
+            Self::Success => 0,
+            Self::Failure => 1,
+            Self::Error => 2,
+            Self::External(code) => code,
+        }
+    }
+}
+
 impl From<ExitStatus> for ExitCode {
     fn from(status: ExitStatus) -> Self {
-        match status {
-            ExitStatus::Success => Self::from(0),
-            ExitStatus::Failure => Self::from(1),
-            ExitStatus::Error => Self::from(2),
-            ExitStatus::External(code) => Self::from(code),
-        }
+        Self::from(status.code())
     }
 }
 
@@ -104,18 +119,30 @@ pub fn elapsed(duration: Duration) -> String {
     }
 }
 
+/// Whether the output contains terminal styling or already serialized data.
+#[derive(Clone, Copy)]
+pub enum OutputStyle {
+    Styled,
+    Raw,
+}
+
 /// A multicasting writer that writes to both the standard output and an output file, if present.
 pub struct OutputWriter<'a> {
     stdout: Option<Either<anstream::Stdout, BufWriter<anstream::Stdout>>>,
     output_file: Option<&'a Path>,
     buffer: Vec<u8>,
+    style: OutputStyle,
 }
 
 impl<'a> OutputWriter<'a> {
     /// Create a new output writer.
-    pub fn new(include_stdout: bool, output_file: Option<&'a Path>) -> Self {
+    pub fn new(include_stdout: bool, output_file: Option<&'a Path>, style: OutputStyle) -> Self {
         let stdout = include_stdout.then(|| {
-            let stdout = anstream::stdout();
+            let stdout = match style {
+                OutputStyle::Styled => anstream::stdout(),
+                // Pass serialized bytes through without interpreting control characters.
+                OutputStyle::Raw => anstream::AutoStream::always_ansi(std::io::stdout()),
+            };
             if stdout.is_terminal() {
                 Either::Left(stdout)
             } else {
@@ -126,6 +153,7 @@ impl<'a> OutputWriter<'a> {
             stdout,
             output_file,
             buffer: Vec::new(),
+            style,
         }
     }
 
@@ -134,7 +162,10 @@ impl<'a> OutputWriter<'a> {
         self.flush()?;
 
         if let Some(output_file) = self.output_file {
-            let stream = anstream::adapter::strip_bytes(&self.buffer).into_vec();
+            let stream = match self.style {
+                OutputStyle::Styled => anstream::adapter::strip_bytes(&self.buffer).into_vec(),
+                OutputStyle::Raw => self.buffer,
+            };
 
             // Devices and pipes must be opened directly: an atomic rename would replace them
             // with a regular file. Follow symlinks when checking the destination's file type.
@@ -219,4 +250,20 @@ pub fn conjunction(names: Vec<String>) -> String {
         (Some(first), None) => first,
         _ => String::new(),
     }
+}
+
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(serde::Serialize, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+enum SchemaVersion {
+    /// An unstable, experimental schema.
+    #[default]
+    Preview,
+}
+
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(serde::Serialize, Debug, Default)]
+pub struct SchemaReport {
+    /// The version of the schema.
+    version: SchemaVersion,
 }

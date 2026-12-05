@@ -12,6 +12,9 @@ use uv_workspace::WorkspaceError;
 /// A failure from project metadata, editing, or a shared workflow.
 #[derive(thiserror::Error, Debug, uv_errors::TransparentError)]
 pub enum ProjectError {
+    #[error("Package `{0}` not found in workspace")]
+    MissingWorkspacePackage(uv_normalize::PackageName),
+
     #[error("Cannot initialize a project in `{}` because `pyproject.toml` already exists", .path.display().cyan())]
     PyprojectTomlExists {
         path: PathBuf,
@@ -57,7 +60,8 @@ impl From<ProjectError> for UvError {
         match error {
             ProjectError::Lock(error) => Self::from(error),
             ProjectError::Environment(error) => Self::from(error),
-            error @ (ProjectError::PyprojectTomlExists { .. }
+            error @ (ProjectError::MissingWorkspacePackage(_)
+            | ProjectError::PyprojectTomlExists { .. }
             | ProjectError::PyprojectTomlParse(_)
             | ProjectError::PyprojectTomlUpdate
             | ProjectError::Pep723ScriptTomlParse(_)
@@ -81,7 +85,8 @@ impl Hinted for ProjectError {
                 "If you meant to view uv's version, use `{}` instead",
                 "uv self version".green()
             )),
-            Self::PyprojectTomlParse(_)
+            Self::MissingWorkspacePackage(_)
+            | Self::PyprojectTomlParse(_)
             | Self::PyprojectTomlUpdate
             | Self::Pep723ScriptTomlParse(_)
             | Self::PyprojectMut(_)

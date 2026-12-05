@@ -15,9 +15,12 @@ use url::Url;
 
 mod expand;
 pub mod policy;
+mod report_url;
 mod source;
 
 pub use expand::expand_env_vars_with;
+
+pub use report_url::ReportUrl;
 
 use policy::{InternalSerializationPolicy, Raw, SerializationPolicy, Unserializable};
 pub use source::{mask_ranges, redact_source_urls, redact_url_value, url_redaction_ranges};
@@ -207,6 +210,28 @@ fn has_non_scheme_colon(prefix: &str) -> bool {
 }
 
 impl SafeUrl {
+    /// Whether to treat an input that accepts both URLs and paths as a URL.
+    pub fn looks_like_url(input: &str) -> bool {
+        // The URL parser ignores tabs and newlines throughout the input, including between
+        // the slashes introducing an authority.
+        const IGNORED: [char; 3] = ['\r', '\n', '\t'];
+        let input = input.trim_start_matches(|ch: char| ch <= ' ');
+        let input = if input.contains(IGNORED) {
+            Cow::Owned(input.replace(IGNORED, ""))
+        } else {
+            Cow::Borrowed(input)
+        };
+        let Some((scheme, rest)) = input.split_once(':') else {
+            return false;
+        };
+        // Special schemes can omit the slashes. For other schemes, distinguish the authority
+        // from a colon in a local path or a Windows drive prefix.
+        ["http", "https", "file", "ftp", "ws", "wss"]
+            .iter()
+            .any(|special| scheme.eq_ignore_ascii_case(special))
+            || (rest.starts_with("//") && scheme.len() > 1 && !scheme.contains(['/', '\\']))
+    }
+
     #[inline]
     pub fn parse(input: &str) -> Result<Self, SafeUrlError> {
         let url = Self::parse_relaxed(input)?;
@@ -333,6 +358,11 @@ impl<P: SerializationPolicy> SafeUrl<P> {
     /// Return the complete URL string, including credentials.
     pub fn as_str(&self) -> &str {
         self.0.as_str()
+    }
+
+    /// The HTTP(S) origin for reporting a server without credentials or resource paths.
+    pub fn http_origin(&self) -> Option<String> {
+        matches!(self.scheme(), "http" | "https").then(|| self.0.origin().ascii_serialization())
     }
 
     /// Return the scheme, without the trailing colon.
@@ -509,17 +539,6 @@ impl<P: SerializationPolicy> SafeUrl<P> {
         let mut url = self.clone();
         url.remove_credentials();
         Cow::Owned(url)
-    }
-
-    /// Prepare a URL for command output. Query strings and fragments can
-    /// contain application-specific credentials in addition to URL userinfo.
-    #[must_use]
-    pub fn to_report_url(&self) -> SafeUrl<policy::Stripped> {
-        let mut url = self.clone().with_policy(policy::Stripped);
-        url.remove_credentials();
-        url.set_query(None);
-        url.set_fragment(None);
-        url
     }
 
     /// Returns [`Display`] implementation that doesn't mask credentials.

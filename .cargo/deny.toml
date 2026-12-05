@@ -20,6 +20,7 @@ external-default-features = "allow"
 # Keep this list of crate names free of stale entries with
 # `scripts/check-cargo-bans.py`.
 allow-build-scripts = [
+    "ahash",
     "anyhow",
     "assert_cmd",
     "aws-lc-rs",
@@ -75,6 +76,7 @@ allow-build-scripts = [
     "thiserror",
     "tikv-jemalloc-sys",
     "tiny-keccak",
+    "unicode-general-category",
     "wasm-bindgen",
     "wasm-bindgen-shared",
     "windows_aarch64_gnullvm",
@@ -85,6 +87,7 @@ allow-build-scripts = [
     "windows_x86_64_gnu",
     "windows_x86_64_gnullvm",
     "windows_x86_64_msvc",
+    "wit-bindgen",
     "zerocopy",
     "zmij",
     "zstd-safe",

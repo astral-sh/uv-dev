@@ -6,7 +6,7 @@ use crate::PythonInstallation;
 use indicatif::{MultiProgress, ProgressBar};
 use owo_colors::OwoColorize;
 use uv_command_support::Printer;
-use uv_command_support::progress::{Direction, ProgressReporter};
+use uv_command_support::progress::{Direction, ProgressReporter, TransferSubject};
 use uv_fs::Simplified;
 use uv_python_types::PythonInstallationKey;
 
@@ -41,6 +41,11 @@ impl uv_python_managed::downloads::Reporter for PythonDownloadReporter {
             progress_direction(direction),
             format!("{name} ({direction})"),
             size,
+            || TransferSubject::Python {
+                key: name.to_string(),
+                implementation: name.implementation().to_string(),
+                version: name.version().to_string(),
+            },
         )
     }
 
@@ -48,9 +53,12 @@ impl uv_python_managed::downloads::Reporter for PythonDownloadReporter {
         self.reporter.on_request_progress(id, inc);
     }
 
-    fn on_request_complete(&self, direction: uv_python_managed::downloads::Direction, id: usize) {
-        self.reporter
-            .on_request_complete(progress_direction(direction), id);
+    fn on_request_complete(&self, id: usize) {
+        self.reporter.on_request_complete(id);
+    }
+
+    fn on_request_failed(&self, id: usize) {
+        self.reporter.on_request_failed(id);
     }
 }
 

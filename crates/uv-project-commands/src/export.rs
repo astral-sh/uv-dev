@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use uv_cache::Cache;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
-use uv_command_support::{ExitStatus, OutputWriter, Printer, UvError};
+use uv_command_support::{ExitStatus, OutputStyle, OutputWriter, Printer, UvError};
 use uv_configuration::{
     ActiveEnvironment, Concurrency, DependencyGroups, DependencyGroupsWithDefaults, EditableMode,
     ExportFormat, ExtrasSpecification, ExtrasSpecificationWithDefaults, InstallOptions,
@@ -23,7 +23,6 @@ use uv_environment_operations::install_target::{InstallTarget, PackageSelection}
 use uv_environment_operations::{
     ProjectEnvironmentPolicy, ProjectEnvironmentTarget, ProjectInterpreter, detect_conflicts,
 };
-use uv_fs::CWD;
 use uv_lock::{Lock, PylockToml, RequirementsTxtExport, cyclonedx_json};
 use uv_lock_operations::{DiscoveredProject, FrozenWorkspace, LockMode, LockOperation, LockTarget};
 use uv_normalize::{DefaultExtras, DefaultGroups, ExtraName, GroupName, PackageName};
@@ -231,6 +230,7 @@ pub async fn export(
             &options,
             selected_package,
             frozen,
+            &settings.dependency_metadata,
             preview,
             cache,
             workspace_cache,
@@ -356,7 +356,7 @@ pub async fn export(
                     printer,
                     preview,
                 )
-                .execute((*target).into()),
+                .execute((*target).into(), project_dir),
             )
             .await
             {
@@ -562,9 +562,6 @@ async fn render_export<'output>(
         ));
     }
 
-    // Write the resolved dependencies to the output channel.
-    let mut writer = OutputWriter::new(!quiet || output_file.is_none(), output_file);
-
     // Determine the output format.
     let format = format.unwrap_or_else(|| {
         if output_file
@@ -582,6 +579,12 @@ async fn render_export<'output>(
             ExportFormat::RequirementsTxt
         }
     });
+
+    let style = match format {
+        ExportFormat::RequirementsTxt | ExportFormat::PylockToml => OutputStyle::Styled,
+        ExportFormat::CycloneDX1_5 => OutputStyle::Raw,
+    };
+    let mut writer = OutputWriter::new(!quiet || output_file.is_none(), output_file, style);
 
     // Skip conflict detection for CycloneDX exports, as SBOMs are meant to document all dependencies including conflicts.
     if !matches!(format, ExportFormat::CycloneDX1_5) {
@@ -673,10 +676,7 @@ async fn render_export<'output>(
         }
         ExportFormat::PylockToml => {
             let output_file = output_file.map(std::path::absolute).transpose()?;
-            let output_dir = output_file
-                .as_deref()
-                .and_then(Path::parent)
-                .unwrap_or(&CWD);
+            let output_dir = uv_fs::parent_or_cwd(output_file.as_deref())?;
             let mut export = PylockToml::from_lock(
                 &target,
                 &settings.index_locations,

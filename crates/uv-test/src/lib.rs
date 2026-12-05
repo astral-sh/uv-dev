@@ -4,6 +4,7 @@
 pub mod archive;
 pub mod find_links;
 mod http_server;
+pub mod osv;
 pub mod package_server;
 pub mod packse;
 mod path;
@@ -99,6 +100,10 @@ macro_rules! get_bin {
 
 #[doc(hidden)] // Macro and test context only, don't use directly.
 pub const INSTA_FILTERS: &[(&str, &str)] = &[
+    (
+        r#""producer":\{"version":"[^"]+"(,"commit":"[[:xdigit:]]+")?\}"#,
+        r#""producer":{"version":"[VERSION]"}"#,
+    ),
     (r"--cache-dir [^\s]+", "--cache-dir [CACHE_DIR]"),
     // Operation times
     (r"(\s|\()(\d+m )?(\d+\.)?\d+(ms|s)", "$1[TIME]"),

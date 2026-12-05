@@ -65,6 +65,16 @@ pub enum Override<T> {
     Requirement(T),
 }
 
+impl<T> Override<T> {
+    /// The requirements declared by this global or package-specific override.
+    pub fn requirements(&self) -> &[T] {
+        match self {
+            Self::Requirement(requirement) => std::slice::from_ref(requirement),
+            Self::Package(entry) => &entry.dependencies,
+        }
+    }
+}
+
 // A derived `#[serde(untagged)]` implementation collapses detailed requirement parse errors into
 // "data did not match any variant", so use a type-directed visitor for string requirements.
 struct OverrideVisitor<T>(PhantomData<T>);

@@ -18,8 +18,10 @@ workspace = true
 
 [dependencies]
 uv-console = { workspace = true }
+uv-distribution-types = { workspace = true }
 uv-errors = { workspace = true }
 uv-fs = { workspace = true }
+uv-normalize = { workspace = true }
 uv-pypi-types = { workspace = true }
 uv-redacted = { workspace = true }
 uv-requirements-txt = { workspace = true }
@@ -38,9 +40,15 @@ fs-err = { workspace = true }
 indicatif = { workspace = true }
 owo-colors = { workspace = true }
 rustc-hash = { workspace = true }
+schemars = { workspace = true, optional = true }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 nix = { workspace = true }
+
+[features]
+schemars = ["dep:schemars", "uv-normalize/schemars"]

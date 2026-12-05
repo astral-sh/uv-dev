@@ -5,7 +5,6 @@ use tokio::sync::oneshot;
 use tracing::{instrument, warn};
 
 use uv_cache::Cache;
-use uv_cache_info::CacheInfo;
 use uv_distribution_types::{CachedDist, InstalledCacheInfo};
 use uv_install_wheel::{Layout, LinkMode};
 use uv_preview::Preview;
@@ -178,22 +177,6 @@ impl<'a> Installer<'a> {
     }
 }
 
-/// Cache information and the protected local declaration for an installed distribution.
-fn installed_cache_info(wheel: &CachedDist) -> Option<InstalledCacheInfo<&CacheInfo>> {
-    let cache_info = wheel.cache_info();
-    let path_label = match wheel {
-        CachedDist::Url(dist) => dist.url.verbatim.redacted_path_url(),
-        CachedDist::Registry(_) => None,
-    };
-    if cache_info.is_empty() && path_label.is_none() {
-        return None;
-    }
-    Some(InstalledCacheInfo {
-        cache_info,
-        path_label,
-    })
-}
-
 /// Install a set of wheels into a Python virtual environment synchronously.
 #[instrument(skip_all, fields(num_wheels = %wheels.len()))]
 fn install(
@@ -219,7 +202,7 @@ fn install(
                 .parsed_url()
                 .map(uv_pypi_types::DirectUrl::from)
                 .as_ref(),
-            installed_cache_info(wheel).as_ref(),
+            InstalledCacheInfo::from_wheel(wheel).as_ref(),
             wheel.build_info(),
             installer_name,
             installer_metadata,
@@ -239,6 +222,10 @@ fn install(
     })?;
     if let Err(err) = state.warn_package_conflicts() {
         warn!("Checking for conflicts between packages failed: {err}");
+    }
+
+    if let Some(reporter) = reporter {
+        reporter.on_install_complete();
     }
 
     Ok(wheels)

@@ -8,12 +8,13 @@ use tracing::debug;
 
 use uv_cache::Cache;
 use uv_client::BaseClientBuilder;
-use uv_command_support::{ExitStatus, Printer, UvError};
+use uv_command_support::{ExitStatus, Printer, ReportWriter, UvError};
 use uv_configuration::{
     ActiveEnvironment, Concurrency, DependencyGroups, DryRun, ExtrasSpecification, InstallOptions,
     Modifications, VersionBump, VersionBumpSpec, VersionFormat,
 };
 use uv_dispatch::UniversalState;
+use uv_distribution_types::DependencyMetadata;
 use uv_environment_operations::install_target::{InstallTarget, PackageSelection};
 use uv_environment_operations::malware::MalwareCheckContext;
 use uv_environment_operations::{
@@ -43,6 +44,7 @@ use crate::ProjectError;
 use crate::edit::{ProjectEdit, PythonTarget};
 
 /// Version information for a project (`uv version`).
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(serde::Serialize)]
 struct ProjectVersionInfo {
     /// Name of the package.
@@ -97,10 +99,11 @@ pub async fn project_version(
     config_discovery: ConfigDiscovery,
     cache: &Cache,
     workspace_cache: &WorkspaceCache,
-    printer: Printer,
+    writer: ReportWriter<'_>,
     preview: Preview,
     malware_settings: MalwareCheckSettings,
 ) -> Result<ExitStatus> {
+    let printer = writer.printer();
     // Read the metadata
     let project = find_target(
         project_dir,
@@ -124,12 +127,14 @@ pub async fn project_version(
     if let Some(frozen_source) = frozen {
         if is_read_only {
             return print_frozen_version(
+                project_dir,
                 project,
                 &name,
                 frozen_source,
+                &settings.resolver.dependency_metadata,
                 short,
                 output_format,
-                printer,
+                writer,
             )
             .await;
         }
@@ -376,7 +381,7 @@ pub async fn project_version(
     // Report the results
     let old_version = ProjectVersionInfo::new(Some(&name), &old_version);
     let new_version = new_version.map(|version| ProjectVersionInfo::new(Some(&name), &version));
-    print_version(old_version, new_version, short, output_format, printer)?;
+    print_version(old_version, new_version, short, output_format, writer)?;
 
     Ok(status)
 }
@@ -457,16 +462,18 @@ fn update_project(
 
 /// Print the project's version from its existing lockfile.
 async fn print_frozen_version(
+    project_dir: &Path,
     project: VirtualProject,
     name: &PackageName,
     frozen_source: FrozenSource,
+    dependency_metadata: &DependencyMetadata,
     short: bool,
     output_format: VersionFormat,
-    printer: Printer,
+    writer: ReportWriter<'_>,
 ) -> Result<ExitStatus> {
     let target = LockTarget::Workspace(project.workspace());
     let lock = target
-        .read_frozen(frozen_source.into())
+        .read_frozen(frozen_source.into(), project_dir, dependency_metadata)
         .await
         .map_err(UvError::from)?;
 
@@ -488,7 +495,7 @@ async fn print_frozen_version(
 
     // Finally, print!
     let old_version = ProjectVersionInfo::new(Some(name), version);
-    print_version(old_version, None, short, output_format, printer)?;
+    print_version(old_version, None, short, output_format, writer)?;
 
     Ok(ExitStatus::Success)
 }
@@ -607,12 +614,12 @@ async fn lock_and_sync(
             printer,
             preview,
         )
-        .execute(project.workspace().into()),
+        .execute(project.workspace().into(), project_dir),
     )
     .await
     {
         Ok(result) => result.into_lock(),
-        Err(err) => return Err(UvError::from(err).into()),
+        Err(err) => return Err(UvError::from(err.for_edit()).into()),
     };
 
     let PythonTarget::Environment(venv) = &python_target else {
@@ -667,8 +674,9 @@ fn print_version(
     new_version: Option<ProjectVersionInfo>,
     short: bool,
     output_format: VersionFormat,
-    printer: Printer,
+    writer: ReportWriter<'_>,
 ) -> Result<()> {
+    let printer = writer.printer();
     match output_format {
         VersionFormat::Text => {
             if let Some(name) = &old_version.package_name {
@@ -691,11 +699,16 @@ fn print_version(
                 writeln!(printer.stdout(), "{}", old_version.cyan())?;
             }
         }
-        VersionFormat::Json => {
+        VersionFormat::Json | VersionFormat::Jsonl => {
             let final_version = new_version.unwrap_or(old_version);
-            let string = serde_json::to_string_pretty(&final_version)?;
-            writeln!(printer.stdout_important(), "{string}")?;
+            writer.write(&final_version)?;
         }
     }
     Ok(())
+}
+
+/// JSON report and JSONL record schemas for version.
+#[cfg(feature = "schemars")]
+pub fn version_schemas() -> (schemars::Schema, schemars::Schema) {
+    uv_command_support::report::report_schemas::<ProjectVersionInfo>()
 }

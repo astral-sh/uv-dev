@@ -125,11 +125,12 @@ pub(super) fn normalize_requirement(
     requirement.origin = None;
 
     // Both requested and recorded paths may identify a protected member in a mismatch.
-    let local_source = |path: &Path| {
+    let local_source = |path: &Path, url: VerbatimUrl| {
         let path = normalize_path(root.join(path))
             .into_owned()
             .into_boxed_path();
-        let mut url = VerbatimUrl::from_normalized_path(&path)
+        let mut url = url
+            .with_normalized_path(&path)
             .map_err(LockErrorKind::RequirementVerbatimUrl)?;
         if let Some(origin) = origins.and_then(|origins| origins.find(&path)) {
             url.inherit_directory_origin(&origin);
@@ -142,7 +143,7 @@ pub(super) fn normalize_requirement(
         RequirementSource::GitDirectory {
             git,
             subdirectory,
-            url: _,
+            url: original,
         } => {
             // Reconstruct the Git URL.
             let git = {
@@ -172,14 +173,14 @@ pub(super) fn normalize_requirement(
             RequirementSource::GitDirectory {
                 git,
                 subdirectory,
-                url: VerbatimUrl::from_url(url),
+                url: original.derive_git_url(url),
             }
         }
         RequirementSource::GitPath {
             git,
             install_path,
             ext,
-            url: _,
+            url: original,
         } => {
             // Reconstruct the Git URL.
             let git = {
@@ -211,15 +212,15 @@ pub(super) fn normalize_requirement(
                 git,
                 install_path,
                 ext,
-                url: VerbatimUrl::from_url(url),
+                url: original.derive_git_url(url),
             }
         }
         RequirementSource::Path {
             install_path,
             ext,
-            url: _,
+            url,
         } => {
-            let (install_path, url) = local_source(&install_path)?;
+            let (install_path, url) = local_source(&install_path, url)?;
 
             RequirementSource::Path {
                 install_path,
@@ -231,9 +232,9 @@ pub(super) fn normalize_requirement(
             install_path,
             editable,
             r#virtual,
-            url: _,
+            url,
         } => {
-            let (install_path, url) = local_source(&install_path)?;
+            let (install_path, url) = local_source(&install_path, url)?;
 
             RequirementSource::Directory {
                 install_path,

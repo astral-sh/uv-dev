@@ -81,6 +81,28 @@ fn list_editable_non_file_url() -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[cfg(all(unix, feature = "test-python"))]
+fn list_json_preserves_editable_path_without_color() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_filter((r"\x7f", "[DEL]"));
+    let dist_info = ChildPath::new(context.site_packages()).child("project-1.0.0.dist-info");
+    dist_info.create_dir_all()?;
+    dist_info.child("METADATA").write_str(indoc! {"
+        Metadata-Version: 2.1
+        Name: project
+        Version: 1.0.0
+    "})?;
+    dist_info
+        .child("direct_url.json")
+        .write_str(r#"{"url":"file:///src%7Fcase","dir_info":{"editable":true}}"#)?;
+    uv_snapshot!(context.filters(), context.pip_list().args(["--format=json", "--color=never"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    [{"name":"project","version":"1.0.0","editable_project_location":"/src[DEL]case"}]
+    "#);
+    Ok(())
+}
+
 /// An invalid direct URL emits a warning and leaves the installed distribution usable by version.
 #[test]
 #[cfg(feature = "test-python")]
@@ -755,6 +777,7 @@ Version: 0.22.0
 }
 
 #[test]
+#[cfg(feature = "test-python")]
 fn list_legacy_editable_invalid_version() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_filter(("  +", " "));
 
@@ -768,7 +791,7 @@ fn list_legacy_editable_invalid_version() -> Result<()> {
         .write_str(
             "Metadata-Version: 1.0
 Name: paramiko
-Version: 0.1-bulbasaur
+Version: 0.1-https://user:legacy-secret@example.com/private.whl?sig=signature-secret
 ",
         )?;
     site_packages
@@ -780,7 +803,7 @@ Version: 0.1-bulbasaur
     exit_code: 2 (failure)
     ----- stderr -----
     error: Failed to read metadata from: [SITE_PACKAGES]/paramiko.egg-link
-     cause: after parsing `0.1-b`, found `ulbasaur`, which is not part of a valid version
+     cause: Invalid `Version` field in installed metadata: `paramiko_project/paramiko.egg-info/PKG-INFO`
     "
     );
 

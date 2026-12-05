@@ -5,6 +5,7 @@ use uv_normalize::PackageName;
 
 use super::AuditResults;
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 pub(super) struct Report {
     schema: Schema,
@@ -12,11 +13,25 @@ pub(super) struct Report {
     body: ReportBody,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(extend("allOf" = summary_counts())))]
 #[derive(Debug, Serialize)]
 struct ReportBody {
     summary: Summary,
     vulnerabilities: Vec<Vulnerability>,
     adverse_statuses: Vec<AdverseStatus>,
+}
+
+/// JSON Schema can express whether each count and its associated array are both empty.
+#[cfg(feature = "schemars")]
+fn summary_counts() -> [serde_json::Value; 2] {
+    ["vulnerabilities", "adverse_statuses"].map(|field| {
+        serde_json::json!({
+            "if": {"properties": {"summary": {"type": "object", "properties": {(field): {"const": 0}}}}},
+            "then": {"properties": {(field): {"type": "array", "maxItems": 0}}},
+            "else": {"properties": {(field): {"type": "array", "minItems": 1}}}
+        })
+    })
 }
 
 impl Report {
@@ -67,6 +82,7 @@ impl Report {
 }
 
 /// JSON report containing separate findings for each audited tool.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 pub struct ToolReports {
     schema: Schema,
@@ -82,7 +98,7 @@ impl ToolReports {
                 let report = Report::from_findings(results.n_packages, &vulnerabilities, &statuses);
 
                 ToolReport {
-                    name: name.to_string(),
+                    name: name.clone(),
                     body: report.body,
                 }
             })
@@ -95,18 +111,21 @@ impl ToolReports {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 struct ToolReport {
-    name: String,
+    name: PackageName,
     #[serde(flatten)]
     body: ReportBody,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize, Default)]
 struct Schema {
     version: SchemaVersion,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 enum SchemaVersion {
@@ -114,6 +133,7 @@ enum SchemaVersion {
     Preview,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 struct Summary {
     audited_packages: usize,
@@ -121,21 +141,23 @@ struct Summary {
     adverse_statuses: usize,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 struct Dependency {
-    name: String,
+    name: PackageName,
     version: String,
 }
 
 impl From<&uv_audit::Dependency> for Dependency {
     fn from(dependency: &uv_audit::Dependency) -> Self {
         Self {
-            name: dependency.name().to_string(),
+            name: dependency.name().clone(),
             version: dependency.version().to_string(),
         }
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 struct Vulnerability {
     dependency: Dependency,
@@ -184,9 +206,10 @@ impl From<&uv_audit::Vulnerability> for Vulnerability {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 struct AdverseStatus {
-    name: String,
+    name: PackageName,
     status: String,
     reason: Option<String>,
 }
@@ -194,9 +217,21 @@ struct AdverseStatus {
 impl From<&uv_audit::ProjectStatus> for AdverseStatus {
     fn from(status: &uv_audit::ProjectStatus) -> Self {
         Self {
-            name: status.name.to_string(),
+            name: status.name.clone(),
             status: status.status.to_string(),
             reason: status.reason.clone(),
         }
     }
+}
+
+/// JSON report and JSONL record schemas for audit.
+#[cfg(feature = "schemars")]
+pub fn audit_schemas() -> (schemars::Schema, schemars::Schema) {
+    uv_command_support::report::report_schemas::<Report>()
+}
+
+/// JSON report and JSONL record schemas for tool-audit.
+#[cfg(feature = "schemars")]
+pub fn tool_audit_schemas() -> (schemars::Schema, schemars::Schema) {
+    uv_command_support::report::report_schemas::<ToolReports>()
 }

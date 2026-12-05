@@ -1,0 +1,682 @@
+{
+  "$id": "tag:astral.sh,2026:uv/schema/self-version.jsonl/sha256/53f550dfcd66685bd30131fa6d0410461395940c5c50d24954c1af19c47113a0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "uv self version JSONL record",
+  "description": "The terminal result from uv self version. The data field contains the command's JSON report when available.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/JsonlResult"
+    }
+  ],
+  "$defs": {
+    "CommandFailure": {
+      "description": "The failure category and context recovered from typed errors.",
+      "type": "object",
+      "properties": {
+        "message": {
+          "description": "A summary suitable for display. Match on `kind` for programmatic decisions.",
+          "type": "string"
+        },
+        "origin": {
+          "description": "HTTP(S) scheme, host, and non-default port of the failed request.",
+          "type": "string",
+          "pattern": "^https?://[^/?#@\\s]+$"
+        },
+        "package": {
+          "description": "The normalized name of the affected package, when known.",
+          "$ref": "#/$defs/PackageName"
+        }
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "no-solution"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "http_status": {
+              "type": "integer",
+              "maximum": 999,
+              "minimum": 100
+            },
+            "kind": {
+              "type": "string",
+              "const": "http-error"
+            }
+          },
+          "required": [
+            "kind",
+            "http_status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "network-error"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "git-error"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "build-failed"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "invalid-response"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "project-not-found"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "offline-cache-miss"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "lockfile-out-of-date"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "environment-out-of-date"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "installation-failed"
+            },
+            "reason": {
+              "$ref": "#/$defs/InstallationFailureReason"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "invalid-request"
+            },
+            "reason": {
+              "$ref": "#/$defs/InvalidRequestReason"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "command-failed"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ],
+      "required": [
+        "message"
+      ],
+      "unevaluatedProperties": false
+    },
+    "CommitInfo": {
+      "description": "Information about the git repository where uv was built from.",
+      "type": "object",
+      "properties": {
+        "commit_date": {
+          "type": "string"
+        },
+        "commit_hash": {
+          "type": "string"
+        },
+        "commits_since_last_tag": {
+          "type": "integer",
+          "maximum": 4294967295,
+          "minimum": 0
+        },
+        "last_tag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "short_commit_hash": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "short_commit_hash",
+        "commit_hash",
+        "commit_date",
+        "last_tag",
+        "commits_since_last_tag"
+      ]
+    },
+    "ExtraName": {
+      "description": "The normalized name of an extra dependency.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee:\n- <https://peps.python.org/pep-0685/#specification/>\n- <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "GroupName": {
+      "description": "The normalized name of a dependency group.\n\nSee:\n- <https://peps.python.org/pep-0735/>\n- <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "InputDocument": {
+      "description": "The source of a configuration or metadata error.",
+      "type": "string",
+      "enum": [
+        "project",
+        "settings",
+        "script"
+      ]
+    },
+    "InstallationFailureReason": {
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "build-disabled"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "binary-disabled"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "build-and-binary-disabled"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "cyclic-build-dependency"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "symlink-without-cache"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "InvalidRequestReason": {
+      "description": "A recognized input error. Names identify settings or normalized dependencies.",
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "invalid-environment-variable"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "document": {
+              "$ref": "#/$defs/InputDocument"
+            },
+            "kind": {
+              "type": "string",
+              "const": "invalid-configuration"
+            },
+            "span": {
+              "description": "Half-open byte offsets in the input file, when the parser identifies a span.",
+              "$ref": "#/$defs/Range_of_uint"
+            }
+          },
+          "required": [
+            "kind",
+            "document"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-script"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-script-metadata"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "invalid-project-path"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "working-directory-unavailable"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "interpreter-not-found"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "incompatible-interpreter"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "incompatible-uv-version"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "first": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "conflicting-settings"
+            },
+            "second": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "first",
+            "second"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-dependency-group"
+            },
+            "name": {
+              "$ref": "#/$defs/GroupName"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-extra"
+            },
+            "name": {
+              "$ref": "#/$defs/ExtraName"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing-workspace-package"
+            },
+            "name": {
+              "$ref": "#/$defs/PackageName"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "JsonlResult": {
+      "description": "The final record of a JSONL stream.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "self version"
+        },
+        "producer": {
+          "$ref": "#/$defs/ReportProducer"
+        },
+        "protocol_version": {
+          "description": "Version of the JSONL stream protocol.",
+          "type": "integer",
+          "const": 1,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "type": {
+          "const": "result"
+        }
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/SelfVersionInfo"
+            },
+            "exit_code": {
+              "const": 0
+            },
+            "outcome": {
+              "type": "string",
+              "const": "completed"
+            }
+          },
+          "required": [
+            "outcome",
+            "exit_code",
+            "data"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/SelfVersionInfo"
+            },
+            "error": {
+              "$ref": "#/$defs/CommandFailure"
+            },
+            "exit_code": {
+              "type": "integer",
+              "maximum": 2,
+              "minimum": 1
+            },
+            "outcome": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "required": [
+            "outcome",
+            "exit_code",
+            "error"
+          ]
+        }
+      ],
+      "required": [
+        "protocol_version",
+        "command",
+        "producer",
+        "type"
+      ],
+      "unevaluatedProperties": false
+    },
+    "PackageName": {
+      "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "Range_of_uint": {
+      "type": "object",
+      "properties": {
+        "end": {
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        },
+        "start": {
+          "type": "integer",
+          "maximum": 18446744073709551615,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ]
+    },
+    "ReportProducer": {
+      "description": "Identifies the build of uv that serialized the payload.",
+      "type": "object",
+      "properties": {
+        "commit": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "version": {
+          "description": "Version reported by this build of uv.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "unevaluatedProperties": false
+    },
+    "SelfVersionInfo": {
+      "description": "Version information for uv itself (e.g., in `uv self version`).",
+      "type": "object",
+      "properties": {
+        "commit_info": {
+          "description": "Information about the git commit we may have been built from.\n\n`None` if Git metadata was disabled, unavailable, or retrieval failed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "package_name": {
+          "description": "Name of the package (always \"uv\").",
+          "type": "string"
+        },
+        "target_triple": {
+          "description": "The target triple for which uv was built (e.g., `x86_64-unknown-linux-gnu`).",
+          "type": "string"
+        },
+        "version": {
+          "description": "Version, such as \"0.5.1\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "package_name",
+        "version",
+        "commit_info",
+        "target_triple"
+      ]
+    }
+  }
+}

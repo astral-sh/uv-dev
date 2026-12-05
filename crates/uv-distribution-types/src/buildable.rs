@@ -11,7 +11,6 @@ use uv_pep440::{Version, VersionSpecifiers};
 use uv_pep508::{DirectoryOrigin, VerbatimUrl};
 
 use uv_normalize::PackageName;
-use uv_redacted::SafeUrl;
 
 use crate::{
     DirectorySourceDist, DistributionMetadata, GitDirectorySourceDist, GitPathSourceDist, Name,
@@ -147,8 +146,8 @@ pub enum SourceUrl<'a> {
 }
 
 impl SourceUrl<'_> {
-    /// Return the [`SafeUrl`] of the source.
-    pub fn url(&self) -> &SafeUrl {
+    /// Return the [`VerbatimUrl`] of the source.
+    pub fn url(&self) -> &VerbatimUrl {
         match self {
             Self::Direct(dist) => dist.url,
             Self::GitDirectory(dist) => dist.url,
@@ -192,7 +191,7 @@ impl std::fmt::Display for SourceUrl<'_> {
 
 #[derive(Debug, Clone)]
 pub struct DirectSourceUrl<'a> {
-    pub url: &'a SafeUrl,
+    pub url: &'a VerbatimUrl,
     pub subdirectory: Option<&'a Path>,
     pub ext: SourceDistExtension,
 }

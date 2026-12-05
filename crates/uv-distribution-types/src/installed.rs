@@ -9,15 +9,17 @@ use thiserror::Error;
 use tracing::warn;
 
 use uv_cache_info::CacheInfo;
+use uv_cache_key::cache_digest;
 use uv_distribution_filename::{EggInfoFilename, ExpandedTags};
 use uv_fs::Simplified;
-use uv_install_wheel::WheelFile;
+use uv_install_wheel::{WheelFile, read_verbatim_record};
 use uv_normalize::PackageName;
 use uv_pep440::Version;
 use uv_pep508::VerbatimUrl;
 use uv_pypi_types::{DirectUrl, DirectUrlError, MetadataError, read_direct_url_json};
 use uv_redacted::SafeUrl;
 
+use crate::CachedDist;
 use crate::{
     BuildInfo, DistributionMetadata, InstalledMetadata, InstalledVersion, Name, VersionOrUrlRef,
 };
@@ -38,6 +40,9 @@ pub enum InstalledDistError {
 
     #[error(transparent)]
     VersionParse(#[from] uv_pep440::VersionParseError),
+
+    #[error("Invalid `Version` field in installed metadata: `{}`", _0.user_display())]
+    InvalidLegacyMetadataVersion(PathBuf),
 
     #[error(transparent)]
     PackageNameParse(#[from] uv_normalize::InvalidNameError),
@@ -61,12 +66,8 @@ pub enum InstalledDistError {
         err: Box<MetadataError>,
     },
 
-    #[error("Failed to parse `PKG-INFO` file: {}", path.user_display())]
-    PkgInfoParse {
-        path: PathBuf,
-        #[source]
-        err: Box<MetadataError>,
-    },
+    #[error("Failed to parse `PKG-INFO` file at `{}`: {reason}", path.user_display())]
+    PkgInfoParse { path: PathBuf, reason: &'static str },
 }
 
 #[derive(Debug, Clone)]
@@ -76,6 +77,42 @@ pub struct InstalledDist {
     // the `InstalledDist` is immutable after creation.
     metadata_cache: OnceLock<uv_pypi_types::ResolutionMetadata>,
     tags_cache: OnceLock<Option<ExpandedTags>>,
+}
+
+/// An installation and its relationship to the selected distribution with the same name.
+#[derive(Debug)]
+pub struct InspectedDist {
+    pub dist: InstalledDist,
+    pub selection: Option<InstalledMatch>,
+    pub module_discovery: crate::ModuleDiscovery,
+}
+
+/// The result of comparing an installation with a selected distribution.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum InstalledMatch {
+    /// Only this installation matches all available attributes.
+    Matched {
+        #[cfg_attr(feature = "schemars", schemars(extend("uniqueItems" = true, "contains" = {"const": "name"})))]
+        evidence: Vec<MatchEvidence>,
+    },
+    /// Multiple installed distributions match the selected package.
+    Ambiguous,
+    /// The installed version differs from the locked version.
+    VersionMismatch,
+    /// The recorded direct origin differs from the locked source.
+    OriginMismatch,
+}
+
+/// An attribute compared when matching an installed distribution.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MatchEvidence {
+    Name,
+    Version,
+    Origin,
 }
 
 impl From<InstalledDistKind> for InstalledDist {
@@ -178,11 +215,74 @@ impl std::fmt::Debug for InstalledOrigin {
 pub struct InstalledCacheInfo<T> {
     /// Source properties used to determine whether the installation is fresh.
     #[serde(flatten)]
-    pub cache_info: T,
+    cache_info: T,
     /// A protected declaration whose credential delimiters were lost in the
     /// local file path recorded by `direct_url.json`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path_label: Option<String>,
+    path_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file_url: Option<InstalledFileUrl>,
+}
+
+/// Binds a saved label or reference to the path recorded in `direct_url.json`.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct InstalledFileUrl {
+    path_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reference: Option<String>,
+}
+
+impl InstalledFileUrl {
+    fn path_digest(url: &VerbatimUrl) -> String {
+        cache_digest(&(url.host_str(), url.path()))
+    }
+}
+
+impl<'a> InstalledCacheInfo<&'a CacheInfo> {
+    /// Record the cache information and location of the wheel being installed.
+    pub fn from_wheel(wheel: &'a CachedDist) -> Option<Self> {
+        let (cache_info, url) = match wheel {
+            CachedDist::Url(dist) => (&dist.cache_info, Some(&dist.url.verbatim)),
+            CachedDist::Registry(dist) => (&dist.cache_info, None),
+        };
+        let path_label = url.and_then(VerbatimUrl::redacted_path_url);
+        let file_url = url.and_then(|url| {
+            let reference = url.file_url_reference();
+            (reference.is_some() || path_label.is_some()).then(|| InstalledFileUrl {
+                reference,
+                path_digest: InstalledFileUrl::path_digest(url),
+            })
+        });
+        if cache_info.is_empty() && file_url.is_none() {
+            return None;
+        }
+        Some(Self {
+            cache_info,
+            path_label,
+            file_url,
+        })
+    }
+}
+
+impl InstalledCacheInfo<CacheInfo> {
+    fn restore(self, origin: Option<&mut InstalledOrigin>) -> Option<CacheInfo> {
+        let cache_info = (!self.cache_info.is_empty()
+            || (self.path_label.is_none() && self.file_url.is_none()))
+        .then_some(self.cache_info);
+        if let Some(origin) = origin
+            && self.file_url.as_ref().is_none_or(|stored| {
+                stored.path_digest == InstalledFileUrl::path_digest(&origin.url)
+            })
+        {
+            if let Some(label) = self.path_label {
+                origin.url.restore_path_label(&label);
+            }
+            if let Some(reference) = self.file_url.and_then(|stored| stored.reference) {
+                origin.url = origin.url.clone().with_file_url_reference(Some(reference));
+            }
+        }
+        cache_info
+    }
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
@@ -228,13 +328,11 @@ impl InstalledDist {
 
             let name = PackageName::from_str(name)?;
             let version = Version::from_str(version)?;
-            let (cache_info, path_label) = Self::read_cache_info(path)?;
+            let stored = Self::read_cache_info(path)?;
             let build_info = Self::read_build_info(path)?;
-
-            return if let Some(mut origin) = Self::read_direct_url(path)? {
-                if let Some(label) = path_label {
-                    origin.url.restore_path_label(&label);
-                }
+            let mut origin = Self::read_direct_url(path)?;
+            let cache_info = stored.and_then(|stored| stored.restore(origin.as_mut()));
+            return if let Some(origin) = origin {
                 Ok(Some(Self::from(InstalledDistKind::Url(
                     InstalledDirectUrlDist {
                         name,
@@ -300,13 +398,17 @@ impl InstalledDist {
             }
 
             if metadata.is_dir() {
-                let Some(egg_metadata) = read_metadata(&path.join("PKG-INFO")) else {
+                let metadata_path = path.join("PKG-INFO");
+                let Some(egg_metadata) = read_metadata(&metadata_path) else {
                     return Ok(None);
                 };
                 return Ok(Some(Self::from(InstalledDistKind::EggInfoDirectory(
                     InstalledEggInfoDirectory {
                         name: file_name.name,
-                        version: Version::from_str(&egg_metadata.version)?,
+                        version: parse_legacy_metadata_version(
+                            &metadata_path,
+                            &egg_metadata.version,
+                        )?,
                         path: path.to_path_buf().into_boxed_path(),
                     },
                 ))));
@@ -319,7 +421,7 @@ impl InstalledDist {
                 return Ok(Some(Self::from(InstalledDistKind::EggInfoFile(
                     InstalledEggInfoFile {
                         name: file_name.name,
-                        version: Version::from_str(&egg_metadata.version)?,
+                        version: parse_legacy_metadata_version(path, &egg_metadata.version)?,
                         path: path.to_path_buf().into_boxed_path(),
                     },
                 ))));
@@ -362,14 +464,15 @@ impl InstalledDist {
                 .map_err(|()| InstalledDistError::InvalidEggLinkTarget(path.to_path_buf()))?;
 
             // Mildly unfortunate that we must read metadata to get the version.
-            let Some(egg_metadata) = read_metadata(&egg_info.join("PKG-INFO")) else {
+            let metadata_path = egg_info.join("PKG-INFO");
+            let Some(egg_metadata) = read_metadata(&metadata_path) else {
                 return Ok(None);
             };
 
             return Ok(Some(Self::from(InstalledDistKind::LegacyEditable(
                 InstalledLegacyEditable {
                     name: egg_metadata.name,
-                    version: Version::from_str(&egg_metadata.version)?,
+                    version: parse_legacy_metadata_version(&metadata_path, &egg_metadata.version)?,
                     egg_link: path.to_path_buf().into_boxed_path(),
                     target: target.into_boxed_path(),
                     target_url: url,
@@ -438,19 +541,14 @@ impl InstalledDist {
     /// Read the `uv_cache.json` file from a `.dist-info` directory.
     fn read_cache_info(
         path: &Path,
-    ) -> Result<(Option<CacheInfo>, Option<String>), InstalledDistError> {
+    ) -> Result<Option<InstalledCacheInfo<CacheInfo>>, InstalledDistError> {
         let path = path.join("uv_cache.json");
         let file = match fs_err::File::open(&path) {
             Ok(file) => file,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok((None, None)),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(err.into()),
         };
-        let InstalledCacheInfo {
-            cache_info,
-            path_label,
-        }: InstalledCacheInfo<CacheInfo> = serde_json::from_reader(BufReader::new(file))?;
-        let cache_info = (!cache_info.is_empty() || path_label.is_none()).then_some(cache_info);
-        Ok((cache_info, path_label))
+        Ok(Some(serde_json::from_reader(BufReader::new(file))?))
     }
 
     /// Read the `uv_build.json` file from a `.dist-info` directory.
@@ -501,7 +599,7 @@ impl InstalledDist {
                 uv_pypi_types::ResolutionMetadata::parse_metadata(&contents).map_err(|err| {
                     InstalledDistError::PkgInfoParse {
                         path: path.to_path_buf(),
-                        err: Box::new(err),
+                        reason: legacy_metadata_failure(&err),
                     }
                 })?
             }
@@ -509,6 +607,14 @@ impl InstalledDist {
 
         let _ = self.metadata_cache.set(metadata);
         Ok(self.metadata_cache.get().expect("metadata should be set"))
+    }
+
+    /// Read the file paths as declared in the installed distribution's `RECORD`.
+    pub fn read_record_paths(&self) -> Result<Vec<String>, InstalledDistError> {
+        let record = fs::File::open(self.install_path().join("RECORD"))?;
+        read_verbatim_record(record)
+            .map(|entry| Ok(entry?.path))
+            .collect()
     }
 
     /// Return the supported wheel tags for the distribution from the `WHEEL` file, if available.
@@ -675,10 +781,36 @@ fn read_metadata(path: &Path) -> Option<uv_pypi_types::Metadata10> {
     let metadata = match uv_pypi_types::Metadata10::parse_pkg_info(&content) {
         Ok(metadata) => metadata,
         Err(err) => {
-            warn!("Failed to parse metadata for {path:?}: {err}");
+            let reason = legacy_metadata_failure(&err);
+            warn!(
+                "Failed to parse metadata at `{}`: {reason}",
+                path.user_display()
+            );
             return None;
         }
     };
 
     Some(metadata)
+}
+
+/// Parser errors can reproduce arbitrary metadata field values.
+fn legacy_metadata_failure(error: &MetadataError) -> &'static str {
+    match error {
+        MetadataError::FieldNotFound("Name") => "missing `Name` field",
+        MetadataError::FieldNotFound("Version") => "missing `Version` field",
+        MetadataError::InvalidName(_) => "invalid `Name` field",
+        MetadataError::Pep440VersionError(_) => "invalid `Version` field",
+        MetadataError::Pep440Error(_) => "invalid `Requires-Python` field",
+        MetadataError::Pep508Error(_) => "invalid `Requires-Dist` field",
+        _ => "invalid core metadata",
+    }
+}
+
+/// Parse the legacy `Version` field without including its raw value in errors.
+fn parse_legacy_metadata_version(
+    path: &Path,
+    version: &str,
+) -> Result<Version, InstalledDistError> {
+    Version::from_str(version)
+        .map_err(|_| InstalledDistError::InvalidLegacyMetadataVersion(path.to_path_buf()))
 }

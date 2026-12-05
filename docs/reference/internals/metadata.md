@@ -22,6 +22,11 @@ and `kind`. Script and workspace nodes are identified by their path. Workspace-r
 nodes are identified by their group name and the workspace path. All node ids should be treated as
 opaque.
 
+For sources distinguished by URL userinfo, a query string, a fragment, or an archive subdirectory,
+node IDs use a digest of the locked source. This lets references distinguish sources for the same
+name and version in a forked resolution. The source and artifact fields include the locked URLs,
+which can contain access tokens needed to retrieve the artifacts.
+
 There are 5 kinds of node in the graph:
 
 - `"script"` -- a PEP 723 script and its direct dependencies
@@ -54,13 +59,32 @@ When an environment exists, `environment.packages` is an inventory of its instal
 including those absent from the lockfile. Each entry contains the installed name, version, metadata
 path, and editable status.
 
-An installed distribution is matched by normalized name to a package in the selected resolution. A
-matched entry then uses that package's resolution node ID. The entry's `version` reports the actual
-installed version; node IDs should be treated as opaque.
+An installed distribution uses the selected package's resolution node ID when it is the only
+installation matching the normalized name, locked version (when present), and recorded direct origin
+(when available). The origin includes the URL or path and any locked Git commit. Registry installs
+and installs with `--no-installer-metadata` generally lack a direct origin record, so in those cases
+a match only identifies the name and version. Unmatched installations, including duplicates, receive
+IDs derived from their metadata paths. Treat both kinds of IDs as opaque.
 
-`modules` maps importable module names to objects whose `owners` array contains `package_id`
-references to `environment.packages`. IDs for packages outside the selected resolution do not appear
-in `resolution`. The map is omitted when empty.
+Each installation with a selected package of the same name includes a `selection` object. Its
+`resolution_id` identifies the candidate node in `resolution`. A `kind` of `matched` identifies the
+unique match and `evidence` lists the checked attributes (`name`, `version`, and `origin` as
+available). A `version-mismatch` or `origin-mismatch` identifies the first differing attribute. If
+several installations agree with the candidate on all available attributes, each has
+`kind: "ambiguous"`. The absence of `selection` means the resolution selected no package of that
+name for the interpreter.
+
+`modules` maps module names to objects whose `owners` array contains `package_id` references to
+`environment.packages`. A namespace package can have multiple owners. The map is omitted when empty.
+
+Each installed distribution reports `module_discovery.kind`. For `record`, uv infers module names
+and their package prefixes from `.py` files, sourceless bytecode, and extensions recognized by the
+interpreter in `.dist-info/RECORD` under the import root. Type stubs (`.pyi`) are excluded. For
+`partial`, the map still includes modules from readable entries. The `limitations` array identifies
+editable installations (`editable`), top-level `.pth` files that may add import paths or hooks
+(`path-file`), and malformed rows (`invalid-record`). For `unavailable`, `reason` is
+`missing-record`, `unreadable-record`, or `unsupported-layout`. Such distributions still appear in
+`environment.packages`.
 
 ## Handling multiple versions of a package
 
@@ -172,10 +196,12 @@ def visit(metadata: UvMetadata, to_analyze: list[Node]):
 ## Schema
 
 Use `uv workspace metadata --output-version preview` to request the `preview` schema. It is
-currently the only supported version. If you omit the flag or request an unsupported version, uv
-returns the latest schema it supports. The `schema.version` field identifies the version returned.
+currently the only supported version. uv rejects an unsupported version and lists the supported
+values. Omitting the flag selects the latest supported version. The `schema.version` field
+identifies the version returned.
 
-A full JSON schema for the format will be provided when the format is finalized.
+See the [JSON report schema](metadata.schema.json) and the
+[JSONL record schema](metadata.jsonl.schema.json).
 
 Here is a human-readable annotated example:
 
@@ -207,7 +233,8 @@ Here is a human-readable annotated example:
         "name": "idna",
         "version": "3.10",
         "path": "/workspace/.venv/lib/python3.12/site-packages/idna-3.10.dist-info",
-        "editable": false
+        "editable": false,
+        "module_discovery": { "kind": "record" }
       }
     }
   },
@@ -257,29 +284,29 @@ Here is a human-readable annotated example:
   //
   // Any attempt to install two things that belong to the same set must be rejected.
   //
-  // There are 3 kinds of item:
+  // The preview format uses these case-sensitive names for conflict items.
   //
-  // * Project -- "kind": "project"
-  // * Extra   -- "kind": { "extra": "extraname" }
-  // * Group   -- "kind": { "group": "groupname" }
+  // * Project -- "kind": "Project"
+  // * Extra   -- "kind": { "Extra": "extraname" }
+  // * Group   -- "kind": { "Group": "groupname" }
   "conflicts": {
     "sets": [
       {
         "items": [
           {
             "package": "mypackage",
-            "kind": { "extra": "myextra" }
+            "kind": { "Extra": "myextra" },
             "id": "mypackage[myextra]==0.1.0@editable+/workspace/packages/mypackage",
-          }
+          },
           {
             "package": "mypackage",
-            "kind": { "group": "mygroup" }
+            "kind": { "Group": "mygroup" },
             "id": "mypackage:mygroup==0.1.0@editable+/workspace/packages/mypackage",
           }
         ]
       }
     ]
-  }
+  },
   // Resolved information about packages and dependencies.
   //
   // Each entry in this map is a node in the dependency graph. There are currently
@@ -457,3 +484,17 @@ Here is a human-readable annotated example:
   }
 }
 ```
+
+### Interpreter selection and installed declarations
+
+`environment.python.key` identifies the interpreter in the format used by `uv python list`.
+`environment.selected_packages` maps normalized names to the resolution IDs selected for that
+interpreter. Compare those IDs with `environment.packages` to inspect the installed environment.
+
+Each installed entry can include a `direct_url` from its installation record. Directory origins
+require an absolute `file:` URL. VCS origins require a repository URL and a commit ID in the format
+used by that VCS, including full SHA-1 or SHA-256 IDs for Git. When core metadata is readable,
+`requires_dist` lists dependency declarations with their extras and markers, `provides_extra` lists
+available extras, and `requires_python` gives the declared Python constraint where present. The URLs
+in `direct_url` and `requires_dist` omit credentials, query strings, and arbitrary fragments.
+Requirement URLs can carry parsed source details such as `#subdirectory=python`.

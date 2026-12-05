@@ -12,7 +12,8 @@ use serde::Deserialize;
 use tracing::warn;
 
 use crate::base_client::CertificateSource;
-use crate::middleware::OfflineError;
+use crate::middleware::{InvalidHttpStatus, OfflineError};
+use crate::retry::middleware_retries;
 use crate::{FlatIndexError, html};
 use uv_cache::Error as CacheError;
 use uv_distribution_filename::{WheelFilename, WheelFilenameError};
@@ -22,7 +23,7 @@ use uv_git::GitError;
 use uv_macros::DebugNoInline;
 use uv_normalize::PackageName;
 use uv_pypi_types::HashDigest;
-use uv_redacted::SafeUrl;
+use uv_redacted::{ReportUrl, SafeUrl};
 
 /// RFC 9457 Problem Details for HTTP APIs
 ///
@@ -97,7 +98,10 @@ impl ProblemDetails {
         match response.bytes().await {
             Ok(bytes) => Self::try_from_response_body(&bytes),
             Err(err) => {
-                warn!("Failed to read response body for problem details: {err}");
+                warn!(
+                    "Failed to read response body for problem details: {}",
+                    WrappedReqwestError::from(err)
+                );
                 None
             }
         }
@@ -126,38 +130,57 @@ impl ProblemDetails {
 
 #[derive(Debug)]
 pub struct Error {
-    kind: Box<ErrorKind>,
+    inner: Box<ErrorDetails>,
+}
+
+#[derive(Debug)]
+struct ErrorDetails {
+    kind: ErrorKind,
+    package: Option<PackageName>,
     retries: u32,
     duration: Duration,
 }
 
 impl Display for Error {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        if self.retries > 0 {
+        if self.inner.retries > 0 {
             write!(
                 f,
                 "Request failed after {retries} {subject} in {duration:.1}s",
-                retries = self.retries,
-                subject = if self.retries > 1 { "retries" } else { "retry" },
-                duration = self.duration.as_secs_f32(),
+                retries = self.inner.retries,
+                subject = if self.inner.retries > 1 {
+                    "retries"
+                } else {
+                    "retry"
+                },
+                duration = self.inner.duration.as_secs_f32(),
             )
         } else {
-            Display::fmt(&self.kind, f)
+            Display::fmt(&self.inner.kind, f)
         }
     }
 }
 
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        if self.retries > 0 {
-            Some(&self.kind)
+        if self.inner.retries > 0 {
+            Some(&self.inner.kind)
         } else {
-            self.kind.source()
+            self.inner.kind.source()
         }
     }
 }
 
 impl Error {
+    /// Return the HTTP response status, including failures during a wheel range request.
+    pub fn status(&self) -> Option<http::StatusCode> {
+        match self.kind() {
+            ErrorKind::WrappedReqwestError(_, error) => error.status(),
+            ErrorKind::ReadWheelResponse(_, error) => error.status(),
+            _ => None,
+        }
+    }
+
     /// Return whether this is an expected user-facing failure.
     pub fn is_user_failure(&self) -> bool {
         match self.kind() {
@@ -186,6 +209,7 @@ impl Error {
             ErrorKind::Git(error) => error.is_user_failure(),
             ErrorKind::WrappedReqwestError(_, error) => error.is_user_failure(),
             ErrorKind::Flat(error) => error.is_user_failure(),
+            ErrorKind::ReadWheelResponse(..) => self.status() == Some(http::StatusCode::NOT_FOUND),
             ErrorKind::AsyncHttpRangeReader(..)
             | ErrorKind::CacheWrite(_)
             | ErrorKind::CacheLock(_)
@@ -200,46 +224,68 @@ impl Error {
     /// Create a new [`Error`] with the given [`ErrorKind`] and number of retries.
     pub fn new(kind: ErrorKind, retries: u32, duration: Duration) -> Self {
         Self {
-            kind: Box::new(kind),
-            retries,
-            duration,
+            inner: Box::new(ErrorDetails {
+                kind,
+                package: None,
+                retries,
+                duration,
+            }),
         }
     }
 
     /// Return the number of retries that were attempted before this error was returned.
     pub fn retries(&self) -> u32 {
-        self.retries
+        self.inner.retries
     }
 
     /// Return the time taken for network requests, including retries, backoff and jitter,
     /// before this error was returned.
     pub fn duration(&self) -> Duration {
-        self.duration
+        self.inner.duration
     }
 
     /// Convert this error into an [`ErrorKind`].
     pub fn into_kind(self) -> ErrorKind {
-        *self.kind
+        self.inner.kind
     }
 
     /// Return the [`ErrorKind`] of this error.
     pub fn kind(&self) -> &ErrorKind {
-        &self.kind
+        &self.inner.kind
+    }
+
+    /// Attach the package whose registry metadata was being fetched.
+    #[must_use]
+    pub fn with_package(mut self, package: PackageName) -> Self {
+        self.inner.package = Some(package);
+        self
+    }
+
+    pub fn package(&self) -> Option<&PackageName> {
+        self.inner.package.as_ref()
     }
 
     pub(crate) fn with_retries(mut self, retries: u32) -> Self {
-        self.retries = retries;
+        self.inner.retries = retries;
         self
     }
 
     /// Create a new error from a JSON parsing error.
     pub(crate) fn from_json_err(err: serde_json::Error, url: SafeUrl) -> Self {
-        ErrorKind::BadJson { source: err, url }.into()
+        ErrorKind::BadJson {
+            source: err,
+            url: url.into_report_url(),
+        }
+        .into()
     }
 
     /// Create a new error from an HTML parsing error.
     pub(crate) fn from_html_err(err: html::Error, url: SafeUrl) -> Self {
-        ErrorKind::BadHtml { source: err, url }.into()
+        ErrorKind::BadHtml {
+            source: err,
+            url: url.into_report_url(),
+        }
+        .into()
     }
 
     /// Create an [`Error`] from a [`reqwest_middleware::Error`].
@@ -249,38 +295,31 @@ impl Error {
         start: Instant,
         certificate_source: CertificateSource,
     ) -> Self {
-        if let reqwest_middleware::Error::Middleware(ref underlying) = err {
-            if let Some(offline_err) = underlying.downcast_ref::<OfflineError>() {
-                return ErrorKind::Offline(offline_err.url().to_string()).into();
-            }
-            if let Some(reqwest_retry::RetryError::WithRetries { retries, .. }) =
-                underlying.downcast_ref::<reqwest_retry::RetryError>()
-            {
-                let retries = *retries;
-                return Self::new(
-                    ErrorKind::WrappedReqwestError(
-                        url,
-                        WrappedReqwestError::from(err).with_certificate_source(certificate_source),
-                    ),
-                    retries,
-                    start.elapsed(),
-                );
-            }
+        if let reqwest_middleware::Error::Middleware(ref underlying) = err
+            && let Some(offline_err) = underlying.downcast_ref::<OfflineError>()
+        {
+            return ErrorKind::Offline(offline_err.url().to_string()).into();
         }
-        Self::from(ErrorKind::WrappedReqwestError(
-            url,
+        let retries = middleware_retries(&err);
+        let kind = ErrorKind::WrappedReqwestError(
+            url.into_report_url(),
             WrappedReqwestError::from(err).with_certificate_source(certificate_source),
-        ))
+        );
+        if let Some(retries) = retries {
+            Self::new(kind, retries, start.elapsed())
+        } else {
+            Self::from(kind)
+        }
     }
 
     /// Returns `true` if this error corresponds to an offline error.
     pub(crate) fn is_offline(&self) -> bool {
-        matches!(&*self.kind, ErrorKind::Offline(_))
+        matches!(&self.inner.kind, ErrorKind::Offline(_))
     }
 
     /// Returns `true` if this error corresponds to an I/O "not found" error.
     pub(crate) fn is_file_not_exists(&self) -> bool {
-        let ErrorKind::Io(err) = &*self.kind else {
+        let ErrorKind::Io(err) = &self.inner.kind else {
             return false;
         };
         matches!(err.kind(), std::io::ErrorKind::NotFound)
@@ -289,7 +328,7 @@ impl Error {
     /// Returns `true` if this TLS error could be resolved by using system certificate roots.
     fn suggests_system_certs(&self) -> bool {
         matches!(
-            &*self.kind,
+            &self.inner.kind,
             ErrorKind::WrappedReqwestError(_, err) if err.suggests_system_certs()
         )
     }
@@ -300,7 +339,7 @@ impl Error {
         url: &SafeUrl,
         index: Option<&IndexUrl>,
     ) -> bool {
-        match &*self.kind {
+        match &self.inner.kind {
             // The server doesn't support range requests (as reported by the `HEAD` check).
             ErrorKind::AsyncHttpRangeReader(
                 _,
@@ -369,9 +408,8 @@ impl Error {
             // The server doesn't support range requests, but we only discovered this while
             // unzipping due to erroneous server behavior.
             ErrorKind::Zip(_, ZipError::UpstreamReadError(err))
-                if let Some(inner) = err.get_ref()
-                    && let Some(range_reader_error) =
-                        inner.downcast_ref::<AsyncHttpRangeReaderError>() =>
+            | ErrorKind::ReadWheelResponse(_, WheelRequestError(err))
+                if let Some(range_reader_error) = range_request_error(err) =>
             {
                 match range_reader_error {
                     AsyncHttpRangeReaderError::HttpRangeRequestUnsupported
@@ -408,7 +446,7 @@ impl Error {
     /// streaming, like data descriptors.
     pub fn is_http_streaming_unsupported(&self) -> bool {
         matches!(
-            &*self.kind,
+            &self.inner.kind,
             ErrorKind::Zip(_, ZipError::FeatureNotSupported(_))
         )
     }
@@ -429,11 +467,7 @@ impl Hinted for Error {
 
 impl From<ErrorKind> for Error {
     fn from(kind: ErrorKind) -> Self {
-        Self {
-            kind: Box::new(kind),
-            retries: 0,
-            duration: Duration::default(),
-        }
+        Self::new(kind, 0, Duration::default())
     }
 }
 
@@ -459,6 +493,9 @@ pub enum ErrorKind {
 
     #[error("Expected an index URL, but received non-base URL: {0}")]
     CannotBeABase(SafeUrl),
+
+    #[error("Failed to read the wheel response: {0}")]
+    ReadWheelResponse(ReportUrl, #[source] WheelRequestError),
 
     #[error("Failed to read metadata: {0}")]
     Metadata(String, #[source] uv_metadata::Error),
@@ -486,7 +523,7 @@ pub enum ErrorKind {
         "Hash mismatch for package metadata at `{url}`\n\nExpected:\n  {expected}\n\nComputed:\n  {actual}"
     )]
     MetadataHashMismatch {
-        url: SafeUrl,
+        url: ReportUrl,
         expected: HashDigest,
         actual: HashDigest,
     },
@@ -501,22 +538,22 @@ pub enum ErrorKind {
 
     /// An error that happened while making a request or in a reqwest middleware.
     #[error("Failed to fetch: {0}")]
-    WrappedReqwestError(SafeUrl, #[source] WrappedReqwestError),
+    WrappedReqwestError(ReportUrl, #[source] WrappedReqwestError),
 
     #[error("Received some unexpected JSON from `{}`", url)]
     BadJson {
         source: serde_json::Error,
-        url: SafeUrl,
+        url: ReportUrl,
     },
 
     #[error("Received some unexpected HTML from `{}`", url)]
-    BadHtml { source: html::Error, url: SafeUrl },
+    BadHtml { source: html::Error, url: ReportUrl },
 
     #[error("Failed to read zip with range requests: {0}")]
-    AsyncHttpRangeReader(SafeUrl, #[source] AsyncHttpRangeReaderError),
+    AsyncHttpRangeReader(ReportUrl, #[source] AsyncHttpRangeReaderError),
 
     #[error("Wheel metadata range requests are required, but not supported for: {0}")]
-    MetadataRangeRequestsRequired(SafeUrl, #[source] Box<Error>),
+    MetadataRangeRequestsRequired(ReportUrl, #[source] Box<Error>),
 
     #[error("{0} is not a valid wheel filename")]
     WheelFilename(#[source] WheelFilenameError),
@@ -546,13 +583,13 @@ pub enum ErrorKind {
     Encode(#[source] rmp_serde::encode::Error),
 
     #[error("Missing `Content-Type` header for `{0}`")]
-    MissingContentType(SafeUrl),
+    MissingContentType(ReportUrl),
 
     #[error("Invalid `Content-Type` header for `{0}`")]
-    InvalidContentTypeHeader(SafeUrl, #[source] http::header::ToStrError),
+    InvalidContentTypeHeader(ReportUrl, #[source] http::header::ToStrError),
 
     #[error("Unsupported `Content-Type` \"{1}\" for `{0}`. Expected JSON or HTML.")]
-    UnsupportedMediaType(SafeUrl, String),
+    UnsupportedMediaType(ReportUrl, String),
 
     #[error("Reading from cache archive failed: {0}")]
     ArchiveRead(String),
@@ -567,6 +604,34 @@ pub enum ErrorKind {
 }
 
 impl ErrorKind {
+    /// Separate failures of the range reader from errors in the wheel itself.
+    pub(crate) fn from_remote_zip(
+        url: &SafeUrl,
+        filename: &WheelFilename,
+        error: ZipError,
+    ) -> Self {
+        match error {
+            ZipError::UpstreamReadError(source) if is_wheel_request_error(&source) => {
+                Self::ReadWheelResponse(url.to_report_url(), WheelRequestError(source))
+            }
+            error => Self::Zip(filename.clone(), error),
+        }
+    }
+
+    /// Distinguish a failed HTTP transfer from a wheel the resolver can reject as malformed.
+    pub(crate) fn from_remote_metadata(url: SafeUrl, error: uv_metadata::Error) -> Self {
+        let url = url.into_report_url();
+        match error {
+            uv_metadata::Error::Io(source)
+            | uv_metadata::Error::AsyncZip(ZipError::UpstreamReadError(source))
+                if is_wheel_request_error(&source) =>
+            {
+                Self::ReadWheelResponse(url, WheelRequestError(source))
+            }
+            error => Self::Metadata(url.to_string(), error),
+        }
+    }
+
     /// Create an [`ErrorKind`] from a [`reqwest::Error`].
     pub(crate) fn from_reqwest(
         url: SafeUrl,
@@ -574,7 +639,7 @@ impl ErrorKind {
         certificate_source: CertificateSource,
     ) -> Self {
         Self::WrappedReqwestError(
-            url,
+            url.into_report_url(),
             WrappedReqwestError::from(error).with_certificate_source(certificate_source),
         )
     }
@@ -586,10 +651,235 @@ impl ErrorKind {
         problem_details: Option<ProblemDetails>,
     ) -> Self {
         Self::WrappedReqwestError(
-            url,
+            url.into_report_url(),
             WrappedReqwestError::with_problem_details(error.into(), problem_details),
         )
     }
+}
+
+/// Recover only the server origin of a request, including failures inside a stream reader.
+pub fn request_origin(error: &(dyn std::error::Error + 'static)) -> Option<String> {
+    if let Some(status) = request_cause(error).downcast_ref::<InvalidHttpStatus>() {
+        return Some(status.origin.clone());
+    }
+    match error.downcast_ref::<ErrorKind>() {
+        // The outer URL can be the initial request before a redirect.
+        Some(ErrorKind::WrappedReqwestError(_, err)) => request_origin(err),
+        Some(
+            ErrorKind::BadJson { url, .. }
+            | ErrorKind::BadHtml { url, .. }
+            | ErrorKind::AsyncHttpRangeReader(url, _)
+            | ErrorKind::MissingContentType(url)
+            | ErrorKind::InvalidContentTypeHeader(url, _)
+            | ErrorKind::UnsupportedMediaType(url, _),
+        ) => url.as_url().http_origin(),
+        // Each range can follow its own redirects. The reader retains the
+        // final URL only when the underlying request error supplies it.
+        Some(ErrorKind::ReadWheelResponse(_, WheelRequestError(read)))
+            if range_request_error(read).is_some() =>
+        {
+            request_origin(read)
+        }
+        Some(ErrorKind::ReadWheelResponse(url, _)) => url.as_url().http_origin(),
+        _ => SafeUrl::ref_cast(as_reqwest_error(request_cause(error))?.url()?).http_origin(),
+    }
+}
+
+/// The cause of a failed HTTP request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestFailureKind {
+    HttpStatus(http::StatusCode),
+    InvalidResponse,
+    Network,
+}
+
+impl RequestFailureKind {
+    /// Identify a request failure wrapped by the client, middleware, or a stream adapter.
+    pub fn from_error(error: &(dyn std::error::Error + 'static)) -> Option<Self> {
+        let error = request_cause(error);
+        if error.is::<InvalidHttpStatus>() {
+            return Some(Self::InvalidResponse);
+        }
+        if let Some(error) = error.downcast_ref::<AsyncHttpRangeReaderError>() {
+            return match error {
+                AsyncHttpRangeReaderError::ContentRangeMissing
+                | AsyncHttpRangeReaderError::ContentRangeParser(_)
+                | AsyncHttpRangeReaderError::RangeMismatch { .. }
+                | AsyncHttpRangeReaderError::ResponseTooLong { .. }
+                | AsyncHttpRangeReaderError::ResponseTooShort { .. } => Some(Self::InvalidResponse),
+                _ => None,
+            };
+        }
+        if let Some(request) = as_reqwest_error(error) {
+            return Some(Self::from(request));
+        }
+        (error.is::<DistributionDownloadTimeout>() || error.is::<reqwest_middleware::Error>())
+            .then_some(Self::Network)
+    }
+}
+
+impl From<&reqwest::Error> for RequestFailureKind {
+    fn from(request: &reqwest::Error) -> Self {
+        if let Some(status) = request.status() {
+            return Self::HttpStatus(status);
+        }
+        // Reqwest reports a decode error both when the stream breaks and when the
+        // complete body is malformed (e.g., invalid JSON or gzip).
+        if request.is_decode()
+            && !request.is_timeout()
+            && find_source::<hyper::Error>(request).is_none()
+            && find_source::<h2::Error>(request).is_none()
+        {
+            return Self::InvalidResponse;
+        }
+        Self::Network
+    }
+}
+
+fn range_request_error(source: &std::io::Error) -> Option<&AsyncHttpRangeReaderError> {
+    source.get_ref()?.downcast_ref()
+}
+
+fn is_wheel_request_error(source: &std::io::Error) -> bool {
+    source.get_ref().is_some_and(|inner| {
+        inner.is::<AsyncHttpRangeReaderError>() || RequestFailureKind::from_error(inner).is_some()
+    })
+}
+
+/// Recover a request error held by a reader adapter, including shared errors from range reads.
+fn request_cause<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> &'a (dyn std::error::Error + 'static) {
+    if let Some(io) = error.downcast_ref::<std::io::Error>()
+        && let Some(inner) = io.get_ref()
+    {
+        return request_cause(inner);
+    }
+    if let Some(wheel) = error.downcast_ref::<WheelRequestError>() {
+        return request_cause(&wheel.0);
+    }
+    if let Some(wrapper) = error.downcast_ref::<WrappedReqwestError>() {
+        if let Some(reqwest) = wrapper.inner() {
+            return reqwest;
+        }
+        return request_cause(&wrapper.error);
+    }
+    let retry =
+        if let Some(reqwest_middleware::Error::Middleware(middleware)) = error.downcast_ref() {
+            if let Some(status) = middleware.downcast_ref::<InvalidHttpStatus>() {
+                return status;
+            }
+            middleware.downcast_ref()
+        } else {
+            error.downcast_ref()
+        };
+    if let Some(
+        reqwest_retry::RetryError::WithRetries { err, .. } | reqwest_retry::RetryError::Error(err),
+    ) = retry
+    {
+        return request_cause(err);
+    }
+    match error.downcast_ref::<AsyncHttpRangeReaderError>() {
+        Some(
+            AsyncHttpRangeReaderError::HttpError(inner)
+            | AsyncHttpRangeReaderError::TransportError(inner),
+        ) => request_cause(inner.as_ref()),
+        Some(AsyncHttpRangeReaderError::IoError(inner)) => request_cause(inner.as_ref()),
+        _ => error,
+    }
+}
+
+/// The range reader shares request errors across tasks, so we cannot strip the
+/// URL from the owned reqwest error. Render the underlying cause with a safe URL.
+pub struct WheelRequestError(std::io::Error);
+
+impl WheelRequestError {
+    fn status(&self) -> Option<http::StatusCode> {
+        as_reqwest_error(request_cause(&self.0))?.status()
+    }
+
+    pub(crate) fn retry_source(&self) -> &std::io::Error {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for WheelRequestError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        Display::fmt(self, f)
+    }
+}
+
+impl Display for WheelRequestError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        let cause = request_cause(&self.0);
+        if let Some(url) = as_reqwest_error(cause).and_then(reqwest::Error::url) {
+            let safe = SafeUrl::ref_cast(url).to_report_url();
+            return f.write_str(
+                &cause
+                    .to_string()
+                    .replace(url.as_str(), safe.as_url().as_str()),
+            );
+        }
+        Display::fmt(cause, f)
+    }
+}
+
+impl std::error::Error for WheelRequestError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        request_cause(&self.0).source()
+    }
+}
+
+/// A read timeout surfaced through an archive reader's I/O interface.
+#[derive(Debug, thiserror::Error)]
+#[error("Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: {}s).", .0.as_secs())]
+struct DistributionDownloadTimeout(Duration);
+
+/// Adapt a distribution response error for an I/O reader.
+pub fn distribution_read_error(error: reqwest::Error, read_timeout: Duration) -> std::io::Error {
+    if error.is_timeout() {
+        std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            DistributionDownloadTimeout(read_timeout),
+        )
+    } else {
+        std::io::Error::other(error)
+    }
+}
+
+pub(crate) fn as_reqwest_error<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a reqwest::Error> {
+    if let Some(wrapper) = error.downcast_ref::<WrappedReqwestError>() {
+        wrapper.inner()
+    } else if let Some(reqwest_middleware::Error::Reqwest(request)) = error.downcast_ref() {
+        Some(request)
+    } else {
+        error.downcast_ref()
+    }
+}
+
+/// Find the first source error of a specific type, including errors wrapped by [`std::io::Error`].
+///
+/// Inspired by <https://github.com/seanmonstar/reqwest/issues/1602#issuecomment-1220996681>
+/// See <https://github.com/hyperium/h2/issues/862>
+pub(crate) fn find_source<E: std::error::Error + 'static>(
+    orig: &dyn std::error::Error,
+) -> Option<&E> {
+    let mut cause = orig.source();
+    while let Some(err) = cause {
+        if let Some(concrete_err) = err.downcast_ref() {
+            return Some(concrete_err);
+        }
+        if let Some(io_err) = err.downcast_ref::<std::io::Error>()
+            && let Some(inner_err) = io_err.get_ref()
+        {
+            cause = Some(inner_err);
+            continue;
+        }
+        cause = err.source();
+    }
+    None
 }
 
 /// Handle the case with no internet by explicitly telling the user instead of showing an obscure
@@ -617,16 +907,30 @@ impl WrappedReqwestError {
             .is_some_and(|status| status == reqwest::StatusCode::NOT_FOUND)
     }
 
-    /// Create a new `WrappedReqwestError` with optional problem details
+    /// The number of retries in the retained middleware context.
+    pub fn retries(&self) -> u32 {
+        middleware_retries(&self.error).unwrap_or_default()
+    }
+
+    /// Keep the middleware retry context when the caller reports the request error directly.
+    pub fn with_retry_context(mut error: reqwest_middleware::Error) -> Self {
+        Self::redact_error_url(&mut error);
+        Self {
+            error,
+            context: None,
+        }
+    }
+
+    /// Create a new `WrappedReqwestError` with optional problem details.
     pub fn with_problem_details(
         error: reqwest_middleware::Error,
         problem_details: Option<ProblemDetails>,
     ) -> Self {
         Self {
-            error: Self::filter_retries_from_error(error),
             context: problem_details
                 .map(WrappedReqwestErrorContext::ProblemDetails)
                 .map(Box::new),
+            ..Self::with_retry_context(Self::filter_retries_from_error(error))
         }
     }
 
@@ -666,6 +970,39 @@ impl WrappedReqwestError {
                 }
             }
             error @ reqwest_middleware::Error::Reqwest(_) => error,
+        }
+    }
+
+    /// Remove credentials, queries and fragments from the URLs carried by request errors.
+    /// The error's status and source chain remain available to retry and diagnosis code.
+    pub(crate) fn redact_error_url(error: &mut reqwest_middleware::Error) {
+        match error {
+            reqwest_middleware::Error::Reqwest(error) => Self::redact_reqwest_url(error),
+            reqwest_middleware::Error::Middleware(error) => Self::redact_middleware_url(error),
+        }
+    }
+
+    /// Remove credentials, queries and fragments from a middleware-wrapped request URL.
+    fn redact_middleware_url(error: &mut anyhow::Error) {
+        if let Some(error) = error.downcast_mut::<reqwest::Error>() {
+            Self::redact_reqwest_url(error);
+        } else if let Some(error) = error.downcast_mut::<reqwest_middleware::Error>() {
+            Self::redact_error_url(error);
+        } else if let Some(
+            reqwest_retry::RetryError::WithRetries { err, .. }
+            | reqwest_retry::RetryError::Error(err),
+        ) = error.downcast_mut::<reqwest_retry::RetryError>()
+        {
+            Self::redact_error_url(err);
+        }
+    }
+
+    pub(crate) fn redact_reqwest_url(error: &mut reqwest::Error) {
+        if let Some(url) = error.url_mut() {
+            *url = SafeUrl::ref_cast(url)
+                .to_report_url()
+                .into_url()
+                .into_unsafe_url();
         }
     }
 
@@ -733,20 +1070,13 @@ impl WrappedReqwestError {
 
 impl From<reqwest::Error> for WrappedReqwestError {
     fn from(error: reqwest::Error) -> Self {
-        Self {
-            // No need to filter retries as this error does not have retries.
-            error: error.into(),
-            context: None,
-        }
+        Self::from(reqwest_middleware::Error::from(error))
     }
 }
 
 impl From<reqwest_middleware::Error> for WrappedReqwestError {
     fn from(error: reqwest_middleware::Error) -> Self {
-        Self {
-            error: Self::filter_retries_from_error(error),
-            context: None,
-        }
+        Self::with_problem_details(error, None)
     }
 }
 
@@ -798,7 +1128,159 @@ impl std::error::Error for WrappedReqwestError {
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error as _;
+
+    use anyhow::Context;
+    use reqwest::{ResponseBuilderExt, StatusCode};
+    use reqwest_retry::Retryable;
+
     use super::*;
+    use crate::retryable_on_request_failure;
+
+    #[tokio::test]
+    #[tracing_test::traced_test]
+    async fn problem_details_body_read_error_redacts_url() -> anyhow::Result<()> {
+        let body = reqwest::Body::wrap_stream(futures::stream::iter([
+            Ok(&b"{"[..]),
+            Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof)),
+        ]));
+        let response = http::Response::builder()
+            .status(StatusCode::FORBIDDEN)
+            .header(reqwest::header::CONTENT_TYPE, "application/problem+json")
+            .url("https://example.com/denied?token=private-token#private-fragment".parse()?)
+            .body(body)?
+            .into();
+        assert!(ProblemDetails::try_from_response(response).await.is_none());
+        assert!(logs_contain(
+            "Failed to read response body for problem details: error decoding response body for url (https://example.com/denied)"
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn wrapped_reqwest_error_redacts_url() -> anyhow::Result<()> {
+        let response = reqwest::Response::from(
+            http::Response::builder()
+                .status(StatusCode::FORBIDDEN)
+                .url("https://user:fake-password@example.com/archive?X-Amz-Signature=fake-signature&token=fake-token#fake-fragment".parse()?)
+                .body("")?,
+        );
+        let error = WrappedReqwestError::from(response.error_for_status().expect_err("HTTP 403"));
+
+        assert!(error.is_status());
+        assert_eq!(error.status(), Some(StatusCode::FORBIDDEN));
+        assert!(retryable_on_request_failure(&error).is_none());
+        assert!(error.source().is_none());
+        insta::assert_snapshot!(error, @"HTTP status client error (403 Forbidden) for url (https://example.com/archive)");
+        insta::assert_debug_snapshot!(error, @r#"
+        WrappedReqwestError {
+            error: Reqwest(
+                reqwest::Error {
+                    kind: Status(
+                        403,
+                        None,
+                    ),
+                    url: "https://example.com/archive",
+                },
+            ),
+            context: None,
+        }
+        "#);
+        Ok(())
+    }
+
+    #[test]
+    fn wrapped_reqwest_error_redacts_context_chain() -> anyhow::Result<()> {
+        let response = reqwest::Response::from(
+            http::Response::builder()
+                .status(StatusCode::SERVICE_UNAVAILABLE)
+                .url(
+                    "https://fake-token@example.com/archive?sig=fake-signature&safe=value"
+                        .parse()?,
+                )
+                .body("")?,
+        );
+        let error = response.error_for_status().expect_err("HTTP 503");
+        let error = reqwest_middleware::Error::Middleware(
+            anyhow::Error::new(error).context("Downloading archive"),
+        );
+        let error = WrappedReqwestError::from(reqwest_middleware::Error::Middleware(
+            anyhow::Error::new(error).context("Installing Python"),
+        ));
+
+        assert_eq!(
+            error.inner().and_then(reqwest::Error::status),
+            Some(StatusCode::SERVICE_UNAVAILABLE)
+        );
+        assert!(retryable_on_request_failure(&error) == Some(Retryable::Transient));
+        assert!(
+            error
+                .source()
+                .context("middleware error source")?
+                .downcast_ref::<reqwest_middleware::Error>()
+                .context("middleware error")?
+                .source()
+                .context("request error source")?
+                .is::<reqwest::Error>()
+        );
+        insta::assert_snapshot!(format!("{:#}", anyhow::Error::new(error)), @"Installing Python: Downloading archive: HTTP status server error (503 Service Unavailable) for url (https://example.com/archive)");
+        Ok(())
+    }
+
+    #[test]
+    fn wrapped_reqwest_error_redacts_problem_details_source() -> anyhow::Result<()> {
+        let response = reqwest::Response::from(
+            http::Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .url("https://example.com/archive?X-Amz-Credential=fake-credential".parse()?)
+                .body("")?,
+        );
+        let error = reqwest_middleware::Error::middleware(reqwest_retry::RetryError::WithRetries {
+            retries: 2,
+            err: response.error_for_status().expect_err("HTTP 404").into(),
+        });
+        let error = WrappedReqwestError::with_problem_details(
+            error,
+            Some(serde_json::from_str(r#"{"title": "Archive unavailable"}"#)?),
+        );
+
+        assert!(error.is_user_failure());
+        assert!(error.is_status());
+        assert_eq!(error.status(), Some(StatusCode::NOT_FOUND));
+        assert!(retryable_on_request_failure(&error).is_none());
+        assert!(
+            error
+                .source()
+                .context("request error source")?
+                .is::<reqwest_middleware::Error>()
+        );
+        insta::assert_snapshot!(format!("{:#}", anyhow::Error::new(error)), @"Server message: Archive unavailable: HTTP status client error (404 Not Found) for url (https://example.com/archive)");
+        Ok(())
+    }
+
+    /// Retry decisions inspect the original cause behind the redacted error.
+    #[test]
+    fn wheel_request_retains_middleware_retry_cause() -> anyhow::Result<()> {
+        let status = http::StatusCode::SERVICE_UNAVAILABLE;
+        let response: Response = http::Response::builder().status(status).body("")?.into();
+        let retry = reqwest_retry::RetryError::WithRetries {
+            retries: 1,
+            err: response
+                .error_for_status()
+                .expect_err("unsuccessful status")
+                .into(),
+        };
+        let source = std::io::Error::other(reqwest_middleware::Error::middleware(retry));
+        let error = WheelRequestError(std::io::Error::other(AsyncHttpRangeReaderError::from(
+            source,
+        )));
+        assert_eq!(error.status(), Some(status));
+        assert!(matches!(
+            crate::retry::retryable_on_request_failure(&error),
+            Some(reqwest_retry::Retryable::Transient)
+        ));
+        Ok(())
+    }
 
     #[test]
     fn test_problem_details_parsing() {

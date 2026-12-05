@@ -29,7 +29,6 @@ use uv_distribution_types::{
     BuiltDist, DerivationChain, Dist, DistErrorKind, Identifier, IndexCapabilities, IndexLocations,
     IndexMetadata, IndexUrl, InstalledDist, Name, RemoteSource, RequestedDist, Requirement,
     RequiresPython, ResolutionRecorder, ResolvedDist, SourceDist, VariantsJsonContent,
-    VersionOrUrlRef,
 };
 use uv_git::GitResolver;
 use uv_normalize::PackageName;
@@ -312,6 +311,10 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
 
     /// Resolve a set of requirements into a set of pinned versions.
     pub async fn resolve(self) -> Result<ResolverOutput, ResolveError> {
+        if let Some(reporter) = self.state.reporter.as_ref() {
+            reporter.on_start();
+        }
+
         let state = Arc::new(self.state);
         let provider = Arc::new(self.provider);
 
@@ -341,9 +344,10 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
         let resolve_fut = async move { rx.await.map_err(|_| ResolveError::ChannelClosed) };
 
         // Wait for both to complete.
-        let ((), resolution) = tokio::try_join!(requests_fut, resolve_fut)?;
+        let resolution =
+            tokio::try_join!(requests_fut, resolve_fut).and_then(|((), resolution)| resolution);
 
-        state.on_complete();
+        state.on_complete(resolution.is_ok());
         resolution
     }
 }
@@ -692,7 +696,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
                 state.prefetcher.version_tried(next_package, &version);
 
-                self.on_progress(next_package, &version);
+                self.on_progress(next_package, &version, source);
 
                 if state
                     .added_dependencies
@@ -2371,7 +2375,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     )
                     .boxed_local()
                     .await
-                    .map_err(ResolveError::Client)?;
+                    .map_err(|err| {
+                        ResolveError::Client(err.with_package(variants_json.filename.name.clone()))
+                    })?;
                 let response = match response {
                     VariantsJsonResponse::Found(contents) => {
                         VariantsJsonContent::from_slice(&contents).map_err(|source| {
@@ -2396,7 +2402,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     .get_package_versions(&package_name, index.as_ref())
                     .boxed_local()
                     .await
-                    .map_err(ResolveError::Client)?;
+                    .map_err(|err| ResolveError::Client(err.with_package(package_name.clone())))?;
 
                 Ok(Some(Response::Package(
                     package_name,
@@ -2821,7 +2827,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         )))
     }
 
-    fn on_progress(&self, package: &PubGrubPackage, version: &Version) {
+    fn on_progress(&self, package: &PubGrubPackage, version: &Version, source: PackageSource<'_>) {
         if let Some(reporter) = self.reporter.as_ref() {
             match &**package {
                 PubGrubPackageInner::Root(_) => {}
@@ -2831,15 +2837,19 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 PubGrubPackageInner::Extra { .. } => {}
                 PubGrubPackageInner::Group { .. } => {}
                 PubGrubPackageInner::Package { name, .. } => {
-                    reporter.on_progress(name, &VersionOrUrlRef::Version(version));
+                    let url = match source {
+                        PackageSource::Url(url) => Some(&url.verbatim),
+                        PackageSource::Registry(_) => None,
+                    };
+                    reporter.on_progress(name, version, url);
                 }
             }
         }
     }
 
-    fn on_complete(&self) {
+    fn on_complete(&self, success: bool) {
         if let Some(reporter) = self.reporter.as_ref() {
-            reporter.on_complete();
+            reporter.on_complete(success);
         }
     }
 }

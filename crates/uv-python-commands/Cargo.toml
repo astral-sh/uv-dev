@@ -33,6 +33,7 @@ uv-platform-tags = { workspace = true }
 uv-preview = { workspace = true }
 uv-python-discovery = { workspace = true }
 uv-scripts = { workspace = true }
+uv-redacted = { workspace = true }
 uv-settings = { workspace = true }
 uv-shell = { workspace = true }
 uv-trampoline-builder = { workspace = true }
@@ -47,8 +48,12 @@ indexmap = { workspace = true }
 itertools = { workspace = true }
 owo-colors = { workspace = true }
 rustc-hash = { workspace = true }
+schemars = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
+
+[features]
+schemars = ["dep:schemars", "uv-command-support/schemars"]

@@ -107,6 +107,7 @@ pub struct ParseError<E> {
 
 #[derive(Debug)]
 struct MappedMessage {
+    offset: usize,
     span: Range<usize>,
     message: Box<str>,
 }
@@ -121,17 +122,23 @@ impl<E> ParseError<E> {
         }
     }
 
-    /// Retain the masked parser message and its location in the source snapshot.
+    /// Retain the masked parser message and its span in a source snapshot.
+    /// The snapshot starts at byte `offset` of the original file.
     pub fn new_with_span(
         error: E,
         document: SourceFile,
+        offset: usize,
         span: Range<usize>,
         message: Box<str>,
     ) -> Self {
         Self {
             error: Box::new(error),
             document: Some(document),
-            mapped: Some(Box::new(MappedMessage { span, message })),
+            mapped: Some(Box::new(MappedMessage {
+                offset,
+                span,
+                message,
+            })),
         }
     }
 
@@ -148,6 +155,14 @@ impl<E> ParseError<E> {
         } else {
             diagnostic_for_span(message, span, document)
         }
+    }
+
+    /// The mapped byte range in the original file, when the parser read extracted content.
+    pub fn mapped_span(&self) -> Option<Range<usize>> {
+        let mapped = self.mapped.as_ref()?;
+        let start = mapped.offset.checked_add(mapped.span.start)?;
+        let end = mapped.offset.checked_add(mapped.span.end)?;
+        Some(start..end)
     }
 
     /// The original parser error.

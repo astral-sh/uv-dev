@@ -34,13 +34,13 @@ use uv_distribution_filename::{
 };
 use uv_distribution_types::{
     ArchiveHashPolicy, BuiltDist, CanonicalFileLocation, DependencyMetadata, DirectUrlBuiltDist,
-    DirectUrlSourceDist, DirectorySourceDist, Dist, ExcludeNewerOverride, ExcludeNewerSpan,
-    ExcludeNewerValue, FirstParty, GitDirectorySourceDist, GitPathBuiltDist, GitPathSourceDist,
-    HashValidation, Identifier, IndexLocations, IndexMetadata, IndexUrl, MetadataHashPolicy,
-    MinimumLibcVersion, Name, NameRequirementSpecification, PYPI_URL, PathBuiltDist,
-    PathSourceDist, RegistryBuiltDist, RegistryBuiltWheel, RegistrySourceDist, RemoteSource,
-    Requirement, RequirementSource, RequiresPython, ResolvedDist, SimplifiedMarkerTree,
-    StaticMetadata, ToUrlError, UrlString, VersionId,
+    DirectUrlSourceDist, DirectorySourceDist, Dist, DistributionMetadata as _,
+    ExcludeNewerOverride, ExcludeNewerSpan, ExcludeNewerValue, FirstParty, GitDirectorySourceDist,
+    GitPathBuiltDist, GitPathSourceDist, HashValidation, Identifier, IndexLocations, IndexMetadata,
+    IndexUrl, MetadataHashPolicy, MinimumLibcVersion, Name, NameRequirementSpecification, PYPI_URL,
+    PathBuiltDist, PathSourceDist, RegistryBuiltDist, RegistryBuiltWheel, RegistrySourceDist,
+    RemoteSource, Requirement, RequirementReport, RequirementSource, RequiresPython, ResolvedDist,
+    SimplifiedMarkerTree, StaticMetadata, ToUrlError, UrlString, VersionId, VersionOrUrlRef,
 };
 use uv_errors::{Hinted, Hints};
 use uv_fs::{PortablePath, PortablePathBuf, Simplified, normalize_path, try_relative_to_if};
@@ -75,11 +75,12 @@ use uv_workspace::{Editability, WorkspaceCache, WorkspaceMember};
 pub use crate::lock::deserialize::Error as CanonicalLockError;
 pub use crate::lock::export::RequirementsTxtExport;
 pub use crate::lock::export::{
-    Metadata, PylockToml, PylockTomlError, PylockTomlErrorKind, PythonReport, cyclonedx_json,
+    EnvironmentReport, Metadata, PylockToml, PylockTomlError, PylockTomlErrorKind, PythonReport,
+    cyclonedx_json,
 };
 pub use crate::lock::hash_error::LockHashError;
 use crate::lock::inputs::ManifestFilter;
-pub use crate::lock::installable::{Installable, InstallableRootKind};
+pub use crate::lock::installable::{Installable, InstallableRootKind, LockedResolution};
 pub use crate::lock::map::PackageMap;
 pub use crate::lock::tree::{TreeDisplay, TreeJsonTarget};
 
@@ -3350,6 +3351,156 @@ impl Lock {
             .is_some_and(|&index| self.package(index).id == package.id)
     }
 
+    /// Workspace members that may declare a missing display location for a local dependency.
+    pub fn members_with_unlabeled_file_dependencies(
+        &self,
+    ) -> impl Iterator<Item = (&PackageName, &Path)> {
+        self.workspace_packages().filter_map(|member| {
+            let path = member.id.source.as_source_tree()?;
+            member
+                .all_dependencies()
+                .any(|dependency| {
+                    let package = self.package(dependency.index);
+                    package.needs_file_url() && !self.is_workspace_member(package)
+                })
+                .then_some((member.name(), path))
+        })
+    }
+
+    /// Fill missing report locations on a reused lock from declarations that identify
+    /// the same file. A path alone cannot distinguish a query from an encoded question
+    /// mark in a filename. A declaration in the lock or target can supply that distinction.
+    pub fn restore_file_urls(
+        &mut self,
+        root: &Path,
+        dependency_metadata: &DependencyMetadata,
+        declarations: impl FnOnce() -> Vec<Requirement>,
+    ) {
+        #[derive(PartialEq, Eq, Hash)]
+        enum Location {
+            Path(PathBuf),
+            Git(SmallString, GitSourceKind),
+        }
+
+        let path_key = |path: &Path| Location::Path(normalize_path(root.join(path)).into_owned());
+        // A path dependency inside a checkout shares the repository and
+        // requested reference. The lock URL encodes its own selectors in
+        // the query and the resolved commit in the fragment.
+        let git_key = |url: &str, kind: GitSourceKind| {
+            let repository = url.split_once(['?', '#']).map_or(url, |(prefix, _)| prefix);
+            Location::Git(SmallString::from(repository), kind)
+        };
+        let requirement_key = |requirement: &Requirement| match &requirement.source {
+            RequirementSource::Path { install_path, .. }
+            | RequirementSource::Directory { install_path, .. } => Some(path_key(install_path)),
+            RequirementSource::GitDirectory { git, .. }
+            | RequirementSource::GitPath { git, .. }
+                if git.url().scheme() == "file" =>
+            {
+                Some(git_key(git.url().as_str(), git.reference().clone().into()))
+            }
+            _ => None,
+        };
+        let restore_constraints = self.manifest.build_constraints.iter().any(|spec| {
+            spec.requirement.source.file_url_reference().is_none()
+                && requirement_key(&spec.requirement).is_some()
+        });
+        if !restore_constraints && !self.packages.iter().any(Package::needs_file_url) {
+            return;
+        }
+        let mut declarations = declarations();
+        // Configured metadata can supply a transitive URL even when the lock
+        // omits package requirements. Select the entry for the locked version.
+        declarations.extend(self.packages.iter().flat_map(|package| {
+            dependency_metadata.local_requirements(package.name(), package.version())
+        }));
+        let requirements = self
+            .manifest
+            .requirements
+            .iter()
+            .chain(self.manifest.dependency_groups.values().flatten())
+            .chain(self.manifest.constraints.iter())
+            .chain(
+                self.manifest
+                    .build_constraints
+                    .iter()
+                    .map(|spec| &spec.requirement),
+            )
+            .chain(
+                self.manifest
+                    .overrides
+                    .iter()
+                    .flat_map(Override::requirements),
+            )
+            .chain(&declarations);
+        let requirement_location = |requirement: &Requirement| {
+            let label = requirement.source.file_url_reference()?;
+            Some((requirement_key(requirement)?, SmallString::from(label)))
+        };
+        let stored_locations = self.packages.iter().flat_map(|package| {
+            // A lock written without metadata can record the location on the
+            // parent package alone. Its path dependencies share the checkout.
+            let repository = match (&package.id.source, &package.file_url) {
+                (Source::Git(url, git), Some(label)) => {
+                    Some((git_key(url.as_ref(), git.kind.clone()), label.clone()))
+                }
+                _ => None,
+            };
+            let declared = package
+                .metadata
+                .requires_dist
+                .iter()
+                .chain(package.metadata.dependency_groups.values().flatten())
+                .filter_map(requirement_location);
+            repository.into_iter().chain(declared)
+        });
+        let mut references = FxHashMap::default();
+        for (key, label) in requirements
+            .filter_map(requirement_location)
+            .chain(stored_locations)
+        {
+            // Distinct declarations can resolve to the same source.
+            references
+                .entry(key)
+                .and_modify(|stored: &mut SmallString| {
+                    if *stored != label {
+                        *stored = SmallString::from(uv_pep508::HIDDEN_FILE_URL);
+                    }
+                })
+                .or_insert(label);
+        }
+        if references.is_empty() {
+            return;
+        }
+        // Frozen builds use the recorded constraints, including their hashes and markers.
+        if restore_constraints {
+            for mut spec in std::mem::take(&mut self.manifest.build_constraints) {
+                if let Some(key) = requirement_key(&spec.requirement)
+                    && let Some(reference) = references.get(&key)
+                {
+                    spec.requirement
+                        .source
+                        .restore_file_url_reference(reference.as_ref());
+                }
+                self.manifest.build_constraints.insert(spec);
+            }
+        }
+        for package in &mut self.packages {
+            if package.file_url.is_some() {
+                continue;
+            }
+            let key = match &package.id.source {
+                Source::Path(path)
+                | Source::Directory(path)
+                | Source::Editable(path)
+                | Source::Virtual(path) => path_key(path),
+                Source::Git(url, source) => git_key(url.as_ref(), source.kind.clone()),
+                Source::Registry(_) | Source::Direct(..) => continue,
+            };
+            package.file_url = references.get(&key).cloned();
+        }
+    }
+
     /// Return the workspace packages, including the implicit single-project root.
     fn workspace_packages(&self) -> impl Iterator<Item = &Package> {
         self.workspace_members
@@ -3971,6 +4122,16 @@ impl Lock {
         self.members().contains(&package.id.name) || package.id.source.is_implicit_root()
     }
 
+    /// Find the unique locked package matching a discovered workspace member.
+    pub fn find_workspace_member(
+        &self,
+        name: &PackageName,
+    ) -> Result<&Package, LockSatisfactionError> {
+        self.find_by_name(name)
+            .map_err(|_| LockSatisfactionError::AmbiguousRoot(name.clone()))?
+            .ok_or_else(|| LockSatisfactionError::MissingRoot(name.clone()))
+    }
+
     /// Returns the package with the given name. If there are multiple
     /// matching packages, then an error is returned. If there are no
     /// matching packages, then `Ok(None)` is returned.
@@ -4501,14 +4662,9 @@ impl Lock {
         // Validate that the member sources have not changed (e.g., that they've switched from
         // virtual to non-virtual or vice versa).
         for (name, member) in packages {
-            let source = match self.find_by_name(name) {
-                Ok(Some(package)) => Some(package),
-                Ok(None) => {
-                    return Ok(LockSatisfaction::Mismatch(
-                        LockSatisfactionError::MissingRoot(name.clone()),
-                    ));
-                }
-                Err(_) => None,
+            let root = match self.find_workspace_member(name) {
+                Ok(root) => root,
+                Err(reason) => return Ok(LockSatisfaction::Mismatch(reason)),
             };
 
             // Determine whether the member was required by any other member.
@@ -4518,9 +4674,8 @@ impl Lock {
 
             // Verify that the member is virtual (or not).
             let expected_virtual = !member.pyproject_toml().is_package(!is_required_member);
-            let actual_virtual =
-                source.map(|package| matches!(package.id.source, Source::Virtual(..)));
-            if actual_virtual != Some(expected_virtual) {
+            let actual_virtual = matches!(root.id.source, Source::Virtual(..));
+            if actual_virtual != expected_virtual {
                 return Ok(LockSatisfaction::Mismatch(if expected_virtual {
                     LockSatisfactionError::ExpectedVirtual(name.clone())
                 } else {
@@ -4534,14 +4689,18 @@ impl Lock {
             } else {
                 editability.unwrap_or(true)
             };
-            let actual_editable =
-                source.map(|package| matches!(package.id.source, Source::Editable(..)));
-            if actual_editable != Some(expected_editable) {
+            let actual_editable = matches!(root.id.source, Source::Editable(..));
+            if actual_editable != expected_editable {
                 return Ok(LockSatisfaction::Mismatch(if expected_editable {
                     LockSatisfactionError::ExpectedEditable(name.clone())
                 } else {
                     LockSatisfactionError::UnexpectedEditable(name.clone())
                 }));
+            }
+
+            let package_index = self.by_id[&root.id];
+            if seen.insert(package_index) {
+                queue.push_back(package_index);
             }
         }
 
@@ -4812,25 +4971,6 @@ impl Lock {
                 })
                 .collect::<BTreeSet<_>>()
         });
-
-        // Add the workspace packages to the queue.
-        for root_name in packages.keys() {
-            let root = self
-                .find_by_name(root_name)
-                .expect("found too many packages matching root");
-
-            let Some(root) = root else {
-                // The package is not in the lockfile, so it can't be satisfied.
-                return Ok(LockSatisfaction::Mismatch(
-                    LockSatisfactionError::MissingRoot(root_name.clone()),
-                ));
-            };
-
-            let package_index = self.by_id[&root.id];
-            if seen.insert(package_index) {
-                queue.push_back(package_index);
-            }
-        }
 
         // Add requirements attached directly to the target root (e.g., PEP 723 requirements or
         // dependency groups in workspaces without a `[project]` table).
@@ -6482,10 +6622,10 @@ pub enum LockSatisfactionError {
     )]
     MismatchedVersion(PackageName, Version, Version),
     /// The lockfile uses a different set of requirements.
-    #[error("Requirements {}", set_difference(.0, .1))]
+    #[error("Requirements {}", formatted_set_difference(.0, .1, requirement_label))]
     MismatchedRequirements(BTreeSet<Requirement>, BTreeSet<Requirement>),
     /// The lockfile uses a different set of constraints.
-    #[error("Constraints {}", set_difference(.0, .1))]
+    #[error("Constraints {}", formatted_set_difference(.0, .1, requirement_label))]
     MismatchedConstraints(BTreeSet<Requirement>, BTreeSet<Requirement>),
     /// The lockfile uses a different set of overrides.
     #[error("Dependency overrides {}", override_difference(.0, .1))]
@@ -6514,6 +6654,9 @@ pub enum LockSatisfactionError {
     /// The lockfile is missing a workspace member.
     #[error("Workspace member `{name}` is missing from the lockfile", name = .0.cyan())]
     MissingRoot(PackageName),
+    /// Multiple locked packages match a workspace member.
+    #[error("Multiple locked packages match workspace member `{name}`", name = .0.cyan())]
+    AmbiguousRoot(PackageName),
     /// The lockfile referenced a remote index that was not provided
     #[error(
         "The index for locked package `{package}` is no longer configured: {index}",
@@ -6532,7 +6675,7 @@ pub enum LockSatisfactionError {
     #[error(
         "Requirements for `{}` {}",
         package_label(.0, .1.as_ref()).cyan(),
-        set_difference(.2, .3),
+        formatted_set_difference(.2, .3, requirement_label),
     )]
     MismatchedPackageRequirements(
         PackageName,
@@ -6613,24 +6756,31 @@ impl Debug for DependencySelectionConflict {
     }
 }
 
+fn requirement_label(requirement: &Requirement) -> String {
+    RequirementReport::from(requirement).to_string()
+}
+
 fn override_difference(
     requested: &BTreeSet<Override<Requirement>>,
     locked: &BTreeSet<Override<Requirement>>,
 ) -> String {
     formatted_set_difference(requested, locked, |item| match item {
-        Override::Requirement(requirement) => requirement.to_string(),
-        Override::Package(package) if package.dependencies.is_empty() => {
-            format!("{}: []", package.package.name())
+        Override::Requirement(requirement) => requirement_label(requirement),
+        Override::Package(package) => {
+            let parent = package_label(package.package.name(), package.package.version());
+            if package.dependencies.is_empty() {
+                format!("{parent}: []")
+            } else {
+                format!(
+                    "{parent}: {}",
+                    package
+                        .dependencies
+                        .iter()
+                        .map(requirement_label)
+                        .join(", ")
+                )
+            }
         }
-        Override::Package(package) => format!(
-            "{}: {}",
-            package.package.name(),
-            package
-                .dependencies
-                .iter()
-                .map(ToString::to_string)
-                .join(", ")
-        ),
     })
 }
 
@@ -6681,11 +6831,11 @@ fn build_constraint_difference(
     locked: &BTreeSet<NameRequirementSpecification>,
 ) -> String {
     formatted_set_difference(requested, locked, |item| {
-        if item.hashes.is_empty() {
-            item.requirement.to_string()
-        } else {
-            format!("{} ({})", item.requirement, item.hashes.join(", "))
+        let mut label = requirement_label(&item.requirement);
+        if !item.hashes.is_empty() {
+            let _ = write!(label, " ({})", item.hashes.join(", "));
         }
+        label
     })
 }
 
@@ -6828,21 +6978,28 @@ fn default_groups(groups: &DefaultGroups) -> String {
 }
 
 fn remote_index_label(index: &UrlString) -> String {
-    index
-        .to_url()
-        .map_or_else(|_| "invalid URL".to_string(), |url| format!("<{url}>"))
+    index.to_url().map_or_else(
+        |_| "invalid URL".to_string(),
+        |url| format!("<{}>", url.into_report_url()),
+    )
 }
 
 fn package_label(name: &PackageName, version: Option<&Version>) -> String {
     version.map_or_else(|| name.to_string(), |version| format!("{name}=={version}"))
 }
 
-/// Use [`SafeUrl`]'s credential redaction and omit URL queries from conflict diagnostics.
+/// Identify remote selections by their location and parsed source metadata.
 fn selection_label(id: &PackageId) -> String {
-    let url = match &id.source {
-        Source::Registry(RegistrySource::Url(url))
-        | Source::Direct(url, _)
-        | Source::Git(url, _) => url,
+    let (url, fragment) = match &id.source {
+        Source::Registry(RegistrySource::Url(url)) => (url, None),
+        Source::Direct(url, source) => (
+            url,
+            source
+                .subdirectory
+                .as_deref()
+                .map(|path| format!("subdirectory={}", PortablePath::from(path))),
+        ),
+        Source::Git(url, source) => (url, Some(source.precise.to_string())),
         Source::Registry(RegistrySource::Path(_))
         | Source::Path(_)
         | Source::Directory(_)
@@ -6851,10 +7008,11 @@ fn selection_label(id: &PackageId) -> String {
     };
     let name = package_label(&id.name, id.version.as_ref());
     let kind = id.source.name();
-    let Ok(mut url) = url.to_url() else {
+    let Ok(url) = url.to_url() else {
         return format!("{name} @ {kind}");
     };
-    url.set_query(None);
+    let mut url = url.into_report_url().into_url();
+    url.set_fragment(fragment.as_deref());
     format!("{name} @ {kind}+{url}")
 }
 
@@ -7269,6 +7427,8 @@ fn check_preview_features(features: &BTreeSet<String>) -> Result<(), PreviewRequ
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Package {
     id: PackageId,
+    /// A sanitized file URL relative to the operational path in the package ID.
+    file_url: Option<SmallString>,
     sdist: Option<SourceDist>,
     wheels: Vec<Wheel>,
     /// If there are multiple versions or sources for the same package name, we add the markers of
@@ -7325,6 +7485,17 @@ impl Package {
         Some(origins.find(&path)?.label(&path))
     }
 
+    fn needs_file_url(&self) -> bool {
+        self.file_url.is_none()
+            && self.id.source.is_file_source()
+            && !self.id.source.is_implicit_root()
+    }
+
+    /// Attach the protected display location to a reconstructed source URL.
+    fn with_file_url(&self, url: VerbatimUrl) -> VerbatimUrl {
+        url.with_file_url_reference(self.file_url.as_ref().map(ToString::to_string))
+    }
+
     pub fn is_from_pypi_registry(&self) -> bool {
         self.id.source.is_pypi_registry()
     }
@@ -7338,6 +7509,10 @@ impl Package {
         wheel_marker: &UniversalMarker,
     ) -> Result<Self, LockError> {
         let id = PackageId::from_annotated_dist(annotated_dist, root)?;
+        let file_url = match annotated_dist.dist.version_or_url() {
+            VersionOrUrlRef::Url(url) => url.file_url_reference().map(SmallString::from),
+            VersionOrUrlRef::Version(_) => None,
+        };
         let sdist = SourceDist::from_annotated_dist(&id, annotated_dist, index_locations)?;
         let wheels = Wheel::from_annotated_dist(
             annotated_dist,
@@ -7353,6 +7528,7 @@ impl Package {
         };
         Ok(Self {
             id,
+            file_url,
             sdist,
             wheels,
             fork_markers,
@@ -7503,7 +7679,7 @@ impl Package {
                             filename,
                             git: Box::new(git_url),
                             install_path: install_path.clone(),
-                            url: VerbatimUrl::from_url(url),
+                            url: self.with_file_url(VerbatimUrl::from_url(url)),
                         };
                         let built_dist = BuiltDist::GitPath(git_dist);
                         Dist::Built(built_dist)
@@ -7577,11 +7753,12 @@ impl Package {
         path: &Path,
         origins: Option<&DirectoryOrigins>,
     ) -> Result<VerbatimUrl, LockError> {
-        let mut url =
+        let url =
             VerbatimUrl::from_normalized_path(path).map_err(|err| LockErrorKind::VerbatimUrl {
                 id: self.id.clone(),
                 err,
             })?;
+        let mut url = self.with_file_url(url);
         if let Some(origin) = origins.and_then(|origins| origins.find(path)) {
             url.inherit_directory_origin(&origin);
         }
@@ -7720,7 +7897,7 @@ impl Package {
 
                     let git_dist = GitPathSourceDist {
                         name: self.id.name.clone(),
-                        url: VerbatimUrl::from_url(url),
+                        url: self.with_file_url(VerbatimUrl::from_url(url)),
                         git: Box::new(git_url),
                         install_path: install_path.clone(),
                         ext,
@@ -7735,7 +7912,7 @@ impl Package {
 
                     let git_dist = GitDirectorySourceDist {
                         name: self.id.name.clone(),
-                        url: VerbatimUrl::from_url(url),
+                        url: self.with_file_url(VerbatimUrl::from_url(url)),
                         git: Box::new(git_url),
                         subdirectory: git.subdirectory.clone(),
                     };
@@ -8116,6 +8293,7 @@ fn absolute_path(workspace_root: &Path, path: &Path) -> Result<PathBuf, LockErro
 struct PackageWire {
     #[serde(flatten)]
     id: PackageId,
+    file_url: Option<SmallString>,
     #[serde(default)]
     metadata: PackageMetadata,
     #[serde(default)]
@@ -8284,6 +8462,7 @@ impl PackageWire {
 
         Ok(Package {
             id: self.id,
+            file_url: self.file_url,
             metadata: self.metadata,
             default_groups: self.default_groups,
             group_requires_python: self.group_requires_python,
@@ -8834,6 +9013,11 @@ impl Source {
             | Self::Virtual(path) => Some(path),
             Self::Registry(_) | Self::Git(..) | Self::Direct(..) => None,
         }
+    }
+
+    /// Whether the locked source can have a protected file URL.
+    fn is_file_source(&self) -> bool {
+        self.is_local() || matches!(self, Self::Git(url, _) if url.as_ref().starts_with("file:"))
     }
 
     /// Check if a package is local by examining its source.
@@ -10163,6 +10347,14 @@ fn normalize_url(mut url: SafeUrl) -> UrlString {
     UrlString::from(url)
 }
 
+/// Distribution formats disabled for a locked package that cannot be installed.
+#[derive(Debug, Clone, Copy)]
+pub enum DisabledFormats {
+    Source,
+    Binary,
+    Both,
+}
+
 #[derive(Debug)]
 pub struct LockError {
     kind: Box<LockErrorKind>,
@@ -10215,9 +10407,21 @@ impl LockError {
     /// Returns true if the [`LockError`] is caused by disabled builds.
     pub fn is_no_build(&self) -> bool {
         matches!(
-            &*self.kind,
-            LockErrorKind::NoBuild { .. } | LockErrorKind::NoBinaryNoBuild { .. }
+            self.disabled_formats(),
+            Some((_, DisabledFormats::Source | DisabledFormats::Both))
         )
+    }
+
+    /// Identify the package and policy that prevented installation from the lockfile.
+    pub fn disabled_formats(&self) -> Option<(&PackageName, DisabledFormats)> {
+        match &*self.kind {
+            LockErrorKind::NoBuild { id } => Some((&id.id.name, DisabledFormats::Source)),
+            LockErrorKind::NoBinary { id } | LockErrorKind::NoBinaryWheelOnly { id } => {
+                Some((&id.id.name, DisabledFormats::Binary))
+            }
+            LockErrorKind::NoBinaryNoBuild { id } => Some((&id.id.name, DisabledFormats::Both)),
+            _ => None,
+        }
     }
 
     /// Returns true if the [`LockError`] indicates that the lockfile references a
@@ -11412,7 +11616,7 @@ mod tests {
         }};
     }
 
-    /// Two sources can have the same diagnostic label after their URL queries are removed.
+    /// Two registry sources can have the same diagnostic label after query and fragment removal.
     #[test]
     fn selection_conflict_retains_distinct_sources() -> Result<(), Box<dyn Error>> {
         let lock: Lock = toml::from_str(
@@ -11427,7 +11631,7 @@ requirements = [{ name = "demo" }]
 [[package]]
 name = "demo"
 version = "1.0.0"
-source = { registry = "https://example.org/simple?token=one" }
+source = { registry = "https://example.org/simple?token=one#private" }
 
 [[package]]
 name = "demo"

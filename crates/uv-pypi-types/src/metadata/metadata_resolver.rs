@@ -62,15 +62,14 @@ impl ResolutionMetadata {
             .map(VersionSpecifiers::from);
         let provides_extra = headers
             .get_all_values("Provides-Extra")?
-            .filter_map(
-                |provides_extra| match ExtraName::from_owned(provides_extra) {
-                    Ok(extra_name) => Some(extra_name),
-                    Err(err) => {
-                        warn!("Ignoring invalid extra: {err}");
-                        None
-                    }
-                },
-            )
+            .filter_map(|provides_extra| {
+                if let Ok(extra_name) = ExtraName::from_owned(provides_extra) {
+                    Some(extra_name)
+                } else {
+                    warn!("Ignoring invalid extra in metadata for `{name}`");
+                    None
+                }
+            })
             .collect::<Box<_>>();
         let dynamic = headers
             .get_all_values("Dynamic")?
@@ -142,15 +141,14 @@ impl ResolutionMetadata {
             .map(VersionSpecifiers::from);
         let provides_extra = headers
             .get_all_values("Provides-Extra")?
-            .filter_map(
-                |provides_extra| match ExtraName::from_owned(provides_extra) {
-                    Ok(extra_name) => Some(extra_name),
-                    Err(err) => {
-                        warn!("Ignoring invalid extra: {err}");
-                        None
-                    }
-                },
-            )
+            .filter_map(|provides_extra| {
+                if let Ok(extra_name) = ExtraName::from_owned(provides_extra) {
+                    Some(extra_name)
+                } else {
+                    warn!("Ignoring invalid extra in metadata for `{name}`");
+                    None
+                }
+            })
             .collect::<Box<_>>();
 
         Ok(Self {
@@ -294,7 +292,7 @@ mod cache {
                 continue;
             }
             let labels = labels.get_or_insert_with(Vec::new);
-            if let Some(label) = url.verbatim.redacted_path_url() {
+            if let Some(label) = url.verbatim.cached_path_label() {
                 labels.push((index, label));
             }
         }
@@ -437,37 +435,43 @@ mod tests {
         Ok(())
     }
 
-    /// A query in a local requirement can become part of the resolved filename.
+    /// Preserve both the diagnostic spelling and the report location of a cached file.
     #[test]
     fn cached_local_requirement_with_query() -> anyhow::Result<()> {
+        use uv_pep508::VersionOrUrl;
+
         let metadata = ResolutionMetadata::parse_metadata(
             indoc! {"
                 Metadata-Version: 2.3
                 Name: parent
                 Version: 1
                 Requires-Dist: demo @ file:///C:/tmp/demo?flavor=1
+                Requires-Dist: nested @ file:///C:/tmp/file://private@example.org/leaf
             "}
             .as_bytes(),
         )?;
-        assert_eq!(
-            metadata.requires_dist[0].to_string(),
-            "demo @ file:///C:/tmp/demo"
-        );
-        let encoded = serde_json::to_value(&metadata)?;
-        let decoded: ResolutionMetadata = serde_json::from_value(encoded)?;
-        assert_eq!(decoded.requires_dist, metadata.requires_dist);
-        assert_eq!(
-            decoded.requires_dist[0].to_string(),
-            "demo @ file:///C:/tmp/demo"
-        );
-
+        let encoded = rmp_serde::to_vec(&metadata)?;
         let archived = rkyv::to_bytes::<rkyv::rancor::Error>(&metadata)?;
+        let decoded: ResolutionMetadata = rmp_serde::from_slice(&encoded)?;
         let restored = rkyv::from_bytes::<ResolutionMetadata, rkyv::rancor::Error>(&archived)?;
-        assert_eq!(restored.requires_dist, metadata.requires_dist);
-        assert_eq!(
-            restored.requires_dist[0].to_string(),
-            "demo @ file:///C:/tmp/demo"
-        );
+        for cached in [&metadata, &decoded, &restored] {
+            assert_eq!(cached.requires_dist, metadata.requires_dist);
+            assert_eq!(
+                cached.requires_dist[0].to_string(),
+                "demo @ file:///C:/tmp/demo"
+            );
+            let Some(VersionOrUrl::Url(nested)) = &cached.requires_dist[1].version_or_url else {
+                unreachable!("expected a URL requirement");
+            };
+            assert_eq!(
+                nested.verbatim.to_string(),
+                "file:///C:/tmp/file://*******@example.org/leaf"
+            );
+            assert_eq!(
+                nested.verbatim.file_url_for_report().unwrap().to_string(),
+                "file:///***"
+            );
+        }
         Ok(())
     }
 

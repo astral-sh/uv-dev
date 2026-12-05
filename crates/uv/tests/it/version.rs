@@ -101,6 +101,31 @@ fn version_get_json() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn version_get_jsonl() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "myproject"
+        version = "1.10.31"
+        requires-python = ">=3.12"
+        "#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.version()
+        .arg("--output-format").arg("jsonl")
+        .arg("--preview-features").arg("jsonl"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"version","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"package_name":"myproject","version":"1.10.31","commit_info":null}}
+    "#
+    );
+
+    Ok(())
+}
+
 // Print the version (--short)
 #[test]
 fn version_get_short() -> Result<()> {
@@ -2240,6 +2265,17 @@ fn version_get_fallback_missing_strict() -> Result<()> {
     error: No `pyproject.toml` found in current directory or any parent directory
     ");
 
+    uv_snapshot!(context.filters(), context.version().args([
+        "--project", ".", "--output-format", "jsonl", "--preview-features", "jsonl",
+    ]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"version","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"project-not-found","message":"No project was found"}}
+
+    ----- stderr -----
+    error: No `pyproject.toml` found in current directory or any parent directory
+    "#);
+
     Ok(())
 }
 
@@ -2256,6 +2292,52 @@ fn version_get_missing_with_hint() -> Result<()> {
     hint: If you meant to view uv's version, use `uv self version` instead
     ");
 
+    uv_snapshot!(context.filters(), context.version().args([
+        "--output-format", "jsonl", "--preview-features", "jsonl",
+    ]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"version","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"project-not-found","message":"No project was found"}}
+
+    ----- stderr -----
+    error: No `pyproject.toml` found in current directory or any parent directory
+
+    hint: If you meant to view uv's version, use `uv self version` instead
+    "#);
+
+    Ok(())
+}
+
+/// A shell can remain in a directory after it has been deleted.
+#[cfg(unix)]
+#[test]
+fn self_version_deleted_working_directory() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let directory = context.temp_dir.child("deleted");
+    directory.create_dir_all()?;
+    let mut command = context.external_command("sh");
+    command
+        .current_dir(&directory)
+        .args(["-c", r#"rmdir ../deleted && exec "$@""#, "sh"])
+        .arg(uv_test::get_bin!())
+        .args(["self", "version"]);
+    uv_snapshot!(context.filters(), &mut command, @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to determine the current working directory
+      cause: No such file or directory (os error 2)
+    ");
+
+    directory.create_dir_all()?;
+    uv_snapshot!(context.filters(), command.args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"self version","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"invalid-request","reason":{"kind":"working-directory-unavailable"},"message":"Failed to determine the current working directory"}}
+
+    ----- stderr -----
+    error: Failed to determine the current working directory
+      cause: No such file or directory (os error 2)
+    "#);
     Ok(())
 }
 
@@ -2335,6 +2417,24 @@ fn self_version_short() -> Result<()> {
 
 // `uv self version --output-format json`
 // (also setup a honeypot project and make sure it's not used)
+#[test]
+fn self_version_jsonl_identifies_producer() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let output = context
+        .self_version()
+        .args(["--output-format", "jsonl", "--no-progress"])
+        .assert()
+        .success();
+    let result: serde_json::Value = serde_json::from_slice(&output.get_output().stdout)?;
+    assert_eq!(result["command"], "self version");
+    assert_eq!(result["producer"]["version"], result["data"]["version"]);
+    assert_eq!(
+        result["producer"].get("commit"),
+        result["data"]["commit_info"].get("commit_hash")
+    );
+    Ok(())
+}
+
 #[test]
 fn self_version_json() -> Result<()> {
     let context = uv_test::test_context_with_versions!(&[])

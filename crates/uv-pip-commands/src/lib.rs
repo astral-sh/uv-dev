@@ -5,6 +5,9 @@ use uv_configuration::HashCheckingMode;
 pub use pylock::PylockResolutionError;
 
 pub mod check;
+mod check_report;
+#[cfg(feature = "schemars")]
+pub use check_report::pip_check_schemas;
 pub mod compile;
 pub mod freeze;
 pub mod install;
@@ -15,6 +18,8 @@ pub mod tree;
 pub mod uninstall;
 
 mod install_report;
+#[cfg(feature = "schemars")]
+pub use install_report::pip_install_schema;
 mod pylock;
 mod reporters;
 

@@ -17,10 +17,11 @@ use uv_configuration::RequirementsInput;
 use uv_configuration::{
     AddBoundsKind, AnnotationStyle, AuditOutputFormat, AuthorFrom, ColorChoice,
     ExcludeNewerPackageEntry, ExportFormat, ForkStrategy, IndexStrategy, KeyringProviderType,
-    ListFormat, MetadataOutputVersion, PackageNameSpecifier, PipCompileFormat, PipInstallFormat,
-    PrereleaseMode, PrereleasePackageEntry, ProjectBuildBackend, PythonListFormat, ResolutionMode,
-    SyncFormat, TargetTriple, TreeFormat, TrustedHost, TrustedPublishing, VersionBump,
-    VersionBumpSpec, VersionControlSystem, VersionFormat,
+    ListFormat, MetadataOutputFormat, MetadataOutputVersion, PackageNameSpecifier,
+    PipCompileFormat, PipInstallFormat, PrereleaseMode, PrereleasePackageEntry,
+    ProjectBuildBackend, PythonListFormat, ReportOutputFormat, ResolutionMode, SyncFormat,
+    TargetTriple, TreeFormat, TrustedHost, TrustedPublishing, VersionBump, VersionBumpSpec,
+    VersionControlSystem, VersionFormat,
 };
 use uv_distribution_types::{
     ConfigSettingEntry, ConfigSettingPackageEntry, ExcludeNewerOverride, Index, IndexName,
@@ -87,6 +88,123 @@ pub struct Cli {
 
     #[command(flatten)]
     pub top_level: TopLevelArgs,
+}
+
+/// The command that produces a JSONL result and its completion semantics.
+#[derive(Clone, Copy)]
+pub struct JsonlCommand {
+    /// The canonical subcommand path, without user-supplied arguments.
+    pub name: &'static str,
+    /// A completed check can return exit code 1 to indicate findings.
+    pub reports_findings: bool,
+}
+
+impl JsonlCommand {
+    pub const LOCK: Self = Self::check("lock");
+    pub const SYNC: Self = Self::check("sync");
+    pub const VERSION: Self = Self::operation("version");
+    pub const AUDIT: Self = Self::check("audit");
+    pub const METADATA: Self = Self::operation("workspace metadata");
+    pub const TOOL_LIST: Self = Self::operation("tool list");
+    pub const PIP_CHECK: Self = Self::check("pip check");
+    pub const TOOL_AUDIT: Self = Self::check("tool audit");
+    pub const PYTHON_LIST: Self = Self::operation("python list");
+    pub const PYTHON_UPGRADE: Self = Self::operation("python upgrade");
+    pub const SELF_VERSION: Self = Self::operation("self version");
+
+    const fn check(name: &'static str) -> Self {
+        Self {
+            name,
+            reports_findings: true,
+        }
+    }
+
+    const fn operation(name: &'static str) -> Self {
+        Self {
+            name,
+            reports_findings: false,
+        }
+    }
+}
+
+impl Cli {
+    /// Identify the command before setup, so setup failures also produce a record.
+    pub fn jsonl_command(&self) -> Option<JsonlCommand> {
+        match &*self.command {
+            Commands::Project(command) => match &**command {
+                ProjectCommand::Lock(args) => {
+                    matches!(args.output_format, ReportOutputFormat::Jsonl)
+                        .then_some(JsonlCommand::LOCK)
+                }
+                ProjectCommand::Sync(args) => matches!(args.output_format, SyncFormat::Jsonl)
+                    .then_some(JsonlCommand {
+                        reports_findings: args.check,
+                        ..JsonlCommand::SYNC
+                    }),
+                ProjectCommand::Version(args) => matches!(args.output_format, VersionFormat::Jsonl)
+                    .then_some(JsonlCommand::VERSION),
+                ProjectCommand::Audit(args) => {
+                    matches!(args.audit.output_format, AuditOutputFormat::Jsonl)
+                        .then_some(JsonlCommand::AUDIT)
+                }
+                ProjectCommand::Add(_)
+                | ProjectCommand::Remove(_)
+                | ProjectCommand::Upgrade(_)
+                | ProjectCommand::Export(_)
+                | ProjectCommand::Tree(_)
+                | ProjectCommand::Run(_)
+                | ProjectCommand::Init(_)
+                | ProjectCommand::Format(_)
+                | ProjectCommand::Check(_) => None,
+            },
+            Commands::Workspace(WorkspaceNamespace {
+                command: WorkspaceCommand::Metadata(args),
+            }) => matches!(args.output_format, MetadataOutputFormat::Jsonl)
+                .then_some(JsonlCommand::METADATA),
+            Commands::Tool(ToolNamespace {
+                command: ToolCommand::List(args),
+            }) => matches!(args.output_format, ReportOutputFormat::Jsonl)
+                .then_some(JsonlCommand::TOOL_LIST),
+            Commands::Pip(PipNamespace {
+                command: PipCommand::Check(args),
+                ..
+            }) => matches!(args.output_format, ReportOutputFormat::Jsonl)
+                .then_some(JsonlCommand::PIP_CHECK),
+            Commands::Tool(ToolNamespace {
+                command: ToolCommand::Audit(args),
+            }) => matches!(args.audit.output_format, AuditOutputFormat::Jsonl)
+                .then_some(JsonlCommand::TOOL_AUDIT),
+            Commands::Python(PythonNamespace {
+                command: PythonCommand::List(args),
+            }) => matches!(args.output_format, PythonListFormat::Jsonl)
+                .then_some(JsonlCommand::PYTHON_LIST),
+            Commands::Python(PythonNamespace {
+                command: PythonCommand::Upgrade(args),
+            }) => matches!(args.output_format, ReportOutputFormat::Jsonl)
+                .then_some(JsonlCommand::PYTHON_UPGRADE),
+            Commands::Self_(SelfNamespace {
+                command:
+                    SelfCommand::Version {
+                        output_format: VersionFormat::Jsonl,
+                        ..
+                    },
+            }) => Some(JsonlCommand::SELF_VERSION),
+            Commands::Auth(_)
+            | Commands::Build(_)
+            | Commands::BuildBackend { .. }
+            | Commands::Cache(_)
+            | Commands::Clean(_)
+            | Commands::GenerateShellCompletion(_)
+            | Commands::Help(_)
+            | Commands::Pip(_)
+            | Commands::Publish(_)
+            | Commands::Python(_)
+            | Commands::Self_(_)
+            | Commands::Tool(_)
+            | Commands::Venv(_)
+            | Commands::Workspace(_) => None,
+        }
+    }
 }
 
 #[derive(Parser)]
@@ -2573,6 +2691,10 @@ pub struct PipListArgs {
 
 #[derive(Args)]
 pub struct PipCheckArgs {
+    /// Select the output format.
+    #[arg(long, value_enum, default_value_t = ReportOutputFormat::default())]
+    output_format: ReportOutputFormat,
+
     /// The Python interpreter for which packages should be checked.
     ///
     /// By default, uv checks packages in a virtual environment but will check packages in a system
@@ -3835,6 +3957,12 @@ pub struct LockArgs {
     /// Equivalent to `--locked`.
     #[arg(long, value_parser = clap::builder::BoolishValueParser::new(), conflicts_with_all = ["check_exists", "upgrade"], overrides_with_all = ["check", "no_locked"])]
     pub check: bool,
+
+    /// Select the output format.
+    ///
+    /// The JSON schema is experimental and may change without warning.
+    #[arg(long, value_enum, default_value_t = ReportOutputFormat::default())]
+    pub output_format: ReportOutputFormat,
 
     /// Check if the lockfile is up-to-date [env: UV_LOCKED=]
     ///
@@ -5600,6 +5728,10 @@ pub struct ToolInstallArgs {
 
 #[derive(Args)]
 pub struct ToolListArgs {
+    /// Select the output format. The JSON report includes all tool details.
+    #[arg(long, value_enum, default_value_t = ReportOutputFormat::default())]
+    output_format: ReportOutputFormat,
+
     /// Whether to display the path to each tool environment and installed executable.
     #[arg(long)]
     show_paths: bool,
@@ -5959,7 +6091,8 @@ pub struct PythonListArgs {
 
     /// Show the URLs of available Python downloads.
     ///
-    /// By default, these display as `<download available>`.
+    /// By default, these display as `<download available>`. JSON output always includes
+    /// download URLs. Custom URLs can contain sensitive query parameters.
     #[arg(long)]
     show_urls: bool,
 
@@ -6191,6 +6324,12 @@ pub struct PythonUpgradeArgs {
     /// If no target version is provided, then uv will upgrade all managed CPython versions.
     #[arg(env = EnvVars::UV_PYTHON)]
     targets: Vec<String>,
+
+    /// The format of the completed upgrade report.
+    ///
+    /// The JSON and JSONL schemas are experimental and may change without warning.
+    #[arg(long, value_enum, default_value_t = ReportOutputFormat::default())]
+    output_format: ReportOutputFormat,
 
     /// Set the URL to use as the source for downloading Python installations.
     ///
@@ -7606,10 +7745,13 @@ pub enum WorkspaceCommand {
 pub struct MetadataArgs {
     /// Request a specific version of the metadata schema.
     ///
-    /// If the version is omitted or unrecognized, uv uses the latest schema. The output's
-    /// `schema.version` field identifies the schema used. Currently, only `preview` is supported.
-    #[arg(long, value_name = "VERSION")]
+    /// Defaults to the latest supported version. The output's `schema.version` field
+    /// identifies the schema used.
+    #[arg(long, value_enum, value_name = "VERSION")]
     pub output_version: Option<MetadataOutputVersion>,
+    /// Select the output format.
+    #[arg(long, value_enum, default_value_t = MetadataOutputFormat::default())]
+    pub output_format: MetadataOutputFormat,
 
     /// View metadata for the specified PEP 723 Python script, rather than the current workspace.
     ///

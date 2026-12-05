@@ -57,6 +57,8 @@ enum Cli {
     GenerateAll(GenerateAllArgs),
     /// Generate JSON schema for the TOML configuration file.
     GenerateJSONSchema(GenerateJsonSchemaArgs),
+    /// Generate JSON schemas for command reports and JSONL records.
+    GenerateReportSchemas(GenerateJsonSchemaArgs),
     /// Generate the options reference for the documentation.
     GenerateOptionsReference(GenerateOptionsReferenceArgs),
     /// Generate the CLI reference for the documentation.
@@ -91,6 +93,7 @@ pub async fn run() -> Result<()> {
         Cli::ListPackages(args) => list_packages::list_packages(args, environment).await?,
         Cli::GenerateAll(args) => generate_all::main(&args).await?,
         Cli::GenerateJSONSchema(args) => generate_json_schema::main(&args)?,
+        Cli::GenerateReportSchemas(args) => generate_json_schema::reports(&args)?,
         Cli::GenerateOptionsReference(args) => generate_options_reference::main(&args)?,
         Cli::GenerateCliReference(args) => generate_cli_reference::main(&args)?,
         Cli::GenerateDirhashTestVectors(args) => generate_dirhash_test_vectors::main(&args)?,

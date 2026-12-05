@@ -10,7 +10,7 @@ use thiserror::Error;
 use uv_cache_key::{CacheKey, CacheKeyHasher};
 use uv_distribution_filename::DistExtension;
 use uv_errors::{SourceAnnotation, SourceFile, SourceSnippet};
-use uv_fs::{CWD, PortablePath, PortablePathBuf, normalize_path, try_relative_to_if};
+use uv_fs::{PortablePath, PortablePathBuf, normalize_path, try_relative_to_if};
 use uv_git_types::{GitLfs, GitOid, GitReference, GitUrl, GitUrlParseError, OidParseError};
 use uv_normalize::{ExtraName, GroupName, PackageName};
 use uv_pep440::VersionSpecifiers;
@@ -29,6 +29,8 @@ use uv_pypi_types::{
 
 #[derive(Debug, Error)]
 enum RequirementError {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
     #[error(transparent)]
     VerbatimUrlError(#[from] uv_pep508::VerbatimUrlError),
     #[error(transparent)]
@@ -197,7 +199,7 @@ impl RequirementScope {
 
 impl Requirement {
     /// Lower the file URL declarations in a set of PEP 508 requirements.
-    pub(crate) fn file_requirements<'a>(
+    pub fn file_requirements<'a>(
         requirements: impl Iterator<Item = Cow<'a, uv_pep508::Requirement<VerbatimParsedUrl>>>,
     ) -> impl Iterator<Item = Self> {
         requirements
@@ -512,61 +514,7 @@ impl Display for Requirement {
                     .join(",")
             )?;
         }
-        match &self.source {
-            RequirementSource::Registry {
-                specifier, index, ..
-            } => {
-                write!(f, "{specifier}")?;
-                if let Some(index) = index {
-                    write!(f, " (index: {})", index.url)?;
-                }
-            }
-            RequirementSource::Url { url, .. } => {
-                write!(f, " @ {url}")?;
-            }
-            RequirementSource::GitDirectory {
-                url: _,
-                git,
-                subdirectory,
-            } => {
-                write!(f, " @ git+{}", git.url())?;
-                if let Some(reference) = git.reference().as_url_rev() {
-                    write!(f, "@{reference}")?;
-                }
-                if let Some(subdirectory) = subdirectory {
-                    writeln!(f, "#subdirectory={}", subdirectory.display())?;
-                }
-                if git.lfs().enabled() {
-                    writeln!(
-                        f,
-                        "{}lfs=true",
-                        if subdirectory.is_some() { "&" } else { "#" }
-                    )?;
-                }
-            }
-            RequirementSource::GitPath {
-                url: _,
-                git,
-                install_path,
-                ext: _,
-            } => {
-                write!(f, " @ git+{}", git.url())?;
-                if let Some(reference) = git.reference().as_url_rev() {
-                    write!(f, "@{reference}")?;
-                }
-                write!(f, "#path={}", install_path.display())?;
-                if git.lfs().enabled() {
-                    write!(f, "&lfs=true")?;
-                }
-                writeln!(f)?;
-            }
-            RequirementSource::Path { url, .. } => {
-                write!(f, " @ {url}")?;
-            }
-            RequirementSource::Directory { url, .. } => {
-                write!(f, " @ {url}")?;
-            }
-        }
+        self.source.fmt_with_url_prefix(f, Some(" @ "))?;
         if let Some(marker) = self.marker.contents() {
             write!(f, " ; {marker}")?;
         }
@@ -700,7 +648,7 @@ impl CacheKey for Requirement {
 /// PEP 508 style url (e.g. `file:///<path>#subdirectory=<subdirectory>`) since we need both in
 /// different locations.
 #[derive(Hash, Clone, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize)]
-#[serde(try_from = "RequirementSourceWire", into = "RequirementSourceWire")]
+#[serde(try_from = "StoredRequirementSource", into = "StoredRequirementSource")]
 pub enum RequirementSource {
     /// The requirement has a version specifier, such as `foo >1,<2`.
     Registry {
@@ -855,6 +803,33 @@ impl std::fmt::Debug for RequirementSource {
 }
 
 impl RequirementSource {
+    /// The protected location to store alongside a file or local Git requirement.
+    pub fn file_url_reference(&self) -> Option<String> {
+        match self {
+            Self::Path { url, .. } | Self::Directory { url, .. } => url.file_url_reference(),
+            Self::GitPath { url, .. } | Self::GitDirectory { url, .. } => {
+                url.absolute_file_url_reference()
+            }
+            Self::Registry { .. } | Self::Url { .. } => None,
+        }
+    }
+
+    /// Fill a missing display location on a requirement from an older lockfile.
+    pub fn restore_file_url_reference(&mut self, reference: &str) {
+        let (Self::Path { url, .. }
+        | Self::Directory { url, .. }
+        | Self::GitPath { url, .. }
+        | Self::GitDirectory { url, .. }) = self
+        else {
+            return;
+        };
+        if url.file_url_reference().is_none() {
+            *url = url
+                .clone()
+                .with_file_url_reference(Some(reference.to_owned()));
+        }
+    }
+
     /// Construct a [`RequirementSource`] for a URL source, given a URL parsed into components and
     /// the PEP 508 string (after the `@`) as [`VerbatimUrl`].
     pub(crate) fn from_parsed_url(parsed_url: ParsedUrl, url: VerbatimUrl) -> Self {
@@ -1058,6 +1033,12 @@ impl Display for RequirementSource {
     /// Display the [`RequirementSource`], with the intention of being shown directly to a user,
     /// rather than for inclusion in a `requirements.txt` file.
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        self.fmt_with_url_prefix(f, None)
+    }
+}
+
+impl RequirementSource {
+    fn fmt_with_url_prefix(&self, f: &mut Formatter<'_>, prefix: Option<&str>) -> std::fmt::Result {
         match self {
             Self::Registry {
                 specifier, index, ..
@@ -1068,14 +1049,15 @@ impl Display for RequirementSource {
                 }
             }
             Self::Url { url, .. } => {
-                write!(f, " {url}")?;
+                write!(f, "{}{url}", prefix.unwrap_or(" "))?;
             }
             Self::GitDirectory {
-                url: _,
+                url,
                 git,
                 subdirectory,
             } => {
-                write!(f, " git+{}", git.url())?;
+                let git = git.for_report(url.file_url_for_report());
+                write!(f, "{}git+{}", prefix.unwrap_or(" "), git.url())?;
                 if let Some(reference) = git.reference().as_url_rev() {
                     write!(f, "@{reference}")?;
                 }
@@ -1091,12 +1073,13 @@ impl Display for RequirementSource {
                 }
             }
             Self::GitPath {
-                url: _,
+                url,
                 git,
                 install_path,
                 ext: _,
             } => {
-                write!(f, " git+{}", git.url())?;
+                let git = git.for_report(url.file_url_for_report());
+                write!(f, "{}git+{}", prefix.unwrap_or(" "), git.url())?;
                 if let Some(reference) = git.reference().as_url_rev() {
                     write!(f, "@{reference}")?;
                 }
@@ -1106,14 +1089,31 @@ impl Display for RequirementSource {
                 }
                 writeln!(f)?;
             }
-            Self::Path { url, .. } => {
-                write!(f, "{url}")?;
-            }
-            Self::Directory { url, .. } => {
-                write!(f, "{url}")?;
+            Self::Path { url, .. } | Self::Directory { url, .. } => {
+                write!(f, "{}{url}", prefix.unwrap_or_default())?;
             }
         }
         Ok(())
+    }
+}
+
+/// The diagnostic location is independent of the fields selecting the package source.
+/// Deserialize it outside the untagged enum so invalid metadata fails the whole record.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredRequirementSource {
+    #[serde(flatten)]
+    source: RequirementSourceWire,
+    #[serde(rename = "file-url", skip_serializing_if = "Option::is_none")]
+    file_url: Option<String>,
+}
+
+impl From<RequirementSource> for StoredRequirementSource {
+    fn from(source: RequirementSource) -> Self {
+        let file_url = source.file_url_reference();
+        Self {
+            source: source.into(),
+            file_url,
+        }
     }
 }
 
@@ -1310,11 +1310,16 @@ impl From<RequirementSource> for RequirementSourceWire {
     }
 }
 
-impl TryFrom<RequirementSourceWire> for RequirementSource {
+impl TryFrom<StoredRequirementSource> for RequirementSource {
     type Error = RequirementError;
 
-    fn try_from(wire: RequirementSourceWire) -> Result<Self, RequirementError> {
-        match wire {
+    fn try_from(wire: StoredRequirementSource) -> Result<Self, RequirementError> {
+        let path_url = |path: &Path, file_url| -> Result<_, RequirementError> {
+            let path = uv_fs::absolute_path(path)?;
+            Ok(VerbatimUrl::from_normalized_path(normalize_path(path))?
+                .with_file_url_reference(file_url))
+        };
+        match wire.source {
             RequirementSourceWire::Registry {
                 specifier,
                 index,
@@ -1377,7 +1382,7 @@ impl TryFrom<RequirementSourceWire> for RequirementSource {
                 if !frags.is_empty() {
                     url.set_fragment(Some(&frags.join("&")));
                 }
-                let url = VerbatimUrl::from_url(url);
+                let url = VerbatimUrl::from_url(url).with_file_url_reference(wire.file_url);
                 let git = GitUrl::from_fields(repository, reference, precise, lfs)?;
 
                 if let Some(install_path) = path.map(Box::<Path>::from).map(PathBuf::from) {
@@ -1420,7 +1425,7 @@ impl TryFrom<RequirementSourceWire> for RequirementSource {
             // URL field or make it optional.
             RequirementSourceWire::Path { path } => {
                 let path = Box::<Path>::from(path);
-                let url = VerbatimUrl::from_normalized_path(normalize_path(CWD.join(&path)))?;
+                let url = path_url(&path, wire.file_url)?;
                 Ok(Self::Path {
                     ext: DistExtension::from_path(&path).map_err(|err| {
                         ParsedUrlError::MissingExtensionPath(path.as_ref().into(), err)
@@ -1431,7 +1436,7 @@ impl TryFrom<RequirementSourceWire> for RequirementSource {
             }
             RequirementSourceWire::Directory { directory } => {
                 let directory = Box::<Path>::from(directory);
-                let url = VerbatimUrl::from_normalized_path(normalize_path(CWD.join(&directory)))?;
+                let url = path_url(&directory, wire.file_url)?;
                 Ok(Self::Directory {
                     install_path: directory,
                     editable: Some(false),
@@ -1441,7 +1446,7 @@ impl TryFrom<RequirementSourceWire> for RequirementSource {
             }
             RequirementSourceWire::Editable { editable } => {
                 let editable = Box::<Path>::from(editable);
-                let url = VerbatimUrl::from_normalized_path(normalize_path(CWD.join(&editable)))?;
+                let url = path_url(&editable, wire.file_url)?;
                 Ok(Self::Directory {
                     install_path: editable,
                     editable: Some(true),
@@ -1451,7 +1456,7 @@ impl TryFrom<RequirementSourceWire> for RequirementSource {
             }
             RequirementSourceWire::Virtual { r#virtual } => {
                 let r#virtual = Box::<Path>::from(r#virtual);
-                let url = VerbatimUrl::from_normalized_path(normalize_path(CWD.join(&r#virtual)))?;
+                let url = path_url(&r#virtual, wire.file_url)?;
                 Ok(Self::Directory {
                     install_path: r#virtual,
                     editable: Some(false),
@@ -1606,6 +1611,16 @@ mod tests {
         let raw = toml::to_string(&requirement).unwrap();
         let deserialized: Requirement = toml::from_str(&raw).unwrap();
         assert_eq!(requirement, deserialized);
+    }
+
+    #[test]
+    fn reject_invalid_file_url() {
+        let raw = "name = 'demo'\npath = 'demo-1.0-py3-none-any.whl'\nfile-url = false";
+        let error = toml::from_str::<Requirement>(raw).unwrap_err();
+        assert_eq!(
+            error.message(),
+            "invalid type: boolean `false`, expected a string"
+        );
     }
 
     #[test]

@@ -38,8 +38,8 @@ use uv_pep440::{Version, VersionSpecifiers};
 use uv_pep508::DirectoryOrigin;
 use uv_pep508::MarkerTree;
 use uv_pypi_types::{
-    ConflictError, Conflicts, DependencyGroups, SchemaConflicts, SupportedEnvironments,
-    VerbatimParsedUrl,
+    ConflictError, Conflicts, DependencyGroupSpecifier, DependencyGroups, LenientRequirement,
+    SchemaConflicts, SupportedEnvironments, VerbatimParsedUrl,
 };
 use uv_redacted::SafeUrl;
 use uv_redacted::policy::Raw;
@@ -172,6 +172,58 @@ impl PyProjectToml {
         self.original
             .as_ref()
             .map_or(&self.raw, |source| &source.text)
+    }
+
+    /// Iterate over URL requirements in the project's dependencies, extras and groups.
+    pub fn url_requirements(
+        &self,
+    ) -> impl Iterator<Item = Cow<'_, uv_pep508::Requirement<VerbatimParsedUrl>>> {
+        let dependencies = self
+            .project
+            .as_ref()
+            .and_then(|project| project.dependencies.as_ref())
+            .into_iter()
+            .flatten();
+        let optional_dependencies = self
+            .project
+            .as_ref()
+            .and_then(|project| project.optional_dependencies.as_ref())
+            .into_iter()
+            .flat_map(|optional| optional.values())
+            .flatten();
+        let dependency_groups = self
+            .dependency_groups
+            .as_ref()
+            .into_iter()
+            .flatten()
+            .flat_map(|(_, dependencies)| {
+                dependencies.iter().filter_map(|specifier| {
+                    if let DependencyGroupSpecifier::Requirement(requirement) = specifier {
+                        Some(requirement)
+                    } else {
+                        None
+                    }
+                })
+            });
+        let dev_dependencies = self
+            .tool
+            .as_ref()
+            .and_then(|tool| tool.uv.as_ref())
+            .and_then(|uv| uv.dev_dependencies.as_ref())
+            .into_iter()
+            .flatten();
+        dependencies
+            .chain(optional_dependencies)
+            .chain(dependency_groups)
+            .filter(|requires_dist| requires_dist.contains('@'))
+            .filter_map(|requires_dist| {
+                LenientRequirement::<VerbatimParsedUrl>::from_str(requires_dist)
+                    .map(uv_pep508::Requirement::from)
+                    .map(Cow::Owned)
+                    .ok()
+            })
+            .chain(dev_dependencies.map(Cow::Borrowed))
+            .filter(|r| matches!(r.version_or_url, Some(uv_pep508::VersionOrUrl::Url(_))))
     }
 
     /// Return whether this manifest explicitly defines a workspace root.

@@ -25,7 +25,7 @@ use uv_distribution_types::{
     MinimumLibcVersion, NameRequirementSpecification, Origin, PackageConfigSettings, Requirement,
     RequiresPython, Verbatim,
 };
-use uv_fs::{CWD, Simplified};
+use uv_fs::Simplified;
 use uv_git::ResolvedRepositoryReference;
 use uv_install_wheel::LinkMode;
 use uv_lock::PylockToml;
@@ -56,7 +56,7 @@ use uv_workspace::WorkspaceCache;
 use uv_workspace::pyproject::ExtraBuildDependencies;
 
 use uv_command_support::Printer;
-use uv_command_support::{ExitStatus, OutputWriter, UvError};
+use uv_command_support::{ExitStatus, OutputStyle, OutputWriter, UvError};
 use uv_python_discovery::PythonDownloadReporter;
 use uv_resolve_operations::locked_requirements::{
     LockedRequirements, read_pylock_toml_requirements, read_requirements_txt,
@@ -481,7 +481,6 @@ pub async fn pip_compile(
 
     // Populate the Git resolver.
     for ResolvedRepositoryReference { reference, sha } in git {
-        debug!("Inserting Git reference into resolver: `{reference:?}` at `{sha}`");
         state.git().insert(reference, sha);
     }
 
@@ -615,7 +614,11 @@ pub async fn pip_compile(
     }
 
     // Write the resolved dependencies to the output channel.
-    let mut writer = OutputWriter::new(!quiet || output_file.is_none(), output_file);
+    let mut writer = OutputWriter::new(
+        !quiet || output_file.is_none(),
+        output_file,
+        OutputStyle::Styled,
+    );
 
     if include_header {
         writeln!(
@@ -760,10 +763,7 @@ pub async fn pip_compile(
 
             // Determine the directory relative to which the output file should be written.
             let output_file = output_file.map(std::path::absolute).transpose()?;
-            let install_path = output_file
-                .as_deref()
-                .and_then(Path::parent)
-                .unwrap_or(&CWD);
+            let install_path = uv_fs::parent_or_cwd(output_file.as_deref())?;
 
             // Convert the resolution to a `pylock.toml` file.
             let mut export = PylockToml::from_resolution(

@@ -5,6 +5,7 @@ use std::fmt;
 use serde::Serialize;
 
 /// Information about the git repository where uv was built from.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Serialize)]
 pub(crate) struct CommitInfo {
     short_commit_hash: String,
@@ -15,6 +16,7 @@ pub(crate) struct CommitInfo {
 }
 
 /// Version information for uv itself (e.g., in `uv self version`).
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Serialize)]
 pub struct SelfVersionInfo {
     /// Name of the package (always "uv").
@@ -75,6 +77,11 @@ impl From<SelfVersionInfo> for clap::builder::Str {
     }
 }
 
+/// The full Git revision, when metadata was available at build time.
+pub const fn commit_hash() -> Option<&'static str> {
+    option_env!("UV_COMMIT_HASH")
+}
+
 /// Returns information about uv's version.
 pub fn uv_self_version() -> SelfVersionInfo {
     // Environment variables are only read at compile-time
@@ -88,9 +95,9 @@ pub fn uv_self_version() -> SelfVersionInfo {
     let version = uv_version::version().to_string();
 
     // Commit info is pulled from git and set by `build.rs`
-    let commit_info = option_env_str!("UV_COMMIT_HASH").map(|commit_hash| CommitInfo {
+    let commit_info = commit_hash().map(|commit_hash| CommitInfo {
         short_commit_hash: option_env_str!("UV_COMMIT_SHORT_HASH").unwrap(),
-        commit_hash,
+        commit_hash: commit_hash.to_owned(),
         commit_date: option_env_str!("UV_COMMIT_DATE").unwrap(),
         last_tag: option_env_str!("UV_LAST_TAG"),
         commits_since_last_tag: option_env_str!("UV_LAST_TAG_DISTANCE")

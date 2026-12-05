@@ -46,6 +46,7 @@ use uv_warnings::warn_user_once;
 use self::registry_wheel_request::RegistryWheelRequest;
 use crate::base_client::{BaseClientBuilder, ClientBuildError, ExtraMiddleware, RedirectPolicy};
 use crate::cached_client::CacheControl;
+use crate::error::distribution_read_error;
 use crate::flat_index::FlatIndexEntry;
 use crate::html::SimpleDetailHTML;
 use crate::remote_metadata::wheel_metadata_from_remote_zip;
@@ -706,20 +707,7 @@ impl RegistryClient {
                 // This ensures that we handle redirects and other URL transformations correctly.
                 let url = SafeUrl::from_url(response.url().clone());
 
-                let content_type = response
-                    .headers()
-                    .get("content-type")
-                    .ok_or_else(|| Error::from(ErrorKind::MissingContentType(url.clone())))?;
-                let content_type = content_type.to_str().map_err(|err| {
-                    Error::from(ErrorKind::InvalidContentTypeHeader(url.clone(), err))
-                })?;
-                let media_type = content_type.split(';').next().unwrap_or(content_type);
-                let media_type = MediaType::from_str(media_type).ok_or_else(|| {
-                    Error::from(ErrorKind::UnsupportedMediaType(
-                        url.clone(),
-                        media_type.to_string(),
-                    ))
-                })?;
+                let media_type = MediaType::from_response(&response)?;
 
                 let package_name = package_name.clone();
                 match media_type {
@@ -901,20 +889,7 @@ impl RegistryClient {
                 // This ensures that we handle redirects and other URL transformations correctly.
                 let url = SafeUrl::from_url(response.url().clone());
 
-                let content_type = response
-                    .headers()
-                    .get("content-type")
-                    .ok_or_else(|| Error::from(ErrorKind::MissingContentType(url.clone())))?;
-                let content_type = content_type.to_str().map_err(|err| {
-                    Error::from(ErrorKind::InvalidContentTypeHeader(url.clone(), err))
-                })?;
-                let media_type = content_type.split(';').next().unwrap_or(content_type);
-                let media_type = MediaType::from_str(media_type).ok_or_else(|| {
-                    Error::from(ErrorKind::UnsupportedMediaType(
-                        url.clone(),
-                        media_type.to_string(),
-                    ))
-                })?;
+                let media_type = MediaType::from_response(&response)?;
 
                 let metadata = match media_type {
                     MediaType::PypiV1Json => {
@@ -1114,8 +1089,9 @@ impl RegistryClient {
             BuiltDist::GitPath(wheel) => {
                 // Fetch the Git repository.
                 let fetch = git
-                    .fetch(
+                    .fetch_with_location(
                         &wheel.git,
+                        wheel.url.file_url_for_report(),
                         self.git_http_settings(wheel.git.url()),
                         self.cache.bucket(CacheBucket::Git),
                         reporter,
@@ -1233,7 +1209,7 @@ impl RegistryClient {
                     .map_err(|err| {
                         Error::from(ErrorKind::MetadataParseError(
                             Some(filename.clone()),
-                            url.to_string(),
+                            url.to_report_url().to_string(),
                             Box::new(err),
                         ))
                     })
@@ -1343,12 +1319,13 @@ impl RegistryClient {
             let core = ResolutionMetadata::parse_metadata(&metadata.core).map_err(|err| {
                 ErrorKind::MetadataParseError(
                     Some(filename.clone()),
-                    url.to_string(),
+                    url.to_report_url().to_string(),
                     Box::new(err),
                 )
             })?;
-            cache_metadata(core, metadata.variant)
-                .map_err(|err| Error::from(ErrorKind::Metadata(url.to_string(), err)))
+            cache_metadata(core, metadata.variant).map_err(|err| {
+                Error::from(ErrorKind::Metadata(url.to_report_url().to_string(), err))
+            })
         };
 
         let cache_control =
@@ -1396,6 +1373,7 @@ impl RegistryClient {
             // fetch the file from the remote zip.
             let read_metadata_range_request = |response: Response, _: &mut RetryState| {
                 async {
+                    let response_url = SafeUrl::ref_cast(response.url()).to_report_url();
                     let mut reader = AsyncHttpRangeReader::from_head_response(
                         self.uncached_client(url).clone(),
                         response,
@@ -1403,7 +1381,7 @@ impl RegistryClient {
                         headers.clone(),
                     )
                     .await
-                    .map_err(|err| ErrorKind::AsyncHttpRangeReader(url.clone(), err))?;
+                    .map_err(|err| ErrorKind::AsyncHttpRangeReader(response_url, err))?;
                     trace!("Getting metadata for `{filename}` by range request");
                     let metadata =
                         wheel_metadata_from_remote_zip(filename, url, &mut reader).await?;
@@ -1430,7 +1408,7 @@ impl RegistryClient {
                     if err.is_http_range_requests_unsupported(url, effective_index) {
                         if self.metadata_range_request == MetadataRangeRequest::Require {
                             return Err(ErrorKind::MetadataRangeRequestsRequired(
-                                url.clone(),
+                                url.to_report_url(),
                                 Box::new(err),
                             )
                             .into());
@@ -1470,14 +1448,15 @@ impl RegistryClient {
         // Stream the file, searching for the METADATA.
         let read_metadata_stream = |response: Response, _: &mut RetryState| {
             async {
+                let response_url = SafeUrl::from_url(response.url().clone());
                 let reader = response
                     .bytes_stream()
-                    .map_err(|err| self.handle_response_errors(err))
+                    .map_err(|err| distribution_read_error(err, self.read_timeout()))
                     .into_async_read();
 
                 let metadata = read_metadata_async_stream(filename, reader)
                     .await
-                    .map_err(|err| ErrorKind::Metadata(url.to_string(), err))?;
+                    .map_err(|err| ErrorKind::from_remote_metadata(response_url, err))?;
                 prepare_metadata(metadata)
             }
             .instrument(info_span!("read_metadata_stream", wheel = %filename))
@@ -1511,22 +1490,6 @@ impl RegistryClient {
             ),
             Connectivity::Offline => CacheControl::AllowStale,
         })
-    }
-
-    /// Handle a specific `reqwest` error, and convert it to [`io::Error`].
-    fn handle_response_errors(&self, err: reqwest::Error) -> std::io::Error {
-        if err.is_timeout() {
-            // Assumption: The connect timeout with the 10s default is not the culprit.
-            std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                format!(
-                    "Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: {}s).",
-                    self.read_timeout().as_secs()
-                ),
-            )
-        } else {
-            std::io::Error::other(err)
-        }
     }
 }
 
@@ -1573,7 +1536,7 @@ fn verify_metadata_hashes(url: &SafeUrl, bytes: &[u8], hashes: &HashDigests) -> 
         let actual = HashDigest::from(hasher);
         if &actual != expected {
             return Err(Error::from(ErrorKind::MetadataHashMismatch {
-                url: url.clone(),
+                url: url.to_report_url(),
                 expected: expected.clone(),
                 actual,
             }));
@@ -1830,12 +1793,8 @@ impl SimpleIndexMetadata {
 
     /// Create a [`SimpleIndexMetadata`] from HTML content.
     fn from_html(text: &str, url: &SafeUrl) -> Result<Self, Error> {
-        let html = crate::html::SimpleIndexHtml::parse(text).map_err(|err| {
-            Error::from(ErrorKind::BadHtml {
-                source: err,
-                url: url.clone(),
-            })
-        })?;
+        let html = crate::html::SimpleIndexHtml::parse(text)
+            .map_err(|err| Error::from_html_err(err, url.clone()))?;
         Ok(Self {
             projects: html.projects,
         })
@@ -2010,6 +1969,20 @@ enum MediaType {
 }
 
 impl MediaType {
+    fn from_response(response: &Response) -> Result<Self, Error> {
+        let url = || SafeUrl::ref_cast(response.url()).to_report_url();
+        let header = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .ok_or_else(|| ErrorKind::MissingContentType(url()))?;
+        let content_type = header
+            .to_str()
+            .map_err(|err| ErrorKind::InvalidContentTypeHeader(url(), err))?;
+        let media_type = content_type.split(';').next().unwrap_or(content_type);
+        Self::from_str(media_type)
+            .ok_or_else(|| ErrorKind::UnsupportedMediaType(url(), media_type.to_string()).into())
+    }
+
     /// Parse a media type from a string, returning `None` if the media type is not supported.
     fn from_str(s: &str) -> Option<Self> {
         match s {

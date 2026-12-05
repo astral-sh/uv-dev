@@ -37,8 +37,10 @@ use uv_threads::min_stack_size;
 use uv_version::version;
 use uv_warnings::warn_user_once_with_chain;
 
+use crate::error::WrappedReqwestError;
 use crate::linehaul::LineHaul;
 use crate::middleware::{AzureStorageMiddleware, OfflineMiddleware, StatusCodeMiddleware};
+use crate::retry::redact_request_url;
 use crate::tls::{Certificates, read_identity};
 use crate::{Connectivity, MetadataRangeRequest, RetriableError, RetryState, UvRetryMiddleware};
 
@@ -911,11 +913,16 @@ impl RedirectClientWithMiddleware {
 
     /// Executes a request, applying the redirect policy.
     async fn execute(&self, req: Request) -> reqwest_middleware::Result<Response> {
-        match self.redirect_policy {
+        let mut result = match self.redirect_policy {
             RedirectPolicy::BypassMiddleware => self.client.execute(req).await,
             RedirectPolicy::RetriggerMiddleware => self.execute_with_redirect_handling(req).await,
             RedirectPolicy::NoRedirect => self.client.execute(req).await,
+        };
+        // A redirect can attach a signed destination to an error inside the retry middleware.
+        if let Err(error) = &mut result {
+            WrappedReqwestError::redact_error_url(error);
         }
+        result
     }
 
     /// Executes a request. If the response is a redirect (one of HTTP 301, 302, 303, 307, or 308), the
@@ -1031,34 +1038,35 @@ fn request_into_redirect(
         })?;
 
     let mut redirect_url = match SafeUrl::parse(location) {
-        Ok(url) => url,
         // Per RFC 7231, URLs should be resolved against the request URL.
-        Err(SafeUrlError::Url(ParseError::RelativeUrlWithoutBase)) => original_req_url.join(location).map_err(|err| {
-            reqwest_middleware::Error::Middleware(anyhow!(
-                "Invalid HTTP {status} 'Location' value `{location}` relative to `{original_req_url}`: {err}"
-            ))
-        })?,
-        Err(err) => {
-            return Err(reqwest_middleware::Error::Middleware(anyhow!(
-                "Invalid HTTP {status} 'Location' value `{location}`: {err}"
-            )));
+        Err(SafeUrlError::Url(ParseError::RelativeUrlWithoutBase)) => {
+            original_req_url.join(location)
         }
-    };
+        parsed => parsed,
+    }
+    .map_err(|err| {
+        reqwest_middleware::Error::Middleware(anyhow!(
+            "Invalid HTTP {status} 'Location' value for `{}`: {err}",
+            original_req_url.to_report_url()
+        ))
+    })?;
     // Per RFC 7231, fragments must be propagated
     if let Some(fragment) = original_req_url.fragment() {
         redirect_url.set_fragment(Some(fragment));
     }
 
-    // Ensure the URL is a valid HTTP URI.
-    if let Err(err) = redirect_url.as_str().parse::<http::Uri>() {
+    if redirect_url.scheme() != "http" && redirect_url.scheme() != "https" {
         return Err(reqwest_middleware::Error::Middleware(anyhow!(
-            "HTTP {status} 'Location' value `{redirect_url}` is not a valid HTTP URI: {err}"
+            "Invalid HTTP {status} 'Location' scheme `{}`: expected https or http",
+            redirect_url.scheme()
         )));
     }
 
-    if redirect_url.scheme() != "http" && redirect_url.scheme() != "https" {
+    // Ensure the URL is a valid HTTP URI.
+    if let Err(err) = redirect_url.as_str().parse::<http::Uri>() {
         return Err(reqwest_middleware::Error::Middleware(anyhow!(
-            "Invalid HTTP {status} 'Location' value `{redirect_url}`: scheme needs to be https or http"
+            "HTTP {status} 'Location' value `{}` is not a valid HTTP URI: {err}",
+            redirect_url.to_report_url()
         )));
     }
 
@@ -1103,7 +1111,7 @@ fn request_into_redirect(
     *req.url_mut() = redirect_url.into_unsafe_url();
     debug!(
         "Received HTTP {status}. Redirecting to `{}`",
-        SafeUrl::ref_cast(req.url())
+        SafeUrl::ref_cast(req.url()).to_report_url()
     );
     Ok(Some(req))
 }
@@ -1176,7 +1184,11 @@ impl<'a> RequestBuilder<'a> {
 
     /// Build a `Request`.
     pub fn build(self) -> reqwest::Result<Request> {
-        self.builder.build()
+        let mut request = self.builder.build();
+        if let Err(error) = &mut request {
+            WrappedReqwestError::redact_reqwest_url(error);
+        }
+        request
     }
 
     /// Constructs the Request and sends it to the target URL, returning a
@@ -1233,8 +1245,10 @@ where
                 Err(err) => {
                     if !is_last && err.should_try_next_url() {
                         warn!(
-                            "Failed to fetch {subject} from `{url}` ({err}); falling back to `{}`",
-                            urls[i + 1]
+                            "Failed to fetch {subject} from `{}` ({}); falling back to `{}`",
+                            url.to_report_url(),
+                            redact_request_url(url, &err.to_string()),
+                            urls[i + 1].to_report_url()
                         );
                         continue;
                     }
@@ -1291,6 +1305,32 @@ mod tests {
         let runtime = CacheReadRuntime::new(1);
         runtime.get().spawn_blocking(|| {}).await.unwrap();
         drop(runtime);
+    }
+
+    #[test]
+    fn invalid_redirect_redacts_location() -> Result<()> {
+        for location in [
+            "http://example.org:invalid/?token=private-token",
+            "https://user/name:password@example.org/path?token=private-token",
+            "ftp://example.org/file?token=private-token",
+        ] {
+            let request = Client::new()
+                .get("https://example.org/start?token=private-token")
+                .build()?;
+            let response = Response::from(
+                http::Response::builder()
+                    .status(302)
+                    .header(LOCATION, location)
+                    .body("")?,
+            );
+            let err =
+                request_into_redirect(request, &response, CrossOriginCredentialsPolicy::Secure)
+                    .expect_err("expected an invalid redirect")
+                    .to_string();
+            assert!(err.contains("Location"), "{err}");
+            assert!(!err.contains("private-token"), "{err}");
+        }
+        Ok(())
     }
 
     #[test_case(301; "moved permanently")]
@@ -1482,6 +1522,25 @@ mod tests {
                 .unwrap();
         assert_eq!(redirect_request.method(), Method::GET);
 
+        Ok(())
+    }
+
+    #[test]
+    #[tracing_test::traced_test]
+    fn redirect_log_redacts_location() -> Result<()> {
+        let request = Client::new().get("https://example.org/start").build()?;
+        let target = "https://example.org/wheel?token=private-token#private-fragment";
+        let response = Response::from(
+            http::Response::builder()
+                .status(302)
+                .header(LOCATION, target)
+                .body("")?,
+        );
+        let redirected =
+            request_into_redirect(request, &response, CrossOriginCredentialsPolicy::Secure)?
+                .context("expected a redirect request")?;
+        assert_eq!(redirected.url().as_str(), target);
+        assert!(logs_contain("Redirecting to `https://example.org/wheel`"));
         Ok(())
     }
 

@@ -40,6 +40,31 @@ enum KeyringProviderBackend {
     Dummy(Vec<(String, &'static str, &'static str)>),
 }
 
+/// Keyring lookups require the complete service name, including any URL parameters.
+#[derive(Clone, Copy)]
+enum KeyringService<'a> {
+    Url(&'a SafeUrl),
+    Host(&'a str),
+}
+
+impl<'a> KeyringService<'a> {
+    fn as_str(self) -> &'a str {
+        match self {
+            Self::Url(url) => url.as_str(),
+            Self::Host(host) => host,
+        }
+    }
+}
+
+impl std::fmt::Display for KeyringService<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Url(url) => std::fmt::Display::fmt(&url.to_report_url(), f),
+            Self::Host(host) => f.write_str(host),
+        }
+    }
+}
+
 impl KeyringProviderBackend {
     fn name(&self) -> &'static str {
         match self {
@@ -75,14 +100,20 @@ impl KeyringProvider {
     /// Store credentials for the given [`SafeUrl`] to the keyring.
     ///
     /// Only the native keyring provider is supported at this time.
-    #[instrument(skip_all, fields(url = % url.to_string(), username))]
+    #[instrument(skip_all, fields(url = %url.to_report_url()))]
     pub async fn store(&self, url: &SafeUrl, credentials: &Credentials) -> Result<bool, Error> {
         let Some(username) = credentials.username() else {
-            trace!("Unable to store credentials in keyring for `{url}` due to missing username");
+            trace!(
+                "Unable to store credentials in keyring for `{}` due to missing username",
+                url.to_report_url()
+            );
             return Ok(false);
         };
         let Some(password) = credentials.password() else {
-            trace!("Unable to store credentials in keyring for `{url}` due to missing password");
+            trace!(
+                "Unable to store credentials in keyring for `{}` due to missing password",
+                url.to_report_url()
+            );
             return Ok(false);
         };
 
@@ -118,7 +149,7 @@ impl KeyringProvider {
     }
 
     /// Store credentials to the system keyring.
-    #[instrument(skip_all, fields(service = ?service, username = ?username))]
+    #[instrument(skip_all)]
     async fn store_native(
         &self,
         service: &str,
@@ -134,7 +165,7 @@ impl KeyringProvider {
     /// Remove credentials for the given [`SafeUrl`] and username from the keyring.
     ///
     /// Only the native keyring provider is supported at this time.
-    #[instrument(skip_all, fields(url = % url.to_string(), username))]
+    #[instrument(skip_all, fields(url = %url.to_report_url()))]
     pub async fn remove(&self, url: &SafeUrl, username: &str) -> Result<(), Error> {
         // Ensure we strip credentials from the URL before storing
         let url = url.without_credentials();
@@ -171,7 +202,7 @@ impl KeyringProvider {
 
     /// Remove credentials from the system keyring for the given `service_name`/`username`
     /// pair.
-    #[instrument(skip(self))]
+    #[instrument(skip_all)]
     async fn remove_native(
         &self,
         service_name: &str,
@@ -180,7 +211,7 @@ impl KeyringProvider {
         let prefixed_service = format!("{UV_SERVICE_PREFIX}{service_name}");
         let entry = uv_keyring::Entry::new(&prefixed_service, username)?;
         entry.delete_credential().await?;
-        trace!("Removed credentials for {username}@{service_name} from system keyring");
+        trace!("Removed credentials from system keyring");
         Ok(())
     }
 
@@ -188,7 +219,7 @@ impl KeyringProvider {
     ///
     /// Returns [`None`] if no password was found for the username or if any errors
     /// are encountered in the keyring backend.
-    #[instrument(skip_all, fields(url = % url.to_string(), username))]
+    #[instrument(skip_all, fields(url = %url.to_report_url()))]
     pub async fn fetch(&self, url: &SafeUrl, username: Option<&str>) -> Option<Credentials> {
         // Validate the request
         debug_assert!(
@@ -206,17 +237,7 @@ impl KeyringProvider {
 
         // Check the full URL first
         // <https://github.com/pypa/pip/blob/ae5fff36b0aad6e5e0037884927eaa29163c0611/src/pip/_internal/network/auth.py#L376C1-L379C14>
-        trace!("Checking keyring for URL `{url}`");
-        let mut credentials = match self.backend {
-            KeyringProviderBackend::Native => self.fetch_native(url.as_str(), username).await,
-            KeyringProviderBackend::Subprocess => {
-                self.fetch_subprocess(url.as_str(), username).await
-            }
-            #[cfg(test)]
-            KeyringProviderBackend::Dummy(ref store) => {
-                Self::fetch_dummy(store, url.as_str(), username)
-            }
-        };
+        let mut credentials = self.fetch_service(KeyringService::Url(url), username).await;
         // And fallback to a check for the host
         if credentials.is_none() {
             let host = if let Some(port) = url.port() {
@@ -224,49 +245,49 @@ impl KeyringProvider {
             } else {
                 url.host_str()?.to_string()
             };
-            trace!("Checking keyring for host {host}");
-            credentials = match self.backend {
-                KeyringProviderBackend::Native => self.fetch_native(&host, username).await,
-                KeyringProviderBackend::Subprocess => self.fetch_subprocess(&host, username).await,
-                #[cfg(test)]
-                KeyringProviderBackend::Dummy(ref store) => {
-                    Self::fetch_dummy(store, &host, username)
-                }
-            };
+            credentials = self
+                .fetch_service(KeyringService::Host(&host), username)
+                .await;
 
             // For non-HTTPS URLs, `store` includes the scheme in the service name
             // (e.g., `http://host:port`) to avoid leaking credentials across schemes.
             // Try `scheme://host:port` as a fallback to match those entries.
             if credentials.is_none() && url.scheme() != "https" {
                 let scheme_host = format!("{}://{host}", url.scheme());
-                trace!("Checking keyring for scheme+host {scheme_host}");
-                credentials = match self.backend {
-                    KeyringProviderBackend::Native => {
-                        self.fetch_native(&scheme_host, username).await
-                    }
-                    KeyringProviderBackend::Subprocess => {
-                        self.fetch_subprocess(&scheme_host, username).await
-                    }
-                    #[cfg(test)]
-                    KeyringProviderBackend::Dummy(ref store) => {
-                        Self::fetch_dummy(store, &scheme_host, username)
-                    }
-                };
+                credentials = self
+                    .fetch_service(KeyringService::Host(&scheme_host), username)
+                    .await;
             }
         }
 
         credentials.map(|(username, password)| Credentials::basic(Some(username), Some(password)))
     }
 
-    #[instrument(skip(self))]
+    async fn fetch_service(
+        &self,
+        service: KeyringService<'_>,
+        username: Option<&str>,
+    ) -> Option<(String, String)> {
+        trace!("Checking keyring for `{service}`");
+        match self.backend {
+            KeyringProviderBackend::Native => self.fetch_native(service, username).await,
+            KeyringProviderBackend::Subprocess => self.fetch_subprocess(service, username).await,
+            #[cfg(test)]
+            KeyringProviderBackend::Dummy(ref store) => {
+                Self::fetch_dummy(store, service.as_str(), username)
+            }
+        }
+    }
+
+    #[instrument(skip_all, fields(service = %service))]
     async fn fetch_subprocess(
         &self,
-        service_name: &str,
+        service: KeyringService<'_>,
         username: Option<&str>,
     ) -> Option<(String, String)> {
         // https://github.com/pypa/pip/blob/24.0/src/pip/_internal/network/auth.py#L136-L141
         let mut command = Command::new("keyring");
-        command.arg("get").arg(service_name);
+        command.arg("get").arg(service.as_str());
 
         if let Some(username) = username {
             command.arg(username);
@@ -320,9 +341,7 @@ impl KeyringProvider {
                 let mut lines = output.lines();
                 let username = lines.next()?;
                 let Some(password) = lines.next() else {
-                    warn!(
-                        "Got username without password for `{service_name}` from `keyring` command"
-                    );
+                    warn!("Got username without password for `{service}` from `keyring` command");
                     return None;
                 };
                 (username, password)
@@ -332,7 +351,7 @@ impl KeyringProvider {
                 // We allow this for backwards compatibility, but it might be better to return
                 // `None` instead if there's confusion from users — we haven't seen this in practice
                 // yet.
-                warn!("Got empty password for `{username}@{service_name}` from `keyring` command");
+                warn!("Got empty password for `{service}` from `keyring` command");
             }
 
             Some((username.to_string(), password.to_string()))
@@ -340,7 +359,7 @@ impl KeyringProvider {
             // On failure, no password was available
             let stderr = std::str::from_utf8(&output.stderr).ok()?;
             if stderr.contains("unrecognized arguments: --mode") {
-                // N.B. We do not show the `service_name` here because we'll show the warning twice
+                // N.B. We do not show the `service` here because we'll show the warning twice
                 //      otherwise, once for the URL and once for the realm.
                 warn_user_once!(
                     "Attempted to fetch credentials using the `keyring` command, but it does not support `--mode creds`; upgrade to `keyring>=v25.2.1` or provide a username"
@@ -353,13 +372,13 @@ impl KeyringProvider {
         }
     }
 
-    #[instrument(skip(self))]
+    #[instrument(skip_all, fields(service = %service))]
     async fn fetch_native(
         &self,
-        service: &str,
+        service: KeyringService<'_>,
         username: Option<&str>,
     ) -> Option<(String, String)> {
-        let prefixed_service = format!("{UV_SERVICE_PREFIX}{service}");
+        let prefixed_service = format!("{UV_SERVICE_PREFIX}{}", service.as_str());
         let username = username?;
         let Ok(entry) = uv_keyring::Entry::new(&prefixed_service, username) else {
             return None;

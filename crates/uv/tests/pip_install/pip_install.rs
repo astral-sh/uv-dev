@@ -708,6 +708,32 @@ fn compile_bytecode_for_relative_install_root() {
     assert_eq!(compiled, 5);
 }
 
+/// Index options are resolved against the working directory even with an explicit project.
+#[cfg(unix)]
+#[test]
+fn install_deleted_working_directory() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let directory = context.temp_dir.child("deleted");
+    directory.create_dir_all()?;
+    let mut command = context.external_command("sh");
+    command
+        .current_dir(&directory)
+        .args(["-c", r#"rmdir ../deleted && exec "$@""#, "sh"])
+        .arg(uv_test::get_bin!())
+        .args(["--no-config", "--project"])
+        .arg(context.temp_dir.path())
+        .arg("--cache-dir")
+        .arg(context.cache_dir.path())
+        .args(["pip", "install", "anyio"]);
+    uv_snapshot!(context.filters(), &mut command, @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to determine the current working directory
+      cause: No such file or directory (os error 2)
+    ");
+    Ok(())
+}
+
 /// Install into the current directory via `--target`.
 #[test]
 fn install_target_current_directory() {
@@ -3742,6 +3768,119 @@ fn update_ref_git_public_https() {
     ");
 
     context.assert_installed("uv_public_pypackage", "0.1.0");
+}
+
+#[test]
+#[cfg(all(unix, feature = "test-git"))]
+fn install_git_local_protected_reference() {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION)
+        .with_filter((r"/db/[0-9a-f]{16}", "/db/[HASH]"));
+    let repository = context.temp_dir.child("repo?token=");
+    Command::new("git")
+        .args(["init", "--bare"])
+        .arg(repository.path())
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .env("RUST_LOG", "uv_git::git=debug")
+        .arg("dep @ file:./repo?token=@private.git"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    DEBUG Performing a Git fetch for: file://[TEMP_DIR]/repo
+    error: Failed to download and build `dep @ file:./repo`
+      cause: Git operation failed
+      cause: failed to clone into: [CACHE_DIR]/git-[VERSION]/db/[HASH]
+      cause: failed to fetch requested branch or tag
+      cause: Git exited with status 128 while checking out `file://[TEMP_DIR]/repo`
+    ");
+}
+
+#[test]
+#[cfg(all(unix, feature = "test-git"))]
+fn install_git_local_invalid_command_argument() {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION);
+    let repository =
+        SafeUrl::from_file_path(context.temp_dir.join("repo")).expect("absolute repository path");
+    context
+        .pip_install()
+        .env(EnvVars::RUST_LOG, "uv=trace,uv_=off")
+        .arg(format!(
+            "dep @ {repository}?token=@private-reference%00.git"
+        ))
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("TRACE Error chain:"))
+        .stderr(predicate::str::contains("GitDirectorySourceDist"))
+        .stderr(predicate::str::contains("reference: DefaultBranch"))
+        .stderr(predicate::str::contains(format!(
+            "path: {:?}",
+            repository.path()
+        )))
+        .stderr(predicate::str::contains("nul byte"))
+        .stderr(predicate::str::contains("private-reference").count(0));
+}
+
+/// The build installation span describes the repository through its declared location.
+#[test]
+#[cfg(all(unix, feature = "test-git"))]
+fn install_git_local_build_context() -> Result<()> {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION);
+    let repository = context.temp_dir.child("repo?token=private.git");
+    repository.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "ok"
+        version = "1.0.0"
+
+        [build-system]
+        requires = []
+        build-backend = "backend"
+        backend-path = ["."]
+    "#})?;
+    let wheel = "ok-1.0.0-py3-none-any.whl";
+    fs::copy(
+        context.workspace_root.join("test/links").join(wheel),
+        repository.child(wheel),
+    )?;
+    repository.child("backend.py").write_str(&formatdoc! {r#"
+        import shutil
+
+        def build_wheel(wheel_directory, *args, **kwargs):
+            shutil.copy("{wheel}", wheel_directory)
+            return "{wheel}"
+    "#})?;
+    Command::new("git")
+        .arg("init")
+        .arg(repository.path())
+        .assert()
+        .success();
+    Command::new("git")
+        .current_dir(repository.path())
+        .args(["add", "."])
+        .assert()
+        .success();
+    Command::new("git")
+        .current_dir(repository.path())
+        .args([
+            "-c",
+            "user.name=Example",
+            "-c",
+            "user.email=example@example.com",
+        ])
+        .args(["commit", "-m", "Initial commit"])
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--quiet", "--no-index", "ok @ file:./repo?token=private.git"])
+        .env(EnvVars::UV_LOG_CONTEXT, "1")
+        .env(EnvVars::RUST_LOG, "uv_dispatch=info"), @r#"
+    exit_code: 0 (success)
+    ----- stderr -----
+     uv_dispatch::setup_build version_id="ok @ file://[TEMP_DIR]/repo", subdirectory=None
+       uv_dispatch::install resolution="", venv="[CACHE_DIR]/builds-[VERSION]/[TMP]"
+    "#);
+    Ok(())
 }
 
 /// Install a package from a public GitHub repository at a ref that does not exist
@@ -7231,6 +7370,37 @@ fn uninstall_local_wheel_with_credentials() -> Result<()> {
      - ok==1.0.0 (from file://user:******@example.org/ok-1.0.0-py3-none-any.whl)
     "#);
 
+    Ok(())
+}
+
+/// An updated PEP 610 record invalidates the label saved for the original installation.
+#[test]
+fn uninstall_local_wheel_with_replaced_origin() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let filename = "ok-1.0.0-py3-none-any.whl";
+    let replacement = context.workspace_root.join("test/links").join(filename);
+    let original = context.temp_dir.child(filename);
+    fs_err::copy(&replacement, &original)?;
+    let original = SafeUrl::from_file_path(&original).expect("absolute wheel path");
+    context
+        .pip_install()
+        .arg(format!("ok @ {original}#private@example.org"))
+        .assert()
+        .success();
+
+    let replacement = SafeUrl::from_file_path(&replacement).expect("absolute wheel path");
+    fs_err::write(
+        context
+            .site_packages()
+            .join("ok-1.0.0.dist-info/direct_url.json"),
+        json!({"url": replacement.as_str(), "archive_info": {}}).to_string(),
+    )?;
+    uv_snapshot!(context.filters(), context.pip_uninstall().arg("ok"), @r#"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Uninstalled 1 package in [TIME]
+     - ok==1.0.0 (from file://[WORKSPACE]/test/links/ok-1.0.0-py3-none-any.whl)
+    "#);
     Ok(())
 }
 
@@ -13013,12 +13183,9 @@ fn respect_no_installer_metadata_env_var() {
 
     context.assert_command("import urllib3").success();
 
-    // Assert INSTALLER file was _not_ created.
-    let installer_file = context
-        .site_packages()
-        .join("urllib3-2.2.3.dist-info")
-        .join("INSTALLER");
-    assert!(!installer_file.exists());
+    let dist_info = context.site_packages().join("urllib3-2.2.1.dist-info");
+    assert!(dist_info.join("METADATA").is_file());
+    assert!(!dist_info.join("INSTALLER").exists());
 }
 
 /// Check that we error if a source dist lies about its built wheel version.

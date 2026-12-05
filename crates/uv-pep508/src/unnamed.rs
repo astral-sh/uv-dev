@@ -29,6 +29,13 @@ pub trait UnnamedRequirementUrl: Pep508Url {
     /// Parse a URL from a string.
     fn parse_unnamed_url(given: impl AsRef<str>) -> Result<Self, Self::Err>;
 
+    /// Record the input in the directory where the requirement was parsed.
+    #[must_use]
+    fn with_parsed_input(self, given: &str, expanded: &str, _working_dir: Option<&Path>) -> Self {
+        self.with_given(given)
+            .with_expanded(were_vars_expanded(given, expanded))
+    }
+
     /// Set the verbatim representation of the URL.
     #[must_use]
     fn with_given(self, given: impl AsRef<str>) -> Self;
@@ -44,6 +51,10 @@ pub trait UnnamedRequirementUrl: Pep508Url {
 }
 
 impl UnnamedRequirementUrl for VerbatimUrl {
+    fn with_parsed_input(self, given: &str, expanded: &str, working_dir: Option<&Path>) -> Self {
+        self.with_parsed_input(given, expanded, working_dir)
+    }
+
     fn parse_path(
         path: impl AsRef<Path>,
         working_dir: impl AsRef<Path>,
@@ -251,7 +262,6 @@ fn preprocess_unnamed_url<Url: UnnamedRequirementUrl>(
 
     // Expand environment variables in the URL.
     let expanded = expand_env_vars(url);
-    let vars_expanded = were_vars_expanded(url, expanded.as_ref());
 
     let parse_path = |path: &str| {
         if let Some(working_dir) = working_dir {
@@ -278,7 +288,10 @@ fn preprocess_unnamed_url<Url: UnnamedRequirementUrl>(
         input: cursor.to_string(),
     })?;
 
-    Ok((parsed.with_given(url).with_expanded(vars_expanded), extras))
+    Ok((
+        parsed.with_parsed_input(url, &expanded, working_dir),
+        extras,
+    ))
 }
 
 /// Like [`crate::parse_url`], but allows for extras to be present at the end of the URL, to comply

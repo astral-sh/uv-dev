@@ -19,12 +19,13 @@ use uv_cache_key::{CacheKey, CacheKeyHasher};
 #[cfg_attr(not(feature = "non-pep508-extensions"), allow(unused_imports))]
 use uv_fs::{normalize_absolute_path, normalize_url_path};
 use uv_redacted::policy::{SerializationPolicy, Unserializable};
-use uv_redacted::{SafeUrl, SafeUrlError, expand_env_vars_with, redact_url_value};
+use uv_redacted::{ReportUrl, SafeUrl, SafeUrlError, expand_env_vars_with, redact_url_value};
 
 use crate::Pep508Url;
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
 enum SourceKind {
+    #[default]
     Declaration,
     Expanded,
     CachedLabel,
@@ -86,13 +87,18 @@ let _: VerbatimUrl = url.into();
 pub struct VerbatimUrl<P: SerializationPolicy = Unserializable> {
     /// The parsed URL.
     url: SafeUrl<P>,
-    /// The source declaration, or its masked label for a cached local requirement.
-    source: Option<ArcStr>,
-    source_kind: SourceKind,
-    /// Whether this URL should be represented by a relative path regardless of its input.
-    force_relative: bool,
+    source: Source,
     /// The protected directory from which this local dependency was resolved.
     directory_origin: Option<Arc<DirectoryOrigin>>,
+}
+
+#[derive(Clone, Default, Eq, PartialEq)]
+struct Input {
+    /// The source declaration, or its masked label for a cached local requirement.
+    text: Option<ArcStr>,
+    kind: SourceKind,
+    /// Whether this URL should be represented by a relative path regardless of its input.
+    force_relative: bool,
 }
 
 /// Declared locations of workspace members and local dependencies.
@@ -304,6 +310,14 @@ impl Debug for DirectoryOrigin {
 }
 
 impl DirectoryOrigin {
+    /// Paths known to inherit the protected directory declaration or one of
+    /// its concealed components.
+    fn scopes<'a>(&'a self, path: &'a Path) -> impl Iterator<Item = &'a Path> {
+        std::iter::once(self.directory.as_path())
+            .chain(self.mask.prefix.as_deref())
+            .chain(self.repeated_prefix(path))
+    }
+
     /// Whether two readers identify the same directory by the same label.
     /// Additional components to conceal in outgoing dependencies are retained
     /// by the reader lowering the manifest.
@@ -467,6 +481,17 @@ struct DirectoryMask {
 }
 
 impl DirectoryMask {
+    /// Mask components inherited from a protected directory in a stored location.
+    fn protect_url(&self, location: ReportUrl) -> Option<ReportUrl> {
+        let mut url = location.into_url();
+        let path = self.apply(url.path().to_owned());
+        if path == url.path() {
+            return None;
+        }
+        url.set_path(&path);
+        Some(url.into_report_url())
+    }
+
     /// Extend the closest location when another declaration conceals a component
     /// of this filename. A repeated component can also identify its own location.
     fn additional_location(
@@ -639,14 +664,47 @@ impl DirectoryMask {
     }
 }
 
+/// Store the input inline unless a local filename includes a sensitive URL component.
+#[derive(Clone, Eq, PartialEq)]
+enum Source {
+    Plain(Input),
+    Protected(Arc<ProtectedInput>),
+}
+
+#[derive(Clone, Eq, PartialEq)]
+struct ProtectedInput {
+    input: Input,
+    /// Sanitized URL reference relative to the resolved filename.
+    file_url: String,
+}
+
+impl Source {
+    fn input(&self) -> &Input {
+        match self {
+            Self::Plain(input) => input,
+            Self::Protected(source) => &source.input,
+        }
+    }
+
+    fn input_mut(&mut self) -> &mut Input {
+        match self {
+            Self::Plain(input) => input,
+            Self::Protected(source) => &mut Arc::make_mut(source).input,
+        }
+    }
+}
+
 impl<P: SerializationPolicy> Debug for VerbatimUrl<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if (self.directory_origin.is_some() || self.scheme() == "file")
-            && let Some(declaration) = self.redacted_source_url()
-        {
+        let declaration = if self.directory_origin.is_some() || self.scheme() == "file" {
+            self.redacted_source_url()
+        } else {
+            self.absolute_file_url_reference()
+        };
+        if let Some(declaration) = declaration {
             return f.debug_tuple("VerbatimUrl").field(&declaration).finish();
         }
-        let given = self.source.as_deref().map(|given| {
+        let given = self.source.input().text.as_deref().map(|given| {
             SafeUrl::parse(given).map_or_else(
                 |_| Cow::Borrowed(given),
                 |url| {
@@ -663,8 +721,11 @@ impl<P: SerializationPolicy> Debug for VerbatimUrl<P> {
         f.debug_struct("VerbatimUrl")
             .field("url", &self.url)
             .field("given", &given)
-            .field("expanded", &(self.source_kind == SourceKind::Expanded))
-            .field("force_relative", &self.force_relative)
+            .field(
+                "expanded",
+                &(self.source.input().kind == SourceKind::Expanded),
+            )
+            .field("force_relative", &self.force_relative())
             .finish()
     }
 }
@@ -687,7 +748,66 @@ impl<P: SerializationPolicy> PartialEq for VerbatimUrl<P> {
     }
 }
 
+/// Fallback for a file URL whose original declaration is unavailable.
+pub const HIDDEN_FILE_URL: &str = "file:///***";
+
 impl VerbatimUrl {
+    #[cfg(feature = "non-pep508-extensions")]
+    fn from_file_url_path(
+        path: &str,
+        working_dir: Option<&Path>,
+    ) -> Result<Self, VerbatimUrlError> {
+        let path = normalize_url_path(strip_host(path));
+        if let Some(working_dir) = working_dir {
+            Self::from_path(path.as_ref(), working_dir)
+        } else {
+            Self::from_absolute_path(path.as_ref())
+        }
+    }
+
+    pub(crate) fn with_parsed_input(
+        self,
+        given: &str,
+        expanded: &str,
+        #[cfg_attr(not(feature = "non-pep508-extensions"), expect(unused_variables))]
+        working_dir: Option<&Path>,
+    ) -> Self {
+        let url = self
+            .with_given(given)
+            .with_expanded(were_vars_expanded(given, expanded));
+        #[cfg(feature = "non-pep508-extensions")]
+        if url.scheme() == "file" && expanded.contains(['?', '@']) {
+            let reference = url.parsed_file_url_reference(expanded, working_dir);
+            return url.with_file_url_reference(reference);
+        }
+        url
+    }
+
+    /// Resolve the portion of a file URL preceding the query in the same directory as
+    /// the full input. Normalizing the complete filename may have removed that portion.
+    #[cfg(feature = "non-pep508-extensions")]
+    fn parsed_file_url_reference(
+        &self,
+        expanded: &str,
+        working_dir: Option<&Path>,
+    ) -> Option<String> {
+        let location = expanded.split_once('#').map_or(expanded, |(path, _)| path);
+        let (scheme, path) = split_scheme(location)?;
+        let prefix = location.split_once('?').map_or(location, |(path, _)| path);
+        if crate::masked_source_url(expanded).is_some_and(|s| !s.starts_with(prefix)) {
+            return Some(HIDDEN_FILE_URL.to_owned());
+        }
+        if !scheme.eq_ignore_ascii_case("file") {
+            return None;
+        }
+        let (path, _) = path.split_once('?')?;
+        Some(
+            Self::from_file_url_path(path, working_dir)
+                .map(|location| location.raw().to_report_url().relative_to(self.raw()))
+                .unwrap_or_else(|_| HIDDEN_FILE_URL.to_owned()),
+        )
+    }
+
     /// Parse a URL from a string.
     pub fn parse_url(given: impl AsRef<str>) -> Result<Self, VerbatimUrlError> {
         let given = given.as_ref();
@@ -802,6 +922,15 @@ impl VerbatimUrl {
         Ok(Self::from_url(url))
     }
 
+    /// Set the resolved URL to the normalized path while retaining the source declaration.
+    pub fn with_normalized_path(
+        mut self,
+        path: impl AsRef<Path>,
+    ) -> Result<Self, VerbatimUrlError> {
+        self.url = Self::from_normalized_path(path)?.url;
+        Ok(self)
+    }
+
     /// Parse a URL from a normalized path.
     ///
     /// Like [`VerbatimUrl::from_absolute_path`], but skips the normalization step.
@@ -828,9 +957,7 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     pub fn from_url(url: SafeUrl<P>) -> Self {
         Self {
             url,
-            source: None,
-            source_kind: SourceKind::Declaration,
-            force_relative: false,
+            source: Source::Plain(Input::default()),
             directory_origin: None,
         }
     }
@@ -841,8 +968,6 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
         VerbatimUrl {
             url: self.url.with_policy(policy),
             source: self.source,
-            source_kind: self.source_kind,
-            force_relative: self.force_relative,
             directory_origin: self.directory_origin,
         }
     }
@@ -859,41 +984,113 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
 
     /// Set the verbatim representation of the URL.
     #[must_use]
-    pub fn with_given(self, given: impl AsRef<str>) -> Self {
-        Self {
-            source: Some(ArcStr::from(given.as_ref())),
-            source_kind: if self.source_kind == SourceKind::CachedLabel {
-                SourceKind::Declaration
-            } else {
-                self.source_kind
-            },
-            ..self
+    pub fn with_given(mut self, given: impl AsRef<str>) -> Self {
+        let input = self.source.input_mut();
+        input.text = Some(ArcStr::from(given.as_ref()));
+        if input.kind == SourceKind::CachedLabel {
+            input.kind = SourceKind::Declaration;
         }
+        self
     }
 
     /// Set whether this URL should be represented by a relative path regardless of its input.
     ///
     /// When `false`, preserve the original input's path preference.
     #[must_use]
-    pub fn with_force_relative(self, force_relative: bool) -> Self {
-        Self {
-            force_relative,
-            ..self
-        }
+    pub fn with_force_relative(mut self, force_relative: bool) -> Self {
+        self.source.input_mut().force_relative = force_relative;
+        self
     }
 
     /// Return whether this URL is forced to prefer a relative path.
     pub fn force_relative(&self) -> bool {
-        self.force_relative
+        self.source.input().force_relative
     }
 
     /// Return the URL spelling provided as input. For a requirement read
     /// from the metadata cache the input is the resolved URL.
     pub fn given(&self) -> Option<&str> {
-        match self.source_kind {
-            SourceKind::Declaration | SourceKind::Expanded => self.source.as_deref(),
+        match self.source.input().kind {
+            SourceKind::Declaration | SourceKind::Expanded => self.source.input().text.as_deref(),
             SourceKind::CachedLabel => Some(self.url.as_str()),
         }
+    }
+
+    /// Return the sanitized location relative to the resolved path for storage.
+    pub fn file_url_reference(&self) -> Option<String> {
+        match &self.source {
+            Source::Protected(source) => Some(source.file_url.clone()),
+            Source::Plain(_) => self
+                .file_url_for_report()
+                .map(|url| url.relative_to(&self.url)),
+        }
+    }
+
+    /// A Git requirement stores the repository separately from the reference and
+    /// reconstructs a `git+file:` URL. Keep its protected `file:` location absolute.
+    pub fn absolute_file_url_reference(&self) -> Option<String> {
+        self.file_url_for_report().map(|url| url.to_string())
+    }
+
+    /// Restore the sanitized file URL while retaining the original input and resolved path.
+    #[must_use]
+    pub fn with_file_url_reference(mut self, reference: Option<String>) -> Self {
+        if let Some(file_url) = reference {
+            self.source = Source::Protected(Arc::new(ProtectedInput {
+                input: self.source.input().clone(),
+                file_url,
+            }));
+        }
+        self
+    }
+
+    /// Construct a URL for a commit or path in the same Git repository.
+    /// Its protected file location still identifies that repository.
+    #[must_use]
+    pub fn derive_git_url(&self, url: SafeUrl<P>) -> Self {
+        Self::from_url(url).with_file_url_reference(self.absolute_file_url_reference())
+    }
+
+    /// Prepare a URL for command output, using the declared location for a local file
+    /// whose resolved path contains the query.
+    pub fn to_report_url(&self) -> ReportUrl {
+        self.file_url_for_report()
+            .unwrap_or_else(|| self.raw().to_report_url())
+    }
+
+    /// Return the declaration's protected location when a URL component becomes path text.
+    pub fn file_url_for_report(&self) -> Option<ReportUrl> {
+        self.declared_file_url().or_else(|| {
+            let origin = self.directory_origin.as_ref()?;
+            let path = self.url.to_file_path().ok()?;
+            origin
+                .scopes(&path)
+                .any(|scope| path.starts_with(scope))
+                .then(|| {
+                    origin
+                        .mask
+                        .protect_url(self.url.to_report_url())
+                        .unwrap_or_else(Self::unknown_location)
+                })
+        })
+    }
+
+    fn declared_file_url(&self) -> Option<ReportUrl> {
+        let Source::Protected(source) = &self.source else {
+            return None;
+        };
+        let location = self
+            .url
+            .join(&source.file_url)
+            .ok()
+            .filter(|url| url.scheme() == "file");
+        Some(location.map_or_else(Self::unknown_location, SafeUrl::into_report_url))
+    }
+
+    fn unknown_location() -> ReportUrl {
+        SafeUrl::parse(HIDDEN_FILE_URL)
+            .expect("valid file URL")
+            .into_report_url()
     }
 
     /// Return the masked source spelling if the original URL contains sensitive components.
@@ -969,7 +1166,7 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     /// a fragment that may be the rest of a credential.
     pub fn redacted_path_url(&self) -> Option<String> {
         if self.scheme() != "file" {
-            return None;
+            return self.absolute_file_url_reference();
         }
         if self.fragment().is_none() {
             return self.redacted_source_url();
@@ -983,12 +1180,43 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
         })
     }
 
-    /// Restore a [`Self::redacted_path_url`] from cached metadata.
+    /// Choose a cache label that restores the same report location. When the
+    /// location is opaque, a masked declaration can still identify visible
+    /// components of a directory for diagnostics about its dependencies.
+    pub fn cached_path_label(&self) -> Option<String> {
+        let location = self.absolute_file_url_reference();
+        if location.as_deref() == Some(HIDDEN_FILE_URL)
+            && let Some(label) = self.redacted_path_url()
+            && Self::cached_file_url(&label).is_none()
+        {
+            return Some(label);
+        }
+        location.or_else(|| self.redacted_path_url())
+    }
+
+    /// Cached locations are normalized absolute URLs. A declaration may still
+    /// contain an unexpanded variable or a nested authority.
+    fn cached_file_url(label: &str) -> Option<ReportUrl> {
+        let path = label.strip_prefix("file:///")?;
+        if label == HIDDEN_FILE_URL || path.contains("${") || path.contains("://") {
+            return None;
+        }
+        SafeUrl::parse(label).ok().map(SafeUrl::into_report_url)
+    }
+
+    /// Restore a [`Self::cached_path_label`] from cached metadata.
     /// Generated requirements continue to identify the resolved file.
     pub fn restore_path_label(&mut self, label: &str) {
         if self.scheme() == "file" {
-            self.source = Some(ArcStr::from(label));
-            self.source_kind = SourceKind::CachedLabel;
+            let file_url = Self::cached_file_url(label).map(|url| url.relative_to(self.raw()));
+            self.source = Source::Protected(Arc::new(ProtectedInput {
+                input: Input {
+                    text: Some(ArcStr::from(label)),
+                    kind: SourceKind::CachedLabel,
+                    force_relative: self.force_relative(),
+                },
+                file_url: file_url.unwrap_or_else(|| HIDDEN_FILE_URL.to_owned()),
+            }));
         }
     }
 
@@ -1002,17 +1230,25 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     }
 
     fn redact_declaration(&self, redact: impl FnOnce(&str) -> Option<String>) -> Option<String> {
-        let source = self.source.as_deref()?;
         let protect = |masked| match &self.directory_origin {
             Some(origin) => origin.mask.apply(masked),
             None => masked,
         };
         let redact = |input: &str| redact(input).map(protect);
-        match self.source_kind {
-            SourceKind::Declaration => redact(source),
-            SourceKind::Expanded => redact_expanded_source(source, redact),
-            SourceKind::CachedLabel => Some(protect(source.to_owned())),
-        }
+        self.source
+            .input()
+            .text
+            .as_deref()
+            .and_then(|source| match self.source.input().kind {
+                SourceKind::Declaration => redact(source),
+                SourceKind::Expanded => redact_expanded_source(source, redact),
+                SourceKind::CachedLabel => Some(protect(source.to_owned())),
+            })
+            .or_else(|| {
+                self.declared_file_url()
+                    .filter(|_| self.directory_origin.is_none())
+                    .map(|url| url.to_string())
+            })
     }
 
     /// Return whether this URL should be represented by a relative path.
@@ -1024,7 +1260,7 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
         let Some(given) = self.given() else {
             return true;
         };
-        if self.source_kind == SourceKind::Expanded || self.force_relative {
+        if self.source.input().kind == SourceKind::Expanded || self.force_relative() {
             return true;
         }
 
@@ -1041,15 +1277,13 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     ///
     /// Intended to only be used by the URL parser implementations.
     #[must_use]
-    pub(crate) fn with_expanded(self, expanded: bool) -> Self {
-        Self {
-            source_kind: if expanded {
-                SourceKind::Expanded
-            } else {
-                SourceKind::Declaration
-            },
-            ..self
-        }
+    pub(crate) fn with_expanded(mut self, expanded: bool) -> Self {
+        self.source.input_mut().kind = if expanded {
+            SourceKind::Expanded
+        } else {
+            SourceKind::Declaration
+        };
+        self
     }
 
     /// Return the underlying [`SafeUrl`].
@@ -1183,13 +1417,9 @@ impl VerbatimUrl {
                 let (path, fragment) = path
                     .split_once('#')
                     .map_or((path, None), |(path, fragment)| (path, Some(fragment)));
-                let path = normalize_url_path(strip_host(path));
-                let url = if let Some(working_dir) = working_dir {
-                    Self::from_path(path.as_ref(), working_dir)
-                } else {
-                    Self::from_absolute_path(path.as_ref())
-                };
-                url.map_err(path_error)?.with_url_fragment(fragment)
+                Self::from_file_url_path(path, working_dir)
+                    .map_err(path_error)?
+                    .with_url_fragment(fragment)
             }
             Some(_) => Self::parse_url(expanded)?,
             #[cfg(feature = "non-pep508-extensions")]
@@ -1215,9 +1445,8 @@ impl Pep508Url for VerbatimUrl {
         // Expand environment variables in the URL.
         let expanded = expand_env_vars(url);
 
-        let vars_expanded = were_vars_expanded(url, expanded.as_ref());
         let parsed = Self::parse_expanded_url(&expanded, working_dir)?;
-        Ok(parsed.with_given(url).with_expanded(vars_expanded))
+        Ok(parsed.with_parsed_input(url, &expanded, working_dir))
     }
 
     fn with_redacted_url(mut error: Self::Err, masked: String, _local: bool) -> Self::Err {

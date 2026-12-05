@@ -540,6 +540,78 @@ fn lock_equivalent_manifest_inputs() -> Result<()> {
     Ok(())
 }
 
+/// When the path and hashes stay the same, the directory mode identifies the changed input.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_check_build_constraint_directory_mode() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("child").create_dir_all()?;
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    let project = indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+
+        [tool.uv]
+        build-constraint-dependencies = [
+            { requirement = "child", hashes = ["sha256:0000000000000000000000000000000000000000000000000000000000000000"] },
+        ]
+
+        [tool.uv.sources]
+        child = { path = "child", editable = true }
+    "#};
+    pyproject.write_str(project)?;
+    context.lock().arg("--offline").assert().success();
+
+    pyproject.write_str(&project.replace("editable = true", "editable = false"))?;
+    uv_snapshot!(context.filters(), context.lock().args(["--check", "--offline"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Build constraints changed from `child @ file://[TEMP_DIR]/child (editable) (sha256:0000000000000000000000000000000000000000000000000000000000000000)` to `child @ file://[TEMP_DIR]/child (sha256:0000000000000000000000000000000000000000000000000000000000000000)`
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+    Ok(())
+}
+
+/// The declaration identifies the archive or Git source by its subdirectory and revision.
+/// Arbitrary URL components can contain credentials and are omitted from the mismatch.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_check_constraint_source_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    let project = indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+
+        [tool.uv]
+        constraint-dependencies = ["child @ https://user:secret@example.org/child.tar.gz?private=value#subdirectory=lib"]
+    "#};
+    pyproject.write_str(project)?;
+    context.lock().arg("--offline").assert().success();
+
+    pyproject.write_str(&project.replace(
+        "https://user:secret@example.org/child.tar.gz?private=value#subdirectory=lib",
+        "git+https://user:secret@example.org/repo@v2#subdirectory=packages/child",
+    ))?;
+    uv_snapshot!(context.filters(), context.lock().args(["--check", "--offline"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Constraints changed from `child @ https://example.org/child.tar.gz#subdirectory=lib` to `child @ git+https://example.org/repo@v2#subdirectory=packages/child`
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+    Ok(())
+}
+
 /// Normalization and unused-input pruning can be combined when checking an existing lock.
 #[cfg(feature = "test-universal")]
 #[test]
@@ -14257,7 +14329,9 @@ fn lock_exclusion() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `--locked` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--locked` was provided.
+
+    hint: To create the lockfile, run `uv lock --project [TEMP_DIR]/` with the same global and resolution options.
     ");
 
     Ok(())
@@ -20038,7 +20112,9 @@ fn check_no_lock() -> Result<()> {
         .arg("--check"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `--check` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--check` was provided.
+
+    hint: To create the lockfile, run `uv lock --project [TEMP_DIR]/` with the same global and resolution options.
     ");
     Ok(())
 }
@@ -22343,10 +22419,10 @@ fn lock_reuses_newer_exclude_newer_timestamp() -> Result<()> {
         .arg("--check"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer timestamp changed from `2024-03-25T00:00:00Z` to `2024-03-24T00:00:00Z`
+    Resolving despite existing lockfile: `exclude-newer` timestamp changed from `2024-03-25T00:00:00Z` to `2024-03-24T00:00:00Z`
     Resolved 1 package in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
-      cause: Exclude-newer timestamp changed from `2024-03-25T00:00:00Z` to `2024-03-24T00:00:00Z`
+      cause: `exclude-newer` timestamp changed from `2024-03-25T00:00:00Z` to `2024-03-24T00:00:00Z`
 
     hint: To update the lockfile, run `uv lock`.
     ");
@@ -22452,10 +22528,10 @@ fn lock_check_allows_relaxed_exclude_newer_package() -> Result<()> {
         .arg("--check"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer timestamp changed from `2024-03-25T00:00:00Z` to `2024-03-24T00:00:00Z` for package `project`
+    Resolving despite existing lockfile: `exclude-newer` timestamp changed from `2024-03-25T00:00:00Z` to `2024-03-24T00:00:00Z` for package `project`
     Resolved 1 package in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
-      cause: Exclude-newer timestamp changed from `2024-03-25T00:00:00Z` to `2024-03-24T00:00:00Z` for package `project`
+      cause: `exclude-newer` timestamp changed from `2024-03-25T00:00:00Z` to `2024-03-24T00:00:00Z` for package `project`
 
     hint: To update the lockfile, run `uv lock`.
     ");
@@ -22494,7 +22570,7 @@ fn lock_check_remove_redundant_exclude_newer_package() -> Result<()> {
         .arg("--check"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer override removed for package `a`
+    Resolving despite existing lockfile: `exclude-newer` override removed for package `a`
     error: No solution found when resolving dependencies
       cause: Because a==1.0.0 was published after the exclude newer time and your project depends on a==1.0.0, we can conclude that your project's requirements are unsatisfiable.
     ");
@@ -22557,7 +22633,7 @@ fn lock_check_remove_exclude_newer_package_with_stricter_index() -> Result<()> {
         .arg("--check"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer override removed for package `a`
+    Resolving despite existing lockfile: `exclude-newer` override removed for package `a`
     error: No solution found when resolving dependencies
       cause: Because a==1.0.0 was published after the exclude newer time and your project depends on a==1.0.0, we can conclude that your project's requirements are unsatisfiable.
     ");
@@ -23061,7 +23137,7 @@ fn lock_remove_member() -> Result<()> {
     ----- stderr -----
     Resolved 5 packages in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
-      cause: Requirements for `project==0.1.0` differ; removed: leaf @ file://[TEMP_DIR]/leaf
+      cause: Requirements for `project==0.1.0` differ; removed: leaf @ file://[TEMP_DIR]/leaf (editable)
 
     hint: To update the lockfile, run `uv lock`.
     ");
@@ -45551,10 +45627,10 @@ fn lock_exclude_newer_package_absent() -> Result<()> {
         .arg("idna=2022-04-04T12:00:00Z"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer re-enabled (now `2022-04-04T12:00:00Z`) for package `idna`
+    Resolving despite existing lockfile: `exclude-newer` re-enabled (now `2022-04-04T12:00:00Z`) for package `idna`
     Resolved 1 package in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
-      cause: Exclude-newer re-enabled (now `2022-04-04T12:00:00Z`) for package `idna`
+      cause: `exclude-newer` re-enabled (now `2022-04-04T12:00:00Z`) for package `idna`
 
     hint: To update the lockfile, run `uv lock`.
     ");
@@ -45566,10 +45642,10 @@ fn lock_exclude_newer_package_absent() -> Result<()> {
         .arg("--locked"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer override removed for package `idna`
+    Resolving despite existing lockfile: `exclude-newer` override removed for package `idna`
     Resolved 1 package in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
-      cause: Exclude-newer override removed for package `idna`
+      cause: `exclude-newer` override removed for package `idna`
 
     hint: To update the lockfile, run `uv lock`.
     ");
@@ -45599,10 +45675,10 @@ fn lock_exclude_newer_package_absent() -> Result<()> {
         .arg("idna=2022-04-04T12:00:00Z"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Resolving despite existing lockfile: Global exclude-newer cutoff removed
+    Resolving despite existing lockfile: Global `exclude-newer` cutoff removed
     Resolved 1 package in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
-      cause: Global exclude-newer cutoff removed
+      cause: Global `exclude-newer` cutoff removed
 
     hint: To update the lockfile, run `uv lock`.
     ");
@@ -46116,7 +46192,7 @@ async fn lock_exclude_newer_index_package_timestamp() -> Result<()> {
         .arg("iniconfig=2022-01-01T00:00:00Z"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer cutoff set to `2022-01-01T00:00:00Z` for package `iniconfig`
+    Resolving despite existing lockfile: `exclude-newer` cutoff set to `2022-01-01T00:00:00Z` for package `iniconfig`
     error: No solution found when resolving dependencies
       cause: Because iniconfig==2.0.0 was published after the exclude newer time and your project depends on iniconfig==2.0.0, we can conclude that your project's requirements are unsatisfiable.
     ");
@@ -48749,19 +48825,25 @@ fn lock_frozen_errors_report_source() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--frozen"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided.
+
+    hint: To create the lockfile, run `uv lock --project [TEMP_DIR]/` with the same global and resolution options.
     ");
 
     uv_snapshot!(context.filters(), context.lock().arg("--check-exists"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `--check-exists` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--check-exists` was provided.
+
+    hint: To create the lockfile, run `uv lock --project [TEMP_DIR]/` with the same global and resolution options.
     ");
 
     uv_snapshot!(context.filters(), context.lock().env(EnvVars::UV_FROZEN, "1"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `UV_FROZEN=1` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `UV_FROZEN=1` was provided.
+
+    hint: To create the lockfile, run `uv lock --project [TEMP_DIR]/ --no-frozen` with the same global and resolution options.
     ");
 
     context.lock().assert().success();
@@ -48778,7 +48860,8 @@ fn lock_frozen_errors_report_source() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--frozen"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: The lockfile at `uv.lock` needs to be updated, but `--frozen` was provided: Missing workspace member `renamed`.
+    error: The lockfile at `uv.lock` needs to be updated, but `--frozen` was provided.
+      cause: Workspace member `renamed` is missing from the lockfile
 
     hint: To update the lockfile, run `uv lock`.
     ");
@@ -48786,7 +48869,8 @@ fn lock_frozen_errors_report_source() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--check-exists"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: The lockfile at `uv.lock` needs to be updated, but `--check-exists` was provided: Missing workspace member `renamed`.
+    error: The lockfile at `uv.lock` needs to be updated, but `--check-exists` was provided.
+      cause: Workspace member `renamed` is missing from the lockfile
 
     hint: To update the lockfile, run `uv lock`.
     ");
@@ -48794,7 +48878,8 @@ fn lock_frozen_errors_report_source() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().env(EnvVars::UV_FROZEN, "1"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: The lockfile at `uv.lock` needs to be updated, but `UV_FROZEN=1` was provided: Missing workspace member `renamed`.
+    error: The lockfile at `uv.lock` needs to be updated, but `UV_FROZEN=1` was provided.
+      cause: Workspace member `renamed` is missing from the lockfile
 
     hint: To update the lockfile, run `uv lock`.
     ");
@@ -50981,7 +51066,7 @@ fn lock_resolution_inputs_empty_scopes() -> Result<()> {
     ----- stderr -----
     Resolved 2 packages in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
-      cause: Dependency overrides changed from `project: []` to `project: child>=1`
+      cause: Dependency overrides changed from `project==1.0: []` to `project==1.0: child>=1`
 
     hint: To update the lockfile, run `uv lock`.
     ");
@@ -51849,10 +51934,10 @@ fn lock_resolution_inputs_backtracking() -> Result<()> {
         .arg(server.index_url()), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer timestamp changed from `2025-01-01T00:00:00Z` to `2024-03-25T00:00:00Z` for package `discarded`
+    Resolving despite existing lockfile: `exclude-newer` timestamp changed from `2025-01-01T00:00:00Z` to `2024-03-25T00:00:00Z` for package `discarded`
     Resolved 2 packages in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
-      cause: Exclude-newer timestamp changed from `2025-01-01T00:00:00Z` to `2024-03-25T00:00:00Z` for package `discarded`
+      cause: `exclude-newer` timestamp changed from `2025-01-01T00:00:00Z` to `2024-03-25T00:00:00Z` for package `discarded`
 
     hint: To update the lockfile, run `uv lock`.
     ");

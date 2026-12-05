@@ -67,6 +67,7 @@ Ok(
                         ),
                     ),
                 },
+                file_url: None,
                 sdist: Some(
                     Url {
                         url: UrlString(
@@ -114,6 +115,7 @@ Ok(
                         ),
                     ),
                 },
+                file_url: None,
                 sdist: Some(
                     Url {
                         url: UrlString(

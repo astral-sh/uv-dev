@@ -59,6 +59,7 @@ futures = { workspace = true }
 hex = { workspace = true }
 h2 = { workspace = true }
 http = { workspace = true }
+hyper = { workspace = true }
 itertools = { workspace = true }
 jiff = { workspace = true }
 owo-colors = { workspace = true }
@@ -88,7 +89,7 @@ zerocopy = { workspace = true }
 [dev-dependencies]
 anyhow = { workspace = true }
 http-body-util = { workspace = true }
-hyper = { workspace = true }
+hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true }
 indoc = { workspace = true }
 insta = { workspace = true }

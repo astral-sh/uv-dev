@@ -7,6 +7,7 @@ use std::sync::Arc;
 use either::Either;
 use itertools::Itertools;
 use petgraph::Graph;
+use petgraph::graph::NodeIndex;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use uv_configuration::{
@@ -102,6 +103,40 @@ pub enum InstallableRootKind {
     DependencyGroups,
 }
 
+/// A materialized resolution retaining the lockfile entries selected for installation.
+#[derive(Debug)]
+pub struct LockedResolution<'lock> {
+    resolution: Resolution,
+    pub(super) install_path: &'lock Path,
+    packages: &'lock [Package],
+    nodes: Vec<Option<NodeIndex>>,
+}
+
+impl<'lock> LockedResolution<'lock> {
+    /// Return the selected distributions paired with their original lockfile entries.
+    pub(super) fn distributions(&self) -> impl Iterator<Item = (&'lock Package, &ResolvedDist)> {
+        self.packages
+            .iter()
+            .zip(&self.nodes)
+            .filter_map(|(package, index)| {
+                let Node::Dist { dist, .. } = &self.resolution.graph()[(*index)?] else {
+                    return None;
+                };
+                Some((package, dist))
+            })
+    }
+
+    /// Whether the selection contains any installable distributions.
+    pub fn is_empty(&self) -> bool {
+        self.resolution.is_empty()
+    }
+
+    /// Extract the installation graph.
+    pub fn into_resolution(self) -> Resolution {
+        self.resolution
+    }
+}
+
 pub trait Installable<'lock> {
     /// Return the root install path.
     fn install_path(&self) -> &'lock Path;
@@ -132,7 +167,7 @@ pub trait Installable<'lock> {
     /// Return the [`PackageName`] of the target, if available.
     fn project_name(&self) -> Option<&PackageName>;
 
-    /// Convert the [`Lock`] to a [`Resolution`] using the given marker environment, tags, and root.
+    /// Materialize the installation graph together with its original lockfile entries.
     fn to_resolution(
         &self,
         marker_env: &ResolverMarkerEnvironment,
@@ -141,7 +176,7 @@ pub trait Installable<'lock> {
         groups: &DependencyGroupsWithDefaults,
         build_options: &BuildOptions,
         install_options: &InstallOptions,
-    ) -> Result<Resolution, LockError> {
+    ) -> Result<LockedResolution<'lock>, LockError> {
         let resolve_root = |root_name: &PackageName| {
             self.lock()
                 .find_by_name(root_name)
@@ -250,7 +285,7 @@ trait InstallableExt<'lock>: Installable<'lock> {
         groups: &DependencyGroupsWithDefaults,
         build_options: &BuildOptions,
         install_options: &InstallOptions,
-    ) -> Result<Resolution, LockError> {
+    ) -> Result<LockedResolution<'lock>, LockError> {
         let size_guess = self.lock().packages.len();
         let mut petgraph = Graph::with_capacity(size_guess, size_guess);
         let mut inverse = vec![None; size_guess];
@@ -871,7 +906,12 @@ trait InstallableExt<'lock>: Installable<'lock> {
             }
         }
 
-        Ok(Resolution::new(petgraph))
+        Ok(LockedResolution {
+            resolution: Resolution::new(petgraph),
+            install_path: self.install_path(),
+            packages: self.lock().packages(),
+            nodes: inverse,
+        })
     }
 }
 
@@ -952,6 +992,7 @@ impl Lock {
             build_options,
             install_options,
         )
+        .map(LockedResolution::into_resolution)
     }
 
     /// Materialize the exact dependency subgraph reachable from concrete locked `roots`.
@@ -979,7 +1020,7 @@ impl Lock {
         groups: &DependencyGroupsWithDefaults,
         build_options: &BuildOptions,
         install_options: &InstallOptions,
-    ) -> Result<Resolution, LockError> {
+    ) -> Result<LockedResolution<'lock>, LockError> {
         let mut seen = FxHashSet::default();
         let mut concrete_roots = Vec::new();
         for root in roots {
@@ -1338,6 +1379,7 @@ provides-extras = ["cli"]
             &InstallOptions::default(),
         )
         .expect("valid resolution")
+        .into_resolution()
     }
 
     fn materialize_with_extras(
@@ -1359,6 +1401,7 @@ provides-extras = ["cli"]
             &BuildOptions::default(),
             &InstallOptions::default(),
         )
+        .map(super::LockedResolution::into_resolution)
     }
 
     fn materialize_selected_dependency(lock: &Lock, group: &str) -> Resolution {
@@ -1560,7 +1603,7 @@ provides-extras = ["cli"]
         assert!(
             resolution
                 .distributions()
-                .any(|distribution| distribution.name() == group_root.name())
+                .any(|(package, _)| package.name() == group_root.name())
         );
     }
 

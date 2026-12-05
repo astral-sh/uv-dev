@@ -97,7 +97,7 @@ fn lock_exclude_newer_relative() -> Result<()> {
         .arg("--upgrade"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer span changed from `P3W` to `P2W`
+    Resolving despite existing lockfile: `exclude-newer` span changed from `P3W` to `P2W`
     Resolved 2 packages in [TIME]
     Updated idna v3.6 -> v3.7
     ");
@@ -248,7 +248,7 @@ fn lock_exclude_newer_older_vs_newer() -> Result<()> {
         .arg("3 weeks"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer span changed from `P2W` to `P3W`
+    Resolving despite existing lockfile: `exclude-newer` span changed from `P2W` to `P3W`
     Resolved 2 packages in [TIME]
     Updated idna v3.7 -> v3.6
     ");
@@ -269,7 +269,7 @@ fn lock_exclude_newer_older_vs_newer() -> Result<()> {
         .arg("2 weeks"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer span changed from `P3W` to `P2W`
+    Resolving despite existing lockfile: `exclude-newer` span changed from `P3W` to `P2W`
     Resolved 2 packages in [TIME]
     ");
 
@@ -392,7 +392,7 @@ fn lock_exclude_newer_package_relative() -> Result<()> {
         .arg("--upgrade"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer span changed from `P3W` to `P2W` for package `idna`
+    Resolving despite existing lockfile: `exclude-newer` span changed from `P3W` to `P2W` for package `idna`
     Resolved 2 packages in [TIME]
     Updated idna v3.6 -> v3.7
     ");
@@ -738,7 +738,7 @@ fn lock_exclude_newer_relative_global_and_package() -> Result<()> {
         .arg("--upgrade"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer span changed from `P3W` to `P2W`
+    Resolving despite existing lockfile: `exclude-newer` span changed from `P3W` to `P2W`
     Resolved 3 packages in [TIME]
     Updated idna v3.6 -> v3.7
     ");
@@ -754,7 +754,7 @@ fn lock_exclude_newer_relative_global_and_package() -> Result<()> {
         .arg("typing-extensions=3 days"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer span changed from `P2W` to `P3D` for package `typing-extensions`
+    Resolving despite existing lockfile: `exclude-newer` span changed from `P2W` to `P3D` for package `typing-extensions`
     Resolved 3 packages in [TIME]
     ");
 
@@ -769,7 +769,7 @@ fn lock_exclude_newer_relative_global_and_package() -> Result<()> {
         .arg("typing-extensions=2 weeks"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer span removed
+    Resolving despite existing lockfile: `exclude-newer` span removed
     Resolved 3 packages in [TIME]
     ");
 
@@ -832,7 +832,7 @@ fn lock_exclude_newer_relative_global_and_package() -> Result<()> {
         .arg("typing-extensions=2024-04-01T00:00:00Z"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer span set: P3W
+    Resolving despite existing lockfile: `exclude-newer` span set: P3W
     Resolved 3 packages in [TIME]
     Updated idna v3.7 -> v3.6
     Updated typing-extensions v4.11.0 -> v4.10.0
@@ -922,7 +922,7 @@ fn lock_exclude_newer_relative_values() -> Result<()> {
         .arg("30days"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer span changed from `P1D` to `P30D`
+    Resolving despite existing lockfile: `exclude-newer` span changed from `P1D` to `P30D`
     Resolved 2 packages in [TIME]
     ");
 
@@ -933,7 +933,7 @@ fn lock_exclude_newer_relative_values() -> Result<()> {
         .arg("P1D"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer span changed from `P30D` to `P1D`
+    Resolving despite existing lockfile: `exclude-newer` span changed from `P30D` to `P1D`
     Resolved 2 packages in [TIME]
     ");
 
@@ -944,7 +944,7 @@ fn lock_exclude_newer_relative_values() -> Result<()> {
         .arg("1 week"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer span changed from `P1D` to `P1W`
+    Resolving despite existing lockfile: `exclude-newer` span changed from `P1D` to `P1W`
     Resolved 2 packages in [TIME]
     ");
 
@@ -955,7 +955,7 @@ fn lock_exclude_newer_relative_values() -> Result<()> {
         .arg("1 week ago"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer span changed from `P1W` to `-P1W`
+    Resolving despite existing lockfile: `exclude-newer` span changed from `P1W` to `-P1W`
     Resolved 2 packages in [TIME]
     ");
 
@@ -1035,7 +1035,7 @@ fn lock_exclude_newer_relative_values() -> Result<()> {
         .arg("2006-12-02T02:07:43Z"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer span removed
+    Resolving despite existing lockfile: `exclude-newer` span removed
     error: No solution found when resolving dependencies
       cause: Because there are no versions of iniconfig and iniconfig==2.0.0 was published after the exclude newer time, we can conclude that all versions of iniconfig cannot be used.
              And because your project depends on iniconfig, we can conclude that your project's requirements are unsatisfiable.
@@ -1430,7 +1430,7 @@ fn lock_check_tighter_cutoff_after_unchanged_relative_cutoff() -> Result<()> {
         .arg("--check"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer timestamp changed from `2024-03-25T00:00:00Z` to `2024-03-23T00:00:00Z` for package `sniffio`
+    Resolving despite existing lockfile: `exclude-newer` timestamp changed from `2024-03-25T00:00:00Z` to `2024-03-23T00:00:00Z` for package `sniffio`
     error: No solution found when resolving dependencies
       cause: Because sniffio==1.3.1 was published after the exclude newer time and your project depends on sniffio==1.3.1, we can conclude that your project's requirements are unsatisfiable.
     ");
@@ -1487,7 +1487,7 @@ fn lock_changed_relative_cutoff_with_expanded_environments() -> Result<()> {
         .env_remove(EnvVars::UV_EXCLUDE_NEWER), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer span changed from `PT1H` to `PT2H`
+    Resolving despite existing lockfile: `exclude-newer` span changed from `PT1H` to `PT2H`
     Resolved 2 packages in [TIME]
     Added a v2.0.0
     ");

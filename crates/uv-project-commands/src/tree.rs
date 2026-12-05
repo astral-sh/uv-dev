@@ -1,4 +1,3 @@
-use std::fmt::Write;
 use std::path::Path;
 
 use anstream::print;
@@ -95,6 +94,7 @@ pub async fn tree(
             &DiscoveryOptions::default(),
             None,
             frozen,
+            &settings.dependency_metadata,
             preview,
             cache,
             workspace_cache,
@@ -244,7 +244,7 @@ pub async fn tree(
                     printer,
                     preview,
                 )
-                .execute(target),
+                .execute(target, project_dir),
             )
             .await
             {
@@ -336,7 +336,7 @@ pub async fn tree(
                 tags: None,
             };
 
-            let reporter = LatestVersionReporter::from(printer).with_length(packages.len() as u64);
+            let reporter = LatestVersionReporter::new(printer, packages.len() as u64);
 
             // Fetch the latest version for each package.
             let download_concurrency = &download_concurrency;
@@ -347,20 +347,18 @@ pub async fn tree(
                         .find_latest(package.name(), Some(&index), download_concurrency)
                         .await?
                     else {
-                        return Ok(None);
+                        return Ok((package, None));
                     };
-                    Ok::<Option<_>, Error>(Some((package, filename.into_version())))
+                    Ok::<_, Error>((package, Some(filename.into_version())))
                 })
                 .buffer_unordered(concurrency.downloads);
 
             let mut map = PackageMap::default();
-            while let Some(entry) = fetches.next().await.transpose()? {
-                let Some((package, version)) = entry else {
-                    reporter.on_fetch_progress();
-                    continue;
-                };
-                reporter.on_fetch_version(package.name(), &version);
-                if package.version().is_some_and(|package| version > *package) {
+            while let Some((package, version)) = fetches.next().await.transpose()? {
+                reporter.on_fetch_progress(package.name(), version.as_ref());
+                if let Some(version) = version
+                    && package.version().is_some_and(|package| version > *package)
+                {
                     map.insert(package.clone(), version);
                 }
             }
@@ -387,18 +385,15 @@ pub async fn tree(
 
     match format {
         TreeFormat::Text => print!("{tree}"),
-        TreeFormat::Json => writeln!(
-            printer.stdout_important(),
-            "{}",
-            tree.to_json(match source {
-                TreeSource::Manifest(LockTarget::Workspace(workspace)) => {
-                    TreeJsonTarget::Workspace(workspace.install_path())
-                }
-                TreeSource::Manifest(LockTarget::Script(script)) =>
-                    TreeJsonTarget::Script(&script.path),
-                TreeSource::Lockfile(workspace) => TreeJsonTarget::Workspace(workspace.root()),
-            })?
-        )?,
+        TreeFormat::Json => printer.write_json(&tree.to_json(match source {
+            TreeSource::Manifest(LockTarget::Workspace(workspace)) => {
+                TreeJsonTarget::Workspace(workspace.install_path())
+            }
+            TreeSource::Manifest(LockTarget::Script(script)) => {
+                TreeJsonTarget::Script(&script.path)
+            }
+            TreeSource::Lockfile(workspace) => TreeJsonTarget::Workspace(workspace.root()),
+        })?)?,
     }
 
     Ok(ExitStatus::Success)

@@ -1,0 +1,637 @@
+{
+  "$id": "tag:astral.sh,2026:uv/schema/tool-list/sha256/7b135e3f591d54e72e04f4bef77e816f06cfce527581054eb535f5d4294c6e1e",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "uv tool list JSON report",
+  "description": "Installed tools, their requirements, environments and commands.",
+  "type": "object",
+  "properties": {
+    "outdated_only": {
+      "description": "Whether the list is filtered to tools with a newer version available.",
+      "type": "boolean"
+    },
+    "schema": {
+      "description": "Format information.",
+      "$ref": "#/$defs/SchemaReport"
+    },
+    "skipped": {
+      "description": "Tools whose installation or update status could not be determined, sorted by name.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SkippedTool"
+      }
+    },
+    "tools": {
+      "description": "Installed tools matching the filter, sorted by normalized name.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ToolReport"
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "outdated_only",
+    "tools",
+    "skipped"
+  ],
+  "$defs": {
+    "CommandReport": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The installed command name.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Absolute path to the installed command.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "path"
+      ]
+    },
+    "EnvironmentReport": {
+      "description": "The Python environment inspected by a command.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The path to the environment.",
+          "type": "string"
+        },
+        "python": {
+          "description": "The Python interpreter for the environment.",
+          "$ref": "#/$defs/PythonReport"
+        }
+      },
+      "required": [
+        "path",
+        "python"
+      ]
+    },
+    "ExtraName": {
+      "description": "The normalized name of an extra dependency.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee:\n- <https://peps.python.org/pep-0685/#specification/>\n- <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "GitReference": {
+      "description": "A reference to commit or commit-ish.",
+      "oneOf": [
+        {
+          "description": "A specific commit, identified by its full object ID.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "commit"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value"
+          ]
+        },
+        {
+          "description": "A specific branch.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "branch"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value"
+          ]
+        },
+        {
+          "description": "A specific tag.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tag"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value"
+          ]
+        },
+        {
+          "description": "From a reference that's ambiguously a branch or tag.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "branch-or-tag"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value"
+          ]
+        },
+        {
+          "description": "An ambiguous reference, including abbreviated commits and hexadecimal branch or tag names.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "branch-or-tag-or-commit"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value"
+          ]
+        },
+        {
+          "description": "From a named reference, like `refs/pull/493/head`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "named-ref"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value"
+          ]
+        },
+        {
+          "description": "The default branch of the repository, the reference named `HEAD`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "default-branch"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "GroupName": {
+      "description": "The normalized name of a dependency group.\n\nSee:\n- <https://peps.python.org/pep-0735/>\n- <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "LocalSourceLocation": {
+      "oneOf": [
+        {
+          "description": "Resolved filesystem path.",
+          "type": "object",
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/PortablePathBuf"
+            },
+            "url": false
+          },
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "description": "Declared file URL with the query removed when the path would disclose its parameters.",
+          "type": "object",
+          "properties": {
+            "path": false,
+            "url": {
+              "type": "string",
+              "pattern": "^file://[^?#]*$"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "url"
+          ]
+        }
+      ]
+    },
+    "PackageName": {
+      "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",
+      "type": "string",
+      "not": {
+        "pattern": "\n"
+      },
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "PortablePathBuf": {
+      "type": "string"
+    },
+    "PythonReport": {
+      "description": "Information about the Python interpreter in an existing environment.",
+      "type": "object",
+      "properties": {
+        "implementation": {
+          "description": "Python implementation name.",
+          "type": "string"
+        },
+        "key": {
+          "description": "Interpreter installation key, as shown by `uv python list`.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Absolute path to the Python executable.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Full Python version.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "path",
+        "version",
+        "implementation"
+      ]
+    },
+    "RequirementReport": {
+      "description": "A requirement and its source for command output.",
+      "type": "object",
+      "properties": {
+        "extras": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtraName"
+          },
+          "minItems": 1
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GroupName"
+          },
+          "minItems": 1
+        },
+        "marker": {
+          "type": "string"
+        },
+        "name": {
+          "$ref": "#/$defs/PackageName"
+        },
+        "source": {
+          "$ref": "#/$defs/RequirementSourceReport"
+        }
+      },
+      "required": [
+        "name",
+        "source"
+      ]
+    },
+    "RequirementSourceReport": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "index": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "registry"
+            },
+            "specifier": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "specifier"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "url"
+            },
+            "subdirectory": {
+              "$ref": "#/$defs/PortablePathBuf"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "url"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "git"
+            },
+            "lfs": {
+              "type": "boolean"
+            },
+            "path": {
+              "$ref": "#/$defs/PortablePathBuf"
+            },
+            "reference": {
+              "$ref": "#/$defs/GitReference"
+            },
+            "subdirectory": {
+              "$ref": "#/$defs/PortablePathBuf"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "dependentSchemas": {
+            "path": {
+              "properties": {
+                "subdirectory": false
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "url",
+            "reference",
+            "lfs"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "path"
+            }
+          },
+          "oneOf": [
+            {
+              "description": "Resolved filesystem path.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "$ref": "#/$defs/PortablePathBuf"
+                },
+                "url": false
+              },
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "description": "Declared file URL with the query removed when the path would disclose its parameters.",
+              "type": "object",
+              "properties": {
+                "path": false,
+                "url": {
+                  "type": "string",
+                  "pattern": "^file://[^?#]*$"
+                }
+              },
+              "required": [
+                "url"
+              ]
+            }
+          ],
+          "required": [
+            "kind"
+          ],
+          "unevaluatedProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "editable": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "const": "directory"
+            },
+            "virtual": {
+              "type": "boolean"
+            }
+          },
+          "oneOf": [
+            {
+              "description": "Resolved filesystem path.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "$ref": "#/$defs/PortablePathBuf"
+                },
+                "url": false
+              },
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "description": "Declared file URL with the query removed when the path would disclose its parameters.",
+              "type": "object",
+              "properties": {
+                "path": false,
+                "url": {
+                  "type": "string",
+                  "pattern": "^file://[^?#]*$"
+                }
+              },
+              "required": [
+                "url"
+              ]
+            }
+          ],
+          "required": [
+            "kind",
+            "editable",
+            "virtual"
+          ],
+          "unevaluatedProperties": false
+        }
+      ]
+    },
+    "SchemaReport": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "The version of the schema.",
+          "$ref": "#/$defs/SchemaVersion"
+        }
+      },
+      "required": [
+        "version"
+      ]
+    },
+    "SchemaVersion": {
+      "oneOf": [
+        {
+          "description": "An unstable, experimental schema.",
+          "type": "string",
+          "const": "preview"
+        }
+      ]
+    },
+    "SkipReason": {
+      "description": "The part of the tool inventory or version check that could not be determined.",
+      "oneOf": [
+        {
+          "description": "The tool directory has no receipt.",
+          "type": "string",
+          "const": "missing-receipt"
+        },
+        {
+          "description": "The receipt could not be parsed.",
+          "type": "string",
+          "const": "invalid-receipt"
+        },
+        {
+          "description": "The tool environment or its interpreter could not be found.",
+          "type": "string",
+          "const": "missing-environment"
+        },
+        {
+          "description": "The tool environment could not be opened.",
+          "type": "string",
+          "const": "invalid-environment"
+        },
+        {
+          "description": "The expected distribution was absent from the tool environment.",
+          "type": "string",
+          "const": "missing-distribution"
+        },
+        {
+          "description": "Reading installed distribution metadata failed.",
+          "type": "string",
+          "const": "unreadable-metadata"
+        },
+        {
+          "description": "The configured sources offered no candidate for the outdated check.",
+          "type": "string",
+          "const": "no-candidate"
+        }
+      ]
+    },
+    "SkippedTool": {
+      "description": "A tool directory that uv found but could not include in the results.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Normalized package name from the tool directory.",
+          "$ref": "#/$defs/PackageName"
+        },
+        "reason": {
+          "$ref": "#/$defs/SkipReason"
+        }
+      },
+      "required": [
+        "name",
+        "reason"
+      ]
+    },
+    "ToolReport": {
+      "type": "object",
+      "properties": {
+        "commands": {
+          "description": "Commands installed from the tool environment.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CommandReport"
+          }
+        },
+        "editable_project_location": {
+          "description": "Source of the installed editable project, when available.",
+          "$ref": "#/$defs/LocalSourceLocation"
+        },
+        "environment": {
+          "description": "The tool environment and its Python interpreter.",
+          "$ref": "#/$defs/EnvironmentReport"
+        },
+        "latest_version": {
+          "description": "Latest available version when `--outdated` is requested, or null otherwise.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Normalized name of the installed tool.",
+          "$ref": "#/$defs/PackageName"
+        },
+        "requirement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RequirementReport"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "description": "Installed version of the tool.",
+          "type": "string"
+        },
+        "with": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RequirementReport"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "latest_version",
+        "environment",
+        "commands",
+        "requirement",
+        "with"
+      ]
+    }
+  }
+}

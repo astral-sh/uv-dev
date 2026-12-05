@@ -202,14 +202,16 @@ pub async fn sync_from_lock(
     // Read the lockfile.
     let install_options =
         install_options.with_directory_origins(workspace_cache.directory_origins());
-    let resolution = target.to_resolution(
-        &marker_env,
-        &tags,
-        extras,
-        groups,
-        build_options,
-        &install_options,
-    )?;
+    let resolution = target
+        .to_resolution(
+            &marker_env,
+            &tags,
+            extras,
+            groups,
+            build_options,
+            &install_options,
+        )?
+        .into_resolution();
 
     // Always skip virtual projects, which shouldn't be built or installed.
     let resolution = apply_no_virtual_project(resolution);
@@ -425,7 +427,7 @@ pub fn store_credentials_from_target(
     }
 
     // Iterate over any dependencies defined in the target.
-    for requirement in target.requirements() {
+    for requirement in target.url_requirements() {
         let Some(VersionOrUrl::Url(url)) = &requirement.version_or_url else {
             continue;
         };

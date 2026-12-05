@@ -61,6 +61,7 @@ Ok(
                         "path/to/a",
                     ),
                 },
+                file_url: None,
                 sdist: None,
                 wheels: [],
                 fork_markers: [],
@@ -91,6 +92,7 @@ Ok(
                         ),
                     ),
                 },
+                file_url: None,
                 sdist: Some(
                     Url {
                         url: UrlString(
@@ -138,6 +140,7 @@ Ok(
                         ),
                     ),
                 },
+                file_url: None,
                 sdist: Some(
                     Url {
                         url: UrlString(

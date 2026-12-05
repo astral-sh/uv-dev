@@ -132,7 +132,13 @@ impl MetadataSourceMap {
         let source = self.file(metadata, script, name);
         if let (Some(span), Some(source)) = (span, source) {
             let message = uv_toml::redact_message(error.message(), metadata).into_owned();
-            ParseError::new_with_span(error, source, span, message.into_boxed_str())
+            ParseError::new_with_span(
+                error,
+                source,
+                self.source_range.start,
+                span,
+                message.into_boxed_str(),
+            )
         } else {
             error.into()
         }

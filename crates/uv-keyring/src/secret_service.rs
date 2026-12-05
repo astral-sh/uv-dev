@@ -234,9 +234,8 @@ impl CredentialApi for SsCredential {
         self
     }
 
-    /// Expose the concrete debug formatter for use via the [`Credential`] trait
     fn debug_fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(self, f)
+        f.debug_struct("SsCredential").finish_non_exhaustive()
     }
 }
 
@@ -621,6 +620,17 @@ mod tests {
     use crate::secret_service::{EncryptionType, SecretService, SsCredential};
     use crate::{Entry, Error, tests::generate_random_string};
     use std::collections::HashMap;
+
+    #[test]
+    fn ambiguous_entries_redact_credentials() {
+        let credential = SsCredential::new_with_no_target(
+            "https://example.org/catalog?token=private-token",
+            "private-user",
+        );
+        let err = Error::Ambiguous(vec![Box::new(credential.clone()), Box::new(credential)]);
+        assert_eq!(err.to_string(), "Entry is matched by 2 credentials");
+        assert!(!format!("{err:?}").contains("private-"));
+    }
 
     fn entry_new(service: &str, user: &str) -> Entry {
         crate::tests::entry_from_constructor(SsCredential::new_with_target, service, user)

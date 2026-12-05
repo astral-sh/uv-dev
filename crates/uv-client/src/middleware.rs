@@ -1,6 +1,5 @@
 use std::fmt::Debug;
 
-use anyhow::anyhow;
 use http::Extensions;
 use reqwest::header::HeaderValue;
 use reqwest::{Request, Response};
@@ -8,13 +7,21 @@ use reqwest_middleware::{Middleware, Next};
 
 use uv_auth::AzureEndpointProvider;
 use uv_preview::Preview;
-use uv_redacted::SafeUrl;
+use uv_redacted::{ReportUrl, SafeUrl};
 
 /// Reject invalid HTTP status codes ([RFC 9110 §15](https://www.rfc-editor.org/rfc/rfc9110.html#section-15)).
 ///
 /// [`http::StatusCode`] accepts codes up to 999, but [`Response::error_for_status`] only
 /// rejects 4xx and 5xx responses.
 pub(crate) struct StatusCodeMiddleware;
+
+/// The middleware rejected the status after any redirects completed.
+#[derive(Debug, thiserror::Error)]
+#[error("Invalid HTTP status code {status} from `{origin}`")]
+pub(crate) struct InvalidHttpStatus {
+    status: u16,
+    pub(crate) origin: String,
+}
 
 #[async_trait::async_trait]
 impl Middleware for StatusCodeMiddleware {
@@ -28,10 +35,13 @@ impl Middleware for StatusCodeMiddleware {
         let status = response.status().as_u16();
         if status >= 600 {
             // Redirect targets can contain credentials in the path or query string.
-            return Err(reqwest_middleware::Error::Middleware(anyhow!(
-                "Invalid HTTP status code {status} from `{}`",
-                response.url().origin().ascii_serialization()
-            )));
+            return Err(reqwest_middleware::Error::Middleware(
+                InvalidHttpStatus {
+                    status,
+                    origin: response.url().origin().ascii_serialization(),
+                }
+                .into(),
+            ));
         }
         Ok(response)
     }
@@ -71,12 +81,12 @@ impl Middleware for AzureStorageMiddleware {
 /// A custom error type for the offline middleware.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OfflineError {
-    url: SafeUrl,
+    url: ReportUrl,
 }
 
 impl OfflineError {
     /// Returns the URL that caused the error.
-    pub(crate) fn url(&self) -> &SafeUrl {
+    pub(crate) fn url(&self) -> &ReportUrl {
         &self.url
     }
 }
@@ -106,7 +116,7 @@ impl Middleware for OfflineMiddleware {
     ) -> reqwest_middleware::Result<Response> {
         Err(reqwest_middleware::Error::Middleware(
             OfflineError {
-                url: SafeUrl::from_url(req.url().clone()),
+                url: SafeUrl::ref_cast(req.url()).to_report_url(),
             }
             .into(),
         ))

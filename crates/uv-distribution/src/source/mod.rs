@@ -53,6 +53,7 @@ use crate::distribution_database::{ManagedClient, RegistryArtifactRequest};
 use crate::error::Error;
 use crate::hash::{ArtifactHashPolicy, HTTP_DEFAULT_HASH_ALGORITHMS};
 use crate::metadata::{ArchiveMetadata, GitWorkspaceMember, Metadata};
+use crate::reporter::BuildGuard;
 use crate::source::built_wheel_metadata::{BuiltWheelFile, BuiltWheelMetadata};
 use crate::source::revision::Revision;
 use crate::source::validated_archive::{ArchiveValidation, ValidatedSourceArchive};
@@ -118,7 +119,7 @@ impl<'a, 'client> StaticMetadataDatabase<'a, 'client> {
                 let fetch = fetch_git_source_tree(
                     self.git,
                     git,
-                    url.to_url(),
+                    url,
                     subdirectory.as_deref(),
                     client.git_http_settings(git.url()),
                     self.cache,
@@ -174,16 +175,25 @@ impl<'a, 'client> StaticMetadataDatabase<'a, 'client> {
 async fn fetch_git_source_tree(
     git_resolver: &GitResolver,
     git: &GitUrl,
-    url: SafeUrl,
+    url: &VerbatimUrl,
     subdirectory: Option<&Path>,
     http_settings: GitHttpSettings,
     cache: &Cache,
     reporter: Option<Arc<dyn uv_git::Reporter>>,
 ) -> Result<Fetch, Error> {
     let fetch = git_resolver
-        .fetch(git, http_settings, cache.bucket(CacheBucket::Git), reporter)
+        .fetch_with_location(
+            git,
+            url.file_url_for_report(),
+            http_settings,
+            cache.bucket(CacheBucket::Git),
+            reporter,
+        )
         .await?;
 
+    let url = url
+        .file_url_for_report()
+        .map_or_else(|| url.to_url(), uv_redacted::ReportUrl::into_url);
     if let Some(subdirectory) = subdirectory
         && !fetch.path().join(subdirectory).is_dir()
     {
@@ -746,11 +756,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
             }
         }
 
-        let task = self
-            .reporter
-            .as_ref()
-            .map(|reporter| reporter.on_build_start(source));
-
         // Build the source distribution.
         let (disk_filename, wheel_filename, metadata) = self
             .build_distribution(
@@ -761,12 +766,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 NoSources::None,
             )
             .await?;
-
-        if let Some(task) = task {
-            if let Some(reporter) = self.reporter.as_ref() {
-                reporter.on_build_complete(source, task);
-            }
-        }
 
         // Store the metadata.
         let metadata_entry = cache_shard.entry(METADATA);
@@ -920,11 +919,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
             });
         }
 
-        let task = self
-            .reporter
-            .as_ref()
-            .map(|reporter| reporter.on_build_start(source));
-
         // Build the source distribution.
         let (_disk_filename, _wheel_filename, metadata) = self
             .build_distribution(
@@ -935,12 +929,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 NoSources::None,
             )
             .await?;
-
-        if let Some(task) = task {
-            if let Some(reporter) = self.reporter.as_ref() {
-                reporter.on_build_complete(source, task);
-            }
-        }
 
         // If necessary, mark the metadata as dynamic.
         let metadata = if dynamic {
@@ -1146,11 +1134,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 .await?
         };
 
-        let task = self
-            .reporter
-            .as_ref()
-            .map(|reporter| reporter.on_build_start(source));
-
         let (disk_filename, filename, metadata) = self
             .build_distribution(
                 source,
@@ -1160,12 +1143,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 NoSources::None,
             )
             .await?;
-
-        if let Some(task) = task {
-            if let Some(reporter) = self.reporter.as_ref() {
-                reporter.on_build_complete(source, task);
-            }
-        }
 
         // Store the metadata.
         let metadata_entry = cache_shard.entry(METADATA);
@@ -1299,11 +1276,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         }
 
         // Otherwise, we need to build a wheel.
-        let task = self
-            .reporter
-            .as_ref()
-            .map(|reporter| reporter.on_build_start(source));
-
         let (_disk_filename, _filename, metadata) = self
             .build_distribution(
                 source,
@@ -1313,12 +1285,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 NoSources::None,
             )
             .await?;
-
-        if let Some(task) = task {
-            if let Some(reporter) = self.reporter.as_ref() {
-                reporter.on_build_complete(source, task);
-            }
-        }
 
         // If necessary, mark the metadata as dynamic.
         let metadata = if dynamic {
@@ -1471,11 +1437,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         }
 
         // Otherwise, we need to build a wheel.
-        let task = self
-            .reporter
-            .as_ref()
-            .map(|reporter| reporter.on_build_start(source));
-
         let (disk_filename, filename, metadata) = self
             .build_distribution(
                 source,
@@ -1485,12 +1446,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 self.build_context.sources().clone(),
             )
             .await?;
-
-        if let Some(task) = task {
-            if let Some(reporter) = self.reporter.as_ref() {
-                reporter.on_build_complete(source, task);
-            }
-        }
 
         // Store the metadata.
         let metadata_entry = cache_shard.entry(METADATA);
@@ -1682,11 +1637,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         }
 
         // Otherwise, we need to build a wheel.
-        let task = self
-            .reporter
-            .as_ref()
-            .map(|reporter| reporter.on_build_start(source));
-
         let (_disk_filename, _filename, metadata) = self
             .build_distribution(
                 source,
@@ -1696,12 +1646,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 self.build_context.sources().clone(),
             )
             .await?;
-
-        if let Some(task) = task {
-            if let Some(reporter) = self.reporter.as_ref() {
-                reporter.on_build_complete(source, task);
-            }
-        }
 
         // Store the metadata.
         write_atomic(metadata_entry.path(), rmp_serde::to_vec(&metadata)?)
@@ -1919,8 +1863,9 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         let fetch = self
             .build_context
             .git()
-            .fetch(
+            .fetch_with_location(
                 resource.git,
+                resource.url.file_url_for_report(),
                 client.unmanaged.git_http_settings(resource.git.url()),
                 self.build_context.cache().bucket(CacheBucket::Git),
                 self.reporter
@@ -1980,11 +1925,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         }
 
         // Otherwise, we need to build a wheel.
-        let task = self
-            .reporter
-            .as_ref()
-            .map(|reporter| reporter.on_build_start(source));
-
         let (disk_filename, filename, metadata) = self
             .build_distribution(
                 source,
@@ -1994,12 +1934,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 NoSources::None,
             )
             .await?;
-
-        if let Some(task) = task {
-            if let Some(reporter) = self.reporter.as_ref() {
-                reporter.on_build_complete(source, task);
-            }
-        }
 
         // Store the metadata.
         let metadata_entry = cache_shard.entry(METADATA);
@@ -2029,8 +1963,9 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         let fetch = self
             .build_context
             .git()
-            .fetch(
+            .fetch_with_location(
                 resource.git,
+                resource.url.file_url_for_report(),
                 client.unmanaged.git_http_settings(resource.git.url()),
                 self.build_context.cache().bucket(CacheBucket::Git),
                 self.reporter
@@ -2137,11 +2072,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         }
 
         // Otherwise, we need to build a wheel.
-        let task = self
-            .reporter
-            .as_ref()
-            .map(|reporter| reporter.on_build_start(source));
-
         let (_disk_filename, _filename, metadata) = self
             .build_distribution(
                 source,
@@ -2151,12 +2081,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 NoSources::None,
             )
             .await?;
-
-        if let Some(task) = task {
-            if let Some(reporter) = self.reporter.as_ref() {
-                reporter.on_build_complete(source, task);
-            }
-        }
 
         // If necessary, mark the metadata as dynamic.
         let metadata = if dynamic {
@@ -2196,7 +2120,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         let fetch = fetch_git_source_tree(
             self.build_context.git(),
             resource.git,
-            resource.url.to_url(),
+            resource.url,
             resource.subdirectory,
             client.unmanaged.git_http_settings(resource.git.url()),
             self.build_context.cache(),
@@ -2248,11 +2172,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
             ));
         }
 
-        let task = self
-            .reporter
-            .as_ref()
-            .map(|reporter| reporter.on_build_start(source));
-
         let (disk_filename, filename, metadata) = self
             .build_distribution(
                 source,
@@ -2262,12 +2181,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 self.build_context.sources().clone(),
             )
             .await?;
-
-        if let Some(task) = task {
-            if let Some(reporter) = self.reporter.as_ref() {
-                reporter.on_build_complete(source, task);
-            }
-        }
 
         // Store the metadata.
         let metadata_entry = cache_shard.entry(METADATA);
@@ -2382,7 +2295,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         let fetch = fetch_git_source_tree(
             self.build_context.git(),
             resource.git,
-            resource.url.to_url(),
+            resource.url,
             resource.subdirectory,
             client.unmanaged.git_http_settings(resource.git.url()),
             self.build_context.cache(),
@@ -2551,11 +2464,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         }
 
         // Otherwise, we need to build a wheel.
-        let task = self
-            .reporter
-            .as_ref()
-            .map(|reporter| reporter.on_build_start(source));
-
         let (_disk_filename, _filename, metadata) = self
             .build_distribution(
                 source,
@@ -2565,12 +2473,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 self.build_context.sources().clone(),
             )
             .await?;
-
-        if let Some(task) = task {
-            if let Some(reporter) = self.reporter.as_ref() {
-                reporter.on_build_complete(source, task);
-            }
-        }
 
         // If necessary, mark the metadata as dynamic.
         let metadata = if dynamic {
@@ -2611,11 +2513,11 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         source: &BuildableSource<'_>,
         client: &ManagedClient<'_>,
     ) -> Result<Option<GitOid>, Error> {
-        let git = match source {
-            BuildableSource::Dist(SourceDist::GitDirectory(source)) => &*source.git,
-            BuildableSource::Dist(SourceDist::GitPath(source)) => &*source.git,
-            BuildableSource::Url(SourceUrl::GitDirectory(source)) => source.git,
-            BuildableSource::Url(SourceUrl::GitPath(source)) => source.git,
+        let (git, url) = match source {
+            BuildableSource::Dist(SourceDist::GitDirectory(source)) => (&*source.git, &source.url),
+            BuildableSource::Dist(SourceDist::GitPath(source)) => (&*source.git, &source.url),
+            BuildableSource::Url(SourceUrl::GitDirectory(source)) => (source.git, source.url),
+            BuildableSource::Url(SourceUrl::GitPath(source)) => (source.git, source.url),
             _ => {
                 return Ok(None);
             }
@@ -2645,8 +2547,9 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         let fetch = self
             .build_context
             .git()
-            .fetch(
+            .fetch_with_location(
                 git,
+                url.file_url_for_report(),
                 client.unmanaged.git_http_settings(git.url()),
                 self.build_context.cache().bucket(CacheBucket::Git),
                 self.reporter
@@ -2972,6 +2875,11 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         cache_shard: &CacheShard,
         no_sources: NoSources,
     ) -> Result<(String, WheelFilename, ResolutionMetadata), Error> {
+        let build = self
+            .reporter
+            .as_deref()
+            .map(|reporter| BuildGuard::new(reporter, source));
+
         debug!("Building: {source}");
 
         // Guard against build of source distributions when disabled.
@@ -3119,6 +3027,10 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         )
         .await
         .map_err(Error::CacheWrite)?;
+
+        if let Some(build) = build {
+            build.complete();
+        }
 
         debug!("Built `{source}` into `{disk_filename}`");
         Ok((disk_filename, filename, metadata))

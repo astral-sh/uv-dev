@@ -1,3 +1,4 @@
+use crate::lock_report::LockAction;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::ops::Deref;
@@ -11,7 +12,7 @@ use tracing::warn;
 
 use uv_cache::Cache;
 use uv_client::BaseClientBuilder;
-use uv_command_support::{ExitStatus, Printer, UvError};
+use uv_command_support::{ExitStatus, ReportWriter, UvError};
 use uv_configuration::{
     ActiveEnvironment, Concurrency, Constraints, DependencyGroups, DryRun, EditableMode,
     ExtrasSpecification, InstallOptions, Modifications, SyncFormat, TargetTriple,
@@ -29,7 +30,7 @@ use uv_fs::{PortablePathBuf, Simplified};
 use uv_install_operations::Changelog;
 use uv_install_operations::loggers::DefaultInstallLogger;
 use uv_install_operations::report::{PackageChangesReport, SchemaReport};
-use uv_lock::{Installable, Lock, PythonReport};
+use uv_lock::{EnvironmentReport, Installable, Lock};
 use uv_lock_operations::{
     DiscoveredProject, FrozenWorkspace, LockError, LockMismatchReason, LockMode, LockOperation,
     LockResult, LockTarget, MissingLockfileSource,
@@ -79,12 +80,14 @@ pub async fn sync(
     config_discovery: ConfigDiscovery,
     cache: &Cache,
     workspace_cache: &WorkspaceCache,
-    printer: Printer,
+    writer: ReportWriter<'_>,
     preview: Preview,
     output_format: SyncFormat,
     malware_settings: MalwareCheckSettings,
 ) -> Result<ExitStatus> {
-    if preview.is_enabled(PreviewFeature::JsonOutput) && matches!(output_format, SyncFormat::Json) {
+    let printer = writer.printer();
+    if !preview.is_enabled(PreviewFeature::JsonOutput) && matches!(output_format, SyncFormat::Json)
+    {
         warn_user!(
             "The `--output-format json` option is experimental and the schema may change without warning. Pass `--preview-features {}` to disable this warning.",
             PreviewFeature::JsonOutput
@@ -118,6 +121,7 @@ pub async fn sync(
             &options,
             selected_package,
             frozen,
+            &settings.resolver.dependency_metadata,
             preview,
             cache,
             workspace_cache,
@@ -128,7 +132,9 @@ pub async fn sync(
                 if frozen.is_none() {
                     for name in &package {
                         if !project.workspace().packages().contains_key(name) {
-                            return Err(anyhow::anyhow!("Package `{name}` not found in workspace"));
+                            return Err(
+                                crate::ProjectError::MissingWorkspacePackage(name.clone()).into()
+                            );
                         }
                     }
                 }
@@ -155,13 +161,16 @@ pub async fn sync(
     {
         Some(
             LockTarget::from(*manifest)
-                .read_frozen(MissingLockfileSource::from(source))
+                .read_frozen(
+                    MissingLockfileSource::from(source),
+                    project_dir,
+                    &settings.resolver.dependency_metadata,
+                )
                 .await
                 .map_err(|err| match (err, *manifest) {
-                    (LockError::MissingLockfile(..), SyncManifest::Script(script)) => anyhow::anyhow!(
-                        "`uv sync --frozen` requires a script lockfile; run `{}` to lock the script",
-                        format!("uv lock --script {}", script.path.user_display()).green(),
-                    ),
+                    (err @ LockError::MissingLockfile(..), SyncManifest::Script(_)) => {
+                        anyhow::Error::from(err)
+                    }
                     (err, _) => UvError::from(err).into(),
                 })?,
         )
@@ -294,16 +303,17 @@ pub async fn sync(
         })
         .ok();
 
-    let sync_report = SyncReport {
-        dry_run: dry_run.enabled(),
-        environment: EnvironmentReport::from(&environment),
-        action: SyncAction::from(&environment),
-        target: TargetName::from(&target),
-        changes: PackageChangesReport::default(),
+    let sync_report = |changelog: &Changelog| {
+        SyncReport::new(
+            &target,
+            &environment,
+            PackageChangesReport::from_changelog(changelog),
+            dry_run,
+        )
     };
 
     // Show the intermediate results if relevant
-    if let Some(message) = sync_report.format(output_format) {
+    if let Some(message) = sync_report(&Changelog::default()).format(output_format) {
         writeln!(printer.stderr(), "{message}")?;
     }
 
@@ -315,10 +325,9 @@ pub async fn sync(
         let lockfile = LockTarget::from(script).lock_path();
         if !lockfile.is_file() {
             if let LockCheck::Enabled(lock_check) = lock_check {
-                return Err(anyhow::anyhow!(
-                    "`uv sync {lock_check}` requires a script lockfile; run `{}` to lock the script",
-                    format!("uv lock --script {}", script.path.user_display()).green(),
-                ));
+                return Err(LockTarget::from(script)
+                    .missing_lockfile(lock_check.into(), project_dir)
+                    .into());
             }
 
             // Parse the requirements from the script.
@@ -361,6 +370,18 @@ pub async fn sync(
                     )
                 });
 
+            let write_report = |changelog: &Changelog| {
+                write_sync_report(
+                    || ReportTarget::Script {
+                        script: script.into(),
+                        sync: sync_report(changelog),
+                        lock: None,
+                    },
+                    dry_run,
+                    output_format,
+                    writer,
+                )
+            };
             match update_environment(
                 environment.clone(),
                 spec,
@@ -385,29 +406,13 @@ pub async fn sync(
             .await
             {
                 Ok(EnvironmentUpdate { changelog, .. }) => {
-                    write_sync_report(
-                        &target,
-                        &environment,
-                        &changelog,
-                        None,
-                        dry_run,
-                        output_format,
-                        printer,
-                    )?;
+                    write_report(&changelog)?;
                     return Ok(ExitStatus::Success);
                 }
                 Err(EnvironmentError::Install(error)) => {
                     let error = *error;
                     if let Some(changelog) = error.outdated_environment() {
-                        write_sync_report(
-                            &target,
-                            &environment,
-                            changelog,
-                            None,
-                            dry_run,
-                            output_format,
-                            printer,
-                        )?;
+                        write_report(changelog)?;
                     }
                     return Err(UvError::from(error).into());
                 }
@@ -470,7 +475,7 @@ pub async fn sync(
                     )
                     .with_first_party_exclusions(first_party_exclusions)
                     .with_preview_downgrade(allow_preview_downgrade)
-                    .execute(lock_target),
+                    .execute(lock_target, project_dir),
                 )
                 .await
             };
@@ -526,6 +531,15 @@ pub async fn sync(
 
     let state = state.fork();
 
+    let write_report = |changelog: &Changelog| {
+        write_sync_report(
+            || target.report(sync_report(changelog), lock_report),
+            dry_run,
+            output_format,
+            writer,
+        )
+    };
+
     // Perform the sync operation.
     let changelog = match sync_from_lock(
         sync_target,
@@ -555,30 +569,14 @@ pub async fn sync(
         Err(EnvironmentError::Install(error)) => {
             let error = *error;
             if let Some(changelog) = error.outdated_environment() {
-                write_sync_report(
-                    &target,
-                    &environment,
-                    changelog,
-                    Some(lock_report),
-                    dry_run,
-                    output_format,
-                    printer,
-                )?;
+                write_report(changelog)?;
             }
             return Err(UvError::from(error).into());
         }
         Err(err) => return Err(UvError::from(err).into()),
     };
 
-    write_sync_report(
-        &target,
-        &environment,
-        &changelog,
-        Some(lock_report),
-        dry_run,
-        output_format,
-        printer,
-    )?;
+    write_report(&changelog)?;
 
     match outcome {
         Outcome::Success(..) | Outcome::Frozen(..) => Ok(ExitStatus::Success),
@@ -618,10 +616,7 @@ impl Outcome<'_> {
     /// Return the [`Lock`] associated with this outcome.
     fn lock(&self) -> &Lock {
         match self {
-            Self::Success(lock) => match lock {
-                LockResult::Changed(_, lock) => lock,
-                LockResult::Unchanged(lock) => lock,
-            },
+            Self::Success(result) => result.lock(),
             Self::Frozen(lock) => lock,
             Self::LockMismatch { resolved, .. } => resolved,
         }
@@ -693,17 +688,17 @@ impl SyncTarget<'_> {
         }
     }
 
-    fn script(&self) -> Option<&Pep723Script> {
-        match self {
-            Self::Manifest(SyncManifest::Project(_)) | Self::Lockfile { .. } => None,
-            Self::Manifest(SyncManifest::Script(script)) => Some(script),
-        }
-    }
-
-    /// Report the selected member's path, or the workspace root if no member is selected.
-    fn project_report(&self) -> Option<ProjectReport> {
-        match self {
-            Self::Manifest(SyncManifest::Project(project)) => Some(ProjectReport::from(project)),
+    /// Describe a sync with an associated lockfile.
+    fn report(&self, sync: SyncReport, lock: LockReport) -> ReportTarget {
+        let project = match self {
+            Self::Manifest(SyncManifest::Script(script)) => {
+                return ReportTarget::Script {
+                    script: script.into(),
+                    sync,
+                    lock: Some(lock),
+                };
+            }
+            Self::Manifest(SyncManifest::Project(project)) => ProjectReport::from(project),
             Self::Lockfile {
                 workspace,
                 project_name,
@@ -715,12 +710,16 @@ impl SyncTarget<'_> {
                     .workspace_member_paths()
                     .find(|(name, _)| Some(*name) == project_name.as_ref())
                     .map_or_else(|| root.to_path_buf(), |(_, path)| root.join(path));
-                Some(ProjectReport {
+                ProjectReport {
                     path: uv_fs::normalize_path(&path).as_ref().into(),
                     workspace: WorkspaceReport { path: root.into() },
-                })
+                }
             }
-            Self::Manifest(SyncManifest::Script(_)) => None,
+        };
+        ReportTarget::Project {
+            project,
+            sync,
+            lock,
         }
     }
 }
@@ -753,10 +752,12 @@ impl Deref for SyncEnvironment {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 struct WorkspaceReport {
     /// The workspace directory path.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     path: PortablePathBuf,
 }
 
@@ -767,10 +768,12 @@ impl From<&Workspace> for WorkspaceReport {
         }
     }
 }
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 struct ProjectReport {
-    //
+    /// The selected member's directory, or the workspace root if no member is selected.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     path: PortablePathBuf,
     workspace: WorkspaceReport,
 }
@@ -795,9 +798,11 @@ impl From<&SyncTarget<'_>> for TargetName {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Serialize, Debug)]
 struct ScriptReport {
     /// The path to the script.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     path: PortablePathBuf,
 }
 
@@ -810,30 +815,39 @@ impl From<&Pep723Script> for ScriptReport {
 }
 
 /// A report of the uv sync operation
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", schemars(extend("unevaluatedProperties" = false)))]
 struct Report {
     /// The schema of this report.
     schema: SchemaReport,
-    /// The target of the sync operation, either a project or a script.
-    target: TargetName,
-    /// The report for a [`TargetName::Project`], if applicable.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    project: Option<ProjectReport>,
-    /// The report for a [`TargetName::Script`], if applicable.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    script: Option<ScriptReport>,
-    /// The report for the sync operation.
-    sync: SyncReport,
-    /// The report for the lock operation.
-    lock: Option<LockReport>,
+    #[serde(flatten)]
+    target: ReportTarget,
     /// Whether this is a dry run.
     dry_run: bool,
 }
 
-/// The kind of target
-#[derive(Debug, Serialize, Clone, Copy)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Serialize)]
+#[serde(tag = "target", rename_all = "kebab-case")]
+enum ReportTarget {
+    /// A project sync always resolves or reads its workspace lockfile.
+    Project {
+        project: ProjectReport,
+        sync: SyncReport,
+        lock: LockReport,
+    },
+    /// A script can sync with or without a lockfile.
+    Script {
+        script: ScriptReport,
+        sync: SyncReport,
+        lock: Option<LockReport>,
+    },
+}
+
+/// The kind of target.
+#[derive(Debug, Clone, Copy)]
 enum TargetName {
     Project,
     Script,
@@ -849,6 +863,7 @@ impl std::fmt::Display for TargetName {
 }
 
 /// Represents the action taken during a sync.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "snake_case")]
 enum SyncAction {
@@ -862,24 +877,32 @@ enum SyncAction {
     Create,
 }
 
-impl From<&SyncEnvironment> for SyncAction {
-    fn from(env: &SyncEnvironment) -> Self {
-        match &env {
-            SyncEnvironment::Project(ProjectEnvironment::Existing(..)) => Self::Check,
-            SyncEnvironment::Project(ProjectEnvironment::Created(..)) => Self::Create,
-            SyncEnvironment::Project(ProjectEnvironment::WouldCreate(..)) => Self::Create,
-            SyncEnvironment::Project(ProjectEnvironment::WouldReplace(..)) => Self::Replace,
-            SyncEnvironment::Project(ProjectEnvironment::Replaced(..)) => Self::Update,
-            SyncEnvironment::Script(ScriptEnvironment::Existing(..)) => Self::Check,
-            SyncEnvironment::Script(ScriptEnvironment::Created(..)) => Self::Create,
-            SyncEnvironment::Script(ScriptEnvironment::WouldCreate(..)) => Self::Create,
-            SyncEnvironment::Script(ScriptEnvironment::WouldReplace(..)) => Self::Replace,
-            SyncEnvironment::Script(ScriptEnvironment::Replaced(..)) => Self::Update,
+impl SyncAction {
+    fn from_changes(env: &SyncEnvironment, changes: &PackageChangesReport) -> Self {
+        match env {
+            SyncEnvironment::Project(ProjectEnvironment::Existing(..))
+            | SyncEnvironment::Script(ScriptEnvironment::Existing(..)) => {
+                if changes.is_empty() {
+                    Self::Check
+                } else {
+                    Self::Update
+                }
+            }
+            SyncEnvironment::Project(
+                ProjectEnvironment::Created(..) | ProjectEnvironment::WouldCreate(..),
+            )
+            | SyncEnvironment::Script(
+                ScriptEnvironment::Created(..) | ScriptEnvironment::WouldCreate(..),
+            ) => Self::Create,
+            SyncEnvironment::Project(
+                ProjectEnvironment::Replaced(..) | ProjectEnvironment::WouldReplace(..),
+            )
+            | SyncEnvironment::Script(
+                ScriptEnvironment::Replaced(..) | ScriptEnvironment::WouldReplace(..),
+            ) => Self::Replace,
         }
     }
-}
 
-impl SyncAction {
     fn message(&self, target: TargetName, dry_run: bool) -> Option<&'static str> {
         let message = if dry_run {
             match self {
@@ -889,12 +912,11 @@ impl SyncAction {
                 Self::Create => "Would create",
             }
         } else {
-            // For projects, we omit some of these messages when we're not in dry-run mode
-            let is_project = matches!(target, TargetName::Project);
+            // Project environment creation and removal already have dedicated messages.
+            if matches!(target, TargetName::Project) {
+                return None;
+            }
             match self {
-                Self::Check | Self::Update | Self::Create if is_project => {
-                    return None;
-                }
                 Self::Check => "Using",
                 Self::Update => "Updating",
                 Self::Replace => "Replacing",
@@ -902,53 +924,6 @@ impl SyncAction {
             }
         };
         Some(message)
-    }
-}
-
-/// Represents the action taken during a lock.
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "snake_case")]
-enum LockAction {
-    /// The lockfile was used without checking.
-    Use,
-    /// The lockfile was checked and required no updates.
-    Check,
-    /// The lockfile was updated.
-    Update,
-    /// A new lockfile was created.
-    Create,
-}
-
-impl LockAction {
-    fn message(&self, dry_run: bool) -> Option<&'static str> {
-        let message = if dry_run {
-            match self {
-                Self::Use => return None,
-                Self::Check => "Found up-to-date",
-                Self::Update => "Would update",
-                Self::Create => "Would create",
-            }
-        } else {
-            return None;
-        };
-        Some(message)
-    }
-}
-
-#[derive(Serialize, Debug)]
-struct EnvironmentReport {
-    /// The path to the environment.
-    path: PortablePathBuf,
-    /// The Python interpreter for the environment.
-    python: PythonReport,
-}
-
-impl From<&PythonEnvironment> for EnvironmentReport {
-    fn from(env: &PythonEnvironment) -> Self {
-        Self {
-            python: PythonReport::from(env.interpreter()),
-            path: env.root().into(),
-        }
     }
 }
 
@@ -965,20 +940,8 @@ impl From<&SyncEnvironment> for EnvironmentReport {
     }
 }
 
-impl EnvironmentReport {
-    /// Set the path for this environment report.
-    #[must_use]
-    fn with_path(mut self, path: PortablePathBuf) -> Self {
-        if let Ok(python_path) = self.python.path().strip_prefix(self.path) {
-            let new_path = path.as_ref().to_path_buf().join(python_path);
-            self.python = self.python.with_path(new_path.as_path().into());
-        }
-        self.path = path;
-        self
-    }
-}
-
 /// The report for a sync operation.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Serialize, Debug)]
 struct SyncReport {
     /// The environment.
@@ -998,10 +961,25 @@ struct SyncReport {
 }
 
 impl SyncReport {
+    fn new(
+        target: &SyncTarget<'_>,
+        environment: &SyncEnvironment,
+        changes: PackageChangesReport,
+        dry_run: DryRun,
+    ) -> Self {
+        Self {
+            environment: EnvironmentReport::from(environment),
+            action: SyncAction::from_changes(environment, &changes),
+            changes,
+            dry_run: dry_run.enabled(),
+            target: TargetName::from(target),
+        }
+    }
+
     fn format(&self, output_format: SyncFormat) -> Option<String> {
         match output_format {
             // This is an intermediate report, when using JSON, it's only rendered at the end
-            SyncFormat::Json => None,
+            SyncFormat::Json | SyncFormat::Jsonl => None,
             SyncFormat::Text => self.to_human_readable_string(),
         }
     }
@@ -1019,7 +997,7 @@ impl SyncReport {
 
         let message = format!(
             "{action} {target} environment at: {path}",
-            path = environment.path.user_display().cyan(),
+            path = environment.path().user_display().cyan(),
         );
         if *dry_run {
             return Some(message.dimmed().to_string());
@@ -1030,9 +1008,11 @@ impl SyncReport {
 }
 
 /// The report for a lock operation.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 struct LockReport {
     /// The path to the lockfile
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     path: PortablePathBuf,
     /// Whether the lockfile was preserved, created, or updated.
     action: LockAction,
@@ -1048,22 +1028,10 @@ impl From<(&LockTarget<'_>, &LockMode<'_>, &Outcome<'_>)> for LockReport {
         Self {
             path: target.lock_path().deref().into(),
             action: match outcome {
-                Outcome::Success(result) => {
-                    match result {
-                        LockResult::Unchanged(..) => match mode {
-                            // When `--frozen` is used, we don't check the lockfile.
-                            LockMode::Frozen(_) => LockAction::Use,
-                            LockMode::DryRun(_) | LockMode::Locked(_, _) | LockMode::Write(_) => {
-                                LockAction::Check
-                            }
-                        },
-                        LockResult::Changed(None, ..) => LockAction::Create,
-                        LockResult::Changed(Some(_), ..) => LockAction::Update,
-                    }
-                }
+                Outcome::Success(result) => LockAction::from_result(mode, result),
                 Outcome::Frozen(_) => LockAction::Use,
-                // TODO(zanieb): We don't have a way to report the outcome of the lock yet
-                Outcome::LockMismatch { .. } => LockAction::Check,
+                // A dry run continues with the new resolution even if locked mode fails.
+                Outcome::LockMismatch { .. } => LockAction::Update,
             },
             dry_run: matches!(mode, LockMode::DryRun(_)),
         }
@@ -1073,7 +1041,7 @@ impl From<(&LockTarget<'_>, &LockMode<'_>, &Outcome<'_>)> for LockReport {
 impl LockReport {
     fn format(&self, output_format: SyncFormat) -> Option<String> {
         match output_format {
-            SyncFormat::Json => None,
+            SyncFormat::Json | SyncFormat::Jsonl => None,
             SyncFormat::Text => self.to_human_readable_string(),
         }
     }
@@ -1099,43 +1067,28 @@ impl LockReport {
     }
 }
 
-impl Report {
-    fn format(&self, output_format: SyncFormat) -> Option<String> {
-        match output_format {
-            SyncFormat::Json => serde_json::to_string_pretty(self).ok(),
-            SyncFormat::Text => None,
-        }
-    }
-}
-
 fn write_sync_report(
-    target: &SyncTarget<'_>,
-    environment: &SyncEnvironment,
-    changelog: &Changelog,
-    lock: Option<LockReport>,
+    target: impl FnOnce() -> ReportTarget,
     dry_run: DryRun,
     output_format: SyncFormat,
-    printer: Printer,
+    writer: ReportWriter<'_>,
 ) -> Result<()> {
-    let report = Report {
-        schema: SchemaReport::default(),
-        target: TargetName::from(target),
-        project: target.project_report(),
-        script: target.script().map(ScriptReport::from),
-        sync: SyncReport {
-            environment: EnvironmentReport::from(environment),
-            action: SyncAction::from(environment),
-            changes: PackageChangesReport::from_changelog(changelog),
-            dry_run: dry_run.enabled(),
-            target: TargetName::from(target),
-        },
-        lock,
-        dry_run: dry_run.enabled(),
-    };
-
-    if let Some(output) = report.format(output_format) {
-        writeln!(printer.stdout_important(), "{output}")?;
+    match output_format {
+        SyncFormat::Text => {}
+        SyncFormat::Json | SyncFormat::Jsonl => {
+            writer.write(&Report {
+                schema: SchemaReport::default(),
+                target: target(),
+                dry_run: dry_run.enabled(),
+            })?;
+        }
     }
 
     Ok(())
+}
+
+/// JSON report and JSONL record schemas for sync.
+#[cfg(feature = "schemars")]
+pub fn sync_schemas() -> (schemars::Schema, schemars::Schema) {
+    uv_command_support::report::report_schemas::<Report>()
 }

@@ -1,4 +1,4 @@
-use std::fmt::{self, Display, Formatter};
+use std::fmt::{Display, Formatter};
 use std::hash::BuildHasherDefault;
 use std::sync::Arc;
 use std::sync::RwLock;
@@ -25,7 +25,7 @@ pub(crate) enum FetchUrl {
 impl Display for FetchUrl {
     fn fmt(&self, f: &mut Formatter) -> std::fmt::Result {
         match self {
-            Self::Index(index) => Display::fmt(index, f),
+            Self::Index(index) => Display::fmt(&index.to_report_url(), f),
             Self::Realm(realm) => Display::fmt(realm, f),
         }
     }
@@ -65,7 +65,7 @@ impl CredentialsCache {
         url: &SafeUrl,
     ) -> Result<bool, CredentialsFromUrlError> {
         if let Some(credentials) = Credentials::from_url(url)? {
-            trace!("Caching credentials for `{url}`");
+            trace!("Caching credentials for `{}`", url.to_report_url());
             self.insert(url, Arc::new(Authentication::from(credentials)));
             Ok(true)
         } else {
@@ -77,7 +77,7 @@ impl CredentialsCache {
     ///
     /// Returns `true` if the store was updated.
     pub fn store_credentials(&self, url: &SafeUrl, credentials: Credentials) {
-        trace!("Caching credentials for `{url}`");
+        trace!("Caching credentials for `{}`", url.to_report_url());
         self.insert(url, Arc::new(Authentication::from(credentials)));
     }
 
@@ -90,27 +90,20 @@ impl CredentialsCache {
         let realms = self.realms.read().unwrap();
         let given_username = username.is_some();
         let key = (realm, username);
-        let realm_username = fmt::from_fn(|f| {
-            let (realm, username) = &key;
-            if let Some(username) = username.as_deref() {
-                write!(f, "{username}@{realm}")
-            } else {
-                write!(f, "{realm}")
-            }
-        });
+        let realm = &key.0;
 
         let Some(credentials) = realms.get(&key).cloned() else {
-            trace!("No credentials in cache for realm {realm_username}");
+            trace!("No credentials in cache for realm {realm}");
             return None;
         };
 
         if given_username && credentials.password().is_none() {
             // If given a username, don't return password-less credentials
-            trace!("No password in cache for realm {realm_username}");
+            trace!("No password in cache for realm {realm}");
             return None;
         }
 
-        trace!("Found cached credentials for realm {realm_username}");
+        trace!("Found cached credentials for realm {realm}");
         Some(credentials)
     }
 
@@ -130,14 +123,14 @@ impl CredentialsCache {
             if username.is_none() || username.as_deref() == credentials.username() {
                 if username.is_some() && credentials.password().is_none() {
                     // If given a username, don't return password-less credentials
-                    trace!("No password in cache for URL `{url}`");
+                    trace!("No password in cache for URL `{}`", url.to_report_url());
                     return None;
                 }
-                trace!("Found cached credentials for URL `{url}`");
+                trace!("Found cached credentials for URL `{}`", url.to_report_url());
                 return Some(credentials.clone());
             }
         }
-        trace!("No credentials in cache for URL `{url}`");
+        trace!("No credentials in cache for URL `{}`", url.to_report_url());
         None
     }
 

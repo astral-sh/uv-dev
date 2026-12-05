@@ -13,6 +13,20 @@ mod group_name;
 mod package_name;
 mod variant;
 
+#[cfg(feature = "schemars")]
+fn name_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    if generator.contract().is_deserialize() {
+        return generator.subschema_for::<SmallString>();
+    }
+
+    // Python's end anchor can match immediately before a final newline.
+    schemars::json_schema!({
+        "type": "string",
+        "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+        "not": {"pattern": "\n"}
+    })
+}
+
 /// Validate and normalize an unowned package or extra name.
 pub(crate) fn validate_and_normalize_ref(
     name: impl AsRef<str>,

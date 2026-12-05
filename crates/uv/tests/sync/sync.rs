@@ -1,3 +1,8 @@
+use std::env;
+use std::process::Command;
+use std::sync::{Arc, mpsc};
+use std::thread;
+
 use anyhow::{Result, anyhow};
 use assert_cmd::prelude::*;
 use assert_fs::{fixture::ChildPath, prelude::*};
@@ -6,16 +11,18 @@ use insta::{allow_duplicates, assert_snapshot};
 use predicates::prelude::predicate;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-#[cfg(feature = "test-git")]
-use std::process::Command;
 use tempfile::tempdir_in;
 use wiremock::matchers::{basic_auth, body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use uv_cache::CacheBucket;
+use uv_command_support::Printer;
 use uv_fs::Simplified;
 use uv_redacted::SafeUrl;
+use uv_resolve_operations::reporters::ResolverReporter;
+use uv_resolver::ResolverReporter as _;
 use uv_static::EnvVars;
+use uv_test::archive::{generate_source_archive, write_tar_gz};
 use uv_test::package_server::PackageServer;
 use uv_test::packse::{PackseServer, WheelBuilder};
 
@@ -372,6 +379,7 @@ fn sync_lockfile_selected_member_default_groups() -> Result<()> {
 #[test]
 fn sync_lockfile_workspace_members() -> Result<()> {
     let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
         .with_filtered_python_names()
         .with_filtered_virtualenv_bin();
     context
@@ -477,6 +485,7 @@ fn sync_lockfile_workspace_members() -> Result<()> {
         "environment": {
           "path": "[VENV]/",
           "python": {
+            "key": "cpython-3.12.[X]-[PLATFORM]",
             "path": "[VENV]/[BIN]/[PYTHON]",
             "version": "3.12.[X]",
             "implementation": "cpython"
@@ -493,6 +502,7 @@ fn sync_lockfile_workspace_members() -> Result<()> {
     }
 
     ----- stderr -----
+    warning: The `--output-format json` option is experimental and the schema may change without warning. Pass `--preview-features json-output` to disable this warning.
     Checked in [TIME]
     "#);
     Ok(())
@@ -1420,7 +1430,9 @@ fn locked() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync().arg("--locked"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `--locked` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--locked` was provided.
+
+    hint: To create the lockfile, run `uv lock --project [TEMP_DIR]/` with the same global and resolution options.
     ");
 
     // Lock the initial requirements.
@@ -1492,7 +1504,9 @@ fn frozen() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync().arg("--frozen"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided.
+
+    hint: To create the lockfile, run `uv lock --project [TEMP_DIR]/` with the same global and resolution options.
     ");
 
     context.lock().assert().success();
@@ -1551,7 +1565,9 @@ fn sync_frozen_lockfile_before_environment() -> Result<()> {
         .args(["--frozen", "--python", "3.12", "--offline"]), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided.
+
+    hint: To create the lockfile, run `uv lock --project [TEMP_DIR]/` with the same global and resolution options.
     ");
 
     // A malformed lockfile also fails before creating an environment.
@@ -1788,6 +1804,7 @@ fn multiple_packages() -> Result<()> {
 #[test]
 fn sync_json() -> Result<()> {
     let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
         .with_filtered_python_names()
         .with_filtered_virtualenv_bin();
 
@@ -1821,12 +1838,13 @@ fn sync_json() -> Result<()> {
         "environment": {
           "path": "[VENV]/",
           "python": {
+            "key": "cpython-3.12.[X]-[PLATFORM]",
             "path": "[VENV]/[BIN]/[PYTHON]",
             "version": "3.12.[X]",
             "implementation": "cpython"
           }
         },
-        "action": "check",
+        "action": "update",
         "changes": [
           {
             "name": "iniconfig",
@@ -1843,6 +1861,7 @@ fn sync_json() -> Result<()> {
     }
 
     ----- stderr -----
+    warning: The `--output-format json` option is experimental and the schema may change without warning. Pass `--preview-features json-output` to disable this warning.
     Resolved 2 packages in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -1853,6 +1872,7 @@ fn sync_json() -> Result<()> {
 
     uv_snapshot!(context.filters(), context.sync()
         .arg("--frozen")
+        .arg("--preview-features").arg("json-output")
         .arg("--output-format").arg("json"), @r#"
     exit_code: 0 (success)
     ----- stdout -----
@@ -1871,6 +1891,7 @@ fn sync_json() -> Result<()> {
         "environment": {
           "path": "[VENV]/",
           "python": {
+            "key": "cpython-3.12.[X]-[PLATFORM]",
             "path": "[VENV]/[BIN]/[PYTHON]",
             "version": "3.12.[X]",
             "implementation": "cpython"
@@ -1910,6 +1931,7 @@ fn sync_json() -> Result<()> {
         "environment": {
           "path": "[VENV]/",
           "python": {
+            "key": "cpython-3.12.[X]-[PLATFORM]",
             "path": "[VENV]/[BIN]/[PYTHON]",
             "version": "3.12.[X]",
             "implementation": "cpython"
@@ -1926,6 +1948,7 @@ fn sync_json() -> Result<()> {
     }
 
     ----- stderr -----
+    warning: The `--output-format json` option is experimental and the schema may change without warning. Pass `--preview-features json-output` to disable this warning.
     Resolved 2 packages in [TIME]
     Checked 1 package in [TIME]
     "#);
@@ -1947,6 +1970,7 @@ fn sync_json() -> Result<()> {
         .arg("--output-format").arg("json"), @"
     exit_code: 1 (failure)
     ----- stderr -----
+    warning: The `--output-format json` option is experimental and the schema may change without warning. Pass `--preview-features json-output` to disable this warning.
     Resolved 2 packages in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
       cause: Requirements for `project==0.1.0` changed from `iniconfig` to `iniconfig<2`
@@ -1976,6 +2000,7 @@ fn sync_json() -> Result<()> {
         "environment": {
           "path": "[VENV]/",
           "python": {
+            "key": "cpython-3.12.[X]-[PLATFORM]",
             "path": "[VENV]/[BIN]/[PYTHON]",
             "version": "3.12.[X]",
             "implementation": "cpython"
@@ -1995,9 +2020,2037 @@ fn sync_json() -> Result<()> {
     Ok(())
 }
 
+/// Planned actions describe the same replacements that a full sync performs.
+#[test]
+fn sync_json_planned_replacement() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&["3.11", "3.12"])
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let project = context.temp_dir.child("pyproject.toml");
+    let marker = context.temp_dir.child(".venv").child("marker");
+    project.write_str("[project]\nname = 'demo'\nversion = '1'\nrequires-python = '>=3.11'\n")?;
+    context
+        .sync()
+        .args(["--offline", "--python", "3.11"])
+        .assert()
+        .success();
+    marker.write_str("original")?;
+    let previous = context.read("uv.lock");
+    project.write_str("[project]\nname = 'demo'\nversion = '2'\nrequires-python = '>=3.12'\n")?;
+
+    uv_snapshot!(context.filters(), context.sync().args([
+        "--offline", "--dry-run", "--locked", "--output-format", "json", "--preview-features", "json-output",
+    ]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {
+      "schema": {
+        "version": "preview"
+      },
+      "target": "project",
+      "project": {
+        "path": "[TEMP_DIR]/",
+        "workspace": {
+          "path": "[TEMP_DIR]/"
+        }
+      },
+      "sync": {
+        "environment": {
+          "path": "[VENV]/",
+          "python": {
+            "key": "cpython-3.12.[X]-[PLATFORM]",
+            "path": "[VENV]/[BIN]/[PYTHON]",
+            "version": "3.12.[X]",
+            "implementation": "cpython"
+          }
+        },
+        "action": "replace",
+        "changes": []
+      },
+      "lock": {
+        "path": "[TEMP_DIR]/uv.lock",
+        "action": "update"
+      },
+      "dry_run": true
+    }
+
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Resolved 1 package in [TIME]
+    Checked in [TIME]
+    Would make no changes
+    error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
+      cause: Python requirement changed from `>=3.11` to `>=3.12`
+
+    hint: To update the lockfile, run `uv lock`.
+    "#);
+    marker.assert("original");
+    assert_eq!(context.read("uv.lock"), previous);
+
+    uv_snapshot!(context.filters(), context.sync().args([
+        "--offline", "--output-format", "json", "--preview-features", "json-output",
+    ]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {
+      "schema": {
+        "version": "preview"
+      },
+      "target": "project",
+      "project": {
+        "path": "[TEMP_DIR]/",
+        "workspace": {
+          "path": "[TEMP_DIR]/"
+        }
+      },
+      "sync": {
+        "environment": {
+          "path": "[VENV]/",
+          "python": {
+            "key": "cpython-3.12.[X]-[PLATFORM]",
+            "path": "[VENV]/[BIN]/[PYTHON]",
+            "version": "3.12.[X]",
+            "implementation": "cpython"
+          }
+        },
+        "action": "replace",
+        "changes": []
+      },
+      "lock": {
+        "path": "[TEMP_DIR]/uv.lock",
+        "action": "update"
+      },
+      "dry_run": false
+    }
+
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Removed virtual environment at: .venv
+    Creating virtual environment at: .venv
+    Resolved 1 package in [TIME]
+    Checked in [TIME]
+    "#);
+    marker.assert(predicate::path::missing());
+    assert_ne!(context.read("uv.lock"), previous);
+    Ok(())
+}
+
+/// A dry run can produce a plan before its locked-mode check fails.
+#[test]
+fn sync_jsonl_failed_lock_with_plan() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let project = context.temp_dir.child("pyproject.toml");
+    project.write_str("[project]\nname = 'demo'\nversion = '1'\nrequires-python = '>=3.12'\n")?;
+    context.lock().arg("--offline").assert().success();
+    let previous = context.read("uv.lock");
+    project.write_str("[project]\nname = 'demo'\nversion = '2'\nrequires-python = '>=3.12'\n")?;
+    uv_snapshot!(context.filters(), context.sync().args([
+        "--output-format", "jsonl", "--preview-features", "jsonl", "--no-progress",
+        "--offline", "--dry-run", "--locked",
+    ]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"lockfile-out-of-date","message":"The lockfile is missing or needs changes"},"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"check","changes":[]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"update"},"dry_run":true}}
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Checked in [TIME]
+    Would make no changes
+    error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
+      cause: Package `demo` has version `2`, but the lockfile records `1`
+
+    hint: To update the lockfile, run `uv lock`.
+    "#);
+    assert_eq!(context.read("uv.lock"), previous);
+    Ok(())
+}
+
+#[test]
+fn sync_jsonl_missing_workspace_package() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "demo"
+        version = "1"
+        requires-python = ">=3.12"
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--package", "missing", "--offline", "--no-progress"])
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-request","reason":{"kind":"missing-workspace-package","name":"missing"},"message":"Package `missing` was not found in the workspace"}}
+
+    ----- stderr -----
+    error: The workspace does not have a member missing: [TEMP_DIR]/
+    "#);
+    Ok(())
+}
+
+#[test]
+fn sync_jsonl_missing_group() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "demo"
+        version = "1"
+        requires-python = ">=3.12"
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--group", "missing", "--offline", "--no-progress"])
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-request","reason":{"kind":"missing-dependency-group","name":"missing"},"message":"Dependency group `missing` was not found"}}
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Group `missing` is not defined in the project's `dependency-groups` table
+    "#);
+    Ok(())
+}
+
+/// Report where the settings failed to parse without copying the setting's value into stdout.
+#[test]
+fn sync_jsonl_invalid_settings_span() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str(r#"index-url = "https://user:secret@example.com"#)?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-request","reason":{"kind":"invalid-configuration","document":"settings","span":{"start":44,"end":44}},"message":"Invalid uv settings"}}
+
+    ----- stderr -----
+    error: Failed to parse: uv.toml
+      cause: invalid basic string, expected `"`
+       --> uv.toml:1:45
+        |
+      1 | index-url = "https://user:******@example.com
+        |                                             ^
+    "#);
+    Ok(())
+}
+
+#[test]
+fn sync_jsonl_invalid_python_downloads() {
+    let context = uv_test::test_context!("3.12");
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"])
+        .env(EnvVars::UV_PYTHON_DOWNLOADS, "invalid"), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"invalid-request","reason":{"kind":"invalid-environment-variable","name":"UV_PYTHON_DOWNLOADS"},"message":"Invalid value for `UV_PYTHON_DOWNLOADS`"}}
+
+    ----- stderr -----
+    error: invalid value for UV_PYTHON_DOWNLOADS, expected one of 'auto', 'true', 'manual', 'never', or 'false'
+    "#);
+}
+
+#[test]
+fn sync_jsonl_project_discovery_failure() {
+    let context = uv_test::test_context!("3.12");
+    uv_snapshot!(context.filters(), context.sync().args([
+        "--output-format", "jsonl", "--preview-features", "jsonl", "--offline",
+    ]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"project-not-found","message":"No project was found"}}
+
+    ----- stderr -----
+    error: No `pyproject.toml` found in current directory or any parent directory
+    "#);
+}
+
+#[test]
+fn sync_jsonl() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["iniconfig"]
+        "#,
+    )?;
+
+    let mut filters = context.filters();
+    filters.push((
+        r#"(?m)^\{"type":"progress","protocol_version":1,"phase":"download","status":"updated",[^\n]*\}\n"#,
+        "",
+    ));
+    let output = uv_snapshot!(filters, context.sync()
+        .arg("--output-format").arg("jsonl")
+        .arg("--preview-features").arg("jsonl"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"started"}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"project","version":"0.1.0","url":"file://[TEMP_DIR]/"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"iniconfig","version":"2.0.0"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"completed"}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"download","status":"started","id":"1","subject":{"kind":"package","name":"iniconfig","version":"2.0.0"},"unit":"bytes","completed":0,"total":5892}
+    {"type":"progress","protocol_version":1,"phase":"download","status":"completed","id":"1","subject":{"kind":"package","name":"iniconfig","version":"2.0.0"},"unit":"bytes","completed":5892,"total":5892}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"updated","subject":{"kind":"package","name":"iniconfig","version":"2.0.0"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"iniconfig","version":"2.0.0"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"iniconfig","version":"2.0.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"create"},"dry_run":false}}
+
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + iniconfig==2.0.0
+    "#
+    );
+
+    let events = String::from_utf8(output.stdout)?
+        .lines()
+        .map(serde_json::from_str::<serde_json::Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    let total = events
+        .iter()
+        .find(|event| event["phase"] == "download" && event["status"] == "started")
+        .unwrap()["total"]
+        .as_u64()
+        .unwrap();
+    let mut previous = 0;
+    for event in events
+        .iter()
+        .filter(|event| event["phase"] == "download" && event["status"] == "updated")
+    {
+        let completed = event["completed"].as_u64().unwrap();
+        assert!(completed > previous && completed <= total);
+        assert_eq!(event["total"].as_u64(), Some(total));
+        previous = completed;
+    }
+    assert!(previous > 0);
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--frozen")
+        .arg("--output-format").arg("jsonl"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"check","changes":[]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+
+    ----- stderr -----
+    warning: The JSONL output format is experimental and the schema may change without warning. Pass `--preview-features jsonl` to disable this warning.
+    Checked 1 package in [TIME]
+    "#
+    );
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--quiet")
+        .arg("--frozen")
+        .arg("--output-format").arg("jsonl")
+        .arg("--preview-features").arg("jsonl"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"check","changes":[]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+    "#
+    );
+
+    Ok(())
+}
+
+/// The query becomes part of the physical wheel path. Both the resolver and
+/// a later install from the lockfile should identify the declared location.
+#[test]
+#[cfg(unix)]
+fn sync_jsonl_local_wheel_with_query() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let (filename, wheel) = WheelBuilder::new(&"example".parse()?, &"1.0.0".parse()?).build();
+    context
+        .temp_dir
+        .child("wheels?key=private")
+        .child(&filename)
+        .write_binary(&wheel)?;
+    let directory =
+        SafeUrl::from_directory_path(context.temp_dir.path()).expect("absolute project path");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["example @ {directory}wheels?key=private/{filename}"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"started"}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"project","version":"0.1.0","url":"file://[TEMP_DIR]/"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"example","version":"1.0.0","url":"file://[TEMP_DIR]/wheels"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"completed"}
+    {"type":"result","protocol_version":1,"command":"lock","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"path":"[TEMP_DIR]/uv.lock","status":{"kind":"fresh"},"previous_status":{"kind":"stale","reason":{"kind":"missing-lockfile"}},"action":"create","dry_run":false}}
+
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    "#);
+
+    // A path-only lock represents the query as part of the wheel filename.
+    // The matching project declaration identifies the location for progress.
+    let lock = context.temp_dir.child("uv.lock");
+    let original = fs_err::read_to_string(lock.path())?;
+    let metadata_only = original.replace("file-url = \"../wheels\"\n", "");
+    let path_only = metadata_only.replace(", file-url = \"../wheels\"", "");
+    assert_ne!(metadata_only, original);
+    assert_ne!(path_only, metadata_only);
+    assert!(!path_only.contains("file-url"));
+    lock.write_str(&path_only)?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"example","version":"1.0.0","url":"file://[TEMP_DIR]/wheels"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"example","version":"1.0.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+
+    ----- stderr -----
+    Installed 1 package in [TIME]
+     + example==1.0.0 (from file://[TEMP_DIR]/wheels)
+    "#);
+    assert_eq!(fs_err::read_to_string(lock.path())?, path_only);
+
+    // Without a manifest, the requirement in the lock supplies the location.
+    lock.write_str(&metadata_only)?;
+    fs_err::remove_file(context.temp_dir.join("pyproject.toml"))?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--reinstall", "--output-format", "jsonl", "--preview-features", "jsonl,frozen-lockfile"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"updated","subject":{"kind":"package","name":"example","version":"1.0.0","url":"file://[TEMP_DIR]/wheels"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"example","version":"1.0.0","url":"file://[TEMP_DIR]/wheels"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"example","version":"1.0.0","action":"reinstalled"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Uninstalled 1 package in [TIME]
+    Installed 1 package in [TIME]
+     ~ example==1.0.0 (from file://[TEMP_DIR]/wheels)
+    "#);
+    assert_eq!(fs_err::read_to_string(lock.path())?, metadata_only);
+
+    Ok(())
+}
+
+/// A metadata-free lock supplies the protected location from the package itself.
+#[test]
+fn sync_jsonl_frozen_package_file_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let (filename, wheel) = WheelBuilder::new(&"ok".parse()?, &"1.0.0".parse()?).build();
+    context.temp_dir.child(&filename).write_binary(&wheel)?;
+    let directory =
+        SafeUrl::from_directory_path(context.temp_dir.path()).expect("absolute project path");
+    let manifest = context.temp_dir.child("pyproject.toml");
+    manifest.write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["ok @ {directory}visible?key=/../{filename}"]
+    "#})?;
+    context
+        .lock()
+        .args(["--preview-features", "lock-without-metadata"])
+        .assert()
+        .success();
+    fs_err::remove_file(manifest.path())?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--output-format", "jsonl", "--preview-features", "jsonl,frozen-lockfile,lock-without-metadata"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"ok","version":"1.0.0","url":"file://[TEMP_DIR]/visible"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"ok","version":"1.0.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+
+    ----- stderr -----
+    Installed 1 package in [TIME]
+     + ok==1.0.0 (from file://[TEMP_DIR]/visible)
+    "#);
+    Ok(())
+}
+
+/// A member and its static metadata identify a wheel and its dependency
+/// during frozen sync, even when the workspace manifest is missing.
+#[test]
+fn sync_jsonl_frozen_configured_file_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let version = "1.0.0".parse()?;
+    let (parent, wheel) = WheelBuilder::new(&"parent".parse()?, &version).build();
+    context.temp_dir.child(&parent).write_binary(&wheel)?;
+    let (child, wheel) = WheelBuilder::new(&"child".parse()?, &version).build();
+    context
+        .temp_dir
+        .child("private")
+        .child(&child)
+        .write_binary(&wheel)?;
+    let directory =
+        SafeUrl::from_directory_path(context.temp_dir.path()).expect("absolute project path");
+    let workspace = context.temp_dir.child("pyproject.toml");
+    workspace.write_str(indoc! {r#"
+        [tool.uv.workspace]
+        members = ["member"]
+    "#})?;
+    context
+        .temp_dir
+        .child("member")
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["parent @ {directory}parent-location?key=/../{parent}"]
+    "#})?;
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str(&formatdoc! {r#"
+        [[dependency-metadata]]
+        name = "parent"
+        version = "1.0.0"
+        requires-dist = ["child @ {directory}public?key=/../private/{child}"]
+    "#})?;
+
+    let preview = [
+        "--preview-features",
+        "lock-without-metadata,frozen-lockfile,jsonl",
+    ];
+    context.lock().args(preview).assert().success();
+    let lock = context.temp_dir.child("uv.lock");
+    let original = fs_err::read_to_string(lock.path())?;
+    let path_only = original
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("file-url = "))
+        .collect::<String>();
+    assert_ne!(original, path_only);
+    lock.write_str(&path_only)?;
+    fs_err::remove_file(workspace.path())?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .env(EnvVars::UV_CONCURRENT_INSTALLS, "1")
+        .args(preview)
+        .args(["--package", "project", "--frozen", "--output-format", "jsonl"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":2}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"parent","version":"1.0.0","url":"file://[TEMP_DIR]/parent-location"},"unit":"packages","completed":1,"total":2}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"child","version":"1.0.0","url":"file://[TEMP_DIR]/public"},"unit":"packages","completed":2,"total":2}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":2,"total":2}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"child","version":"1.0.0","action":"installed"},{"name":"parent","version":"1.0.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+
+    ----- stderr -----
+    Installed 2 packages in [TIME]
+     + child==1.0.0 (from file://[TEMP_DIR]/public)
+     + parent==1.0.0 (from file://[TEMP_DIR]/parent-location)
+    "#);
+    assert_eq!(fs_err::read_to_string(lock.path())?, path_only);
+    Ok(())
+}
+
+/// An unsatisfiable resolution ends the JSONL resolve phase with its failed outcome.
+#[test]
+fn sync_jsonl_unsatisfiable_resolution() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["unavailable-package"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--no-index", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"started"}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"project","version":"0.1.0","url":"file://[TEMP_DIR]/"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"failed"}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"no-solution","message":"No solution found when resolving dependencies"}}
+
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because unavailable-package was not found in the provided package locations and your project depends on unavailable-package, we can conclude that your project's requirements are unsatisfiable.
+
+    hint: Packages were unavailable because index lookups were disabled and no additional package locations were provided (try: `--find-links <uri>`)
+    "#);
+    Ok(())
+}
+
+/// A missing wheel during offline resolution is an offline cache miss.
+#[test]
+fn sync_jsonl_offline_resolution() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["example @ https://example.org/example-1.0-py3-none-any.whl"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--offline", "--no-progress", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"offline-cache-miss","package":"example","message":"Required data is unavailable in the offline cache for package `example`"}}
+
+    ----- stderr -----
+    error: Failed to download `example @ https://example.org/example-1.0-py3-none-any.whl`
+      cause: Network connectivity is disabled, but the requested data wasn't found in the cache: https://example.org/example-1.0-py3-none-any.whl
+    "#);
+    Ok(())
+}
+
+/// A missing wheel during offline installation from a lockfile is an offline cache miss.
+#[test]
+fn sync_jsonl_offline_installation() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["example"]
+    "#})?;
+    context.temp_dir.child("uv.lock").write_str(indoc! {r#"
+        version = 1
+        requires-python = ">=3.12"
+
+        [[package]]
+        name = "example"
+        version = "1.0"
+        source = { registry = "https://example.org/simple" }
+        wheels = [{ url = "https://example.org/example-1.0-py3-none-any.whl" }]
+
+        [[package]]
+        name = "project"
+        version = "0.1.0"
+        source = { virtual = "." }
+        dependencies = [{ name = "example" }]
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--offline", "--frozen", "--no-progress", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"offline-cache-miss","package":"example","message":"Required data is unavailable in the offline cache for package `example`"}}
+
+    ----- stderr -----
+    error: Failed to download `example==1.0`
+      cause: Network connectivity is disabled, but the requested data wasn't found in the cache: https://example.org/example-1.0-py3-none-any.whl
+
+    hint: `example` (v1.0) was included because `project` (v0.1.0) depends on `example`
+    "#);
+    Ok(())
+}
+
+/// Interpreter selection can encounter a malformed remote catalog before resolution.
+#[tokio::test]
+async fn sync_jsonl_invalid_python_catalog() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+            [project]
+            name = "project"
+            version = "0.1.0"
+            requires-python = "==3.12.99"
+        "#})?;
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/downloads.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .env(EnvVars::UV_PYTHON_DOWNLOADS_JSON_URL, format!("{}/downloads.json", server.uri()))
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","origin":"http://[LOCALHOST]","message":"The server returned an invalid response at http://[LOCALHOST]"}}
+
+    ----- stderr -----
+    error: Unable to parse the JSON Python download list at `http://[LOCALHOST]/downloads.json`
+      cause: EOF while parsing an object at line 1 column 1
+    "#);
+    Ok(())
+}
+
+/// The status belongs to the server that answered the redirected index request.
+#[tokio::test]
+async fn sync_jsonl_rejected_redirect_status() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let index = MockServer::start().await;
+    let server = MockServer::start().await;
+    let redirect = format!("{}/private-path?ticket=private-token", server.uri());
+    Mock::given(method("GET"))
+        .and(path("/simple/unavailable-package/"))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", redirect.as_str()))
+        .expect(1)
+        .mount(&index)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/private-path"))
+        .respond_with(ResponseTemplate::new(618))
+        .expect(1)
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["unavailable-package"]
+    "#})?;
+
+    let index_url = index.uri();
+    let server_url = server.uri();
+    let mut filters = context.filters();
+    filters.insert(0, (&index_url, "http://[INDEX]"));
+    filters.insert(0, (&server_url, "http://[SERVER]"));
+    uv_snapshot!(filters, context.sync()
+        .arg("--index-url").arg(format!("{index_url}/simple"))
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl", "--no-progress"])
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","package":"unavailable-package","origin":"http://[SERVER]","message":"The server returned an invalid response at http://[SERVER] for package `unavailable-package`"}}
+
+    ----- stderr -----
+    error: Failed to fetch: http://[INDEX]/simple/unavailable-package/
+      cause: Invalid HTTP status code 618 from `http://[SERVER]`
+    "#);
+    Ok(())
+}
+
+/// A failed index request closes the resolve phase and includes the HTTP status.
+#[tokio::test]
+async fn sync_jsonl_failed_index_request() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/simple/unavailable-package/"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["unavailable-package"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--index-url").arg(format!("{}/simple", server.uri()))
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"])
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"started"}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"project","version":"0.1.0","url":"file://[TEMP_DIR]/"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"failed"}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"http-error","http_status":500,"package":"unavailable-package","origin":"http://[LOCALHOST]","message":"The server returned HTTP 500 at http://[LOCALHOST] for package `unavailable-package`"}}
+
+    ----- stderr -----
+    error: Failed to fetch: http://[LOCALHOST]/simple/unavailable-package/
+      cause: HTTP status server error (500 Internal Server Error) for url (http://[LOCALHOST]/simple/unavailable-package/)
+    "#);
+    Ok(())
+}
+
+/// The build requires the project itself, so preparing its build environment recurses.
+#[test]
+fn sync_jsonl_cyclic_build_dependency() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let project =
+        SafeUrl::from_directory_path(context.temp_dir.path()).expect("absolute project path");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [build-system]
+        requires = ["project @ {project}"]
+        build-backend = "project"
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--no-index", "--no-progress", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"installation-failed","reason":{"kind":"cyclic-build-dependency"},"package":"project","message":"Cyclic build dependency detected for package `project`"}}
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to build `project @ file://[TEMP_DIR]/`
+      cause: Failed to install requirements from `build-system.requires`
+      cause: Cyclic build dependency detected for `project`
+    "#);
+    Ok(())
+}
+
+/// The initial script parser rejects the metadata before any synchronization work begins.
+#[test]
+fn sync_jsonl_invalid_script_metadata() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    context
+        .temp_dir
+        .child("broken.py")
+        .write_str("# /// script\n# dependencies = !\n# ///\n")?;
+    uv_snapshot!(context.filters(), context.sync().args([
+        "--script", "broken.py", "--output-format", "jsonl", "--preview-features", "jsonl",
+    ]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-request","reason":{"kind":"invalid-configuration","document":"script","span":{"start":30,"end":31}},"message":"Invalid inline script metadata"}}
+
+    ----- stderr -----
+    error: string values must be quoted, expected literal string
+       --> broken.py:2:18
+        |
+      2 | # dependencies = !
+        |                  ^
+    "#);
+    Ok(())
+}
+
+/// A failed metadata request belongs to the build dependency being resolved.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn sync_jsonl_build_dependency_metadata_request() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/simple/backend/"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"<a href="/backend-1.0-py3-none-any.whl" data-core-metadata="true">backend-1.0-py3-none-any.whl</a>"#,
+            "text/html",
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/backend-1.0-py3-none-any.whl.metadata"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [build-system]
+        requires = ["backend"]
+        build-backend = "backend"
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .arg("--index-url").arg(format!("{}/simple", server.uri()))
+        .args(["--no-progress", "--output-format", "jsonl", "--preview-features", "jsonl"])
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"http-error","http_status":503,"package":"backend","origin":"http://[LOCALHOST]","message":"The server returned HTTP 503 at http://[LOCALHOST] for package `backend`"}}
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to build `project @ file://[TEMP_DIR]/`
+      cause: Failed to resolve requirements from `build-system.requires`
+      cause: No solution found when resolving: `backend`
+      cause: Failed to fetch: http://[LOCALHOST]/backend-1.0-py3-none-any.whl.metadata
+      cause: HTTP status server error (503 Service Unavailable) for url (http://[LOCALHOST]/backend-1.0-py3-none-any.whl.metadata)
+    "#);
+    Ok(())
+}
+
+/// A nested wheel download failed after resolving the build requirements of the project.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn sync_jsonl_build_dependency_request() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/simple/backend/"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"<a href="/backend-1.0-py3-none-any.whl" data-core-metadata="true">backend-1.0-py3-none-any.whl</a>"#,
+            "text/html",
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/backend-1.0-py3-none-any.whl.metadata"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string("Metadata-Version: 2.1\nName: backend\nVersion: 1.0\n"),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/backend-1.0-py3-none-any.whl"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [build-system]
+        requires = ["backend"]
+        build-backend = "backend"
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .arg("--index-url").arg(format!("{}/simple", server.uri()))
+        .args(["--no-progress", "--output-format", "jsonl", "--preview-features", "jsonl"])
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"http-error","http_status":503,"package":"backend","origin":"http://[LOCALHOST]","message":"The server returned HTTP 503 at http://[LOCALHOST] for package `backend`"}}
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to build `project @ file://[TEMP_DIR]/`
+      cause: Failed to install requirements from `build-system.requires`
+      cause: Failed to download `backend==1.0`
+      cause: Failed to fetch: http://[LOCALHOST]/backend-1.0-py3-none-any.whl
+      cause: HTTP status server error (503 Service Unavailable) for url (http://[LOCALHOST]/backend-1.0-py3-none-any.whl)
+    "#);
+    Ok(())
+}
+
+/// Malformed simple index JSON is an invalid response even with HTTP status 200.
+#[tokio::test]
+async fn sync_jsonl_malformed_index_response() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/simple/unavailable-package/"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw("{", "application/vnd.pypi.simple.v1+json"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["unavailable-package"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--index-url").arg(format!("{}/simple", server.uri()))
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"])
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"started"}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"project","version":"0.1.0","url":"file://[TEMP_DIR]/"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"failed"}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"invalid-response","package":"unavailable-package","origin":"http://[LOCALHOST]","message":"The server returned an invalid response at http://[LOCALHOST] for package `unavailable-package`"}}
+
+    ----- stderr -----
+    error: Received some unexpected JSON from `http://[LOCALHOST]/simple/unavailable-package/`
+      cause: EOF while parsing an object at line 1 column 1
+    "#);
+    Ok(())
+}
+
+/// The first index request can take arbitrarily long, so inspect the stream at request time.
+#[tokio::test]
+async fn sync_jsonl_starts_resolution_before_fetching_candidates() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("script.py").write_str(indoc! {r#"
+        # /// script
+        # requires-python = ">=3.12"
+        # dependencies = ["example"]
+        # ///
+    "#})?;
+    let (stdout, stream) =
+        fs_err::File::create(context.temp_dir.path().join("progress.jsonl"))?.into_parts();
+    let server = MockServer::start().await;
+    let (sender, receiver) = mpsc::channel();
+    Mock::given(method("GET"))
+        .and(path("/simple/example/"))
+        .respond_with(move |_: &wiremock::Request| {
+            sender.send(fs_err::read_to_string(&stream)).unwrap();
+            ResponseTemplate::new(500)
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    context
+        .sync()
+        .args([
+            "--script",
+            "script.py",
+            "--output-format",
+            "jsonl",
+            "--preview-features",
+            "jsonl",
+        ])
+        .arg("--index-url")
+        .arg(format!("{}/simple", server.uri()))
+        .env(EnvVars::UV_HTTP_RETRIES, "0")
+        .stdout(stdout)
+        .assert()
+        .code(2);
+    assert_snapshot!(receiver.try_recv()??, @r#"{"type":"progress","protocol_version":1,"phase":"resolve","status":"started"}"#);
+    Ok(())
+}
+
+/// A detached solver cannot publish progress after another thread finishes the phase.
+#[test]
+fn sync_jsonl_resolver_reporter_late_progress() -> Result<()> {
+    const WORKER: &str = "UV_INTERNAL__TEST_RESOLVER_REPORTER_WORKER";
+    if env::var_os(WORKER).is_some() {
+        let reporter = Arc::new(ResolverReporter::from(
+            Printer::new(0, 0, false).with_jsonl_progress(),
+        ));
+        reporter.on_start();
+        let (ready_sender, ready_receiver) = mpsc::channel();
+        let (resume_sender, resume_receiver) = mpsc::channel();
+        let solver_reporter = reporter.clone();
+        let solver = thread::spawn(move || {
+            let version = "1.0.0".parse()?;
+            solver_reporter.on_progress(&"before".parse()?, &version, None);
+            ready_sender.send(())?;
+            resume_receiver.recv()?;
+            solver_reporter.on_progress(&"late".parse()?, &version, None);
+            Ok::<_, anyhow::Error>(())
+        });
+        ready_receiver.recv()?;
+        reporter.on_complete(false);
+        resume_sender.send(())?;
+        solver
+            .join()
+            .map_err(|_| anyhow!("solver reporter thread panicked"))??;
+        reporter.on_complete(true);
+        return Ok(());
+    }
+
+    uv_snapshot!([
+        (r"finished in [0-9.]+s", "finished in [TIME]"),
+        (r"[0-9]+ filtered out", "[N] filtered out"),
+    ], Command::new(env::current_exe()?)
+        .args(["--exact", "sync::sync_jsonl_resolver_reporter_late_progress", "--nocapture", "--color", "never", "--test-threads", "2"])
+        .env(WORKER, "1"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+
+    running 1 test
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"started"}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"before","version":"1.0.0"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"failed"}
+    test sync::sync_jsonl_resolver_reporter_late_progress ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; [N] filtered out; finished in [TIME]
+    "#);
+    Ok(())
+}
+
+/// A frozen sync closes preparation even when an uncached wheel cannot be downloaded.
+#[tokio::test]
+async fn sync_jsonl_failed_preparation() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    let (filename, wheel) = WheelBuilder::new(&"example".parse()?, &"1.0.0".parse()?).build();
+    Mock::given(method("GET"))
+        .and(path(format!("/{filename}")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(wheel))
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["example @ {url}/{filename}"]
+    "#, url = server.uri()})?;
+    context.lock().arg("--no-index").assert().success();
+    server.reset().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/{filename}")))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount(&server)
+        .await;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--no-cache", "--output-format", "jsonl", "--preview-features", "jsonl"])
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"failed","unit":"packages","completed":0,"total":1}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"http-error","http_status":500,"package":"example","origin":"http://[LOCALHOST]","message":"The server returned HTTP 500 at http://[LOCALHOST] for package `example`"}}
+
+    ----- stderr -----
+    error: Failed to download `example @ http://[LOCALHOST]/example-1.0.0-py3-none-any.whl`
+      cause: Failed to fetch: http://[LOCALHOST]/example-1.0.0-py3-none-any.whl
+      cause: HTTP status server error (500 Internal Server Error) for url (http://[LOCALHOST]/example-1.0.0-py3-none-any.whl)
+
+    hint: `example` (v1.0.0) was included because `project` (v0.1.0) depends on `example`
+    "#);
+    Ok(())
+}
+
+/// Rejected installation settings still produce a terminal install phase event.
+#[test]
+fn sync_jsonl_failed_installation() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let archive = generate_source_archive(&"example".parse()?, &"1.0.0".parse()?, "", None)?;
+    context
+        .temp_dir
+        .child("example.tar.gz")
+        .write_binary(&archive)?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["example"]
+
+        [tool.uv.sources]
+        example = { path = "example.tar.gz" }
+    "#})?;
+    context.lock().arg("--offline").assert().success();
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--no-cache", "--link-mode", "symlink", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"build","status":"started","id":"1","subject":{"kind":"package","name":"example","version":"1.0.0","url":"file://[TEMP_DIR]/example.tar.gz"}}
+    {"type":"progress","protocol_version":1,"phase":"build","status":"completed","id":"1","subject":{"kind":"package","name":"example","version":"1.0.0","url":"file://[TEMP_DIR]/example.tar.gz"}}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"updated","subject":{"kind":"package","name":"example","version":"1.0.0","url":"file://[TEMP_DIR]/example.tar.gz"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"failed","unit":"packages","completed":0,"total":1}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"installation-failed","reason":{"kind":"symlink-without-cache"},"message":"Symlink installation requires a persistent cache"}}
+
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    error: Symlink-based installation is not supported with `--no-cache`. The created environment will be rendered unusable by the removal of the cache.
+    "#);
+    Ok(())
+}
+
+#[test]
+fn sync_jsonl_verbose_no_progress() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("simple/dependency-groups.toml");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["iniconfig"]
+    "#})?;
+    let output = context
+        .sync()
+        .args([
+            "-v",
+            "--output-format",
+            "jsonl",
+            "--preview-features",
+            "jsonl",
+        ])
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-progress")
+        .output()?;
+    assert!(output.status.success());
+    let events = String::from_utf8(output.stdout)?
+        .lines()
+        .map(serde_json::from_str::<serde_json::Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["type"], "result");
+    assert_eq!(
+        events[0]["data"]["sync"]["changes"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+    Ok(())
+}
+
+/// Streaming fallback closes the abandoned attempt before reporting a successful replacement.
+#[tokio::test]
+async fn sync_jsonl_streaming_fallback_completes_every_download() -> Result<()> {
+    use async_zip::base::write::ZipFileWriter;
+    use async_zip::{Compression, ZipEntryBuilder};
+    use futures::io::AsyncWriteExt;
+
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let server = MockServer::start().await;
+    let filename = "jsonl_fallback-1.0.0-py3-none-any.whl";
+    let mut writer = ZipFileWriter::new(Vec::new());
+    for (name, contents) in [
+        ("jsonl_fallback/__init__.py", ""),
+        (
+            "jsonl_fallback-1.0.0.dist-info/METADATA",
+            "Metadata-Version: 2.1\nName: jsonl-fallback\nVersion: 1.0.0\n",
+        ),
+        (
+            "jsonl_fallback-1.0.0.dist-info/WHEEL",
+            "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        ),
+        (
+            "jsonl_fallback-1.0.0.dist-info/RECORD",
+            "jsonl_fallback/__init__.py,,\njsonl_fallback-1.0.0.dist-info/METADATA,,\njsonl_fallback-1.0.0.dist-info/WHEEL,,\njsonl_fallback-1.0.0.dist-info/RECORD,,\n",
+        ),
+    ] {
+        // Stored entries with data descriptors require the seekable extraction fallback.
+        let mut entry = writer
+            .write_entry_stream(ZipEntryBuilder::new(name.into(), Compression::Stored))
+            .await?;
+        entry.write_all(contents.as_bytes()).await?;
+        entry.close().await?;
+    }
+    let wheel = writer.close().await?;
+    let hash = hex::encode(Sha256::digest(&wheel));
+    let size = wheel.len();
+    Mock::given(method("GET"))
+        .and(path(format!("/{filename}")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(wheel))
+        .expect(2)
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["jsonl-fallback"]
+    "#})?;
+    context
+        .temp_dir
+        .child("uv.lock")
+        .write_str(&formatdoc! {r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+
+        [[package]]
+        name = "jsonl-fallback"
+        version = "1.0.0"
+        source = {{ registry = "{url}/simple" }}
+        wheels = [{{ url = "{url}/{filename}", hash = "sha256:{hash}", size = {size} }}]
+
+        [[package]]
+        name = "project"
+        version = "0.1.0"
+        source = {{ virtual = "." }}
+        dependencies = [{{ name = "jsonl-fallback" }}]
+
+        [package.metadata]
+        requires-dist = [{{ name = "jsonl-fallback" }}]
+    "#, url=server.uri()})?;
+    let mut filters = context.filters();
+    filters.push((
+        r#"(?m)^\{"type":"progress","protocol_version":1,"phase":"download","status":"updated",[^\n]*\}\n"#,
+        "",
+    ));
+    filters.push((
+        r#"("phase":"download","status":"failed",[^\n]*"completed":)\d+"#,
+        "${1}[BYTES]",
+    ));
+    uv_snapshot!(filters, context.sync()
+        .args(["--frozen", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"download","status":"started","id":"1","subject":{"kind":"package","name":"jsonl-fallback","version":"1.0.0"},"unit":"bytes","completed":0,"total":1233}
+    {"type":"progress","protocol_version":1,"phase":"download","status":"failed","id":"1","subject":{"kind":"package","name":"jsonl-fallback","version":"1.0.0"},"unit":"bytes","completed":[BYTES],"total":1233}
+    {"type":"progress","protocol_version":1,"phase":"download","status":"started","id":"2","subject":{"kind":"package","name":"jsonl-fallback","version":"1.0.0"},"unit":"bytes","completed":0,"total":1233}
+    {"type":"progress","protocol_version":1,"phase":"download","status":"completed","id":"2","subject":{"kind":"package","name":"jsonl-fallback","version":"1.0.0"},"unit":"bytes","completed":1233,"total":1233}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"updated","subject":{"kind":"package","name":"jsonl-fallback","version":"1.0.0"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"jsonl-fallback","version":"1.0.0"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"jsonl-fallback","version":"1.0.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + jsonl-fallback==1.0.0
+    "#);
+    Ok(())
+}
+
+/// Final download byte counts include bytes drained after ZIP entries have been extracted.
+#[tokio::test]
+async fn sync_jsonl_download_counts_hash_drain() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let server = MockServer::start().await;
+    let (filename, mut wheel) =
+        WheelBuilder::new(&"jsonl-drain".parse()?, &"1.0.0".parse()?).build();
+    wheel.resize(wheel.len() + 2 * 1024 * 1024, 0);
+    let size = wheel.len();
+    let hash = hex::encode(Sha256::digest(&wheel));
+    Mock::given(method("GET"))
+        .and(path(format!("/{filename}")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(wheel))
+        .expect(1)
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["jsonl-drain"]
+    "#})?;
+    context
+        .temp_dir
+        .child("uv.lock")
+        .write_str(&formatdoc! {r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+        [[package]]
+        name = "jsonl-drain"
+        version = "1.0.0"
+        source = {{ registry = "{url}/simple" }}
+        wheels = [{{ url = "{url}/{filename}", hash = "sha256:{hash}", size = {size} }}]
+        [[package]]
+        name = "project"
+        version = "0.1.0"
+        source = {{ virtual = "." }}
+        dependencies = [{{ name = "jsonl-drain" }}]
+        [package.metadata]
+        requires-dist = [{{ name = "jsonl-drain" }}]
+    "#, url=server.uri()})?;
+    let mut filters = context.filters();
+    filters.push((
+        r#"(?m)^\{"type":"progress","protocol_version":1,"phase":"download","status":"updated",[^\n]*\}\n"#,
+        "",
+    ));
+    let output = uv_snapshot!(filters, context.sync()
+        .args(["--frozen", "--output-format", "jsonl", "--preview-features", "jsonl"])
+        .env(EnvVars::UV_INSECURE_NO_ZIP_VALIDATION, "1"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"download","status":"started","id":"1","subject":{"kind":"package","name":"jsonl-drain","version":"1.0.0"},"unit":"bytes","completed":0,"total":2098179}
+    {"type":"progress","protocol_version":1,"phase":"download","status":"completed","id":"1","subject":{"kind":"package","name":"jsonl-drain","version":"1.0.0"},"unit":"bytes","completed":2098179,"total":2098179}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"updated","subject":{"kind":"package","name":"jsonl-drain","version":"1.0.0"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"jsonl-drain","version":"1.0.0"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"jsonl-drain","version":"1.0.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + jsonl-drain==1.0.0
+    "#);
+    let events = String::from_utf8(output.stdout)?
+        .lines()
+        .map(serde_json::from_str::<serde_json::Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    let completed = events
+        .iter()
+        .find(|event| event["phase"] == "download" && event["status"] == "completed")
+        .expect("completed download event");
+    assert_eq!(completed["completed"], size);
+    assert_eq!(completed["total"], size);
+    Ok(())
+}
+
+/// Direct reference identities expose the origin and path through each phase.
+#[tokio::test]
+async fn sync_jsonl_direct_reference_subjects() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    let (filename, wheel) = WheelBuilder::new(&"example".parse()?, &"1.0.0".parse()?).build();
+    Mock::given(method("GET"))
+        .and(path(format!("/{filename}")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(wheel))
+        .mount(&server)
+        .await;
+
+    let host = server.address();
+    context.temp_dir.child("pyproject.toml").write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["example @ http://fixture-user:fixture-password@{host}/{filename}?private=fixture-query#fixture-fragment"]
+    "#})?;
+
+    let output = context
+        .sync()
+        .args([
+            "--no-index",
+            "--output-format",
+            "jsonl",
+            "--preview-features",
+            "jsonl",
+        ])
+        .output()?;
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout)?;
+    let expected = format!("{}/{filename}", server.uri());
+    let mut saw_resolver_subject = false;
+    for line in stdout.lines() {
+        let event = serde_json::from_str::<serde_json::Value>(line)?;
+        let subject = &event["subject"];
+        if event["type"] == "progress" && subject["name"] == "example" {
+            assert_eq!(subject["kind"], "package");
+            assert_eq!(subject["version"], "1.0.0");
+            assert_eq!(subject["url"], expected);
+            saw_resolver_subject |= event["phase"] == "resolve";
+        }
+    }
+    assert!(saw_resolver_subject);
+    Ok(())
+}
+
+/// Concurrent downloads retain distinct, stable IDs and report every installed package.
+#[test]
+fn sync_jsonl_concurrent_download_and_install_events() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["iniconfig", "sniffio"]
+        "#,
+    )?;
+
+    let output = context
+        .sync()
+        .arg("--output-format")
+        .arg("jsonl")
+        .arg("--preview-features")
+        .arg("jsonl")
+        .output()?;
+    assert!(output.status.success());
+
+    let stdout = String::from_utf8(output.stdout)?;
+    let items = stdout
+        .lines()
+        .map(serde_json::from_str::<serde_json::Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    let Some((report, progress)) = items.split_last() else {
+        anyhow::bail!("expected JSONL progress and a final sync report");
+    };
+
+    for event in progress {
+        assert_eq!(event["protocol_version"], 1);
+    }
+
+    let mut downloads = progress
+        .iter()
+        .filter(|event| event["phase"] == "download" && event["status"] == "started")
+        .map(|started| {
+            let id = started["id"]
+                .as_str()
+                .ok_or_else(|| anyhow!("download started without an operation ID"))?;
+            let completed = progress
+                .iter()
+                .find(|event| {
+                    event["phase"] == "download"
+                        && event["status"] == "completed"
+                        && event["id"] == id
+                })
+                .ok_or_else(|| anyhow!("download {id} completed without a matching event"))?;
+
+            for event in progress.iter().filter(|event| event["id"] == id) {
+                assert_eq!(event["unit"], "bytes");
+                assert_eq!(event["subject"], started["subject"]);
+            }
+            let mut previous = 0;
+            for update in progress.iter().filter(|event| {
+                event["phase"] == "download" && event["status"] == "updated" && event["id"] == id
+            }) {
+                let current = update["completed"]
+                    .as_u64()
+                    .ok_or_else(|| anyhow!("download {id} updated without a completed count"))?;
+                assert!(current > previous);
+                assert_eq!(update["total"], started["total"]);
+                previous = current;
+            }
+
+            assert_eq!(completed["completed"], started["total"]);
+            Ok((
+                id,
+                json!({
+                    "subject": started["subject"],
+                    "completed": completed["completed"],
+                    "total": started["total"],
+                }),
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    let mut download_ids = downloads.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+    download_ids.sort_unstable();
+    download_ids.dedup();
+    assert_eq!(download_ids.len(), downloads.len());
+
+    downloads.sort_by(|(_, left), (_, right)| {
+        left["subject"]["name"]
+            .as_str()
+            .cmp(&right["subject"]["name"].as_str())
+    });
+    let downloads = downloads
+        .into_iter()
+        .map(|(_, download)| download)
+        .collect::<Vec<_>>();
+    insta::assert_json_snapshot!(downloads, @r#"
+    [
+      {
+        "completed": 5892,
+        "subject": {
+          "kind": "package",
+          "name": "iniconfig",
+          "version": "2.0.0"
+        },
+        "total": 5892
+      },
+      {
+        "completed": 10235,
+        "subject": {
+          "kind": "package",
+          "name": "sniffio",
+          "version": "1.3.1"
+        },
+        "total": 10235
+      }
+    ]
+    "#);
+
+    let completed = progress
+        .iter()
+        .filter(|event| event["phase"] == "install" && event["status"] == "updated")
+        .map(|event| event["completed"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    assert!(completed.windows(2).all(|counts| counts[0] < counts[1]));
+    assert_eq!(completed.last(), Some(&2));
+
+    let expected = downloads
+        .iter()
+        .map(|download| &download["subject"])
+        .collect::<Vec<_>>();
+    for phase in ["resolve", "prepare", "install"] {
+        let mut subjects = progress
+            .iter()
+            .filter(|event| {
+                event["phase"] == phase
+                    && event["status"] == "updated"
+                    && event["subject"]["name"] != "project"
+            })
+            .map(|event| {
+                if phase != "resolve" {
+                    assert_eq!(event["unit"], "packages");
+                }
+                &event["subject"]
+            })
+            .collect::<Vec<_>>();
+        subjects.sort_by_key(|subject| subject["name"].as_str());
+        assert_eq!(subjects, expected, "{phase}");
+    }
+
+    assert_eq!(report["type"], "result");
+    assert_eq!(
+        report["data"]["sync"]["changes"].as_array().map(Vec::len),
+        Some(2)
+    );
+
+    Ok(())
+}
+
+/// A Git dependency exposes correlated checkout and source-build progress events.
+#[test]
+#[cfg(feature = "test-git")]
+fn sync_jsonl_git_checkout_and_build_events() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+
+    let repository = context.temp_dir.child("repository");
+    repository.child("src/example").create_dir_all()?;
+    repository.child("src/example/__init__.py").touch()?;
+    repository.child("pyproject.toml").write_str(indoc! {r#"
+            [project]
+            name = "example"
+            version = "0.1.0"
+            requires-python = ">=3.12"
+
+            [build-system]
+            requires = ["uv_build>=0.7,<10000"]
+            build-backend = "uv_build"
+        "#})?;
+
+    Command::new("git")
+        .arg("init")
+        .arg(repository.path())
+        .assert()
+        .success();
+    Command::new("git")
+        .arg("-C")
+        .arg(repository.path())
+        .arg("add")
+        .arg(".")
+        .assert()
+        .success();
+    Command::new("git")
+        .arg("-C")
+        .arg(repository.path())
+        .arg("-c")
+        .arg("user.name=Example")
+        .arg("-c")
+        .arg("user.email=example@example.com")
+        .arg("commit")
+        .arg("-m")
+        .arg("Initial commit")
+        .env("GIT_AUTHOR_DATE", "2000-01-01T00:00:00Z")
+        .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
+        .assert()
+        .success();
+
+    let commit = Command::new("git")
+        .arg("-C")
+        .arg(repository.path())
+        .args(["rev-parse", "HEAD"])
+        .output()?
+        .assert()
+        .success();
+    let commit = String::from_utf8(commit.get_output().stdout.clone())?
+        .trim()
+        .to_owned();
+    let context = context.with_filter((commit, "[COMMIT]"));
+
+    let repository_url = SafeUrl::from_directory_path(repository.path())
+        .map_err(|()| anyhow!("failed to convert repository path to file URL"))?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+            [project]
+            name = "project"
+            version = "0.1.0"
+            requires-python = ">=3.12"
+            dependencies = ["example"]
+
+            [tool.uv.sources]
+            example = {{ git = "{repository_url}" }}
+        "#})?;
+
+    let mut filters = context.filters();
+    filters.push((r"\x1b", "[ESC]"));
+    filters.push((
+        r#"(?m)^\{"type":"progress","protocol_version":1,"phase":"download","status":"updated",[^\n]*\}\n"#,
+        "",
+    ));
+    uv_snapshot!(filters, context.sync()
+        .args(["--color", "always", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"checkout","status":"started","id":"1","subject":{"kind":"repository","url":"file://[TEMP_DIR]/repository/","revision":"HEAD"}}
+    {"type":"progress","protocol_version":1,"phase":"checkout","status":"completed","id":"1","subject":{"kind":"repository","url":"file://[TEMP_DIR]/repository/","revision":"[COMMIT]"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"started"}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"project","version":"0.1.0","url":"file://[TEMP_DIR]/"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"example","version":"0.1.0","url":"git+file://[TEMP_DIR]/repository/"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"completed"}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"build","status":"started","id":"2","subject":{"kind":"package","name":"example","url":"git+file://[TEMP_DIR]/repository/@[COMMIT]"}}
+    {"type":"progress","protocol_version":1,"phase":"build","status":"completed","id":"2","subject":{"kind":"package","name":"example","url":"git+file://[TEMP_DIR]/repository/@[COMMIT]"}}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"updated","subject":{"kind":"package","name":"example","version":"0.1.0","url":"git+file://[TEMP_DIR]/repository/@[COMMIT]"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"example","version":"0.1.0","url":"git+file://[TEMP_DIR]/repository/@[COMMIT]"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"example","version":"0.1.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"create"},"dry_run":false}}
+
+    ----- stderr -----
+    [ESC][2mResolved [ESC][1m2 packages[ESC][0m [ESC][2min [TIME][ESC][0m[ESC][0m
+    [ESC][2mPrepared [ESC][1m1 package[ESC][0m [ESC][2min [TIME][ESC][0m[ESC][0m
+    [ESC][2mInstalled [ESC][1m1 package[ESC][0m [ESC][2min [TIME][ESC][0m[ESC][0m
+     [ESC][32m+[ESC][39m [ESC][1mexample[ESC][0m[ESC][2m==0.1.0 (from git+file://[TEMP_DIR]/repository/@[COMMIT])[ESC][0m
+    "#);
+    Ok(())
+}
+
+/// A query in a file URL can supply both the repository path and a revision.
+#[test]
+#[cfg(all(unix, feature = "test-git"))]
+fn sync_jsonl_local_git_with_query() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+
+    let repository = context.temp_dir.child("repository?token=private");
+    uv_test::make_project(repository.path(), "example", "")?;
+    Command::new("git")
+        .args(["init", "--initial-branch=private.git"])
+        .arg(repository.path())
+        .assert()
+        .success();
+    Command::new("git")
+        .current_dir(repository.path())
+        .args(["add", "."])
+        .assert()
+        .success();
+    Command::new("git")
+        .current_dir(repository.path())
+        .args([
+            "-c",
+            "user.name=Example",
+            "-c",
+            "user.email=example@example.com",
+        ])
+        .args(["commit", "-m", "Initial commit"])
+        .assert()
+        .success();
+    let commit = Command::new("git")
+        .current_dir(repository.path())
+        .args(["rev-parse", "HEAD"])
+        .output()?
+        .assert()
+        .success();
+    let commit = String::from_utf8(commit.get_output().stdout.clone())?;
+    let context = context.with_filter((commit.trim().to_owned(), "[COMMIT]"));
+    let directory =
+        SafeUrl::from_directory_path(context.temp_dir.path()).expect("absolute project path");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12,<3.13"
+        dependencies = ["example @ {directory}repository?token=private@private.git"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"checkout","status":"started","id":"1","subject":{"kind":"repository","url":"file://[TEMP_DIR]/repository","revision":"HEAD"}}
+    {"type":"progress","protocol_version":1,"phase":"checkout","status":"completed","id":"1","subject":{"kind":"repository","url":"file://[TEMP_DIR]/repository","revision":"[COMMIT]"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"started"}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"project","version":"0.1.0","url":"file://[TEMP_DIR]/"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"updated","subject":{"kind":"package","name":"example","version":"0.1.0","url":"file://[TEMP_DIR]/repository"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"completed"}
+    {"type":"result","protocol_version":1,"command":"lock","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"path":"[TEMP_DIR]/uv.lock","status":{"kind":"fresh"},"previous_status":{"kind":"stale","reason":{"kind":"missing-lockfile"}},"action":"create","dry_run":false}}
+
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    "#);
+
+    // A matching Git requirement supplies the location for a lock storing only the repository.
+    let lock = context.temp_dir.child("uv.lock");
+    let saved = fs_err::read_to_string(lock.path())?;
+    let location = format!("file-url = \"{directory}repository\"");
+    let metadata_only = saved.replace(&format!("\n{location}\n"), "\n");
+    let old = metadata_only.replace(&format!(", {location}"), "");
+    assert_ne!(metadata_only, saved);
+    assert_ne!(old, metadata_only);
+    assert!(!old.contains("file-url"), "{old}");
+    lock.write_str(&old)?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"build","status":"started","id":"1","subject":{"kind":"package","name":"example","url":"file://[TEMP_DIR]/repository"}}
+    {"type":"progress","protocol_version":1,"phase":"build","status":"completed","id":"1","subject":{"kind":"package","name":"example","url":"file://[TEMP_DIR]/repository"}}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"updated","subject":{"kind":"package","name":"example","version":"0.1.0","url":"file://[TEMP_DIR]/repository"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"example","version":"0.1.0","url":"file://[TEMP_DIR]/repository"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"example","version":"0.1.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"use"},"dry_run":false}}
+
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + example==0.1.0 (from file://[TEMP_DIR]/repository)
+    "#);
+    assert_eq!(fs_err::read_to_string(lock.path())?, old);
+    Ok(())
+}
+
+/// A path dependency in a checkout identifies a second package in the same repository.
+#[test]
+#[cfg(all(unix, feature = "test-git"))]
+fn sync_local_git_path_dependency_with_query() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let repository = context.temp_dir.child("repository?token=private.git");
+    uv_test::make_project(
+        repository.path(),
+        "parent",
+        indoc! {r#"
+            dependencies = ["child"]
+
+            [tool.uv.sources]
+            child = { path = "child" }
+        "#},
+    )?;
+    uv_test::make_project(repository.child("child").path(), "child", "")?;
+    Command::new("git")
+        .arg("init")
+        .arg(repository.path())
+        .assert()
+        .success();
+    Command::new("git")
+        .current_dir(repository.path())
+        .args(["add", "."])
+        .assert()
+        .success();
+    Command::new("git")
+        .current_dir(repository.path())
+        .args([
+            "-c",
+            "user.name=Example",
+            "-c",
+            "user.email=example@example.com",
+        ])
+        .args(["commit", "-m", "Initial commit"])
+        .assert()
+        .success();
+
+    let directory = SafeUrl::from_directory_path(context.temp_dir.path()).expect("absolute path");
+    uv_test::make_project(
+        context.temp_dir.path(),
+        "project",
+        &format!(r#"dependencies = ["parent @ {directory}repository?token=private.git"]"#),
+    )?;
+
+    context
+        .lock()
+        .args(["--preview-features", "lock-without-metadata"])
+        .assert()
+        .success();
+
+    // Simulate a lock that records the location only on the parent.
+    let mut lock = context.read("uv.lock").parse::<toml_edit::DocumentMut>()?;
+    let child = lock["package"]
+        .as_array_of_tables_mut()
+        .expect("locked packages")
+        .iter_mut()
+        .find(|item| item["name"].as_str() == Some("child"))
+        .expect("locked child");
+    let label = child
+        .remove("file-url")
+        .expect("child inherits the location");
+    assert_eq!(
+        label.as_str(),
+        Some(format!("{directory}repository").as_str())
+    );
+    context
+        .temp_dir
+        .child("uv.lock")
+        .write_str(&lock.to_string())?;
+    fs_err::remove_file(context.temp_dir.child("pyproject.toml").path())?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--no-install-project", "--no-install-package", "parent"])
+        .args(["--preview-features", "frozen-lockfile,lock-without-metadata"]), @r"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + child==0.1.0 (from file://[TEMP_DIR]/repository)
+    ");
+    Ok(())
+}
+
+/// An unavailable Git revision closes the checkout operation with its original identity.
+#[test]
+#[cfg(feature = "test-git")]
+fn sync_jsonl_failed_git_checkout() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filter((
+            r"/git-(?:v\d+|\[VERSION\])/db/[0-9a-f]+",
+            "/git-[VERSION]/db/[HASH]",
+        ))
+        .with_filter((
+            r"(?m)^  cause: process didn't exit successfully:.*$",
+            "  cause: process didn't exit successfully: [GIT FETCH]",
+        ));
+    let repository = context.temp_dir.child("repository");
+    repository.create_dir_all()?;
+    repository.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "example"
+        version = "0.1.0"
+    "#})?;
+    Command::new("git")
+        .arg("init")
+        .arg(repository.path())
+        .assert()
+        .success();
+    Command::new("git")
+        .arg("-C")
+        .arg(repository.path())
+        .args(["add", "."])
+        .assert()
+        .success();
+    Command::new("git")
+        .arg("-C")
+        .arg(repository.path())
+        .args([
+            "-c",
+            "user.name=Example",
+            "-c",
+            "user.email=example@example.com",
+            "commit",
+            "-m",
+            "Initial commit",
+        ])
+        .assert()
+        .success();
+    let repository_url = SafeUrl::from_directory_path(repository.path())
+        .map_err(|()| anyhow!("failed to convert repository path to file URL"))?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["example"]
+
+        [tool.uv.sources]
+        example = {{ git = "{repository_url}", rev = "missing-revision" }}
+    "#})?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"checkout","status":"started","id":"1","subject":{"kind":"repository","url":"file://[TEMP_DIR]/repository/","revision":"missing-revision"}}
+    {"type":"progress","protocol_version":1,"phase":"checkout","status":"failed","id":"1","subject":{"kind":"repository","url":"file://[TEMP_DIR]/repository/","revision":"missing-revision"}}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":1,"error":{"kind":"git-error","package":"example","message":"Git operation failed for package `example`"}}
+
+    ----- stderr -----
+    error: Failed to download and build `example @ git+file://[TEMP_DIR]/repository/@missing-revision`
+      cause: Git operation failed
+      cause: failed to clone into: [CACHE_DIR]/git-[VERSION]/db/[HASH]
+      cause: failed to fetch branch or tag `missing-revision`
+      cause: process didn't exit successfully: [GIT FETCH]
+             --- stderr
+             fatal: couldn't find remote ref refs/tags/missing-revision
+    "#);
+    Ok(())
+}
+
 #[test]
 fn sync_json_check_outdated_environment() -> Result<()> {
     let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
         .with_filtered_python_names()
         .with_filtered_virtualenv_bin();
 
@@ -2032,12 +4085,13 @@ fn sync_json_check_outdated_environment() -> Result<()> {
         "environment": {
           "path": "[VENV]/",
           "python": {
+            "key": "cpython-3.12.[X]-[PLATFORM]",
             "path": "[VENV]/[BIN]/[PYTHON]",
             "version": "3.12.[X]",
             "implementation": "cpython"
           }
         },
-        "action": "check",
+        "action": "update",
         "changes": [
           {
             "name": "iniconfig",
@@ -2054,6 +4108,7 @@ fn sync_json_check_outdated_environment() -> Result<()> {
     }
 
     ----- stderr -----
+    warning: The `--output-format json` option is experimental and the schema may change without warning. Pass `--preview-features json-output` to disable this warning.
     Resolved 2 packages in [TIME]
     Would download 1 package
     Would install 1 package
@@ -2064,10 +4119,134 @@ fn sync_json_check_outdated_environment() -> Result<()> {
     Ok(())
 }
 
+/// A discarded lock still counts as an update, including when planning the write.
+#[test]
+fn sync_json_replaces_unusable_lockfile() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+    "#})?;
+    let lock = context.temp_dir.child("uv.lock");
+    let unusable = indoc! {r#"
+        version = 1
+        requires-python = ">=3.12"
+
+        [[package]]
+        name = "project"
+        version = "0.1.0"
+        source = { registry = "https://[invalid/simple" }
+    "#};
+    lock.write_str(unusable)?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .args(["--output-format", "json", "--dry-run"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {
+      "schema": {
+        "version": "preview"
+      },
+      "target": "project",
+      "project": {
+        "path": "[TEMP_DIR]/",
+        "workspace": {
+          "path": "[TEMP_DIR]/"
+        }
+      },
+      "sync": {
+        "environment": {
+          "path": "[VENV]/",
+          "python": {
+            "key": "cpython-3.12.[X]-[PLATFORM]",
+            "path": "[VENV]/[BIN]/[PYTHON]",
+            "version": "3.12.[X]",
+            "implementation": "cpython"
+          }
+        },
+        "action": "check",
+        "changes": []
+      },
+      "lock": {
+        "path": "[TEMP_DIR]/uv.lock",
+        "action": "update"
+      },
+      "dry_run": true
+    }
+
+    ----- stderr -----
+    warning: The `--output-format json` option is experimental and the schema may change without warning. Pass `--preview-features json-output` to disable this warning.
+    warning: Failed to validate existing lockfile
+      cause: Could not parse absolute URL `https://[invalid/simple` as a valid URL
+      cause: invalid IPv6 address
+    Resolved 1 package in [TIME]
+    Checked in [TIME]
+    Would make no changes
+    "#);
+    assert_eq!(fs_err::read_to_string(&lock)?, unusable);
+
+    uv_snapshot!(context.filters(), context.sync()
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .args(["--output-format", "json"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {
+      "schema": {
+        "version": "preview"
+      },
+      "target": "project",
+      "project": {
+        "path": "[TEMP_DIR]/",
+        "workspace": {
+          "path": "[TEMP_DIR]/"
+        }
+      },
+      "sync": {
+        "environment": {
+          "path": "[VENV]/",
+          "python": {
+            "key": "cpython-3.12.[X]-[PLATFORM]",
+            "path": "[VENV]/[BIN]/[PYTHON]",
+            "version": "3.12.[X]",
+            "implementation": "cpython"
+          }
+        },
+        "action": "check",
+        "changes": []
+      },
+      "lock": {
+        "path": "[TEMP_DIR]/uv.lock",
+        "action": "update"
+      },
+      "dry_run": false
+    }
+
+    ----- stderr -----
+    warning: The `--output-format json` option is experimental and the schema may change without warning. Pass `--preview-features json-output` to disable this warning.
+    warning: Failed to validate existing lockfile
+      cause: Could not parse absolute URL `https://[invalid/simple` as a valid URL
+      cause: invalid IPv6 address
+    Resolved 1 package in [TIME]
+    Checked in [TIME]
+    "#);
+    assert_ne!(fs_err::read_to_string(&lock)?, unusable);
+    Ok(())
+}
+
 /// Test --dry json output
 #[test]
 fn sync_dry_json() -> Result<()> {
     let context = uv_test::test_context_with_versions!(&["3.12"])
+        .with_filtered_python_keys()
         .with_filtered_python_names()
         .with_filtered_virtualenv_bin();
 
@@ -2103,6 +4282,7 @@ fn sync_dry_json() -> Result<()> {
         "environment": {
           "path": "[VENV]/",
           "python": {
+            "key": "cpython-3.12.[X]-[PLATFORM]",
             "path": "[VENV]/[BIN]/[PYTHON]",
             "version": "3.12.[X]",
             "implementation": "cpython"
@@ -2125,6 +4305,7 @@ fn sync_dry_json() -> Result<()> {
     }
 
     ----- stderr -----
+    warning: The `--output-format json` option is experimental and the schema may change without warning. Pass `--preview-features json-output` to disable this warning.
     Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
     Resolved 2 packages in [TIME]
     Would download 1 package
@@ -9240,7 +11421,7 @@ fn sync_active_script_environment() -> Result<()> {
         .arg("3.12"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Updating script environment at: foo
+    Replacing script environment at: foo
     Resolved 3 packages in [TIME]
     Installed 3 packages in [TIME]
      + anyio==4.3.0
@@ -9287,8 +11468,18 @@ fn sync_active_script_environment_non_virtualenv() -> Result<()> {
 #[test]
 fn sync_active_script_environment_json() -> Result<()> {
     let context = uv_test::test_context_with_versions!(&["3.11", "3.12"])
+        .with_filtered_python_keys()
         .with_filtered_virtualenv_bin()
         .with_filtered_exe_suffix();
+
+    // Script discovery can select a compatible parent virtual environment before searching PATH.
+    // Keep the nearest environment inside the fixture so the initial Python version is deterministic.
+    context
+        .venv()
+        .arg("--python")
+        .arg("3.11")
+        .assert()
+        .success();
 
     let script = context.temp_dir.child("script.py");
     script.write_str(indoc! { r#"
@@ -9322,6 +11513,7 @@ fn sync_active_script_environment_json() -> Result<()> {
         "environment": {
           "path": "[CACHE_DIR]/environments-[VERSION]/script-[HASH]",
           "python": {
+            "key": "cpython-3.11.[X]-[PLATFORM]",
             "path": "[CACHE_DIR]/environments-[VERSION]/script-[HASH]/[BIN]/python",
             "version": "3.11.[X]",
             "implementation": "cpython"
@@ -9351,6 +11543,7 @@ fn sync_active_script_environment_json() -> Result<()> {
     }
 
     ----- stderr -----
+    warning: The `--output-format json` option is experimental and the schema may change without warning. Pass `--preview-features json-output` to disable this warning.
     warning: `VIRTUAL_ENV=foo` does not match the script environment path `[CACHE_DIR]/environments-[VERSION]/script-[HASH]` and will be ignored; use `--active` to target the active environment instead
     Resolved 3 packages in [TIME]
     Prepared 3 packages in [TIME]
@@ -9384,6 +11577,7 @@ fn sync_active_script_environment_json() -> Result<()> {
         "environment": {
           "path": "[TEMP_DIR]/foo",
           "python": {
+            "key": "cpython-3.11.[X]-[PLATFORM]",
             "path": "[TEMP_DIR]/foo/[BIN]/python",
             "version": "3.11.[X]",
             "implementation": "cpython"
@@ -9413,6 +11607,7 @@ fn sync_active_script_environment_json() -> Result<()> {
     }
 
     ----- stderr -----
+    warning: The `--output-format json` option is experimental and the schema may change without warning. Pass `--preview-features json-output` to disable this warning.
     Resolved 3 packages in [TIME]
     Installed 3 packages in [TIME]
      + anyio==4.3.0
@@ -9456,12 +11651,13 @@ fn sync_active_script_environment_json() -> Result<()> {
         "environment": {
           "path": "[TEMP_DIR]/foo",
           "python": {
+            "key": "cpython-3.12.[X]-[PLATFORM]",
             "path": "[TEMP_DIR]/foo/[BIN]/python",
             "version": "3.12.[X]",
             "implementation": "cpython"
           }
         },
-        "action": "update",
+        "action": "replace",
         "changes": [
           {
             "name": "anyio",
@@ -9485,6 +11681,7 @@ fn sync_active_script_environment_json() -> Result<()> {
     }
 
     ----- stderr -----
+    warning: The `--output-format json` option is experimental and the schema may change without warning. Pass `--preview-features json-output` to disable this warning.
     Resolved 3 packages in [TIME]
     Installed 3 packages in [TIME]
      + anyio==4.3.0
@@ -9982,6 +12179,17 @@ fn no_binary_error() -> Result<()> {
     error: Distribution `odrive==0.6.8 @ registry+https://pypi.org/simple` can't be installed because it is marked as `--no-binary` but has no source distribution
     ");
 
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--no-binary-package", "odrive"])
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"installation-failed","reason":{"kind":"binary-disabled"},"package":"odrive","message":"Using pre-built wheels is disabled for package `odrive`"}}
+
+    ----- stderr -----
+    error: Distribution `odrive==0.6.8 @ registry+https://pypi.org/simple` can't be installed because it is marked as `--no-binary` but has no source distribution
+    "#);
+
     assert!(context.temp_dir.child("uv.lock").exists());
 
     Ok(())
@@ -10057,6 +12265,17 @@ fn no_build_error() -> Result<()> {
     Resolved 2 packages in [TIME]
     error: Distribution `a==1.0.0 @ registry+http://[LOCALHOST]/simple/` can't be installed because it is marked as `--no-build` but has no binary distribution
     ");
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--no-build-package", "a"])
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"installation-failed","reason":{"kind":"build-disabled"},"package":"a","message":"Building source distributions is disabled for package `a`"}}
+
+    ----- stderr -----
+    error: Distribution `a==1.0.0 @ registry+http://[LOCALHOST]/simple/` can't be installed because it is marked as `--no-build` but has no binary distribution
+    "#);
 
     uv_snapshot!(context.filters(), context.sync().arg("--index-url").arg(server.index_url()).arg("--no-build"), @"
     exit_code: 2 (failure)
@@ -14136,7 +16355,7 @@ fn sync_script() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync().arg("--script").arg("script.py"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Updating script environment at: [CACHE_DIR]/environments-[VERSION]/script-[HASH]
+    Replacing script environment at: [CACHE_DIR]/environments-[VERSION]/script-[HASH]
     Resolved 5 packages in [TIME]
     Prepared 2 packages in [TIME]
     Installed 5 packages in [TIME]
@@ -14147,19 +16366,32 @@ fn sync_script() -> Result<()> {
      + typing-extensions==4.10.0
     ");
 
-    // `--locked` and `--frozen` should fail with helpful error messages.
-    uv_snapshot!(context.filters(), context.sync().arg("--script").arg("script.py").arg("--locked"), @"
+    // Both lock policies report the missing script lockfile to JSONL consumers.
+    uv_snapshot!(context.filters(), context.sync().args([
+        "--script", "script.py", "--locked", "--output-format", "jsonl", "--preview-features", "jsonl", "--no-progress",
+    ]), @r#"
     exit_code: 2 (failure)
-    ----- stderr -----
-    Using script environment at: [CACHE_DIR]/environments-[VERSION]/script-[HASH]
-    error: `uv sync --locked` requires a script lockfile; run `uv lock --script script.py` to lock the script
-    ");
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"lockfile-out-of-date","message":"The lockfile is missing or needs changes"}}
 
-    uv_snapshot!(context.filters(), context.sync().arg("--script").arg("script.py").arg("--frozen"), @"
-    exit_code: 2 (failure)
     ----- stderr -----
-    error: `uv sync --frozen` requires a script lockfile; run `uv lock --script script.py` to lock the script
-    ");
+    error: Unable to find lockfile at `script.py.lock`, but `--locked` was provided.
+
+    hint: To create the lockfile, run `uv lock --script [TEMP_DIR]/script.py --project [TEMP_DIR]/` with the same global and resolution options.
+    "#);
+
+    uv_snapshot!(context.filters(), context.sync().args([
+        "--script", "script.py", "--frozen", "--output-format", "jsonl", "--preview-features", "jsonl", "--no-progress",
+    ]), @r#"
+    exit_code: 2 (failure)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"lockfile-out-of-date","message":"The lockfile is missing or needs changes"}}
+
+    ----- stderr -----
+    error: Unable to find lockfile at `script.py.lock`, but `--frozen` was provided.
+
+    hint: To create the lockfile, run `uv lock --script [TEMP_DIR]/script.py --project [TEMP_DIR]/` with the same global and resolution options.
+    "#);
 
     Ok(())
 }
@@ -14228,7 +16460,9 @@ fn sync_frozen_script_lockfile_before_environment() -> Result<()> {
         .args(["--script", "script.py", "--frozen", "--python", "3.12", "--offline"]), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: `uv sync --frozen` requires a script lockfile; run `uv lock --script script.py` to lock the script
+    error: Unable to find lockfile at `script.py.lock`, but `--frozen` was provided.
+
+    hint: To create the lockfile, run `uv lock --script [TEMP_DIR]/script.py --project [TEMP_DIR]/` with the same global and resolution options.
     ");
 
     // A malformed lockfile also fails before creating an environment.
@@ -14468,7 +16702,7 @@ fn sync_locked_script() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync().arg("--script").arg("script.py").arg("--locked"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Updating script environment at: [CACHE_DIR]/environments-[VERSION]/script-[HASH]
+    Replacing script environment at: [CACHE_DIR]/environments-[VERSION]/script-[HASH]
     warning: Resolving despite existing lockfile due to fork markers being disjoint with `requires-python`: `python_full_version >= '3.11'` vs `python_full_version >= '3.8' and python_full_version < '3.11'`
     Resolved 6 packages in [TIME]
     error: The lockfile at `script.py.lock` needs to be updated, but `--locked` was provided.
@@ -15082,6 +17316,44 @@ fn prune_cache_url_subdirectory() -> Result<()> {
      + sniffio==1.3.1
     ");
 
+    Ok(())
+}
+
+/// An explicit empty subdirectory in the lock can reuse an installation from `#subdirectory=.`.
+#[tokio::test]
+async fn sync_reuses_root_subdirectory() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let name = "demo-pkg".parse()?;
+    let server = PackageServer::new(&name).await;
+    let filename = "demo_pkg-1.0.0.tar.gz";
+    let archive = uv_test::archive::generate_source_archive(&name, &"1.0.0".parse()?, "", None)?;
+    server.serve(filename, &archive, None).await;
+    let url = server.file_url(filename);
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "example"
+        version = "1.0.0"
+        requires-python = ">=3.12"
+        dependencies = ["demo-pkg @ {url}#subdirectory="]
+    "#})?;
+    context.lock().arg("--no-index").assert().success();
+    context
+        .pip_install()
+        .arg("--no-index")
+        .arg(format!("demo-pkg @ {url}#subdirectory=."))
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.sync().args(["--frozen", "--check"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Would use project environment at: .venv
+    Checked 1 package in [TIME]
+    Would make no changes
+    ");
     Ok(())
 }
 
@@ -15825,7 +18097,7 @@ dependencies = [
         .arg("--upgrade"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer cutoff set to `2022-09-04T00:00:00Z` for package `tqdm`
+    Resolving despite existing lockfile: `exclude-newer` cutoff set to `2022-09-04T00:00:00Z` for package `tqdm`
     Resolved [N] packages in [TIME]
     Prepared [N] packages in [TIME]
     Uninstalled [N] packages in [TIME]
@@ -15903,7 +18175,7 @@ exclude-newer-package = { tqdm = "2022-09-04T00:00:00Z" }
         .arg("--upgrade"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer cutoff set to `2022-09-04T00:00:00Z` for package `tqdm`
+    Resolving despite existing lockfile: `exclude-newer` cutoff set to `2022-09-04T00:00:00Z` for package `tqdm`
     Resolved [N] packages in [TIME]
     Prepared [N] packages in [TIME]
     Uninstalled [N] packages in [TIME]
@@ -20143,6 +22415,95 @@ fn project_build_hashes_locked_script_run_with_no_sync() -> Result<()> {
     package
         .child("backend-executed")
         .assert(predicate::path::missing());
+    Ok(())
+}
+
+/// Recovering from invalid built metadata must close the abandoned build operation.
+#[tokio::test]
+async fn sync_jsonl_failed_metadata_build_terminates_operation() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_keys()
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let server = MockServer::start().await;
+    let (wheel_name, wheel) = WheelBuilder::new(&"example".parse()?, &"1.0.0".parse()?).build();
+    let (_, invalid_wheel) = WheelBuilder::new(&"wrong-name".parse()?, &"2.0.0".parse()?).build();
+    let backend = formatdoc! {r#"
+        from pathlib import Path
+
+        def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
+            filename = "example-2.0.0-py3-none-any.whl"
+            Path(wheel_directory, filename).write_bytes(bytes.fromhex({wheel:?}))
+            return filename
+        "#, wheel = hex::encode(invalid_wheel),
+    };
+    let mut sdist = Vec::new();
+    write_tar_gz(
+        &mut sdist,
+        &[
+            (
+                "example-2.0.0/pyproject.toml",
+                "[project]\nname = 'example'\nversion = '2.0.0'\ndynamic = ['dependencies']\n[build-system]\nrequires = []\nbuild-backend = 'backend'\nbackend-path = ['.']\n",
+            ),
+            ("example-2.0.0/backend.py", &backend),
+        ],
+    )?;
+    Mock::given(method("GET")).and(path("/simple/example/"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            format!("<a href='/example-2.0.0.tar.gz'>example-2.0.0.tar.gz</a><a href='/{wheel_name}'>{wheel_name}</a>"), "text/html"))
+        .mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/example-2.0.0.tar.gz"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(sdist))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/{wheel_name}")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(wheel))
+        .mount(&server)
+        .await;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["example"]
+    "#})?;
+    // The resolver can report a candidate while the fetcher builds its metadata.
+    let mut filters = context.filters();
+    filters.push((
+        r#"(?m)^\{"type":"progress","protocol_version":1,"phase":"(?:download|resolve)","status":"updated",[^\n]*\}\n"#,
+        "",
+    ));
+    uv_snapshot!(filters, context.sync()
+        .arg("--index-url").arg(format!("{}/simple", server.uri()))
+        .args(["--output-format", "jsonl", "--preview-features", "jsonl"])
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"started"}
+    {"type":"progress","protocol_version":1,"phase":"build","status":"started","id":"1","subject":{"kind":"package","name":"example","version":"2.0.0"}}
+    {"type":"progress","protocol_version":1,"phase":"build","status":"failed","id":"1","subject":{"kind":"package","name":"example","version":"2.0.0"}}
+    {"type":"progress","protocol_version":1,"phase":"resolve","status":"completed"}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"download","status":"started","id":"2","subject":{"kind":"package","name":"example","version":"1.0.0"},"unit":"bytes","completed":0,"total":975}
+    {"type":"progress","protocol_version":1,"phase":"download","status":"completed","id":"2","subject":{"kind":"package","name":"example","version":"1.0.0"},"unit":"bytes","completed":975,"total":975}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"updated","subject":{"kind":"package","name":"example","version":"1.0.0"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"prepare","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"started","unit":"packages","completed":0,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"updated","subject":{"kind":"package","name":"example","version":"1.0.0"},"unit":"packages","completed":1,"total":1}
+    {"type":"progress","protocol_version":1,"phase":"install","status":"completed","unit":"packages","completed":1,"total":1}
+    {"type":"result","protocol_version":1,"command":"sync","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"target":"project","project":{"path":"[TEMP_DIR]/","workspace":{"path":"[TEMP_DIR]/"}},"sync":{"environment":{"path":"[VENV]/","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[VENV]/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"action":"update","changes":[{"name":"example","version":"1.0.0","action":"installed"}]},"lock":{"path":"[TEMP_DIR]/uv.lock","action":"create"},"dry_run":false}}
+
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + example==1.0.0
+    "#);
     Ok(())
 }
 
