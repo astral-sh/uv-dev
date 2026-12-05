@@ -220,6 +220,36 @@ impl WorkspaceCache {
         }
     }
 
+    /// Discover a shared workspace with the saved locations available for all its members.
+    /// A manifest cached before validation may identify a member by its physical path.
+    #[must_use]
+    pub fn for_validation(
+        &self,
+        recorded: impl Iterator<Item = (PathBuf, Arc<DirectoryOrigin>)>,
+    ) -> Self {
+        let mut recorded = recorded.peekable();
+        if recorded.peek().is_none() {
+            return self.clone();
+        }
+        let mut origins = self.directory_origins().unwrap_or_default();
+        for (path, stored) in recorded {
+            origins.insert_recorded(&path, &stored);
+        }
+        Self {
+            previous: self.previous.clone(),
+            ..Self::from_member_origins(Some(&origins))
+        }
+    }
+
+    /// Carry the locations read during successful validation into installation.
+    pub fn retain_validation_origins(&self, validation: &Self) {
+        if !Arc::ptr_eq(&self.discoveries, &validation.discoveries)
+            && let Some(origins) = validation.directory_origins()
+        {
+            *self.collected_origins() = origins;
+        }
+    }
+
     /// Start a fresh discovery with the protected local declarations from this resolution.
     #[must_use]
     pub fn into_next_phase(self) -> Self {

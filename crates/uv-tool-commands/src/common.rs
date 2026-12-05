@@ -18,9 +18,7 @@ use uv_configuration::{
     ExtrasSpecification, GitLfsSetting, InstallOptions, Override, TargetTriple,
 };
 use uv_dispatch::{BuildDispatch, PlatformState};
-use uv_distribution::{
-    DistributionDatabase, LoweredExtraBuildDependencies, StaticMetadataDatabase,
-};
+use uv_distribution::{LoweredExtraBuildDependencies, StaticMetadataDatabase};
 use uv_distribution_types::{
     DependencyMetadata, HashCollection, IndexLocations, InstalledDist, Name,
     NameRequirementSpecification, Requirement, RequiresPython, Resolution, UnresolvedRequirement,
@@ -513,12 +511,6 @@ impl ToolLock {
             concurrency.clone(),
             preview,
         );
-        let database = DistributionDatabase::new(
-            &client,
-            &build_dispatch,
-            concurrency.downloads_semaphore.clone(),
-        );
-
         let requires_python =
             RequiresPython::greater_than_equal_version(&interpreter.python_minor_version());
         let Self { root, lock } = self;
@@ -548,7 +540,8 @@ impl ToolLock {
             &options,
             &hasher,
             state.index(),
-            &database,
+            build_dispatch,
+            None,
             preview,
             printer,
         )
