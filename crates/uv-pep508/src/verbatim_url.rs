@@ -1195,7 +1195,18 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
             location
         } else {
             let directory = self.url.to_file_path().ok()?;
-            let mask = DirectoryMask::from_cached_label(&directory, &declaration);
+            // A saved file reference is relative to the operational URL. Comparing the two
+            // resolved paths identifies the protected prefix shared by a workspace root
+            // and its members. Cached input labels can have an unknown working directory.
+            let mask = self
+                .declared_file_url()
+                .filter(|_| {
+                    self.source.input().kind != SourceKind::CachedLabel
+                        && declaration != HIDDEN_FILE_URL
+                })
+                .and_then(|location| location.into_url().to_file_path().ok())
+                .and_then(|path| DirectoryMask::from_paths(&directory, &directory, &path))
+                .unwrap_or_else(|| DirectoryMask::from_cached_label(&directory, &declaration));
             (directory, mask)
         };
         if let Some(origin) = &self.directory_origin {
@@ -2032,6 +2043,20 @@ mod tests {
         sibling.inherit_directory_origin(&origin);
         assert_snapshot!(member.file_url_reference().unwrap(), @"../../********/*****/**************");
         assert_snapshot!(sibling.file_url_reference().unwrap(), @"../../********/*****/user:***@host");
+        Ok(())
+    }
+
+    #[test]
+    fn recorded_file_reference_identifies_protected_parent() -> Result<(), VerbatimUrlError> {
+        let parent = std::path::absolute("private@host").unwrap();
+        let member = parent.join("member");
+        let url = VerbatimUrl::from_absolute_path(&member)?
+            .with_file_url_reference(Some("../************/member".to_owned()));
+        let origin = url.directory_origin().unwrap();
+        let mut locations = DirectoryOrigins::default();
+        locations.insert(&member, &origin);
+        assert_eq!(locations.find(&parent.join("pyproject.toml")), Some(origin));
+        assert!(locations.find(&parent.with_file_name("neighbor")).is_none());
         Ok(())
     }
 
