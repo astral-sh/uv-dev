@@ -294,7 +294,8 @@ jobs:
   build-binary-windows-aarch64:
     name: "windows aarch64"
     timeout-minutes: 15
-    runs-on: windows-11-arm
+    # Cross-compile here; test-smoke.yml still executes the binaries on native ARM64.
+    runs-on: namespace-profile-windows-2022-x86-64-16x32
     env:
       RUSTC_BOOTSTRAP: 1
     steps:
@@ -312,26 +313,28 @@ jobs:
 
       - name: "Install Rust toolchain"
         working-directory: ${{ env.UV_WORKSPACE }}
-        run: rustup toolchain install --profile minimal
+        run: |
+          rustup toolchain install --profile minimal
+          rustup target add aarch64-pc-windows-msvc
 
       - uses: astral-sh/github-actions/rust-workspace-cache@672453c871ea2430f8d250a92f90aecae9a88d24 # 2026.11.30.0
         with:
           prefix-key: v1-rust-workspace
           workspace: ${{ env.UV_WORKSPACE }}
-          profile: no-debug-nightly
+          profile: aarch64-pc-windows-msvc/no-debug-nightly
           save-if: ${{ inputs.save-rust-cache == 'true' }}
 
       - name: "Build"
         working-directory: ${{ env.UV_WORKSPACE }}
-        run: cargo build --locked --profile no-debug-nightly -Z checksum-freshness --bin uv --bin uvx
+        run: cargo build --locked --profile no-debug-nightly -Z checksum-freshness --target aarch64-pc-windows-msvc --bin uv --bin uvx
 
       - name: "Upload binary"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: uv-windows-aarch64-${{ github.sha }}
           path: |
-            ${{ env.UV_WORKSPACE }}/target/no-debug-nightly/uv.exe
-            ${{ env.UV_WORKSPACE }}/target/no-debug-nightly/uvx.exe
+            ${{ env.UV_WORKSPACE }}/target/aarch64-pc-windows-msvc/no-debug-nightly/uv.exe
+            ${{ env.UV_WORKSPACE }}/target/aarch64-pc-windows-msvc/no-debug-nightly/uvx.exe
           retention-days: 1
 
   build-binary-msrv:
