@@ -1,0 +1,35 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 17035,
+        "title": "Legally compliant distribution ?",
+        "url": "https://github.com/astral-sh/uv/issues/17035",
+        "state": "open",
+        "reason": "The canonical discussion explicitly covers official GHCR binaries and asks for uv and third-party crate notices to accompany redistribution. Its follow-up distinguishes uv’s own wheel license files from the requested dependency notices."
+      },
+      {
+        "kind": "pull_request",
+        "number": 18276,
+        "title": "Use `cargo auditable` to include SBOM in uv builds",
+        "url": "https://github.com/astral-sh/uv/pull/18276",
+        "state": "merged",
+        "reason": "Added the embedded Cargo inventory verified in both reported executables. Their inventory sections are identical and contain no license fields, so they do not establish which components were linked into each executable or provide the requested notices."
+      },
+      {
+        "kind": "pull_request",
+        "number": 18252,
+        "title": "Add SBOM attestations to Docker images",
+        "url": "https://github.com/astral-sh/uv/pull/18252",
+        "state": "merged",
+        "reason": "Added the image-level SPDX SBOM verified for the reported Linux AMD64 manifest. It inventories the container, including uv-related entries, but is not a binary-specific notice bundle."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged pull requests for the Spanish title phrases, release, revision, image digest, and binary hashes. Searched separately for component inventories and license notices using SBOM, cargo-auditable, SPDX, attestations, and binary and container redistribution. Pull-request searches returned no PR hits for key terms, so tagged build history and direct PR views supplied the merged matches. Ruled out astral-sh/uv#21617 and astral-sh/uv#6012 because they cover Python project exports, astral-sh/uv#18352 because it covers Windows trampolines, and astral-sh/uv#5584 and astral-sh/uv#5585 because they cover one vendored source license rather than release-wide notices."
+  },
+  "type": "duplicate",
+  "type_reason": "astral-sh/uv#17035 already tracks the request for license notices for uv and the components incorporated into its distributed executables, including GHCR binaries. This report identifies a specific release and artifact but does not identify a separate missing attribution or a regression. Both SBOM mechanisms predate 0.13.12 and are present on the reported artifact; neither provides a notice bundle.",
+  "summary": "Both binary hashes match the published 0.13.12 Python 3.12 Tr ixie-slim image for Linux AMD64. The image has an SPDX SBOM and the executables embed identical Cargo inventories, but the layer that adds uv and uvx ships no third-party notice bundle. astral-sh/uv#17035 is the canonical discussion for distributing those notices.",
+  "draft_response": "Confirmé que ambos SHA-256 corresponden a los binarios de `0.13.12-python3.12-trixie-slim` para `linux/amd64`. Puedes consultar el SBOM de la imagen con `docker buildx imagetools inspect ghcr.io/astral-sh/uv:0.13.12-python3.12-trixie-slim --format '{{json (index .SBOM \"linux/amd64\").SPDX}}'`. `rust-audit-info` también puede leer el inventario de Cargo de cada archivo, pero ambos contienen la misma lista y esta no indica qué quedó enlazado en cada ejecutable.\n\nLa capa que añade `uv` y `uvx` no trae un paquete de avisos de terceros, y el SBOM no contiene todos esos avisos. Las licencias de uv están en `LICENSE-MIT` y `LICENSE-APACHE` de la revisión indicada. Podemos seguir la solicitud de distribuir los avisos junto con los binarios en astral-sh/uv#17035."
+}
