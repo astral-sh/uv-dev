@@ -1046,7 +1046,7 @@ fn path_source(
         .to_file_path()
         .map_err(|()| LoweringError::RelativeTo(io::Error::other("Invalid path in file URL")))?;
 
-    workspace_cache.inherit_url_origin(&install_path, &mut url);
+    workspace_cache.inherit_path_origin(&install_path, &mut url);
 
     let is_dir = if let Ok(metadata) = install_path.metadata() {
         metadata.is_dir()

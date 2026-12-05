@@ -15699,6 +15699,101 @@ fn lock_redact_git_sources() -> Result<()> {
     Ok(())
 }
 
+/// A backend can require a path that repeats a concealed component from a direct dependency.
+#[test]
+fn lock_build_requirement_repeats_protected_component() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let root = context.temp_dir.path();
+    let url = SafeUrl::from_directory_path(root).unwrap();
+    // Normalize away the component containing `?` to use a portable filename.
+    uv_test::make_project(
+        root,
+        "root",
+        &format!(r#"dependencies = ["bridge @ {url}unused?key=value/../tree/hidden"]"#),
+    )?;
+    uv_test::make_project(
+        &root.join("tree/hidden"),
+        "bridge",
+        &format!(r#"dependencies = ["middle @ {url}middle"]"#),
+    )?;
+    context
+        .temp_dir
+        .child("middle/pyproject.toml")
+        .write_str(&formatdoc! {r#"
+            [project]
+            name = "middle"
+            version = "1"
+            dynamic = ["dependencies"]
+
+            [build-system]
+            requires = ["leaf @ {url}other/hidden/leaf"]
+            build-backend = "local_backend"
+        "#})?;
+    uv_test::make_project(
+        &root.join("other/hidden/leaf"),
+        "leaf",
+        "[tool.uv]\nsources = false",
+    )?;
+
+    uv_snapshot!(context.filters(), context.lock().args(["--offline", "--quiet"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `middle @ file://[TEMP_DIR]/middle`
+      cause: Failed to resolve requirements from `build-system.requires`
+      cause: Failed to build `leaf @ file://[TEMP_DIR]/other/******/leaf`
+      cause: Failed to parse: pyproject.toml
+      cause: invalid type: boolean `false`, expected a map with unique keys
+       --> pyproject.toml:6:11
+        |
+      6 | sources = false
+        |           ^^^^^
+    ");
+    Ok(())
+}
+
+/// A non-project workspace's group is a direct input to lock validation.
+/// Its dependency can be read without first reading a parent package's metadata.
+#[test]
+#[cfg(unix)]
+fn lock_non_project_group_file_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [tool.uv.workspace]
+        members = []
+
+        [dependency-groups]
+        dev = ["leaf @ file://${ROOT}/leaf?private"]
+    "#})?;
+    context
+        .temp_dir
+        .child("leaf?private/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "leaf"
+        version = "1"
+    "#})?;
+    context
+        .lock()
+        .env("ROOT", context.temp_dir.path())
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--locked")
+        .env("ROOT", context.temp_dir.path())
+        .env("RUST_LOG", "uv_distribution::source=debug"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    warning: No `requires-python` value found in the workspace. Defaulting to `>=3.12`.
+    DEBUG Found static `requires-dist` for: file://${ROOT}/leaf?*******
+    Resolved 1 package in [TIME]
+    ");
+    Ok(())
+}
+
 #[cfg(all(feature = "test-universal", feature = "test-git"))]
 #[test]
 fn lock_redact_git_pep508_non_project() -> Result<()> {

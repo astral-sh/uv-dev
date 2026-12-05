@@ -2737,6 +2737,113 @@ fn add_workspace_member_from_url_validates_existing_lock() -> Result<()> {
     Ok(())
 }
 
+/// A versioned metadata override can identify dependencies of a dynamic workspace member.
+#[cfg(unix)]
+#[test]
+fn add_workspace_member_from_url_reuses_supplied_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let manifest = context.temp_dir.child("pyproject.toml");
+    let parent = indoc! {r#"
+        [project]
+        name = "parent"
+        version = "1"
+        requires-python = ">=3.12"
+
+        [[tool.uv.dependency-metadata]]
+        name = "member"
+        version = "0.1.0"
+        requires-dist = ["leaf @ file://${MEMBER}/leaf?private"]
+    "#};
+    manifest.write_str(parent)?;
+    let member = context.temp_dir.child("user:secret@example.org/member");
+    uv_test::make_project(member.path(), "member", r#"dynamic = ["dependencies"]"#)?;
+    uv_test::make_project(member.child("leaf?private").path(), "leaf", "")?;
+
+    let args = [
+        "--offline",
+        "member @ file://user:secret@example.org/member",
+    ];
+    context
+        .add()
+        .env("MEMBER", member.path())
+        .args(args)
+        .arg("--no-sync")
+        .assert()
+        .success();
+    manifest.write_str(parent)?;
+
+    uv_snapshot!(context.filters(), context.add().env("MEMBER", member.path()).args(args).arg("--no-sync")
+        .env("RUST_LOG", "uv_distribution::source=debug,uv_lock_operations::validated_lock=debug"), @r#"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Added `file://user:******@example.org/member` to workspace members
+    DEBUG No static `requires-dist` available for: file://user:******@example.org/member (DynamicField("dependencies"))
+    DEBUG Found static `requires-dist` for: [TEMP_DIR]/
+    DEBUG Found static `requires-dist` for: file://${MEMBER}/leaf?*******
+    DEBUG Existing `uv.lock` satisfies workspace requirements
+    Resolved 3 packages in [TIME]
+    "#);
+    Ok(())
+}
+
+/// A wheel's metadata can repeat a protected component of the local source that requires it.
+#[cfg(unix)]
+#[test]
+fn add_reuses_local_requirement_from_metadata_index() -> Result<()> {
+    use uv_test::archive::write_tar_gz;
+    use uv_test::packse::WheelBuilder;
+
+    let context = uv_test::test_context!("3.12");
+    uv_test::make_project(
+        context.temp_dir.path(),
+        "parent",
+        r#"dependencies = ["bridge @ file://${PROJECT_ROOT}/tree?key=/private/bridge-1.tar.gz"]"#,
+    )?;
+    let leaf = context.temp_dir.child("other/private/leaf");
+    uv_test::make_project(leaf.path(), "leaf", "")?;
+    let url = SafeUrl::from_file_path(leaf.path()).expect("absolute path");
+    let (filename, wheel) = WheelBuilder::new(&"middle".parse()?, &"1".parse()?)
+        .requires(&[format!("leaf @ {url}").parse()?])
+        .build();
+    context.temp_dir.child(&filename).write_binary(&wheel)?;
+    let pyproject = indoc! {r#"
+        [project]
+        name = "bridge"
+        version = "1"
+        dependencies = ["middle @ file://${PROJECT_ROOT}/middle-1-py3-none-any.whl"]
+    "#};
+    let directory = context.temp_dir.child("tree?key=/private");
+    directory.create_dir_all()?;
+    write_tar_gz(
+        std::fs::File::create(directory.child("bridge-1.tar.gz"))?,
+        &[("bridge-1/pyproject.toml", pyproject)],
+    )?;
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"1".parse()?).build();
+    context.temp_dir.child(&filename).write_binary(&wheel)?;
+
+    uv_snapshot!(context.filters(), context.add().args([
+        "--offline",
+        "--no-sync",
+        "--no-index",
+        "--find-links", ".",
+        "--preview-features", "lock-without-metadata",
+        "extra",
+    ]).env("RUST_LOG", "uv_distribution::source=debug,uv_lock_operations::validated_lock=debug"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    DEBUG Found static `pyproject.toml` for: parent @ file://[TEMP_DIR]/
+    DEBUG Unpacking source distribution: bridge @ file://${PROJECT_ROOT}/tree
+    DEBUG Unpacking for build: file://${PROJECT_ROOT}/tree?****************************
+    DEBUG Found static `pyproject.toml` for: bridge @ file://${PROJECT_ROOT}/tree
+    DEBUG Found static `pyproject.toml` for: leaf @ file://[TEMP_DIR]/other/*******/leaf
+    Resolved 5 packages in [TIME]
+    DEBUG Found static `requires-dist` for: [TEMP_DIR]/
+    DEBUG Found static `requires-dist` for: file://[TEMP_DIR]/other/*******/leaf
+    DEBUG Existing `uv.lock` satisfies workspace requirements
+    ");
+    Ok(())
+}
+
 /// Re-adding a member can reuse a lock whose path for a direct dependency includes its query.
 #[cfg(unix)]
 #[test]
