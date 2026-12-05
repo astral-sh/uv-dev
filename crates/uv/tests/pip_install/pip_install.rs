@@ -7793,6 +7793,53 @@ fn local_dependency_repeats_protected_path() -> Result<()> {
     Ok(())
 }
 
+/// An ordinary dependency can reference a workspace whose member repeats
+/// a protected component of the original URL.
+#[test]
+fn external_workspace_repeats_protected_component() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    uv_test::make_project(
+        context.temp_dir.child("tree/private/bridge").path(),
+        "bridge",
+        r#"dependencies = ["middle @ file://${PROJECT_ROOT}/middle"]"#,
+    )?;
+    uv_test::make_project(
+        context.temp_dir.child("middle").path(),
+        "middle",
+        indoc! {r#"
+            dependencies = ["leaf"]
+
+            [tool.uv.sources]
+            leaf = { workspace = "../other" }
+        "#},
+    )?;
+    let other = context.temp_dir.child("other");
+    other.child("pyproject.toml").write_str(indoc! {r#"
+        [tool.uv.workspace]
+        members = ["private"]
+    "#})?;
+    other
+        .child("private/pyproject.toml")
+        .write_str("[project]\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_install().args([
+        "--offline",
+        "bridge @ file:./unused?key=value/../tree/private/bridge"
+    ]), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `middle @ file://[TEMP_DIR]/middle`
+      cause: Failed to parse entry: `leaf`
+      cause: Failed to parse: file://[TEMP_DIR]/other/*******/pyproject.toml
+      cause: `pyproject.toml` is using the `[project]` table, but the required `project.name` field is not set
+       --> file://[TEMP_DIR]/other/*******/pyproject.toml:1:1
+        |
+      1 | [project]
+        | ^^^^^^^^^
+    "#);
+    Ok(())
+}
+
 /// A path in `tool.uv.sources` can contain URL credentials and redundant components.
 #[cfg(unix)]
 #[test]

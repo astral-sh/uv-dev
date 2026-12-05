@@ -27,7 +27,7 @@ use uv_pypi_types::{
 use uv_redacted::policy::Raw;
 use uv_redacted::{SafeUrl, SafeUrlError};
 use uv_workspace::pyproject::{PyProjectToml, Source, Sources, WorkspaceReference};
-use uv_workspace::{DiscoveryOptions, Workspace, WorkspaceCache, WorkspaceError};
+use uv_workspace::{ReferencedMember, Workspace, WorkspaceCache, WorkspaceError};
 
 use crate::metadata::GitWorkspaceMember;
 use crate::source_diagnostics::{SourceOccurrence, source_reference};
@@ -972,37 +972,27 @@ async fn workspace_source(
                 .map_err(|()| {
                     LoweringError::RelativeTo(io::Error::other("Invalid path in file URL"))
                 })?;
-            let target_workspace = Workspace::discover(
-                &workspace_path,
-                &DiscoveryOptions::default(),
-                cache,
-                workspace_cache,
-            )
-            .await?;
-
-            if target_workspace.install_path() != &workspace_path {
-                return Err(LoweringError::WorkspaceSourceNotRoot {
-                    path: workspace_cache.rejected_path(&workspace_path),
-                    root: workspace_cache.rejected_path(target_workspace.install_path()),
-                });
-            }
-
-            let member = target_workspace
-                .packages()
-                .get(&requirement.name)
-                .ok_or_else(|| LoweringError::UndeclaredWorkspacePackage {
-                    package: requirement.name.clone(),
-                    diagnostic: None,
-                })?;
-
-            let is_package = member.pyproject_toml().is_package(false);
+            let (root, is_package) = match workspace_cache
+                .referenced_member(&workspace_path, &requirement.name, cache)
+                .await?
+            {
+                ReferencedMember::NotRoot { path, root } => {
+                    return Err(LoweringError::WorkspaceSourceNotRoot { path, root });
+                }
+                ReferencedMember::Missing => {
+                    return Err(LoweringError::UndeclaredWorkspacePackage {
+                        package: requirement.name.clone(),
+                        diagnostic: None,
+                    });
+                }
+                ReferencedMember::Found { root, is_package } => (root, is_package),
+            };
             let editable = if is_package {
                 Some(source_editable.unwrap_or(true))
             } else {
                 Some(false)
             };
-            let member_path =
-                uv_fs::relative_to(member.root(), base).unwrap_or_else(|_| member.root().into());
+            let member_path = uv_fs::relative_to(&root, base).unwrap_or(root);
 
             path_source(
                 member_path,
