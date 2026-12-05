@@ -44,6 +44,7 @@ use uv_python_types::PythonVariant;
 use uv_redacted::SafeUrl;
 use uv_threads::initialize_rayon_once;
 use uv_types::{BuildContext, BuildStack};
+use uv_workspace::WorkspaceCache;
 
 use crate::archive::Archive;
 use crate::download::{check_wheel_variant_compatibility, read_extracted_wheel_variant};
@@ -806,10 +807,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             .boxed_local()
             .await?;
 
-        let workspace_cache = self
-            .build_context
-            .workspace_cache()
-            .with_directory_origin(source.directory_origin());
+        let workspace_cache = self.workspace_cache().for_source(source);
 
         // This also handles external dependencies, so force relative paths by default.
         // For explicit inputs and current project/workspace metadata, this is later overridden with
@@ -1688,6 +1686,11 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
     /// Return the [`ManagedClient`] used by this resolver.
     pub fn client(&self) -> &ManagedClient<'a> {
         &self.client
+    }
+
+    /// Return the workspace discovery cache used for metadata reads.
+    pub fn workspace_cache(&self) -> &WorkspaceCache {
+        self.build_context.workspace_cache()
     }
 }
 

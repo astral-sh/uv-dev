@@ -9,7 +9,7 @@ use std::fmt;
 use std::fmt::Display;
 use std::hash::BuildHasherDefault;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use uv_distribution_types::RequirementScope;
 
 use glob::{GlobError, MatchOptions, Pattern, PatternError, glob};
@@ -20,7 +20,9 @@ use tracing::{debug, trace, warn};
 
 use uv_cache::Cache;
 use uv_configuration::{ActiveEnvironment, DependencyGroupsWithDefaults, ExcludeDependency};
-use uv_distribution_types::{Index, MinimumLibcVersion, Requirement, RequirementSource};
+use uv_distribution_types::{
+    BuildableSource, Dist, Index, MinimumLibcVersion, Requirement, RequirementSource,
+};
 use uv_errors::Diagnostic;
 use uv_fs::{CWD, Simplified, normalize_path, read_venv_redirect};
 use uv_macros::DebugNoInline;
@@ -168,6 +170,9 @@ struct CachedWorkspace {
 ///   [`MemberDiscovery::Existing`], which discovers the same members when none are missing.
 #[derive(Debug, Default, Clone)]
 pub struct WorkspaceCache {
+    /// The source and its referrers can conceal additional components in
+    /// outgoing requirements. Discovery is keyed by the directory itself.
+    metadata_origin: Option<Arc<DirectoryOrigin>>,
     directory: Option<Arc<DirectoryWorkspaces>>,
     /// The root manifest before an edit that requires rediscovering the workspace.
     previous: Option<Arc<Workspace>>,
@@ -181,6 +186,8 @@ type WorkspacePaths = FxOnceMap<PathBuf, CachedWorkspaceResult>;
 struct WorkspaceDiscoveries {
     /// Member declarations shared by all discoveries during the same workspace edit.
     member_origins: Option<DirectoryOrigins>,
+    /// Each protected dependency adds a location for validation and subsequent installation.
+    collected_origins: OnceLock<Mutex<DirectoryOrigins>>,
     paths: WorkspacePaths,
     directories: Mutex<FxHashMap<Arc<DirectoryOrigin>, Arc<DirectoryWorkspaces>>>,
 }
@@ -195,6 +202,7 @@ impl WorkspaceCache {
     /// Start a fresh discovery for the current edit with the declarations of added members.
     pub fn from_member_origins(origins: Option<&DirectoryOrigins>) -> Self {
         Self {
+            metadata_origin: None,
             directory: None,
             previous: None,
             discoveries: Arc::new(WorkspaceDiscoveries {
@@ -204,9 +212,62 @@ impl WorkspaceCache {
         }
     }
 
+    /// Snapshot the members and the dependency locations read so far.
+    pub fn directory_origins(&self) -> Option<DirectoryOrigins> {
+        self.discoveries
+            .collected_origins
+            .get()
+            .map(|origins| origins.lock().unwrap().clone())
+            .or_else(|| self.discoveries.member_origins.clone())
+    }
+
+    /// Validate a locked source in the context of its discovered declaration.
+    pub fn for_locked_source(&self, path: &Path) -> Cow<'_, Self> {
+        let origin = self
+            .directory_origins()
+            .and_then(|origins| origins.find(path));
+        self.for_metadata(Some(path), origin)
+    }
+
+    /// Read dependencies in the context of the local distribution that declares them.
+    pub fn for_distribution(&self, dist: &Dist) -> Cow<'_, Self> {
+        match dist {
+            Dist::Source(source) => self.for_source(&BuildableSource::Dist(source)),
+            Dist::Built(_) => Cow::Borrowed(self),
+        }
+    }
+
+    /// Identify local requirements using the declaration of the source being read or built.
+    pub fn for_source(&self, source: &BuildableSource<'_>) -> Cow<'_, Self> {
+        self.for_metadata(source.source_tree(), source.directory_origin())
+    }
+
+    /// Lower a source's requirements with the components its referrers conceal.
+    fn for_metadata(
+        &self,
+        path: Option<&Path>,
+        origin: Option<Arc<DirectoryOrigin>>,
+    ) -> Cow<'_, Self> {
+        let Some(path) = path else {
+            return Cow::Borrowed(self);
+        };
+        let mut cache = self.with_directory_origin(origin);
+        if let Some(parent) = self
+            .directory_origins()
+            .and_then(|locations| locations.referrer(path))
+        {
+            let metadata = match cache.directory_origin() {
+                Some(current) => current.closest_for(path, &parent),
+                None => parent,
+            };
+            cache.to_mut().metadata_origin = Some(metadata);
+        }
+        cache
+    }
+
     /// Scope workspace metadata to the directory being resolved or built.
     /// A workspace cached for another declaration can carry its original filename.
-    pub fn with_directory_origin(&self, origin: Option<Arc<DirectoryOrigin>>) -> Cow<'_, Self> {
+    fn with_directory_origin(&self, origin: Option<Arc<DirectoryOrigin>>) -> Cow<'_, Self> {
         let Some(origin) = origin else {
             return Cow::Borrowed(self);
         };
@@ -236,6 +297,24 @@ impl WorkspaceCache {
         self.directory.as_ref().map(|directory| &directory.origin)
     }
 
+    /// A discovery shared across members already labels their manifests.
+    /// Use it when it identifies this directory by the same declaration.
+    fn for_discovery(&self, path: &Path) -> Cow<'_, Self> {
+        if let Some(current) = self.directory_origin()
+            && let Some(members) = &self.discoveries.member_origins
+            && members
+                .find(path)
+                .is_some_and(|member| member.same_label(current))
+        {
+            Cow::Owned(Self {
+                directory: None,
+                ..self.clone()
+            })
+        } else {
+            Cow::Borrowed(self)
+        }
+    }
+
     fn workspaces(&self) -> &WorkspacePaths {
         self.directory
             .as_ref()
@@ -247,9 +326,6 @@ impl WorkspaceCache {
         &self,
         requirements: impl IntoIterator<Item = &'r mut Requirement>,
     ) {
-        if self.directory.is_none() && self.directory_origins().is_none() {
-            return;
-        }
         for requirement in requirements {
             if let RequirementSource::Directory {
                 url, install_path, ..
@@ -265,9 +341,29 @@ impl WorkspaceCache {
 
     /// Associate a local source with the declaration used to discover the workspace.
     pub fn inherit_url_origin(&self, path: &Path, url: &mut VerbatimUrl) {
+        if let Some(parent) = &self.metadata_origin {
+            self.add_referrer(path, parent);
+        }
         if let Some(origin) = self.manifest_origin(path) {
             url.inherit_directory_origin(&origin);
         }
+        if let Some(declared) = url.directory_origin() {
+            self.collected_origins().insert_dependency(path, &declared);
+        }
+    }
+
+    /// Register a known referring declaration when validating a locked dependency.
+    pub fn add_referrer(&self, path: &Path, source: &Arc<DirectoryOrigin>) {
+        self.collected_origins().add_referrer(path, source);
+    }
+
+    fn collected_origins(&self) -> std::sync::MutexGuard<'_, DirectoryOrigins> {
+        let members = &self.discoveries.member_origins;
+        self.discoveries
+            .collected_origins
+            .get_or_init(|| Mutex::new(members.clone().unwrap_or_default()))
+            .lock()
+            .unwrap()
     }
 
     /// Retain a filesystem path on an error and use the declared location when displaying it.
@@ -275,17 +371,15 @@ impl WorkspaceCache {
         RejectedPath::with_origin(path, self.manifest_origin(path).as_deref())
     }
 
-    /// Shared declarations of members added during the current edit.
-    fn directory_origins(&self) -> Option<&DirectoryOrigins> {
-        self.discoveries.member_origins.as_ref()
-    }
-
     fn manifest_origin(&self, path: &Path) -> Option<Arc<DirectoryOrigin>> {
+        let repeated = self
+            .discoveries
+            .collected_origins
+            .get()
+            .and_then(|origins| origins.lock().unwrap().find_repeated(path));
         // A dependency can share a protected path with another promoted member or
         // have its own declaration within a promoted member's directory.
-        let member = self
-            .directory_origins()
-            .and_then(|origins| origins.find(path));
+        let member = repeated.or_else(|| self.discoveries.member_origins.as_ref()?.find(path));
         match (member, self.directory_origin()) {
             (Some(member), Some(current)) => Some(current.closest_for(path, &member)),
             (member, current) => member.or_else(|| current.cloned()),
@@ -1958,6 +2052,8 @@ impl ProjectWorkspace {
         cache: &Cache,
         workspace_cache: &WorkspaceCache,
     ) -> Result<Option<Self>, WorkspaceError> {
+        let discovery = workspace_cache.for_discovery(project_root);
+        let workspace_cache = discovery.as_ref();
         if let Some(project) = Self::from_cache(project_root, options, workspace_cache)? {
             return Ok(Some(project));
         }
