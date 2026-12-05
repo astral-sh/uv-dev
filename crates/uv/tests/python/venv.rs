@@ -20,6 +20,8 @@ use std::{ffi::OsString, os::windows::ffi::OsStringExt};
 
 #[cfg(feature = "test-python-patch")]
 use uv_test::LATEST_PYTHON_3_12;
+#[cfg(all(windows, target_arch = "x86_64", feature = "test-python-managed"))]
+use uv_test::download_to_disk;
 use uv_test::{assert_link_target, site_packages_path, uv_snapshot};
 
 #[test]
@@ -1500,6 +1502,48 @@ fn create_venv_unknown_python_minor() {
     );
 
     context.venv.assert(predicates::path::missing());
+}
+
+/// GraalPy's `ctypes.ArgumentError` inherits directly from `BaseException`, bypassing
+/// the CPU probe fallback and preventing venv creation (astral-sh/uv#23501).
+#[cfg(all(windows, target_arch = "x86_64", feature = "test-python-managed"))]
+#[test]
+fn create_venv_graalpy_cpu_probe() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[])
+        .with_filter((r#"(get_interpreter_info\.py", line )\d+"#, "${1}[LINE]"));
+
+    let archive = context.temp_dir.child("graalpy-25.0.5.1-windows-amd64.zip");
+    download_to_disk(
+        "https://github.com/oracle/graalpython/releases/download/graal-25.0.5.1/graalpy-25.0.5.1-windows-amd64.zip",
+        &archive,
+    );
+    uv_extract::unzip(fs_err::File::open(archive.path())?, context.temp_dir.path())?;
+
+    uv_snapshot!(context.filters(), context.venv()
+        .arg("--no-config")
+        .arg("--offline")
+        .arg(context.venv.as_os_str())
+        .arg("--python")
+        .arg(r".\graalpy-25.0.5.1-windows-amd64\bin\graalpy.exe"), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to inspect Python interpreter from provided path at `./graalpy-25.0.5.1-windows-amd64/bin/graalpy.exe`
+      cause: Querying Python at `./graalpy-25.0.5.1-windows-amd64/bin/graalpy.exe` failed with exit status exit status: 1
+
+             [stderr]
+             Traceback (most recent call last):
+               File "<string>", line 1, in <module>
+               File "[CACHE_DIR]/[TMP]/python/get_interpreter_info.py", line [LINE], in main
+                 cpu_info = _get_cpu_info(architecture)
+               File "[CACHE_DIR]/[TMP]/python/get_interpreter_info.py", line [LINE], in _get_cpu_info
+                 return _windows_x86_64_cpu_info()
+               File "[CACHE_DIR]/[TMP]/python/get_interpreter_info.py", line [LINE], in _windows_x86_64_cpu_info
+                 address = kernel32.VirtualAlloc(None, len(code), 0x3000, 0x04)
+             _ctypes.ArgumentError: argument 2:
+    "#);
+
+    context.venv.assert(predicates::path::missing());
+    Ok(())
 }
 
 #[test]
