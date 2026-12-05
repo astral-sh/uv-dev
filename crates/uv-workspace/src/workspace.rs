@@ -204,6 +204,11 @@ impl WorkspaceCache {
         }
     }
 
+    /// Snapshot the declarations of members added during the current edit.
+    pub fn directory_origins(&self) -> Option<DirectoryOrigins> {
+        self.discoveries.member_origins.clone()
+    }
+
     /// Scope workspace metadata to the directory being resolved or built.
     /// A workspace cached for another declaration can carry its original filename.
     pub fn with_directory_origin(&self, origin: Option<Arc<DirectoryOrigin>>) -> Cow<'_, Self> {
@@ -273,11 +278,6 @@ impl WorkspaceCache {
     /// Retain a filesystem path on an error and use the declared location when displaying it.
     pub fn rejected_path(&self, path: &Path) -> RejectedPath {
         RejectedPath::with_origin(path, self.manifest_origin(path).as_deref())
-    }
-
-    /// Shared declarations of members added during the current edit.
-    fn directory_origins(&self) -> Option<&DirectoryOrigins> {
-        self.discoveries.member_origins.as_ref()
     }
 
     fn manifest_origin(&self, path: &Path) -> Option<Arc<DirectoryOrigin>> {
