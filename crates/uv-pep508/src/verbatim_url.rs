@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fmt::{Debug, Display};
 use std::hash::Hash;
@@ -194,7 +194,7 @@ impl DirectoryOrigins {
         }
         let path = uv_fs::normalize_path(path);
         if let Some(previous) = self.0.referrers.get(path.as_ref())
-            && origin.mask.components.is_subset(&previous.mask.components)
+            && previous.mask.covers(&origin.mask)
         {
             return;
         }
@@ -223,11 +223,17 @@ impl DirectoryOrigins {
     /// A protected component can recur after several ordinary dependencies.
     fn index_names(&mut self, origin: &DirectoryOrigin) {
         for name in &origin.mask.declared_names {
-            if !self.0.declared_names.components.contains(name) {
+            let visible = origin
+                .mask
+                .components
+                .get(name)
+                .copied()
+                .unwrap_or_default();
+            if !self.0.declared_names.covers_name(name, visible) {
                 Arc::make_mut(&mut self.0)
                     .declared_names
                     .components
-                    .insert(name.clone());
+                    .insert(name.clone(), visible);
             }
         }
     }
@@ -241,11 +247,7 @@ impl DirectoryOrigins {
         };
         if let Some(previous) = self.0.paths.get(path) {
             if previous.priority(path) <= location.priority(path) {
-                if origin
-                    .mask
-                    .components
-                    .is_subset(&previous.protected.mask.components)
-                {
+                if previous.protected.mask.covers(&origin.mask) {
                     return;
                 }
                 let protected = previous.protected.with_mask(&origin.mask);
@@ -270,10 +272,7 @@ impl DirectoryOrigins {
     }
 
     fn has_scoped_components(&self, origin: &DirectoryOrigin) -> bool {
-        !origin
-            .mask
-            .components
-            .is_subset(&self.0.declared_names.components)
+        !self.0.declared_names.covers(&origin.mask)
     }
 
     /// Select a declaration when the filename itself needs protection.
@@ -375,7 +374,7 @@ impl DirectoryOrigin {
     }
 
     fn with_mask(self: &Arc<Self>, mask: &DirectoryMask) -> Arc<Self> {
-        if mask.components.is_subset(&self.mask.components) {
+        if self.mask.covers(mask) {
             return self.clone();
         }
         let mut origin = self.as_ref().clone();
@@ -385,11 +384,7 @@ impl DirectoryOrigin {
 
     fn extend_mask(&mut self, mask: &DirectoryMask) {
         let additional = DirectoryMask {
-            components: mask
-                .components
-                .difference(&self.mask.components)
-                .cloned()
-                .collect(),
+            components: self.mask.additions(mask).collect(),
             ..DirectoryMask::default()
         };
         self.declaration = additional.apply(std::mem::take(&mut self.declaration));
@@ -503,25 +498,37 @@ struct DirectoryMask {
     /// Names with a corresponding masked component in the source declaration.
     /// An authority and a query can identify separate protected components.
     declared_names: Vec<OsString>,
-    /// A nested declaration can repeat components of the enclosing directory.
-    components: BTreeSet<OsString>,
+    /// The visible prefix length of each concealed filename component.
+    /// A nested declaration can abbreviate the filename at its own query.
+    components: BTreeMap<OsString, usize>,
 }
 
 impl DirectoryMask {
-    /// Mask directory components and nested URL credentials using the same
-    /// decoded filename. A concealed component may itself identify a scheme.
-    fn protect_url(mask: Option<&Self>, location: &ReportUrl) -> Option<ReportUrl> {
-        let path = location.as_url().to_file_path().ok()?;
-        let path = path.to_string_lossy();
-        let ranges = mask.map_or_else(Vec::new, |mask| mask.ranges(&path));
-        let Cow::Owned(masked) = uv_redacted::redact_url_value_with_ranges(&path, ranges) else {
-            return None;
-        };
-        Some(
-            SafeUrl::from_file_path(masked)
-                .unwrap_or_else(|()| SafeUrl::parse(HIDDEN_FILE_URL).expect("valid file URL"))
-                .into_report_url(),
-        )
+    fn covers_name(&self, name: &OsStr, visible: usize) -> bool {
+        self.components
+            .get(name)
+            .is_some_and(|&prefix| prefix <= visible)
+    }
+
+    fn covers(&self, other: &Self) -> bool {
+        other
+            .components
+            .iter()
+            .all(|(name, &visible)| self.covers_name(name, visible))
+    }
+
+    fn additions<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = (OsString, usize)> + 'a {
+        other
+            .components
+            .iter()
+            .filter(|(name, visible)| !self.covers_name(name, **visible))
+            .map(|(name, &visible)| (name.clone(), visible))
+    }
+
+    fn insert(&mut self, name: &OsStr, visible: usize) {
+        if !self.covers_name(name, visible) {
+            self.components.insert(name.to_owned(), visible);
+        }
     }
 
     /// Extend the closest location when another declaration conceals a component
@@ -546,15 +553,31 @@ impl DirectoryMask {
     /// directory and variable values can be unknown. A component can occur
     /// more than once, including in both a visible segment and a credential.
     fn from_cached_label(directory: &Path, label: &str) -> Self {
-        let path = VerbatimUrl::parse_expanded_url(label, directory.ancestors().last())
-            .ok()
-            .and_then(|url| url.to_file_path().ok())
-            .unwrap_or_default();
+        let parse = |source: &str| {
+            VerbatimUrl::parse_expanded_url(source, directory.ancestors().last())
+                .ok()?
+                .to_file_path()
+                .ok()
+        };
+        let path = parse(label).unwrap_or_default();
+        // An escaped question mark is part of the filename. Identify the
+        // query delimiter in the spelling that was saved, before decoding it.
+        let shortened = label.split_once('?').and_then(|(path, _)| parse(path));
+        let last_prefix = shortened
+            .as_deref()
+            .unwrap_or(&path)
+            .file_name()
+            .and_then(OsStr::to_str);
         let visible = path.iter().counts();
         let mut mask = Self::default();
         for (name, count) in directory.iter().counts() {
             if visible.get(name).copied().unwrap_or_default() < count {
-                mask.components.insert(name.to_owned());
+                let prefix = last_prefix.filter(|prefix| {
+                    name.to_str()
+                        .and_then(|name| name.strip_prefix(prefix))
+                        .is_some_and(|suffix| suffix.starts_with('?'))
+                });
+                mask.insert(name, prefix.map_or(0, str::len));
             }
         }
         mask
@@ -581,29 +604,37 @@ impl DirectoryMask {
     fn from_paths(directory: &Path, source: &Path, masked: &Path) -> Option<Self> {
         let mut actual = source.components();
         let mut visible = masked.components();
-        let first = actual.find(|part| Some(*part) != visible.next())?;
+        let (first, replacement) = actual.find_map(|part| {
+            let replacement = visible.next();
+            (Some(part) != replacement).then_some((part, replacement))
+        })?;
         let prefix = directory.ancestors().nth(actual.clone().count())?;
         if prefix.file_name()? != first.as_os_str() || !directory.ends_with(actual.as_path()) {
             return None;
         }
-        let first = first.as_os_str().to_owned();
         let mut mask = Self {
             prefix: Some(prefix.to_owned()),
-            declared_names: vec![first.clone()],
-            components: BTreeSet::from([first]),
+            ..Self::default()
         };
-        for component in actual {
-            let replacement = visible.next();
+        let remaining = actual.map(|part| (part, visible.next()));
+        for (component, replacement) in std::iter::once((first, replacement)).chain(remaining) {
             if replacement == Some(component) {
                 continue;
             }
             let name = component.as_os_str();
-            if replacement.is_some() {
+            if mask.declared_names.is_empty() || replacement.is_some() {
                 mask.declared_names.push(name.to_owned());
             }
             // A masked query can consume separators and trailing filenames.
             // Keep those components in the scope of this declaration.
-            mask.components.insert(name.to_owned());
+            let visible = replacement.map_or(0, |part| {
+                name.as_encoded_bytes()
+                    .iter()
+                    .zip(part.as_os_str().as_encoded_bytes())
+                    .take_while(|(a, b)| a == b)
+                    .count()
+            });
+            mask.insert(name, visible);
         }
         Some(mask)
     }
@@ -611,26 +642,47 @@ impl DirectoryMask {
     /// Mask a repeated component in a declaration or derived path. The original
     /// component can be literal in a local path and percent-encoded in a file URL.
     fn apply(&self, label: String) -> String {
-        match uv_redacted::mask_ranges(&label, &self.ranges(&label)) {
+        match uv_redacted::mask_ranges(&label, &self.ranges(&label, None)) {
             Cow::Borrowed(_) => label,
             Cow::Owned(protected) => protected,
         }
     }
 
-    fn ranges(&self, label: &str) -> Vec<std::ops::Range<usize>> {
+    fn ranges(&self, label: &str, original: Option<&str>) -> Vec<std::ops::Range<usize>> {
         if self.components.is_empty() {
             return Vec::new();
         }
         let mut ranges = Vec::new();
         let mut start = 0;
+        let mut names = original.map(|path| path.split(std::path::is_separator));
         for segment in label.split(std::path::is_separator) {
+            let name = names.as_mut().and_then(Iterator::next);
             let end = start + segment.len();
-            if let Some(range) = self.concealed_part(segment) {
+            if name.is_some_and(|name| self.conceals_original(name, segment)) {
+                ranges.push(start..end);
+            } else if let Some(range) = self.concealed_part(segment) {
                 ranges.push(start + range.start..start + range.end);
             }
             start = end + 1;
         }
         ranges
+    }
+
+    /// Match the physical filename when the displayed component already has
+    /// a byte mask or omits the query suffix concealed by a child's declaration.
+    fn conceals_original(&self, name: &str, displayed: &str) -> bool {
+        name != displayed
+            && self
+                .components
+                .get(OsStr::new(name))
+                .is_some_and(|&prefix| displayed.len() > prefix)
+            && name
+                .get(displayed.len()..)
+                .is_some_and(|tail| tail.is_empty() || tail.starts_with('?'))
+            && name
+                .bytes()
+                .zip(displayed.bytes())
+                .all(|(original, shown)| original == shown || shown == b'*')
     }
 
     /// Select concealed names from declarations outside this directory.
@@ -640,11 +692,11 @@ impl DirectoryMask {
             return repeated;
         }
         for name in path {
-            if nearest.is_some_and(|origin| origin.mask.components.contains(name)) {
-                continue;
-            }
-            if self.contains(name) {
-                repeated.components.insert(name.to_owned());
+            let visible = self.components.get(name).copied().unwrap_or_default();
+            if !nearest.is_some_and(|origin| origin.mask.covers_name(name, visible))
+                && self.contains(name)
+            {
+                repeated.insert(name, visible);
             }
         }
         repeated
@@ -671,14 +723,14 @@ impl DirectoryMask {
     }
 
     fn contains(&self, name: &OsStr) -> bool {
-        self.components.contains(name)
+        self.components.contains_key(name)
             || name.to_str().is_some_and(|segment| {
                 segment.contains(['%', '?', '#']) && self.concealed_part(segment).is_some()
             })
     }
 
     fn concealed_part(&self, segment: &str) -> Option<std::ops::Range<usize>> {
-        if self.components.contains(OsStr::new(segment)) {
+        if self.components.contains_key(OsStr::new(segment)) {
             return Some(0..segment.len());
         }
         let value = segment.strip_prefix("file:").unwrap_or(segment);
@@ -687,10 +739,10 @@ impl DirectoryMask {
         let path = value.split_once(['?', '#']).map(|(path, _)| path);
         for spelling in std::iter::once(value).chain(path) {
             let decoded = normalize_url_path(spelling);
-            if self.components.contains(OsStr::new(spelling))
+            if self.components.contains_key(OsStr::new(spelling))
                 || Path::new(decoded.as_ref())
                     .iter()
-                    .any(|name| self.components.contains(name))
+                    .any(|name| self.components.contains_key(name))
             {
                 let start = segment.len() - value.len();
                 return Some(start..start + spelling.len());
@@ -1069,7 +1121,7 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
         match &self.source {
             Source::Protected(source) => {
                 if let Some(origin) = self.directory_origin.as_ref()
-                    && let Some(masked) = DirectoryMask::protect_url(
+                    && let Some(masked) = self.protect_location(
                         Some(&origin.mask),
                         &self.resolve_file_url(&source.file_url),
                     )
@@ -1129,7 +1181,7 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
                     // obscures. Its mask also contains the inherited components.
                     let declared = self.declared_directory_origin();
                     let mask = &declared.as_ref().unwrap_or(origin).mask;
-                    DirectoryMask::protect_url(Some(mask), &self.url.to_report_url())
+                    self.protect_location(Some(mask), &self.url.to_report_url())
                         .unwrap_or_else(Self::unknown_location)
                 })
         })
@@ -1141,7 +1193,33 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
         };
         let location = self.resolve_file_url(&source.file_url);
         let mask = self.directory_origin.as_ref().map(|origin| &origin.mask);
-        Some(DirectoryMask::protect_url(mask, &location).unwrap_or(location))
+        Some(self.protect_location(mask, &location).unwrap_or(location))
+    }
+
+    /// Mask directory components and nested URL credentials using the same
+    /// decoded filename. A concealed component may itself identify a scheme.
+    fn protect_location(
+        &self,
+        mask: Option<&DirectoryMask>,
+        location: &ReportUrl,
+    ) -> Option<ReportUrl> {
+        let path = location.as_url().to_file_path().ok()?;
+        let path = path.to_string_lossy();
+        let ranges = mask.map_or_else(Vec::new, |mask| {
+            if self.url.path() == location.as_url().path() {
+                return mask.ranges(&path, None);
+            }
+            let original = self.url.to_file_path().ok();
+            let original = original.as_ref().map(|path| path.to_string_lossy());
+            mask.ranges(&path, original.as_deref())
+        });
+        let Cow::Owned(masked) = uv_redacted::redact_url_value_with_ranges(&path, ranges) else {
+            return None;
+        };
+        Some(
+            SafeUrl::from_file_path(masked)
+                .map_or_else(|()| Self::unknown_location(), SafeUrl::into_report_url),
+        )
     }
 
     fn resolve_file_url(&self, reference: &str) -> ReportUrl {
@@ -1202,8 +1280,9 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
             (directory, mask)
         };
         if let Some(origin) = &self.directory_origin {
-            mask.components
-                .extend(origin.mask.components.iter().cloned());
+            for (name, &visible) in &origin.mask.components {
+                mask.insert(name, visible);
+            }
         }
         Some(Arc::new(DirectoryOrigin {
             named: false,
@@ -1982,6 +2061,47 @@ mod tests {
                 );
             },
         );
+    }
+
+    /// The member's first query hides `private?query`. The child's own
+    /// declaration can keep `private` as its final visible URL component.
+    #[test]
+    fn inherited_location_masks_shortened_component() -> Result<(), VerbatimUrlError> {
+        let root = std::path::absolute("tree/private?query").unwrap();
+        let member = VerbatimUrl::from_absolute_path(root.join("member"))?
+            .with_given("file:./unused?key=value/../tree/private?query/member");
+        let origin = member.directory_origin().unwrap();
+        let leaf = VerbatimUrl::from_absolute_path(root.join("leaf"))?;
+        for reference in ["../private", "../../****/private", "../pri****"] {
+            let mut source = leaf
+                .clone()
+                .with_file_url_reference(Some(reference.to_owned()));
+            source.inherit_directory_origin(&origin);
+            assert_eq!(
+                source.file_url_reference().as_deref(),
+                Some("../../****/*******")
+            );
+        }
+        Ok(())
+    }
+
+    /// A question mark in the cached URL's filename is still visible when the
+    /// child's declaration conceals the query that follows it.
+    #[test]
+    #[cfg(feature = "non-pep508-extensions")]
+    fn inherited_location_preserves_cached_encoded_question_mark() -> Result<(), VerbatimUrlError> {
+        let cwd = std::env::current_dir().unwrap();
+        let mut member: VerbatimUrl =
+            Pep508Url::parse_url("file:./member%3Fkey?extra", Some(&cwd))?;
+        member.restore_path_label(&member.cached_path_label().unwrap());
+        let mut child: VerbatimUrl =
+            Pep508Url::parse_url("file:./member%3Fkey?extra/leaf", Some(&cwd))?;
+        child.inherit_directory_origin(&member.directory_origin().unwrap());
+        assert_eq!(
+            child.file_url_reference().as_deref(),
+            Some("../member%3Fkey")
+        );
+        Ok(())
     }
 
     /// Encoding the first query delimiter changes which fields the declaration conceals.
