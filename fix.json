@@ -1,0 +1,10 @@
+{
+  "outcome": "fixed",
+  "summary": "`uv publish` now extracts the `code` field from PyPI-style JSON upload errors even when `Content-Type` includes parameters or uses mixed casing. The parent regression tests now expect the extracted message instead of raw JSON while still asserting the HTTP 400 failure and exit status 2.",
+  "validation": [
+    "Both updated regression snapshots failed before the production change because uv still printed raw JSON.",
+    "`cargo test --locked -p uv --no-default-features --features test-pypi --test it -- publish::upload_error_ network::rfc9457_problem_details_license_violation` passed all five focused tests.",
+    "`cargo +stable fmt --all -- --check` and `git diff --check` passed."
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3344"
+}
