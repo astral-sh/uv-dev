@@ -1,0 +1,10 @@
+{
+  "outcome": "fixed",
+  "summary": "uv compared the entire `Content-Type` header literally, causing downloads to omit RFC 9457 Problem Details and uploads to show raw JSON. Both paths now match `application/problem+json` case-insensitively and ignore parameters. The three updated regression tests verify that uv displays the server’s title and detail while preserving the HTTP error.",
+  "validation": [
+    "Passed all five Problem Details integration tests in the debug profile.",
+    "Passed the PyPI JSON upload fallback integration test.",
+    "`cargo +stable fmt --all -- --check` and `git diff --check` passed."
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3341"
+}
