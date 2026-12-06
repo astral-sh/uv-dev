@@ -1,0 +1,35 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 17787,
+        "title": "Improve display of RFC 9457 Problem Detail responses in `uv publish` server errors",
+        "url": "https://github.com/astral-sh/uv/pull/17787",
+        "state": "merged",
+        "reason": "This refactor replaced the fresh-download prefix check with a shared helper that compares the entire Content-Type value. The prefix check is present in uv 0.9.28; the exact comparison shipped in uv 0.9.29 and remains in 0.13.13. This change introduced the parameter regression rather than fixing it."
+      },
+      {
+        "kind": "pull_request",
+        "number": 16199,
+        "title": "Implement RFC9457 compliant messaging",
+        "url": "https://github.com/astral-sh/uv/pull/16199",
+        "state": "merged",
+        "reason": "Introduced Problem Details diagnostics for downloads and a 403 integration test using the bare media type. The fresh-request path accepted the parameterized example via a prefix check, while cache revalidation already used exact equality. Neither path handled mixed-case media types."
+      },
+      {
+        "kind": "issue",
+        "number": 20772,
+        "title": "uv should print better error messages on private package repo authentication failures",
+        "url": "https://github.com/astral-sh/uv/issues/20772",
+        "state": "open",
+        "reason": "Shares the bare 401/403 download symptom, but requests details from a response body whose format was not established. A maintainer points to RFC 9457 as the structured alternative; the issue does not track rejection of parameterized or mixed-case Problem Details."
+      }
+    ],
+    "search_scope": "Used authenticated GitHub CLI to search open and closed issues and open, closed, and merged pull requests in astral-sh/uv. Literal searches covered RFC 9457, RFC 7807, application/problem+json, charset, Server message, and the Failed to fetch / 403 Forbidden diagnostic. Separate conceptual searches covered missing registry error bodies, the area:error-messages and area:registry labels, and media-type parameters, case, and exact matching. Reviewed candidate comments, followed the implementation and refactor, checked tagged source, and looked for a follow-up fix or pull request referencing the report. Ruled out astral-sh/uv#16662 because it requests Artifactory-specific JSON diagnostics and astral-sh/uv#15979 because it proposed a custom X-Error-Message header."
+  },
+  "type": "bug",
+  "type_reason": "The source confirms that uv skips an otherwise supported Problem Details body when the Content-Type has an unrecognized parameter or uses mixed case. For fresh downloads, the parameter behavior regressed between uv 0.9.28 and 0.9.29 in astral-sh/uv#17787. Mixed-case matching was already incorrect. No open issue or pull request was found that tracks these media-type matching failures.",
+  "summary": "uv 0.13.13 drops the server’s title and detail from a wheel-download 403 when Content-Type includes a parameter or uses mixed case. astral-sh/uv#16199 introduced download diagnostics; astral-sh/uv#17787 introduced the fresh-download parameter regression. astral-sh/uv#20772 concerns error bodies of unspecified format, not this matcher.",
+  "draft_response": "Thanks for the clear reproduction. uv 0.13.13 compares the entire `Content-Type` value before reading the response body, so both the `charset` parameter and mixed-case spelling cause uv to omit the server’s message. The parameter case regressed for fresh downloads in astral-sh/uv#17787. The fix is to match the parsed media type case-insensitively, ignoring unrecognized parameters, and add download tests for both forms. If you control the server, sending plain `application/problem+json` is a workaround for getting the detail shown; it won’t change the 403 itself."
+}
