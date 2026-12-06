@@ -6,35 +6,38 @@ Classification: bug
 
 ## Summary
 
-On uv 0.13.13, a `uv pip install` against the reporter's local index shows the RFC 9457 `title` and `detail` when the original wheel request returns a 403. If the server interrupts the transfer and returns the same `application/problem+json` body and 403 to a follow-up `Range` request, uv shows only the HTTP status. The expected diagnostic is `Server message: Forbidden, This file is blocked by policy.` in addition to the 403.
-
-The original Problem Details and download-resume implementations explain the discrepancy. The open media-type issue and its PR concern a different way of losing the same diagnostic; neither covers the resumed response.
-
-## Draft response
-
-Your comparison shows a bug in the resume path. uv reads the Problem Details body when the initial download returns a 403, but when the same error comes back on a resumed `Range` request, uv returns the status without reading the body. The next step is to apply the same error-body handling to resumed downloads and add a test that checks for both the server message and the 403 status. The `Content-Type` parameter handling in astral-sh/uv#23575 is separate: your example uses plain `application/problem+json`.
+`uv pip install` displays the RFC 9457 `title` and `detail` when a wheel GET receives a 403, but omits them when a resumed GET receives the same status and `application/problem+json` body. The 403 itself is reported in both cases. The report expects the server's message in both diagnostics.
 
 ## Classification
 
-The source confirms a gap in an existing diagnostic, not a request for a new response format or for resumable downloads. The resume path used the status-only conversion when it landed, so this is not a recurrence of a previously fixed resume-path bug. No existing item was found that tracks this specific omission.
+This is a gap in an existing diagnostic, not a request for a new response format or for resumable downloads. The resume path used the status-only conversion when it landed, and the behavior was reproduced on a release older than the reported one. No existing item was found that tracks this specific omission.
+
+## Reproduction
+
+**Outcome: reproducible.** Tested the installed uv 0.13.12 (`x86_64-unknown-linux-gnu`) with CPython 3.12.3 on Ubuntu 24.04, Linux 7.0.0-1018-aws, x86_64. The report used uv 0.13.13 with Python 3.12.3 on Linux 6.8.0-1070-azure, x86_64; uv 0.13.13 was not run here.
+
+A standalone Python HTTP server bound to `127.0.0.1` served a one-wheel Simple index for `demo==1.0` and its separate `.metadata` file. For each case, start a fresh server and run the following in a fresh temporary directory, with `PORT` set to the server's port:
+
+```sh
+UV_HTTP_RETRIES=1 uv --no-config pip install --no-cache --no-python-downloads \
+  --python /usr/bin/python3 --target target --index-url "http://127.0.0.1:${PORT}/simple/" demo
+```
+
+- **Control:** The first wheel GET returned 403 with `Content-Type: application/problem+json` and body `{"status":403,"title":"Forbidden","detail":"This file is blocked by policy."}`. uv exited 2 and printed both `Server message: Forbidden, This file is blocked by policy.` and `HTTP status client error (403 Forbidden)`.
+- **Interrupted transfer:** The first three full wheel GETs each returned 200 with the full wheel's `Content-Length` and `Accept-Ranges: bytes`, sent only the first half of the wheel, and closed the connection. The server then logged a wheel GET with `Range: bytes=50358-` and returned the identical 403 response. uv exited 2 and printed `Failed to download demo==1.0` with the 403 status, but no `Server message` line.
+
+**Existing coverage:** `rfc9457_problem_details_license_violation` in `crates/uv/tests/it/network.rs:735` snapshots the server message and status for a direct-URL wheel GET that immediately returns 403. `direct_url_range_resume` in `crates/uv/tests/it/network.rs:1506` asserts one resumed request and successful installation, not a 403 with a Problem Details body. Neither test covers their combination.
 
 ## Related
 
-- astral-sh/uv#23575 (open issue) — Also loses the RFC 9457 message, but only when the `Content-Type` includes parameters. This report uses the exact media type and fails because the resume path does not invoke the parser at all.
-- astral-sh/uv#23577 (open PR) — Implements the media-type fix for astral-sh/uv#23575. The diff changes Problem Details media-type matching, not the wheel resume path, so it would not fix this reproduction.
+- astral-sh/uv#23575 — Also loses the RFC 9457 message, but when the `Content-Type` includes parameters. The reproduced response uses plain `application/problem+json`.
+- astral-sh/uv#23577 — Proposes a fix for astral-sh/uv#23575 by changing Problem Details media-type matching, not the wheel resume path.
 - astral-sh/uv#21570 (merged PR) — Added HTTP Range retries for interrupted wheel downloads and introduced the status-only check on the resumed response. It implemented resumption, not Problem Details handling for resumed responses.
 - astral-sh/uv#16199 (merged PR) — Introduced RFC 9457 error messages for ordinary download failures, including an integration test for a server-provided message. It predates the resume path and did not cover it.
 
-## Supporting evidence
+- astral-sh/uv#16934 tracks adding resumption; astral-sh/uv#21614 updates timeout snapshots. Neither covers HTTP error bodies on resume.
+- astral-sh/uv#20772 concerns authentication diagnostics; astral-sh/uv#21349 concerns Range requests for wheel metadata, not resuming a wheel transfer.
 
-`crates/uv-client/src/cached_client.rs:675` shows that a fresh request checks HTTP status, passes an error response to `ProblemDetails::try_from_response`, and attaches the parsed details to the status error. `crates/uv-client/src/error.rs:87` shows that the parser accepts the exact media type used here. The ordinary wheel-error test in `crates/uv/tests/it/network.rs:735` checks that the server message is printed.
+## Implementation Notes
 
-By contrast, `crates/uv-distribution/src/distribution_database.rs:1371` sends the resumed request and propagates `error_for_status_ref()` without parsing the body. The conversion in `crates/uv-distribution/src/error.rs:260` has no Problem Details context. The special 416 branch deliberately returns the original error so the outer retry policy can restart in full; the proposed regression test should exercise a terminal 403 on a resumed request rather than that fallback.
-
-The release notes place ordinary Problem Details support in 0.9.4 and download resumption in 0.12.14, both before the reported 0.13.13 release. The reproduction is from the report; the cause and feature history were checked against source and merged patches, not by running the reproducer.
-
-## Search scope
-
-Searched open and closed issues and open, closed, and merged PRs for `RFC 9457` and `RFC9457`, `application/problem+json`, `Server message`, the 403 download error, and resumed wheel downloads. Separately searched for HTTP error response bodies, interrupted or partial downloads, Range retries, and the source identifiers `error_for_status_ref` and `from_reqwest_with_problem_details`. Checked matching PR history and release notes and followed the references from the original Problem Details and resumption work.
-
-The general error-body request in astral-sh/uv#20772 concerns authentication diagnostics, not an RFC 9457 response on resume. astral-sh/uv#21349 concerns Range requests for reading wheel metadata, not resuming a wheel transfer. astral-sh/uv#16934 tracks adding resumption, and the follow-up astral-sh/uv#21614 updates timeout snapshots, not the handling of HTTP error bodies.
+The checkout's fresh-response path in `crates/uv-client/src/cached_client.rs:705` parses Problem Details and attaches them to the status error. The resumed-response path in `crates/uv-distribution/src/distribution_database.rs:1373` propagates `error_for_status_ref()` without parsing the body, consistent with the observed output. A regression test for the missing message should exercise a terminal 403 on a resumed request rather than a 416, which deliberately returns the original download error to permit a full retry.

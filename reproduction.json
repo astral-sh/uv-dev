@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "Reproduced astral-sh/uv#23576 with the installed uv 0.13.12 and CPython 3.12.3 on Ubuntu 24.04 x86_64. The report used uv 0.13.13, which was not run here. Against a one-wheel loopback index, ran `UV_HTTP_RETRIES=1 uv --no-config pip install --no-cache --no-python-downloads --python /usr/bin/python3 --target target --index-url \"http://127.0.0.1:${PORT}/simple/\" demo` in a fresh temporary directory for each case. An immediate 403 with `application/problem+json` printed both `Server message: Forbidden, This file is blocked by policy.` and the HTTP status. After three truncated wheel responses, the server logged `Range: bytes=50358-` and returned the identical 403 response; uv printed the status but omitted the server message. Both installs exited 2. Updated the issue-context README with the reproduction and existing test coverage."
+}
