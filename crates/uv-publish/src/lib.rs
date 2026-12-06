@@ -1422,7 +1422,9 @@ impl PublishSession<'_> {
         }
 
         // Try to parse as RFC 9457 Problem Details.
-        if content_type.as_deref() == Some(ProblemDetails::CONTENT_TYPE)
+        if content_type
+            .as_deref()
+            .is_some_and(ProblemDetails::matches_content_type)
             && let Some(problem) = ProblemDetails::try_from_response_body(upload_error.as_bytes())
             && let Some(description) = problem.description()
         {
