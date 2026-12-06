@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "Reproduced on Ubuntu 24.04.5 LTS x86_64 with uv 0.13.12 from PATH and a Python 3.12.3 loopback server. In a temporary directory with an isolated environment, ran `uv --no-config --cache-dir ./cache publish --trusted-publishing never --keyring-provider disabled --publish-url \"http://127.0.0.1:$port/\" -u '' -p '' ok-1.0.0-py3-none-any.whl` twice. The server returned the same HTTP 400 and PyPI-style JSON body both times; only Content-Type changed. With `application/json`, uv printed only the `code` value, `400 Invalid distribution file.` With `application/json; charset=utf-8`, uv printed the full JSON body instead. Both runs sent one POST and exited with status 2, confirming that only the error formatting changed. The reported uv 0.13.13 was not run. The issue-context README records the comparison and existing test coverage."
+}
