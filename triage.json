@@ -1,0 +1,35 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 23577,
+        "title": "Accept Problem Details content types with parameters",
+        "url": "https://github.com/astral-sh/uv/pull/23577",
+        "state": "open",
+        "reason": "Handles parameters and case differences for RFC 9457 Problem Details on downloads and uploads. Its matcher explicitly rejects application/json, and the patch leaves PyPI-style code extraction unchanged."
+      },
+      {
+        "kind": "issue",
+        "number": 23575,
+        "title": "RFC 9457 problem details are ignored when `Content-Type` includes parameters (e.g. `charset=utf-8`)",
+        "url": "https://github.com/astral-sh/uv/issues/23575",
+        "state": "open",
+        "reason": "Reports the same header trigger on failed wheel downloads, but concerns RFC 9457 title and detail fields on a separate client path, not the code field from a failed upload."
+      },
+      {
+        "kind": "pull_request",
+        "number": 7475,
+        "title": "Add `uv publish`: Basic upload with username/password or keyring",
+        "url": "https://github.com/astral-sh/uv/pull/7475",
+        "state": "merged",
+        "reason": "Introduced uv publish and the exact application/json comparison in extract_error_message. It establishes the behavior's origin; it did not fix or track this parameter-handling bug."
+      }
+    ],
+    "search_scope": "Used authenticated gh to search open and closed issues and open, closed, and merged PRs. Literal queries included charset=utf-8, Content-Type, application/json, application/problem+json, 400 Invalid distribution file, and Server says. Symptom queries covered publish upload errors, raw JSON, and server error messages; cause and fix queries covered case-insensitive media type matching, extract_error_message, and Problem Details. Recent PR listings, cross-references, candidate diffs, and tagged source history supplemented keyword searches when some PR queries were rate-limited. Ruled out astral-sh/uv#23576 and astral-sh/uv#23578 because the resumed-download path skips the body even with an exact header; astral-sh/uv#17787 and astral-sh/uv-dev#3339 cover the separate Problem Details path; astral-sh/uv#17334 concerns a pre-upload index check. No earlier item was found tracking parameterized PyPI-style upload errors."
+  },
+  "type": "bug",
+  "type_reason": "The existing upload diagnostic skips `code` extraction when the `application/json` header has parameters or uses different casing. The same exact comparison is present in the original publish implementation and in uv 0.13.12 and 0.13.13, with no evidence of a prior fix regressing. The open Problem Details issue and patch cover a different payload and leave this path unchanged.",
+  "summary": "The closest open work addresses the same header-matching mistake for RFC 9457 Problem Details, not PyPI-style upload errors. The original publish implementation confirms that the exact-match check is longstanding.",
+  "draft_response": "Thanks for the reproduction. In uv 0.13.13, `uv publish` extracts `code` only when the entire header value is `application/json`, so adding `charset=utf-8` makes it print the raw body. astral-sh/uv#23577 addresses the same header-matching mistake for Problem Details, but doesn’t change this path. The next step is to match the JSON media type case-insensitively and without parameters, then add a publish test that checks that the parameterized response displays `code`."
+}
