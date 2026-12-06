@@ -1,0 +1,10 @@
+{
+  "outcome": "fixed",
+  "summary": "Failed wheel resume requests now parse RFC 9457 Problem Details and display the server’s message alongside the HTTP status. The updated regression test verifies that a 403 after an interrupted transfer reports both, while retaining the checks that uv actually sent a Range request.",
+  "validation": [
+    "Verified that the original regression passed with status-only output and that the updated regression failed before the fix solely because the server message was missing.",
+    "Passed nine focused debug-profile integration tests covering Problem Details on initial and resumed requests, successful wheel installation after resumption, and Range fallback behavior.",
+    "Passed workspace formatting and git diff checks."
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3342"
+}
