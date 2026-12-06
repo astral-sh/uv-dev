@@ -65,10 +65,19 @@ impl ProblemDetails {
     /// The content type for RFC 9457 Problem Details responses.
     pub const CONTENT_TYPE: &str = "application/problem+json";
 
+    /// Check for the Problem Details media type, ignoring case and parameters.
+    pub fn matches_content_type(content_type: &str) -> bool {
+        content_type
+            .split_once(';')
+            .map_or(content_type, |(media_type, _)| media_type)
+            .trim_ascii()
+            .eq_ignore_ascii_case(Self::CONTENT_TYPE)
+    }
+
     /// Try to parse a response body as RFC 9457 Problem Details.
     ///
     /// Returns `None` if parsing fails. The caller is responsible for checking
-    /// that the content type is `application/problem+json` before calling this.
+    /// the content type with [`Self::matches_content_type`] before calling this.
     pub fn try_from_response_body(body: &[u8]) -> Option<Self> {
         match serde_json::from_slice(body) {
             Ok(details) => Some(details),
@@ -89,7 +98,7 @@ impl ProblemDetails {
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|ct| ct.to_str().ok())
-            .is_some_and(|ct| ct == Self::CONTENT_TYPE);
+            .is_some_and(Self::matches_content_type);
         if !is_problem {
             return None;
         }

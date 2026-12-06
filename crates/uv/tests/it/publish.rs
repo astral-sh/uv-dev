@@ -1602,8 +1602,7 @@ async fn upload_error_problem_details() {
     );
 }
 
-/// A charset parameter makes the upload error display raw JSON instead of formatting
-/// the server's title and detail (astral-sh/uv#23575).
+/// An unrecognized media type parameter does not prevent structured upload diagnostics.
 #[tokio::test]
 async fn upload_error_problem_details_with_charset() {
     let context = uv_test::test_context!("3.12").with_filtered_sizes();
@@ -1625,15 +1624,16 @@ async fn upload_error_problem_details_with_charset() {
         .arg("dummy")
         .arg("--publish-url")
         .arg(format!("{}/upload", server.uri()))
-        .arg(dummy_wheel()), @r#"
+        .arg(dummy_wheel()), @"
     exit_code: 2 (failure)
     ----- stderr -----
     Publishing 1 file to http://[LOCALHOST]/upload
     Hashing ok-1.0.0-py3-none-any.whl ([SIZE]B)
     Uploading ok-1.0.0-py3-none-any.whl ([SIZE]B)
     error: Failed to publish `[WORKSPACE]/test/links/ok-1.0.0-py3-none-any.whl` to `http://[LOCALHOST]/upload`
-      cause: Server returned status code 400 Bad Request. Server says: {"type": "about:blank", "status": 400, "title": "Bad Request", "detail": "Missing required field `name`"}
-    "#);
+      cause: Server returned status code 400 Bad Request. Server message: Bad Request, Missing required field `name`
+    "
+    );
 }
 
 /// A dry run checks valid distribution metadata without uploading the file.

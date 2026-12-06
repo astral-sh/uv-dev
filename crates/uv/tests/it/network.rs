@@ -774,8 +774,7 @@ async fn rfc9457_problem_details_license_violation() {
     ");
 }
 
-/// A charset parameter currently hides the server's explanation for a blocked wheel
-/// (astral-sh/uv#23575).
+/// An unrecognized media type parameter does not hide the explanation for a blocked wheel.
 #[tokio::test]
 async fn rfc9457_problem_details_with_charset() {
     let context = uv_test::test_context!("3.12");
@@ -814,12 +813,12 @@ async fn rfc9457_problem_details_with_charset() {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Failed to fetch: http://[LOCALHOST]/demo-1.0.0-py3-none-any.whl
+      cause: Server message: Forbidden, This file is blocked by policy.
       cause: HTTP status client error (403 Forbidden) for url (http://[LOCALHOST]/demo-1.0.0-py3-none-any.whl)
     ");
 }
 
-/// Mixed-case media types also hide the server's explanation, even though media types are
-/// case-insensitive (astral-sh/uv#23575).
+/// Media type matching is case-insensitive when reading Problem Details.
 #[tokio::test]
 async fn rfc9457_problem_details_with_mixed_case() {
     let context = uv_test::test_context!("3.12");
@@ -847,6 +846,7 @@ async fn rfc9457_problem_details_with_mixed_case() {
     ----- stderr -----
     error: Failed to download `demo @ http://[LOCALHOST]/demo-1.0.0-py3-none-any.whl`
       cause: Failed to fetch: http://[LOCALHOST]/demo-1.0.0-py3-none-any.whl
+      cause: Server message: Forbidden, This file is blocked by policy.
       cause: HTTP status client error (403 Forbidden) for url (http://[LOCALHOST]/demo-1.0.0-py3-none-any.whl)
     ");
 }
