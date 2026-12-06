@@ -1517,7 +1517,7 @@ fn direct_url_range_resume() -> Result<()> {
     assert_wheel_download(RangeResponse::Supported, 1, 3, 1)
 }
 
-/// A 403 on a resumed download omits the server's policy explanation (astral-sh/uv#23576).
+/// A 403 on a resumed download reports the server's policy explanation alongside the status.
 #[test]
 fn rfc9457_problem_details_range_resume() {
     let context = uv_test::test_context!("3.12").with_fast_http_retry();
@@ -1562,6 +1562,7 @@ fn rfc9457_problem_details_range_resume() {
     Resolved 1 package in [TIME]
     WARN Streaming failed for `build-tag==1.0.0`; downloading wheel to disk (I/O operation failed during extraction)
     error: Failed to download `build-tag==1.0.0`
+      cause: Server message: Forbidden, This file is blocked by policy.
       cause: HTTP status client error (403 Forbidden) for url (http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl)
     ");
     assert_eq!(requests.full.load(Ordering::Relaxed), 3);
