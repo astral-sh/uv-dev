@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 23575,
+        "title": "RFC 9457 problem details are ignored when `Content-Type` includes parameters (e.g. `charset=utf-8`)",
+        "url": "https://github.com/astral-sh/uv/issues/23575",
+        "state": "open",
+        "reason": "Also reports a missing server message, but the trigger is a parameterized Content-Type. This report uses plain application/problem+json and fails because the resume path never invokes the parser."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23577,
+        "title": "Accept Problem Details content types with parameters",
+        "url": "https://github.com/astral-sh/uv/pull/23577",
+        "state": "open",
+        "reason": "Addresses astral-sh/uv#23575 by changing media-type matching. It does not change the resume path and would not fix this reproduction."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21570,
+        "title": "Retry failed partial downloads with HTTP Range header when supported",
+        "url": "https://github.com/astral-sh/uv/pull/21570",
+        "state": "merged",
+        "reason": "Added interrupted-download resumption in uv 0.12.14. Its merged diff introduced the status-only check on resumed responses, showing that the resume path did not previously handle Problem Details."
+      },
+      {
+        "kind": "pull_request",
+        "number": 16199,
+        "title": "Implement RFC9457 compliant messaging",
+        "url": "https://github.com/astral-sh/uv/pull/16199",
+        "state": "merged",
+        "reason": "Added RFC 9457 diagnostics for ordinary download failures in uv 0.9.4, with an integration test for the server message. It predates and does not cover resumed wheel requests."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged PRs for RFC 9457, application/problem+json, the missing Server message and 403 download error, and resumed wheel downloads. Separately searched for HTTP error response bodies, partial-download retries, Range requests, and the status-conversion and Problem Details identifiers. Inspected linked discussions, merged diffs, and release notes. Ruled out astral-sh/uv#20772, which concerns authentication diagnostics; astral-sh/uv#21349, which concerns Range requests for wheel metadata; and astral-sh/uv#16934 and astral-sh/uv#21614, which track adding resumption and updating timeout snapshots, respectively."
+  },
+  "type": "bug",
+  "type_reason": "The source confirms that uv drops an existing diagnostic: the initial wheel request parses the RFC 9457 body, while the resumed request returns the HTTP status without reading it. The resume path behaved this way when introduced, so this is neither a regression of a previous fix nor a duplicate of the media-type issue.",
+  "summary": "A resumed wheel download can report a bare 403 even when the server sends the same Problem Details body that uv displays on an initial request. The original diagnostics and resumption PRs explain the discrepancy; the open media-type issue and PR address a separate trigger. No existing item tracks this omission.",
+  "draft_response": "Your comparison shows a bug in the resume path. uv reads the Problem Details body when the initial download returns a 403, but when the same error comes back on a resumed Range request, uv returns the status without reading the body. The next step is to apply the same error-body handling to resumed downloads and add a test that checks for both the server message and the 403 status. The Content-Type parameter handling in astral-sh/uv#23575 is separate: your example uses plain application/problem+json."
+}
