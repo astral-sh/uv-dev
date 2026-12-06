@@ -1566,8 +1566,7 @@ async fn upload_error_pypi_json() {
     );
 }
 
-/// A charset parameter makes `uv publish` print raw JSON instead of the error's `code`
-/// (astral-sh/uv#23579).
+/// A charset parameter does not prevent `uv publish` from displaying the error's `code`.
 #[tokio::test]
 async fn upload_error_pypi_json_with_charset() {
     let context = uv_test::test_context_with_versions!(&[]).with_filtered_sizes();
@@ -1590,20 +1589,19 @@ async fn upload_error_pypi_json_with_charset() {
         .arg("dummy")
         .arg("--publish-url")
         .arg(format!("{}/upload", server.uri()))
-        .arg(dummy_wheel()), @r#"
+        .arg(dummy_wheel()), @"
     exit_code: 2 (failure)
     ----- stderr -----
     Publishing 1 file to http://[LOCALHOST]/upload
     Hashing ok-1.0.0-py3-none-any.whl ([SIZE]B)
     Uploading ok-1.0.0-py3-none-any.whl ([SIZE]B)
     error: Failed to publish `[WORKSPACE]/test/links/ok-1.0.0-py3-none-any.whl` to `http://[LOCALHOST]/upload`
-      cause: Server returned status code 400 Bad Request. Server says: {"message": "Error", "code": "400 Invalid distribution file.", "title": "Bad Request"}
-    "#
+      cause: Server returned status code 400 Bad Request. Server says: 400 Invalid distribution file.
+    "
     );
 }
 
-/// A case-insensitive media type should still allow `uv publish` to show the error's `code`
-/// instead of raw JSON (astral-sh/uv#23579).
+/// A mixed-case media type does not prevent `uv publish` from displaying the error's `code`.
 #[tokio::test]
 async fn upload_error_pypi_json_with_mixed_case() {
     let context = uv_test::test_context_with_versions!(&[]).with_filtered_sizes();
@@ -1626,15 +1624,15 @@ async fn upload_error_pypi_json_with_mixed_case() {
         .arg("dummy")
         .arg("--publish-url")
         .arg(format!("{}/upload", server.uri()))
-        .arg(dummy_wheel()), @r#"
+        .arg(dummy_wheel()), @"
     exit_code: 2 (failure)
     ----- stderr -----
     Publishing 1 file to http://[LOCALHOST]/upload
     Hashing ok-1.0.0-py3-none-any.whl ([SIZE]B)
     Uploading ok-1.0.0-py3-none-any.whl ([SIZE]B)
     error: Failed to publish `[WORKSPACE]/test/links/ok-1.0.0-py3-none-any.whl` to `http://[LOCALHOST]/upload`
-      cause: Server returned status code 400 Bad Request. Server says: {"message": "Error", "code": "400 Invalid distribution file.", "title": "Bad Request"}
-    "#
+      cause: Server returned status code 400 Bad Request. Server says: 400 Invalid distribution file.
+    "
     );
 }
 

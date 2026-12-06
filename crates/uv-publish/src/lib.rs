@@ -413,7 +413,13 @@ impl PublishSendError {
     ///       instead. See https://test.pypi.org/help/#apitoken and https://test.pypi.org/help/#trusted-publishers
     /// ```
     fn extract_error_message(body: String, content_type: Option<&str>) -> String {
-        if content_type == Some("application/json") {
+        if content_type.is_some_and(|content_type| {
+            content_type
+                .split_once(';')
+                .map_or(content_type, |(media_type, _)| media_type)
+                .trim_ascii()
+                .eq_ignore_ascii_case("application/json")
+        }) {
             #[derive(Deserialize)]
             struct ErrorBody {
                 code: String,
