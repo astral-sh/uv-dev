@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 1483,
+        "title": "Release 20261013: x86_64 install_only_stripped artifacts missing nearly all C extension modules",
+        "url": "https://github.com/astral-sh/python-build-standalone/issues/1483",
+        "state": "open",
+        "reason": "Reports the same build, flavor, checksum, and two-file lib-dynload layout. It is the upstream counterpart to the archive claim, but the verified artifact imports the cited extensions as built-ins."
+      },
+      {
+        "kind": "pull_request",
+        "number": 22788,
+        "title": "Revert python-build-standalone release sync",
+        "url": "https://github.com/astral-sh/uv/pull/22788",
+        "state": "merged",
+        "reason": "Restored the exact 20261013 CPython 3.14.8 pin after an intermittent SIGBUS during CodSpeed profiling with 20261020. It explains the pin, but the profiling crash is distinct from the reported import failures."
+      },
+      {
+        "kind": "pull_request",
+        "number": 22527,
+        "title": "Sync latest Python releases",
+        "url": "https://github.com/astral-sh/uv/pull/22527",
+        "state": "merged",
+        "reason": "Introduced the 20261013 managed download on October 14, 2026. It establishes the pin's origin, not an import fix."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23494,
+        "title": "Sync latest Python releases, pbs 20261201 including OpenSSL 3.5.10",
+        "url": "https://github.com/astral-sh/uv/pull/23494",
+        "state": "merged",
+        "reason": "Synced the 20261201 build that uv 0.13.13 selects for the reported 3.11.18, 3.12.16, 3.13.18, and 3.14.10 GNU/Linux x86_64 pins. These versions do not all share the 20261013 build; a clean 3.14.10 install also passed the import probe."
+      }
+    ],
+    "search_scope": "Searched open and closed uv issues and open, closed, and merged PRs with authenticated gh for the exact build date, archive flavors, lib-dynload, module names, and import errors. Separate searches covered missing standard-library modules, embedded Python and venv discovery, checksum versus runtime validation, import smoke tests, and download repins and rollbacks. Checked the uv 0.13.13 download catalog history and followed upstream issue and PR references. No matching uv fix or duplicate surfaced. Ruled out astral-sh/uv#16455 (nested symlinks during package builds), astral-sh/uv#19393 (substitution of an explicitly selected embedded executable), astral-sh/uv#12173 and astral-sh/python-build-standalone#380 (stdlib venv resolving the wrong Python home through symlinks), and astral-sh/uv#23529 (package archive hash verification, not managed Python validation)."
+  },
+  "type": "question",
+  "type_reason": "The exact checksum-verified archive contains the cited modules as built-ins, and the imports succeed in a clean uv 0.13.13 managed install and a venv created from it. The reported Blender startup failure remains unresolved, but there is not yet evidence that uv selected or installed the wrong runtime. The upstream report repeats the archive claim rather than establishing that separate failure.",
+  "summary": "The upstream report documents the same archive layout, and uv's sync and rollback explain the 3.14.8 pin. The exact archive, a fresh managed install, and its venv all pass the cited imports. Which Python runtime Blender selects on the affected machine remains unknown.",
+  "draft_response": "The archive you identified does contain only two shared modules in `lib-dynload`, but `math`, `_socket`, `_ssl`, and `_posixsubprocess` are compiled into `libpython`. I verified the published checksum and reproduced successful imports in both a fresh uv 0.13.13 managed install of 3.14.8 and a venv created from it. The non-stripped archive has the same two files in `lib-dynload`, so switching flavors would not change that layout.\n\nCould you run `\"$(uv python find --managed-python 3.14.8)\" -I -c 'import sys; print(sys.executable, sys.base_prefix); import math, socket, ssl, _posixsubprocess'` on the affected machine and share the output? If that passes but Blender still fails, please share the Python home and `libpython` Blender actually selects. If a uv-created venv also fails outside Blender, please include the exact command used to create it and its import error."
+}
