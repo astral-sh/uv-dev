@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "On Ubuntu 24.04.5 LTS x86_64 with CPython 3.12.3, I ran `uv --no-config pip install --no-cache --python /usr/bin/python3 --target target --index-url http://127.0.0.1:$port/simple/ demo` in a temporary directory against a loopback index whose only wheel returned a 403 with a fixed Problem Details body. Both the reported uv 0.13.13 and the installed uv 0.13.12 exited with code 2 and reported 403 in all cases. Only `application/problem+json` printed `Server message: Forbidden, This file is blocked by policy.` The `charset=utf-8` and `Application/Problem+JSON` variants omitted that line. With the same fixture, uv 0.9.28 printed the message for the charset variant and uv 0.9.29 omitted it; both omitted it for the mixed-case variant. Updated the issue-context README with the results and existing test coverage."
+}
