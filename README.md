@@ -6,17 +6,40 @@ Classification: question
 
 ## Summary
 
-On Arch Linux with uv 0.13.13, the reporter attributes Blender startup errors and broken managed-Python virtual environments to missing standard-library extensions in the CPython 3.14.8 x86_64 GNU/Linux archive. They report the same layout after reinstalling and across several patch versions. They propose changing the build pin or archive flavor and adding an install-time check. The archive layout is real, but the tested extensions are built in and both the exact artifact and a freshly installed managed interpreter and venv import them successfully. The Blender failure remains unexplained.
-
-## Draft response
-
-The archive you identified does contain only two shared modules in `lib-dynload`, but `math`, `_socket`, `_ssl`, and `_posixsubprocess` are compiled into `libpython`. I verified the published checksum and reproduced successful imports in both a fresh uv 0.13.13 managed install of 3.14.8 and a venv created from it. The non-stripped archive has the same two files in `lib-dynload`, so switching flavors would not change that layout.
-
-Could you run `"$(uv python find --managed-python 3.14.8)" -I -c 'import sys; print(sys.executable, sys.base_prefix); import math, socket, ssl, _posixsubprocess'` on the affected machine and share the output? If that passes but Blender still fails, please share the Python home and `libpython` Blender actually selects. If a uv-created venv also fails outside Blender, please include the exact command used to create it and its import error.
+On Arch Linux with uv 0.13.13, the reporter attributes Blender 5.3 startup errors (`ModuleNotFoundError` for `math` or `_posixsubprocess`) and allegedly broken managed-Python venvs to the CPython 3.14.8 x86_64 GNU/Linux archive. They report the same `lib-dynload` layout after reinstalling and across multiple patch versions. The two-file shared-module layout is confirmed, but the named extensions are built into `libpython`; they work in the exact archive, in a clean managed install, and in a venv. Blender was not tested, so its startup error remains unexplained.
 
 ## Classification
 
-The evidence contradicts the proposed missing-extension defect: the named modules work in the exact archive, via a clean `uv python install`, and in a venv. The reported Blender failure and any machine-specific venv failure still need interpreter-selection details before they can be attributed to uv. There is no confirmed uv correctness bug or regression, and the upstream report repeats the archive inference rather than establishing the Blender failure. A post-extraction check based on the number of shared objects in `lib-dynload` would reject the verified working build.
+No uv correctness bug or regression is confirmed. The count of shared objects in `lib-dynload` is not a count of available C extensions, so an install-time check based on that count would reject a working build. Switching archive flavors would not change the observed layout. The download code in `crates/uv-python-managed/src/downloads.rs` checks the archive hash during extraction; that verifies the artifact's identity, not which runtime a separate application initializes.
+
+## Reproduction
+
+**Outcome: `not_reproducible`.** The layout is reproducible; the claimed missing imports are not. Tested on Ubuntu 24.04.5 LTS, x86_64 GNU/Linux (glibc 2.39), rather than the reporter's Arch Linux system. Used the published uv 0.13.13 binary and the installed uv 0.13.12 binary on `PATH`, with separate managed-install directories and caches. All test state was under a temporary directory, with no inherited Python or uv configuration.
+
+Minimal probe in a clean shell with uv 0.13.13 on `PATH`:
+
+```sh
+work=$(mktemp -d /tmp/uv-23582.XXXXXXXX)
+cd "$work"
+export HOME="$work/home" XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data"
+export TMPDIR="$work/tmp" UV_CACHE_DIR="$work/cache" UV_PYTHON_INSTALL_DIR="$work/python"
+export UV_PYTHON_BIN_DIR="$work/bin" UV_NO_MODIFY_PATH=1
+mkdir -p "$HOME" "$TMPDIR" "$UV_PYTHON_BIN_DIR"
+export PATH="$UV_PYTHON_BIN_DIR:$PATH"
+uv --no-config python install 3.14.8
+uv --no-config venv --managed-python --python 3.14.8 venv
+probe='import sys, math, socket, ssl, _socket, _ssl, _posixsubprocess; print(sys.executable, sys.base_prefix); print([(m.__name__, m.__spec__.origin) for m in (math, _socket, _ssl, _posixsubprocess)])'
+"$(uv --no-config python find --managed-python 3.14.8)" -I -c "$probe"
+python3.14 -I -c "$probe"
+./venv/bin/python -I -c "$probe"
+```
+
+- All three invocations imported the modules successfully; `math`, `_socket`, `_ssl`, and `_posixsubprocess` reported `built-in`. Normal startup (without `-I`) via the `PATH` executable and venv also passed a smoke check that created a socket and a default TLS context and launched a child Python process.
+- `uv python install --force --reinstall 3.14.8` left the venv working. A fresh 3.14.10 install (build `20261201`) passed the import probe. So did a 3.14.8 venv installed and created with uv 0.13.12; both uv release catalogs select the same `20261013` artifact for 3.14.8.
+- The exact `install_only_stripped` archive's SHA-256 matched the uv catalog and upstream release digest (`d8faa1b588506b9e3e5a3f57807bb056d534a1641a6b10d15b6ea3f0b413b960`). The executable and `libpython3.14.so.1.0` from both uv installs matched the extracted archive byte for byte. The stripped and non-stripped archives each contain only `_dbm` and `_tkinter` shared modules in `lib-dynload`. The stripped archive's `libpython` exports the tested built-ins' initializer symbols, and its directly extracted interpreter imports them.
+- Existing coverage is partial. `crates/uv/tests/python/python_install.rs` (`python_install`) runs the bin-linked managed CPython 3.15 and asserts that `import subprocess` works; it also checks reinstall success. `crates/uv/tests/python/venv.rs` (`venv_python_preference`) checks managed interpreter selection for venv creation. Neither exercises this exact 3.14.8 artifact's imports from a venv. No exact-match test was found under `crates/uv/tests/` or `crates/uv-client/tests/it/`.
+
+To investigate the remaining Arch/Blender report, ask for the output from the direct managed-Python probe above on the affected machine, the exact Blender build and launcher, the Python home and `libpython` that Blender actually loads, and any `PYTHONHOME`/`PYTHONPATH` overrides. If a venv fails outside Blender, ask for the exact creation command, the interpreter path, and the full import error.
 
 ## Related
 
@@ -25,13 +48,6 @@ The evidence contradicts the proposed missing-extension defect: the named module
 - astral-sh/uv#22527 (merged): Synced the `20261013` upstream release into uv on October 14, 2026, including the managed download in question. This is the pin's origin, not an import fix.
 - astral-sh/uv#23494 (merged): Synced `20261201`, which uv 0.13.13 selects for the reported 3.11.18, 3.12.16, 3.13.18, and 3.14.10 GNU/Linux x86_64 pins. The report spans multiple build dates, not just `20261013`; 3.14.10 also passed the import probe.
 
-## Supporting evidence
-
-- The download catalog at the uv 0.13.13 release tag matches the checkout's `crates/uv-python-managed/download-metadata.json`. The 3.14.8 asset's SHA-256 matches the catalog and GitHub release metadata (`d8faa1b588506b9e3e5a3f57807bb056d534a1641a6b10d15b6ea3f0b413b960`). For the reported GNU/Linux x86_64 target, 3.14.6 and 3.14.7 are also pinned to distinct dates (`20260804` and `20260929`).
-- Both checksum-verified 3.14.8 archive flavors list only `_dbm` and `_tkinter` as shared modules in `lib-dynload`. The stripped archive's `libpython3.14.so.1.0` exports the initializer symbols for `math`, `_socket`, `_ssl`, `_posixsubprocess`, `_json`, and `_sqlite3`. The extracted interpreter imports them and gives `built-in` as their module origin.
-- In a clean x86_64 GNU/Linux environment using the published uv 0.13.13 binary, `uv python install 3.14.8 --no-bin` and `uv venv --managed-python --python 3.14.8` succeeded. The installed Python executable and `libpython` were byte-identical to the verified archive copies. Both the managed interpreter and venv imported `math`, `socket`, `ssl`, and `_posixsubprocess`. A clean 3.14.10 install passed the same probe. Blender and the reporter's machine were not tested.
-- The managed download code in `crates/uv-python-managed/src/downloads.rs` verifies the archive hash and extracts and persists it without an import probe at that stage. That check establishes that the bytes match the pin, not that a separate embedding application loads the same runtime.
-
 ## Search scope
 
-Searched open and closed uv issues and open, closed, and merged PRs with authenticated `gh`, using the build date, archive flavors, `lib-dynload`, module names and import errors, and separate queries for missing stdlib modules, embedded Python and venv discovery, checksum versus runtime validation, import smoke tests, repins, and rollbacks. Checked the 0.13.13 catalog history and followed upstream and cross-referenced issue/PR chains. No matching uv fix or duplicate surfaced. Ruled out astral-sh/uv#16455 (similar import errors during builds through nested symlinks), astral-sh/uv#19393 (uv substitutes an explicitly selected embedded executable), astral-sh/uv#12173 and astral-sh/python-build-standalone#380 (stdlib `venv` with a symlink-derived Python home, addressed upstream by astral-sh/python-build-standalone#896 for 3.14+), and astral-sh/uv#23529 (package archive hash refactor, not managed Python install validation). The flavor selection in astral-sh/uv#5451 is historical context, not a fix for missing imports.
+Prior triage searched uv and upstream issue and PR history for the build date, archive flavors, extension import errors, embedded Python and venv discovery, and download validation. No matching uv fix or duplicate surfaced. Ruled out astral-sh/uv#16455 (similar import errors during builds through nested symlinks), astral-sh/uv#19393 (uv substitutes an explicitly selected embedded executable), astral-sh/uv#12173 and astral-sh/python-build-standalone#380 (stdlib `venv` with a symlink-derived Python home, addressed upstream by astral-sh/python-build-standalone#896 for 3.14+), and astral-sh/uv#23529 (package archive hash refactor, not managed Python install validation). The flavor selection in astral-sh/uv#5451 is historical context, not a fix for missing imports.
