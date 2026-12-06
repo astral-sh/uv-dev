@@ -1602,6 +1602,40 @@ async fn upload_error_problem_details() {
     );
 }
 
+/// A charset parameter makes the upload error display raw JSON instead of formatting
+/// the server's title and detail (astral-sh/uv#23575).
+#[tokio::test]
+async fn upload_error_problem_details_with_charset() {
+    let context = uv_test::test_context!("3.12").with_filtered_sizes();
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/upload"))
+        .respond_with(ResponseTemplate::new(400).set_body_raw(
+            r#"{"type": "about:blank", "status": 400, "title": "Bad Request", "detail": "Missing required field `name`"}"#,
+            "application/problem+json; charset=utf-8",
+        ))
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context.publish()
+        .arg("-u")
+        .arg("dummy")
+        .arg("-p")
+        .arg("dummy")
+        .arg("--publish-url")
+        .arg(format!("{}/upload", server.uri()))
+        .arg(dummy_wheel()), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Publishing 1 file to http://[LOCALHOST]/upload
+    Hashing ok-1.0.0-py3-none-any.whl ([SIZE]B)
+    Uploading ok-1.0.0-py3-none-any.whl ([SIZE]B)
+    error: Failed to publish `[WORKSPACE]/test/links/ok-1.0.0-py3-none-any.whl` to `http://[LOCALHOST]/upload`
+      cause: Server returned status code 400 Bad Request. Server says: {"type": "about:blank", "status": 400, "title": "Bad Request", "detail": "Missing required field `name`"}
+    "#);
+}
+
 /// A dry run checks valid distribution metadata without uploading the file.
 #[tokio::test]
 async fn dry_run_does_not_upload() {
