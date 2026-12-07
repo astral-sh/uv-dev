@@ -20,6 +20,8 @@ use sha2::{Digest, Sha256};
 use uv_fs::Simplified;
 use uv_static::EnvVars;
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+use uv_test::archive::write_tar_gz;
 use uv_test::packse::{PackseServer, WheelBuilder};
 use uv_test::{TestContext, copy_dir_ignore, uv_snapshot};
 
@@ -5926,6 +5928,141 @@ fn tool_install_lock_repeated_requirements() {
      + simple-launcher==0.1.0
     Installed 1 executable: simple_launcher
     ");
+}
+
+/// Static sdist metadata lets the tool resolve the runtime dependency before building the sdist,
+/// which also needs that dependency in its isolated build environment.
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[test]
+fn tool_install_lock_build_dependency_platform() -> Result<()> {
+    let context = uv_test::test_context!("3.15")
+        .with_tool_dirs()
+        .with_filter((
+            r#"File "[^"\n]+/src/backend\.py""#,
+            r#"File "[SDIST]/backend.py""#,
+        ));
+    let bin_dir = context.temp_dir.child("bin");
+    let links = context.temp_dir.child("links");
+
+    let dependency_name = "build-dependency".parse()?;
+    let version = "1.0.0".parse()?;
+    let dependency_wheel = WheelBuilder::new(&dependency_name, &version);
+    let (filename, wheel) = WheelBuilder::new(&"platform-tool".parse()?, &version)
+        .entry_points(&["platform-tool".to_string()])
+        .build();
+    links.child(filename).write_binary(&wheel)?;
+
+    let (filename, wheel) = dependency_wheel
+        .tag("cp315-cp315-manylinux_2_28_x86_64")
+        .files(&[("build_dependency/platform.py", "PLATFORM = 'Linux'\n")])
+        .build();
+    links.child(filename).write_binary(&wheel)?;
+    let (_, wheel) = dependency_wheel
+        .tag("cp315-cp315-macosx_10_15_x86_64")
+        .files(&[("build_dependency/platform.py", "PLATFORM = 'macOS'\n")])
+        .build();
+    // The build tag breaks the tie in favor of macOS when platform tags aren't checked.
+    links
+        .child("build_dependency-1.0.0-1-cp315-cp315-macosx_10_15_x86_64.whl")
+        .write_binary(&wheel)?;
+
+    let (_, wheel) = WheelBuilder::new(&"source-package".parse()?, &version)
+        .requires(&["build-dependency==1.0.0".parse()?])
+        .build();
+    write_tar_gz(
+        fs_err::File::create(links.child("source_package-1.0.0.tar.gz").path())?,
+        &[
+            (
+                "source_package-1.0.0/PKG-INFO",
+                indoc! {r"
+                    Metadata-Version: 2.3
+                    Name: source-package
+                    Version: 1.0.0
+                    Requires-Dist: build-dependency==1.0.0
+                "}
+                .as_bytes(),
+            ),
+            (
+                "source_package-1.0.0/pyproject.toml",
+                indoc! {r#"
+                    [build-system]
+                    requires = ["build-dependency==1.0.0"]
+                    build-backend = "backend"
+                    backend-path = ["."]
+                "#}
+                .as_bytes(),
+            ),
+            (
+                "source_package-1.0.0/backend.py",
+                indoc! {r#"
+                    import shutil
+                    from pathlib import Path
+
+                    from build_dependency.platform import PLATFORM
+
+                    assert PLATFORM == "Linux", f"Expected the Linux build wheel, got {PLATFORM}"
+
+                    def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
+                        wheel = Path(__file__).with_name("source_package-1.0.0-py3-none-any.whl")
+                        shutil.copyfile(wheel, Path(wheel_directory) / wheel.name)
+                        return wheel.name
+                "#}
+                .as_bytes(),
+            ),
+            (
+                "source_package-1.0.0/source_package-1.0.0-py3-none-any.whl",
+                wheel.as_slice(),
+            ),
+        ],
+    )?;
+
+    // The universal resolution leaks the macOS wheel into the Linux build environment
+    // (astral-sh/uv#23593).
+    uv_snapshot!(context.filters(), context.tool_install()
+        .args(["platform-tool", "--with", "source-package==1.0.0"])
+        .args(["--python", "3.15", "--no-index", "--offline", "--find-links", "links"])
+        .args(["--preview-features", "tool-install-locks"])
+        .env(EnvVars::PATH, bin_dir.as_os_str()), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    error: Failed to build `source-package==1.0.0`
+      cause: The build backend returned an error
+      cause: Call to `backend.get_requires_for_build_wheel` failed (exit status: 1)
+
+             [stderr]
+             Traceback (most recent call last):
+               File "<string>", line 8, in <module>
+                 import backend as backend
+               File "[SDIST]/backend.py", line 6, in <module>
+                 assert PLATFORM == "Linux", f"Expected the Linux build wheel, got {PLATFORM}"
+                        ^^^^^^^^^^^^^^^^^^^
+             AssertionError: Expected the Linux build wheel, got macOS
+
+    hint: Build failures usually indicate a problem with the package or the build environment
+    "#);
+
+    let context = context.with_cache_dir("control-cache");
+    let control_bin_dir = context.temp_dir.child("control-bin");
+    uv_snapshot!(context.filters(), context.tool_install()
+        .args(["platform-tool", "--with", "source-package==1.0.0"])
+        .args(["--python", "3.15", "--no-index", "--offline", "--find-links", "links"])
+        .arg("--no-preview")
+        .env(EnvVars::UV_TOOL_DIR, context.temp_dir.join("control-tools"))
+        .env(EnvVars::UV_TOOL_BIN_DIR, control_bin_dir.as_os_str())
+        .env(EnvVars::PATH, control_bin_dir.as_os_str()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    Prepared 3 packages in [TIME]
+    Installed 3 packages in [TIME]
+     + build-dependency==1.0.0
+     + platform-tool==1.0.0
+     + source-package==1.0.0
+    Installed 1 executable: platform-tool
+    ");
+
+    Ok(())
 }
 
 /// Script overrides must be checked both when creating a tool lock and when reusing it.
