@@ -1,6 +1,7 @@
 //! Shared auditing and reporting for project and tool lockfiles.
 
 use std::fmt::Write as _;
+use std::io::Write as _;
 use std::path::Path;
 
 use anyhow::Result;

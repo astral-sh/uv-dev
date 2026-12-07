@@ -1,4 +1,4 @@
-use std::fmt::Write;
+use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Result, bail};

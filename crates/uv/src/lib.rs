@@ -2,8 +2,7 @@
 
 use std::borrow::Cow;
 use std::ffi::OsString;
-use std::fmt::Write;
-use std::io::stdout;
+use std::io::{Write, stderr, stdout};
 #[cfg(feature = "self-update")]
 use std::ops::Bound;
 use std::path::Path;
@@ -1508,7 +1507,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
             .into());
         }
         Commands::GenerateShellCompletion(args) => {
-            args.shell.generate(&mut Cli::command(), &mut stdout());
+            uv_cli::write_shell_completion(args.shell, &mut Cli::command(), stdout().lock())?;
             Ok(ExitStatus::Success)
         }
         Commands::Tool(ToolNamespace {
@@ -1541,7 +1540,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                         uvx = uvx.arg(arg);
                     }
                 }
-                shell.generate(&mut uvx, &mut stdout());
+                uv_cli::write_shell_completion(shell, &mut uvx, stdout().lock())?;
                 return Ok(ExitStatus::Success);
             }
 
@@ -3101,7 +3100,14 @@ where
         Ok(cli) => cli,
         Err(mut err) => {
             suggest_subcommand(&mut err);
-            err.exit()
+            if err.use_stderr() {
+                err.exit();
+            }
+            if let Err(err) = err.print() {
+                let _ = writeln!(stderr(), "error: {err}");
+                return ExitStatus::Error.into();
+            }
+            return ExitCode::SUCCESS;
         }
     };
 

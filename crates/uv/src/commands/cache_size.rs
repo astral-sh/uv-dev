@@ -1,4 +1,4 @@
-use std::fmt::Write;
+use std::io::Write;
 
 use anstream::stream::IsTerminal;
 use anyhow::Result;

@@ -1,4 +1,6 @@
-use anstream::{eprint, print};
+use std::io;
+
+use anstream::eprint;
 use indicatif::ProgressDrawTarget;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,16 +106,30 @@ pub enum Stdout {
     Disabled,
 }
 
-impl std::fmt::Write for Stdout {
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+impl io::Write for Stdout {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Enabled => anstream::stdout().write(buf),
+            Self::Disabled => Ok(buf.len()),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Enabled => anstream::stdout().flush(),
+            Self::Disabled => Ok(()),
+        }
+    }
+
+    fn write_fmt(&mut self, args: std::fmt::Arguments<'_>) -> io::Result<()> {
         match self {
             Self::Enabled => {
-                print!("{s}");
+                let mut stdout = anstream::stdout().lock();
+                stdout.write_fmt(args)?;
+                stdout.flush()
             }
-            Self::Disabled => {}
+            Self::Disabled => Ok(()),
         }
-
-        Ok(())
     }
 }
 

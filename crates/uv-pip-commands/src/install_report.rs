@@ -1,4 +1,4 @@
-use std::fmt::Write;
+use std::io::Write;
 
 use serde::Serialize;
 use uv_command_support::Printer;

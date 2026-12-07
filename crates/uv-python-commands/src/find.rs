@@ -1,5 +1,5 @@
 use anyhow::Result;
-use std::fmt::Write;
+use std::io::Write;
 use std::path::Path;
 
 use uv_cache::Cache;

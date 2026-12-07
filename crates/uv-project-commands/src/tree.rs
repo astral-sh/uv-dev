@@ -1,14 +1,13 @@
-use std::fmt::Write;
+use std::io::Write;
 use std::path::Path;
 
-use anstream::print;
 use anyhow::{Error, Result, bail};
 use futures::StreamExt;
 
 use uv_cache::{Cache, Refresh};
 use uv_cache_info::Timestamp;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
-use uv_command_support::{ExitStatus, Printer, UvError};
+use uv_command_support::{ExitStatus, Printer, Stdout, UvError};
 use uv_configuration::{
     ActiveEnvironment, Concurrency, DependencyGroups, TargetTriple, TreeFormat,
 };
@@ -386,7 +385,7 @@ pub async fn tree(
     );
 
     match format {
-        TreeFormat::Text => print!("{tree}"),
+        TreeFormat::Text => write!(Stdout::Enabled, "{tree}")?,
         TreeFormat::Json => writeln!(
             printer.stdout_important(),
             "{}",

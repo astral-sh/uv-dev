@@ -1,5 +1,6 @@
 use std::fmt::Write as _;
 use std::io;
+use std::io::Write as _;
 
 use anyhow::{Result, bail};
 use rustc_hash::FxHashSet;

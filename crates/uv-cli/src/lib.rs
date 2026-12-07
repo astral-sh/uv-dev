@@ -6509,6 +6509,19 @@ pub struct GenerateShellCompletionArgs {
     pub version: bool,
 }
 
+/// Write the generated shell completion script to the given output.
+pub fn write_shell_completion(
+    shell: clap_complete_command::Shell,
+    command: &mut clap::Command,
+    mut output: impl std::io::Write,
+) -> std::io::Result<()> {
+    // The generator panics on write errors, so generate into memory before writing to the stream.
+    let mut script = Vec::new();
+    shell.generate(command, &mut script);
+    output.write_all(&script)?;
+    output.flush()
+}
+
 #[derive(Args)]
 pub struct IndexArgs {
     /// The indexes to use when resolving dependencies, in addition to the default index.
