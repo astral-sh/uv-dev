@@ -1,0 +1,31 @@
+name = "tool-lock-build-dependency-platform"
+description = "A tool and its build backend both depend on `packaging`. Its isolated build needs a wheel compatible with the interpreter."
+
+[resolver_options]
+universal = true
+
+[root]
+requires = ["example-tool"]
+
+[expected]
+satisfiable = true
+
+[expected.packages]
+example-tool = "1.0.0"
+packaging = "23.2"
+
+[packages.example-tool.versions."1.0.0"]
+wheel = false
+entry_points = ["example-tool"]
+requires = ["packaging==23.2"]
+
+# This stub sorts before the vendored `py3-none-any` wheel of the same version.
+# Hatchling imports `packaging.version` from the vendored wheel when building the sdist.
+[packages.packaging.versions."23.2"]
+sdist = false
+requires_python = ">=3.7"
+wheel_tags = ["cp312-cp312-pyodide_2024_0_wasm32"]
+
+[testgen]
+# The integration test runs `uv tool install` with the `tool-install-locks` preview.
+disable = true
