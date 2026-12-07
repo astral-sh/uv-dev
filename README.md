@@ -6,37 +6,77 @@ Classification: bug
 
 ## Summary
 
-On Ubuntu 26.04.1 LTS (WSL2) x86_64 with managed CPython 3.15.2, enabling
-`tool-install-locks` causes `uv tool install` to put NumPy's macOS wheel in the isolated build
-environment for `numexpr==2.14.2`. This is the same failure pattern as the project-sync bug in
-astral-sh/uv#5836, fixed by astral-sh/uv#5845, but on the tool-install preview path introduced
-by astral-sh/uv#18937.
-
-The reporter ran `uv tool install --python 3.15 --with numexpr==2.14.2 pycowsay -v` with and
-without `--preview-features tool-install-locks`, using separate empty caches and scratch tool
-directories with `UV_PREVIEW_FEATURES` unset. With the preview, `numexpr` has to build from
-source, the build resolver selects `numpy-2.5.5-cp315-cp315-macosx_10_15_x86_64.whl`, and
-`setuptools.build_meta.get_requires_for_build_wheel` fails with a NumPy import error that lists
-`_multiarray_umath.cpython-315-darwin.so` on Linux. Without the preview, the same install
-selects the manylinux wheel and succeeds. A cached, already-built `numexpr` wheel bypasses the
-failing build. The reporter saw this on uv 0.13.9, 0.13.12, and 0.13.13.
-
-## Draft response
-
-Your logs show that the macOS NumPy wheel was installed into the Linux build environment, not
-just read for metadata. This matches the failure we fixed for project sync in astral-sh/uv#5845,
-but it occurs on the tool-lock preview path. For now, omit `--preview-features tool-install-locks`
-if you don't need the tool lockfile. The next step is a fresh-cache regression test for a source
-distribution that needs the same platform-specific dependency at build time and at runtime.
+On Linux x86_64, a fresh `uv tool install` with `tool-install-locks` installs NumPy's macOS
+wheel into the isolated Linux build environment for `numexpr==2.14.2`. The build fails before
+the tool can be installed. Omitting the preview feature selects the manylinux wheel and succeeds.
+The reporter observed this on Ubuntu 26.04.1 LTS (WSL2) with managed CPython 3.15.2 and uv
+0.13.9, 0.13.12, and 0.13.13. Triage independently reproduced it on Ubuntu 24.04.5 LTS with
+uv 0.13.12 and the same Python version.
 
 ## Classification
 
-Installing a macOS wheel into an isolated Linux build environment is incorrect. The report
-shows the same failure class as the previously fixed project-sync bug on a different command
-path. No open issue or pull request tracks this tool-install recurrence. The reported versions
-do not establish when the preview path first became affected or that project sync regressed.
+Installing a macOS wheel into an isolated Linux build environment is incorrect. This is the
+same failure class as the previously fixed project-sync bug, but on the tool-install preview
+path. The reported versions do not establish when this path first became affected or that
+project sync regressed. The related-issue search did not identify a separate open tracker.
 
-## Supporting evidence
+## Reproduction
+
+**Outcome: reproducible.** Tested with the installed `uv 0.13.12 (x86_64-unknown-linux-gnu)`
+on Ubuntu 24.04.5 LTS x86_64 and uv-managed CPython 3.15.2. The two cold runs use the default
+public package index, separate empty caches and tool directories, no user configuration, and
+an unset `UV_PREVIEW_FEATURES`. On CPython 3.15, `numexpr==2.14.2` resolves to a source
+distribution and requires NumPy both at runtime and in the isolated build.
+
+```bash
+scratch=$(mktemp -d)
+uv_bin=$(command -v uv)
+mkdir -p "$scratch"/{home,config,data,state,tmp,py,repro}
+cd "$scratch/repro"
+
+env -i PATH=/usr/bin:/bin HOME="$scratch/home" XDG_CONFIG_HOME="$scratch/config" \
+    XDG_DATA_HOME="$scratch/data" XDG_STATE_HOME="$scratch/state" TMPDIR="$scratch/tmp" \
+    UV_PYTHON_INSTALL_DIR="$scratch/py" UV_CACHE_DIR="$scratch/cache-python" \
+    "$uv_bin" --no-config python install 3.15.2
+
+run_install() {
+    local arm="$scratch/$1" cache="$2"
+    shift 2
+    mkdir -p "$arm"/{home,config,data,state,tmp}
+    env -i PATH=/usr/bin:/bin HOME="$arm/home" XDG_CONFIG_HOME="$arm/config" \
+        XDG_DATA_HOME="$arm/data" XDG_STATE_HOME="$arm/state" TMPDIR="$arm/tmp" \
+        UV_PYTHON_INSTALL_DIR="$scratch/py" UV_TOOL_DIR="$arm/tools" UV_TOOL_BIN_DIR="$arm/bin" \
+        "$uv_bin" --no-config tool install --cache-dir "$cache" --managed-python \
+        --python 3.15 --with 'numexpr==2.14.2' pycowsay -v "$@"
+}
+
+run_install preview "$scratch/preview/cache" --preview-features tool-install-locks
+run_install control "$scratch/control/cache"
+run_install warm "$scratch/control/cache" --preview-features tool-install-locks
+```
+
+- **Cold cache, preview enabled (exit 1):** After `Resolving build requirements`, uv selects
+  `numpy-2.5.5-cp315-cp315-macosx_10_15_x86_64.whl` as compatible.
+  `setuptools.build_meta.get_requires_for_build_wheel` fails importing NumPy and lists
+  `_multiarray_umath.cpython-315-darwin.so` in the Linux build environment. This confirms the
+  foreign wheel was installed into the build environment, not just read for metadata.
+- **Cold cache, preview omitted (exit 0):** The build resolver selects
+  `numpy-2.5.5-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl`, builds `numexpr`,
+  and installs the `pycowsay` executable.
+- **Warm control cache, preview enabled (exit 0):** With a fresh tool directory and the cache
+  from the successful control, uv reuses the built `numexpr` wheel and does not resolve its
+  build requirements. Both `numexpr` and NumPy import successfully in the installed tool
+  environment. This confirms that a cached build masks the failure.
+
+**Workaround:** Omit `--preview-features tool-install-locks` if a tool lockfile is not needed.
+
+**Existing tests:** In `crates/uv/tests/tool/tool_install.rs`, `tool_install_locks_are_preview`
+checks whether the flag writes a lockfile using a platform-independent wheel.
+`tool_install_with_build_hashes` exercises isolated build requirements with and without the
+preview, but uses a single `py3-none-any` build dependency wheel and checks hash enforcement.
+Neither tests platform selection for a dependency shared by the runtime and an sdist build.
+
+## Implementation lead
 
 - The checkout's `crates/uv-tool-commands/src/install.rs:704` selects universal resolution with
   the preview and platform-specific resolution without it. On a fresh install it passes the
@@ -49,8 +89,10 @@ do not establish when the preview path first became affected or that project syn
   depends on the tags under which it was built (`crates/uv-resolver/src/version_map.rs:905`).
   This makes reuse of universal version responses a concrete lead. Project lock builds and
   project sync fork the state (`crates/uv-lock-operations/src/lock.rs:774` and
-  `crates/uv-project-commands/src/sync.rs:527`). The failing command was not rerun during triage;
-  the exact lookup that supplied the wheel in the reported run has not been traced.
+  `crates/uv-project-commands/src/sync.rs:527`). The preview logs show the same macOS wheel being
+  selected in the universal solve and later in the isolated build solve, but the lookup that
+  supplied the build wheel was not traced. State reuse remains a hypothesis, not a confirmed
+  root cause.
 
 ## Related
 

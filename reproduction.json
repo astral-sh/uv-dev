@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "Reproduced on Ubuntu 24.04.5 LTS x86_64 with uv 0.13.12 and uv-managed CPython 3.15.2. I ran uv tool install --python 3.15 --with numexpr==2.14.2 pycowsay -v with and without --preview-features tool-install-locks, using separate empty caches and tool directories with UV_PREVIEW_FEATURES unset. With the flag, uv installed NumPy 2.5.5's macOS x86_64 wheel into the isolated Linux build environment. The numexpr build hook failed importing NumPy, listed _multiarray_umath.cpython-315-darwin.so, and exited 1. Without the flag, uv selected the manylinux wheel, built numexpr, and installed pycowsay (exit 0). A third run with the preview enabled and the successful run's cache reused the built numexpr wheel and succeeded. The issue-context README records the commands and results."
+}
