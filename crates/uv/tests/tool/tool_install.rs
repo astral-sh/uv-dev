@@ -3020,7 +3020,8 @@ fn tool_install_cleanup_with_broken_stdout() -> Result<()> {
      + ok==2.0.0
      + simple-launcher==0.1.0
     Installed 1 executable from `simple-launcher`: simple_launcher
-    error: Broken pipe (os error 32)
+    error: Failed to write installation output for `ok`
+      cause: Broken pipe (os error 32)
     ");
 
     assert_path_missing(context.temp_dir.child("tools/ok"));

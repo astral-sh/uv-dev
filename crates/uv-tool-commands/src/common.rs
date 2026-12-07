@@ -72,6 +72,10 @@ pub enum NoExecutablesError {
     },
 }
 
+#[derive(Debug, Error)]
+#[error("Failed to write installation output for `{0}`")]
+pub(super) struct ToolReportError(PackageName);
+
 impl Hinted for NoExecutablesError {
     fn hints(&self) -> Hints<'_> {
         let mut hints = Hints::none();
@@ -770,6 +774,16 @@ pub(super) fn finalize_tool_install(
         installed_tools.remove_environment(name)
     };
 
+    let remove_tool_without_executables = |entrypoints: &[ToolEntrypoint]| {
+        rollback(entrypoints)?;
+        writeln!(
+            printer.stdout(),
+            "No executables are provided by package `{}`; removing tool",
+            name.cyan()
+        )
+        .with_context(|| ToolReportError(name.clone()))
+    };
+
     // Defer reporting errors until the installed entrypoints have a receipt.
     let mut report_result = Ok(());
     let mut installed_entrypoints: Vec<ToolEntrypoint> = Vec::new();
@@ -796,12 +810,7 @@ pub(super) fn finalize_tool_install(
                 bail!("Expected package `{package}` to be installed");
             }
 
-            rollback(&installed_entrypoints)?;
-            writeln!(
-                printer.stdout(),
-                "No executables are provided by package `{}`; removing tool",
-                package.cyan()
-            )?;
+            remove_tool_without_executables(&installed_entrypoints)?;
 
             return Err(NoExecutablesError::Root {
                 package: package.clone(),
@@ -855,12 +864,7 @@ pub(super) fn finalize_tool_install(
             }
 
             // For the root package, this is a fatal error.
-            rollback(&installed_entrypoints)?;
-            writeln!(
-                printer.stdout(),
-                "No executables are provided by package `{}`; removing tool",
-                package.cyan()
-            )?;
+            remove_tool_without_executables(&installed_entrypoints)?;
 
             return Err(err.into());
         }
@@ -948,7 +952,7 @@ pub(super) fn finalize_tool_install(
 
     warn_out_of_path(&executable_directory);
 
-    report_result
+    report_result.with_context(|| ToolReportError(name.clone()))
 }
 
 fn warn_out_of_path(executable_directory: &Path) {
