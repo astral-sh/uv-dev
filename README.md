@@ -12,6 +12,8 @@ On Arch Linux with uv 0.13.13, the reporter attributes Blender 5.3 startup error
 
 No uv correctness bug or regression is confirmed. The count of shared objects in `lib-dynload` is not a count of available C extensions, so an install-time check based on that count would reject a working build. Switching archive flavors would not change the observed layout. The download code in `crates/uv-python-managed/src/downloads.rs` checks the archive hash during extraction; that verifies the artifact's identity, not which runtime a separate application initializes.
 
+On December 7, 2026, upstream confirmed that statically linking native standard-library extensions into the interpreter and `libpython` is intentional and closed the archive report. A uv maintainer cited that explanation, and the uv issue was closed as not planned. Neither closure identifies what caused the reported Blender startup failure.
+
 ## Reproduction
 
 **Outcome: `not_reproducible`.** The layout is reproducible; the claimed missing imports are not. Tested on Ubuntu 24.04.5 LTS, x86_64 GNU/Linux (glibc 2.39), rather than the reporter's Arch Linux system. Used the published uv 0.13.13 binary and the installed uv 0.13.12 binary on `PATH`, with separate managed-install directories and caches. All test state was under a temporary directory, with no inherited Python or uv configuration.
@@ -43,7 +45,8 @@ To investigate the remaining Arch/Blender report, ask for the output from the di
 
 ## Related
 
-- astral-sh/python-build-standalone#1483 (open): Reports the same build, flavor, checksum, and two-file `lib-dynload` layout. It is the upstream counterpart to the archive claim; the verified artifact imports the cited extensions as built-ins, so the listing does not establish a packaging defect.
+- astral-sh/python-build-standalone#1483 (closed): Reports the same build, flavor, checksum, and two-file `lib-dynload` layout. Upstream confirmed that the extensions are linked in rather than missing, consistent with the successful imports from the verified archive.
+- astral-sh/python-build-standalone#1467 (open): Proposes building most standard-library extensions as shared modules by default on Linux and macOS. This would change the archive layout for future builds; it is not a fix for missing extensions in `20261013`.
 - astral-sh/uv#22788 (merged): Restored `20261013` for the exact CPython 3.14.8 x86_64 GNU/Linux pin after an intermittent `SIGBUS` in CodSpeed profiling with `20261020`. Explains the older pin, but the crash is not the reported import failure.
 - astral-sh/uv#22527 (merged): Synced the `20261013` upstream release into uv on October 14, 2026, including the managed download in question. This is the pin's origin, not an import fix.
 - astral-sh/uv#23494 (merged): Synced `20261201`, which uv 0.13.13 selects for the reported 3.11.18, 3.12.16, 3.13.18, and 3.14.10 GNU/Linux x86_64 pins. The report spans multiple build dates, not just `20261013`; 3.14.10 also passed the import probe.
