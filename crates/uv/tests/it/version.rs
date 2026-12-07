@@ -2277,6 +2277,18 @@ fn self_version_broken_stdout() -> Result<()> {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn self_version_both_streams_full() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let full = fs_err::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")?
+        .into_file();
+    uv_snapshot!(context.self_version().stdout(full.try_clone()?).stderr(full), @"exit_code: 2 (failure)");
+    Ok(())
+}
+
+#[test]
 #[cfg(unix)]
 fn version_flag_broken_stdout() -> Result<()> {
     let context = uv_test::test_context_with_versions!(&[]);

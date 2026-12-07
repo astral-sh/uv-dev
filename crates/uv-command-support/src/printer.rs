@@ -1,6 +1,5 @@
-use std::io;
+use std::io::{self, Write as _};
 
-use anstream::eprint;
 use indicatif::ProgressDrawTarget;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,12 +141,12 @@ pub enum Stderr {
 impl std::fmt::Write for Stderr {
     fn write_str(&mut self, s: &str) -> std::fmt::Result {
         match self {
-            Self::Enabled => {
-                eprint!("{s}");
-            }
-            Self::Disabled => {}
+            Self::Enabled => match anstream::stderr().write_all(s.as_bytes()) {
+                Ok(()) => Ok(()),
+                Err(err) if err.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+                Err(_) => Err(std::fmt::Error),
+            },
+            Self::Disabled => Ok(()),
         }
-
-        Ok(())
     }
 }

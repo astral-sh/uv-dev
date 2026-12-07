@@ -3153,17 +3153,9 @@ where
                 Err(err) if err.is::<ArgumentError>() => UvError::argument(err),
                 Err(err) => UvError::unexpected(err),
             };
-            match error {
-                UvError::User(err) => {
-                    commands::diagnostics::write_error_chain(&err, printer)
-                        .expect("writing to stderr should not fail");
-                    ExitStatus::Failure.into()
-                }
-                UvError::Argument(err) => {
-                    commands::diagnostics::write_error_chain(&err, printer)
-                        .expect("writing to stderr should not fail");
-                    ExitStatus::Error.into()
-                }
+            let (err, status) = match error {
+                UvError::User(err) => (err, ExitStatus::Failure),
+                UvError::Argument(err) => (err, ExitStatus::Error),
                 UvError::Unexpected(err) => {
                     trace!(
                         "Error chain:\n{}",
@@ -3172,11 +3164,11 @@ where
                     if err.backtrace().status() == std::backtrace::BacktraceStatus::Captured {
                         trace!("Error backtrace:\n{}", err.backtrace());
                     }
-                    commands::diagnostics::write_error_chain(&err, printer)
-                        .expect("writing to stderr should not fail");
-                    ExitStatus::Error.into()
+                    (err, ExitStatus::Error)
                 }
-            }
+            };
+            let _ = commands::diagnostics::write_error_chain(&err, printer);
+            status.into()
         }
     }
 }
