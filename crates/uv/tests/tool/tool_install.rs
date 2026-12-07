@@ -5943,46 +5943,6 @@ fn tool_install_lock_build_dependency_platform() {
         .arg("--index-url")
         .arg(index.index_url())
         .env(EnvVars::UV_PREVIEW_FEATURES, "tool-install-locks")
-        .env(EnvVars::PATH, bin_dir.as_os_str()), @r#"
-    exit_code: 1 (failure)
-    ----- stderr -----
-    Resolved 2 packages in [TIME]
-    error: Failed to build `example-tool==1.0.0`
-      cause: The build backend returned an error
-      cause: Call to `hatchling.build.build_wheel` failed (exit status: 1)
-
-             [stderr]
-             Traceback (most recent call last):
-               File "<string>", line 11, in <module>
-               File "[CACHE_DIR]/builds-[VERSION]/[TMP]/[PYTHON-LIB]/site-packages/hatchling/build.py", line 58, in build_wheel
-                 return os.path.basename(next(builder.build(directory=wheel_directory, versions=['standard'])))
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-               File "[CACHE_DIR]/builds-[VERSION]/[TMP]/[PYTHON-LIB]/site-packages/hatchling/builders/plugin/interface.py", line 90, in build
-                 self.metadata.validate_fields()
-               File "[CACHE_DIR]/builds-[VERSION]/[TMP]/[PYTHON-LIB]/site-packages/hatchling/metadata/core.py", line 243, in validate_fields
-                 _ = self.version
-                     ^^^^^^^^^^^^
-               File "[CACHE_DIR]/builds-[VERSION]/[TMP]/[PYTHON-LIB]/site-packages/hatchling/metadata/core.py", line 128, in version
-                 self._version = self._get_version()
-                                 ^^^^^^^^^^^^^^^^^^^
-               File "[CACHE_DIR]/builds-[VERSION]/[TMP]/[PYTHON-LIB]/site-packages/hatchling/metadata/core.py", line 232, in _get_version
-                 from packaging.version import InvalidVersion, Version
-             ModuleNotFoundError: No module named 'packaging.version'
-
-    hint: This error likely indicates that `example-tool@1.0.0` depends on `packaging.version`, but doesn't declare it as a build dependency. If `example-tool` is a first-party package, consider adding `packaging.version` to its `build-system.requires`. Otherwise, either add it to your `pyproject.toml` under:
-
-    [tool.uv.extra-build-dependencies]
-    example-tool = ["packaging.version"]
-
-    or `uv pip install packaging.version` into the environment and re-run with `--no-build-isolation`.
-    "#);
-
-    let context = context.with_cache_dir("control-cache");
-    uv_snapshot!(context.filters(), context.tool_install()
-        .arg("example-tool")
-        .arg("--index-url")
-        .arg(index.index_url())
-        .arg("--no-preview")
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
     exit_code: 0 (success)
     ----- stderr -----
@@ -5993,6 +5953,55 @@ fn tool_install_lock_build_dependency_platform() {
      + packaging==23.2
     Installed 1 executable: example-tool
     ");
+    context
+        .temp_dir
+        .child("tools/example-tool/uv.lock")
+        .assert(predicate::path::is_file());
+}
+
+/// `extras` has legacy sdist metadata, so resolving it requires running `setuptools`.
+/// The universal solve also considers a Pyodide wheel of `setuptools` via `--with`.
+#[test]
+fn tool_install_lock_metadata_build_dependency_platform() -> Result<()> {
+    let index = PackseServer::from_inline_toml(indoc! {r#"
+        # This stub sorts before the vendored wheel that provides `setuptools.build_meta`.
+        [packages.setuptools.versions."69.0.2"]
+        sdist = false
+        requires_python = ">=3.8"
+        wheel_tags = ["cp312-cp312-pyodide_2024_0_wasm32"]
+
+        [packages.iniconfig.versions."1.0.0"]
+        sdist = false
+    "#})?;
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_exe_suffix()
+        .with_tool_dirs();
+    let bin_dir = context.temp_dir.child("bin");
+    let links = context.workspace_root.join("test/links");
+
+    uv_snapshot!(context.filters(), context.tool_install()
+        .arg("simple-launcher")
+        .args(["--with", "setuptools==69.0.2"])
+        .args(["--with", "extras==0.0.1"])
+        .arg("--find-links")
+        .arg(links)
+        .arg("--index-url")
+        .arg(index.index_url())
+        .env(EnvVars::UV_PREVIEW_FEATURES, "tool-install-locks")
+        .env(EnvVars::PATH, bin_dir.as_os_str()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    Prepared 3 packages in [TIME]
+    Installed 4 packages in [TIME]
+     + extras==0.0.1
+     + iniconfig==1.0.0
+     + setuptools==69.0.2
+     + simple-launcher==0.1.0
+    Installed 1 executable: simple_launcher
+    ");
+
+    Ok(())
 }
 
 /// Script overrides must be checked both when creating a tool lock and when reusing it.
