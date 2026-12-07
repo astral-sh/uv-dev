@@ -105,8 +105,8 @@ fn create_venv_skips_distutils_patch_on_py310() {
         .arg("3.10"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
+    warning: CPython 3.10.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -129,8 +129,8 @@ fn create_venv_keeps_distutils_patch_on_py39() {
         .arg("3.9"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
+    warning: CPython 3.9.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -1379,8 +1379,8 @@ fn seed_skips_distutils_patch_on_py310() {
         .arg("3.10"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
+    warning: CPython 3.10.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     Creating virtual environment with seed packages at: .venv
      + pip==24.0
      + setuptools==69.2.0
@@ -1404,8 +1404,8 @@ fn seed_keeps_distutils_patch_on_py39() {
         .arg("3.9"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
     Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
+    warning: CPython 3.9.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     Creating virtual environment with seed packages at: .venv
      + pip==24.0
      + setuptools==69.2.0

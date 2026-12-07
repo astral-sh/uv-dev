@@ -2295,15 +2295,16 @@ fn python_installations_for_versions(
     Ok(python_versions
         .iter()
         .map(|python_version| {
-            // Looking up test fixtures can skip loading the download catalog.
-            if let Ok(python) = PythonInstallation::find_existing_candidate(
+            // Fixtures do not need warnings about outdated prereleases. Using
+            // `find_existing` saves loading the download catalog in each test process.
+            if let Ok(python) = PythonInstallation::find_existing(
                 &PythonRequest::parse(python_version),
                 EnvironmentPreference::OnlySystem,
                 PythonPreference::Managed,
                 None,
                 &cache,
             ) {
-                python.into_interpreter().sys_executable().to_owned()
+                python.interpreter().sys_executable().to_owned()
             } else {
                 panic!("Could not find Python {python_version} for test\nTry `cargo run python install` first, or refer to CONTRIBUTING.md");
             }

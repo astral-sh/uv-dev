@@ -274,7 +274,7 @@ impl ScriptInterpreter {
 
         let reporter = PythonDownloadReporter::single(printer);
 
-        let interpreter = PythonInstallation::find_or_download_candidate(
+        let interpreter = PythonInstallation::find_or_download(
             python_request.as_ref(),
             EnvironmentPreference::Any,
             python_preference,

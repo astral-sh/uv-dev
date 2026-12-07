@@ -142,7 +142,7 @@ pub async fn install(
 
     // Pre-emptively identify a Python interpreter. We need an interpreter to resolve any unnamed
     // requirements, even if we end up using a different interpreter for the tool install itself.
-    let interpreter = PythonInstallation::find_or_download_candidate(
+    let interpreter = PythonInstallation::find_or_download(
         python_request.as_ref(),
         EnvironmentPreference::OnlySystem,
         python_preference,
@@ -155,7 +155,7 @@ pub async fn install(
         install_mirrors.python_downloads_json_url.as_deref(),
     )
     .await?
-    .into_interpreter();
+    .into_candidate();
 
     let receipt_build_constraints =
         operations::read_constraints(build_constraints, &client_builder).await?;
@@ -536,11 +536,11 @@ pub async fn install(
             })
     };
 
-    let validation_interpreter = if let Some(environment) = &existing_environment {
-        Interpreter::select(environment.environment().interpreter())
-    } else {
-        &interpreter
-    };
+    let validation_interpreter = existing_environment
+        .as_ref()
+        .map_or(&interpreter, |environment| {
+            Interpreter::select(environment.environment().interpreter())
+        });
     let mut existing_tool_lock = if tool_locks {
         if let Some(lock) = ToolLock::read(&tool_dir).map_err(UvError::user)? {
             match Box::pin(lock.validate(

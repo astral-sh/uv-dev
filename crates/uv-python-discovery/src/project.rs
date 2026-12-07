@@ -198,11 +198,11 @@ impl ProjectPythonRequest {
     /// selected group requirements.
     pub fn validate(
         &self,
-        interpreter: Interpreter,
+        installation: PythonInstallation,
     ) -> Result<CompatibleProjectPython, PythonSelectionError> {
-        self.check(&interpreter)?;
+        self.check(installation.interpreter())?;
         Ok(CompatibleProjectPython(RequestedInterpreter::new(
-            interpreter,
+            installation.into_interpreter(),
             self.python_request.clone().unwrap_or_default(),
         )))
     }
@@ -221,7 +221,7 @@ impl ProjectPythonRequest {
         reporter: &PythonDownloadReporter,
         install_mirrors: &PythonInstallMirrors,
     ) -> Result<CompatibleProjectPython, PythonSelectionError> {
-        let interpreter = PythonInstallation::find_or_download_candidate(
+        let installation = PythonInstallation::find_or_download(
             self.python_request.as_ref(),
             environment_preference,
             python_preference,
@@ -233,9 +233,8 @@ impl ProjectPythonRequest {
             install_mirrors.mirrors(),
             install_mirrors.python_downloads_json_url.as_deref(),
         )
-        .await?
-        .into_interpreter();
-        self.validate(interpreter)
+        .await?;
+        self.validate(installation)
     }
 }
 

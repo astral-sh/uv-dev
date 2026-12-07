@@ -702,7 +702,7 @@ pub(super) async fn refine_interpreter(
 
     debug!("Refining interpreter with: {requires_python_request}");
 
-    let interpreter = PythonInstallation::find_or_download_candidate(
+    let interpreter = PythonInstallation::find_or_download(
         Some(&requires_python_request),
         EnvironmentPreference::OnlySystem,
         python_preference,
@@ -715,7 +715,7 @@ pub(super) async fn refine_interpreter(
         install_mirrors.python_downloads_json_url.as_deref(),
     )
     .await?
-    .into_interpreter();
+    .into_candidate();
 
     // If the user passed a `--python` request, and the refined interpreter is incompatible, we
     // can't use it.

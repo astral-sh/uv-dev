@@ -105,7 +105,7 @@ pub async fn upgrade(
 
     let interpreter = if python_request.is_some() {
         Some(
-            PythonInstallation::find_or_download_candidate(
+            PythonInstallation::find_or_download(
                 python_request.as_ref(),
                 EnvironmentPreference::OnlySystem,
                 python_preference,
@@ -118,7 +118,7 @@ pub async fn upgrade(
                 install_mirrors.python_downloads_json_url.as_deref(),
             )
             .await?
-            .into_interpreter(),
+            .into_candidate(),
         )
     } else {
         None

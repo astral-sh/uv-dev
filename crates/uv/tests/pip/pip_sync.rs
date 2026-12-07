@@ -1030,7 +1030,7 @@ fn install_numpy_py38() -> Result<()> {
         .arg("--strict"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.8.20 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
+    warning: CPython 3.8.20 may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]

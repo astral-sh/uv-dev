@@ -821,7 +821,7 @@ async fn get_or_create_environment(
     .python_request;
 
     // Discover an interpreter.
-    let interpreter = PythonInstallation::find_or_download_candidate(
+    let interpreter = PythonInstallation::find_or_download(
         python_request.as_ref(),
         EnvironmentPreference::OnlySystem,
         python_preference,
@@ -834,7 +834,7 @@ async fn get_or_create_environment(
         install_mirrors.python_downloads_json_url.as_deref(),
     )
     .await?
-    .into_interpreter();
+    .into_candidate();
 
     let build_constraints = Constraints::from_specifications(
         operations::read_constraints(build_constraints, client_builder).await?,

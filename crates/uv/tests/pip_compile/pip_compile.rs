@@ -6557,7 +6557,7 @@ fn requires_python_prefetch() -> Result<()> {
         # via -r requirements.in
 
     ----- stderr -----
-    warning: CPython 3.8.20 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
+    warning: CPython 3.8.20 may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     Resolved 1 package in [TIME]
     ");
 
@@ -16215,7 +16215,7 @@ fn compile_enumerate_no_versions() -> Result<()> {
     @"
     exit_code: 1 (failure)
     ----- stderr -----
-    warning: CPython 3.10.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
+    warning: CPython 3.10.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     error: No solution found when resolving dependencies
       cause: Because the current Python version (3.10.[X]) does not satisfy Python>=3.11,<4.0 and all versions of rooster-blue depend on Python>=3.11,<4.0, we can conclude that all versions of rooster-blue cannot be used.
              And because you require rooster-blue, we can conclude that your requirements are unsatisfiable.
@@ -16657,7 +16657,7 @@ fn unsupported_requires_python_dynamic_metadata() -> Result<()> {
         .arg("requirements.in"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    warning: CPython 3.8.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
+    warning: CPython 3.8.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     error: No solution found when resolving dependencies for split (markers: python_full_version >= '3.10')
       cause: Because source-distribution==0.0.3 requires Python >=3.10 and you require source-distribution{python_full_version >= '3.10'}==0.0.3, we can conclude that your requirements are unsatisfiable.
 
@@ -17196,7 +17196,7 @@ fn max_python_requirement() -> Result<()> {
         # via importlib-metadata
 
     ----- stderr -----
-    warning: CPython 3.8.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
+    warning: CPython 3.8.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     warning: The requested Python version 3.7 is not available; 3.8.[X] will be used to build dependencies instead.
     Resolved 21 packages in [TIME]
     "
@@ -17249,7 +17249,7 @@ fn max_python_requirement() -> Result<()> {
         # via importlib-metadata
 
     ----- stderr -----
-    warning: CPython 3.8.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
+    warning: CPython 3.8.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     warning: The requested Python version 3.7 is not available; 3.8.[X] will be used to build dependencies instead.
     Resolved 14 packages in [TIME]
     "

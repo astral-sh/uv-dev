@@ -2366,7 +2366,7 @@ fn group_requires_python_useful_defaults() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     Using CPython 3.8.[X] interpreter at: [PYTHON-3.8]
-    warning: CPython 3.8.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
+    warning: CPython 3.8.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     Creating virtual environment at: .venv
     error: No solution found when resolving dependencies for split (markers: python_full_version == '3.8.*')
       cause: Because the requested Python version (>=3.8) does not satisfy Python>=3.9 and sphinx==7.2.6 depends on Python>=3.9, we can conclude that sphinx==7.2.6 cannot be used.
@@ -2380,7 +2380,7 @@ fn group_requires_python_useful_defaults() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync(), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    warning: CPython 3.8.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
+    warning: CPython 3.8.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     error: No solution found when resolving dependencies for split (markers: python_full_version == '3.8.*')
       cause: Because the requested Python version (>=3.8) does not satisfy Python>=3.9 and sphinx==7.2.6 depends on Python>=3.9, we can conclude that sphinx==7.2.6 cannot be used.
              And because only sphinx<=7.2.6 is available, we can conclude that sphinx>=7.2.6 cannot be used.
@@ -2412,7 +2412,7 @@ fn group_requires_python_useful_defaults() -> Result<()> {
         .arg("--no-dev"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.8.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
+    warning: CPython 3.8.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     Resolved 29 packages in [TIME]
     Prepared 5 packages in [TIME]
     Installed 5 packages in [TIME]
@@ -2428,7 +2428,7 @@ fn group_requires_python_useful_defaults() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
+    warning: CPython 3.9.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     Removed virtual environment at: .venv
     Creating virtual environment at: .venv
     Resolved 29 packages in [TIME]
@@ -2502,7 +2502,7 @@ fn group_requires_python_useful_non_defaults() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     Using CPython 3.8.[X] interpreter at: [PYTHON-3.8]
-    warning: CPython 3.8.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
+    warning: CPython 3.8.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     Creating virtual environment at: .venv
     error: No solution found when resolving dependencies for split (markers: python_full_version == '3.8.*')
       cause: Because the requested Python version (>=3.8) does not satisfy Python>=3.9 and sphinx==7.2.6 depends on Python>=3.9, we can conclude that sphinx==7.2.6 cannot be used.
@@ -2517,7 +2517,7 @@ fn group_requires_python_useful_non_defaults() -> Result<()> {
         .arg("--group").arg("mygroup"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    warning: CPython 3.8.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
+    warning: CPython 3.8.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     error: No solution found when resolving dependencies for split (markers: python_full_version == '3.8.*')
       cause: Because the requested Python version (>=3.8) does not satisfy Python>=3.9 and sphinx==7.2.6 depends on Python>=3.9, we can conclude that sphinx==7.2.6 cannot be used.
              And because only sphinx<=7.2.6 is available, we can conclude that sphinx>=7.2.6 cannot be used.
@@ -2548,7 +2548,7 @@ fn group_requires_python_useful_non_defaults() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: CPython 3.8.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
+    warning: CPython 3.8.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     Resolved 29 packages in [TIME]
     Prepared 5 packages in [TIME]
     Installed 5 packages in [TIME]
@@ -2566,7 +2566,7 @@ fn group_requires_python_useful_non_defaults() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
-    warning: CPython 3.9.[X] predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.11.18 or a newer patched release, or check whether your distributor backported the fix.
+    warning: CPython 3.9.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     Removed virtual environment at: .venv
     Creating virtual environment at: .venv
     Resolved 29 packages in [TIME]

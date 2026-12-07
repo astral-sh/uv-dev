@@ -365,7 +365,7 @@ impl Interpreter {
             emudhra_fixed_version(self.implementation_name(), self.os(), version)
         {
             warn_user_once!(
-                "CPython {version} predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython {fixed_version} or a newer patched release, or check whether your distributor backported the fix."
+                "CPython {version} may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython {fixed_version} or check for a backport."
             );
         }
     }

@@ -1369,7 +1369,7 @@ fn python_find_emudhra_warning() {
     3.13.0
 
     ----- stderr -----
-    warning: CPython 3.13.0 predates the upstream fix for compromised eMudhra intermediate CA keys (CVE-2026-115557). Upgrade to CPython 3.13.18 or a newer patched release, or check whether your distributor backported the fix.
+    warning: CPython 3.13.0 may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.13.18 or check for a backport.
     ");
 
     uv_snapshot!(context.filters(), context.python_find().arg("--offline").arg("--show-version").arg("3.13.18"), @"

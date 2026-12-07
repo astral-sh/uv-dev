@@ -796,7 +796,7 @@ impl ProjectInterpreter {
         let reporter = PythonDownloadReporter::single(printer);
 
         // Locate the Python interpreter to use in the environment.
-        let python = PythonInstallation::find_or_download_candidate(
+        let python = PythonInstallation::find_or_download(
             python_request,
             EnvironmentPreference::OnlySystem,
             python_preference,
@@ -829,7 +829,7 @@ impl ProjectInterpreter {
 
         let managed = python.source().is_managed();
         let implementation = python.implementation();
-        let interpreter = python.into_interpreter();
+        let interpreter = python.interpreter();
 
         if managed {
             writeln!(
@@ -850,7 +850,7 @@ impl ProjectInterpreter {
             )?;
         }
 
-        Ok(Self::Interpreter(project_python.validate(interpreter)?))
+        Ok(Self::Interpreter(project_python.validate(python)?))
     }
 
     /// Convert the [`ProjectInterpreter`] into an [`Interpreter`].

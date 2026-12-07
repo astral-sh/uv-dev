@@ -13,10 +13,10 @@ pub struct RequestedInterpreter {
 }
 
 impl RequestedInterpreter {
-    /// Accept a selected interpreter and retain the resolved request.
+    /// Retain the resolved request that selected an interpreter.
     pub fn new(interpreter: Interpreter, request: PythonRequest) -> Self {
         Self {
-            interpreter: Interpreter::select(interpreter),
+            interpreter,
             request,
         }
     }

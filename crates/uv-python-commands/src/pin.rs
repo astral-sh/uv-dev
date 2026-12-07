@@ -141,7 +141,7 @@ pub async fn pin(
 
     let reporter = PythonDownloadReporter::single(printer);
 
-    let python = match PythonInstallation::find_or_download_candidate(
+    let python = match PythonInstallation::find_or_download(
         Some(&request),
         EnvironmentPreference::OnlySystem,
         python_preference,
@@ -203,19 +203,12 @@ pub async fn pin(
         }
     }
 
-    let python = python.map(PythonInstallation::select);
+    let python = python.map(PythonInstallation::into_interpreter);
 
     let request = if resolved {
         // SAFETY: We exit early if Python is not found and resolved is `true`
         // TODO(zanieb): Maybe avoid reparsing here?
-        PythonRequest::parse(
-            &python
-                .unwrap()
-                .interpreter()
-                .sys_executable()
-                .user_display()
-                .to_string(),
-        )
+        PythonRequest::parse(&python.unwrap().sys_executable().user_display().to_string())
     } else {
         request
     };
@@ -288,7 +281,7 @@ fn warn_if_existing_pin_incompatible_with_project(
 
     // If the request itself didn't prove an incompatibility, resolve the pin into an
     // interpreter to check the concrete version on the current system.
-    match PythonInstallation::find_candidate(
+    match PythonInstallation::find(
         pin,
         EnvironmentPreference::OnlySystem,
         python_preference,
