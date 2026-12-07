@@ -1547,8 +1547,9 @@ pub async fn resolve_environment(
 
     let client_builder = client_builder.clone().keyring(*keyring_provider);
 
-    // Determine the tags and marker environment to use for resolution.
-    let (tags, resolver_environment) = match resolution_scope {
+    // Determine the tags, marker environment, and index to use for resolution.
+    let universal_state;
+    let (tags, resolver_environment, resolution_index) = match resolution_scope {
         EnvironmentResolution::Specific => {
             let tags = uv_resolve_operations::resolution_tags(None, python_platform, interpreter)?;
             let marker_environment =
@@ -1556,9 +1557,17 @@ pub async fn resolve_environment(
             (
                 Some(tags),
                 ResolverEnvironment::specific(marker_environment),
+                state.index(),
             )
         }
-        EnvironmentResolution::Universal => (None, ResolverEnvironment::universal(Vec::new())),
+        EnvironmentResolution::Universal => {
+            universal_state = state.fork();
+            (
+                None,
+                ResolverEnvironment::universal(Vec::new()),
+                universal_state.index(),
+            )
+        }
     };
     let python_requirement = match resolution_scope {
         EnvironmentResolution::Specific => PythonRequirement::from_interpreter(interpreter),
@@ -1733,7 +1742,7 @@ pub async fn resolve_environment(
         Conflicts::empty(),
         &client,
         &flat_index,
-        state.index(),
+        resolution_index,
         &resolve_dispatch,
         concurrency,
         options,

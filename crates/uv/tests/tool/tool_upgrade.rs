@@ -1729,6 +1729,39 @@ fn tool_upgrade_writes_preview_lock() {
     });
 }
 
+/// A fresh cache makes the upgrade rebuild the tool's sdist after resolving the lock.
+#[test]
+fn tool_upgrade_lock_build_dependency_platform() {
+    let index = PackseServer::new("wheels/tool-lock-build-dependency-platform.toml");
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_exe_suffix()
+        .with_tool_dirs();
+    let bin_dir = context.temp_dir.child("bin");
+
+    context
+        .tool_install()
+        .arg("example-tool")
+        .arg("--index-url")
+        .arg(index.index_url())
+        .arg("--no-preview")
+        .env(EnvVars::PATH, bin_dir.as_os_str())
+        .assert()
+        .success();
+
+    let context = context.with_cache_dir("upgrade-cache");
+    uv_snapshot!(context.filters(), context.tool_upgrade()
+        .args(["example-tool", "--reinstall"])
+        .env(EnvVars::UV_PREVIEW_FEATURES, "tool-install-locks")
+        .env(EnvVars::PATH, bin_dir.as_os_str()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Modified example-tool environment
+     ~ example-tool==1.0.0
+     ~ packaging==23.2
+    Installed 1 executable: example-tool
+    ");
+}
+
 /// Mount a minimal package index for `simple-launcher` with a caller-provided wheel hash.
 ///
 /// Serving the metadata separately lets the resolver record the advertised hash without
