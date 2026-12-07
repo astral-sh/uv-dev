@@ -14,9 +14,9 @@ Repository member woodruffw assesses exploitation through uv as unlikely, citing
 
 ## Maintainer disposition
 
-On November 17, 2026, before the compatible upstream release, woodruffw expected uv to receive the version bump through its dependency and saw no separate uv fix to pursue at that time. They advised users of paid security scanners to report the finding to their vendor as a false positive, based on their preliminary exploitability assessment. GitHub records astral-sh/uv#23279 as closed as not planned on November 17. The December 7 follow-up asks maintainers to reconsider it or include the migration in the next reqsign bump; the supplied discussion contains no decision on that request.
+On December 7, 2026, woodruffw confirmed in astral-sh/uv#23279 that uv will include the RSA migration in its next reqsign bump. The maintainers have not said when they will bump reqsign or named a target uv release. GitHub recorded the issue as closed as not planned on November 17, before the compatible upstream release; the follow-up does not announce a reopening.
 
-Source: woodruffw, repository member, November 17, 2026; comment 6957093275 on astral-sh/uv#23279. https://github.com/astral-sh/uv/issues/23279#issuecomment-6957093275
+woodruffw reiterated that users receiving scanner findings they believe are false positives should raise them with their scanner vendor. This guidance reflects the preliminary exploitability assessment and does not change the confirmed dependency inventory.
 
 ## Classification
 
@@ -60,4 +60,4 @@ astral-sh/uv#22906 was inspected and ruled out as the same request: its reqsign-
 
 ## Next step
 
-Maintainers can now evaluate adopting reqsign 0.21 as part of the next dependency bump. If adopted, verify the AWS, Azure, and Google signing paths and confirm that the resolved lockfile contains no rsa 0.9.x. The release does not change the earlier, qualified assessment of exploitability in uv or establish when uv will adopt it.
+Include the migration when maintainers next bump reqsign. As part of that update, verify the AWS, Azure, and Google signing paths and confirm that the resolved lockfile contains no rsa 0.9.x. The timing remains open, and the earlier assessment of exploitability in uv remains qualified.
