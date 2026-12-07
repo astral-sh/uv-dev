@@ -185,7 +185,7 @@ pub async fn upgrade(
         for err in &errors {
             render_error(err, printer)?;
         }
-        return Ok(if errors.iter().any(|err| err.is::<ToolReportError>()) {
+        return Ok(if errors.iter().any(anyhow::Error::is::<ToolReportError>) {
             ExitStatus::Error
         } else {
             ExitStatus::Failure
