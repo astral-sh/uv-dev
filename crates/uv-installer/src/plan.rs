@@ -987,7 +987,7 @@ mod tests {
                 manylinux_compatible: true,
                 gil_disabled: true,
                 debug_enabled: false,
-                is_cross: false,
+                ..TagsOptions::default()
             },
         )
         .unwrap();
@@ -1023,7 +1023,7 @@ mod tests {
                 manylinux_compatible: true,
                 gil_disabled: true,
                 debug_enabled: false,
-                is_cross: false,
+                ..TagsOptions::default()
             },
         )
         .unwrap();
@@ -1059,7 +1059,7 @@ mod tests {
                 manylinux_compatible: true,
                 gil_disabled: false,
                 debug_enabled: false,
-                is_cross: false,
+                ..TagsOptions::default()
             },
         )
         .unwrap();
