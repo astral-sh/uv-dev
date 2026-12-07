@@ -1,0 +1,10 @@
+{
+  "outcome": "fixed",
+  "summary": "The tool-lock preview reused wheel rankings from its universal solve in isolated builds, allowing a macOS wheel to be installed on Linux. Universal resolution now uses a separate index, so isolated builds select wheels using the interpreter’s platform tags. The updated regression test verifies a successful cold install and lockfile creation, with additional coverage for builds during metadata extraction and cold tool upgrades.",
+  "validation": [
+    "17 focused debug-profile tool integration tests passed, including the updated parent regression, tool lock reuse, and cold upgrade coverage.",
+    "The reported NumExpr install succeeded with a cold cache, and a second cold build using the saved tool lock selected the manylinux wheel and imported NumExpr and NumPy successfully.",
+    "`cargo +stable fmt --all --check` and `git diff --check` passed."
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3357"
+}
