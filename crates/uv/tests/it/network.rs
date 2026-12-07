@@ -9,7 +9,7 @@ use anyhow::Result;
 use assert_fs::fixture::{ChildPath, FileWriteStr, PathChild};
 use bytes::Bytes;
 use http::StatusCode;
-use http::header::{ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, RANGE};
+use http::header::{ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE};
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, StreamBody};
 use hyper::body::Frame;
@@ -1214,6 +1214,7 @@ enum RangeResponse {
     InvalidContentRange,
     ShortBody,
     Unsatisfiable,
+    ForbiddenWithProblemDetails,
 }
 
 #[derive(Default)]
@@ -1298,6 +1299,15 @@ fn wheel_response(
                         .status(StatusCode::RANGE_NOT_SATISFIABLE)
                         .header(CONTENT_RANGE, format!("bytes */{size}"))
                         .body(http_body_util::Empty::new().boxed());
+                }
+                RangeResponse::ForbiddenWithProblemDetails => {
+                    let problem_json = Bytes::from_static(
+                        br#"{"title":"Forbidden","status":403,"detail":"This file is blocked by policy."}"#,
+                    );
+                    return response
+                        .status(StatusCode::FORBIDDEN)
+                        .header(CONTENT_TYPE, "application/problem+json")
+                        .body(http_body_util::Full::new(problem_json).boxed());
                 }
             }
         }
@@ -1505,6 +1515,57 @@ fn direct_url_content_length_mismatch() -> Result<()> {
 #[test]
 fn direct_url_range_resume() -> Result<()> {
     assert_wheel_download(RangeResponse::Supported, 1, 3, 1)
+}
+
+/// A 403 on a resumed download omits the server's policy explanation (astral-sh/uv#23576).
+#[test]
+fn rfc9457_problem_details_range_resume() {
+    let context = uv_test::test_context!("3.12").with_fast_http_retry();
+    let wheel = Bytes::from(
+        context.read_bytes(
+            context
+                .workspace_root
+                .join("test/links/build_tag-1.0.0-1-py2.py3-none-any.whl"),
+        ),
+    );
+    let requests = Arc::new(DownloadRequests::default());
+    let server_requests = requests.clone();
+    let (server, _guard) = streaming_server(move |request| {
+        if request.uri().path() == "/simple/build-tag/" {
+            return hyper::Response::builder()
+                .header(CONTENT_TYPE, "text/html")
+                .body(
+                    http_body_util::Full::new(Bytes::from_static(
+                        br#"<a href="/build_tag-1.0.0-1-py2.py3-none-any.whl">build_tag-1.0.0-1-py2.py3-none-any.whl</a>"#,
+                    ))
+                    .boxed(),
+                );
+        }
+        wheel_response(
+            &request,
+            &wheel,
+            RangeResponse::ForbiddenWithProblemDetails,
+            1,
+            &server_requests,
+        )
+    });
+
+    uv_snapshot!(context.filters(), context
+        .pip_install()
+        .arg("build-tag")
+        .arg("--index-url")
+        .arg(format!("{server}/simple/"))
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .env(EnvVars::RUST_LOG, "warn"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    WARN Streaming failed for `build-tag==1.0.0`; downloading wheel to disk (I/O operation failed during extraction)
+    error: Failed to download `build-tag==1.0.0`
+      cause: HTTP status client error (403 Forbidden) for url (http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl)
+    ");
+    assert_eq!(requests.full.load(Ordering::Relaxed), 3);
+    assert_eq!(requests.resumed.load(Ordering::Relaxed), 1);
 }
 
 #[test]
