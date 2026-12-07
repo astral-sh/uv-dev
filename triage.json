@@ -1,0 +1,35 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 5836,
+        "title": "`uv sync` reports selecting incorrect arch for numpy wheel",
+        "url": "https://github.com/astral-sh/uv/issues/5836",
+        "state": "closed",
+        "reason": "Project `uv sync` selected an incompatible NumPy wheel for an isolated build and failed importing the same compiled module. This is the historical counterpart, not an open tracker for the tool preview."
+      },
+      {
+        "kind": "pull_request",
+        "number": 5845,
+        "title": "Avoid reusing incompatible distributions across lock and sync",
+        "url": "https://github.com/astral-sh/uv/pull/5845",
+        "state": "merged",
+        "reason": "Closed astral-sh/uv#5836 on August 7, 2024 by separating universal project lock state from platform-specific sync state. It explains how reusing that state can select a foreign wheel for a dependency shared by the runtime resolution and an isolated source build."
+      },
+      {
+        "kind": "pull_request",
+        "number": 18937,
+        "title": "Add a full \"lockfile\" to tool receipts",
+        "url": "https://github.com/astral-sh/uv/pull/18937",
+        "state": "merged",
+        "reason": "Introduced `tool-install-locks` on June 26, 2026, adding a universal solve followed by interpreter- and platform-specific installation. It establishes the preview-only path but does not track or fix this failure."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed-unmerged, and merged pull requests with the authenticated GitHub CLI. Literal searches covered the preview flag, NumExpr, the NumPy import error, the backend hook, and the reported wheel tags. Broader symptom searches covered wrong-platform wheels, isolated build requirements, and wheel compatibility; separate cause and fix searches covered universal resolution, resolver-state reuse, and changes around uv 0.13.9–0.13.13. Followed maintainer comments, linked fixes, and the preview implementation history. Ruled out astral-sh/uv#21608 and its proposed fixes astral-sh/uv#21653 and astral-sh/uv#22005, which address rejection of a valid wheel against the wrong hash. The foreign wheel in astral-sh/uv#15695 was downloaded for metadata only, and astral-sh/uv#9836 concerned interpreter caching under Rosetta."
+  },
+  "type": "bug",
+  "type_reason": "The reported fresh-cache comparison shows the preview installing a macOS wheel into a Linux build environment, while the non-preview install uses the manylinux wheel and succeeds. This is a recurrence of the failure class fixed for project sync, now on the tool-install preview path, not a duplicate of the closed project issue. The checkout shows that the preview's universal solve and isolated build can share an in-memory version index that is not keyed by platform tags. That supports the historical analogy, but the exact lookup in the reported run was not traced, and the reported versions do not establish when the preview path first became affected.",
+  "summary": "The wrong-platform isolated build failure previously fixed for project sync in astral-sh/uv#5836 and astral-sh/uv#5845 now appears on the tool-install preview path introduced by astral-sh/uv#18937. No open tracker or fix for this recurrence was found.",
+  "draft_response": "Your logs show that the macOS NumPy wheel was installed into the Linux build environment, not just read for metadata. This matches the failure we fixed for project sync in astral-sh/uv#5845, but it occurs on the tool-lock preview path. For now, omit `--preview-features tool-install-locks` if you don't need the tool lockfile. The next step is a fresh-cache regression test for a source distribution that needs the same platform-specific dependency at build time and at runtime."
+}
