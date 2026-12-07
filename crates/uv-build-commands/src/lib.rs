@@ -525,7 +525,17 @@ pub async fn build_frontend(
     }))
     .await;
 
-    let mut status = ExitStatus::Success;
+    let status = if results
+        .iter()
+        .any(|(_, result)| result.as_ref().is_err_and(|err| !err.is_user_failure()))
+    {
+        ExitStatus::Error
+    } else if results.iter().any(|(_, result)| result.is_err()) {
+        ExitStatus::Failure
+    } else {
+        ExitStatus::Success
+    };
+
     for (source, result) in results {
         match result {
             Ok(messages) => {
@@ -534,11 +544,6 @@ pub async fn build_frontend(
                 }
             }
             Err(err) => {
-                if !err.is_user_failure() {
-                    status = ExitStatus::Error;
-                } else if matches!(status, ExitStatus::Success) {
-                    status = ExitStatus::Failure;
-                }
                 let err = anyhow::Error::from(err).context(format!("Failed to build `{source}`"));
                 render_error(&err, printer)?;
             }
