@@ -8,21 +8,19 @@ Classification: enhancement
 
 The reporter requests adopting a reqsign release that supports rsa >=0.10 to clear RUSTSEC-2023-0071 / CVE-2023-49092 from uv's Rust dependency graph. They report scanner findings for uv 0.13.9 and main and identify cloud endpoint authentication as the relevant subsystem. No existing uv discussion was found that tracks this RSA upgrade.
 
-The checkout confirms rsa 0.9.10 through reqsign 0.20.7, including reqsign-core 3.3.2, reqsign-google 3.2.0, and reqsign-azure-storage 3.3.0. RustSec lists >=0.10.0 as patched. The upstream requirement upgrade, apache/reqsign#941, remains open with failing checks. Its diff changes the shared rsa requirement from 0.9.2 to 0.10.0 without implementation changes.
+The checkout still locks rsa 0.9.10 through reqsign 0.20.7, including reqsign-core 3.3.2, reqsign-google 3.2.0, and reqsign-azure-storage 3.3.0. RustSec lists >=0.10.0 as patched. Upstream support is now available: reqsign 0.21.0 was released on November 30, 2026, with an RSA 0.10 backend. uv's current reqsign 0.20 requirement excludes 0.21, so adoption requires a manifest and API update. Removal of rsa 0.9.x has not yet been verified in a resolved uv lockfile.
 
 Repository member woodruffw assesses exploitation through uv as unlikely, citing the distinction between decryption oracles and uv’s RSA signing paths, apparent signature blinding, and limited opportunity for an attacker to repeatedly trigger the operation. This is a qualified maintainer assessment, not an independently verified finding that uv is unaffected.
 
-The maintainer’s disposition is to receive the upgrade transitively when available, with no separate uv-side action considered actionable for this indirect dependency. woodruffw recommends reporting the scanner finding to a paid scanner vendor as a false positive; this recommendation reflects their exploitability assessment rather than new independent verification.
-
 ## Maintainer disposition
 
-woodruffw considers this indirect-dependency report not otherwise actionable on uv’s side and expects uv to receive the version bump transitively when available. They recommend that users of a paid security scanner report the finding to its vendor as a false positive. This is maintainer guidance on handling the report, not evidence that the dependency has already been upgraded or an independently confirmed non-applicability determination. No release date, issue-closure decision, or commitment to a special uv-side fix is stated.
+On November 17, 2026, before the compatible upstream release, woodruffw expected uv to receive the version bump through its dependency and saw no separate uv fix to pursue at that time. They advised users of paid security scanners to report the finding to their vendor as a false positive, based on their preliminary exploitability assessment. GitHub records astral-sh/uv#23279 as closed as not planned on November 17. The December 7 follow-up asks maintainers to reconsider it or include the migration in the next reqsign bump; the supplied discussion contains no decision on that request.
 
 Source: woodruffw, repository member, November 17, 2026; comment 6957093275 on astral-sh/uv#23279. https://github.com/astral-sh/uv/issues/23279#issuecomment-6957093275
 
 ## Classification
 
-This requests a dependency upgrade once upstream supports it, so enhancement fits. The affected dependency's presence and advisory are confirmed, but the inspected evidence does not establish a uv correctness defect or a reachable timing attack through uv. This classification does not treat the advisory as harmless. No equivalent uv tracker was found, and the historical JWT advisory and earlier reqsign updates concern different problems. There is no evidence of a previously fixed RSA problem returning.
+This requests a dependency upgrade, now possible with the upstream release, so enhancement fits. The affected dependency's presence and advisory are confirmed, but the inspected evidence does not establish a uv correctness defect or a reachable timing attack through uv. This classification does not treat the advisory as harmless. No equivalent uv tracker was found, and the historical JWT advisory and earlier reqsign updates concern different problems. There is no evidence of a previously fixed RSA problem returning.
 
 ## Maintainer assessment of exploitability
 
@@ -34,7 +32,7 @@ Source: woodruffw, repository member, November 17, 2026; comment 6957056349 on a
 
 ## Related
 
-- apache/reqsign#941 — open pull request, “build(deps): update rsa requirement from 0.9.2 to 0.10.0”. This is the exact upstream requirement upgrade needed for the requested dependency migration. Created November 16, 2026; it remains unmerged with failing build, check, and unit-test statuses. The only substantive comment is from this issue's reporter; the specific API incompatibility explanation has not been independently confirmed by a maintainer or by inspecting failure logs. This upstream change does not itself perform the uv dependency update.
+- apache/reqsign#941 — merged on November 20, 2026. This upstream pull request raised the RSA requirement from 0.9.2 to 0.10.0. The published reqsign 0.21.0 release and its backend dependency metadata establish that uv has an upstream version to migrate to.
 - astral-sh/uv#18287 — closed issue, “jsonwebtoken Rust crate (9.3.1) in Cargo.lock is affected by CVE-2026-25537”. Closest historical parallel: scanners detected a transitive cryptographic dependency through reqsign-google, and a major dependency update required upstream support. A maintainer explained that the JWT vulnerability affected decoding while uv's dependency used encoding. That conclusion applies to the JWT advisory and cannot establish the impact of this RSA advisory. It is not the same request.
 - astral-sh/uv#22925 — merged pull request, “Update Rust crate reqsign to v0.20.7”. Merged October 26, 2026; its release notes list the reqsign component versions now present in the checkout. It predates the reporter's claimed November RSA release and does not upgrade rsa to 0.10. It is historical dependency-update context, not an RSA fix or duplicate tracker.
 
@@ -43,8 +41,14 @@ Source: woodruffw, repository member, November 17, 2026; comment 6957056349 on a
 - `Cargo.toml:255` enables reqsign's AWS, Azure, Google, and default-context features. `Cargo.lock:3848` locks reqsign 0.20.7; entries beginning at lines 3899, 3931, and 3966 list rsa under the Azure, core, and Google components. `Cargo.lock:4156` locks rsa 0.9.10.
 - `crates/uv-auth/src/providers.rs:62` onward configures reqsign signers for UV_S3_ENDPOINT_URL, UV_GCS_ENDPOINT_URL, and UV_AZURE_ENDPOINT_URL. This supports the reported subsystem connection. It does not show that all three providers use RSA on every request or establish exploitability, key recovery, or the reporter's claim about every scanned binary.
 - The RustSec advisory at https://github.com/RustSec/advisory-db/blob/main/crates/rsa/RUSTSEC-2023-0071.md describes private-key recovery through timing side channels and lists >=0.10.0 as patched, citing constant-time mitigations and migration to crypto-bigint.
-- apache/reqsign#941 changes the shared requirement to rsa 0.10.0. Its status checks confirm failures, but their precise cause was not independently established. No compatible release was established by the inspected evidence. A GitHub release lookup for the RSA v0.10.0 tag returned 404, so the reporter's exact November 8 publication date was not independently verified; the patched-version statement is independently supported by RustSec.
+- The Apache reqsign 0.21.0 release notes document the move to a `CryptoProvider` selected through `Context`. The crates.io index confirms that `reqsign-core` 4.0.0 has no `rsa` dependency and that `reqsign-crypto-rustcrypto` 1.0.0 requires `rsa ^0.10.0` when its `rsa` feature is enabled. The published reqsign 0.21.0 source shows that the AWS, Google, and Azure `default_signer` constructors now take a `Context` argument.
 - The timeline for astral-sh/uv#18287 points to merged astral-sh/uv#17935 and closed alternative astral-sh/uv#18672. The latter repeats the JWT upgrade and contains a maintainer comment referring back to the decoding-versus-encoding explanation. These are historical JWT discussions, not an RSA fix.
+
+## Migration scope
+
+The checkout's workspace manifest specifies reqsign `0.20.0` with default features disabled. The 0.21 migration needs a manifest change and an explicit crypto provider. For the upstream default RustCrypto backend, enable `default-crypto` alongside `default-context` and the existing AWS, Azure, and Google features, and pass a context to the signer constructors.
+
+Direct Rust references in the checkout are confined to `crates/uv-auth/src/providers.rs` (the three provider constructors) and `crates/uv-auth/src/credentials.rs` (signing integration, test credential providers implementing `ProvideCredential`, and signer tests). Review both files for compatibility with reqsign 0.21; no migration was built or tested for this handoff.
 
 ## Search scope and excluded candidates
 
@@ -56,4 +60,4 @@ astral-sh/uv#22906 was inspected and ruled out as the same request: its reqsign-
 
 ## Next step
 
-Follow the maintainer’s disposition: await the transitive upgrade through a compatible reqsign release rather than treating this report as requiring a separate uv-side fix. When that update becomes available, verify that the resolved lockfile no longer contains rsa 0.9.x. For users of a paid scanner, the maintainer recommends reporting the finding to the vendor as a false positive, citing the signing-path assessment above. If further exploitability investigation is needed, check the maintainer’s stated assumptions about the RSA signing and blinding paths and whether an attacker can repeatedly trigger observable private-key operations. Keep that assessment separate from the dependency inventory. No uv release date or definitive exploitability determination is established here; the maintainer’s current assessment is that exploitation through uv is unlikely.
+Maintainers can now evaluate adopting reqsign 0.21 as part of the next dependency bump. If adopted, verify the AWS, Azure, and Google signing paths and confirm that the resolved lockfile contains no rsa 0.9.x. The release does not change the earlier, qualified assessment of exploitability in uv or establish when uv will adopt it.
