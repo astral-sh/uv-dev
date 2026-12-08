@@ -928,6 +928,9 @@ fn metadata_free_local_supplied_requirement() -> Result<()> {
     Ok(())
 }
 
+/// Resolution uses the supplied dependency metadata. Lock validation reads the project's
+/// empty requirements, so it reports `leaf` as removed even without a manifest edit.
+/// The diagnostic should identify the local requirement without exposing its query.
 #[cfg(unix)]
 #[test]
 fn supplied_local_requirement_removed_from_lock() -> Result<()> {
