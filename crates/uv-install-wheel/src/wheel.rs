@@ -917,7 +917,7 @@ fn remove_requested_entries(record: &mut Vec<RecordEntry>, site_packages: &Path,
     });
 }
 
-/// Adds `INSTALLER`, `REQUESTED` and `direct_url.json` to the .dist-info dir
+/// Write installer metadata to the wheel's `.dist-info` directory and update its `RECORD` entries.
 pub(crate) fn write_installer_metadata<Cache: serde::Serialize, Build: serde::Serialize>(
     site_packages: &Path,
     dist_info_prefix: &str,
