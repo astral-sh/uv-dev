@@ -5,7 +5,7 @@ use uv_fs::PortablePathBuf;
 use uv_git_types::{GitOid, GitReference, GitUrl};
 use uv_normalize::{ExtraName, GroupName, PackageName};
 use uv_pep440::VersionSpecifiers;
-use uv_pypi_types::VerbatimParsedUrl;
+use uv_pypi_types::{ConflictItem, ConflictKind, VerbatimParsedUrl};
 use uv_redacted::ReportUrl;
 
 use crate::{Requirement, RequirementSource};
@@ -23,6 +23,40 @@ pub struct RequirementReport {
     source: RequirementSourceReport,
 }
 
+/// The project, extra, or group that activates a registry source.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+enum RegistryScope {
+    Project {
+        package: PackageName,
+    },
+    Extra {
+        package: PackageName,
+        extra: ExtraName,
+    },
+    Group {
+        package: PackageName,
+        group: GroupName,
+    },
+}
+
+impl From<&ConflictItem> for RegistryScope {
+    fn from(item: &ConflictItem) -> Self {
+        let package = item.package().clone();
+        match item.kind() {
+            ConflictKind::Project => Self::Project { package },
+            ConflictKind::Extra(extra) => Self::Extra {
+                package,
+                extra: extra.clone(),
+            },
+            ConflictKind::Group(group) => Self::Group {
+                package,
+                group: group.clone(),
+            },
+        }
+    }
+}
+
 impl From<&uv_pep508::Requirement<VerbatimParsedUrl>> for RequirementReport {
     fn from(requirement: &uv_pep508::Requirement<VerbatimParsedUrl>) -> Self {
         Self::from(&Requirement::from(requirement.clone()))
@@ -38,10 +72,13 @@ impl From<&Requirement> for RequirementReport {
             marker: requirement.marker.try_to_string(),
             source: match &requirement.source {
                 RequirementSource::Registry {
-                    specifier, index, ..
+                    specifier,
+                    index,
+                    conflict,
                 } => RequirementSourceReport::Registry {
                     specifier: specifier.clone(),
                     index: index.as_ref().map(|index| index.url.url().to_report_url()),
+                    scope: conflict.as_ref().map(RegistryScope::from),
                 },
                 RequirementSource::Url {
                     location,
@@ -82,6 +119,8 @@ enum RequirementSourceReport {
         specifier: VersionSpecifiers,
         #[serde(skip_serializing_if = "Option::is_none")]
         index: Option<ReportUrl>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        scope: Option<RegistryScope>,
     },
     Url {
         url: ReportUrl,

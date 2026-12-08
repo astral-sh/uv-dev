@@ -431,6 +431,98 @@ fn lock_json_actions() -> Result<()> {
     Ok(())
 }
 
+/// Removing an extra's index scope changes the source even when the marker and index are unchanged.
+#[test]
+fn lock_json_registry_scope_change() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let index = context.temp_dir.child("index");
+    index.create_dir_all()?;
+    let wheel = "ok-1.0.0-py3-none-any.whl";
+    fs_err::copy(
+        context.workspace_root.join("test/links").join(wheel),
+        index.child(wheel),
+    )?;
+    let manifest = context.temp_dir.child("pyproject.toml");
+    let project = indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [project.optional-dependencies]
+        legacy = ["ok"]
+
+        [tool.uv.sources]
+        ok = { index = "local", extra = "legacy" }
+
+        [[tool.uv.index]]
+        name = "local"
+        format = "flat"
+        url = "./index"
+        explicit = true
+    "#};
+    manifest.write_str(project)?;
+    context.lock().arg("--offline").assert().success();
+
+    manifest.write_str(&project.replace(r#", extra = "legacy""#, ""))?;
+    uv_snapshot!(context.filters(), context.lock().args([
+        "--check", "--offline", "--output-format", "json", "--preview-features", "json-output",
+    ]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {
+      "schema": {
+        "version": "preview"
+      },
+      "path": "[TEMP_DIR]/uv.lock",
+      "status": {
+        "kind": "stale",
+        "reason": {
+          "kind": "package-requirements-changed",
+          "package": "project",
+          "expected": [
+            {
+              "name": "ok",
+              "marker": "extra == 'legacy'",
+              "source": {
+                "kind": "registry",
+                "specifier": "",
+                "index": "file://[TEMP_DIR]/index"
+              }
+            }
+          ],
+          "actual": [
+            {
+              "name": "ok",
+              "marker": "extra == 'legacy'",
+              "source": {
+                "kind": "registry",
+                "specifier": "",
+                "index": "file://[TEMP_DIR]/index",
+                "scope": {
+                  "package": "project",
+                  "extra": "legacy"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "action": "check",
+      "dry_run": false
+    }
+
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Requirements for `project==0.1.0` differ; changed: ok (index: file://[TEMP_DIR]/index) ; extra == 'legacy'
+
+    hint: To update the lockfile, run `uv lock`.
+    "#);
+
+    Ok(())
+}
+
 #[test]
 fn lock_check_json_cutoff() -> Result<()> {
     let context = uv_test::test_context!("3.12");
