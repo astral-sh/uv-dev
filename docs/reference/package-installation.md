@@ -1,4 +1,4 @@
-# The package installer
+# Package installation
 
 ## Installer metadata
 
