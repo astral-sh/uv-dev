@@ -1671,7 +1671,7 @@ async fn dry_run_mixed_failures() -> anyhow::Result<()> {
 /// Quiet mode reports each failed index check with its cause.
 #[tokio::test]
 async fn dry_run_index_failures() {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .respond_with(ResponseTemplate::new(503))

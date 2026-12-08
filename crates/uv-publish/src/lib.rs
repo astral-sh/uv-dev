@@ -147,7 +147,7 @@ pub enum PublishPrepareError {
 
 impl PublishPrepareError {
     /// Whether preparation failed because the distribution or its attestation is invalid.
-    pub fn is_validation_failure(&self) -> bool {
+    fn is_validation_failure(&self) -> bool {
         match self {
             Self::Metadata23(_)
             | Self::InvalidExtension(_)
