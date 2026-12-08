@@ -497,7 +497,8 @@ mod tests {
             .tempdir()?;
         let url = uv_redacted::SafeUrl::from_file_path(directory.path()).unwrap();
         let literal = format!("demo @ {url}");
-        let declaration = literal.replace("%3F", "?");
+        let prefix = url.as_str().strip_suffix("%3Fflavor=one.two").unwrap();
+        let declaration = format!("demo @ {prefix}?flavor=one.two");
         let mut metadata = ResolutionMetadata::parse_metadata(
             format!(
                 "Metadata-Version: 2.3\nName: parent\nVersion: 1\nRequires-Dist: other\nRequires-Dist: {declaration}\n"
@@ -517,16 +518,27 @@ mod tests {
                 .to_string()
         };
         let message = error(&cached);
-        assert!(message.contains("supported file extension"));
-        assert!(message.contains(declaration.split_once('?').unwrap().0));
-        assert!(!message.contains("one.two"));
+        // Replace only the temporary directory and its part of the underline.
+        let location = "file:///demo";
+        let displayed = message.replace(prefix, location).replacen(
+            &"^".repeat(prefix.len()),
+            &"^".repeat(location.len()),
+            1,
+        );
+        insta::assert_snapshot!(displayed, @"
+        Expected path (`file:///demo?**************`) to end in a supported file extension: `.whl`, `.tar.gz`, `.zip`, `.tar.bz2`, `.tar.lz`, `.tar.lzma`, `.tar.xz`, `.tar.zst`, `.tar`, `.tbz`, `.tgz`, `.tlz`, or `.txz`
+        demo @ file:///demo?**************
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        ");
         let archived = rkyv::from_bytes::<ResolutionMetadata, rkyv::rancor::BoxedError>(&archived)
             .unwrap_err();
         assert_eq!(archived.to_string(), message);
         assert!(error(&ordinary).contains(&literal));
-        let message = error(&legacy);
-        assert!(message.contains("demo @ file:///***"));
-        assert!(!message.contains("one.two"));
+        insta::assert_snapshot!(error(&legacy), @"
+        Expected path (`file:///***`) to end in a supported file extension: `.whl`, `.tar.gz`, `.zip`, `.tar.bz2`, `.tar.lz`, `.tar.lzma`, `.tar.xz`, `.tar.zst`, `.tar`, `.tbz`, `.tgz`, `.tlz`, or `.txz`
+        demo @ file:///***
+               ^^^^^^^^^^^
+        ");
         Ok(())
     }
 
