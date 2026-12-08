@@ -63,7 +63,7 @@ impl Resolution {
     }
 
     /// Return the names of distributions that are direct dependencies of the resolution root.
-    pub fn requested_packages(&self) -> FxHashSet<PackageName> {
+    pub fn requested_packages(&self) -> FxHashSet<&PackageName> {
         let Some(root) = self
             .graph
             .node_indices()
@@ -74,7 +74,7 @@ impl Resolution {
         self.graph
             .neighbors(root)
             .filter_map(|index| match &self.graph[index] {
-                Node::Dist { dist, .. } => Some(dist.name().clone()),
+                Node::Dist { dist, .. } => Some(dist.name()),
                 Node::Root | Node::Excluded { .. } => None,
             })
             .collect()

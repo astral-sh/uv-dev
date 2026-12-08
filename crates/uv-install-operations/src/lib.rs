@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
 use owo_colors::OwoColorize;
+use rustc_hash::FxHashSet;
 use tracing::debug;
 use uv_cache::Cache;
 use uv_client::RegistryClient;
@@ -213,6 +214,13 @@ pub enum BytecodeCompilation {
     Installed,
 }
 
+/// Which installed distributions receive a `REQUESTED` file.
+#[derive(Debug, Clone, Copy)]
+pub enum RequestedPackages {
+    All,
+    Direct,
+}
+
 /// An installation plan and the time required to create it.
 pub struct InstallationPlan {
     plan: Plan,
@@ -335,6 +343,7 @@ pub async fn install(
     venv: &PythonEnvironment,
     logger: Box<dyn InstallLogger>,
     installer_metadata: bool,
+    requested: RequestedPackages,
     dry_run: DryRun,
     printer: Printer,
     preview: Preview,
@@ -372,6 +381,7 @@ pub async fn install(
         venv,
         logger,
         installer_metadata,
+        requested,
         dry_run,
         printer,
         preview,
@@ -398,6 +408,7 @@ impl InstallationPlan {
         venv: &PythonEnvironment,
         logger: Box<dyn InstallLogger>,
         installer_metadata: bool,
+        requested: RequestedPackages,
         dry_run: DryRun,
         printer: Printer,
         preview: Preview,
@@ -451,6 +462,11 @@ impl InstallationPlan {
         }
         .partition(|name| build_dispatch.build_isolation().is_isolated(Some(name)));
 
+        let requested = match requested {
+            RequestedPackages::All => None,
+            RequestedPackages::Direct => Some(resolution.requested_packages()),
+        };
+
         let has_isolated_phase = !isolated_phase.is_empty();
         let has_shared_phase = !shared_phase.is_empty();
 
@@ -475,6 +491,7 @@ impl InstallationPlan {
                 venv,
                 logger.as_ref(),
                 installer_metadata,
+                requested.as_ref(),
                 printer,
                 preview,
             )
@@ -504,6 +521,7 @@ impl InstallationPlan {
                 venv,
                 logger.as_ref(),
                 installer_metadata,
+                requested.as_ref(),
                 printer,
                 preview,
             )
@@ -685,6 +703,7 @@ async fn execute_plan(
     venv: &PythonEnvironment,
     logger: &dyn InstallLogger,
     installer_metadata: bool,
+    requested: Option<&FxHashSet<&PackageName>>,
     printer: Printer,
     preview: Preview,
 ) -> Result<(Vec<CachedDist>, Vec<InstalledDist>), Error> {
@@ -784,7 +803,7 @@ async fn execute_plan(
             // This technically can block the runtime, but we are on the main thread and
             // have no other running tasks at this point, so this lets us avoid spawning a blocking
             // task.
-            .install_blocking(installs, resolution)?;
+            .install_blocking(installs, requested)?;
 
         logger.on_install(installs.len(), start, printer, DryRun::Disabled)?;
     }

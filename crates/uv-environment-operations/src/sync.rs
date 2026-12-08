@@ -12,7 +12,7 @@ use uv_distribution::LoweredExtraBuildDependencies;
 use uv_distribution_types::{Dist, Resolution, ResolvedDist, SourceDist};
 use uv_install_operations::editable::apply_editable_mode;
 use uv_install_operations::loggers::InstallLogger;
-use uv_install_operations::{BytecodeCompilation, Changelog, InstallationPlan};
+use uv_install_operations::{BytecodeCompilation, Changelog, InstallationPlan, RequestedPackages};
 use uv_installer::{InstallationStrategy, SitePackages};
 use uv_lock::Installable;
 use uv_pep508::{MarkerTree, VersionOrUrl};
@@ -358,6 +358,7 @@ pub async fn sync_from_lock(
             venv,
             logger,
             installer_metadata,
+            RequestedPackages::All,
             dry_run,
             printer,
             preview,

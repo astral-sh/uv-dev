@@ -49,8 +49,8 @@ use uv_workspace::{ProjectEnvironmentSelection, Workspace, WorkspaceCache};
 
 use crate::install_target::{InstallTarget, PackageSelection};
 use uv_command_support::{Printer, conjunction};
-use uv_install_operations::Changelog;
 use uv_install_operations::loggers::InstallLogger;
+use uv_install_operations::{Changelog, RequestedPackages};
 use uv_python_discovery::CompatibleProjectPython;
 use uv_python_discovery::EnvironmentIncompatibilityError;
 use uv_python_discovery::EnvironmentKind;
@@ -1871,6 +1871,7 @@ pub async fn sync_environment(
         &venv,
         logger,
         installer_metadata,
+        RequestedPackages::All,
         dry_run,
         printer,
         preview,
@@ -2159,6 +2160,7 @@ pub async fn update_environment(
         &venv,
         install,
         installer_metadata,
+        RequestedPackages::All,
         dry_run,
         printer,
         preview,

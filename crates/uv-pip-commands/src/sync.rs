@@ -50,8 +50,8 @@ use crate::pylock::{read_pylock_toml, resolve_pylock_toml};
 use crate::reporters::report_target_environment;
 use crate::resolve_build_hash_checking;
 use uv_command_support::{ExitStatus, Printer, UvError};
-use uv_install_operations::Changelog;
 use uv_install_operations::loggers::DefaultInstallLogger;
+use uv_install_operations::{Changelog, RequestedPackages};
 use uv_python_discovery::PythonDownloadReporter;
 use uv_python_discovery::report_interpreter;
 use uv_resolve_operations::loggers::DefaultResolveLogger;
@@ -525,6 +525,7 @@ pub async fn pip_sync(
         &environment,
         Box::new(DefaultInstallLogger),
         installer_metadata,
+        RequestedPackages::Direct,
         dry_run,
         printer,
         preview,

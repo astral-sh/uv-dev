@@ -30,7 +30,7 @@ $ uv pip show numpy
 
 Multiple packages can be inspected at once.
 
-To check whether uv installed a package as an explicit requirement, look for `REQUESTED` in its
+To check whether `uv pip` installed a package as an explicit requirement, look for `REQUESTED` in its
 `.dist-info` directory.
 
 ```console
