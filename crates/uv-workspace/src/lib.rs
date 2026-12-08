@@ -2,7 +2,7 @@ pub use diagnostics::diagnostic_for_error;
 pub use marker_replacement::{MarkerLabel, MarkerReplacement};
 pub use workspace::{
     DefaultGroupsError, DiscoveryOptions, Editability, MemberDiscovery,
-    ProjectEnvironmentSelection, ProjectWorkspace, RequiresPythonDeclaration,
+    ProjectEnvironmentSelection, ProjectWorkspace, ReferencedMember, RequiresPythonDeclaration,
     RequiresPythonSources, VirtualProject, Workspace, WorkspaceCache, WorkspaceError,
     WorkspaceErrorKind, WorkspaceMember, read_manifest,
 };

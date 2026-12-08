@@ -16,6 +16,7 @@ use glob::{MatchOptions, Pattern, PatternError, glob};
 use itertools::Itertools;
 use rustc_hash::FxHashMap;
 use rustc_hash::{FxHashSet, FxHasher};
+use tokio::sync::OnceCell;
 use tracing::{debug, trace, warn};
 
 use uv_cache::Cache;
@@ -180,6 +181,20 @@ pub struct WorkspaceCache {
     discoveries: Arc<WorkspaceDiscoveries>,
 }
 
+/// The metadata needed to lower a path reference to a member of another workspace.
+pub enum ReferencedMember {
+    Found {
+        root: PathBuf,
+        is_package: bool,
+    },
+    Missing,
+    NotRoot {
+        path: RejectedPath,
+        root: RejectedPath,
+    },
+}
+
+type ReferencedWorkspace = Arc<OnceCell<Arc<Workspace>>>;
 type WorkspacePaths = FxOnceMap<PathBuf, CachedWorkspaceResult>;
 
 /// Each distinct directory declaration can produce different labels for the same files.
@@ -191,6 +206,10 @@ struct WorkspaceDiscoveries {
     collected_origins: OnceLock<Mutex<DirectoryOrigins>>,
     paths: WorkspacePaths,
     directories: Mutex<FxHashMap<Arc<DirectoryOrigin>, Arc<DirectoryWorkspaces>>>,
+    /// Successful external lookups supply member paths and package flags.
+    references: Mutex<FxHashMap<PathBuf, ReferencedWorkspace>>,
+    /// Additional names concealed by the dependency that referenced this workspace.
+    referrer: Option<Arc<DirectoryOrigin>>,
 }
 
 #[derive(Debug)]
@@ -253,6 +272,69 @@ impl WorkspaceCache {
             }
             _ => self.for_metadata(source.source_tree(), source.directory_origin()),
         }
+    }
+
+    /// Discover a referenced workspace in the context of its referring dependency.
+    /// All callers can reuse a successful member lookup's paths and package flags.
+    /// Failures identify the source files using each caller's declarations.
+    pub async fn referenced_member(
+        &self,
+        path: &Path,
+        name: &PackageName,
+        cache: &Cache,
+    ) -> Result<ReferencedMember, WorkspaceError> {
+        let discover = async || {
+            let discovery = self.for_reference();
+            Workspace::discover(path, &DiscoveryOptions::default(), cache, &discovery).await
+        };
+        let workspace = if self.metadata_origin.is_some() {
+            let reference = self
+                .discoveries
+                .references
+                .lock()
+                .unwrap()
+                .entry(path.to_owned())
+                .or_default()
+                .clone();
+            reference.get_or_try_init(discover).await?.clone()
+        } else {
+            discover().await?
+        };
+        if workspace.install_path() != path {
+            let discovery = self.for_reference();
+            return Ok(ReferencedMember::NotRoot {
+                path: discovery.rejected_path(path),
+                root: discovery.rejected_path(workspace.install_path()),
+            });
+        }
+        Ok(match workspace.packages().get(name) {
+            Some(member) => ReferencedMember::Found {
+                root: member.root().to_owned(),
+                is_package: member.pyproject_toml().is_package(false),
+            },
+            None => ReferencedMember::Missing,
+        })
+    }
+
+    fn for_reference(&self) -> Cow<'_, Self> {
+        let Some(referrer) = &self.metadata_origin else {
+            return Cow::Borrowed(self);
+        };
+        let discovery = Self {
+            previous: self.previous.clone(),
+            discoveries: Arc::new(WorkspaceDiscoveries {
+                member_origins: self.directory_origins(),
+                referrer: Some(referrer.clone()),
+                ..WorkspaceDiscoveries::default()
+            }),
+            directory: None,
+            metadata_origin: None,
+        };
+        Cow::Owned(
+            discovery
+                .with_directory_origin(self.directory_origin().cloned())
+                .into_owned(),
+        )
     }
 
     /// Lower a source's requirements with the components its referrers conceal.
@@ -400,8 +482,18 @@ impl WorkspaceCache {
     }
 
     fn manifest_origin(&self, path: &Path) -> Option<Arc<DirectoryOrigin>> {
-        self.registered_origin(path, self.directory_origin())
-            .or_else(|| self.directory_origin().cloned())
+        let declared = self
+            .registered_origin(path, self.directory_origin())
+            .or_else(|| self.directory_origin().cloned());
+        let repeated = self
+            .discoveries
+            .referrer
+            .as_ref()
+            .and_then(|origin| origin.location_for(path));
+        match (declared, repeated) {
+            (Some(declared), Some(repeated)) => Some(declared.closest_for(path, &repeated)),
+            (declared, repeated) => declared.or(repeated),
+        }
     }
 
     fn registered_origin(
@@ -550,6 +642,15 @@ impl WorkspaceCache {
                 }
             }
         };
+        self.discoveries
+            .references
+            .lock()
+            .unwrap()
+            .retain(|_, reference| {
+                reference
+                    .get()
+                    .is_some_and(|cached| cached.install_path() != workspace.install_path())
+            });
         invalidate(&self.discoveries.paths);
         for directory in self.discoveries.directories.lock().unwrap().values() {
             invalidate(&directory.paths);
@@ -3367,7 +3468,29 @@ mod tests {
         let again = discover(url.directory_origin()).await?;
         assert!(Arc::ptr_eq(&declared, &again));
 
+        let name = PackageName::from_str("example")?;
+        let referring = WorkspaceCache {
+            metadata_origin: url.directory_origin(),
+            ..discoveries.clone()
+        };
+        for caller in [&discoveries, &referring] {
+            assert!(matches!(
+                caller.referenced_member(path.path(), &name, &cache).await?,
+                super::ReferencedMember::Found { .. }
+            ));
+        }
+
         discoveries.invalidate_workspace(&plain);
+        assert_eq!(Arc::strong_count(&plain), 1);
+        path.child("pyproject.toml")
+            .write_str("[project]\nname = 'replacement'\nversion = '1'\n")?;
+        for caller in [&referring, &discoveries] {
+            assert!(matches!(
+                caller.referenced_member(path.path(), &name, &cache).await?,
+                super::ReferencedMember::Missing
+            ));
+        }
+
         let reread = discover(url.directory_origin()).await?;
         assert!(!Arc::ptr_eq(&declared, &reread));
         Ok(())
