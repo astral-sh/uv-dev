@@ -50,7 +50,8 @@ use uv_macros::DebugNoInline;
 use uv_normalize::{DEV_DEPENDENCIES, DefaultGroups, ExtraName, GroupName, PackageName};
 use uv_pep440::{Version, VersionSpecifiers};
 use uv_pep508::{
-    MarkerEnvironment, MarkerTree, Scheme, VerbatimUrl, VerbatimUrlError, split_scheme,
+    DirectoryOrigin, DirectoryOrigins, MarkerEnvironment, MarkerTree, RejectedPath, Scheme,
+    VerbatimUrl, VerbatimUrlError, split_scheme,
 };
 use uv_platform_tags::{
     AbiTag, IncompatibleTag, LanguageTag, PlatformTag, TagCompatibility, TagPriority, Tags,
@@ -69,7 +70,7 @@ use uv_small_str::SmallString;
 use uv_types::{BuildContext, HashStrategy};
 use uv_warnings::{warn_user_once, warn_user_once_with_chain};
 use uv_workspace::dependency_groups::{DependencyGroupError, FlatDependencyGroups};
-use uv_workspace::{Editability, WorkspaceMember};
+use uv_workspace::{Editability, WorkspaceCache, WorkspaceMember};
 
 pub use crate::lock::deserialize::Error as CanonicalLockError;
 pub use crate::lock::export::RequirementsTxtExport;
@@ -4072,6 +4073,7 @@ impl Lock {
         remotes: &mut Option<BTreeSet<UrlString>>,
         locals: &mut Option<BTreeSet<Box<Path>>>,
         root: &Path,
+        origins: Option<&DirectoryOrigins>,
         allow_missing_package_metadata: bool,
     ) -> Result<LockSatisfaction, LockError> {
         let missing_metadata = allow_missing_package_metadata && !package.has_metadata();
@@ -4086,7 +4088,7 @@ impl Lock {
             })
             .collect::<Vec<_>>();
 
-        let normalizer = RequirementNormalizer::new(root, &self.requires_python);
+        let normalizer = RequirementNormalizer::new(root, &self.requires_python, origins);
 
         // Dynamic metadata may contain flattened recursive extras.
         let flattened = if package.is_dynamic() || missing_metadata {
@@ -4343,6 +4345,55 @@ impl Lock {
         }
     }
 
+    /// Register local dependencies that repeat protected components of workspace members.
+    /// A shorter chain can reach a shared dependency before the manifests connecting
+    /// it to another member are read. A lock provides all the referring chains.
+    fn register_member_dependencies(
+        &self,
+        root: &Path,
+        members: &BTreeMap<PackageName, WorkspaceMember>,
+        cache: &WorkspaceCache,
+    ) {
+        let Some(origins) = cache.directory_origins() else {
+            return;
+        };
+        for (name, &index) in &self.workspace_members {
+            let Some(path) = self.package(index).id.source.local_path() else {
+                continue;
+            };
+            // A member can move, with a different member now at its recorded location.
+            let recorded = normalize_path(root.join(path));
+            let moved = members
+                .get(name)
+                .map(|member| member.root().as_path())
+                .filter(|&path| path != recorded);
+            let Some(origin) = std::iter::once(recorded.as_ref())
+                .chain(moved)
+                .filter_map(|path| origins.member_with_scoped_components(path))
+                .cloned()
+                .reduce(|previous, current| previous.closest_for(&recorded, &current))
+            else {
+                continue;
+            };
+
+            let mut seen = FxHashSet::default();
+            let mut stack = vec![index];
+            seen.insert(index);
+            while let Some(index) = stack.pop() {
+                let package = self.package(index);
+                let Some(path) = package.id.source.local_path() else {
+                    continue;
+                };
+                cache.add_referrer(&normalize_path(root.join(path)), &origin);
+                for dependency in package.all_dependencies() {
+                    if seen.insert(dependency.index) {
+                        stack.push(dependency.index);
+                    }
+                }
+            }
+        }
+    }
+
     /// Check whether the lock matches the project structure, requirements and configuration.
     #[instrument(skip_all)]
     pub async fn satisfies<Context: BuildContext>(
@@ -4494,7 +4545,10 @@ impl Lock {
             }
         }
 
-        let normalizer = RequirementNormalizer::new(root, &self.requires_python);
+        self.register_member_dependencies(root, packages, database.workspace_cache());
+
+        let origins = database.workspace_cache().directory_origins();
+        let normalizer = RequirementNormalizer::new(root, &self.requires_python, origins.as_ref());
 
         // Validate that the lockfile was generated with equivalent requirements.
         {
@@ -4593,11 +4647,7 @@ impl Lock {
         {
             let normalize_build_constraint = |constraint: NameRequirementSpecification| {
                 Ok::<_, LockError>(NameRequirementSpecification {
-                    requirement: normalize_requirement(
-                        constraint.requirement,
-                        root,
-                        &self.requires_python,
-                    )?,
+                    requirement: normalizer.declaration(constraint.requirement)?,
                     hashes: constraint.hashes,
                 })
             };
@@ -4990,6 +5040,7 @@ impl Lock {
                             &mut remotes,
                             &mut locals,
                             root,
+                            database.workspace_cache().directory_origins().as_ref(),
                             allow_missing_package_metadata,
                         )? {
                             return Ok(LockSatisfaction::Mismatch(mismatch));
@@ -5059,6 +5110,7 @@ impl Lock {
                         &mut remotes,
                         &mut locals,
                         root,
+                        database.workspace_cache().directory_origins().as_ref(),
                         allow_missing_package_metadata,
                     )? {
                         return Ok(LockSatisfaction::Mismatch(mismatch));
@@ -5094,9 +5146,14 @@ impl Lock {
                     metadata,
                     ..
                 }| {
+                    let label = std::fmt::from_fn(|f| {
+                        let location = package.protected_location(root, database.workspace_cache().directory_origins().as_ref());
+                        package.id.fmt_with_location(f, location.as_deref())
+                    });
+
                     // Validate that the package is still dynamic.
                     if !metadata.dynamic {
-                        debug!("Static `requires-dist` for `{}` is out-of-date; falling back to distribution database", package.id);
+                        debug!("Static `requires-dist` for `{label}` is out-of-date; falling back to distribution database");
                         return false;
                     }
 
@@ -5106,9 +5163,9 @@ impl Lock {
                         package,
                         allow_missing_package_metadata,
                     ) {
-                        debug!("Static `provides-extra` for `{}` is up-to-date", package.id);
+                        debug!("Static `provides-extra` for `{label}` is up-to-date");
                     } else {
-                        debug!("Static `provides-extra` for `{}` is out-of-date; falling back to distribution database", package.id);
+                        debug!("Static `provides-extra` for `{label}` is out-of-date; falling back to distribution database");
                         return false;
                     }
 
@@ -5126,17 +5183,18 @@ impl Lock {
                         &mut remotes,
                         &mut locals,
                         root,
+                        database.workspace_cache().directory_origins().as_ref(),
                         allow_missing_package_metadata,
                     ) {
                         Ok(LockSatisfaction::Satisfied) => {
-                            debug!("Static `requires-dist` for `{}` is up-to-date", package.id);
+                            debug!("Static `requires-dist` for `{label}` is up-to-date");
                         },
                         Ok(LockSatisfaction::Mismatch(_)) => {
-                            debug!("Static `requires-dist` for `{}` is out-of-date; falling back to distribution database", package.id);
+                            debug!("Static `requires-dist` for `{label}` is out-of-date; falling back to distribution database");
                             return false;
                         },
                         Err(..) => {
-                            debug!("Static `requires-dist` for `{}` is invalid; falling back to distribution database", package.id);
+                            debug!("Static `requires-dist` for `{label}` is invalid; falling back to distribution database");
                             return false;
                         },
                     }
@@ -5192,6 +5250,7 @@ impl Lock {
                         &mut remotes,
                         &mut locals,
                         root,
+                        database.workspace_cache().directory_origins().as_ref(),
                         allow_missing_package_metadata,
                     )? {
                         return Ok(LockSatisfaction::Mismatch(mismatch));
@@ -5380,7 +5439,8 @@ impl Lock {
                 continue;
             }
 
-            let mut requirement = normalize_requirement(requirement, root, &self.requires_python)?;
+            let mut requirement =
+                normalize_requirement(requirement, root, &self.requires_python, None)?;
             requirement.marker = requirement_marker.only_extras();
             pending_sources.push(requirement.clone());
             source_requirements.insert(requirement);
@@ -5862,6 +5922,7 @@ impl Lock {
                 requirement.clone().into_owned(),
                 root,
                 &self.requires_python,
+                None,
             )?;
             if !self.source_is_reachable(&requirement, &reachability.package_markers, root)? {
                 continue;
@@ -6132,6 +6193,7 @@ impl Lock {
             build_options,
             markers,
             first_party,
+            database.workspace_cache().directory_origins().as_ref(),
         )?;
         let locked_hashes = match (&package.id.source, &dist) {
             (Source::Direct(..) | Source::Path(_), Dist::Source(_)) if !hashes.is_empty() => {
@@ -6152,7 +6214,10 @@ impl Lock {
         }) && locked_hashes.is_none_or(|validation| {
             ArchiveHashPolicy::from(validation).matches(archive.hashes.as_slice())
         }) {
-            return Ok(archive.metadata.clone());
+            return Ok(archive
+                .metadata
+                .clone()
+                .with_requirement_origins(&database.workspace_cache().for_distribution(&dist)));
         }
 
         let metadata_hashes = if let Some(validation) = locked_hashes {
@@ -6167,7 +6232,11 @@ impl Lock {
             .get_or_build_wheel_metadata(&dist, metadata_hashes)
             .await
             .map_err(|err| LockErrorKind::Resolution {
-                id: package.id.clone(),
+                id: RejectedPackage::new(
+                    package,
+                    root,
+                    database.workspace_cache().directory_origins().as_ref(),
+                ),
                 err,
             })?;
         let metadata = archive.metadata.clone();
@@ -6183,12 +6252,20 @@ impl Lock {
     ) -> Result<Option<SourceTreeRequiresDist>, LockError> {
         let parent = root.join(source_tree);
         let path = parent.join("pyproject.toml");
-        match fs_err::tokio::read_to_string(&path).await {
+        let origin = database
+            .workspace_cache()
+            .directory_origins()
+            .and_then(|origins| origins.find(&path));
+        let origin = origin.as_deref();
+        match uv_workspace::read_manifest(&path, origin).await {
             Ok(contents) => {
-                let pyproject_toml = PyProjectToml::from_toml(&contents, path.user_display())
-                    .map_err(|err| LockErrorKind::InvalidPyprojectToml {
-                        path: path.clone(),
-                        err,
+                let source = DirectoryOrigin::label_or(origin, &path, path.user_display());
+                let pyproject_toml =
+                    PyProjectToml::from_toml(&contents, source).map_err(|err| {
+                        LockErrorKind::InvalidPyprojectToml {
+                            path: RejectedPath::with_origin(&path, origin),
+                            err,
+                        }
                     })?;
                 let version = pyproject_toml
                     .project
@@ -6202,7 +6279,7 @@ impl Lock {
                     ) => None,
                     Err(err) => {
                         return Err(LockErrorKind::InvalidPyprojectToml {
-                            path: path.clone(),
+                            path: RejectedPath::with_origin(&path, origin),
                             err,
                         }
                         .into());
@@ -6212,7 +6289,11 @@ impl Lock {
                     .requires_dist(&parent, &pyproject_toml)
                     .await
                     .map_err(|err| LockErrorKind::Resolution {
-                        id: package.id.clone(),
+                        id: RejectedPackage::new(
+                            package,
+                            root,
+                            database.workspace_cache().directory_origins().as_ref(),
+                        ),
                         err,
                     })?;
                 Ok(metadata.map(|metadata| SourceTreeRequiresDist {
@@ -6222,7 +6303,11 @@ impl Lock {
                 }))
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(err) => Err(LockErrorKind::UnreadablePyprojectToml { path, err }.into()),
+            Err(err) => Err(LockErrorKind::UnreadablePyprojectToml {
+                path: RejectedPath::with_origin(&path, origin),
+                err,
+            }
+            .into()),
         }
     }
 
@@ -7193,6 +7278,17 @@ pub struct Package {
 }
 
 impl Package {
+    /// Identify a local package by its declaration when its path contains protected components.
+    fn protected_location(
+        &self,
+        root: &Path,
+        origins: Option<&DirectoryOrigins>,
+    ) -> Option<String> {
+        let origins = origins?;
+        let path = root.join(self.id.source.local_path()?);
+        Some(origins.find(&path)?.label(&path))
+    }
+
     pub fn is_from_pypi_registry(&self) -> bool {
         self.id.source.is_pypi_registry()
     }
@@ -7279,6 +7375,7 @@ impl Package {
         build_options: &BuildOptions,
         markers: &MarkerEnvironment,
         first_party: FirstParty,
+        origins: Option<&DirectoryOrigins>,
     ) -> Result<HashedDist, LockError> {
         let no_binary = build_options.no_binary_package(&self.id.name);
         let no_build = build_options.no_build_package(&self.id.name);
@@ -7310,8 +7407,8 @@ impl Package {
                         let install_path = absolute_path(workspace_root, path)?;
                         let path_dist = PathBuiltDist {
                             filename,
-                            url: verbatim_url(&install_path, &self.id)?,
-                            install_path: absolute_path(workspace_root, path)?.into_boxed_path(),
+                            url: self.verbatim_url(&install_path, origins)?,
+                            install_path: install_path.into_boxed_path(),
                         };
                         let built_dist = BuiltDist::Path(path_dist);
                         Dist::Built(built_dist)
@@ -7402,7 +7499,7 @@ impl Package {
             }
         }
 
-        if let Some(sdist) = self.to_source_dist(workspace_root, first_party)? {
+        if let Some(sdist) = self.to_source_dist(workspace_root, first_party, origins)? {
             // Even with `--no-build`, allow virtual packages and first-party workspace members. In
             // the future, we may want to allow any local source tree, or at least editable source
             // trees, as we do in `uv pip`.
@@ -7420,36 +7517,39 @@ impl Package {
             }
         }
 
+        let id = RejectedPackage::new(self, workspace_root, origins);
         match (no_binary, no_build) {
-            (true, true) => Err(LockErrorKind::NoBinaryNoBuild {
-                id: self.id.clone(),
+            (true, true) => Err(LockErrorKind::NoBinaryNoBuild { id }.into()),
+            (true, false) if self.id.source.is_wheel() => {
+                Err(LockErrorKind::NoBinaryWheelOnly { id }.into())
             }
-            .into()),
-            (true, false) if self.id.source.is_wheel() => Err(LockErrorKind::NoBinaryWheelOnly {
-                id: self.id.clone(),
-            }
-            .into()),
-            (true, false) => Err(LockErrorKind::NoBinary {
-                id: self.id.clone(),
-            }
-            .into()),
-            (false, true) => Err(LockErrorKind::NoBuild {
-                id: self.id.clone(),
-            }
-            .into()),
+            (true, false) => Err(LockErrorKind::NoBinary { id }.into()),
+            (false, true) => Err(LockErrorKind::NoBuild { id }.into()),
             (false, false) if self.id.source.is_wheel() => Err(LockError {
-                kind: Box::new(LockErrorKind::IncompatibleWheelOnly {
-                    id: self.id.clone(),
-                }),
+                kind: Box::new(LockErrorKind::IncompatibleWheelOnly { id }),
                 hint: self.tag_hint(tag_policy, markers),
             }),
             (false, false) => Err(LockError {
-                kind: Box::new(LockErrorKind::NeitherSourceDistNorWheel {
-                    id: self.id.clone(),
-                }),
+                kind: Box::new(LockErrorKind::NeitherSourceDistNorWheel { id }),
                 hint: self.tag_hint(tag_policy, markers),
             }),
         }
+    }
+
+    fn verbatim_url(
+        &self,
+        path: &Path,
+        origins: Option<&DirectoryOrigins>,
+    ) -> Result<VerbatimUrl, LockError> {
+        let mut url =
+            VerbatimUrl::from_normalized_path(path).map_err(|err| LockErrorKind::VerbatimUrl {
+                id: self.id.clone(),
+                err,
+            })?;
+        if let Some(origin) = origins.and_then(|origins| origins.find(path)) {
+            url.inherit_directory_origin(&origin);
+        }
+        Ok(url)
     }
 
     /// Generate a [`WheelTagHint`] based on wheel-tag incompatibilities.
@@ -7480,6 +7580,7 @@ impl Package {
         &self,
         workspace_root: &Path,
         first_party: FirstParty,
+        origins: Option<&DirectoryOrigins>,
     ) -> Result<Option<uv_distribution_types::SourceDist>, LockError> {
         let sdist = match &self.id.source {
             Source::Path(path) => {
@@ -7504,7 +7605,7 @@ impl Package {
                 let path_dist = PathSourceDist {
                     name: self.id.name.clone(),
                     version: self.id.version.clone(),
-                    url: verbatim_url(&install_path, &self.id)?.with_given(given),
+                    url: self.verbatim_url(&install_path, origins)?.with_given(given),
                     install_path: install_path.into_boxed_path(),
                     ext,
                 };
@@ -7515,7 +7616,7 @@ impl Package {
                 let given = path.to_str().expect("lock file paths must be UTF-8");
                 let dir_dist = DirectorySourceDist {
                     name: self.id.name.clone(),
-                    url: verbatim_url(&install_path, &self.id)?.with_given(given),
+                    url: self.verbatim_url(&install_path, origins)?.with_given(given),
                     install_path: install_path.into_boxed_path(),
                     editable: Some(false),
                     r#virtual: Some(false),
@@ -7528,7 +7629,7 @@ impl Package {
                 let given = path.to_str().expect("lock file paths must be UTF-8");
                 let dir_dist = DirectorySourceDist {
                     name: self.id.name.clone(),
-                    url: verbatim_url(&install_path, &self.id)?.with_given(given),
+                    url: self.verbatim_url(&install_path, origins)?.with_given(given),
                     install_path: install_path.into_boxed_path(),
                     editable: Some(true),
                     r#virtual: Some(false),
@@ -7541,7 +7642,7 @@ impl Package {
                 let given = path.to_str().expect("lock file paths must be UTF-8");
                 let dir_dist = DirectorySourceDist {
                     name: self.id.name.clone(),
-                    url: verbatim_url(&install_path, &self.id)?.with_given(given),
+                    url: self.verbatim_url(&install_path, origins)?.with_given(given),
                     install_path: install_path.into_boxed_path(),
                     editable: Some(false),
                     r#virtual: Some(true),
@@ -7967,16 +8068,6 @@ impl Package {
     }
 }
 
-/// Attempts to construct a `VerbatimUrl` from the given normalized `Path`.
-fn verbatim_url(path: &Path, id: &PackageId) -> Result<VerbatimUrl, LockError> {
-    let url =
-        VerbatimUrl::from_normalized_path(path).map_err(|err| LockErrorKind::VerbatimUrl {
-            id: id.clone(),
-            err,
-        })?;
-    Ok(url)
-}
-
 /// Attempts to construct an absolute path from the given `Path`.
 fn absolute_path(workspace_root: &Path, path: &Path) -> Result<PathBuf, LockError> {
     let path = uv_fs::normalize_absolute_path(&workspace_root.join(path))
@@ -8216,13 +8307,55 @@ impl PackageId {
     }
 }
 
+/// The identity and protected location of a locked package involved in an error.
+struct RejectedPackage {
+    id: PackageId,
+    location: Option<String>,
+}
+
+impl RejectedPackage {
+    fn new(package: &Package, root: &Path, origins: Option<&DirectoryOrigins>) -> Self {
+        Self {
+            id: package.id.clone(),
+            location: package.protected_location(root, origins),
+        }
+    }
+}
+
+impl std::fmt::Debug for RejectedPackage {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        if self.location.is_some() {
+            Display::fmt(self, f)
+        } else {
+            std::fmt::Debug::fmt(&self.id, f)
+        }
+    }
+}
+
+impl Display for RejectedPackage {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        self.id.fmt_with_location(f, self.location.as_deref())
+    }
+}
+
 impl Display for PackageId {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        self.fmt_with_location(f, None)
+    }
+}
+
+impl PackageId {
+    fn fmt_with_location(
+        &self,
+        f: &mut std::fmt::Formatter,
+        location: Option<&str>,
+    ) -> std::fmt::Result {
+        write!(f, "{}", self.name)?;
         if let Some(version) = &self.version {
-            write!(f, "{}=={} @ {}", self.name, version, self.source)
-        } else {
-            write!(f, "{} @ {}", self.name, self.source)
+            write!(f, "=={version}")?;
         }
+        f.write_str(" @ ")?;
+        self.source.fmt_with_location(f, location)
     }
 }
 
@@ -8657,33 +8790,52 @@ impl Source {
         }
     }
 
+    fn local_path(&self) -> Option<&Path> {
+        match self {
+            Self::Path(path)
+            | Self::Directory(path)
+            | Self::Editable(path)
+            | Self::Virtual(path) => Some(path),
+            Self::Registry(_) | Self::Git(..) | Self::Direct(..) => None,
+        }
+    }
+
     /// Check if a package is local by examining its source.
     fn is_local(&self) -> bool {
-        matches!(
-            self,
-            Self::Path(_) | Self::Directory(_) | Self::Editable(_) | Self::Virtual(_)
-        )
+        self.local_path().is_some()
     }
 }
 
 impl Display for Source {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        self.fmt_with_location(f, None)
+    }
+}
+
+impl Source {
+    fn fmt_with_location(
+        &self,
+        f: &mut std::fmt::Formatter,
+        location: Option<&str>,
+    ) -> std::fmt::Result {
+        write!(f, "{}+", self.name())?;
+        if let Some(location) = location {
+            return write!(f, "{}", location.escape_debug());
+        }
         match self {
             Self::Registry(RegistrySource::Url(url)) | Self::Git(url, _) | Self::Direct(url, _) => {
-                write!(f, "{}+{}", self.name(), url)
+                write!(f, "{url}")
             }
             Self::Registry(RegistrySource::Path(path))
             | Self::Path(path)
             | Self::Directory(path)
             | Self::Editable(path)
             | Self::Virtual(path) => {
-                write!(f, "{}+{}", self.name(), PortablePath::from(path))
+                write!(f, "{}", PortablePath::from(path))
             }
         }
     }
-}
 
-impl Source {
     /// Return whether this source identifies an implicit single-project root.
     ///
     /// Directory sources require explicit workspace membership.
@@ -10599,40 +10751,40 @@ enum LockErrorKind {
     #[error("Distribution `{id}` can't be installed because it doesn't have a source distribution or wheel for the current platform", id = id.cyan())]
     NeitherSourceDistNorWheel {
         /// The ID of the distribution.
-        id: PackageId,
+        id: RejectedPackage,
     },
     /// An error that occurs when a distribution is marked as both `--no-binary` and `--no-build`.
     #[error("Distribution `{id}` can't be installed because it is marked as both `--no-binary` and `--no-build`", id = id.cyan())]
     NoBinaryNoBuild {
         /// The ID of the distribution.
-        id: PackageId,
+        id: RejectedPackage,
     },
     /// An error that occurs when a distribution is marked as `--no-binary`, but no source
     /// distribution is available.
     #[error("Distribution `{id}` can't be installed because it is marked as `--no-binary` but has no source distribution", id = id.cyan())]
     NoBinary {
         /// The ID of the distribution.
-        id: PackageId,
+        id: RejectedPackage,
     },
     /// An error that occurs when a distribution is marked as `--no-build`, but no binary
     /// distribution is available.
     #[error("Distribution `{id}` can't be installed because it is marked as `--no-build` but has no binary distribution", id = id.cyan())]
     NoBuild {
         /// The ID of the distribution.
-        id: PackageId,
+        id: RejectedPackage,
     },
     /// An error that occurs when a wheel-only distribution is incompatible with the current
     /// platform.
     #[error("Distribution `{id}` can't be installed because the binary distribution is incompatible with the current platform", id = id.cyan())]
     IncompatibleWheelOnly {
         /// The ID of the distribution.
-        id: PackageId,
+        id: RejectedPackage,
     },
     /// An error that occurs when a wheel-only source is marked as `--no-binary`.
     #[error("Distribution `{id}` can't be installed because it is marked as `--no-binary` but is itself a binary distribution", id = id.cyan())]
     NoBinaryWheelOnly {
         /// The ID of the distribution.
-        id: PackageId,
+        id: RejectedPackage,
     },
     /// An error that occurs when converting between URLs and paths.
     #[error("Found dependency `{id}` with no locked distribution", id = id.cyan())]
@@ -10759,7 +10911,7 @@ enum LockErrorKind {
     #[error("Failed to generate package metadata for `{id}`", id = id.cyan())]
     Resolution {
         /// The ID of the distribution that failed to resolve.
-        id: PackageId,
+        id: RejectedPackage,
         /// The inner error we forward.
         #[source]
         err: uv_distribution::Error,
@@ -10789,13 +10941,13 @@ enum LockErrorKind {
     GitUrlParse(#[from] GitUrlParseError),
     #[error("Failed to read `{path}`")]
     UnreadablePyprojectToml {
-        path: PathBuf,
+        path: RejectedPath,
         #[source]
         err: std::io::Error,
     },
     #[error("Failed to parse `{path}`")]
     InvalidPyprojectToml {
-        path: PathBuf,
+        path: RejectedPath,
         #[source]
         err: uv_pypi_types::MetadataError,
     },

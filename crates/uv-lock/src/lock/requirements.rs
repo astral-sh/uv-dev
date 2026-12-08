@@ -10,7 +10,7 @@ use uv_distribution_types::{
 };
 use uv_fs::normalize_path;
 use uv_git_types::GitUrl;
-use uv_pep508::VerbatimUrl;
+use uv_pep508::{DirectoryOrigins, VerbatimUrl};
 use uv_pypi_types::{ParsedArchiveUrl, ParsedGitDirectoryUrl, ParsedGitPathUrl};
 use uv_redacted::SafeUrl;
 
@@ -23,13 +23,19 @@ use super::{LockError, LockErrorKind};
 pub(super) struct RequirementNormalizer<'a> {
     root: &'a Path,
     requires_python: &'a RequiresPython,
+    origins: Option<&'a DirectoryOrigins>,
 }
 
 impl<'a> RequirementNormalizer<'a> {
-    pub(super) fn new(root: &'a Path, requires_python: &'a RequiresPython) -> Self {
+    pub(super) fn new(
+        root: &'a Path,
+        requires_python: &'a RequiresPython,
+        origins: Option<&'a DirectoryOrigins>,
+    ) -> Self {
         Self {
             root,
             requires_python,
+            origins,
         }
     }
 
@@ -57,9 +63,9 @@ impl<'a> RequirementNormalizer<'a> {
         overrides
             .into_iter()
             .map(|entry| match entry {
-                Override::Requirement(requirement) => Ok(Override::Requirement(
-                    normalize_requirement(requirement, self.root, self.requires_python)?,
-                )),
+                Override::Requirement(requirement) => {
+                    Ok(Override::Requirement(self.declaration(requirement)?))
+                }
                 Override::Package(package) => Ok(Override::Package(PackageOverride {
                     package: package.package,
                     dependencies: self.declarations(package.dependencies)?.into_boxed_slice(),
@@ -69,13 +75,17 @@ impl<'a> RequirementNormalizer<'a> {
             .map(NormalizedOverrideEntries::from)
     }
 
+    pub(super) fn declaration(&self, requirement: Requirement) -> Result<Requirement, LockError> {
+        normalize_requirement(requirement, self.root, self.requires_python, self.origins)
+    }
+
     fn declarations(
         &self,
         requirements: impl IntoIterator<Item = Requirement>,
     ) -> Result<Vec<Requirement>, LockError> {
         requirements
             .into_iter()
-            .map(|requirement| normalize_requirement(requirement, self.root, self.requires_python))
+            .map(|requirement| self.declaration(requirement))
             .collect()
     }
 }
@@ -105,6 +115,7 @@ pub(super) fn normalize_requirement(
     mut requirement: Requirement,
     root: &Path,
     requires_python: &RequiresPython,
+    origins: Option<&DirectoryOrigins>,
 ) -> Result<Requirement, LockError> {
     // Sort the extras and groups for consistency.
     requirement.extras.sort();
@@ -112,6 +123,19 @@ pub(super) fn normalize_requirement(
     requirement.marker = requires_python.simplify_markers(requirement.marker);
     requirement.scope = RequirementScope::Global;
     requirement.origin = None;
+
+    // Both requested and recorded paths may identify a protected member in a mismatch.
+    let local_source = |path: &Path| {
+        let path = normalize_path(root.join(path))
+            .into_owned()
+            .into_boxed_path();
+        let mut url = VerbatimUrl::from_normalized_path(&path)
+            .map_err(LockErrorKind::RequirementVerbatimUrl)?;
+        if let Some(origin) = origins.and_then(|origins| origins.find(&path)) {
+            url.inherit_directory_origin(&origin);
+        }
+        Ok::<_, LockError>((path, url))
+    };
 
     // Normalize the requirement source.
     requirement.source = match requirement.source {
@@ -195,10 +219,7 @@ pub(super) fn normalize_requirement(
             ext,
             url: _,
         } => {
-            let path = root.join(&install_path);
-            let install_path = normalize_path(path).into_owned().into_boxed_path();
-            let url = VerbatimUrl::from_normalized_path(&install_path)
-                .map_err(LockErrorKind::RequirementVerbatimUrl)?;
+            let (install_path, url) = local_source(&install_path)?;
 
             RequirementSource::Path {
                 install_path,
@@ -212,10 +233,7 @@ pub(super) fn normalize_requirement(
             r#virtual,
             url: _,
         } => {
-            let path = root.join(&install_path);
-            let install_path = normalize_path(path).into_owned().into_boxed_path();
-            let url = VerbatimUrl::from_normalized_path(&install_path)
-                .map_err(LockErrorKind::RequirementVerbatimUrl)?;
+            let (install_path, url) = local_source(&install_path)?;
 
             RequirementSource::Directory {
                 install_path,

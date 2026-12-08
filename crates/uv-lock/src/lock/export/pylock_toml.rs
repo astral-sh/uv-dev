@@ -826,7 +826,7 @@ impl<'lock> PylockToml {
             };
 
             // Extract the source distribution from the lockfile entry.
-            let sdist = package.to_source_dist(target.install_path(), FirstParty::No)?;
+            let sdist = package.to_source_dist(target.install_path(), FirstParty::No, None)?;
 
             // Extract some common fields from the source distribution.
             let size = package
