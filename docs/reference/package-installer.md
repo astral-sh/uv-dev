@@ -9,13 +9,17 @@ in `site-packages`. To skip writing installer metadata, set
 
 ### `REQUESTED`
 
-`REQUESTED` is an empty file listed in the package's `RECORD`. It indicates that the package
-was explicitly requested when it was installed. If uv reuses an installed package, it leaves
-the marker unchanged.
+`REQUESTED` is an empty file listed in the package's `RECORD`. It marks a package as explicitly
+requested.
 
 `uv pip install` and `uv pip sync` write `REQUESTED` only for direct requirements. For example,
 `uv pip install requests` marks only `requests`. Every requirement in a requirements file that
 applies to the target environment counts as direct, including transitive dependencies listed by
 `uv pip compile`.
+
+`uv pip sync` and `uv pip install --exact` also add or remove `REQUESTED` for packages that
+remain installed, updating `RECORD` without reinstalling the packages. By default,
+`uv pip install` leaves those packages' markers unchanged. uv skips updates if `RECORD`
+is missing or if the metadata directory or either file is a symbolic link.
 
 Other uv commands and older versions of `uv pip` mark every package they install.

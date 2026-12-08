@@ -12677,6 +12677,97 @@ fn requested_metadata() -> Result<()> {
     Ok(())
 }
 
+/// An exact sync can change which packages are direct requirements without reinstalling them.
+#[test]
+fn exact_requested_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let version = "1.0.0".parse()?;
+    let (filename, wheel) = WheelBuilder::new(&"parent".parse()?, &version)
+        .requires(&["child".parse()?])
+        .build();
+    fs::write(context.temp_dir.join(filename), wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"child".parse()?, &version).build();
+    fs::write(context.temp_dir.join(filename), wheel)?;
+    context
+        .temp_dir
+        .child("requirements.txt")
+        .write_str("parent\nchild\n")?;
+
+    context
+        .pip_install()
+        .args(["--no-index", "--find-links", ".", "parent"])
+        .assert()
+        .success();
+    let child = context.site_packages().join("child-1.0.0.dist-info");
+    let marker = child.join("REQUESTED");
+    let record = child.join("RECORD");
+    let original = context.read(&record);
+    assert!(!marker.exists());
+
+    // An additive install leaves the metadata of a satisfied requirement unchanged.
+    context
+        .pip_install()
+        .args(["--no-index", "child"])
+        .assert()
+        .success();
+    assert!(!marker.exists());
+
+    // Disabling installer metadata also skips changes to already installed packages.
+    context
+        .pip_sync()
+        .args(["--no-index", "--find-links", ".", "requirements.txt"])
+        .env(EnvVars::UV_NO_INSTALLER_METADATA, "1")
+        .assert()
+        .success();
+    assert!(!marker.exists());
+
+    uv_snapshot!(context.filters(), context.pip_sync()
+        .args(["--no-index", "--find-links", ".", "requirements.txt", "--check"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Would mark child as requested
+    ");
+    assert!(!marker.exists());
+    assert_eq!(context.read(&record), original);
+
+    uv_snapshot!(context.filters(), context.pip_sync()
+        .args(["--no-index", "--find-links", ".", "requirements.txt"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Marked child as requested
+    ");
+    assert!(marker.is_file());
+    let promoted = context.read(&record);
+    assert_eq!(
+        promoted.matches("child-1.0.0.dist-info/REQUESTED,").count(),
+        1
+    );
+
+    // Only the parent is requested now, but both packages are still required.
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--no-index", "--find-links", ".", "parent", "--exact", "--dry-run"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Would remove REQUESTED from child
+    ");
+    assert!(marker.is_file());
+    assert_eq!(context.read(&record), promoted);
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--no-index", "--find-links", ".", "parent", "--exact"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Removed REQUESTED from child
+    ");
+    assert!(!marker.exists());
+    assert_eq!(context.read(&record), original);
+    Ok(())
+}
+
 /// Ensure that `UV_NO_INSTALLER_METADATA` env var is respected.
 #[test]
 fn respect_no_installer_metadata_env_var() {

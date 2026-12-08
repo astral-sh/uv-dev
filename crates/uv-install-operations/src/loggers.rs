@@ -175,12 +175,7 @@ impl InstallLogger for DefaultInstallLogger {
         )
     }
 
-    fn on_complete(
-        &self,
-        changelog: &Changelog,
-        printer: Printer,
-        _dry_run: DryRun,
-    ) -> fmt::Result {
+    fn on_complete(&self, changelog: &Changelog, printer: Printer, dry_run: DryRun) -> fmt::Result {
         for event in changelog
             .uninstalled
             .iter()
@@ -238,6 +233,15 @@ impl InstallLogger for DefaultInstallLogger {
                     )?;
                 }
             }
+        }
+        for update in &changelog.requested_updates {
+            let name = update.dist.name().bold();
+            match (update.requested, dry_run.enabled()) {
+                (true, true) => writeln!(printer.stderr(), "Would mark {name} as requested"),
+                (true, false) => writeln!(printer.stderr(), "Marked {name} as requested"),
+                (false, true) => writeln!(printer.stderr(), "Would remove REQUESTED from {name}"),
+                (false, false) => writeln!(printer.stderr(), "Removed REQUESTED from {name}"),
+            }?;
         }
         Ok(())
     }

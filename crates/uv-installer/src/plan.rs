@@ -269,12 +269,23 @@ impl uv_errors::Hinted for IncompatibleWheelError {
 #[derive(Debug)]
 pub struct Planner<'a> {
     resolution: &'a Resolution,
+    retained: Option<&'a mut Vec<InstalledDist>>,
 }
 
 impl<'a> Planner<'a> {
     /// Set the requirements use in the [`Plan`].
     pub fn new(resolution: &'a Resolution) -> Self {
-        Self { resolution }
+        Self {
+            resolution,
+            retained: None,
+        }
+    }
+
+    /// Collect installed distributions that satisfy the resolution without a reinstall.
+    #[must_use]
+    pub fn with_retained(mut self, retained: &'a mut Vec<InstalledDist>) -> Self {
+        self.retained = Some(retained);
+        self
     }
 
     /// Partition a set of requirements into those that should be linked from the cache, those that
@@ -289,7 +300,7 @@ impl<'a> Planner<'a> {
     /// cached distribution that does not match the required hash. Like pip, though, it _will_
     /// return an _installed_ distribution that does not match the required hash.
     pub fn build(
-        self,
+        mut self,
         mut site_packages: SitePackages,
         installation: InstallationStrategy,
         reinstall: &Reinstall,
@@ -389,6 +400,9 @@ impl<'a> Planner<'a> {
                                 // TODO(konsti): Reinstall if the resolver selected a different
                                 // wheel variant, even when the installed variant is compatible.
                                 debug!("Requirement already installed: {installed}");
+                                if let Some(retained) = &mut self.retained {
+                                    retained.extend(installed_dists);
+                                }
                                 continue;
                             }
                             RequirementSatisfaction::OutOfDate => {
@@ -409,6 +423,9 @@ impl<'a> Planner<'a> {
                                     warn!(
                                         "Installed distribution was considered out-of-date, but returned by the resolver: {dist}"
                                     );
+                                    if let Some(retained) = &mut self.retained {
+                                        retained.extend(installed_dists);
+                                    }
                                     continue;
                                 }
                             }
