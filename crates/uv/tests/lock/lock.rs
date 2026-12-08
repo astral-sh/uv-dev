@@ -44643,6 +44643,8 @@ fn lock_prefix_match() -> Result<()> {
 }
 
 /// Regression test for <https://github.com/astral-sh/uv/issues/14231>.
+/// A literal-left comparison on `python_version` must also retain its upper bound when synced
+/// from the lockfile.
 #[cfg(feature = "test-universal")]
 #[test]
 fn test_tilde_equals_python_version() -> Result<()> {
@@ -44658,6 +44660,7 @@ fn test_tilde_equals_python_version() -> Result<()> {
         dependencies = [
           "anyio==4.2.0; python_full_version >= '3.11'",
           "anyio==4.3.0; python_full_version ~= '3.10.0'",
+          "six==1.16.0; '3.9' ~= python_version",
         ]
     "#,
     )?;
@@ -44665,7 +44668,18 @@ fn test_tilde_equals_python_version() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolved 7 packages in [TIME]
+    Resolved 8 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.sync().arg("--frozen").arg("--dry-run"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Would use project environment at: .venv
+    Would download 3 packages
+    Would install 3 packages
+     + anyio==4.2.0
+     + idna==3.6
+     + sniffio==1.3.1
     ");
 
     Ok(())

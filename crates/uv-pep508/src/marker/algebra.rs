@@ -236,6 +236,10 @@ impl InternerGuard<'_> {
                     }
                 }
             },
+            MarkerExpression::ReversedPythonCompatibleRelease { candidate, full } => (
+                Variable::Version(CanonicalMarkerValueVersion::PythonFullVersion),
+                Edges::from_reversed_python_compatible_release(&candidate, full),
+            ),
             // A variable representing the output of a version key. Edges correspond
             // to disjoint version ranges.
             MarkerExpression::VersionIn {
@@ -1377,6 +1381,37 @@ impl EdgeBuilder {
         let specifier = release_specifier_to_range(specifier.only_release(), true);
         Self::Version {
             edges: Self::from_range(&specifier),
+        }
+    }
+
+    /// `candidate ~= version` requires `version <= candidate` and a matching release prefix.
+    /// The prefix includes the major and minor for `python_full_version`, but only the major
+    /// for `python_version`. For the latter, include the whole minor series to account for the
+    /// patch component of the canonical `python_full_version` node.
+    fn from_reversed_python_compatible_release(candidate: &Version, full: bool) -> Self {
+        let release = candidate.release();
+        let major = release.first().copied().unwrap_or_default();
+        let minor = release.get(1).copied().unwrap_or_default();
+        let range = if full {
+            let lower = Version::new([major, minor]).only_release_trimmed();
+            Ranges::from_range_bounds(lower..=candidate.only_release_trimmed())
+        } else {
+            let lower = Version::new([major]);
+            let upper = minor
+                .checked_add(1)
+                .map(|next_minor| Version::new([major, next_minor]))
+                .or_else(|| {
+                    major
+                        .checked_add(1)
+                        .map(|next_major| Version::new([next_major]))
+                });
+            Ranges::from_range_bounds((
+                Bound::Included(lower),
+                upper.map_or(Bound::Unbounded, Bound::Excluded),
+            ))
+        };
+        Self::Version {
+            edges: Self::from_range(&range),
         }
     }
 

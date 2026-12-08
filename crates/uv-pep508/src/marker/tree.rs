@@ -502,12 +502,15 @@ impl Display for MarkerValueExtra {
 pub enum MarkerExpression {
     /// A version expression, e.g. `<version key> <version op> <quoted PEP 440 version>`.
     ///
-    /// Inverted version expressions, such as `<version> <version op> <version key>`, are also
+    /// Inverted ordered comparisons, such as `<version> < <version key>`, are also
     /// normalized to this form.
     Version {
         key: MarkerValueVersion,
         specifier: VersionSpecifier,
     },
+    /// A compatible-release comparison with the candidate on the left and a fixed-precision
+    /// Python version marker on the right.
+    ReversedPythonCompatibleRelease { candidate: Version, full: bool },
     /// A version in list expression, e.g. `<version key> in <quoted list of PEP 440 versions>`.
     ///
     /// A special case of [`MarkerExpression::String`] with the [`MarkerOperator::In`] operator for
@@ -657,6 +660,13 @@ impl MarkerExpression {
     pub(crate) fn kind(&self) -> MarkerExpressionKind {
         match self {
             Self::Version { key, .. } => MarkerExpressionKind::Version(*key),
+            Self::ReversedPythonCompatibleRelease { full, .. } => {
+                MarkerExpressionKind::Version(if *full {
+                    MarkerValueVersion::PythonFullVersion
+                } else {
+                    MarkerValueVersion::PythonVersion
+                })
+            }
             Self::VersionIn { key, .. } => MarkerExpressionKind::VersionIn(*key),
             Self::String { key, .. } => MarkerExpressionKind::String(*key),
             Self::List { pair, .. } => MarkerExpressionKind::List(pair.key()),
@@ -681,6 +691,14 @@ impl Display for MarkerExpression {
                     return write!(f, "{key} {op} '{version}.*'");
                 }
                 write!(f, "{key} {op} '{version}'")
+            }
+            Self::ReversedPythonCompatibleRelease { candidate, full } => {
+                let key = if *full {
+                    MarkerValueVersion::PythonFullVersion
+                } else {
+                    MarkerValueVersion::PythonVersion
+                };
+                write!(f, "'{candidate}' ~= {key}")
             }
             Self::VersionIn {
                 key,
@@ -3785,7 +3803,7 @@ mod test {
         );
         assert_eq!(
             m("'3.6' ~= python_version").negate(),
-            m("python_version < '3.6' or python_version != '3.*'")
+            m("python_version < '3' or python_version >= '3.7'")
         );
         assert_eq!(
             m("python_version ~= '3.6.2'").negate(),

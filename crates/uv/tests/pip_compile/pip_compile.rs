@@ -9156,16 +9156,21 @@ fn universal_constraint_marker() -> Result<()> {
     Ok(())
 }
 
-/// Universal compilation writes a marker with the operands swapped, so syncing the generated
-/// requirements selects `six` even though 3.9 is not compatible with 3.12.15 (astral-sh/uv#23603).
+/// Universal compilation preserves the compatible-release bounds when syncing the generated
+/// requirements (astral-sh/uv#23603).
 #[cfg(feature = "test-universal")]
 #[test]
 fn universal_reversed_compatible_release_marker() -> Result<()> {
     let context = uv_test::test_context!("3.12");
     let requirements_in = context.temp_dir.child("requirements.in");
-    requirements_in.write_str("six==1.16.0; '3.9' ~= python_full_version")?;
+    requirements_in.write_str(indoc::indoc! {r"
+        six==1.16.0; '3.9' ~= python_full_version
+        iniconfig==2.0.0; '3.12.99' ~= python_full_version
+    "})?;
 
-    uv_snapshot!(context.filters(), context.pip_compile()
+    let mut filters = context.filters();
+    filters.retain(|(pattern, _)| *pattern != r"(3\.12)\.\d+");
+    uv_snapshot!(filters, context.pip_compile()
         .arg("requirements.in")
         .arg("--universal")
         .arg("--no-header")
@@ -9174,7 +9179,7 @@ fn universal_reversed_compatible_release_marker() -> Result<()> {
         .arg("requirements.txt"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    six==1.16.0 ; python_full_version < '4'
+    iniconfig==2.0.0 ; python_full_version <= '3.12.99'
 
     ----- stderr -----
     Resolved 1 package in [TIME]
@@ -9190,7 +9195,7 @@ fn universal_reversed_compatible_release_marker() -> Result<()> {
     Resolved 1 package in [TIME]
     Would download 1 package
     Would install 1 package
-     + six==1.16.0
+     + iniconfig==2.0.0
     ");
 
     Ok(())
