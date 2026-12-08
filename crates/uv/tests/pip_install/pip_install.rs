@@ -12632,6 +12632,51 @@ fn resolve_derivation_chain() -> Result<()> {
     Ok(())
 }
 
+/// A transitive dependency gets `REQUESTED` only if an active requirement also names it directly.
+#[test]
+fn requested_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let version = "1.0.0".parse()?;
+    let (filename, wheel) = WheelBuilder::new(&"parent".parse()?, &version)
+        .requires(&["child".parse()?, "shared".parse()?])
+        .build();
+    fs::write(context.temp_dir.join(filename), wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"child".parse()?, &version).build();
+    fs::write(context.temp_dir.join(filename), wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"shared".parse()?, &version).build();
+    fs::write(context.temp_dir.join(filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--no-index", "--find-links", "."])
+        .args(["parent", "shared", "child; python_version < '3'"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    Prepared 3 packages in [TIME]
+    Installed 3 packages in [TIME]
+     + child==1.0.0
+     + parent==1.0.0
+     + shared==1.0.0
+    ");
+
+    let site_packages = context.site_packages();
+    assert!(
+        site_packages
+            .join("parent-1.0.0.dist-info/REQUESTED")
+            .is_file()
+    );
+    assert!(
+        site_packages
+            .join("shared-1.0.0.dist-info/REQUESTED")
+            .is_file()
+    );
+    let child = site_packages.join("child-1.0.0.dist-info");
+    assert!(child.join("INSTALLER").is_file());
+    assert!(!child.join("REQUESTED").exists());
+    assert!(!context.read(child.join("RECORD")).contains("/REQUESTED,"));
+    Ok(())
+}
+
 /// Ensure that `UV_NO_INSTALLER_METADATA` env var is respected.
 #[test]
 fn respect_no_installer_metadata_env_var() {
@@ -12653,12 +12698,10 @@ fn respect_no_installer_metadata_env_var() {
 
     context.assert_command("import urllib3").success();
 
-    // Assert INSTALLER file was _not_ created.
-    let installer_file = context
-        .site_packages()
-        .join("urllib3-2.2.3.dist-info")
-        .join("INSTALLER");
-    assert!(!installer_file.exists());
+    let dist_info = context.site_packages().join("urllib3-2.2.1.dist-info");
+    assert!(dist_info.is_dir());
+    assert!(!dist_info.join("INSTALLER").exists());
+    assert!(!dist_info.join("REQUESTED").exists());
 }
 
 /// Check that we error if a source dist lies about its built wheel version.

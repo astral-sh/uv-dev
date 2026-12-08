@@ -1,3 +1,5 @@
+use rustc_hash::FxHashSet;
+
 use uv_distribution_filename::DistExtension;
 use uv_normalize::{ExtraName, GroupName, PackageName};
 use uv_pep440::Version;
@@ -58,6 +60,24 @@ impl Resolution {
                 Node::Dist { dist, .. } => Some(dist),
                 _ => None,
             })
+    }
+
+    /// Return the names of distributions that are direct dependencies of the resolution root.
+    pub fn requested_packages(&self) -> FxHashSet<PackageName> {
+        let Some(root) = self
+            .graph
+            .node_indices()
+            .find(|&index| matches!(self.graph[index], Node::Root))
+        else {
+            return FxHashSet::default();
+        };
+        self.graph
+            .neighbors(root)
+            .filter_map(|index| match &self.graph[index] {
+                Node::Dist { dist, .. } => Some(dist.name().clone()),
+                Node::Root | Node::Excluded { .. } => None,
+            })
+            .collect()
     }
 
     /// Return the number of distributions in this resolution.

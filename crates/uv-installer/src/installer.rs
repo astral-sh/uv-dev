@@ -1,12 +1,14 @@
 use std::sync::Arc;
 
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
+use rustc_hash::FxHashSet;
 use tokio::sync::oneshot;
 use tracing::{instrument, warn};
 
 use uv_cache::Cache;
-use uv_distribution_types::CachedDist;
+use uv_distribution_types::{CachedDist, Name, Resolution};
 use uv_install_wheel::{Layout, LinkMode};
+use uv_normalize::PackageName;
 use uv_preview::Preview;
 use uv_python_interpreter::PythonEnvironment;
 use uv_threads::initialize_rayon_once;
@@ -99,7 +101,11 @@ impl<'a> Installer<'a> {
 
     /// Install a set of wheels into a Python virtual environment.
     #[instrument(skip_all, fields(num_wheels = %wheels.len()))]
-    pub async fn install(self, wheels: Vec<CachedDist>) -> Result<Vec<CachedDist>, InstallError> {
+    pub async fn install(
+        self,
+        wheels: Vec<CachedDist>,
+        resolution: &Resolution,
+    ) -> Result<Vec<CachedDist>, InstallError> {
         let Self {
             venv,
             cache,
@@ -120,11 +126,13 @@ impl<'a> Installer<'a> {
 
         let layout = venv.interpreter().layout();
         let relocatable = venv.relocatable();
+        let requested = resolution.requested_packages();
         // Initialize the threadpool with the user settings.
         initialize_rayon_once();
         rayon::spawn(move || {
             let result = install(
                 wheels,
+                &requested,
                 &layout,
                 installer_name.as_deref(),
                 link_mode,
@@ -146,6 +154,7 @@ impl<'a> Installer<'a> {
     pub fn install_blocking(
         self,
         wheels: Vec<CachedDist>,
+        resolution: &Resolution,
     ) -> Result<Vec<CachedDist>, InstallError> {
         if self.cache.is_some_and(Cache::is_temporary) {
             if self.link_mode.is_symlink() {
@@ -155,6 +164,7 @@ impl<'a> Installer<'a> {
 
         install(
             wheels,
+            &resolution.requested_packages(),
             &self.venv.interpreter().layout(),
             self.name.as_deref(),
             self.link_mode,
@@ -170,6 +180,7 @@ impl<'a> Installer<'a> {
 #[instrument(skip_all, fields(num_wheels = %wheels.len()))]
 fn install(
     wheels: Vec<CachedDist>,
+    requested: &FxHashSet<PackageName>,
     layout: &Layout,
     installer_name: Option<&str>,
     link_mode: LinkMode,
@@ -199,6 +210,7 @@ fn install(
             wheel.build_info(),
             installer_name,
             installer_metadata,
+            requested.contains(wheel.name()),
             link_mode,
             &state,
         )
