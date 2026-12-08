@@ -272,10 +272,12 @@ impl<'a> InstallationPlan<'a> {
             RequestedPackages::Direct | RequestedPackages::All => None,
         };
         let mut retained = Vec::new();
-        let mut planner = Planner::new(resolution);
-        if requested.is_some() && matches!(modifications, Modifications::Exact) {
-            planner = planner.with_retained(&mut retained);
-        }
+        let planner = Planner::new(resolution);
+        let planner = if requested.is_some() && matches!(modifications, Modifications::Exact) {
+            planner.with_retained(&mut retained)
+        } else {
+            planner
+        };
         let plan = planner
             .build(
                 site_packages,
@@ -573,8 +575,10 @@ impl InstallationPlan<'_> {
                 .with_context(|| format!("Failed to update `REQUESTED` for {}", update.dist))?;
         }
 
-        let mut changelog = Changelog::from_local(installs, uninstalls);
-        changelog.requested_updates = requested_updates;
+        let changelog = Changelog {
+            requested_updates,
+            ..Changelog::from_local(installs, uninstalls)
+        };
 
         // Notify the user of any environment modifications.
         logger.on_complete(&changelog, printer, dry_run)?;
@@ -897,8 +901,10 @@ fn report_dry_run(
             .map(|dist| ChangedDist::Local(dist.into())),
     );
 
-    let mut changelog = Changelog::new(installed, uninstalled);
-    changelog.requested_updates = requested_updates;
+    let changelog = Changelog {
+        requested_updates,
+        ..Changelog::new(installed, uninstalled)
+    };
 
     logger.on_complete(&changelog, printer, dry_run)?;
 

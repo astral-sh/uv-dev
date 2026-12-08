@@ -283,9 +283,11 @@ impl<'a> Planner<'a> {
 
     /// Collect installed distributions that satisfy the resolution without a reinstall.
     #[must_use]
-    pub fn with_retained(mut self, retained: &'a mut Vec<InstalledDist>) -> Self {
-        self.retained = Some(retained);
-        self
+    pub fn with_retained(self, retained: &'a mut Vec<InstalledDist>) -> Self {
+        Self {
+            retained: Some(retained),
+            ..self
+        }
     }
 
     /// Partition a set of requirements into those that should be linked from the cache, those that

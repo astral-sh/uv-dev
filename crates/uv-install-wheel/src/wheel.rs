@@ -1005,9 +1005,9 @@ pub fn update_requested(dist_info: &Path, requested: bool) -> Result<(), Error> 
 
     // Replace RECORD atomically, as it may be hardlinked. Write the marker last so a failed
     // update is retried when comparing the installed marker with the requested state.
-    let mut file = uv_fs::tempfile_in(dist_info)?;
+    let file = uv_fs::tempfile_in(dist_info)?;
+    write_record_entries(file.as_file(), record)?;
     file.as_file().set_permissions(permissions)?;
-    write_record_entries(&mut file, record)?;
     persist_with_retry_sync(file, &record_path)?;
     if requested {
         uv_fs::write_atomic_sync(marker, b"")?;
