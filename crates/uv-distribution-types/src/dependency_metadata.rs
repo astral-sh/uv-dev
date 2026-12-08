@@ -3,8 +3,9 @@ use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
 use uv_normalize::{ExtraName, PackageName};
 use uv_pep440::{Version, VersionSpecifiers};
-use uv_pep508::Requirement;
+use uv_pep508::{Pep508Url, Requirement};
 use uv_pypi_types::{ResolutionMetadata, VerbatimParsedUrl};
+use uv_redacted::SafeUrl;
 
 /// Pre-defined [`StaticMetadata`] entries, indexed by [`PackageName`] and [`Version`].
 #[derive(Debug, Clone, Default)]
@@ -86,8 +87,9 @@ impl DependencyMetadata {
 /// <https://packaging.python.org/specifications/core-metadata/>.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub struct StaticMetadata {
+#[cfg_attr(feature = "schemars", schemars(rename = "StaticMetadata", bound = ""))]
+#[serde(rename_all = "kebab-case", deny_unknown_fields, bound = "")]
+pub struct StaticMetadata<T: Pep508Url = VerbatimParsedUrl> {
     // Mandatory fields
     pub name: PackageName,
     #[cfg_attr(
@@ -100,7 +102,7 @@ pub struct StaticMetadata {
     pub version: Option<Version>,
     // Optional fields
     #[serde(default)]
-    pub requires_dist: Box<[Requirement<VerbatimParsedUrl>]>,
+    pub requires_dist: Box<[Requirement<T>]>,
     #[cfg_attr(
         feature = "schemars",
         schemars(
@@ -111,4 +113,20 @@ pub struct StaticMetadata {
     pub requires_python: Option<VersionSpecifiers>,
     #[serde(default, alias = "provides-extras")]
     pub provides_extra: Box<[ExtraName]>,
+}
+
+impl From<StaticMetadata> for StaticMetadata<SafeUrl> {
+    fn from(metadata: StaticMetadata) -> Self {
+        Self {
+            name: metadata.name,
+            version: metadata.version,
+            requires_dist: metadata
+                .requires_dist
+                .into_iter()
+                .map(|requirement| requirement.map_url(|url| url.verbatim.into_url()))
+                .collect(),
+            requires_python: metadata.requires_python,
+            provides_extra: metadata.provides_extra,
+        }
+    }
 }

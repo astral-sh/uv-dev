@@ -33104,6 +33104,60 @@ fn lock_simplified_environments() -> Result<()> {
     Ok(())
 }
 
+/// A directory from an earlier resolution may be missing or on a different platform.
+/// Frozen sync installs it from the relative path in the package entry.
+#[test]
+fn lock_dependency_metadata_moved_directory() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "1.0.0"
+        requires-python = ">=3.12"
+        dynamic = ["dependencies"]
+
+        [[tool.uv.dependency-metadata]]
+        name = "project"
+        version = "1.0.0"
+        requires-dist = ["child @ file:///${PROJECT_ROOT}/child-1.0"]
+    "#})?;
+    let child = context.temp_dir.child("child-1.0");
+    child.child("src/child/__init__.py").touch()?;
+    child.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "child"
+        version = "1.0.0"
+        requires-python = ">=3.12"
+
+        [build-system]
+        requires = ["uv_build>=0.7,<10000"]
+        build-backend = "uv_build"
+    "#})?;
+
+    context.lock().assert().success();
+
+    // Simulate the expanded URL recorded when locking the project on a Unix machine.
+    let mut lock = context.read("uv.lock").parse::<toml_edit::DocumentMut>()?;
+    lock["manifest"]["dependency-metadata"][0]["requires-dist"][0] =
+        toml_edit::value("child @ file:///old/project/child-1.0");
+    context
+        .temp_dir
+        .child("uv.lock")
+        .write_str(&lock.to_string())?;
+
+    uv_snapshot!(context.filters(), context.sync().arg("--frozen"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + child==1.0.0 (from file://[TEMP_DIR]/child-1.0)
+    ");
+
+    Ok(())
+}
+
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_dependency_metadata() -> Result<()> {
