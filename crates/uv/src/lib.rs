@@ -40,12 +40,12 @@ use uv_cli::{
 };
 use uv_client::BaseClientBuilder;
 use uv_command_support::{ExitStatus, Printer, ReportWriter, UvError};
-use uv_configuration::{PythonUpgrade, PythonUpgradeSource, ToolRunCommand};
+use uv_configuration::{PythonUpgrade, PythonUpgradeSource, Reinstall, ToolRunCommand};
 use uv_flags::EnvironmentFlags;
 use uv_fs::{Simplified, normalize_path};
 #[cfg(feature = "self-update")]
 use uv_pep440::release_specifiers_to_ranges;
-use uv_pep508::VersionOrUrl;
+use uv_pep508::{DirectoryOrigins, VersionOrUrl};
 use uv_preview::PreviewFeature;
 use uv_pypi_types::{ParsedDirectoryUrl, ParsedUrl};
 use uv_python_discovery::ConfigDiscovery;
@@ -66,6 +66,65 @@ mod commands;
 mod install_source;
 mod jsonl;
 mod logging;
+
+/// Rebuild explicit source trees, as in `uv pip install .`.
+fn reinstall_directories(
+    requirements: &mut [RequirementsSource],
+    mut reinstall: Reinstall,
+) -> Reinstall {
+    let directories: Vec<_> = requirements
+        .iter_mut()
+        .filter_map(|source| {
+            let (RequirementsSource::Package(requirement)
+            | RequirementsSource::Editable(requirement)) = source
+            else {
+                return None;
+            };
+            let (name, url) = match requirement {
+                RequirementsTxtRequirement::Named(requirement) => {
+                    let VersionOrUrl::Url(url) = requirement.version_or_url.as_mut()? else {
+                        return None;
+                    };
+                    (Some(&requirement.name), url)
+                }
+                RequirementsTxtRequirement::Unnamed(requirement) => (None, &mut requirement.url),
+            };
+            let ParsedUrl::Directory(ParsedDirectoryUrl { install_path, .. }) = &url.parsed_url
+            else {
+                return None;
+            };
+            Some((name, install_path, &mut url.verbatim))
+        })
+        .collect();
+
+    // A later URL can conceal part of an earlier directory argument. Collect
+    // all declarations before logging or discovering unnamed requirements.
+    let mut origins: Option<DirectoryOrigins> = None;
+    if directories.len() > 1 {
+        for (_, path, url) in &directories {
+            if let Some(origin) = url.directory_origin() {
+                origins.get_or_insert_default().insert(path, &origin);
+            }
+        }
+    }
+    for (name, path, url) in directories {
+        if let Some(origin) = origins
+            .as_ref()
+            .and_then(|origins| origins.find_repeated(path))
+        {
+            url.inherit_directory_origin(&origin);
+        }
+        debug!(
+            "Marking explicit source tree for reinstall: {}",
+            url.display_path(path)
+        );
+        reinstall = match name {
+            Some(name) => reinstall.with_package(name.clone()),
+            None => reinstall.with_path(path.clone()),
+        };
+    }
+    reinstall
+}
 
 /// Construct the shared HTTP client builder from the resolved global settings.
 fn base_client_builder<'a>(globals: &GlobalSettings) -> BaseClientBuilder<'a> {
@@ -982,47 +1041,8 @@ async fn run_inner(
                 groups: args.settings.groups,
             };
 
-            // Special-case: any source trees specified on the command-line are automatically
-            // reinstalled. This matches user expectations: `uv pip install .` should always
-            // re-build and re-install the package in the current working directory.
-            for requirement in &requirements {
-                let requirement = match requirement {
-                    RequirementsSource::Package(requirement) => requirement,
-                    RequirementsSource::Editable(requirement) => requirement,
-                    _ => continue,
-                };
-                match requirement {
-                    RequirementsTxtRequirement::Named(requirement) => {
-                        if let Some(VersionOrUrl::Url(url)) = requirement.version_or_url.as_ref() {
-                            if let ParsedUrl::Directory(ParsedDirectoryUrl {
-                                install_path, ..
-                            }) = &url.parsed_url
-                            {
-                                debug!(
-                                    "Marking explicit source tree for reinstall: {}",
-                                    url.verbatim.display_path(install_path)
-                                );
-                                args.settings.reinstall = args
-                                    .settings
-                                    .reinstall
-                                    .with_package(requirement.name.clone());
-                            }
-                        }
-                    }
-                    RequirementsTxtRequirement::Unnamed(requirement) => {
-                        if let ParsedUrl::Directory(ParsedDirectoryUrl { install_path, .. }) =
-                            &requirement.url.parsed_url
-                        {
-                            debug!(
-                                "Marking explicit source tree for reinstall: {}",
-                                requirement.url.verbatim.display_path(install_path)
-                            );
-                            args.settings.reinstall =
-                                args.settings.reinstall.with_path(install_path.clone());
-                        }
-                    }
-                }
-            }
+            args.settings.reinstall =
+                reinstall_directories(&mut requirements, args.settings.reinstall);
 
             // Check for conflicts between offline and refresh.
             globals
@@ -2615,7 +2635,7 @@ async fn run_project(
                 .map(ScriptPath::Script)
                 .or(args.script.map(ScriptPath::Path));
 
-            let requirements = args
+            let mut requirements = args
                 .packages
                 .iter()
                 .map(String::as_str)
@@ -2627,46 +2647,8 @@ async fn run_project(
                 )
                 .collect::<Result<Vec<_>>>()?;
 
-            // Special-case: any local source trees specified on the command-line are automatically
-            // reinstalled.
-            for requirement in &requirements {
-                let requirement = match requirement {
-                    RequirementsSource::Package(requirement) => requirement,
-                    RequirementsSource::Editable(requirement) => requirement,
-                    _ => continue,
-                };
-                match requirement {
-                    RequirementsTxtRequirement::Named(requirement) => {
-                        if let Some(VersionOrUrl::Url(url)) = requirement.version_or_url.as_ref() {
-                            if let ParsedUrl::Directory(ParsedDirectoryUrl {
-                                install_path, ..
-                            }) = &url.parsed_url
-                            {
-                                debug!(
-                                    "Marking explicit source tree for reinstall: {}",
-                                    url.verbatim.display_path(install_path)
-                                );
-                                args.settings.reinstall = args
-                                    .settings
-                                    .reinstall
-                                    .with_package(requirement.name.clone());
-                            }
-                        }
-                    }
-                    RequirementsTxtRequirement::Unnamed(requirement) => {
-                        if let ParsedUrl::Directory(ParsedDirectoryUrl { install_path, .. }) =
-                            &requirement.url.parsed_url
-                        {
-                            debug!(
-                                "Marking explicit source tree for reinstall: {}",
-                                requirement.url.verbatim.display_path(install_path)
-                            );
-                            args.settings.reinstall =
-                                args.settings.reinstall.with_path(install_path.clone());
-                        }
-                    }
-                }
-            }
+            args.settings.reinstall =
+                reinstall_directories(&mut requirements, args.settings.reinstall);
 
             // Check for conflicts between offline and refresh.
             globals
