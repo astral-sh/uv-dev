@@ -93,6 +93,9 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
         let source = match &url.parsed_url {
             // If the path points to a directory, attempt to read the name from static metadata.
             ParsedUrl::Directory(parsed_directory_url) => {
+                let path = url
+                    .verbatim
+                    .display_path(&parsed_directory_url.install_path);
                 // Attempt to read a `PKG-INFO` from the directory.
                 if let Some(metadata) =
                     fs_err::read(parsed_directory_url.install_path.join("PKG-INFO"))
@@ -101,7 +104,6 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
                 {
                     debug!(
                         "Found `PKG-INFO` metadata for `{path}` ({name})",
-                        path = parsed_directory_url.install_path.display(),
                         name = metadata.name
                     );
                     return Ok(metadata.name);
@@ -113,14 +115,18 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
                     fs_err::read_to_string(&project_path)
                         .ok()
                         .and_then(|contents| {
-                            PyProjectToml::from_toml(&contents, project_path.user_display()).ok()
+                            PyProjectToml::from_local_toml(
+                                &contents,
+                                project_path.user_display(),
+                                url.verbatim.redacted_source_url().as_deref(),
+                            )
+                            .ok()
                         })
                 {
                     // Read PEP 621 metadata from the `pyproject.toml`.
                     if let Some(project) = pyproject.project {
                         debug!(
                             "Found PEP 621 metadata for `{path}` in `pyproject.toml` ({name})",
-                            path = parsed_directory_url.install_path.display(),
                             name = project.name
                         );
                         return Ok(project.name);
@@ -133,7 +139,6 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
                     {
                         debug!(
                             "Found Poetry metadata for `{path}` in `pyproject.toml` ({name})",
-                            path = parsed_directory_url.install_path.display(),
                             name = name
                         );
                         return Ok(name);
@@ -149,7 +154,6 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
                 {
                     debug!(
                         "Found setuptools metadata for `{path}` in `setup.cfg` ({name})",
-                        path = parsed_directory_url.install_path.display(),
                         name = name
                     );
                     return Ok(name);

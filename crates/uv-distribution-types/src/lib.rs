@@ -400,7 +400,7 @@ pub enum FirstParty {
 }
 
 /// A source distribution that exists in a local directory.
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 pub struct DirectorySourceDist {
     pub name: PackageName,
     /// The absolute path to the distribution which we use for installing.
@@ -484,7 +484,7 @@ impl Dist {
 
         // Validate that the path exists.
         if !install_path.exists() {
-            return Err(Error::NotFound(url.to_url()));
+            return Err(Error::missing_path(&url));
         }
 
         // Determine whether the path represents a built or source distribution.
@@ -546,7 +546,7 @@ impl Dist {
 
         // Validate that the path exists.
         if !install_path.exists() {
-            return Err(Error::NotFound(url.to_url()));
+            return Err(Error::missing_path(&url));
         }
 
         // Determine whether the path represents an archive or a directory.

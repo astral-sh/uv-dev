@@ -378,6 +378,15 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
         })
     }
 
+    /// Display a derived path using its declaration when normalization has erased sensitive
+    /// URL components.
+    pub fn display_path<'a>(&'a self, path: &'a Path) -> impl std::fmt::Display + 'a {
+        std::fmt::from_fn(move |formatter| match self.redacted_source_url() {
+            Some(declaration) => write!(formatter, "{}", declaration.escape_debug()),
+            None => write!(formatter, "{}", path.display()),
+        })
+    }
+
     fn redact_source(&self, redact: impl FnOnce(&str) -> Option<String>) -> Option<String> {
         let given = self.given()?;
         if self.expanded {
