@@ -28946,7 +28946,7 @@ fn lock_constrained_environment_non_project() -> Result<()> {
     Ok(())
 }
 
-/// User-provided constraints must be disjoint.
+/// The second marker is wholly contained in the first, so only the first can be narrowed.
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_overlapping_environment() -> Result<()> {
@@ -28962,7 +28962,7 @@ fn lock_overlapping_environment() -> Result<()> {
         dependencies = ["black"]
 
         [tool.uv]
-        environments = ["platform_system != 'Windows'", "python_version > '3.10'"]
+        environments = ["python_version > '3.10' or platform_system != 'Windows'", "platform_system != 'Windows'"]
         "#,
     )?;
 
@@ -28970,15 +28970,15 @@ fn lock_overlapping_environment() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Supported environment markers overlap
-       --> pyproject.toml:9:57
+       --> pyproject.toml:9:25
         |
-      9 |         environments = ["platform_system != 'Windows'", "python_version > '3.10'"]
-        |                         ------------------------------  ^^^^^^^^^^^^^^^^^^^^^^^^^ overlapping marker
+      9 |         environments = ["python_version > '3.10' or platform_system != 'Windows'", "platform_system != 'Windows'"]
+        |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^  ------------------------------ conflicts with this marker
         |                         |
-        |                         conflicts with this marker
+        |                         overlapping marker
 
     hint: restrict this marker to `python_full_version >= '3.11' and sys_platform == 'win32'`
-       --> pyproject.toml:9:57
+       --> pyproject.toml:9:25
     "#);
 
     Ok(())
