@@ -11,14 +11,13 @@ use uv_configuration::{
     ExtrasSpecificationWithDefaults, InstallOptions, Modifications, Reinstall,
 };
 use uv_dispatch::UniversalState;
-use uv_distribution_types::{Dist, InstalledDist, Name, ResolvedDist};
+use uv_distribution_types::{InstalledDist, Name};
 use uv_environment_operations::install_target::InstallTarget;
 use uv_environment_operations::malware::MalwareCheckContext;
 use uv_environment_operations::sync_from_lock;
-use uv_fs::PortablePathBuf;
 use uv_install_operations::loggers::DefaultInstallLogger;
 use uv_installer::SitePackages;
-use uv_lock::{Installable, Metadata};
+use uv_lock::Metadata;
 use uv_normalize::{DefaultExtras, DefaultGroups, PackageName};
 use uv_preview::Preview;
 use uv_pypi_types::ModuleName;
@@ -138,14 +137,9 @@ fn selected_package_ids(
         return Ok(None);
     }
 
-    let workspace_root = PortablePathBuf::from(target.install_path());
-    let mut package_ids = BTreeMap::<PackageName, String>::new();
-    for dist in resolution.distributions().filter(|dist| !is_virtual(dist)) {
-        package_ids.insert(
-            dist.name().clone(),
-            Metadata::package_node_id(&workspace_root, dist)?,
-        );
-    }
+    let package_ids = Metadata::selected_packages(&resolution)
+        .map(|(dist, id)| (dist.name().clone(), id))
+        .collect();
     Ok(Some(package_ids))
 }
 
@@ -222,14 +216,4 @@ fn target_selection(
             DependencyGroups::from_all_groups().with_defaults(DefaultGroups::default()),
         ),
     }
-}
-
-fn is_virtual(dist: &ResolvedDist) -> bool {
-    let ResolvedDist::Installable { dist, .. } = dist else {
-        return false;
-    };
-    let Dist::Source(source) = dist.as_ref() else {
-        return false;
-    };
-    source.is_virtual()
 }
