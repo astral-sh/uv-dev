@@ -411,6 +411,7 @@ insta = { version = "1.46.0", default-features = false, features = [
   "json",
   "redactions",
 ] }
+jsonschema = { version = "0.53.0", default-features = false }
 predicates = { version = "3.1.2", default-features = false }
 rcgen = { version = "0.14.5", features = [
   "crypto",
