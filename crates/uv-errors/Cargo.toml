@@ -15,6 +15,7 @@ owo-colors = { workspace = true }
 terminal_size = { workspace = true }
 textwrap = { workspace = true }
 annotate-snippets = { workspace = true }
+uv-macros = { workspace = true }
 uv-redacted = { workspace = true }
 uv-static = { workspace = true }
 

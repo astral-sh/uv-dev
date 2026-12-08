@@ -6662,6 +6662,7 @@ dependencies = [
  "terminal_size",
  "textwrap",
  "thiserror",
+ "uv-macros",
  "uv-redacted",
  "uv-static",
 ]
