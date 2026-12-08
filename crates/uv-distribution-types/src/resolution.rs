@@ -1,3 +1,4 @@
+use petgraph::visit::EdgeRef;
 use rustc_hash::FxHashSet;
 
 use uv_distribution_filename::DistExtension;
@@ -62,7 +63,7 @@ impl Resolution {
             })
     }
 
-    /// Return the names of distributions that are direct dependencies of the resolution root.
+    /// Return the direct requirements of the resolution and of any selected projects.
     pub fn requested_packages(&self) -> FxHashSet<&PackageName> {
         let Some(root) = self
             .graph
@@ -71,13 +72,34 @@ impl Resolution {
         else {
             return FxHashSet::default();
         };
-        self.graph
-            .neighbors(root)
-            .filter_map(|index| match &self.graph[index] {
-                Node::Dist { dist, .. } => Some(dist.name()),
-                Node::Root | Node::Excluded { .. } => None,
-            })
-            .collect()
+        let mut requested = FxHashSet::default();
+        let mut request = |index| {
+            if let Node::Dist { dist, .. } = &self.graph[index] {
+                requested.insert(dist.name());
+            }
+        };
+        for edge in self.graph.edges(root) {
+            let target = edge.target();
+            match edge.weight() {
+                Edge::Project => {
+                    request(target);
+                    // Virtual and skipped projects still have outgoing dependency edges.
+                    for dependency in self.graph.neighbors(target) {
+                        request(dependency);
+                    }
+                }
+                Edge::ProjectGroups => {
+                    // The project itself may also be present as a transitive dependency.
+                    for dependency in self.graph.edges(target) {
+                        if let Edge::Dev(_) = dependency.weight() {
+                            request(dependency.target());
+                        }
+                    }
+                }
+                Edge::Prod | Edge::Optional(_) | Edge::Dev(_) => request(target),
+            }
+        }
+        requested
     }
 
     /// Return the number of distributions in this resolution.
@@ -216,6 +238,10 @@ pub enum Node {
 /// An edge in the resolution graph.
 #[derive(Debug, Clone)]
 pub enum Edge {
+    /// A project selected for installation, including its active dependencies.
+    Project,
+    /// A project selected only for its dependency groups.
+    ProjectGroups,
     Prod,
     Optional(ExtraName),
     Dev(GroupName),

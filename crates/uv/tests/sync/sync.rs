@@ -51,6 +51,74 @@ fn sync() -> Result<()> {
     Ok(())
 }
 
+/// Direct dependencies remain requested when the project is skipped. An unselected extra
+/// naming a transitive dependency must not make that dependency requested.
+#[test]
+fn sync_requested_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let version = "1".parse()?;
+    let (filename, wheel) = WheelBuilder::new(&"parent".parse()?, &version)
+        .requires(&["child".parse()?])
+        .build();
+    context.temp_dir.child(filename).write_binary(&wheel)?;
+    for name in ["child", "helper", "addon"] {
+        let (filename, wheel) = WheelBuilder::new(&name.parse()?, &version).build();
+        context.temp_dir.child(filename).write_binary(&wheel)?;
+    }
+    context.temp_dir.child("src/root/__init__.py").touch()?;
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "root"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["parent"]
+
+        [project.optional-dependencies]
+        feature = ["addon"]
+        other = ["child"]
+
+        [dependency-groups]
+        dev = ["helper"]
+
+        [build-system]
+        requires = ["uv_build>=0.7,<10000"]
+        build-backend = "uv_build"
+
+        [tool.uv]
+        no-index = true
+        find-links = ["."]
+        "#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.sync().arg("--no-install-project"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    Prepared 3 packages in [TIME]
+    Installed 3 packages in [TIME]
+     + child==1
+     + helper==1
+     + parent==1
+    ");
+    let site_packages = context.site_packages();
+    assert!(site_packages.join("parent-1.dist-info/REQUESTED").is_file());
+    assert!(site_packages.join("helper-1.dist-info/REQUESTED").is_file());
+    assert!(!site_packages.join("child-1.dist-info/REQUESTED").exists());
+
+    uv_snapshot!(context.filters(), context.sync().args(["--frozen", "--extra", "feature"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     + addon==1
+     + root==1 (from file://[TEMP_DIR]/)
+    ");
+    assert!(site_packages.join("root-1.dist-info/REQUESTED").is_file());
+    assert!(site_packages.join("addon-1.dist-info/REQUESTED").is_file());
+    Ok(())
+}
+
 /// Regenerating an unreadable preview lock discards all package hashes and needs a full upgrade.
 #[test]
 fn lockfile_unknown_preview_with_unreadable_packages() -> Result<()> {
@@ -3365,6 +3433,14 @@ fn sync_non_project_group_standard() -> Result<()> {
      + sniffio==1.3.1
     ");
 
+    let site_packages = context.site_packages();
+    assert!(
+        site_packages
+            .join("anyio-4.3.0.dist-info/REQUESTED")
+            .is_file()
+    );
+    assert!(!site_packages.join("idna-3.6.dist-info/REQUESTED").exists());
+
     uv_snapshot!(context.filters(), context.sync().arg("--group").arg("bar"), @"
     exit_code: 0 (success)
     ----- stderr -----
@@ -5027,6 +5103,14 @@ fn sync_dev() -> Result<()> {
      + sniffio==1.3.1
     ");
 
+    let site_packages = context.site_packages();
+    assert!(
+        site_packages
+            .join("anyio-4.3.0.dist-info/REQUESTED")
+            .is_file()
+    );
+    assert!(!site_packages.join("idna-3.6.dist-info/REQUESTED").exists());
+
     uv_snapshot!(context.filters(), context.sync().arg("--no-dev"), @"
     exit_code: 0 (success)
     ----- stderr -----
@@ -5039,6 +5123,11 @@ fn sync_dev() -> Result<()> {
      - sniffio==1.3.1
      + typing-extensions==4.10.0
     ");
+    assert!(
+        site_packages
+            .join("typing_extensions-4.10.0.dist-info/REQUESTED")
+            .is_file()
+    );
 
     uv_snapshot!(context.filters(), context.sync(), @"
     exit_code: 0 (success)
@@ -6448,6 +6537,19 @@ fn sync_group_member() -> Result<()> {
      + iniconfig==2.0.0
      + typing-extensions==4.10.0
     ");
+
+    // The group requests the member, but its production dependencies are transitive.
+    let site_packages = context.site_packages();
+    assert!(
+        site_packages
+            .join("child-0.1.0.dist-info/REQUESTED")
+            .is_file()
+    );
+    assert!(
+        !site_packages
+            .join("iniconfig-2.0.0.dist-info/REQUESTED")
+            .exists()
+    );
 
     Ok(())
 }

@@ -340,6 +340,15 @@ pub async fn sync_from_lock(
     )
     .await?;
 
+    let requested = match target {
+        InstallTarget::Script { .. } => RequestedPackages::All,
+        InstallTarget::Project { .. }
+        | InstallTarget::Projects { .. }
+        | InstallTarget::Workspace { .. }
+        | InstallTarget::NonProjectWorkspace { .. }
+        | InstallTarget::Lockfile { .. } => RequestedPackages::Direct,
+    };
+
     // Sync the environment.
     let changelog = installation_plan
         .execute(
@@ -358,7 +367,7 @@ pub async fn sync_from_lock(
             venv,
             logger,
             installer_metadata,
-            RequestedPackages::All,
+            requested,
             dry_run,
             printer,
             preview,

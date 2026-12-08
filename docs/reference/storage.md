@@ -224,4 +224,8 @@ the marker unchanged.
 applies to the target environment counts as direct, including transitive dependencies listed by
 `uv pip compile`.
 
-Other uv commands and older versions of `uv pip` mark every package they install.
+When syncing a project, uv marks each selected workspace member it installs and its direct
+dependencies, including those from enabled extras and dependency groups. Direct dependencies
+still count as requested if the project is virtual or skipped with `--no-install-project`.
+
+Other installation workflows and older versions of uv mark every package they install.
