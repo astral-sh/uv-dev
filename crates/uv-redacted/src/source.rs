@@ -35,15 +35,15 @@ pub fn mask_ranges<'a>(text: &'a str, ranges: &[Range<usize>]) -> Cow<'a, str> {
     Cow::Owned(redacted)
 }
 
-/// Find sensitive components of authority-bearing URLs in source text.
+/// Find sensitive components of URLs in source text.
 ///
 /// The returned ranges are nonempty, sorted, non-overlapping UTF-8 byte ranges into `text`.
 /// Userinfo follows [`crate::SafeUrl`]'s display policy. Queries and fragments can contain
 /// application-specific credentials, so mask their contents through the end of the URL.
 /// Retaining original offsets lets callers render source locations and suggested edits.
 ///
-/// This recognizes authority-bearing URLs, including abbreviated HTTP and other special network
-/// schemes, delimited by whitespace or source quotes. Within `#`
+/// This recognizes authority-bearing URLs and abbreviated forms of file, HTTP and other special
+/// network URLs, delimited by whitespace or source quotes. Within `#`
 /// comments, only whitespace ends a URL, since quotes may belong to its credentials.
 /// Ambiguous credentials are checked in the original path, including segments URL
 /// normalization would remove. A second scan recognizes URL syntax hidden by source escapes
@@ -217,6 +217,7 @@ fn visit_url_tokens(
 ) {
     let mut cursor = 0;
     let mut search = 0;
+    let mut file_url_end = 0;
     let mut context = initial;
     while let Some(marker) = text[search..].find([':', '$']).map(|index| search + index) {
         search = marker + 1;
@@ -232,6 +233,17 @@ fn visit_url_tokens(
                 || is_special_network_scheme(&text[start..marker])
                 || templates && (suffix.starts_with(":${") || suffix.starts_with(":/${")))
             {
+                // Include parameters on a `file:path` URL. Keep searching its path for
+                // nested credentials and skip any `file:` prefix already covered.
+                if marker >= file_url_end
+                    && is_file_transport(&text[start..marker])
+                    && !text[..start].ends_with(['/', '\\'])
+                {
+                    context = source_context(text, cursor..start, context);
+                    cursor = start;
+                    file_url_end = url_end(text, search, context);
+                    visit(&text[start..file_url_end], start, context.quote());
+                }
                 continue;
             }
             start
@@ -533,7 +545,7 @@ fn redact_url_token(
 mod tests {
     use crate::SafeUrl;
 
-    use super::url_redaction_ranges;
+    use super::{redact_url_value, url_redaction_ranges};
 
     fn components(text: &str) -> Vec<&str> {
         url_redaction_ranges(text)
@@ -874,6 +886,21 @@ mod tests {
         let query =
             "url = \"\"\"ssh://git@example.org/repo\\u003faccess=first\\\n second#opaque\"\"\"";
         assert_eq!(components(query), ["access=first\\", " second#opaque"]);
+    }
+
+    #[test]
+    fn abbreviated_file_urls() {
+        assert_eq!(redact_url_value("file:./dir?q=token"), "file:./dir?*******");
+        assert_eq!(components("dep @ file:/repo.git@ref?token"), ["token"]);
+        assert_eq!(components(r#"url = "git+FILE:repo#private""#), ["private"]);
+        assert_eq!(
+            components("file:./http:user:password@host/dir?q=token"),
+            ["password", "q=token"],
+        );
+        assert!(components("./dir?q=literal").is_empty());
+        assert!(components("file:./dir%3Fq=literal").is_empty());
+        assert!(components("./file:dir?q=literal").is_empty());
+        assert!(components(r".\file:dir#literal").is_empty());
     }
 
     #[test]
