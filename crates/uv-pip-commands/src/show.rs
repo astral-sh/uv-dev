@@ -12,6 +12,7 @@ use uv_distribution_types::{DependencyMetadata, Diagnostic, InstalledDistError, 
 use uv_fs::Simplified;
 use uv_installer::SitePackages;
 use uv_normalize::PackageName;
+use uv_pypi_types::DescriptiveMetadata;
 use uv_python_discovery::find_environment;
 use uv_python_types::{
     EnvironmentPreference, Prefix, PythonArchitecture, PythonPreference, PythonRequest, Target,
@@ -108,14 +109,18 @@ pub fn pip_show(
         return Ok(ExitStatus::Failure);
     }
 
-    // A requirement identifies a dependency by name. Each installed version can declare
-    // a different set of requirements and contribute to a requested package's consumers.
+    // Every installed version can contribute consumers. Read the descriptive fields
+    // alongside the requirements for distributions that will be displayed.
     let mut distributions = Vec::with_capacity(required_by.len());
     for installed in site_packages.iter() {
-        let metadata = optional_metadata(installed.read_metadata())?;
-        if required_by.contains_key(installed.name()) {
-            distributions.push((installed, metadata));
-        }
+        let metadata = if required_by.contains_key(installed.name()) {
+            let (description, metadata) =
+                optional_metadata(installed.inspect_metadata())?.unwrap_or_default();
+            distributions.push((installed, description, metadata));
+            metadata
+        } else {
+            optional_metadata(installed.read_metadata())?
+        };
         let Some(metadata) = metadata else {
             continue;
         };
@@ -134,8 +139,8 @@ pub fn pip_show(
     }
 
     // Keep discovery order for versions of the same package.
-    distributions.sort_by_key(|(dist, _)| dist.name());
-    for (i, (distribution, metadata)) in distributions.iter().enumerate() {
+    distributions.sort_by_key(|(dist, _, _)| dist.name());
+    for (i, (distribution, description, metadata)) in distributions.iter().enumerate() {
         if i > 0 {
             // Print a separator between packages.
             writeln!(printer.stdout(), "---")?;
@@ -144,6 +149,7 @@ pub fn pip_show(
         // Print the name, version, and location (e.g., the `site-packages` directory).
         writeln!(printer.stdout(), "Name: {}", distribution.name())?;
         writeln!(printer.stdout(), "Version: {}", distribution.version())?;
+        show_description(&mut printer.stdout(), description)?;
         let location = distribution
             .install_path()
             .parent()
@@ -239,6 +245,48 @@ fn display_path(path: &str) -> Cow<'_, str> {
     } else {
         Cow::Borrowed(path)
     }
+}
+
+fn show_description(writer: &mut impl Write, metadata: &DescriptiveMetadata) -> std::fmt::Result {
+    for (name, value) in [
+        ("Summary", metadata.summary.as_deref()),
+        (
+            "Home-page",
+            metadata.home_page.as_ref().map(|url| url.as_url().as_str()),
+        ),
+        ("Author", metadata.author.as_deref()),
+        ("Author-email", metadata.author_email.as_deref()),
+    ] {
+        write_field(writer, name, value)?;
+    }
+    if !write_field(
+        writer,
+        "License-Expression",
+        metadata.license_expression.as_deref(),
+    )? {
+        write_field(writer, "License", metadata.license.as_deref())?;
+    }
+    Ok(())
+}
+
+/// Strip terminal escapes and keep metadata values on one line.
+fn write_field(
+    writer: &mut impl Write,
+    name: &str,
+    value: Option<&str>,
+) -> Result<bool, std::fmt::Error> {
+    let Some(value) = value else {
+        return Ok(false);
+    };
+    let value = anstream::adapter::strip_str(value)
+        .to_string()
+        .replace(char::is_control, " ");
+    let value = value.split_whitespace().join(" ");
+    if value.is_empty() {
+        return Ok(false);
+    }
+    writeln!(writer, "{name}: {value}")?;
+    Ok(true)
 }
 
 fn write_dependencies(

@@ -22,7 +22,7 @@ use crate::policy::{SerializationPolicy, Stripped};
 /// ```compile_fail
 /// use uv_redacted::SafeUrl;
 ///
-/// let mut report = SafeUrl::parse("https://example.org/pkg.whl")?.to_report_url();
+/// let mut report = SafeUrl::parse("https://example.org/pkg.whl")?.into_report_url();
 /// report.set_query(Some("ticket=secret"));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -34,7 +34,13 @@ impl<P: SerializationPolicy> SafeUrl<P> {
     /// Prepare a [`ReportUrl`] for command output.
     #[must_use]
     pub fn to_report_url(&self) -> ReportUrl {
-        let mut url = self.clone().with_policy(Stripped);
+        self.clone().into_report_url()
+    }
+
+    /// Prepare a [`ReportUrl`] from an owned URL.
+    #[must_use]
+    pub fn into_report_url(self) -> ReportUrl {
+        let mut url = self.with_policy(Stripped);
         url.remove_credentials();
         url.set_query(None);
         url.set_fragment(None);
