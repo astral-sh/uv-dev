@@ -1738,6 +1738,34 @@ fn tool_upgrade_writes_preview_lock() {
     });
 }
 
+/// An unpinned build constraint in the tool receipt is a user error when build hashes are required.
+#[test]
+fn tool_upgrade_unpinned_build_constraint() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context
+        .temp_dir
+        .child("constraints.txt")
+        .write_str("setuptools>=40")?;
+    context
+        .tool_install()
+        .args(["simple-launcher", "--build-constraints", "constraints.txt"])
+        .args(["--no-index", "--find-links"])
+        .arg(context.workspace_root.join("test/links"))
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.tool_upgrade()
+        .arg("simple-launcher")
+        .env(EnvVars::UV_REQUIRE_BUILD_HASHES, "true")
+        .env(EnvVars::UV_PREVIEW_FEATURES, "build-dependency-hashes"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to upgrade simple-launcher
+      cause: In `--require-hashes` mode, all requirements must have their versions pinned with `==`, but found: setuptools>=40
+    ");
+    Ok(())
+}
+
 /// Mount a minimal package index for `simple-launcher` with a caller-provided wheel hash.
 ///
 /// Serving the metadata separately lets the resolver record the advertised hash without

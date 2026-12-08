@@ -214,6 +214,9 @@ impl From<EnvironmentError> for UvError {
         match error {
             EnvironmentError::Resolve(error) => Self::from(*error),
             EnvironmentError::Install(error) => Self::from(*error),
+            EnvironmentError::HashStrategy(error) => {
+                Self::from(uv_install_operations::Error::Hash(error))
+            }
             EnvironmentError::Requirements(error) => {
                 Self::from(uv_resolve_operations::Error::Requirements(error))
             }
@@ -241,7 +244,6 @@ impl From<EnvironmentError> for UvError {
             | EnvironmentError::Python(..)
             | EnvironmentError::PythonSelection(..)
             | EnvironmentError::Virtualenv(..)
-            | EnvironmentError::HashStrategy(..)
             | EnvironmentError::Tags(..)
             | EnvironmentError::FlatIndex(..)
             | EnvironmentError::Lock(..)
