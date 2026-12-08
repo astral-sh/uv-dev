@@ -7800,6 +7800,15 @@ impl Package {
         first_party: FirstParty,
         origins: Option<&DirectoryOrigins>,
     ) -> Result<Option<uv_distribution_types::SourceDist>, LockError> {
+        let local_source = |path: &Path| -> Result<_, LockError> {
+            let install_path = absolute_path(workspace_root, path)?;
+            let given = path.to_str().expect("lock file paths must be UTF-8");
+            let url = self
+                .verbatim_url(&install_path, origins)?
+                .with_locked_path(given);
+            Ok((url, install_path.into_boxed_path()))
+        };
+
         let sdist = match &self.id.source {
             Source::Path(path) => {
                 // A direct path source can also be a wheel, so validate the extension.
@@ -7818,24 +7827,22 @@ impl Package {
                     }
                     .into());
                 }
-                let install_path = absolute_path(workspace_root, path)?;
-                let given = path.to_str().expect("lock file paths must be UTF-8");
+                let (url, install_path) = local_source(path)?;
                 let path_dist = PathSourceDist {
                     name: self.id.name.clone(),
                     version: self.id.version.clone(),
-                    url: self.verbatim_url(&install_path, origins)?.with_given(given),
-                    install_path: install_path.into_boxed_path(),
+                    url,
+                    install_path,
                     ext,
                 };
                 uv_distribution_types::SourceDist::Path(path_dist)
             }
             Source::Directory(path) => {
-                let install_path = absolute_path(workspace_root, path)?;
-                let given = path.to_str().expect("lock file paths must be UTF-8");
+                let (url, install_path) = local_source(path)?;
                 let dir_dist = DirectorySourceDist {
                     name: self.id.name.clone(),
-                    url: self.verbatim_url(&install_path, origins)?.with_given(given),
-                    install_path: install_path.into_boxed_path(),
+                    url,
+                    install_path,
                     editable: Some(false),
                     r#virtual: Some(false),
                     first_party,
@@ -7843,12 +7850,11 @@ impl Package {
                 uv_distribution_types::SourceDist::Directory(dir_dist)
             }
             Source::Editable(path) => {
-                let install_path = absolute_path(workspace_root, path)?;
-                let given = path.to_str().expect("lock file paths must be UTF-8");
+                let (url, install_path) = local_source(path)?;
                 let dir_dist = DirectorySourceDist {
                     name: self.id.name.clone(),
-                    url: self.verbatim_url(&install_path, origins)?.with_given(given),
-                    install_path: install_path.into_boxed_path(),
+                    url,
+                    install_path,
                     editable: Some(true),
                     r#virtual: Some(false),
                     first_party,
@@ -7856,12 +7862,11 @@ impl Package {
                 uv_distribution_types::SourceDist::Directory(dir_dist)
             }
             Source::Virtual(path) => {
-                let install_path = absolute_path(workspace_root, path)?;
-                let given = path.to_str().expect("lock file paths must be UTF-8");
+                let (url, install_path) = local_source(path)?;
                 let dir_dist = DirectorySourceDist {
                     name: self.id.name.clone(),
-                    url: self.verbatim_url(&install_path, origins)?.with_given(given),
-                    install_path: install_path.into_boxed_path(),
+                    url,
+                    install_path,
                     editable: Some(false),
                     r#virtual: Some(true),
                     first_party,

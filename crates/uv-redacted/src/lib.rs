@@ -23,7 +23,10 @@ pub use expand::expand_env_vars_with;
 pub use report_url::ReportUrl;
 
 use policy::{InternalSerializationPolicy, Raw, SerializationPolicy, Unserializable};
-pub use source::{mask_ranges, redact_source_urls, redact_url_value, url_redaction_ranges};
+pub use source::{
+    mask_ranges, redact_source_urls, redact_url_value, redact_url_value_with_ranges,
+    url_redaction_ranges,
+};
 
 const SENSITIVE_QUERY_PARAMETERS: &[&str] = &[
     "sig",
