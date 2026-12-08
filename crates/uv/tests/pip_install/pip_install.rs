@@ -4515,8 +4515,7 @@ fn install_only_binary_all_and_no_binary_all() {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because all versions of anyio have no usable wheels and you require anyio, we can conclude that your requirements are unsatisfiable.
-
-    hint: Wheels are required for `anyio` because building from source is disabled for all packages (i.e., with `--no-build`)
+      info: Wheels are required for `anyio` because building from source is disabled for all packages (i.e., with `--no-build`)
     "
     );
 
@@ -4684,8 +4683,7 @@ fn only_binary_requirements_txt() {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because django-allauth==0.51.0 has no usable wheels and you require django-allauth==0.51.0, we can conclude that your requirements are unsatisfiable.
-
-    hint: Wheels are required for `django-allauth` because building from source is disabled for `django-allauth` (i.e., with `--no-build-package django-allauth`)
+      info: Wheels are required for `django-allauth` because building from source is disabled for `django-allauth` (i.e., with `--no-build-package django-allauth`)
     "
     );
 }
@@ -8203,8 +8201,7 @@ async fn install_package_basic_auth_from_keyring_wrong_password() {
     Keyring request for public@[LOCALHOST]
     error: No solution found when resolving dependencies
       cause: Because anyio was not found in the package registry and you require anyio, we can conclude that your requirements are unsatisfiable.
-
-    hint: An index URL (http://[LOCALHOST]/basic-auth/simple) could not be queried due to a lack of valid authentication credentials (401 Unauthorized)
+      info: An index URL (http://[LOCALHOST]/basic-auth/simple) could not be queried due to a lack of valid authentication credentials (401 Unauthorized)
     "
     );
 }
@@ -8245,8 +8242,7 @@ async fn install_package_basic_auth_from_keyring_wrong_username() {
     Keyring request for public@http://[LOCALHOST]
     error: No solution found when resolving dependencies
       cause: Because anyio was not found in the package registry and you require anyio, we can conclude that your requirements are unsatisfiable.
-
-    hint: An index URL (http://[LOCALHOST]/basic-auth/simple) could not be queried due to a lack of valid authentication credentials (401 Unauthorized)
+      info: An index URL (http://[LOCALHOST]/basic-auth/simple) could not be queried due to a lack of valid authentication credentials (401 Unauthorized)
     "
     );
 }
@@ -10844,8 +10840,7 @@ async fn registry_wheel_name_mismatch() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because there is no version of validation==1.0.0 and you require validation==1.0.0, we can conclude that your requirements are unsatisfiable.
-
-    hint: The index at `http://[LOCALHOST]/simple` listed a wheel for `ok` when queried for `validation`; the wheel was ignored
+      info: The index at `http://[LOCALHOST]/simple` listed a wheel for `ok` when queried for `validation`; the wheel was ignored
     ");
 
     Ok(())
@@ -10947,8 +10942,7 @@ async fn registry_wheel_name_mismatch_first_index() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because there is no version of validation==1.0.0 and you require validation==1.0.0, we can conclude that your requirements are unsatisfiable.
-
-    hint: The index at `http://[LOCALHOST]/bad/simple` listed a wheel for `ok` when queried for `validation`; the wheel was ignored
+      info: The index at `http://[LOCALHOST]/bad/simple` listed a wheel for `ok` when queried for `validation`; the wheel was ignored
     ");
 
     uv_snapshot!(context.filters(), context.pip_install()
@@ -10965,8 +10959,7 @@ async fn registry_wheel_name_mismatch_first_index() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because there is no version of validation==1.0.0 and you require validation==1.0.0, we can conclude that your requirements are unsatisfiable.
-
-    hint: The index at `http://[LOCALHOST]/bad/simple` listed a wheel for `ok` when queried for `validation`; the wheel was ignored
+      info: The index at `http://[LOCALHOST]/bad/simple` listed a wheel for `ok` when queried for `validation`; the wheel was ignored
     ");
 
     Ok(())
@@ -16644,8 +16637,7 @@ async fn bogus_redirect() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: Because there are no versions of sniffio and you require sniffio, we can conclude that your requirements are unsatisfiable.
-
-    hint: The index at `http://[LOCALHOST]/` listed a wheel for `anyio` when queried for `sniffio`; the wheel was ignored
+      info: The index at `http://[LOCALHOST]/` listed a wheel for `anyio` when queried for `sniffio`; the wheel was ignored
     "
     );
 

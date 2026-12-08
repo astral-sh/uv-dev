@@ -1247,8 +1247,7 @@ fn python_find_script_python_not_found() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No interpreter found in virtual environments or managed installations
-
-    hint: A managed Python download is available, but Python downloads are set to 'never'
+      info: A managed Python download is available, but Python downloads are set to 'never'
     ");
 }
 
