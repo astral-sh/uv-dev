@@ -908,6 +908,21 @@ fn record_entry(relative_path: &Path, content: &[u8]) -> RecordEntry {
     }
 }
 
+/// Remove all entries referring to this distribution's marker, including absolute paths.
+fn remove_requested_entries(
+    record: &mut Vec<RecordEntry>,
+    site_packages: &Path,
+    relative: &Path,
+) -> bool {
+    let len = record.len();
+    record.retain(|entry| {
+        !entry.path.ends_with("REQUESTED")
+            || uv_fs::normalize_path(site_packages.join(&entry.path))
+                != uv_fs::normalize_path(site_packages.join(relative))
+    });
+    record.len() != len
+}
+
 /// Adds `INSTALLER`, `REQUESTED` and `direct_url.json` to the .dist-info dir
 pub(crate) fn write_installer_metadata<Cache: serde::Serialize, Build: serde::Serialize>(
     site_packages: &Path,
@@ -920,8 +935,14 @@ pub(crate) fn write_installer_metadata<Cache: serde::Serialize, Build: serde::Se
     record: &mut Vec<RecordEntry>,
 ) -> Result<(), Error> {
     let dist_info_dir = PathBuf::from(format!("{dist_info_prefix}.dist-info"));
+    // The current installation determines whether the package is requested, even if the
+    // wheel bundled a marker. The wheel's validated RECORD includes any such file.
+    let relative = dist_info_dir.join("REQUESTED");
+    let bundled = remove_requested_entries(record, site_packages, &relative);
     if requested {
-        write_file_recorded(site_packages, &dist_info_dir.join("REQUESTED"), "", record)?;
+        write_file_recorded(site_packages, &relative, "", record)?;
+    } else if bundled {
+        fs::remove_file(site_packages.join(relative))?;
     }
     if let Some(direct_url) = direct_url {
         write_file_recorded(
@@ -985,7 +1006,7 @@ pub fn update_requested(dist_info: &Path, requested: bool) -> Result<(), Error> 
     if !needs_requested_update(dist_info, requested)? {
         return Ok(());
     }
-    let Some(name) = dist_info.file_name() else {
+    let (Some(site_packages), Some(name)) = (dist_info.parent(), dist_info.file_name()) else {
         return Err(FormatError::MissingDistInfo.into());
     };
     let record_path = dist_info.join("RECORD");
@@ -995,10 +1016,7 @@ pub fn update_requested(dist_info: &Path, requested: bool) -> Result<(), Error> 
     let file = File::open(&record_path)?;
     let permissions = file.metadata()?.permissions();
     let mut record = record_entries(file).collect::<Result<Vec<_>, _>>()?;
-    record.retain(|entry| {
-        let path = Path::new(&entry.path);
-        path != relative && path != marker
-    });
+    remove_requested_entries(&mut record, site_packages, &relative);
     if requested {
         record.push(record_entry(&relative, b""));
     }
@@ -1312,6 +1330,7 @@ mod test {
     use anyhow::Result;
     use assert_fs::prelude::*;
     use indoc::{formatdoc, indoc};
+    use test_case::test_case;
 
     use super::{
         Error, RecordEntry, Script, WheelFile, find_script_encoding, format_shebang,
@@ -1635,6 +1654,54 @@ mod test {
         update_requested(dist_info.path(), false)?;
         assert_eq!(fs_err::read_to_string(&record)?, contents);
         assert!(!dist_info.child("REQUESTED").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn update_requested_normalized_paths() -> Result<()> {
+        let temp_dir = assert_fs::TempDir::new()?;
+        let dist_info = temp_dir.child("foo-1.dist-info");
+        dist_info.child("REQUESTED").touch()?;
+        let record = dist_info.child("RECORD");
+        record.write_str(&formatdoc! {"
+            ./foo-1.dist-info/REQUESTED,,
+            {}/../foo-1.dist-info/REQUESTED,,
+            foo-1.dist-info/RECORD,,
+            foo/REQUESTED,,
+        ", dist_info.display()})?;
+        update_requested(dist_info.path(), false)?;
+        assert_eq!(
+            fs_err::read_to_string(&record)?,
+            "foo-1.dist-info/RECORD,,\nfoo/REQUESTED,,\n"
+        );
+        Ok(())
+    }
+
+    #[test_case(true; "direct")]
+    #[test_case(false; "transitive")]
+    fn bundled_requested_marker(requested: bool) -> Result<()> {
+        let temp_dir = assert_fs::TempDir::new()?;
+        let marker = temp_dir.child("foo-1.dist-info/REQUESTED");
+        marker.write_str("bundled")?;
+        let mut record = read_record(b"foo-1.dist-info/REQUESTED,,7\n".as_slice())?;
+        write_installer_metadata::<(), ()>(
+            temp_dir.path(),
+            "foo-1",
+            requested,
+            None,
+            None,
+            None,
+            None,
+            &mut record,
+        )?;
+        if requested {
+            assert_eq!(fs_err::read_to_string(&marker)?, "");
+            assert_eq!(record.len(), 1);
+            assert_eq!(record[0].size, Some(0));
+        } else {
+            assert!(!marker.exists());
+            assert!(record.is_empty());
+        }
         Ok(())
     }
 
