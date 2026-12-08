@@ -163,20 +163,27 @@ impl<'a> Hints<'a> {
     /// edits are retained only when every duplicate refers to the same source suggestion.
     pub fn extend(&mut self, other: Hints<'_>) {
         for hint in other.0 {
-            if let Some(existing) = self
-                .0
-                .iter_mut()
-                .find(|existing| existing.message == hint.message)
-            {
-                existing.ordering = existing.ordering.min(hint.ordering);
-                existing.suggestion = existing
-                    .suggestion
-                    .as_ref()
-                    .zip(hint.suggestion.as_ref())
-                    .and_then(|(existing, incoming)| existing.unambiguous_with(incoming));
-            } else {
+            if !self.merge_existing(&hint) {
                 self.0.push(hint.into_owned());
             }
+        }
+    }
+
+    fn merge_existing(&mut self, hint: &Hint<'_>) -> bool {
+        if let Some(existing) = self
+            .0
+            .iter_mut()
+            .find(|existing| existing.message == hint.message)
+        {
+            existing.ordering = existing.ordering.min(hint.ordering);
+            existing.suggestion = existing
+                .suggestion
+                .as_ref()
+                .zip(hint.suggestion.as_ref())
+                .and_then(|(existing, incoming)| existing.unambiguous_with(incoming));
+            true
+        } else {
+            false
         }
     }
 }
