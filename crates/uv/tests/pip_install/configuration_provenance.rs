@@ -244,10 +244,10 @@ fn no_index_nested_requirements() -> Result<()> {
         .temp_dir
         .child("requirements.txt")
         .write_str(indoc! {r"
+        iniconfig
+        -r nested/first.txt
         -r nested/first.txt
         -r nested/second.txt
-        -r nested/first.txt
-        iniconfig
     "})?;
     context
         .temp_dir
@@ -269,9 +269,9 @@ fn no_index_nested_requirements() -> Result<()> {
 
     hint: Packages were unavailable because index lookups were disabled and no additional package locations were provided (try: `--find-links <uri>`)
 
-    hint: `--no-index` was enabled by `nested/first.txt` at line 2 (included from `requirements.txt` at line 1)
+    hint: `--no-index` was enabled by `nested/first.txt` at line 2 (included from `requirements.txt` at line 2)
 
-    hint: `--no-index` was enabled by `nested/second.txt` at line 1 (included from `requirements.txt` at line 2)
+    hint: `--no-index` was enabled by `nested/second.txt` at line 1 (included from `requirements.txt` at line 4)
     ");
 
     context.temp_dir.child("wheels").create_dir_all()?;
@@ -282,9 +282,9 @@ fn no_index_nested_requirements() -> Result<()> {
     error: No solution found when resolving dependencies
       cause: Because iniconfig was not found in the provided package locations and you require iniconfig, we can conclude that your requirements are unsatisfiable.
 
-    hint: `--no-index` was enabled by `nested/first.txt` at line 2 (included from `requirements.txt` at line 1)
+    hint: `--no-index` was enabled by `nested/first.txt` at line 2 (included from `requirements.txt` at line 2)
 
-    hint: `--no-index` was enabled by `nested/second.txt` at line 1 (included from `requirements.txt` at line 2)
+    hint: `--no-index` was enabled by `nested/second.txt` at line 1 (included from `requirements.txt` at line 4)
     ");
     Ok(())
 }

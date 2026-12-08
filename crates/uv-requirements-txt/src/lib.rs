@@ -351,6 +351,18 @@ impl RequirementsTxt {
     ) -> Result<Self, RequirementsTxtParserError> {
         let mut s = Scanner::new(content);
 
+        // Directives arrive in file order, so each lookup can resume at the previous directive.
+        let mut previous = 0;
+        let mut line = 1;
+        let mut location = |start| {
+            line += calculate_row_column(&content[previous..], start - previous).0 - 1;
+            previous = start;
+            RequirementsLocation {
+                input: requirements_txt.clone(),
+                line,
+            }
+        };
+
         let mut data = Self::default();
         while let Some(statement) = parse_entry(&mut s, content, working_dir, requirements_txt)? {
             match statement {
@@ -411,12 +423,13 @@ impl RequirementsTxt {
                         });
                     }
 
-                    let location = RequirementsLocation {
-                        input: requirements_txt.clone(),
-                        line: calculate_row_column(content, start).0,
-                    };
-                    sub_requirements.no_index.included_by(&location);
-                    sub_requirements.require_hashes.included_by(&location);
+                    if *sub_requirements.no_index.value()
+                        || *sub_requirements.require_hashes.value()
+                    {
+                        let location = location(start);
+                        sub_requirements.no_index.included_by(&location);
+                        sub_requirements.require_hashes.included_by(&location);
+                    }
 
                     // Add each to the correct category.
                     data.update_from(sub_requirements);
@@ -490,12 +503,9 @@ impl RequirementsTxt {
                     for constraint in sub_constraints.constraints {
                         data.constraints.push(constraint);
                     }
-                    sub_constraints
-                        .require_hashes
-                        .included_by(&RequirementsLocation {
-                            input: requirements_txt.clone(),
-                            line: calculate_row_column(content, start).0,
-                        });
+                    if *sub_constraints.require_hashes.value() {
+                        sub_constraints.require_hashes.included_by(&location(start));
+                    }
                     data.require_hashes = data.require_hashes.or(sub_constraints.require_hashes);
                 }
                 RequirementsTxtStatement::RequirementEntry(requirement_entry) => {
@@ -525,10 +535,7 @@ impl RequirementsTxt {
                     data.no_index = data.no_index.or(Sourced::new(
                         true,
                         SettingSource::Requirements {
-                            location: RequirementsLocation {
-                                input: requirements_txt.clone(),
-                                line: calculate_row_column(content, start).0,
-                            },
+                            location: location(start),
                             included_by: Vec::new(),
                         },
                     ));
@@ -537,10 +544,7 @@ impl RequirementsTxt {
                     data.require_hashes = data.require_hashes.or(Sourced::new(
                         true,
                         SettingSource::Requirements {
-                            location: RequirementsLocation {
-                                input: requirements_txt.clone(),
-                                line: calculate_row_column(content, start).0,
-                            },
+                            location: location(start),
                             included_by: Vec::new(),
                         },
                     ));
