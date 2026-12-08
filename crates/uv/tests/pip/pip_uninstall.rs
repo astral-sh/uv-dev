@@ -7,6 +7,8 @@ use assert_fs::fixture::ChildPath;
 use assert_fs::prelude::*;
 use indoc::{formatdoc, indoc};
 
+#[cfg(all(windows, feature = "test-python"))]
+use uv_fs::Simplified;
 use uv_test::uv_snapshot;
 
 #[test]
@@ -383,6 +385,56 @@ fn normcase(s: &str) -> String {
     } else {
         s.to_owned()
     }
+}
+
+/// An egg-link and its entry in `easy-install.pth` can use different spellings of the same path.
+#[test]
+#[cfg(feature = "test-python")]
+fn uninstall_legacy_editable_relative_target() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let site = context.temp_dir.child("site");
+    let source = site.child("src");
+    let metadata = source.child("legacy.egg-info/PKG-INFO");
+    metadata.write_str("Metadata-Version: 1.1\nName: legacy\nVersion: 1.0\n")?;
+    let link = site.child("legacy.egg-link");
+    link.write_str("src")?;
+    let pth = site.child("easy-install.pth");
+    pth.write_str(&format!(" src\n{}\n", source.path().display()))?;
+
+    uv_snapshot!(context.filters(), context.pip_uninstall().args(["--target", "site", "legacy"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Uninstalled 1 package in [TIME]
+     - legacy==1.0
+    ");
+    assert_eq!(context.read(pth), " src\n");
+    assert!(!link.exists());
+    assert!(metadata.exists());
+    Ok(())
+}
+
+/// A verbatim target and a plain drive path in `easy-install.pth` can refer to the same source.
+#[test]
+#[cfg(all(windows, feature = "test-python"))]
+fn uninstall_legacy_editable_verbatim_target() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let site = context.temp_dir.child("site");
+    site.child("src/legacy.egg-info/PKG-INFO")
+        .write_str("Metadata-Version: 1.1\nName: legacy\nVersion: 1.0\n")?;
+    site.child("legacy.egg-link").write_str("src")?;
+    let target = fs_err::canonicalize(&site)?;
+    let source = target.simplified().join("src");
+    let pth = site.child("easy-install.pth");
+    pth.write_str(&format!("other\\src\n{}\n", source.display()))?;
+
+    uv_snapshot!(context.filters(), context.pip_uninstall().arg("--target").arg(&target).arg("legacy"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Uninstalled 1 package in [TIME]
+     - legacy==1.0
+    ");
+    assert_eq!(context.read(pth), "other\\src\n");
+    Ok(())
 }
 
 /// Uninstall a legacy editable package in a virtual environment.

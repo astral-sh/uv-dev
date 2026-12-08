@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
 use std::fmt::Display;
 use std::path::{Component, Path, PathBuf};
@@ -6,7 +5,7 @@ use std::sync::{LazyLock, Mutex, OnceLock};
 
 use tracing::trace;
 
-use uv_fs::write_atomic_sync;
+use uv_fs::{Simplified, write_atomic_sync};
 use uv_pypi_types::Identifier;
 use uv_warnings::warn_user;
 
@@ -342,11 +341,15 @@ pub fn uninstall_egg(egg_info: &Path, distribution: impl Display) -> Result<Unin
     })
 }
 
-fn normcase(s: &str) -> Cow<'_, str> {
-    if cfg!(windows) {
-        Cow::Owned(s.replace('/', "\\").to_lowercase())
+/// Like Python's `site` module, resolve relative paths from the containing site directory.
+fn legacy_editable_path(site: &Path, entry: &str) -> PathBuf {
+    let path = uv_fs::normalize_path(site.join(entry)).into_owned();
+    if cfg!(windows)
+        && let Some(path) = path.simplified().to_str()
+    {
+        path.to_lowercase().into()
     } else {
-        Cow::Borrowed(s)
+        path
     }
 }
 
@@ -368,8 +371,11 @@ pub fn uninstall_legacy_editable(egg_link: &Path) -> Result<Uninstall, Error> {
         })
         .ok_or_else(|| Error::InvalidEggLink(egg_link.to_path_buf()))?;
 
-    // This comes from `pkg_resources.normalize_path`
-    let target_line = normcase(target_line);
+    let site_package = egg_link.parent().ok_or(Error::BrokenVenv(
+        "`.egg-link` file is not in a directory".to_string(),
+    ))?;
+    let site_package = std::path::absolute(site_package)?;
+    let target = legacy_editable_path(&site_package, target_line);
 
     match fs_err::remove_file(egg_link) {
         Ok(()) => {
@@ -380,9 +386,6 @@ pub fn uninstall_legacy_editable(egg_link: &Path) -> Result<Uninstall, Error> {
         Err(err) => return Err(err.into()),
     }
 
-    let site_package = egg_link.parent().ok_or(Error::BrokenVenv(
-        "`.egg-link` file is not in a directory".to_string(),
-    ))?;
     let easy_install = site_package.join("easy-install.pth");
 
     // Since uv has an environment lock, it's enough to add a mutex here to ensure we never
@@ -396,7 +399,14 @@ pub fn uninstall_legacy_editable(egg_link: &Path) -> Result<Uninstall, Error> {
 
     // https://github.com/pypa/pip/blob/41587f5e0017bcd849f42b314dc8a34a7db75621/src/pip/_internal/req/req_uninstall.py#L634
     for line in content.lines() {
-        if !removed && line.trim() == target_line {
+        let entry = line.trim_end();
+        if !removed
+            && !entry.is_empty()
+            && !entry.starts_with('#')
+            && !entry.starts_with("import ")
+            && !entry.starts_with("import\t")
+            && legacy_editable_path(&site_package, entry) == target
+        {
             removed = true;
         } else {
             new_content.push_str(line);
