@@ -5,7 +5,7 @@ use tokio_util::compat::FuturesAsyncReadCompatExt;
 
 use uv_extract::hash::{HashReader, Hasher};
 use uv_pypi_types::{HashAlgorithm, HashDigest};
-use uv_redacted::SafeUrl;
+use uv_redacted::{ReportUrl, SafeUrl};
 
 use crate::{RegistryClient, WrappedReqwestError};
 
@@ -17,9 +17,9 @@ pub enum FileHashError {
     // Request and status errors use `WrappedReqwestError`, while errors reading the response body
     // use `io::Error`. Both are download failures.
     #[error("Failed to download `{0}` to compute missing hashes")]
-    DownloadFile(Box<SafeUrl>, #[source] WrappedReqwestError),
+    DownloadFile(Box<ReportUrl>, #[source] WrappedReqwestError),
     #[error("Failed to download `{0}` to compute missing hashes")]
-    StreamFile(Box<SafeUrl>, #[source] std::io::Error),
+    StreamFile(Box<ReportUrl>, #[source] std::io::Error),
     #[error("Failed to read `{0}` to compute missing hashes")]
     ReadFile(Box<Path>, #[source] std::io::Error),
 }
@@ -53,18 +53,19 @@ impl RegistryClient {
                 .and_then(|response| response.error_for_status().map_err(Into::into))
                 .map_err(|err| {
                     FileHashError::DownloadFile(
-                        Box::new(url.clone()),
+                        Box::new(url.to_report_url()),
                         WrappedReqwestError::from(err),
                     )
                 })?;
             let reader = response
                 .bytes_stream()
+                .map_err(WrappedReqwestError::from)
                 .map_err(std::io::Error::other)
                 .into_async_read();
             HashReader::new(reader.compat(), &mut hashers)
                 .finish()
                 .await
-                .map_err(|err| FileHashError::StreamFile(Box::new(url.clone()), err))?;
+                .map_err(|err| FileHashError::StreamFile(Box::new(url.to_report_url()), err))?;
         }
         let [hasher] = hashers;
         Ok(HashDigest::from(hasher))
