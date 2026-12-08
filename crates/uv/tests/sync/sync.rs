@@ -114,7 +114,6 @@ fn sync_requested_metadata() -> Result<()> {
     Installed 2 packages in [TIME]
      + addon==1
      + root==1 (from file://[TEMP_DIR]/)
-    Marked child as requested
     ");
     assert!(site_packages.join("root-1.dist-info/REQUESTED").is_file());
     assert!(site_packages.join("addon-1.dist-info/REQUESTED").is_file());
@@ -133,7 +132,7 @@ fn sync_requested_metadata() -> Result<()> {
     Would use project environment at: .venv
     Resolved 5 packages in [TIME]
     Found up-to-date lockfile at: uv.lock
-    Would remove REQUESTED from child
+    Would update installer metadata
     error: The environment is outdated; run `uv sync` to update the environment
     ");
     assert!(child.is_file());
@@ -141,7 +140,7 @@ fn sync_requested_metadata() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 5 packages in [TIME]
-    Removed REQUESTED from child
+    Checked 5 packages in [TIME]
     ");
     assert!(!child.exists());
     Ok(())
@@ -7858,7 +7857,6 @@ fn no_install_workspace() -> Result<()> {
      - anyio==3.7.0
      - idna==3.6
      - sniffio==1.3.1
-    Marked iniconfig as requested
     ");
 
     // Unless the package doesn't exist.
@@ -7885,7 +7883,7 @@ fn no_install_workspace() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     warning: Using `uv.lock` without a `pyproject.toml` is experimental and may change without warning. Pass `--preview-features frozen-lockfile` to disable this warning.
-    Removed REQUESTED from iniconfig
+    Checked 4 packages in [TIME]
     ");
 
     Ok(())
@@ -12163,7 +12161,6 @@ fn sync_all_extras() -> Result<()> {
     Resolved 8 packages in [TIME]
     Uninstalled 1 package in [TIME]
      - typing-extensions==4.10.0
-    Removed REQUESTED from sniffio
     ");
 
     // Sync an extra that doesn't exist.
@@ -12428,7 +12425,6 @@ fn sync_all_groups() -> Result<()> {
     Resolved 8 packages in [TIME]
     Uninstalled 1 package in [TIME]
      - packaging==24.0
-    Removed REQUESTED from iniconfig
     ");
 
     Ok(())
