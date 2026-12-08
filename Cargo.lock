@@ -7474,6 +7474,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tempfile",
  "test-case",
  "thiserror",
  "toml_edit",

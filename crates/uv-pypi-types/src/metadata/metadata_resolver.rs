@@ -275,12 +275,13 @@ mod cache {
     };
     use serde::{Deserialize, Serialize};
     use std::borrow::Cow;
-    use uv_pep508::VersionOrUrl;
+    use uv_pep508::{Pep508Error, Pep508ErrorSource, Pep508Url, VersionOrUrl};
 
     type Requirements = Box<[Requirement<VerbatimParsedUrl>]>;
     // The label and its index are captured together when the requirements are
     // serialized, and consumed before the deserialized list is exposed.
     type PathLabels = Vec<(usize, String)>;
+    const UNKNOWN_FILE_LABEL: &str = "file:///***";
 
     // A list, even if empty, distinguishes a record with known local
     // declarations from one that stored only their resolved paths.
@@ -301,7 +302,7 @@ mod cache {
         labels
     }
 
-    #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+    #[derive(rkyv::Archive, rkyv::Serialize)]
     #[rkyv(remote = Requirements, derive(Debug))]
     pub struct CachedRequirements {
         #[rkyv(getter = std::convert::identity)]
@@ -317,7 +318,7 @@ mod cache {
                 // part of its path could have originated in a sensitive field.
                 for requirement in &mut cached.requirements {
                     if let Some(VersionOrUrl::Url(url)) = &mut requirement.version_or_url {
-                        url.verbatim.restore_path_label("file:///***");
+                        url.verbatim.restore_path_label(UNKNOWN_FILE_LABEL);
                     }
                 }
                 return cached.requirements;
@@ -333,12 +334,76 @@ mod cache {
         }
     }
 
+    // A cached directory may disappear before the next read. A resolved filename that looks
+    // like an unsupported archive can then surface in both the error and its source excerpt.
+    fn parse_requirements<'a>(
+        requirements: impl Iterator<Item = &'a str>,
+        labels: Option<PathLabels>,
+    ) -> Result<Requirements, Pep508Error<VerbatimParsedUrl>> {
+        let requirements = requirements
+            .enumerate()
+            .map(|(index, input)| input.parse().map_err(|error| (index, error)))
+            .collect::<Result<Requirements, _>>()
+            .map_err(|(index, mut error)| {
+                let label = match &labels {
+                    None => Some(UNKNOWN_FILE_LABEL),
+                    Some(labels) => labels
+                        .iter()
+                        .find_map(|(i, label)| (*i == index).then_some(label.as_str())),
+                };
+                if let Some(label) = label
+                    && error.input[error.start..].starts_with("file:")
+                    && let Pep508ErrorSource::UrlError(source) = error.message
+                {
+                    let masked =
+                        VerbatimParsedUrl::with_redacted_url(*source, label.to_owned(), true);
+                    error.message = Pep508ErrorSource::UrlError(Box::new(masked));
+                    error
+                        .input
+                        .replace_range(error.start..error.start + error.len, label);
+                    error.len = label.len();
+                }
+                error
+            })?;
+        Ok(CachedRequirements {
+            requirements,
+            labels,
+        }
+        .into())
+    }
+
+    impl<D> rkyv::with::DeserializeWith<ArchivedCachedRequirements, Requirements, D>
+        for CachedRequirements
+    where
+        D: rkyv::rancor::Fallible + ?Sized,
+        D::Error: rkyv::rancor::Source,
+    {
+        fn deserialize_with(
+            field: &ArchivedCachedRequirements,
+            deserializer: &mut D,
+        ) -> Result<Requirements, D::Error> {
+            let labels = rkyv::Deserialize::deserialize(&field.labels, deserializer)?;
+            parse_requirements(
+                field
+                    .requirements
+                    .iter()
+                    .map(rkyv::string::ArchivedString::as_str),
+                labels,
+            )
+            .map_err(rkyv::rancor::Source::new)
+        }
+    }
+
+    #[derive(Deserialize)]
+    #[serde(transparent)]
+    struct CachedRequirement<'a>(#[serde(borrow)] Cow<'a, str>);
+
     #[derive(Serialize, Deserialize)]
     #[serde(rename = "ResolutionMetadata", rename_all = "kebab-case")]
-    struct MetadataFields<'a> {
+    struct MetadataFields<'a, R> {
         name: Cow<'a, PackageName>,
         version: Cow<'a, Version>,
-        requires_dist: Cow<'a, [Requirement<VerbatimParsedUrl>]>,
+        requires_dist: R,
         requires_python: Option<Cow<'a, VersionSpecifiers>>,
         #[serde(alias = "provides-extras")]
         provides_extra: Cow<'a, [ExtraName]>,
@@ -351,18 +416,19 @@ mod cache {
     impl<'de> Deserialize<'de> for ResolutionMetadata {
         fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
             let human_readable = deserializer.is_human_readable();
-            let mut fields = MetadataFields::deserialize(deserializer)?;
+            let mut fields: MetadataFields<'_, Vec<CachedRequirement<'_>>> =
+                MetadataFields::deserialize(deserializer)?;
             if human_readable && fields.path_labels.is_none() {
                 fields.path_labels = Some(Vec::new());
             }
             Ok(Self {
                 name: fields.name.into_owned(),
                 version: fields.version.into_owned(),
-                requires_dist: CachedRequirements {
-                    requirements: fields.requires_dist.into_owned().into_boxed_slice(),
-                    labels: fields.path_labels,
-                }
-                .into(),
+                requires_dist: parse_requirements(
+                    fields.requires_dist.iter().map(|r| r.0.as_ref()),
+                    fields.path_labels,
+                )
+                .map_err(serde::de::Error::custom)?,
                 requires_python: fields.requires_python.map(Cow::into_owned),
                 provides_extra: fields.provides_extra.into_owned().into_boxed_slice(),
                 dynamic: fields.dynamic,
@@ -377,13 +443,13 @@ mod cache {
             #[derive(Serialize)]
             struct Named<'a> {
                 #[serde(flatten)]
-                fields: MetadataFields<'a>,
+                fields: MetadataFields<'a, &'a [Requirement<VerbatimParsedUrl>]>,
             }
 
             let fields = MetadataFields {
                 name: Cow::Borrowed(&self.name),
                 version: Cow::Borrowed(&self.version),
-                requires_dist: Cow::Borrowed(&self.requires_dist),
+                requires_dist: self.requires_dist.as_ref(),
                 requires_python: self.requires_python.as_ref().map(Cow::Borrowed),
                 provides_extra: Cow::Borrowed(&self.provides_extra),
                 dynamic: self.dynamic,
@@ -411,18 +477,64 @@ mod tests {
     use super::*;
     use crate::MetadataError;
 
-    /// The same cached filename can come from a query or a literal path.
-    #[test]
-    fn legacy_file_requirement() -> anyhow::Result<()> {
-        let path = "demo @ file:///C:/tmp/demo%3Fflavor=1";
-        let record = rmp_serde::to_vec(&(
+    fn legacy_record(path: &str) -> Result<Vec<u8>, rmp_serde::encode::Error> {
+        rmp_serde::to_vec(&(
             "parent",
             "1",
             [path],
             None::<&str>,
             Vec::<&str>::new(),
             false,
-        ))?;
+        ))
+    }
+
+    /// A directory with a dotted query looks like an unsupported archive after it disappears.
+    #[cfg(unix)]
+    #[test]
+    fn removed_cached_directory() -> anyhow::Result<()> {
+        let directory = tempfile::Builder::new()
+            .suffix("?flavor=one.two")
+            .tempdir()?;
+        let url = uv_redacted::SafeUrl::from_file_path(directory.path()).unwrap();
+        let literal = format!("demo @ {url}");
+        let declaration = literal.replace("%3F", "?");
+        let mut metadata = ResolutionMetadata::parse_metadata(
+            format!(
+                "Metadata-Version: 2.3\nName: parent\nVersion: 1\nRequires-Dist: other\nRequires-Dist: {declaration}\n"
+            )
+            .as_bytes(),
+        )?;
+        let cached = rmp_serde::to_vec(&metadata)?;
+        let archived = rkyv::to_bytes::<rkyv::rancor::Error>(&metadata)?;
+        metadata.requires_dist[1] = literal.parse()?;
+        let ordinary = rmp_serde::to_vec(&metadata)?;
+        let legacy = legacy_record(&literal)?;
+        directory.close()?;
+
+        let error = |bytes: &[u8]| {
+            rmp_serde::from_slice::<ResolutionMetadata>(bytes)
+                .unwrap_err()
+                .to_string()
+        };
+        let message = error(&cached);
+        assert!(message.contains("supported file extension"));
+        assert!(message.contains(declaration.split_once('?').unwrap().0));
+        assert!(!message.contains("one.two"));
+        let archived = rkyv::from_bytes::<ResolutionMetadata, rkyv::rancor::BoxedError>(&archived)
+            .unwrap_err();
+        assert_eq!(archived.to_string(), message);
+        assert!(error(&ordinary).contains(&literal));
+        let message = error(&legacy);
+        assert!(message.contains("demo @ file:///***"));
+        assert!(!message.contains("one.two"));
+        Ok(())
+    }
+
+    /// The same cached filename can come from a query or a literal path.
+    #[test]
+    fn legacy_file_requirement() -> anyhow::Result<()> {
+        let path = "demo @ file:///C:/tmp/demo%3Fflavor=1";
+        let record = legacy_record(path)?;
         let cached: ResolutionMetadata = rmp_serde::from_slice(&record)?;
         let requirement = &cached.requires_dist[0];
         assert_eq!(requirement.to_string(), "demo @ file:///***");
