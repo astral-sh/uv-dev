@@ -11,14 +11,15 @@ use uv_command_support::UvError;
 use uv_configuration::{ExcludeNewerChange, ForkStrategy, ResolutionMode};
 use uv_distribution::{LoweringError, MetadataError};
 use uv_distribution_types::{
-    ExtraBuildRequiresError, IndexCredentialsError, IndexUrlError, RequiresPython,
+    ExcludeNewerOverride, ExtraBuildRequiresError, IndexCredentialsError, IndexUrlError,
+    RequiresPython,
 };
 use uv_errors::{Hinted, Hints};
 use uv_lock::{
     Lock, LockError as LockDataError, LockParseError, LockPreviewError, LockSatisfactionError,
 };
 use uv_macros::DebugNoInline;
-use uv_normalize::{GroupName, PackageName};
+use uv_normalize::GroupName;
 use uv_pep440::VersionSpecifiers;
 use uv_pep508::MarkerTreeContents;
 use uv_platform_tags::TagsError;
@@ -85,8 +86,12 @@ pub enum LockMismatchReason {
         locked: ForkStrategy,
         requested: ForkStrategy,
     },
-    #[error("{0}")]
-    ExcludeNewer(ExcludeNewerChange),
+    #[error("{change}")]
+    ExcludeNewer {
+        change: ExcludeNewerChange,
+        locked: Option<ExcludeNewerOverride>,
+        requested: Option<ExcludeNewerOverride>,
+    },
     #[error("Locked forks do not cover the supported environments")]
     ForkEnvironmentCoverage,
     #[error("Locked forks do not cover the required Python versions")]
@@ -139,10 +144,8 @@ pub enum LockError {
     )]
     MissingLockfile(MissingLockfileSource, PathBuf),
 
-    #[error(
-        "The lockfile at `uv.lock` needs to be updated, but {1} was provided: Missing workspace member `{0}`."
-    )]
-    LockWorkspaceMismatch(PackageName, MissingLockfileSource),
+    #[error("The lockfile at `uv.lock` needs to be updated, but {1} was provided.")]
+    LockWorkspaceMismatch(#[source] Box<LockSatisfactionError>, MissingLockfileSource),
 
     #[error(
         "The lockfile at `uv.lock` uses an unsupported schema version (v{1}, but only v{0} is supported). Downgrade to a compatible uv version, or remove the `uv.lock` prior to running `uv lock` or `uv sync`."

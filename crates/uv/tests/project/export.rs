@@ -7288,7 +7288,8 @@ fn export_lock_workspace_mismatch_with_frozen() -> Result<()> {
     uv_snapshot!(context.filters(), context.export().arg("--frozen"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: The lockfile at `uv.lock` needs to be updated, but `--frozen` was provided: Missing workspace member `foo`.
+    error: The lockfile at `uv.lock` needs to be updated, but `--frozen` was provided.
+      cause: Workspace member `foo` is missing from the lockfile
 
     hint: To update the lockfile, run `uv lock`.
     ");
