@@ -126,9 +126,18 @@ mod tests {
     use uv_lock_operations::LockError;
     use uv_project_commands::ProjectError;
     use uv_settings::{LockedFlag, LockedSource};
+    use uv_static::EnvVars;
     use uv_workspace::pyproject::{PyprojectTomlError, SourceError};
 
     use super::{ToolUpgradeError, hints_for_error, write_command_error};
+
+    fn render(error: &UvError, silent: bool) -> Result<String, std::fmt::Error> {
+        let mut output = String::new();
+        temp_env::with_var(EnvVars::UV_NO_WRAP, Some("1"), || {
+            write_command_error(error, &mut output, silent)
+        })?;
+        Ok(anstream::adapter::strip_str(&output).to_string())
+    }
 
     #[test]
     fn reports_nested_failures_with_context_and_hints_in_order() -> anyhow::Result<()> {
@@ -141,9 +150,7 @@ mod tests {
         ])
         .context("Failed to upgrade tools".to_string());
 
-        let mut output = String::new();
-        write_command_error(&error, &mut output, false)?;
-        assert_snapshot!(anstream::adapter::strip_str(&output), @"
+        assert_snapshot!(render(&error, false)?, @"
         error: Failed to upgrade tools
           cause: `ruff` is not installed
 
@@ -168,9 +175,7 @@ mod tests {
             ]),
         ]);
 
-        let mut output = String::new();
-        write_command_error(&error, &mut output, true)?;
-        assert_snapshot!(anstream::adapter::strip_str(&output), @"error: invalid argument");
+        assert_snapshot!(render(&error, true)?, @"error: invalid argument");
         Ok(())
     }
 

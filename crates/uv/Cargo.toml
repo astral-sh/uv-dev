@@ -139,6 +139,7 @@ regex = { workspace = true, features = ["perf", "unicode"] }
 reqwest = { workspace = true, default-features = false }
 sha2 = { workspace = true }
 tar-codec = { workspace = true }
+temp-env = { workspace = true }
 tempfile = { workspace = true }
 test-case = { workspace = true }
 tokio-stream = { workspace = true }
