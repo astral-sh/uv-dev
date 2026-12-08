@@ -5,7 +5,6 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use rkyv::Archived;
 use serde::{Deserialize, Serialize};
 
 use uv_pep440::{VersionSpecifiers, VersionSpecifiersParseError};
@@ -161,8 +160,7 @@ pub type VerbatimFile = File<FileLocation>;
 ///
 /// The provenance marker distinguishes [`provenance::Verbatim`] and [`provenance::Canonical`]
 /// locations without adding bytes to the cached archive.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)]
-#[rkyv(archive_bounds(Archived<PhantomData<Provenance>>: fmt::Debug), derive(Debug))]
+#[derive(Clone, PartialEq, Eq, Hash, rkyv::Archive, rkyv::Deserialize, rkyv::Serialize)]
 pub enum FileLocation<Provenance = provenance::Verbatim> {
     /// URL relative to the base URL.
     #[non_exhaustive]
@@ -170,6 +168,27 @@ pub enum FileLocation<Provenance = provenance::Verbatim> {
     /// Absolute URL.
     #[non_exhaustive]
     AbsoluteUrl(UrlString, PhantomData<Provenance>),
+}
+
+// Index responses can contain signed URLs, even for wheels uv never downloads.
+// The enclosing file already includes the filename, so omit both the base and
+// the artifact URL from debug output.
+impl<Provenance> fmt::Debug for FileLocation<Provenance> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::RelativeUrl(..) => f.write_str("RelativeUrl(..)"),
+            Self::AbsoluteUrl(..) => f.write_str("AbsoluteUrl(..)"),
+        }
+    }
+}
+
+impl<Provenance> fmt::Debug for ArchivedFileLocation<Provenance> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::RelativeUrl(..) => f.write_str("RelativeUrl(..)"),
+            Self::AbsoluteUrl(..) => f.write_str("AbsoluteUrl(..)"),
+        }
+    }
 }
 
 impl FileLocation {
@@ -363,6 +382,27 @@ mod tests {
     use std::assert_matches;
 
     use super::*;
+
+    #[test]
+    fn debug_omits_artifact_locations() -> Result<(), rkyv::rancor::Error> {
+        let base = SmallString::from("https://user:password@example.com/simple/");
+        let relative = FileLocation::new("pkg.whl?X-Amz-Signature=secret".into(), &base);
+        let absolute = FileLocation::new(
+            "https://example.com/pkg.whl?X-Amz-Signature=secret".into(),
+            &base,
+        );
+        assert_eq!(format!("{relative:?}"), "RelativeUrl(..)");
+        assert_eq!(format!("{absolute:?}"), "AbsoluteUrl(..)");
+
+        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&(relative, absolute))?;
+        let archived = rkyv::access::<
+            rkyv::Archived<(FileLocation, FileLocation)>,
+            rkyv::rancor::Error,
+        >(&bytes)?;
+        assert_eq!(format!("{:?}", archived.0), "RelativeUrl(..)");
+        assert_eq!(format!("{:?}", archived.1), "AbsoluteUrl(..)");
+        Ok(())
+    }
 
     #[test]
     fn raw_filename() {

@@ -2902,12 +2902,7 @@ mod tests {
                                 hashes: Sha256(
                                     "cec463c444b71d1664229121897b22df753dc91fabb2113d1c89992638c90829",
                                 ),
-                                url: AbsoluteUrl(
-                                    UrlString(
-                                        "https://files.pythonhosted.org/packages/78/7e/123d89ce0e999e957e53f0b985f734565c93b9a698af53586fc2a1be0dbf/pepy-2.1.1.tar.gz",
-                                    ),
-                                    PhantomData<uv_distribution_types::file::provenance::Verbatim>,
-                                ),
+                                url: AbsoluteUrl(..),
                                 requires_python: Some(
                                     VersionSpecifiers(
                                         [
@@ -2977,12 +2972,7 @@ mod tests {
                                 hashes: Sha256(
                                     "cec463c444b71d1664229121897b22df753dc91fabb2113d1c89992638c90829",
                                 ),
-                                url: AbsoluteUrl(
-                                    UrlString(
-                                        "https://files.pythonhosted.org/packages/78/7e/123d89ce0e999e957e53f0b985f734565c93b9a698af53586fc2a1be0dbf/pepy-2.1.1.tar.gz",
-                                    ),
-                                    PhantomData<uv_distribution_types::file::provenance::Verbatim>,
-                                ),
+                                url: AbsoluteUrl(..),
                                 requires_python: Some(
                                     VersionSpecifiers(
                                         [
