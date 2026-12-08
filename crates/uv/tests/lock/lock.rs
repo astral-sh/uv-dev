@@ -20549,6 +20549,63 @@ fn check_locked_version_violates_static_dependency_metadata() -> Result<()> {
     Ok(())
 }
 
+/// Editable wheel settings can change the runtime requirements without changing `[project]`.
+#[cfg(feature = "test-universal")]
+#[test]
+fn check_locked_editable_backend_runtime_dependency() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2026-11-01T00:00:00Z");
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    let pyproject = indoc! {r#"
+        [project]
+        name = "peight"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [build-system]
+        requires = ["hatchling==1.33.0"]
+        build-backend = "hatchling.build"
+
+        [tool.hatch.build.targets.wheel]
+        dev-mode-exact = false
+    "#};
+    pyproject_toml.write_str(pyproject)?;
+    context.temp_dir.child("src/peight/__init__.py").touch()?;
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    pyproject_toml
+        .write_str(&pyproject.replace("dev-mode-exact = false", "dev-mode-exact = true"))?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--check"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Requirements for `peight==0.1.0` differ; added: editables~=0.3
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Added editables v0.6
+    ");
+
+    uv_snapshot!(context.filters(), context.lock().arg("--check"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+
+    Ok(())
+}
+
 /// Test that `uv lock --check` does not spuriously flag a valid forked lockfile
 /// where the same package has different versions under different fork markers.
 ///

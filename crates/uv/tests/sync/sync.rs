@@ -10773,7 +10773,7 @@ fn transitive_dev() -> Result<()> {
     Ok(())
 }
 
-/// Avoid installing dev dependencies of transitive dependencies.
+/// A frozen sync must get the editable wheel's runtime requirements from the lockfile.
 #[test]
 fn sync_editable_backend_runtime_dependency() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_exclude_newer("2026-11-01T00:00:00Z");
@@ -10798,8 +10798,6 @@ fn sync_editable_backend_runtime_dependency() -> Result<()> {
 
     context.lock().assert().success();
 
-    // The lockfile omits the editable wheel's `editables` dependency, so a frozen sync
-    // installs a project that cannot be imported (astral-sh/uv#23629).
     assert_snapshot!(context.read("uv.lock"), @r#"
     version = 1
     revision = 5
@@ -10809,17 +10807,39 @@ fn sync_editable_backend_runtime_dependency() -> Result<()> {
     exclude-newer = "2026-11-01T00:00:00Z"
 
     [[package]]
+    name = "editables"
+    version = "0.6"
+    source = { registry = "https://pypi.org/simple" }
+    sdist = { url = "https://files.pythonhosted.org/packages/82/f8/02a4e9a0cb961b0feeb431ac96b231c157ecdcbbeacafe9e2fdb4b1dde39/editables-0.6.tar.gz", hash = "sha256:1163834902381c4613787951c5914800fdf155ae08848a373b8ea5006780977c", size = 16763, upload-time = "2026-04-14T10:39:04.677Z" }
+    wheels = [
+        { url = "https://files.pythonhosted.org/packages/cc/0e/d095533037fc9468f947b19f2da53f869804632b508808de41e86e801797/editables-0.6-py3-none-any.whl", hash = "sha256:d70e4698078a1d033e7786d9c64e5be070d058a67c21417024d38a58ac20aa43", size = 5438, upload-time = "2026-04-14T10:39:03.663Z" },
+    ]
+
+    [[package]]
     name = "peight"
     version = "0.1.0"
     source = { editable = "." }
+    dependencies = [
+        { name = "editables" },
+    ]
+
+    [package.metadata]
+    requires-dist = [{ name = "editables", specifier = "~=0.3" }]
     "#);
 
     uv_snapshot!(context.filters(), context.sync().arg("--frozen"), @"
     exit_code: 0 (success)
     ----- stderr -----
     Prepared 1 package in [TIME]
-    Installed 1 package in [TIME]
+    Installed 2 packages in [TIME]
+     + editables==0.6
      + peight==0.1.0 (from file://[TEMP_DIR]/)
+    ");
+
+    uv_snapshot!(context.filters(), context.python_command().args(["-I", "-c", "import peight; print(peight.__name__)"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    peight
     ");
 
     Ok(())

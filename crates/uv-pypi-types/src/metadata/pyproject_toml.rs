@@ -4,6 +4,7 @@ use std::str::FromStr;
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde::de::IntoDeserializer;
+use toml_edit::Item;
 use tracing::instrument;
 
 use uv_normalize::{ExtraName, PackageName};
@@ -17,16 +18,62 @@ use crate::{LenientVersionSpecifiers, MetadataError};
 pub struct PyProjectToml {
     pub project: Option<Project>,
     pub tool: Option<Tool>,
+    #[serde(skip)]
+    requires_editable_metadata: bool,
 }
 
 impl PyProjectToml {
     #[instrument(name = "toml::from_str uv pypi types", skip_all, fields(source = % _source))]
     pub fn from_toml(toml: &str, _source: impl Display) -> Result<Self, MetadataError> {
-        let pyproject_toml = toml_edit::Document::from_str(toml)
+        let document = toml_edit::Document::from_str(toml)
             .map_err(MetadataError::InvalidPyprojectTomlSyntax)?;
-        let pyproject_toml = Self::deserialize(pyproject_toml.into_deserializer())
+        let requires_editable_metadata =
+            Self::editable_runtime_dependencies(document.as_item()).unwrap_or_default();
+        let mut pyproject_toml = Self::deserialize(document.into_deserializer())
             .map_err(MetadataError::InvalidPyprojectTomlSchema)?;
+        pyproject_toml.requires_editable_metadata = requires_editable_metadata;
         Ok(pyproject_toml)
+    }
+
+    /// Whether a configured editable backend can add requirements not listed in `[project]`.
+    pub fn requires_editable_metadata(&self) -> bool {
+        self.requires_editable_metadata
+    }
+
+    fn editable_runtime_dependencies(document: &Item) -> Option<bool> {
+        let backend = document
+            .get("build-system")?
+            .get("build-backend")?
+            .as_str()?;
+        let tool = document.get("tool")?;
+        match backend {
+            "hatchling.build" => {
+                let build = tool.get("hatch")?.get("build")?;
+                let wheel = build
+                    .get("targets")
+                    .and_then(|targets| targets.get("wheel"));
+                let setting = |name| {
+                    wheel
+                        .and_then(|wheel| wheel.get(name))
+                        .or_else(|| build.get(name))
+                };
+                let explicit_paths = setting("dev-mode-dirs")
+                    .and_then(Item::as_array)
+                    .is_some_and(|paths| !paths.is_empty());
+                Some(
+                    !explicit_paths
+                        && setting("dev-mode-exact").and_then(Item::as_bool) == Some(true),
+                )
+            }
+            "pdm.backend" => Some(
+                tool.get("pdm")?
+                    .get("build")?
+                    .get("editable-backend")?
+                    .as_str()?
+                    == "editables",
+            ),
+            _ => None,
+        }
     }
 
     /// Extract static `requires-python` metadata from a PEP 621 project.
