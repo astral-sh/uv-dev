@@ -594,6 +594,100 @@ impl ErrorKind {
     }
 }
 
+/// The cause of a failed HTTP request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestFailureKind {
+    HttpStatus(http::StatusCode),
+    InvalidResponse,
+    Network,
+}
+
+impl RequestFailureKind {
+    /// Identify a request failure wrapped by the client, middleware, or a stream adapter.
+    pub fn from_error(error: &(dyn std::error::Error + 'static)) -> Option<Self> {
+        if let Some(error) = error.downcast_ref::<std::io::Error>() {
+            return Self::from_error(error.get_ref()?);
+        }
+        if let Some(request) = as_reqwest_error(error) {
+            return Some(Self::from(request));
+        }
+        (error.is::<DistributionDownloadTimeout>()
+            || error.is::<WrappedReqwestError>()
+            || error.is::<reqwest_middleware::Error>())
+        .then_some(Self::Network)
+    }
+}
+
+impl From<&reqwest::Error> for RequestFailureKind {
+    fn from(request: &reqwest::Error) -> Self {
+        if let Some(status) = request.status() {
+            return Self::HttpStatus(status);
+        }
+        // Reqwest reports a decode error both when the stream breaks and when the
+        // complete body is malformed (e.g., invalid JSON or gzip).
+        if request.is_decode()
+            && !request.is_timeout()
+            && find_source::<hyper::Error>(request).is_none()
+            && find_source::<h2::Error>(request).is_none()
+        {
+            return Self::InvalidResponse;
+        }
+        Self::Network
+    }
+}
+
+/// A read timeout surfaced through an archive reader's I/O interface.
+#[derive(Debug, thiserror::Error)]
+#[error("Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: {}s).", .0.as_secs())]
+struct DistributionDownloadTimeout(Duration);
+
+/// Adapt a distribution response error for an I/O reader.
+pub fn distribution_read_error(error: reqwest::Error, read_timeout: Duration) -> std::io::Error {
+    if error.is_timeout() {
+        std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            DistributionDownloadTimeout(read_timeout),
+        )
+    } else {
+        std::io::Error::other(error)
+    }
+}
+
+pub(crate) fn as_reqwest_error<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a reqwest::Error> {
+    if let Some(wrapper) = error.downcast_ref::<WrappedReqwestError>() {
+        wrapper.inner()
+    } else if let Some(reqwest_middleware::Error::Reqwest(request)) = error.downcast_ref() {
+        Some(request)
+    } else {
+        error.downcast_ref()
+    }
+}
+
+/// Find the first source error of a specific type, including errors wrapped by [`std::io::Error`].
+///
+/// Inspired by <https://github.com/seanmonstar/reqwest/issues/1602#issuecomment-1220996681>
+/// See <https://github.com/hyperium/h2/issues/862>
+pub(crate) fn find_source<E: std::error::Error + 'static>(
+    orig: &dyn std::error::Error,
+) -> Option<&E> {
+    let mut cause = orig.source();
+    while let Some(err) = cause {
+        if let Some(concrete_err) = err.downcast_ref() {
+            return Some(concrete_err);
+        }
+        if let Some(io_err) = err.downcast_ref::<std::io::Error>()
+            && let Some(inner_err) = io_err.get_ref()
+        {
+            cause = Some(inner_err);
+            continue;
+        }
+        cause = err.source();
+    }
+    None
+}
+
 /// Handle the case with no internet by explicitly telling the user instead of showing an obscure
 /// DNS error.
 ///

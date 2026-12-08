@@ -46,6 +46,7 @@ use uv_warnings::warn_user_once;
 use self::registry_wheel_request::RegistryWheelRequest;
 use crate::base_client::{BaseClientBuilder, ClientBuildError, ExtraMiddleware, RedirectPolicy};
 use crate::cached_client::CacheControl;
+use crate::error::distribution_read_error;
 use crate::flat_index::FlatIndexEntry;
 use crate::html::SimpleDetailHTML;
 use crate::remote_metadata::wheel_metadata_from_remote_zip;
@@ -1474,7 +1475,7 @@ impl RegistryClient {
             async {
                 let reader = response
                     .bytes_stream()
-                    .map_err(|err| self.handle_response_errors(err))
+                    .map_err(|err| distribution_read_error(err, self.read_timeout()))
                     .into_async_read();
 
                 let metadata = read_metadata_async_stream(filename, reader)
@@ -1513,22 +1514,6 @@ impl RegistryClient {
             ),
             Connectivity::Offline => CacheControl::AllowStale,
         })
-    }
-
-    /// Handle a specific `reqwest` error, and convert it to [`io::Error`].
-    fn handle_response_errors(&self, err: reqwest::Error) -> std::io::Error {
-        if err.is_timeout() {
-            // Assumption: The connect timeout with the 10s default is not the culprit.
-            std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                format!(
-                    "Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: {}s).",
-                    self.read_timeout().as_secs()
-                ),
-            )
-        } else {
-            std::io::Error::other(err)
-        }
     }
 }
 

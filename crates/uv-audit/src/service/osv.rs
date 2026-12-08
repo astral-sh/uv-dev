@@ -19,7 +19,7 @@ use futures::{StreamExt as _, TryStreamExt as _};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uv_cache::{Cache, CacheBucket, CacheEntry};
-use uv_client::{CacheControl, CachedClient, CachedClientError};
+use uv_client::{CacheControl, CachedClient, CachedClientError, RequestFailureKind};
 use uv_configuration::Concurrency;
 use uv_normalize::PackageName;
 use uv_pep440::Version;
@@ -42,6 +42,13 @@ pub enum Error {
     /// An error when constructing the URL for an API request.
     #[error("Invalid API URL: {0}")]
     Url(SafeUrl, #[source] SafeUrlError),
+    /// An error while downloading the body of an OSV vulnerability record.
+    #[error("Failed to download vulnerability record `{id}` from OSV")]
+    FetchRecord {
+        id: String,
+        #[source]
+        err: reqwest_middleware::Error,
+    },
     /// An error when OSV returns an invalid vulnerability record.
     #[error("OSV returned a malformed vulnerability record for `{id}`")]
     MalformedRecord {
@@ -453,10 +460,21 @@ impl Osv {
             .await
             .map_err(|err| match err {
                 CachedClientError::Client(err) => Error::Client(err),
-                CachedClientError::Callback { err, .. } => Error::MalformedRecord {
-                    id: id.to_string(),
-                    err: reqwest_middleware::Error::Reqwest(err),
-                },
+                CachedClientError::Callback { err, .. } => {
+                    let id = id.to_string();
+                    match RequestFailureKind::from(&err) {
+                        RequestFailureKind::InvalidResponse => Error::MalformedRecord {
+                            id,
+                            err: err.into(),
+                        },
+                        RequestFailureKind::HttpStatus(_) | RequestFailureKind::Network => {
+                            Error::FetchRecord {
+                                id,
+                                err: err.into(),
+                            }
+                        }
+                    }
+                }
             })?;
 
         Ok(vuln)
