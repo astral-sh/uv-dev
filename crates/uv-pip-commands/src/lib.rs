@@ -18,6 +18,8 @@ pub mod tree;
 pub mod uninstall;
 
 mod install_report;
+#[cfg(feature = "schemars")]
+pub use install_report::pip_install_schema;
 mod pylock;
 mod reporters;
 

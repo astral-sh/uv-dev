@@ -24,8 +24,8 @@ use uv_pypi_types::ResolverMarkerEnvironment;
 use uv_resolver_types::{ConflictMarker, UniversalMarker};
 
 use crate::lock::export::{
-    MetadataNode, MetadataNodeId, MetadataNodeKind, MetadataScript, MetadataWorkspace,
-    MetadataWorkspaceMember,
+    MetadataNode, MetadataNodeId, MetadataNodeKind, MetadataRoot, MetadataScript,
+    MetadataWorkspace, MetadataWorkspaceMember,
 };
 use crate::lock::{Package, PackageId, PackageIndex};
 use crate::{Lock, PackageMap};
@@ -767,6 +767,15 @@ impl<'env> TreeDisplay<'env> {
             .collect()
     }
 
+    /// Schema of the dependency graph emitted by `uv tree --format json`.
+    #[cfg(feature = "schemars")]
+    pub fn json_schema() -> schemars::Schema {
+        schemars::generate::SchemaSettings::draft2020_12()
+            .for_serialize()
+            .into_generator()
+            .into_root_schema_for::<JsonGraph>()
+    }
+
     /// Serialize the displayed dependency graph as JSON.
     pub fn to_json(&self, target: TreeJsonTarget<'_>) -> Result<String, serde_json::Error> {
         serde_json::to_string_pretty(&JsonGraph::new(self, target))
@@ -1009,18 +1018,19 @@ struct JsonTraversalNode<'env> {
 /// `dependencies` lists of nodes should be inverted. The `optional_dependencies`
 /// and `dependency_groups` listings remain unchanged, because those aren't edges
 /// of the graph, they're metadata on those packages (or the workspace).
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "schemars", schemars(extend("unevaluatedProperties" = false)))]
 struct JsonGraph {
     schema: JsonSchema,
     workspace_root: PortablePathBuf,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    script: Option<MetadataScript>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    workspace: Option<MetadataWorkspace>,
+    #[serde(flatten)]
+    target: MetadataRoot,
     roots: Vec<JsonRoot>,
     inverted: bool,
     /// Workspace members included in the projected resolution.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schemars", schemars(extend("minItems" = 1)))]
     members: Vec<MetadataWorkspaceMember>,
     resolution: BTreeMap<String, MetadataNode>,
 }
@@ -1047,16 +1057,16 @@ impl JsonGraph {
         }
 
         builder.add_target_edges(target, &traversal);
-        let (script, workspace) = match target {
+        let graph_target = match target {
             TreeJsonTarget::Script(path) => {
                 let path = PortablePathBuf::from(path);
                 let id = builder.ensure_script(path.as_ref());
-                (Some(MetadataScript::new(path, id)), None)
+                MetadataRoot::Script(MetadataScript::new(path, id))
             }
             TreeJsonTarget::Workspace(path) => {
                 let path = PortablePathBuf::from(path);
                 let id = builder.ensure_workspace();
-                (None, Some(MetadataWorkspace::new(path, id)))
+                MetadataRoot::Workspace(MetadataWorkspace::new(path, id))
             }
         };
         let roots = builder.roots(target);
@@ -1068,8 +1078,7 @@ impl JsonGraph {
                 version: JsonSchemaVersion::Preview,
             },
             workspace_root,
-            script,
-            workspace,
+            target: graph_target,
             roots,
             inverted: tree.invert,
             members,
@@ -1432,17 +1441,20 @@ enum JsonLink {
     Group(GroupName),
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 struct JsonSchema {
     version: JsonSchemaVersion,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum JsonSchemaVersion {
     Preview,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 struct JsonRoot {
     id: String,

@@ -27,6 +27,22 @@ The [progress schema](jsonl-progress.schema.json) describes the common event for
 record schema includes the phases it can emit. For example, `uv python upgrade` can report download
 and extraction progress. `uv self version` emits only a terminal result.
 
+## Commands with JSON output only
+
+| Command                               | Schema                                          |
+| ------------------------------------- | ----------------------------------------------- |
+| `uv pip install --output-format json` | [Installation report](pip-install.schema.json)  |
+| `uv pip sync --output-format json`    | [Installation report](pip-sync.schema.json)     |
+| `uv pip list --format json`           | [Installed distributions](pip-list.schema.json) |
+| `uv tree --format json`               | [Dependency graph](tree.schema.json)            |
+
+## External formats
+
+- `uv export --format cyclonedx1.5` writes a bill of materials using
+  [CycloneDX 1.5](https://cyclonedx.org/schema/bom-1.5.schema.json).
+- `uv audit --output-format sarif` and `uv tool audit --output-format sarif` write findings using
+  [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/schemas/sarif-schema-2.1.0.json).
+
 ## Versions and compatibility
 
 The catalog links to the schemas for this documentation build. To pin a schema for an official uv

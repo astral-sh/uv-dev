@@ -45,6 +45,38 @@ pub(crate) fn main(args: &Args) -> Result<()> {
 }
 
 pub(crate) fn reports(args: &Args) -> Result<()> {
+    for (command, description, report) in [
+        (
+            "pip-install",
+            "Distributions added or removed by a pip installation, including planned changes in a dry run.",
+            uv_pip_commands::pip_install_schema(),
+        ),
+        (
+            "pip-sync",
+            "Distributions added or removed to match the supplied requirements, including planned changes in a dry run.",
+            uv_pip_commands::pip_install_schema(),
+        ),
+        (
+            "pip-list",
+            "Installed distributions and their versions, including available updates when requested.",
+            uv_pip_commands::list::pip_list_schema(),
+        ),
+        (
+            "tree",
+            "The dependency graph projected for a script or workspace and the requested traversal.",
+            uv_lock::TreeDisplay::json_schema(),
+        ),
+    ] {
+        let mut value = report.to_value();
+        value["description"] = json!(description);
+        write_report(
+            args,
+            command,
+            &format!("uv {} JSON report", command.replace('-', " ")),
+            value,
+        )?;
+    }
+
     // A project command may resolve dependencies and acquire a managed interpreter.
     let python: &[&str] = &["download", "extract"];
     let lock = [python, &["resolve", "build", "checkout"]].concat();

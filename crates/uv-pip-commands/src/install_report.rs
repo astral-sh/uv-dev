@@ -33,9 +33,19 @@ pub(crate) fn write_install_report(
 }
 
 /// A report of the changes made or planned by `uv pip install` or `uv pip sync`.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 struct InstallReport {
     schema: SchemaReport,
     changes: PackageChangesReport,
     dry_run: bool,
+}
+
+/// Schema for the installation report shared by `uv pip install` and `uv pip sync`.
+#[cfg(feature = "schemars")]
+pub fn pip_install_schema() -> schemars::Schema {
+    schemars::generate::SchemaSettings::draft2020_12()
+        .for_serialize()
+        .into_generator()
+        .into_root_schema_for::<InstallReport>()
 }
