@@ -2,6 +2,7 @@
 
 use std::assert_matches;
 use std::borrow::Cow;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
@@ -19,6 +20,7 @@ use tracing::{debug, trace, warn};
 use uv_cache::Cache;
 use uv_configuration::{ActiveEnvironment, DependencyGroupsWithDefaults, ExcludeDependency};
 use uv_distribution_types::{Index, MinimumLibcVersion, Requirement, RequirementSource};
+use uv_errors::Diagnostic;
 use uv_fs::{CWD, Simplified, normalize_path, read_venv_redirect};
 use uv_macros::DebugNoInline;
 use uv_normalize::{DEV_DEPENDENCIES, DefaultGroups, GroupName, PackageName};
@@ -30,6 +32,7 @@ use uv_static::EnvVars;
 use uv_warnings::warn_user_once;
 
 use crate::dependency_groups::{DependencyGroupError, FlatDependencyGroup, FlatDependencyGroups};
+use crate::diagnostics::DuplicatePackageDiagnostic;
 use crate::pyproject::{
     BuildConstraintDependency, OverrideDependency, Project, PyProjectToml, PyprojectTomlError,
     Source, Sources, ToolUvSources, ToolUvWorkspace, WorkspaceReference,
@@ -164,10 +167,27 @@ struct CachedWorkspace {
 ///   [`MemberDiscovery::Existing`], which discovers the same members when none are missing.
 #[derive(Debug, Default, Clone)]
 pub struct WorkspaceCache {
+    /// The root manifest before an edit that requires rediscovering the workspace.
+    previous: Option<Arc<Workspace>>,
     workspaces: Arc<FxOnceMap<PathBuf, CachedWorkspaceResult>>,
 }
 
 impl WorkspaceCache {
+    /// Retain the root's original source when it is read as the project or as an ancestor.
+    fn parse_manifest(
+        &self,
+        contents: String,
+        path: &Path,
+    ) -> Result<PyProjectToml, WorkspaceError> {
+        let manifest = match self.previous.as_ref() {
+            Some(previous) if path.parent() == Some(previous.install_path().as_path()) => {
+                previous.pyproject_toml().parse_edit(contents, path)
+            }
+            _ => PyProjectToml::from_string(contents, path),
+        };
+        manifest.map_err(|err| WorkspaceErrorKind::Toml(path.to_path_buf(), Box::new(err)).into())
+    }
+
     /// Insert a workspace discovery into the cache that may have succeeded or failed.
     ///
     /// Once an error is inserted, it will be returned to all future callers that query the failed
@@ -277,11 +297,33 @@ fn has_intermediate_pyproject(workspace_root: &Path, project_dir: &Path) -> bool
 }
 
 #[derive(Debug, Clone)]
-pub struct WorkspaceError(Arc<WorkspaceErrorKind>);
+pub struct WorkspaceError {
+    kind: Arc<WorkspaceErrorKind>,
+    diagnostic: Option<Arc<DuplicatePackageDiagnostic>>,
+}
+
+impl WorkspaceError {
+    fn duplicate_package(first: &WorkspaceMember, second: &WorkspaceMember) -> Self {
+        Self {
+            kind: Arc::new(WorkspaceErrorKind::DuplicatePackage {
+                name: first.project.name.clone(),
+                first: first.root.clone(),
+                second: second.root.clone(),
+            }),
+            diagnostic: Some(Arc::new(DuplicatePackageDiagnostic::new(first, second))),
+        }
+    }
+
+    pub(crate) fn diagnostic(&self) -> Option<Diagnostic<'_>> {
+        self.diagnostic
+            .as_deref()
+            .map(DuplicatePackageDiagnostic::diagnostic)
+    }
+}
 
 impl AsRef<WorkspaceErrorKind> for WorkspaceError {
     fn as_ref(&self) -> &WorkspaceErrorKind {
-        &self.0
+        &self.kind
     }
 }
 
@@ -290,19 +332,22 @@ where
     T: Into<WorkspaceErrorKind>,
 {
     fn from(error: T) -> Self {
-        Self(Arc::new(error.into()))
+        Self {
+            kind: Arc::new(error.into()),
+            diagnostic: None,
+        }
     }
 }
 
 impl Display for WorkspaceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Display::fmt(&self.0, f)
+        Display::fmt(&self.kind, f)
     }
 }
 
 impl Error for WorkspaceError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
-        self.0.source()
+        self.kind.source()
     }
 }
 
@@ -488,8 +533,7 @@ impl Workspace {
 
         let pyproject_path = project_path.join("pyproject.toml");
         let contents = fs_err::tokio::read_to_string(&pyproject_path).await?;
-        let pyproject_toml = PyProjectToml::from_string(contents, &pyproject_path)
-            .map_err(|err| WorkspaceErrorKind::Toml(pyproject_path.clone(), Box::new(err)))?;
+        let pyproject_toml = workspace_cache.parse_manifest(contents, &pyproject_path)?;
 
         // Check if the project is explicitly marked as unmanaged.
         if pyproject_toml
@@ -531,7 +575,9 @@ impl Workspace {
                 return Err(WorkspaceError::from(WorkspaceErrorKind::MissingProject(
                     pyproject_path,
                 )));
-            } else if let Some(workspace) = find_workspace(&project_path, options, cache).await? {
+            } else if let Some(workspace) =
+                find_workspace(&project_path, options, cache, workspace_cache).await?
+            {
                 // We have found an explicit root above.
                 workspace
             } else {
@@ -1439,19 +1485,18 @@ impl Workspace {
                     member_root.simplified_display()
                 );
 
-                if let Some(existing) = workspace_members.insert(
-                    project.name.clone(),
-                    WorkspaceMember {
-                        root: member_root.clone(),
-                        project,
-                        pyproject_toml,
-                    },
-                ) {
-                    return Err(WorkspaceError::from(WorkspaceErrorKind::DuplicatePackage {
-                        name: existing.project.name,
-                        first: existing.root.clone(),
-                        second: member_root,
-                    }));
+                let member = WorkspaceMember {
+                    root: member_root,
+                    project,
+                    pyproject_toml,
+                };
+                match workspace_members.entry(member.project.name.clone()) {
+                    Entry::Vacant(entry) => {
+                        entry.insert(member);
+                    }
+                    Entry::Occupied(entry) => {
+                        return Err(WorkspaceError::duplicate_package(entry.get(), &member));
+                    }
                 }
             }
         }
@@ -1671,8 +1716,7 @@ impl ProjectWorkspace {
         let pyproject_path = project_root.join("pyproject.toml");
 
         let contents = fs_err::tokio::read_to_string(&pyproject_path).await?;
-        let pyproject_toml = PyProjectToml::from_string(contents, &pyproject_path)
-            .map_err(|err| WorkspaceErrorKind::Toml(pyproject_path.clone(), Box::new(err)))?;
+        let pyproject_toml = workspace_cache.parse_manifest(contents, &pyproject_path)?;
 
         // It must have a `[project]` table.
         let project = pyproject_toml
@@ -1709,8 +1753,7 @@ impl ProjectWorkspace {
             // No `pyproject.toml`, but there may still be a `setup.py` or `setup.cfg`.
             return Ok(None);
         };
-        let pyproject_toml = PyProjectToml::from_string(contents, &pyproject_path)
-            .map_err(|err| WorkspaceErrorKind::Toml(pyproject_path.clone(), Box::new(err)))?;
+        let pyproject_toml = workspace_cache.parse_manifest(contents, &pyproject_path)?;
 
         // Extract the `[project]` metadata.
         let Some(project) = pyproject_toml.project.clone() else {
@@ -1822,7 +1865,7 @@ impl ProjectWorkspace {
         if workspace.is_none() {
             // The project isn't an explicit workspace root, check if we're a regular workspace
             // member by looking for an explicit workspace root above.
-            workspace = find_workspace(&project_path, options, cache).await?;
+            workspace = find_workspace(&project_path, options, cache, workspace_cache).await?;
         }
 
         let current_project = WorkspaceMember {
@@ -1911,6 +1954,7 @@ async fn find_workspace(
     project_root: &Path,
     options: &DiscoveryOptions,
     cache: &Cache,
+    workspace_cache: &WorkspaceCache,
 ) -> Result<Option<(PathBuf, ToolUvWorkspace, PyProjectToml)>, WorkspaceError> {
     let external_cache_root = if options.stop_discovery_at.is_none() {
         // We may receive an uninitialized cache with a relative cache root.
@@ -1958,8 +2002,7 @@ async fn find_workspace(
 
         // Read the `pyproject.toml`.
         let contents = fs_err::tokio::read_to_string(&pyproject_path).await?;
-        let pyproject_toml = PyProjectToml::from_string(contents, &pyproject_path)
-            .map_err(|err| WorkspaceErrorKind::Toml(pyproject_path.clone(), Box::new(err)))?;
+        let pyproject_toml = workspace_cache.parse_manifest(contents, &pyproject_path)?;
 
         return if let Some(workspace) = pyproject_toml
             .tool
@@ -2227,8 +2270,7 @@ impl VirtualProject {
         // Read the current `pyproject.toml`.
         let pyproject_path = project_root.join("pyproject.toml");
         let contents = fs_err::tokio::read_to_string(&pyproject_path).await?;
-        let pyproject_toml = PyProjectToml::from_string(contents, &pyproject_path)
-            .map_err(|err| WorkspaceErrorKind::Toml(pyproject_path.clone(), Box::new(err)))?;
+        let pyproject_toml = workspace_cache.parse_manifest(contents, &pyproject_path)?;
 
         if let Some(project) = pyproject_toml.project.as_ref() {
             // If the `pyproject.toml` contains a `[project]` table, it's a project.
@@ -2288,6 +2330,25 @@ impl VirtualProject {
             }
             Ok(Self::NonProject(result?))
         }
+    }
+
+    /// Rediscover from the selected project after a provisional edit to the workspace members.
+    pub async fn reload_members(&self, cache: &Cache) -> Result<Self, WorkspaceError> {
+        let previous = match self {
+            Self::Project(project) => &project.workspace,
+            Self::NonProject(workspace) => workspace,
+        };
+        let workspace_cache = WorkspaceCache {
+            previous: Some(Arc::clone(previous)),
+            ..WorkspaceCache::default()
+        };
+        Self::discover(
+            self.root(),
+            &DiscoveryOptions::default(),
+            cache,
+            &workspace_cache,
+        )
+        .await
     }
 
     /// Discover a project workspace with the member package.
@@ -2426,6 +2487,7 @@ impl VirtualProject {
 mod tests {
     use std::collections::BTreeMap;
     use std::env;
+    use std::error::Error as _;
     use std::path::Path;
     use std::str::FromStr;
     use std::sync::Arc;
@@ -3845,6 +3907,7 @@ foo_bar = ["iniconfig"]
             )?;
 
         let (error, root_escaped) = temporary_test(root.as_ref()).await.unwrap_err();
+        assert!(error.source().is_none());
         let filters = vec![(root_escaped.as_str(), "[ROOT]")];
         insta::with_settings!({filters => filters}, {
             assert_snapshot!(

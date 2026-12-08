@@ -70,7 +70,7 @@ impl SourceFile {
     }
 
     /// The user-facing source name.
-    fn name(&self) -> &str {
+    pub fn name(&self) -> &str {
         &self.name
     }
 
