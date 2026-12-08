@@ -3409,11 +3409,7 @@ impl Lock {
             };
             inherited(install_path, url.file_url_reference().as_deref(), known)
         };
-        let mut requirements = self.manifest.iter_requirements().chain(
-            self.packages
-                .iter()
-                .flat_map(|package| package.metadata.requirements()),
-        );
+        let mut requirements = self.recorded_requirements();
         if self.packages.iter().find_map(package_reference).is_none()
             && requirements
                 .find_map(|requirement| requirement_reference(requirement, None))
@@ -4557,6 +4553,46 @@ impl Lock {
                 }
             }
         }
+    }
+
+    /// Include requirements of the manifest and every package with recorded metadata.
+    fn recorded_requirements(&self) -> impl Iterator<Item = &Requirement> {
+        self.manifest.iter_requirements().chain(
+            self.packages
+                .iter()
+                .flat_map(|package| package.metadata.requirements()),
+        )
+    }
+
+    /// Identify locked sources by the locations recorded for their packages or requirements.
+    pub fn validation_cache(&self, root: &Path, cache: &WorkspaceCache) -> WorkspaceCache {
+        let packages = self.packages.iter().filter_map(|package| {
+            Some((
+                package.id.source.local_path()?,
+                package.file_url.as_ref()?.to_string(),
+            ))
+        });
+        // A requirement can identify a local package that has no label of its own.
+        let requirements = self.recorded_requirements().filter_map(|requirement| {
+            let (RequirementSource::Path {
+                install_path, url, ..
+            }
+            | RequirementSource::Directory {
+                install_path, url, ..
+            }) = &requirement.source
+            else {
+                return None;
+            };
+            Some((install_path.as_ref(), url.file_url_reference()?))
+        });
+        let recorded = packages.chain(requirements).filter_map(|(path, location)| {
+            let path = normalize_path(root.join(path)).into_owned();
+            let url = VerbatimUrl::from_normalized_path(&path)
+                .ok()?
+                .with_file_url_reference(Some(location));
+            Some((path, url.directory_origin()?))
+        });
+        cache.for_validation(recorded)
     }
 
     /// Register local dependencies that repeat protected components of workspace members.

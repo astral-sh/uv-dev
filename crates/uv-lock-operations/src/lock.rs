@@ -12,7 +12,7 @@ use uv_configuration::{
     Concurrency, ExtrasSpecification, Override, PackageOverride, Reinstall, Upgrade,
 };
 use uv_dispatch::{BuildDispatch, UniversalState};
-use uv_distribution::{DistributionDatabase, FirstPartyPackages, LoweredExtraBuildDependencies};
+use uv_distribution::{FirstPartyPackages, LoweredExtraBuildDependencies};
 use uv_distribution_types::{
     HashCollection, NameRequirementSpecification, RequiresPython, ResolutionRecorder,
     UnresolvedRequirementSpecification,
@@ -839,13 +839,6 @@ async fn do_lock(
 
     // If any of the resolution-determining settings changed, invalidate the lock.
     let existing_lock = if let Some(existing_lock) = existing_lock {
-        let validation_build_dispatch = build_dispatch.fork(&locked_build_hasher);
-        let database = DistributionDatabase::new(
-            &client,
-            &validation_build_dispatch,
-            concurrency.downloads_semaphore.clone(),
-        )
-        .with_first_party_packages(&first_party_packages);
         match Box::pin(ValidatedLock::validate(
             *existing_lock,
             target.install_path(),
@@ -872,7 +865,8 @@ async fn do_lock(
             &options,
             &hasher,
             state.index(),
-            &database,
+            build_dispatch.fork(&locked_build_hasher),
+            Some(&first_party_packages),
             preview,
             printer,
         ))
@@ -971,13 +965,10 @@ async fn do_lock(
             } else {
                 None
             };
-            let database = DistributionDatabase::new(
-                &client,
-                &build_dispatch,
-                concurrency.downloads_semaphore.clone(),
-            )
-            .with_recorder(recorder.clone())
-            .with_first_party_packages(&first_party_packages);
+            let database = build_dispatch
+                .distribution_database()
+                .with_recorder(recorder.clone())
+                .with_first_party_packages(&first_party_packages);
 
             // Determine whether we can reuse the existing package versions.
             let versions_lock = existing_lock.as_ref().and_then(|lock| match &lock {
@@ -1030,10 +1021,15 @@ async fn do_lock(
                     }),
             );
 
-            // Expand the available extras for each workspace member.
+            // Workspace discovery can precede an edit that supplies protected
+            // declarations for existing members.
+            let member_requirements = target.members_requirements().map(|mut member| {
+                workspace_cache.inherit_requirement_origins([&mut member]);
+                member
+            });
             let member_requirements = ExtrasResolver::new(&hasher, state.index(), database)
                 .with_reporter(Arc::new(ResolverReporter::from(printer)))
-                .resolve(target.members_requirements())
+                .resolve(member_requirements)
                 .await
                 .map_err(ResolveError::from)?;
             let workspace_members = member_requirements

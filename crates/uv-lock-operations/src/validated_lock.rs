@@ -8,7 +8,7 @@ use uv_cache::Refresh;
 use uv_command_support::Printer;
 use uv_configuration::{Constraints, ExcludeDependency, Override, Upgrade};
 use uv_dispatch::BuildDispatch;
-use uv_distribution::DistributionDatabase;
+use uv_distribution::FirstPartyPackages;
 use uv_distribution_types::{DependencyMetadata, IndexLocations, Requirement, RequiresPython};
 use uv_lock::{GroupMetadata, Lock, LockSatisfaction};
 use uv_normalize::{DefaultGroups, GroupName, PackageName};
@@ -16,7 +16,7 @@ use uv_preview::{Preview, PreviewFeature};
 use uv_pypi_types::{Conflicts, SupportedEnvironments};
 use uv_python_interpreter::Interpreter;
 use uv_resolver::{InMemoryIndex, Options};
-use uv_types::HashStrategy;
+use uv_types::{BuildContext, HashStrategy};
 use uv_warnings::warn_user;
 use uv_workspace::{Editability, WorkspaceMember};
 
@@ -65,10 +65,15 @@ impl ValidatedLock {
         options: &Options,
         hasher: &HashStrategy,
         index: &InMemoryIndex,
-        database: &DistributionDatabase<'_, BuildDispatch<'_>>,
+        dispatch: BuildDispatch<'_>,
+        first_party_packages: Option<&FirstPartyPackages>,
         preview: Preview,
         printer: Printer,
     ) -> Result<Self, LockValidationError> {
+        // Fresh resolution can reach a shared dependency before its referring member.
+        // Keep the current members' referrers outside the cache for saved locations.
+        lock.register_member_dependencies(install_path, packages, dispatch.workspace_cache());
+
         // Perform checks in a deliberate order, such that the most extreme conditions are tested
         // first (i.e., every check that returns `Self::Unusable`, followed by every check that
         // returns `Self::Versions`, followed by every check that returns `Self::Preferable`, and
@@ -301,6 +306,13 @@ impl ValidatedLock {
             .then_some(index_locations);
 
         // Determine whether the lockfile satisfies the workspace requirements.
+        let workspace_cache = dispatch.workspace_cache().clone();
+        let validation_cache = lock.validation_cache(install_path, &workspace_cache);
+        let dispatch = dispatch.with_workspace_cache(validation_cache);
+        let mut database = dispatch.distribution_database();
+        if let Some(packages) = first_party_packages {
+            database = database.with_first_party_packages(packages);
+        }
         match Box::pin(lock.satisfies(
             install_path,
             packages,
@@ -321,7 +333,7 @@ impl ValidatedLock {
             &options.build_options,
             hasher,
             index.distributions(),
-            database,
+            &database,
             preview.is_enabled(PreviewFeature::LockWithoutMetadata),
         ))
         .await?
@@ -331,6 +343,7 @@ impl ValidatedLock {
                 lock.validate_dynamic_version_scopes(
                     preview.is_enabled(PreviewFeature::RejectDynamicVersionExact),
                 )?;
+                workspace_cache.retain_validation_origins(dispatch.workspace_cache());
                 Ok(Self::Satisfies(lock))
             }
             LockSatisfaction::Mismatch(mismatch) => {

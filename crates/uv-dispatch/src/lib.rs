@@ -264,6 +264,22 @@ impl<'a> BuildDispatch<'a> {
         }
     }
 
+    /// Access distribution metadata using this dispatch's client and build context.
+    pub fn distribution_database(&self) -> DistributionDatabase<'_, Self> {
+        DistributionDatabase::new(
+            self.client,
+            self,
+            self.concurrency.downloads_semaphore.clone(),
+        )
+    }
+
+    /// Use the workspace discovery associated with a lock during validation.
+    #[must_use]
+    pub fn with_workspace_cache(mut self, workspace_cache: WorkspaceCache) -> Self {
+        self.workspace_cache = workspace_cache;
+        self
+    }
+
     /// Set the environment variables to be used when building a source distribution.
     #[must_use]
     pub fn with_build_extra_env_vars<I, K, V>(mut self, sdist_build_env_variables: I) -> Self
@@ -410,12 +426,7 @@ impl BuildContext for BuildDispatch<'_> {
             &modifiers,
             &hasher,
             &self.shared_state.index,
-            DistributionDatabase::new(
-                self.client,
-                self,
-                self.concurrency.downloads_semaphore.clone(),
-            )
-            .with_build_stack(build_stack),
+            self.distribution_database().with_build_stack(build_stack),
         )
         .resolve(&resolver_env)
         .await?;
@@ -443,12 +454,7 @@ impl BuildContext for BuildDispatch<'_> {
             &hasher,
             self,
             EmptyInstalledPackages,
-            DistributionDatabase::new(
-                self.client,
-                self,
-                self.concurrency.downloads_semaphore.clone(),
-            )
-            .with_build_stack(build_stack),
+            self.distribution_database().with_build_stack(build_stack),
         )?;
         let resolution = Resolution::from(resolver.resolve().await.map_err(|source| {
             BuildDispatchError::ResolveRequirements {
@@ -536,12 +542,7 @@ impl BuildContext for BuildDispatch<'_> {
                 tags,
                 hasher,
                 self.build_options,
-                DistributionDatabase::new(
-                    self.client,
-                    self,
-                    self.concurrency.downloads_semaphore.clone(),
-                )
-                .with_build_stack(build_stack),
+                self.distribution_database().with_build_stack(build_stack),
             );
 
             debug!(
