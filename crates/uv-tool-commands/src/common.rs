@@ -26,9 +26,9 @@ use uv_distribution_types::{
     NameRequirementSpecification, Requirement, RequiresPython, Resolution, UnresolvedRequirement,
 };
 use uv_errors::{ErrorWithHints, Hinted, Hints};
+use uv_fs::Simplified;
 #[cfg(unix)]
 use uv_fs::replace_symlink;
-use uv_fs::{CWD, Simplified};
 use uv_git::GitResolver;
 use uv_installer::SitePackages;
 use uv_lock::{Installable, Lock, LockParseError, LockPreviewError, ResolverManifest};
@@ -209,7 +209,7 @@ impl ToolPython {
         let (source, python_request) = if let Some(request) = python_request {
             (PythonRequestSource::UserRequest, Some(request))
         } else if let Some(file) = PythonVersionFile::discover(
-            &*CWD,
+            uv_fs::cwd()?,
             &VersionFileDiscoveryOptions::default()
                 .with_config_discovery(config_discovery)
                 .with_no_local(true),

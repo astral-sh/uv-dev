@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use std::str::FromStr;
 use std::sync::atomic::Ordering;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::error::{ContextKind, ContextValue};
 use clap::{CommandFactory, Error, Parser};
 use futures::FutureExt;
@@ -42,7 +42,7 @@ use uv_client::BaseClientBuilder;
 use uv_command_support::{ExitStatus, Printer, UvError};
 use uv_configuration::{PythonUpgrade, PythonUpgradeSource, ToolRunCommand};
 use uv_flags::EnvironmentFlags;
-use uv_fs::{CWD, Simplified, normalize_path};
+use uv_fs::{Simplified, normalize_path};
 #[cfg(feature = "self-update")]
 use uv_pep440::release_specifiers_to_ranges;
 use uv_pep508::VersionOrUrl;
@@ -209,7 +209,12 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
     // If `--project` points to a `pyproject.toml` file, resolve to its parent directory,
     // since downstream code (e.g., `FilesystemOptions::find`) expects a directory.
     let project_dir: Cow<'_, Path> = if let Some(project) = &cli.top_level.global_args.project {
-        let path = normalize_path(std::path::absolute(project)?);
+        let path = normalize_path(std::path::absolute(project).with_context(|| {
+            format!(
+                "Failed to resolve the project path `{}`",
+                project.user_display()
+            )
+        })?);
         if let Some(name) = path.file_name()
             && name == "pyproject.toml"
             && path.is_file()
@@ -224,9 +229,14 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
     {
         // When running a target, discover the workspace starting from the target's directory
         // rather than the current working directory.
-        Cow::Owned(std::path::absolute(dir)?)
+        Cow::Owned(std::path::absolute(dir).with_context(|| {
+            format!(
+                "Failed to resolve the script directory `{}`",
+                dir.user_display()
+            )
+        })?)
     } else {
-        Cow::Borrowed(&*CWD)
+        Cow::Borrowed(uv_fs::cwd().map_err(UvError::user)?)
     };
 
     // Validate that the project directory exists if explicitly provided via --project, except for
@@ -608,7 +618,12 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
     // This check happens after the first (fallible) workspace discovery, which we need to resolve
     // the settings that go into the cache constructor, but the check happens before the first
     // workspace discovery that's used beyond settings discovery.
-    let cache_dir = std::path::absolute(cache.root())?;
+    let cache_dir = std::path::absolute(cache.root()).with_context(|| {
+        format!(
+            "Failed to resolve the cache directory `{}`",
+            cache.root().user_display()
+        )
+    })?;
     // PEP 517 hooks run from uv-managed source trees, including source distributions extracted
     // into the cache, and can invoke uv recursively.
     let project_is_in_build_dir =

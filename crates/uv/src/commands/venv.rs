@@ -130,11 +130,11 @@ pub(crate) async fn venv(
         .map(VirtualProject::workspace)
         .filter(|workspace| path.is_none() && workspace.install_path() == project_dir)
         .map(|workspace| {
-            (
-                workspace,
-                workspace.environment_selection(ActiveEnvironment::Ignore),
-            )
-        });
+            workspace
+                .environment_selection(ActiveEnvironment::Ignore)
+                .map(|selection| (workspace, selection))
+        })
+        .transpose()?;
 
     let centralized_workspace = project_environment
         .as_ref()

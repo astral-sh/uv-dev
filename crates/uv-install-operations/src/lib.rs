@@ -20,7 +20,7 @@ use uv_distribution_types::{
     ExtraBuildRequires, ExtraBuildVariables, IndexLocations, InstalledDist, InstalledMetadata,
     InstalledVersion, LocalDist, Name, PackageConfigSettings, Resolution, VersionOrUrlRef,
 };
-use uv_fs::{CWD, Simplified, normalize_path_under};
+use uv_fs::{Simplified, normalize_path_under};
 use uv_install_wheel::{LinkMode, installed_dist_info_path, read_record_into_iter};
 use uv_installer::{InstallationStrategy, Plan, Planner, Preparer, SitePackages};
 use uv_normalize::PackageName;
@@ -518,7 +518,7 @@ impl InstallationPlan {
                     compile_bytecode(venv, concurrency, cache, printer).await?;
                 }
                 BytecodeCompilation::Installed => {
-                    let files = python_source_files_for_installs(venv, &installs);
+                    let files = python_source_files_for_installs(venv, &installs)?;
                     compile_bytecode_files(files, venv, concurrency, cache, printer).await?;
                 }
             }
@@ -540,24 +540,28 @@ type PythonSourceFileIterator = Box<dyn Iterator<Item = anyhow::Result<PathBuf>>
 fn python_source_files_for_installs<'a>(
     venv: &'a PythonEnvironment,
     installs: &'a [CachedDist],
-) -> impl Iterator<Item = anyhow::Result<PathBuf>> + 'a {
+) -> std::io::Result<impl Iterator<Item = anyhow::Result<PathBuf>> + 'a> {
     let layout = venv.interpreter().layout();
     let site_packages = [
-        CWD.join(&layout.scheme.purelib),
-        CWD.join(&layout.scheme.platlib),
+        uv_fs::absolute_path(&layout.scheme.purelib)?,
+        uv_fs::absolute_path(&layout.scheme.platlib)?,
     ];
-    installs.iter().flat_map(move |install| {
+    Ok(installs.iter().flat_map(move |install| {
         let dist_info = match installed_dist_info_path(&layout, install.path()).with_context(|| {
             format!("Failed to locate installed distribution for bytecode compilation: {install}")
         }) {
             Ok(dist_info) => dist_info,
             Err(err) => return Box::new(std::iter::once(Err(err))) as PythonSourceFileIterator,
         };
-        let Some(record_root) = dist_info.parent().map(|path| CWD.join(path)) else {
+        let Some(record_root) = dist_info.parent() else {
             return Box::new(std::iter::once(Err(anyhow!(
                 "Invalid installed distribution path: {}",
                 dist_info.user_display()
             ))));
+        };
+        let record_root = match uv_fs::absolute_path(record_root) {
+            Ok(root) => root,
+            Err(err) => return Box::new(std::iter::once(Err(err.into()))),
         };
         let record_path = dist_info.join("RECORD");
         let record_file = match fs_err::File::open(&record_path) {
@@ -586,7 +590,7 @@ fn python_source_files_for_installs<'a>(
             let path = python_source_path_from_record(&record_root, &entry.path, &site_packages)?;
             path.is_file().then_some(Ok(path))
         }))
-    })
+    }))
 }
 
 /// Resolve a Python source path from an installed `RECORD` entry.

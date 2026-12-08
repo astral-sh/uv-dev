@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
-use uv_fs::{CWD, Simplified, ValidatedReader, is_virtualenv_base, normalize_path};
+use uv_fs::{Simplified, ValidatedReader, is_virtualenv_base, normalize_path};
 
 use crate::{Pep723Error, Pep723Metadata};
 
@@ -39,13 +39,13 @@ pub enum ScriptDiscoveryError {
 pub fn find_scripts(
     workspace_root: &Path,
     cache_root: &Path,
-) -> impl Iterator<Item = Result<PathBuf, ScriptDiscoveryError>> {
+) -> io::Result<impl Iterator<Item = Result<PathBuf, ScriptDiscoveryError>>> {
     // Avoid descending into the cache when it is inside the workspace. If the workspace itself is
     // inside the cache, it is still the requested search root and must not be excluded.
     let cache_root = if cache_root.is_absolute() {
         Cow::Borrowed(cache_root)
     } else {
-        Cow::Owned(CWD.join(cache_root))
+        Cow::Owned(uv_fs::cwd()?.join(cache_root))
     };
     let cache_root = normalize_path(cache_root);
     // The filter closure requires owned data, but only capture the cache root when it is strictly
@@ -91,7 +91,7 @@ pub fn find_scripts(
             // handled too.
             !is_virtualenv_base(path)
         });
-    builder.build().filter_map(|entry| {
+    Ok(builder.build().filter_map(|entry| {
         let entry = match entry {
             Ok(entry) => entry,
             Err(source) => return Some(Err(ScriptDiscoveryError::Walk(source))),
@@ -122,7 +122,7 @@ pub fn find_scripts(
                 source,
             })),
         }
-    })
+    }))
 }
 
 /// Read a candidate script.

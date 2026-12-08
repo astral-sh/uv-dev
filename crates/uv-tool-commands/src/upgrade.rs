@@ -16,7 +16,7 @@ use uv_configuration::{
 use uv_dispatch::PlatformState;
 use uv_distribution::LoweredExtraBuildDependencies;
 use uv_distribution_types::{ExtraBuildRequires, Index, Name, Requirement, RequirementSource};
-use uv_fs::{CWD, Simplified};
+use uv_fs::Simplified;
 use uv_installer::{InstallationStrategy, Planner, SitePackages};
 use uv_normalize::PackageName;
 use uv_pep440::{Operator, Version};
@@ -84,7 +84,8 @@ pub async fn upgrade(
         } else {
             let mut map = BTreeMap::new();
             for name in names {
-                let requirement = Requirement::from(uv_pep508::Requirement::parse(&name, &*CWD)?);
+                let requirement =
+                    Requirement::from(uv_pep508::Requirement::parse(&name, uv_fs::cwd()?)?);
                 map.entry(requirement.name.clone())
                     .or_insert_with(Vec::new)
                     .push(requirement);

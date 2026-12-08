@@ -6,7 +6,6 @@ use tracing::debug;
 use uv_cache::Cache;
 use uv_command_support::{Printer, elapsed};
 use uv_configuration::Concurrency;
-use uv_fs::CWD;
 use uv_installer::{compile_files, compile_tree};
 use uv_python_interpreter::PythonEnvironment;
 
@@ -25,7 +24,7 @@ pub(super) async fn compile_bytecode(
     let start = std::time::Instant::now();
     let mut files = 0;
     for site_packages in venv.site_packages() {
-        let site_packages = CWD.join(site_packages);
+        let site_packages = uv_fs::absolute_path(&site_packages)?;
         if !site_packages.exists() {
             debug!(
                 "Skipping non-existent site-packages directory: {}",

@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use console::Term;
 
 use uv_configuration::RequirementsInput;
-use uv_fs::{CWD, Simplified};
+use uv_fs::Simplified;
 use uv_requirements_txt::RequirementsTxtRequirement;
 
 #[derive(Debug, Clone)]
@@ -212,7 +212,7 @@ impl RequirementsSource {
             }
         }
 
-        let requirement = RequirementsTxtRequirement::parse(name, &*CWD, false)
+        let requirement = RequirementsTxtRequirement::parse(name, uv_fs::cwd()?, false)
             .with_context(|| format!("Failed to parse: `{name}`"))?;
 
         Ok(Self::Package(requirement))
@@ -262,7 +262,7 @@ impl RequirementsSource {
             }
         }
 
-        let requirement = RequirementsTxtRequirement::parse(name, &*CWD, false)
+        let requirement = RequirementsTxtRequirement::parse(name, uv_fs::cwd()?, false)
             .with_context(|| format!("Failed to parse: `{name}`"))?;
 
         Ok(Self::Package(requirement))
@@ -270,7 +270,7 @@ impl RequirementsSource {
 
     /// Parse an editable [`RequirementsSource`] (e.g., `uv pip install -e .`).
     pub fn from_editable(name: &str) -> Result<Self> {
-        let requirement = RequirementsTxtRequirement::parse(name, &*CWD, true)
+        let requirement = RequirementsTxtRequirement::parse(name, uv_fs::cwd()?, true)
             .with_context(|| format!("Failed to parse: `{name}`"))?;
 
         Ok(Self::Editable(requirement))
@@ -278,7 +278,7 @@ impl RequirementsSource {
 
     /// Parse a package [`RequirementsSource`] (e.g., `uv pip install ruff`).
     pub fn from_package(name: &str) -> Result<Self> {
-        let requirement = RequirementsTxtRequirement::parse(name, &*CWD, false)
+        let requirement = RequirementsTxtRequirement::parse(name, uv_fs::cwd()?, false)
             .with_context(|| format!("Failed to parse: `{name}`"))?;
 
         Ok(Self::Package(requirement))

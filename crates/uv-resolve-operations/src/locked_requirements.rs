@@ -5,7 +5,6 @@ use tracing::info_span;
 
 use uv_configuration::Upgrade;
 use uv_distribution_types::IndexUrl;
-use uv_fs::CWD;
 use uv_git::ResolvedRepositoryReference;
 use uv_lock::{Lock, LockError, PylockToml, PylockTomlErrorKind};
 use uv_pep508::VerbatimUrl;
@@ -41,7 +40,7 @@ pub async fn read_requirements_txt(
     }
 
     // Parse the requirements from the lockfile.
-    let requirements_txt = RequirementsTxt::parse(output_file, &*CWD).await?;
+    let requirements_txt = RequirementsTxt::parse(output_file, uv_fs::cwd()?).await?;
 
     // Map each entry in the lockfile to a preference.
     let preferences = requirements_txt

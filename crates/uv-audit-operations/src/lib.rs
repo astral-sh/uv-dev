@@ -20,7 +20,7 @@ use uv_configuration::{
     KeyringProviderType,
 };
 use uv_distribution_types::{IndexCapabilities, IndexLocations, IndexUrl};
-use uv_fs::{CWD, find_git_repository_root, relative_to};
+use uv_fs::{find_git_repository_root, relative_to};
 use uv_lock::Lock;
 use uv_redacted::SafeUrl;
 use uv_warnings::warn_user;
@@ -151,7 +151,9 @@ pub fn artifact_uri(path: &Path) -> String {
         && let Ok(relative) = relative_to(path, repository_root)
     {
         relative
-    } else if let Ok(relative) = path.strip_prefix(&*CWD) {
+    } else if let Ok(cwd) = uv_fs::cwd()
+        && let Ok(relative) = path.strip_prefix(cwd)
+    {
         relative.to_path_buf()
     } else {
         path.to_path_buf()
