@@ -6,7 +6,7 @@ Issue: astral-sh/uv#23340
 
 The reporter says `uv sync` on uv 0.13.9 rebuilt an incompatible virtual environment outside the project and left the project’s `.venv` redirect in place. Files in the external environment reportedly disappeared. The reporter expects uv to replace only the project-local redirect and leave the external directory untouched; whether uv should replace the redirect is disputed. The report lists Windows 11 and Linux (both x86_64), with Python 3.12.16 and 3.11.18. It separately reports an error on an empty redirect without enabling `venv-redirect-files`.
 
-A follow-up reports similar data loss with `UV_PROJECT_ENVIRONMENT`: a directory used for both Python and other user files was reportedly deleted after a Python update. A change that only replaces `.venv` redirects would not address a directory selected directly by this setting.
+A follow-up reports data loss after a Python update when using `UV_PROJECT_ENVIRONMENT` with a shared user directory. Maintainer `zsol` treats that setup as separate from the PEP 832 redirect report. A change that only replaces `.venv` redirects would not address a directory selected directly by this setting.
 
 ## Classification
 
@@ -26,6 +26,8 @@ The installed binary reports uv 0.13.7 (`x86_64-unknown-linux-gnu`) and the loca
 ### Explicit project environment path
 
 `iBug` reports using `UV_PROJECT_ENVIRONMENT` to manage Python in `~/.local`. After Python updates through the system or Homebrew, uv reportedly deleted that directory without advance warning. The commenter suggests warning or asking for confirmation before replacement, or limiting cleanup to Python files. These are proposals, not maintainer decisions. The comment does not give the exact uv command or version, interpreter versions, or whether the override points directly to the directory or through a redirect. This variant was not reproduced locally.
+
+`zsol` advises against putting the entire `~/.local` directory under uv project management: project commands such as `uv sync` and `uv add` manage the whole selected environment, whereas `uv pip` leaves more control to the caller. This clarifies why the shared-directory setup is outside the scope of the redirect report; it does not verify the reported deletion path or establish `uv pip` as a tested workaround for this setup.
 
 The checkout documents that an absolute override is used as the environment path itself, not as a parent directory for a separate environment (`docs/concepts/projects/config.md:162`). On the project replacement path, a directory with `pyvenv.cfg` can be cleared when its environment cannot be reused; a nonempty, non-cache directory without that marker is rejected. Clearing removes directory contents, not just installed Python packages. The `Removed virtual environment` status is emitted after clearing, not as a warning before deletion (`crates/uv-environment-operations/src/lib.rs:1046`, `crates/uv-environment-operations/src/lib.rs:1127`, `crates/uv-fs/src/lib.rs:1084`). This explains how a directory shared with non-Python files could be affected, but does not establish which path the commenter hit. The existing `sync_venv_redirect_file_override` test covers an override pointing to a redirect file, not the direct shared-directory setup (`crates/uv/tests/sync/centralized_project_envs.rs:786`).
 
