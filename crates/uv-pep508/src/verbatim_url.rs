@@ -405,7 +405,7 @@ impl DirectoryOrigin {
             components: self.mask.additions(mask).collect(),
             ..DirectoryMask::default()
         };
-        let original = if self.declaration.starts_with("file:///") {
+        let original = if self.declaration.starts_with("file:") {
             SafeUrl::from_file_path(&self.directory).ok()
         } else {
             None
@@ -697,7 +697,7 @@ impl DirectoryMask {
     /// Mask a repeated component in a declaration or derived path. The original
     /// component can be literal in a local path and percent-encoded in a file URL.
     fn apply(&self, label: String, original: Option<&str>) -> String {
-        let original = original.filter(|_| label.starts_with("file:///"));
+        let original = original.filter(|_| label.starts_with("file:"));
         match uv_redacted::mask_ranges(&label, &self.ranges(&label, original)) {
             Cow::Borrowed(_) => label,
             Cow::Owned(protected) => protected,
@@ -710,25 +710,38 @@ impl DirectoryMask {
         }
         let mut ranges = Vec::new();
         let mut start = 0;
-        let file_url = original.is_some_and(|path| path.starts_with("file:///"));
+        let file_url = original.is_some_and(|path| path.starts_with("file://"));
         let mut names = original.map(|path| path.split(std::path::is_separator));
+        let mut filenames = names.clone();
         for segment in label.split(std::path::is_separator) {
             let name = names.as_mut().and_then(Iterator::next);
             let end = start + segment.len();
-            let concealed = name.and_then(|name| {
-                if file_url {
-                    // Compare decoded filenames while retaining byte offsets in the
-                    // declaration. An escaped question mark belongs to the filename.
-                    let shown = segment
-                        .split_once(['?', '#'])
-                        .map_or(segment, |(path, _)| path);
-                    self.conceals_original(&normalize_url_path(name), &normalize_url_path(shown))
-                        .then_some(0..shown.len())
+            let concealed = if file_url {
+                let value = if start == 0 {
+                    segment.strip_prefix("file:").unwrap_or(segment)
                 } else {
-                    self.conceals_original(name, segment)
-                        .then_some(0..segment.len())
-                }
-            });
+                    segment
+                };
+                // Split before decoding so an escaped question mark stays in the filename.
+                let shown = value.split_once(['?', '#']).map_or(value, |(path, _)| path);
+                let decoded = normalize_url_path(shown);
+                let filename = decoded
+                    .rsplit(std::path::is_separator)
+                    .next()
+                    .unwrap_or_default();
+                let hidden =
+                    |name: &str| self.conceals_original(&normalize_url_path(name), filename);
+                // Relative paths and dot segments change component offsets. Match a
+                // query-shortened filename against the components of the resolved URL.
+                let concealed = (label.starts_with("file:///") && name.is_some_and(hidden))
+                    || (value.contains('?')
+                        && filenames.as_mut().is_some_and(|names| names.any(hidden)));
+                let offset = segment.len() - value.len();
+                concealed.then_some(offset..offset + shown.len())
+            } else {
+                name.filter(|name| self.conceals_original(name, segment))
+                    .map(|_| 0..segment.len())
+            };
             if let Some(range) = concealed.or_else(|| self.concealed_part(segment)) {
                 ranges.push(start + range.start..start + range.end);
             }
@@ -2165,6 +2178,21 @@ mod tests {
                 Some("../../****/*******")
             );
         }
+        let mut declared = leaf.with_given("file:./tree/private?query/leaf");
+        declared.inherit_directory_origin(&origin);
+        assert_eq!(declared.to_string(), "file:./****/*******");
+        assert_eq!(
+            declared.redacted_source_url().as_deref(),
+            Some("file:./****/*******?**********")
+        );
+
+        // Another filename sharing the same visible prefix is not concealed.
+        let mut other = VerbatimUrl::from_absolute_path(
+            std::path::absolute("tree/private?other/leaf").unwrap(),
+        )?
+        .with_given("file:./tree/private?other/leaf");
+        other.inherit_directory_origin(&origin);
+        assert_eq!(other.to_string(), "file:./****/private");
         Ok(())
     }
 
