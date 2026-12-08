@@ -1474,6 +1474,7 @@ impl RegistryClient {
         // Stream the file, searching for the METADATA.
         let read_metadata_stream = |response: Response, _: &mut RetryState| {
             async {
+                let response_url = SafeUrl::from_url(response.url().clone());
                 let reader = response
                     .bytes_stream()
                     .map_err(|err| distribution_read_error(err, self.read_timeout()))
@@ -1481,7 +1482,7 @@ impl RegistryClient {
 
                 let metadata = read_metadata_async_stream(filename, reader)
                     .await
-                    .map_err(|err| ErrorKind::Metadata(url.to_string(), err))?;
+                    .map_err(|err| ErrorKind::from_remote_metadata(response_url, err))?;
                 prepare_metadata(metadata)
             }
             .instrument(info_span!("read_metadata_stream", wheel = %filename))
