@@ -26,6 +26,7 @@ use uv_install_wheel::LinkMode;
 use uv_installer::{InstallationStrategy, SatisfiesResult, SitePackages};
 use uv_normalize::{DefaultExtras, DefaultGroups};
 use uv_pep440::Version;
+use uv_pep508::DirectoryOrigins;
 use uv_preview::{Preview, PreviewFeature};
 use uv_pypi_types::Conflicts;
 use uv_python_discovery::PythonInstallation;
@@ -107,6 +108,7 @@ pub async fn pip_install(
     keyring_provider: KeyringProviderType,
     client_builder: &BaseClientBuilder<'_>,
     reinstall: Reinstall,
+    directory_origins: Option<&DirectoryOrigins>,
     link_mode: LinkMode,
     compile: bool,
     hash_checking: Option<HashCheckingMode>,
@@ -329,7 +331,10 @@ pub async fn pip_install(
     let site_packages = if defer_site_packages {
         None
     } else {
-        Some(SitePackages::from_environment(&environment)?)
+        Some(SitePackages::from_environment_with_directory_origins(
+            &environment,
+            directory_origins,
+        )?)
     };
 
     // Check if the current environment satisfies the requirements.
@@ -611,6 +616,7 @@ pub async fn pip_install(
         None => SitePackages::from_environment_for_packages(
             &environment,
             resolution.distributions().map(Name::name),
+            directory_origins,
         )?,
         Some(site_packages) => site_packages,
     };

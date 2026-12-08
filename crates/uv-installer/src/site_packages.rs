@@ -57,7 +57,7 @@ impl SitePackages {
         Self::from_interpreter(environment.interpreter())
     }
 
-    /// Index installed packages using the declarations supplied by the workspace edit.
+    /// Index installed packages using the directory declarations supplied by this invocation.
     pub fn from_environment_with_directory_origins(
         environment: &PythonEnvironment,
         origins: Option<&DirectoryOrigins>,
@@ -69,9 +69,14 @@ impl SitePackages {
     pub fn from_environment_for_packages<'a>(
         environment: &PythonEnvironment,
         package_names: impl IntoIterator<Item = &'a PackageName>,
+        origins: Option<&DirectoryOrigins>,
     ) -> Result<Self> {
         let package_names = package_names.into_iter().collect::<FxHashSet<_>>();
-        Self::from_interpreter_with_options(environment.interpreter(), Some(&package_names), None)
+        Self::from_interpreter_with_options(
+            environment.interpreter(),
+            Some(&package_names),
+            origins,
+        )
     }
 
     /// Build an index of installed packages from the given Python executable.

@@ -4097,6 +4097,38 @@ fn add_path_implicit_workspace() -> Result<()> {
     Ok(())
 }
 
+/// A directory URL can also identify a sibling when both become path sources.
+#[test]
+fn add_explicit_sibling_directories_no_workspace() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+[project]
+name = "parent"
+version = "0.1.0"
+requires-python = ">=3.12"
+"#,
+    )?;
+    let directory = context.temp_dir.child("private@example.org");
+    uv_test::make_project(directory.child("member").path(), "member", "")?;
+    uv_test::make_project(directory.child("leaf").path(), "leaf", "")?;
+
+    uv_snapshot!(context.filters(), context.add().args([
+        "--offline", "--no-workspace",
+        "./${SOURCE_USER}@example.org/leaf",
+        "member @ file://${SOURCE_USER}@example.org/member",
+    ]).env("SOURCE_USER", "private"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    Prepared 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     + leaf==0.1.0 (from ../leaf for file://${SOURCE_USER}@example.org/member)
+     + member==0.1.0 (from file://${SOURCE_USER}@example.org/member)
+    ");
+    Ok(())
+}
+
 /// Add a path dependency with `--no-workspace`, which should not be added to the workspace.
 #[test]
 fn add_path_no_workspace() -> Result<()> {

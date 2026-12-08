@@ -13345,6 +13345,48 @@ fn missing_explicit_source_tree_log() {
     ");
 }
 
+/// A later directory URL can conceal a component of an unnamed source's path.
+#[test]
+fn install_explicit_sibling_directories() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.temp_dir.child("private@example.org");
+    uv_test::make_project(directory.child("leaf").path(), "leaf", "")?;
+    uv_test::make_project(directory.child("member").path(), "member", "")?;
+    uv_test::make_project(context.temp_dir.child("other/leaf").path(), "ordinary", "")?;
+
+    // A prior install from a plain path has no protected label for the removal.
+    context
+        .pip_install()
+        .args(["--offline", "./private@example.org/leaf"])
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.pip_install().args([
+        "--offline", "--dry-run", "--no-cache",
+        "./${SOURCE_USER}@example.org/leaf",
+        "member @ file://${SOURCE_USER}@example.org/member",
+        "ordinary @ ./other/leaf",
+    ]).env("SOURCE_USER", "private").env(EnvVars::RUST_LOG, "uv=debug,uv_=off,uv_requirements::unnamed=debug"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    DEBUG uv [VERSION] ([COMMIT] DATE)
+    DEBUG Disabling the uv cache due to `--no-cache`
+    DEBUG Marking explicit source tree for reinstall: ../leaf for file://${SOURCE_USER}@example.org/member
+    DEBUG Marking explicit source tree for reinstall: file://${SOURCE_USER}@example.org/member
+    DEBUG Marking explicit source tree for reinstall: [TEMP_DIR]/other/leaf
+    DEBUG Found PEP 621 metadata for `../leaf for file://${SOURCE_USER}@example.org/member` in `pyproject.toml` (leaf)
+    Resolved 3 packages in [TIME]
+    Would download 3 packages
+    Would uninstall 1 package
+    Would install 3 packages
+     - leaf==0.1.0 (from ../leaf for file://${SOURCE_USER}@example.org/member)
+     + leaf @ ../leaf for file://${SOURCE_USER}@example.org/member
+     + member @ file://${SOURCE_USER}@example.org/member
+     + ordinary @ file://[TEMP_DIR]/other/leaf
+    ");
+    Ok(())
+}
+
 /// Supplied dependency metadata lets uv proceed directly to extracting a local wheel.
 #[test]
 fn local_wheel_extraction_source() -> Result<()> {
