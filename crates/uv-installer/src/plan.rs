@@ -3,11 +3,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use owo_colors::OwoColorize;
+use rustc_hash::FxHashSet;
 use tracing::{debug, warn};
 
 use uv_cache::{Cache, CacheBucket, WheelCache};
 use uv_cache_info::Timestamp;
-use uv_configuration::{BuildOptions, Reinstall};
+use uv_configuration::{BuildOptions, Modifications, Reinstall};
 use uv_distribution::{
     BuiltWheelIndex, HttpArchivePointer, PathArchivePointer, RegistryWheelIndex,
     check_supported_wheel_variant, check_wheel_variant_compatibility,
@@ -15,8 +16,8 @@ use uv_distribution::{
 use uv_distribution_filename::WheelFilename;
 use uv_distribution_types::{
     BuiltDist, CachedDirectUrlDist, CachedDist, ConfigSettings, Dist, Error, ExtraBuildRequires,
-    ExtraBuildVariables, Hashed, IndexLocations, InstalledDist, Name, PackageConfigSettings,
-    RequirementSource, Resolution, ResolvedDist, SourceDist,
+    ExtraBuildVariables, Hashed, IndexLocations, InstalledDist, InstalledDistKind, Name,
+    PackageConfigSettings, RequirementSource, Resolution, ResolvedDist, SourceDist,
 };
 use uv_fs::Simplified;
 use uv_normalize::PackageName;
@@ -43,6 +44,12 @@ pub enum PlanError {
     NoBinaryPath(VerbatimUrl),
     #[error("A Git path dependency points to a wheel which conflicts with `--no-binary`: {0}")]
     NoBinaryGitPath(VerbatimUrl),
+    #[error("Failed to inspect `REQUESTED` for {name}")]
+    RequestedMarker {
+        name: PackageName,
+        #[source]
+        source: uv_install_wheel::Error,
+    },
     #[error(transparent)]
     DistributionTypes(#[from] Error),
     #[error(transparent)]
@@ -58,6 +65,7 @@ impl uv_errors::Hinted for PlanError {
             | Self::NoBinaryUrl(_)
             | Self::NoBinaryPath(_)
             | Self::NoBinaryGitPath(_)
+            | Self::RequestedMarker { .. }
             | Self::DistributionTypes(_) => uv_errors::Hints::none(),
         }
     }
@@ -269,7 +277,8 @@ impl uv_errors::Hinted for IncompatibleWheelError {
 #[derive(Debug)]
 pub struct Planner<'a> {
     resolution: &'a Resolution,
-    retained: Option<&'a mut Vec<InstalledDist>>,
+    modifications: Modifications,
+    requested: Option<&'a FxHashSet<&'a PackageName>>,
 }
 
 impl<'a> Planner<'a> {
@@ -277,17 +286,49 @@ impl<'a> Planner<'a> {
     pub fn new(resolution: &'a Resolution) -> Self {
         Self {
             resolution,
-            retained: None,
+            modifications: Modifications::Exact,
+            requested: None,
         }
     }
 
-    /// Collect installed distributions that satisfy the resolution without a reinstall.
+    /// Only an exact sync can remove extraneous packages or revise existing request markers.
     #[must_use]
-    pub fn with_retained(self, retained: &'a mut Vec<InstalledDist>) -> Self {
+    pub fn with_modifications(
+        self,
+        modifications: Modifications,
+        requested: Option<&'a FxHashSet<&'a PackageName>>,
+    ) -> Self {
         Self {
-            retained: Some(retained),
+            modifications,
+            requested: match modifications {
+                Modifications::Exact => requested,
+                Modifications::Sufficient => None,
+            },
             ..self
         }
+    }
+
+    /// Plan a marker update only for distributions with wheel metadata.
+    fn requested_update(&self, dist: &InstalledDist) -> Result<Option<RequestedUpdate>, PlanError> {
+        let Some(names) = self.requested else {
+            return Ok(None);
+        };
+        match &dist.kind {
+            InstalledDistKind::Registry(_) | InstalledDistKind::Url(_) => {}
+            InstalledDistKind::EggInfoFile(_)
+            | InstalledDistKind::EggInfoDirectory(_)
+            | InstalledDistKind::LegacyEditable(_) => return Ok(None),
+        }
+        let requested = names.contains(dist.name());
+        let update = uv_install_wheel::needs_requested_update(dist.install_path(), requested)
+            .map_err(|source| PlanError::RequestedMarker {
+                name: dist.name().clone(),
+                source,
+            })?;
+        Ok(update.then(|| RequestedUpdate {
+            dist: dist.clone(),
+            requested,
+        }))
     }
 
     /// Partition a set of requirements into those that should be linked from the cache, those that
@@ -302,7 +343,7 @@ impl<'a> Planner<'a> {
     /// cached distribution that does not match the required hash. Like pip, though, it _will_
     /// return an _installed_ distribution that does not match the required hash.
     pub fn build(
-        mut self,
+        self,
         mut site_packages: SitePackages,
         installation: InstallationStrategy,
         reinstall: &Reinstall,
@@ -342,6 +383,7 @@ impl<'a> Planner<'a> {
         let mut remote = vec![];
         let mut reinstalls = vec![];
         let mut extraneous = vec![];
+        let mut requested_updates = vec![];
 
         // TODO(charlie): There are a few assumptions here that are hard to spot:
         //
@@ -402,9 +444,7 @@ impl<'a> Planner<'a> {
                                 // TODO(konsti): Reinstall if the resolver selected a different
                                 // wheel variant, even when the installed variant is compatible.
                                 debug!("Requirement already installed: {installed}");
-                                if let Some(retained) = &mut self.retained {
-                                    retained.extend(installed_dists);
-                                }
+                                requested_updates.extend(self.requested_update(installed)?);
                                 continue;
                             }
                             RequirementSatisfaction::OutOfDate => {
@@ -425,9 +465,7 @@ impl<'a> Planner<'a> {
                                     warn!(
                                         "Installed distribution was considered out-of-date, but returned by the resolver: {dist}"
                                     );
-                                    if let Some(retained) = &mut self.retained {
-                                        retained.extend(installed_dists);
-                                    }
+                                    requested_updates.extend(self.requested_update(installed)?);
                                     continue;
                                 }
                             }
@@ -822,7 +860,7 @@ impl<'a> Planner<'a> {
         }
 
         // Remove any unnecessary packages.
-        if site_packages.any() {
+        if matches!(self.modifications, Modifications::Exact) && site_packages.any() {
             // Retain seed packages unless: (1) the virtual environment was created by uv and
             // (2) the `--seed` argument was not passed to `uv venv`.
             let seed_packages = !venv.cfg().is_ok_and(|cfg| cfg.is_uv() && !cfg.is_seed());
@@ -837,11 +875,13 @@ impl<'a> Planner<'a> {
             }
         }
 
+        requested_updates.sort_unstable_by(|a, b| a.dist.name().cmp(b.dist.name()));
         Ok(Plan {
             cached,
             remote,
             reinstalls,
             extraneous,
+            requested_updates,
         })
     }
 }
@@ -889,6 +929,13 @@ fn generate_wheel_compatibility_hint(
     }
 }
 
+/// A change to the `REQUESTED` marker on an installed distribution.
+#[derive(Debug, Clone)]
+pub struct RequestedUpdate {
+    pub dist: InstalledDist,
+    pub requested: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Plan {
     /// The distributions that are not already installed in the current environment, but are
@@ -906,6 +953,9 @@ pub struct Plan {
     /// Any distributions that are already installed in the current environment, and are
     /// _not_ necessary to satisfy the requirements.
     pub extraneous: Vec<InstalledDist>,
+
+    /// Marker changes for distributions that remain installed.
+    pub requested_updates: Vec<RequestedUpdate>,
 }
 
 impl Plan {
@@ -915,17 +965,18 @@ impl Plan {
             && self.remote.is_empty()
             && self.reinstalls.is_empty()
             && self.extraneous.is_empty()
+            && self.requested_updates.is_empty()
     }
 
     /// Partition the remote distributions based on a predicate function.
     ///
-    /// Returns a tuple of plans, where the first plan contains the remote distributions that match
-    /// the predicate, and the second plan contains those that do not.
+    /// The first plan contains the remote distributions that match the predicate, and the
+    /// second contains those that do not. Marker updates are applied after both plans.
     ///
     /// Any extraneous and cached distributions will be returned in the first plan, while the second
     /// plan will contain any `false` matches from the remote distributions, along with any
     /// reinstalls for those distributions.
-    pub fn partition<F>(self, mut f: F) -> (Self, Self)
+    pub fn partition<F>(self, mut f: F) -> (Self, Self, Vec<RequestedUpdate>)
     where
         F: FnMut(&PackageName) -> bool,
     {
@@ -934,6 +985,7 @@ impl Plan {
             remote,
             reinstalls,
             extraneous,
+            requested_updates,
         } = self;
 
         // Partition the remote distributions based on the predicate function.
@@ -966,6 +1018,7 @@ impl Plan {
             remote: left_remote,
             reinstalls: left_reinstalls,
             extraneous: left_extraneous,
+            requested_updates: vec![],
         };
 
         // The right plan will only contain the remote distributions that did not match the predicate,
@@ -975,9 +1028,10 @@ impl Plan {
             remote: right_remote,
             reinstalls: right_reinstalls,
             extraneous: right_extraneous,
+            requested_updates: vec![],
         };
 
-        (left_plan, right_plan)
+        (left_plan, right_plan, requested_updates)
     }
 }
 
