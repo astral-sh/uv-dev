@@ -18,13 +18,12 @@ use uv_dispatch::BuildDispatch;
 use uv_distribution::DistributionDatabase;
 use uv_distribution_types::{
     CachedDist, ConfigSettings, DependencyMetadata, Diagnostic, Dist, DistributionMetadata,
-    ExtraBuildRequires, ExtraBuildVariables, IndexLocations, InstalledDist, InstalledDistKind,
-    InstalledMetadata, InstalledVersion, LocalDist, Name, PackageConfigSettings, Resolution,
-    VersionOrUrlRef,
+    ExtraBuildRequires, ExtraBuildVariables, IndexLocations, InstalledDist, InstalledMetadata,
+    InstalledVersion, LocalDist, Name, PackageConfigSettings, Resolution, VersionOrUrlRef,
 };
 use uv_fs::{CWD, Simplified, normalize_path_under};
 use uv_install_wheel::{FormatError, LinkMode, installed_dist_info_path, read_record_into_iter};
-use uv_installer::{InstallationStrategy, Plan, Planner, Preparer, SitePackages};
+use uv_installer::{InstallationStrategy, Plan, Planner, Preparer, RequestedUpdate, SitePackages};
 use uv_normalize::PackageName;
 use uv_pep440::Version;
 use uv_pep508::VerbatimUrl;
@@ -143,13 +142,6 @@ impl ChangedDist {
     }
 }
 
-/// A change to the `REQUESTED` marker on an installed distribution.
-#[derive(Debug, Clone)]
-struct RequestedUpdate {
-    dist: InstalledDist,
-    requested: bool,
-}
-
 /// A summary of the changes made to the environment during an installation.
 #[derive(Debug, Clone, Default)]
 pub struct Changelog {
@@ -236,10 +228,8 @@ pub enum RequestedPackages {
 /// An installation plan and the time required to create it.
 pub struct InstallationPlan<'a> {
     plan: Plan,
-    modifications: Modifications,
     installer_metadata: bool,
     requested: Option<FxHashSet<&'a PackageName>>,
-    requested_updates: Vec<RequestedUpdate>,
     elapsed: Duration,
 }
 
@@ -271,14 +261,8 @@ impl<'a> InstallationPlan<'a> {
             }
             RequestedPackages::Direct | RequestedPackages::All => None,
         };
-        let mut retained = Vec::new();
-        let planner = Planner::new(resolution);
-        let planner = if requested.is_some() && matches!(modifications, Modifications::Exact) {
-            planner.with_retained(&mut retained)
-        } else {
-            planner
-        };
-        let plan = planner
+        let plan = Planner::new(resolution)
+            .with_modifications(modifications, requested.as_ref())
             .build(
                 site_packages,
                 installation,
@@ -296,44 +280,17 @@ impl<'a> InstallationPlan<'a> {
             )
             .map_err(Error::Plan)?;
 
-        let mut requested_updates = Vec::new();
-        if let Some(names) = &requested {
-            for dist in retained {
-                match &dist.kind {
-                    InstalledDistKind::Registry(_) | InstalledDistKind::Url(_) => {}
-                    InstalledDistKind::EggInfoFile(_)
-                    | InstalledDistKind::EggInfoDirectory(_)
-                    | InstalledDistKind::LegacyEditable(_) => continue,
-                }
-                let requested = names.contains(dist.name());
-                if uv_install_wheel::needs_requested_update(dist.install_path(), requested)
-                    .with_context(|| format!("Failed to inspect `REQUESTED` for {dist}"))?
-                {
-                    requested_updates.push(RequestedUpdate { dist, requested });
-                }
-            }
-            requested_updates.sort_unstable_by(|a, b| a.dist.name().cmp(b.dist.name()));
-        }
-
         Ok(Self {
             plan,
-            modifications,
             installer_metadata,
             requested,
-            requested_updates,
             elapsed: start.elapsed(),
         })
     }
 
     /// Returns `true` if executing the plan would not modify the environment.
     pub fn is_noop(&self, compile: Option<BytecodeCompilation>, dry_run: DryRun) -> bool {
-        self.requested_updates.is_empty()
-            && self.plan.cached.is_empty()
-            && self.plan.remote.is_empty()
-            && self.plan.reinstalls.is_empty()
-            && (self.plan.extraneous.is_empty()
-                || matches!(self.modifications, Modifications::Sufficient))
-            && (compile.is_none() || dry_run.enabled())
+        self.plan.is_empty() && (compile.is_none() || dry_run.enabled())
     }
 
     /// Complete an installation that was determined to be a no-op.
@@ -451,48 +408,20 @@ impl InstallationPlan<'_> {
         let start = self.start();
         let Self {
             plan,
-            modifications,
             installer_metadata,
             requested,
-            requested_updates,
             ..
         } = self;
 
         if dry_run.enabled() {
-            return report_dry_run(
-                dry_run,
-                plan,
-                requested_updates,
-                modifications,
-                start,
-                logger.as_ref(),
-                printer,
-            );
+            return report_dry_run(dry_run, plan, start, logger.as_ref(), printer);
         }
-
-        let Plan {
-            cached,
-            remote,
-            reinstalls,
-            extraneous,
-        } = plan;
-
-        // If we're in `install` mode, ignore any extraneous distributions.
-        let extraneous = match modifications {
-            Modifications::Sufficient => vec![],
-            Modifications::Exact => extraneous,
-        };
 
         // Partition into two sets: those that require build isolation, and those that disable it. This
         // is effectively a heuristic to make `--no-build-isolation` work "more often" by way of giving
         // `--no-build-isolation` packages "access" to the rest of the environment.
-        let (isolated_phase, shared_phase) = Plan {
-            cached,
-            remote,
-            reinstalls,
-            extraneous,
-        }
-        .partition(|name| build_dispatch.build_isolation().is_isolated(Some(name)));
+        let (isolated_phase, shared_phase, requested_updates) =
+            plan.partition(|name| build_dispatch.build_isolation().is_isolated(Some(name)));
 
         let has_isolated_phase = !isolated_phase.is_empty();
         let has_shared_phase = !shared_phase.is_empty();
@@ -747,6 +676,7 @@ async fn execute_plan(
         remote,
         reinstalls,
         extraneous,
+        requested_updates: _,
     } = plan;
 
     // Download, build, and unzip any missing distributions.
@@ -850,8 +780,6 @@ async fn execute_plan(
 fn report_dry_run(
     dry_run: DryRun,
     plan: Plan,
-    requested_updates: Vec<RequestedUpdate>,
-    modifications: Modifications,
     start: std::time::Instant,
     logger: &dyn InstallLogger,
     printer: Printer,
@@ -861,13 +789,8 @@ fn report_dry_run(
         remote,
         reinstalls,
         extraneous,
+        requested_updates,
     } = plan;
-
-    // If we're in `install` mode, ignore any extraneous distributions.
-    let extraneous = match modifications {
-        Modifications::Sufficient => vec![],
-        Modifications::Exact => extraneous,
-    };
 
     // Download, build, and unzip any missing distributions.
     let wheels = if remote.is_empty() {
