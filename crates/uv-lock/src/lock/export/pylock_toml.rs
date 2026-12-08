@@ -790,6 +790,15 @@ impl<'lock> PylockToml {
         for node in nodes {
             let package = node.package;
 
+            // A VCS entry identifies a project directory within the checkout.
+            if let Source::Git(_, git) = &package.id.source
+                && git.path.is_some()
+            {
+                return Err(PylockTomlErrorKind::GitArchiveUnsupported(
+                    package.id.name.clone(),
+                ));
+            }
+
             // Extract the `packages.wheels` field.
             //
             // This field only includes wheels from a registry. Wheels included via direct URL or
