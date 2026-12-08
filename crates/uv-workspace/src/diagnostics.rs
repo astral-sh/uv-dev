@@ -24,10 +24,24 @@ pub(crate) struct DuplicatePackageDiagnostic {
 
 impl DuplicatePackageDiagnostic {
     pub(crate) fn new(first: &WorkspaceMember, second: &WorkspaceMember) -> Self {
+        let first_name = ProjectNameSource::new(first);
+        let mut second_name = ProjectNameSource::new(second);
+        // The root is collected first. An alias reads its provisional edit from disk,
+        // but rollback restores the same manifest at both paths.
+        if first_name.source.text() != &*first.pyproject_toml().raw
+            && uv_fs::is_same_file_allow_missing(
+                &first.root().join("pyproject.toml"),
+                &second.root().join("pyproject.toml"),
+            ) == Some(true)
+        {
+            second_name.source =
+                SourceFile::new(second_name.source.name(), first_name.source.text());
+            second_name.field.clone_from(&first_name.field);
+        }
         Self {
             name: first.project().name.clone(),
-            first: ProjectNameSource::new(first),
-            second: ProjectNameSource::new(second),
+            first: first_name,
+            second: second_name,
         }
     }
 
@@ -47,7 +61,7 @@ struct ProjectNameSource {
     field: Option<ProjectNameField>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct ProjectNameField {
     key: Range<usize>,
     value: Range<usize>,

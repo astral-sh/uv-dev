@@ -9002,6 +9002,45 @@ fn fail_to_edit_revert_project() -> Result<()> {
     Ok(())
 }
 
+/// The alias and root both refer to the manifest restored after the failed edit.
+#[test]
+fn add_member_alias_of_root() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let root = context.temp_dir.child("pyproject.toml");
+    let original = indoc! {r#"
+        [tool.uv.workspace]
+        members = []
+
+        [project]
+        name = "parent"
+        version = "1.0"
+        requires-python = ">=3.12"
+    "#};
+    root.write_str(original)?;
+    uv_fs::create_symlink(
+        context.temp_dir.path(),
+        context.temp_dir.child("alias").path(),
+    )?;
+
+    uv_snapshot!(context.filters(), context.add().args(["--dev", "--workspace", "./alias"]), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Added `alias` to workspace members
+    error: Two workspace members are both named `parent`
+       --> alias/pyproject.toml:5:8
+        |
+      5 | name = "parent"
+        |        ^^^^^^^^ duplicate name
+        |
+       ::: pyproject.toml:5:8
+        |
+      5 | name = "parent"
+        |        -------- first declared here
+    "#);
+    root.assert(original);
+    Ok(())
+}
+
 /// Adding a member can shift the root project name before discovery fails.
 #[test]
 fn add_member_with_root_name() -> Result<()> {
