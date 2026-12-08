@@ -1451,7 +1451,8 @@ impl ParsedRunCommand {
 
                 let (url, downloaded_script, args) =
                     remote_command.download(&client_builder).await?;
-                let script = match Pep723Metadata::read(&downloaded_script).await {
+                let source_name = url.to_report_url().to_string();
+                let script = match Pep723Metadata::read(&downloaded_script, source_name).await {
                     Ok(Some(metadata)) => Some(Pep723Item::Remote(metadata, url)),
                     Ok(None) => None,
                     Err(Pep723Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => None,

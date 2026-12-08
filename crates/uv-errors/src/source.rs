@@ -1,11 +1,10 @@
+use std::borrow::Cow;
 use std::fmt::{self, Write};
 use std::ops::Range;
 use std::sync::Arc;
 
 use owo_colors::{DynColor, OwoColorize};
 use unicode_width::UnicodeWidthStr;
-
-use uv_redacted::redact_source_urls;
 
 use crate::diagnostic::{is_layout_control, normalize_details};
 
@@ -17,7 +16,10 @@ pub struct SourceFile {
     inner: Arc<SourceFileInner>,
 }
 
+#[derive(Clone)]
 struct SourceFileInner {
+    mapped_redactions: Option<Arc<[Range<usize>]>>,
+    line_start: usize,
     name: Arc<str>,
     text: Arc<str>,
 }
@@ -29,10 +31,49 @@ impl SourceFile {
     pub fn new(name: impl Into<Arc<str>>, text: impl Into<Arc<str>>) -> Self {
         Self {
             inner: Arc::new(SourceFileInner {
+                line_start: 1,
+                mapped_redactions: None,
                 name: name.into(),
                 text: text.into(),
             }),
         }
+    }
+
+    /// Map sensitive URL components from the parser input to their original source locations.
+    ///
+    /// For example, a script's metadata is parsed after removing its comment prefixes.
+    /// The mapping must preserve the order and contents of the affected text.
+    pub fn with_mapped_url_redactions(
+        mut self,
+        input: &str,
+        mut map: impl FnMut(Range<usize>) -> Option<Range<usize>>,
+    ) -> Option<Self> {
+        let mut ranges = uv_redacted::url_redaction_ranges(input);
+        let mut end = 0;
+        for range in &mut ranges {
+            let original = map(range.clone())?;
+            if original.start < end || self.text().get(original.clone())? != &input[range.clone()] {
+                return None;
+            }
+            end = original.end;
+            *range = original;
+        }
+        Arc::make_mut(&mut self.inner).mapped_redactions = Some(ranges.into());
+        Some(self)
+    }
+
+    fn redactions(&self) -> Cow<'_, [Range<usize>]> {
+        match &self.inner.mapped_redactions {
+            Some(ranges) => Cow::Borrowed(ranges),
+            None => Cow::Owned(uv_redacted::url_redaction_ranges(self.text())),
+        }
+    }
+
+    /// Set the original line number for the first line of a retained block.
+    #[must_use]
+    pub fn with_line_start(mut self, line: usize) -> Self {
+        Arc::make_mut(&mut self.inner).line_start = line;
+        self
     }
 
     /// The user-facing name of this source.
@@ -85,7 +126,11 @@ impl SourceSnippet {
         }
         let annotation_start = span.start.min(end) - start;
         let annotation_end = span.end.min(end) - start;
-        let line_number = before.bytes().filter(|byte| *byte == b'\n').count() + 1;
+        let line_number = before
+            .bytes()
+            .filter(|byte| *byte == b'\n')
+            .count()
+            .checked_add(source.inner.line_start)?;
         let column = text.get(start..span.start.min(end))?.chars().count() + 1;
         Some(Self {
             source,
@@ -104,7 +149,7 @@ pub(crate) fn write_snippets<C: DynColor + Copy>(
 ) -> fmt::Result {
     for snippet in snippets {
         // URL credentials can span multiple lines in a continued string.
-        let text = redact_source_urls(snippet.source.text());
+        let text = uv_redacted::mask_ranges(snippet.source.text(), &snippet.source.redactions());
         let line = &text[snippet.line.clone()];
         let prefix = normalize_details(&line[..snippet.annotation.start]);
         let through_annotation = normalize_details(&line[..snippet.annotation.end]);

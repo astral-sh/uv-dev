@@ -73,7 +73,7 @@ pub fn diagnostic_for_error<'a>(error: &'a (dyn StdError + 'static)) -> Option<D
         PyprojectTomlError::Toml(error) => diagnostic_for_span(
             error.original().message(),
             error.original().span(),
-            error.document(),
+            error.document()?,
         ),
         PyprojectTomlError::Source(_)
         | PyprojectTomlError::MissingName

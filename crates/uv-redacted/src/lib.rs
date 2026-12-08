@@ -20,7 +20,7 @@ mod source;
 pub use expand::expand_env_vars_with;
 
 use policy::{InternalSerializationPolicy, Raw, SerializationPolicy, Unserializable};
-pub use source::{redact_source_urls, redact_url_value};
+pub use source::{mask_ranges, redact_source_urls, redact_url_value, url_redaction_ranges};
 
 const SENSITIVE_QUERY_PARAMETERS: &[&str] = &[
     "sig",
@@ -509,6 +509,17 @@ impl<P: SerializationPolicy> SafeUrl<P> {
         let mut url = self.clone();
         url.remove_credentials();
         Cow::Owned(url)
+    }
+
+    /// Prepare a URL for command output. Query strings and fragments can
+    /// contain application-specific credentials in addition to URL userinfo.
+    #[must_use]
+    pub fn to_report_url(&self) -> SafeUrl<policy::Stripped> {
+        let mut url = self.clone().with_policy(policy::Stripped);
+        url.remove_credentials();
+        url.set_query(None);
+        url.set_fragment(None);
+        url
     }
 
     /// Returns [`Display`] implementation that doesn't mask credentials.

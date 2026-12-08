@@ -9,7 +9,24 @@ use crate::commands::python::install::InvalidUpgradeRequestError;
 use crate::commands::tool::NoExecutablesError;
 use crate::commands::tool::run::{ToolRunScriptError, ToolRunUsageError};
 use uv_build_commands::Error as BuildError;
-use uv_command_support::{Printer, diagnostic_for_error};
+use uv_command_support::Printer;
+
+/// Resolve the message owner when an operation transparently forwards an untyped error.
+fn diagnostic_for_error<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<uv_errors::Diagnostic<'a>> {
+    if let Some(uv_resolve_operations::Error::Anyhow(inner)) =
+        error.downcast_ref::<uv_resolve_operations::Error>()
+    {
+        return diagnostic_for_error(inner.as_ref());
+    }
+    if let Some(uv_install_operations::Error::Anyhow(inner)) =
+        error.downcast_ref::<uv_install_operations::Error>()
+    {
+        return diagnostic_for_error(inner.as_ref());
+    }
+    uv_command_support::diagnostic_for_error(error)
+}
 
 /// Format an error chain with the default user-facing hints and output settings.
 pub(crate) fn write_error_chain(err: &anyhow::Error, printer: Printer) -> std::fmt::Result {
