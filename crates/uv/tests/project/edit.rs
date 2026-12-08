@@ -2707,6 +2707,35 @@ fn add_workspace_member_from_url_announces_sibling() -> Result<()> {
     Ok(())
 }
 
+/// A query can repeat a visible path component. Only one of the two paths
+/// here also repeats the private authority of another member.
+#[test]
+fn add_workspace_member_from_url_repeats_query_component() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    for (name, path) in [
+        ("member", "private@example.org/member"),
+        ("one", "private@example.org/one/private@example.org"),
+        ("two", "visible@example.org/two/visible@example.org"),
+    ] {
+        uv_test::make_project(context.temp_dir.child(path).path(), name, "")?;
+    }
+
+    uv_snapshot!(context.filters(), context.add().args([
+        "--offline", "--frozen",
+        "member @ file://private@example.org/member",
+        "one @ file:private@example.org/unused?key/../one/private@example.org",
+        "two @ file:visible@example.org/unused?key/../two/visible@example.org",
+    ]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Added `file://*******@example.org/member` to workspace members
+    Added `file:*******************/unused?******************************` to workspace members
+    Added `file:visible@example.org/unused?******************************` to workspace members
+    ");
+    Ok(())
+}
+
 /// A dependency reached through `first` repeats its protected component under the
 /// prefix shared by `second` and `third`, including a component concealed by `third`.
 #[cfg(unix)]

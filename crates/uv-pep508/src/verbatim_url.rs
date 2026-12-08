@@ -131,15 +131,12 @@ impl DirectoryOrigins {
         };
         if let Some(previous) = self.0.get(path) {
             if previous.priority(path) <= location.priority(path) {
-                if origin
-                    .mask
-                    .components
-                    .is_subset(&previous.protected.mask.components)
-                {
+                let protected = previous.protected.with_masks(origin);
+                if Arc::ptr_eq(&protected, &previous.protected) {
                     return;
                 }
                 location = previous.clone();
-                location.protected = previous.protected.with_masks(origin);
+                location.protected = protected;
             } else {
                 location.protected = origin.with_masks(&previous.protected);
             }
@@ -203,7 +200,8 @@ impl DirectoryOrigin {
     }
 
     fn with_masks(self: &Arc<Self>, other: &Self) -> Arc<Self> {
-        if other.mask.components.is_subset(&self.mask.components) {
+        let covered = other.mask.components.is_subset(&self.mask.components);
+        if covered && !self.overlaps_declaration(&other.mask) {
             return self.clone();
         }
         let mut origin = self.as_ref().clone();
@@ -213,6 +211,19 @@ impl DirectoryOrigin {
             .components
             .extend(other.mask.components.iter().cloned());
         Arc::new(origin)
+    }
+
+    /// A component hidden only inside a query can still be visible in the
+    /// path. A different declaration can conceal that same name independently.
+    fn overlaps_declaration(&self, mask: &DirectoryMask) -> bool {
+        self.mask.prefix != mask.prefix
+            && self
+                .declaration
+                .split_once(['?', '#'])
+                .is_some_and(|(path, _)| {
+                    path.split(std::path::is_separator)
+                        .any(|part| mask.concealed_part(part).is_some())
+                })
     }
 
     /// Whether this declaration identifies more of the path than a registered member.
