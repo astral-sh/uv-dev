@@ -3397,6 +3397,66 @@ fn add_workspace_member_from_url_validates_transitive_location() -> Result<()> {
     Ok(())
 }
 
+/// When a version change invalidates the lock, the root can reach a shared dependency before
+/// the resolver reads the bridge from the member that conceals part of its path.
+#[test]
+fn add_workspace_member_from_url_resolves_shared_dependency() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let leaf = context.temp_dir.child("other/hidden/leaf");
+    uv_test::make_project(
+        context.temp_dir.path(),
+        "root",
+        indoc! {r#"
+        dependencies = ["leaf"]
+        [tool.uv.sources]
+        leaf = { path = "other/hidden/leaf" }
+        "#},
+    )?;
+    uv_test::make_project(
+        context.temp_dir.child("first/hidden").path(),
+        "first",
+        indoc! {r#"
+        dependencies = ["bridge"]
+        [tool.uv.sources]
+        bridge = { path = "../../bridge" }
+        "#},
+    )?;
+    uv_test::make_project(
+        context.temp_dir.child("bridge").path(),
+        "bridge",
+        indoc! {r#"
+        dependencies = ["leaf"]
+        [tool.uv.sources]
+        leaf = { path = "../other/hidden/leaf" }
+        "#},
+    )?;
+    uv_test::make_project(leaf.path(), "leaf", "")?;
+
+    let args = [
+        "--offline",
+        "--no-sync",
+        "first @ file:./unused?key=value/../first/hidden",
+    ];
+    context.add().args(args).assert().success();
+
+    let root = context.read("pyproject.toml");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&root.replace("0.1.0", "0.2.0"))?;
+    uv_snapshot!(context.filters(), context.add().args(args)
+        .env(EnvVars::RUST_LOG, "uv_requirements::lookahead=trace"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    TRACE Performing lookahead for first @ file:./unused
+    TRACE Performing lookahead for root @ file://[TEMP_DIR]/
+    TRACE Performing lookahead for bridge @ ../../bridge for file:./unused
+    TRACE Performing lookahead for leaf @ file://[TEMP_DIR]/other/******/leaf
+    Resolved 4 packages in [TIME]
+    ");
+    Ok(())
+}
+
 /// The previous member's declaration is available in the lock when its old manifest fails to parse.
 #[test]
 fn add_workspace_member_from_url_validates_recorded_location() -> Result<()> {

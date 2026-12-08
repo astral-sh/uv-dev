@@ -1021,10 +1021,15 @@ async fn do_lock(
                     }),
             );
 
-            // Expand the available extras for each workspace member.
+            // Workspace discovery can precede an edit that supplies protected
+            // declarations for existing members.
+            let member_requirements = target.members_requirements().map(|mut member| {
+                workspace_cache.inherit_requirement_origins([&mut member]);
+                member
+            });
             let member_requirements = ExtrasResolver::new(&hasher, state.index(), database)
                 .with_reporter(Arc::new(ResolverReporter::from(printer)))
-                .resolve(target.members_requirements())
+                .resolve(member_requirements)
                 .await
                 .map_err(ResolveError::from)?;
             let workspace_members = member_requirements

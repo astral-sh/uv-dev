@@ -70,6 +70,10 @@ impl ValidatedLock {
         preview: Preview,
         printer: Printer,
     ) -> Result<Self, LockValidationError> {
+        // Fresh resolution can reach a shared dependency before its referring member.
+        // Keep the current members' referrers outside the cache for saved locations.
+        lock.register_member_dependencies(install_path, packages, dispatch.workspace_cache());
+
         // Perform checks in a deliberate order, such that the most extreme conditions are tested
         // first (i.e., every check that returns `Self::Unusable`, followed by every check that
         // returns `Self::Versions`, followed by every check that returns `Self::Preferable`, and
