@@ -1270,6 +1270,8 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
             let cache = cache.init().await?;
 
             commands::pip_check(
+                args.output_format,
+                globals.preview,
                 globals.python_arch,
                 args.settings.python.as_deref(),
                 args.settings.system,
