@@ -909,18 +909,12 @@ fn record_entry(relative_path: &Path, content: &[u8]) -> RecordEntry {
 }
 
 /// Remove all entries referring to this distribution's marker, including absolute paths.
-fn remove_requested_entries(
-    record: &mut Vec<RecordEntry>,
-    site_packages: &Path,
-    relative: &Path,
-) -> bool {
-    let len = record.len();
+fn remove_requested_entries(record: &mut Vec<RecordEntry>, site_packages: &Path, relative: &Path) {
     record.retain(|entry| {
         !entry.path.ends_with("REQUESTED")
             || uv_fs::normalize_path(site_packages.join(&entry.path))
                 != uv_fs::normalize_path(site_packages.join(relative))
     });
-    record.len() != len
 }
 
 /// Adds `INSTALLER`, `REQUESTED` and `direct_url.json` to the .dist-info dir
@@ -935,14 +929,15 @@ pub(crate) fn write_installer_metadata<Cache: serde::Serialize, Build: serde::Se
     record: &mut Vec<RecordEntry>,
 ) -> Result<(), Error> {
     let dist_info_dir = PathBuf::from(format!("{dist_info_prefix}.dist-info"));
-    // The current installation determines whether the package is requested, even if the
-    // wheel bundled a marker. The wheel's validated RECORD includes any such file.
+    // A marker can come from the wheel or an earlier installation into the same directory.
     let relative = dist_info_dir.join("REQUESTED");
-    let bundled = remove_requested_entries(record, site_packages, &relative);
+    remove_requested_entries(record, site_packages, &relative);
     if requested {
         write_file_recorded(site_packages, &relative, "", record)?;
-    } else if bundled {
-        fs::remove_file(site_packages.join(relative))?;
+    } else if let Err(err) = fs::remove_file(site_packages.join(relative))
+        && err.kind() != io::ErrorKind::NotFound
+    {
+        return Err(err.into());
     }
     if let Some(direct_url) = direct_url {
         write_file_recorded(
@@ -1677,13 +1672,14 @@ mod test {
         Ok(())
     }
 
-    #[test_case(true; "direct")]
-    #[test_case(false; "transitive")]
-    fn bundled_requested_marker(requested: bool) -> Result<()> {
+    #[test_case(true, "foo-1.dist-info/REQUESTED,,7\n"; "direct with bundled marker")]
+    #[test_case(false, "foo-1.dist-info/REQUESTED,,7\n"; "transitive with bundled marker")]
+    #[test_case(false, ""; "transitive with stale marker")]
+    fn existing_requested_marker(requested: bool, wheel_record: &str) -> Result<()> {
         let temp_dir = assert_fs::TempDir::new()?;
         let marker = temp_dir.child("foo-1.dist-info/REQUESTED");
-        marker.write_str("bundled")?;
-        let mut record = read_record(b"foo-1.dist-info/REQUESTED,,7\n".as_slice())?;
+        marker.write_str("present")?;
+        let mut record = read_record(wheel_record.as_bytes())?;
         write_installer_metadata::<(), ()>(
             temp_dir.path(),
             "foo-1",
