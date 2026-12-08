@@ -3206,6 +3206,25 @@ fn add_workspace_member_from_url_nested_declaration() -> Result<()> {
     Ok(())
 }
 
+/// A generated workspace glob escapes the query's question mark in the filename.
+#[cfg(unix)]
+#[test]
+fn add_workspace_member_from_url_missing_manifest() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    context.temp_dir.child("child?token/README.md").touch()?;
+
+    uv_snapshot!(context.filters(), context.add().args([
+        "--offline", "--frozen", "child @ file:child?token",
+    ]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Added `file:child?*****` to workspace members
+    error: Workspace member `file:child?*****` is missing a `pyproject.toml` (matches: `file:child?*****`)
+    ");
+    Ok(())
+}
+
 /// Members can share a protected prefix and repeat it within their own declarations.
 #[test]
 fn add_workspace_member_from_url_announces_sibling() -> Result<()> {
