@@ -250,6 +250,7 @@ pub async fn install(
                 },
                 scope: RequirementScope::Global,
                 origin: None,
+                provenance: None,
             }
         }
         // Ex) `ruff@latest`
@@ -273,6 +274,7 @@ pub async fn install(
                 },
                 scope: RequirementScope::Global,
                 origin: None,
+                provenance: None,
             }
         }
         // Ex) `python`
@@ -340,6 +342,7 @@ pub async fn install(
                 },
                 scope: RequirementScope::Global,
                 origin: None,
+                provenance: None,
             })
         } else {
             None

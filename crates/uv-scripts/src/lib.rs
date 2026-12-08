@@ -377,7 +377,7 @@ impl Pep723Metadata {
     }
 
     /// Parse metadata while retaining its caller-provided, display-safe source name.
-    pub fn parse_with_name(
+    fn parse_with_name(
         contents: &[u8],
         name: impl Into<Arc<str>>,
     ) -> Result<Option<Self>, Pep723Error> {
@@ -494,7 +494,8 @@ impl PartialEq for ScriptTag {
 impl Eq for ScriptTag {}
 
 impl ScriptTag {
-    fn parse_metadata(
+    /// Parse the metadata, reporting errors against the original script.
+    pub fn parse_metadata(
         &self,
         contents: &[u8],
         name: impl Into<Arc<str>>,

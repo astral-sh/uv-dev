@@ -12131,6 +12131,28 @@ fn incompatible_build_constraint() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn contradictory_build_constraint() -> Result<()> {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION);
+    context
+        .temp_dir
+        .child("constraints.txt")
+        .write_str("setuptools==1,>=2")?;
+    uv_snapshot!(context.pip_install().args(["requests==1.2", "--build-constraint", "constraints.txt"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to download and build `requests==1.2.0`
+      cause: Failed to resolve requirements from `setup.py` build
+      cause: No solution found when resolving: `setuptools>=40.8.0`
+      cause: you require setuptools==1 and setuptools>=2, which are incompatible
+       --> constraints.txt:1:1
+        |
+      1 | setuptools==1,>=2
+        | ^^^^^^^^^^^^^^^^^ no version can satisfy this requirement
+    ");
+    Ok(())
+}
+
 /// Include a `build_constraints.txt` file with an incompatible constraint from stdin.
 #[test]
 #[expect(clippy::disallowed_types)]

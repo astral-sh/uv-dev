@@ -270,6 +270,7 @@ impl<'lock, 'settings> VersionChecker<'lock, 'settings> {
             let inferred_requirements = dependencies
                 .iter()
                 .map(|dependency| Requirement {
+                    provenance: None,
                     name: dependency.package_id.name.clone(),
                     extras: Box::new([]),
                     groups: Box::new([]),
