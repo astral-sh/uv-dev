@@ -77,6 +77,36 @@ pub struct InstalledDist {
     tags_cache: OnceLock<Option<ExpandedTags>>,
 }
 
+/// An installation and its relationship to the selected distribution with the same name.
+#[derive(Debug)]
+pub struct InspectedDist {
+    pub dist: InstalledDist,
+    pub selection: Option<InstalledMatch>,
+}
+
+/// The result of comparing an installation with a selected distribution.
+#[derive(Debug, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum InstalledMatch {
+    /// Only this installation matches all available attributes.
+    Matched { evidence: Vec<MatchEvidence> },
+    /// Multiple installed distributions match the selected package.
+    Ambiguous,
+    /// The installed version differs from the locked version.
+    VersionMismatch,
+    /// The recorded direct origin differs from the locked source.
+    OriginMismatch,
+}
+
+/// An attribute compared when matching an installed distribution.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MatchEvidence {
+    Name,
+    Version,
+    Origin,
+}
+
 impl From<InstalledDistKind> for InstalledDist {
     fn from(kind: InstalledDistKind) -> Self {
         Self {
