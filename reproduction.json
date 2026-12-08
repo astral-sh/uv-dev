@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "On Ubuntu 24.04.5 LTS (x86_64), uv 0.13.5 and the installed uv 0.13.12 reproduced all three cases in a fresh CPython 3.12.15 virtual environment. Run `uv pip install --dry-run` separately with `\"six ; '3.9' ~= python_full_version\"`, `\"six ; '3.12.99' ~= python_full_version\"`, and `\"six ; '3.9' ~= python_version\"`. Both uv versions would install six 1.17.0 in the first and third cases and make no changes in the second. In the same environment, `python -m pip install --dry-run` with pip 26.3 skipped the first and third cases and would install six in the second. Swapping the operands in the two `python_full_version` cases did not change uv 0.13.12's results. Updated `$RUNNER_TEMP/issue-context/README.md`; no checkout files or GitHub state were changed."
+}
