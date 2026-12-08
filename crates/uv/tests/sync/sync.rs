@@ -119,7 +119,7 @@ fn sync_requested_metadata() -> Result<()> {
     assert!(site_packages.join("addon-1.dist-info/REQUESTED").is_file());
     assert!(child.is_file());
 
-    // Without the other extra, the child is still needed by the parent.
+    // Without the `other` extra, only `parent` depends on `child`.
     context
         .sync()
         .args(["--inexact", "--extra", "feature"])
@@ -3466,7 +3466,9 @@ fn sync_non_project_group_standard() -> Result<()> {
             .join("anyio-4.3.0.dist-info/REQUESTED")
             .is_file()
     );
-    assert!(!site_packages.join("idna-3.6.dist-info/REQUESTED").exists());
+    let idna = site_packages.join("idna-3.6.dist-info");
+    assert!(idna.is_dir());
+    assert!(!idna.join("REQUESTED").exists());
 
     uv_snapshot!(context.filters(), context.sync().arg("--group").arg("bar"), @"
     exit_code: 0 (success)
@@ -5136,7 +5138,9 @@ fn sync_dev() -> Result<()> {
             .join("anyio-4.3.0.dist-info/REQUESTED")
             .is_file()
     );
-    assert!(!site_packages.join("idna-3.6.dist-info/REQUESTED").exists());
+    let idna = site_packages.join("idna-3.6.dist-info");
+    assert!(idna.is_dir());
+    assert!(!idna.join("REQUESTED").exists());
 
     uv_snapshot!(context.filters(), context.sync().arg("--no-dev"), @"
     exit_code: 0 (success)
@@ -6572,11 +6576,9 @@ fn sync_group_member() -> Result<()> {
             .join("child-0.1.0.dist-info/REQUESTED")
             .is_file()
     );
-    assert!(
-        !site_packages
-            .join("iniconfig-2.0.0.dist-info/REQUESTED")
-            .exists()
-    );
+    let iniconfig = site_packages.join("iniconfig-2.0.0.dist-info");
+    assert!(iniconfig.is_dir());
+    assert!(!iniconfig.join("REQUESTED").exists());
 
     Ok(())
 }
@@ -7151,10 +7153,11 @@ fn sync_workspace_requested_metadata() -> Result<()> {
     assert!(!marker.exists());
     assert!(!original.contains("/REQUESTED,"));
 
-    // Selecting the member requests its base dependencies. The root alone activates the extra.
+    // `--all-packages` makes `leaf` direct. Only `root` requests `member[feature]`,
+    // so `optional` is still transitive.
+    context.sync().arg("--all-packages").assert().success();
     let optional = context.site_packages().join("optional-1.dist-info");
     assert!(optional.is_dir());
-    context.sync().arg("--all-packages").assert().success();
     assert!(!optional.join("REQUESTED").exists());
     assert!(marker.is_file());
     assert!(context.read(&record).contains("/REQUESTED,"));
