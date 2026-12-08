@@ -28946,7 +28946,7 @@ fn lock_constrained_environment_non_project() -> Result<()> {
     Ok(())
 }
 
-/// User-provided constraints must be disjoint.
+/// The second marker is wholly contained in the first, so only the first can be narrowed.
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_overlapping_environment() -> Result<()> {
@@ -28962,18 +28962,59 @@ fn lock_overlapping_environment() -> Result<()> {
         dependencies = ["black"]
 
         [tool.uv]
-        environments = ["platform_system != 'Windows'", "python_version > '3.10'"]
+        environments = ["python_version > '3.10' or platform_system != 'Windows'", "platform_system != 'Windows'"]
         "#,
     )?;
 
-    uv_snapshot!(context.filters(), context.lock(), @"
+    uv_snapshot!(context.filters(), context.lock(), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Supported environments must be disjoint, but the following markers overlap: `sys_platform != 'win32'` and `python_full_version >= '3.11'`
+    error: Supported environment markers overlap
+       --> pyproject.toml:9:25
+        |
+      9 |         environments = ["python_version > '3.10' or platform_system != 'Windows'", "platform_system != 'Windows'"]
+        |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^  ------------------------------ conflicts with this marker
+        |                         |
+        |                         overlapping marker
 
-    hint: replace `python_full_version >= '3.11'` with `python_full_version >= '3.11' and sys_platform == 'win32'`
-    ");
+    hint: restrict this marker to `python_full_version >= '3.11' and sys_platform == 'win32'`
+       --> pyproject.toml:9:25
+    "#);
 
+    Ok(())
+}
+
+/// Narrowing the second marker would leave only a Python version the project excludes.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_overlapping_environment_excluded_python() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.11,!=3.13.*,<3.15"
+
+        [tool.uv]
+        environments = ["python_version != '3.13'", "python_version >= '3.11'"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--offline"), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Supported environment markers overlap
+       --> pyproject.toml:7:45
+        |
+      7 | environments = ["python_version != '3.13'", "python_version >= '3.11'"]
+        |                 --------------------------  ^^^^^^^^^^^^^^^^^^^^^^^^^^ overlapping marker
+        |                 |
+        |                 conflicts with this marker
+
+    hint: make the environment markers disjoint, or remove one of the overlapping environments
+    "#);
     Ok(())
 }
 
@@ -52185,5 +52226,102 @@ fn lock_resolution_inputs_package_prerelease_constraint() -> Result<()> {
     ");
     assert_eq!(context.read("uv.lock"), lock);
 
+    Ok(())
+}
+
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_nonadjacent_required_environment_overlap() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [tool.uv]
+        required-environments = [
+            "sys_platform == 'linux'",
+            "sys_platform == 'win32'",
+            "sys_platform == 'linux' and python_version >= '3.12'",
+        ]
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock(), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Required environment markers overlap
+        --> pyproject.toml:10:5
+         |
+      10 |     "sys_platform == 'linux' and python_version >= '3.12'",
+         |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ overlapping marker
+         |
+        ::: pyproject.toml:8:5
+         |
+       8 |     "sys_platform == 'linux'",
+         |     ------------------------- conflicts with this marker
+
+    hint: make the environment markers disjoint, or remove one of the overlapping environments
+    "#);
+    Ok(())
+}
+
+/// Environment declarations belong to the workspace root, even when locking from a member.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_overlapping_environment_workspace_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        # café
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv]
+        environments = [
+            "sys_platform == 'linux'",
+            "sys_platform == 'win32'",
+            "sys_platform == 'linux' or sys_platform == 'win32' or sys_platform == 'darwin'", # sentinel-secret
+        ]
+    "#})?;
+    let member = context.temp_dir.child("member");
+    member.create_dir_all()?;
+    member.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = []
+
+        [tool.uv]
+        environments = ["sys_platform == 'darwin'", "sys_platform == 'darwin'"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock().current_dir(&member).arg("--offline").arg("--no-index"), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Supported environment markers overlap
+       --> [TEMP_DIR]/pyproject.toml:9:5
+        |
+       ::: [TEMP_DIR]/pyproject.toml:7:5
+        |
+      7 |     "sys_platform == 'linux'",
+        |     ------------------------- conflicts with this marker
+
+    hint: restrict this marker to `sys_platform == 'darwin'`
+       --> [TEMP_DIR]/pyproject.toml:9:5
+    "#);
+
+    uv_snapshot!(context.filters(), context.lock()
+        .current_dir(&member)
+        .args(["--offline", "--no-index", "--error-format", "json"]), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    {"schema-version":1,"coordinates":{"line-base":1,"column-base":0,"column-encoding":"utf-8"},"level":"error","errors":[{"message":"Supported environment markers overlap","sources":[{"name":"[TEMP_DIR]/pyproject.toml","kind":"location","position":{"line":9,"byte-column":4}},{"name":"[TEMP_DIR]/pyproject.toml","kind":"snippet","windows":[{"line-start":7,"text":"    \"sys_platform == 'linux'\",/n","annotations":[{"kind":"secondary","range":{"start":{"line":7,"byte-column":4},"end":{"line":7,"byte-column":29}},"label":"conflicts with this marker"}]}]}],"hints":[{"message":"restrict this marker to `sys_platform == 'darwin'`","ordering":"any","suggestion":{"applicability":"display-only","source":{"name":"[TEMP_DIR]/pyproject.toml","kind":"location","position":{"line":9,"byte-column":4}},"edits":[{"range":{"start":{"line":9,"byte-column":4},"end":{"line":9,"byte-column":84}},"replacement":"\"sys_platform == 'darwin'\""}]}}]}]}
+    "#);
     Ok(())
 }

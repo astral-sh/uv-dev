@@ -33,6 +33,15 @@ impl<'a> SourceMap<'a> {
         self.item(path)?.span()
     }
 
+    /// Identify the declaration to which a source excerpt belongs.
+    pub fn declaration_scope(&self, path: &[SourcePathSegment<'_>]) -> crate::DeclarationScope {
+        crate::DeclarationScope(
+            self.item(path)
+                .and_then(Item::as_value)
+                .and_then(toml_edit::Value::span),
+        )
+    }
+
     /// Return the range of a key within a table or inline table.
     pub fn key_span(&self, parent: &[SourcePathSegment<'_>], key: &str) -> Option<Range<usize>> {
         self.item(parent)?

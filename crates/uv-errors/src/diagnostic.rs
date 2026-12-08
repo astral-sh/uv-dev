@@ -5,7 +5,7 @@ use std::fmt::{self, Write};
 use owo_colors::OwoColorize;
 
 use crate::line_wrap::wrap_text;
-use crate::source::{SourceLevel, SourceSnippet, write_snippets};
+use crate::source::{SourceLevel, SourceSnippet, write_snippets, write_suggestion};
 use crate::{HintOrdering, HintPrefix, Hints};
 
 /// User-facing presentation data for one error in a source chain.
@@ -80,7 +80,7 @@ impl<'a> Diagnostic<'a> {
     /// Use another message and source presentation without discarding owned context or advice.
     ///
     /// Information from this diagnostic precedes information from `presentation`. Hints are
-    /// merged using their usual ordering and deduplication rules. The supplied presentation
+    /// merged using their usual ordering and duplicate-suggestion rules. The supplied presentation
     /// controls the displayed message, source snippets, and next-source override.
     #[must_use]
     pub(crate) fn with_presentation_override(mut self, mut presentation: Self) -> Self {
@@ -148,6 +148,9 @@ pub(crate) fn write_hints(
             wrapped.trim()
         };
         writeln!(stream, "\n{HintPrefix} {message}")?;
+        if let Some(suggestion) = &hint.suggestion {
+            write_suggestion(stream, suggestion, width)?;
+        }
     }
     Ok(())
 }

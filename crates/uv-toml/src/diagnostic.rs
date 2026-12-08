@@ -3,8 +3,96 @@ use std::error::Error;
 use std::fmt;
 use std::ops::Range;
 
-use uv_errors::{Diagnostic, SourceFile, SourceSnippet};
-use uv_redacted::redact_source_urls;
+use uv_errors::{Diagnostic, SourceAnnotation, SourceFile, SourceSnippet};
+use uv_redacted::{SafeUrl, redact_source_urls};
+
+/// The source value containing the fields described by a semantic diagnostic.
+#[derive(Debug)]
+pub struct DeclarationScope(pub(crate) Option<Range<usize>>);
+
+impl DeclarationScope {
+    /// Limit a zero-context excerpt to the declaration, including its enclosing key syntax.
+    fn snippet(&self, source: &SourceFile, range: &Range<usize>) -> SourceSnippet<'static> {
+        let snippet = SourceSnippet::new(source.clone());
+        if self.can_show(source, range) {
+            snippet
+        } else {
+            snippet.without_source_text()
+        }
+    }
+
+    /// Display two conflicting declarations together, sharing an excerpt when possible.
+    pub fn conflict(
+        &self,
+        source: &SourceFile,
+        primary: (&Range<usize>, &'static str),
+        related: (&Range<usize>, &'static str),
+        summary: String,
+    ) -> Diagnostic<'static> {
+        let here = SourceAnnotation::primary(primary.0.clone()).with_label(primary.1);
+        let other = SourceAnnotation::secondary(related.0.clone()).with_label(related.1);
+        if self.can_show(source, primary.0) && self.can_show(source, related.0) {
+            Diagnostic::new(summary).with_snippet(
+                SourceSnippet::new(source.clone())
+                    .with_annotation(here)
+                    .with_annotation(other),
+            )
+        } else {
+            Diagnostic::new(summary)
+                .with_snippet(self.snippet(source, primary.0).with_annotation(here))
+                .with_snippet(self.snippet(source, related.0).with_annotation(other))
+        }
+    }
+
+    fn can_show(&self, source: &SourceFile, range: &Range<usize>) -> bool {
+        // A table or array of tables has separate assignments. Use the annotated field
+        // itself when the enclosing declaration has no single value span.
+        let declaration = self.0.as_ref().unwrap_or(range);
+        source
+            .line_range_for_span(range.clone())
+            .filter(|line| {
+                let text = source.text();
+                text.get(line.start..declaration.start.max(line.start))
+                    .is_some_and(is_assignment_prefix)
+                    && text
+                        .get(declaration.end.min(line.end)..line.end)
+                        .is_some_and(|suffix| {
+                            suffix.bytes().all(|byte| {
+                                byte.is_ascii_whitespace() || matches!(byte, b'}' | b',')
+                            })
+                        })
+            })
+            .and_then(|line| source.text().get(line))
+            .is_some_and(|lines| {
+                // A comment within an array or inline table can contain arbitrary data.
+                !toml_parser::Source::new(lines)
+                    .lex()
+                    .any(|token| token.kind() == toml_parser::lexer::TokenKind::Comment)
+                    && !lines.contains('\\')
+                    && !lines.contains("\"\"\"")
+                    && !lines.contains("'''")
+                    && lines.split(['"', '\'']).all(|part| {
+                        // Let the renderer mask credentials only in a literal, canonical URL.
+                        !part.contains(['@', '?'])
+                            || (part.contains("://")
+                                && SafeUrl::parse(part).is_ok_and(|url| url.as_str() == part))
+                    })
+            })
+    }
+}
+
+/// The value is located by its semantic path in a valid document. Each enclosing inline table
+/// contributes a key followed by an equals sign. A sibling value requires a comma within that
+/// prefix and cannot parse as part of a key.
+fn is_assignment_prefix(prefix: &str) -> bool {
+    prefix.split('{').all(|part| {
+        let part = part.trim();
+        part.is_empty()
+            || part
+                .strip_suffix('=')
+                .is_some_and(|key| toml_edit::Key::parse(key.trim()).is_ok())
+    })
+}
 
 /// A transparently displayed parser error with optional retained input.
 ///
@@ -238,5 +326,40 @@ mod tests {
         invalid type: string "invalid", expected usize
         in `outer.count`
         "#);
+    }
+    #[test]
+    fn declaration_line_visibility() -> Result<(), toml_edit::TomlError> {
+        use crate::{
+            SourceMap,
+            SourcePathSegment::{Index, Key},
+        };
+
+        for (text, visible) in [
+            ("tool.uv.environments = ['value']", true),
+            ("tool = { uv = { 'environments' = ['value'] } }", true),
+            (
+                "tool = { private = 123456, uv = { environments = ['value'] } }",
+                false,
+            ),
+            (
+                "tool = { uv = { environments = ['value'] }, private = false }",
+                false,
+            ),
+            ("tool.uv.environments = ['value'] # comment", false),
+            ("tool.uv.environments = [\n 'value', # comment\n]", false),
+            ("tool.uv.environments = ['# inside a string']", true),
+            (
+                "tool = { private = 123456, uv = { environments = [\n 'value'\n] } }",
+                true,
+            ),
+        ] {
+            let source = uv_errors::SourceFile::new("pyproject.toml", text);
+            let map = SourceMap::parse(text)?;
+            let path = [Key("tool"), Key("uv"), Key("environments"), Index(0)];
+            let scope = map.declaration_scope(&path[..3]);
+            let item = map.span(&path).expect("first array item");
+            assert_eq!(scope.can_show(&source, &item), visible, "{text}");
+        }
+        Ok(())
     }
 }

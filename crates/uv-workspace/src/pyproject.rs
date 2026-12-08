@@ -131,7 +131,7 @@ impl PyProjectToml {
     }
 
     /// The manifest in which a user can locate a declaration after a failed command.
-    pub(crate) fn diagnostic_source(&self) -> &str {
+    pub fn diagnostic_source(&self) -> &str {
         self.original.as_deref().unwrap_or(&self.raw)
     }
 
