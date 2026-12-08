@@ -50,5 +50,7 @@ jobs:
         env:
           SCHEMA_MODE: ${{ inputs.schema-changed == 'true' && 'check' || 'dry-run' }}
         run: cargo --locked dev generate-json-schema --mode "$SCHEMA_MODE" > /dev/null
+      - name: "Check command report schemas"
+        run: cargo --locked dev generate-report-schemas --mode check
       - name: "Check uv-extract dirhash test vectors"
         run: cargo --locked dev generate-dirhash-test-vectors --mode check

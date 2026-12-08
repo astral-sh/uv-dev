@@ -15,17 +15,21 @@ use crate::{HashAlgorithm, Hashes};
 /// Metadata for a distribution that was installed via a direct URL.
 ///
 /// See: <https://packaging.python.org/en/latest/specifications/direct-url-data-structure/>
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case", untagged)]
+#[cfg_attr(feature = "schemars", schemars(deny_unknown_fields))]
 pub enum DirectUrl {
     /// The direct URL is a local directory. For example:
     /// ```json
     /// {"url": "file:///home/user/project", "dir_info": {}}
     /// ```
     LocalDirectory {
+        #[cfg_attr(feature = "schemars", schemars(with = "String", extend("pattern" = "^file://[^/]*/")))]
         url: SafeUrl<Stripped>,
         dir_info: DirInfo,
         #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "schemars", schemars(with = "String", extend("not" = serde_json::json!({"pattern": invalid_subdirectory().as_str()}))))]
         subdirectory: Option<Box<Path>>,
     },
     /// The direct URL is a path to an archive. For example:
@@ -34,9 +38,11 @@ pub enum DirectUrl {
     /// ```
     ArchiveUrl {
         /// The archive URL without a subdirectory fragment.
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
         url: SafeUrl<Stripped>,
         archive_info: ArchiveInfo,
         #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "schemars", schemars(with = "String", extend("not" = serde_json::json!({"pattern": invalid_subdirectory().as_str()}))))]
         subdirectory: Option<Box<Path>>,
     },
     /// The direct URL is path to a VCS repository. For example:
@@ -47,6 +53,7 @@ pub enum DirectUrl {
         #[serde(flatten)]
         url: VcsUrl,
         #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "schemars", schemars(with = "String", extend("not" = serde_json::json!({"pattern": invalid_subdirectory().as_str()}))))]
         subdirectory: Option<Box<Path>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         path: Option<PathBuf>,
@@ -117,8 +124,10 @@ impl DirectUrl {
 ///
 /// The URL's VCS prefix matches the kind in [`VcsInfo`], for example `git+https://...`.
 /// Serialized metadata omits the prefix and sensitive userinfo, while retaining the complete query.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct VcsUrl {
+    #[cfg_attr(feature = "schemars", schemars(with = "String", extend("pattern" = "^(file:/|[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#])")))]
     url: SafeUrl<Stripped>,
     vcs_info: VcsInfo,
 }
@@ -281,6 +290,7 @@ mod unparsed {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub struct DirInfo {
@@ -288,13 +298,35 @@ pub struct DirInfo {
     pub editable: Option<bool>,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub struct ArchiveInfo {
+    /// Legacy `algorithm=digest` pair. If `hashes` is present it contains this digest.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schemars", schemars(with = "String", extend("pattern" = legacy_hash_pattern(), "not" = serde_json::json!({"pattern": "\n"}))))]
     pub(crate) hash: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schemars", schemars(with = "BTreeMap<String, String>", extend(
+        "propertyNames" = hash_component_schema(hash_name()),
+        "additionalProperties" = hash_component_schema(hex_digest())
+    )))]
     pub(crate) hashes: Option<BTreeMap<String, String>>,
+}
+
+#[cfg(feature = "schemars")]
+fn legacy_hash_pattern() -> String {
+    format!(
+        "{}={}",
+        hash_name().as_str().trim_end_matches('$'),
+        hex_digest().as_str().trim_start_matches('^')
+    )
+}
+
+#[cfg(feature = "schemars")]
+fn hash_component_schema(pattern: &Regex) -> serde_json::Value {
+    // Python's `$` anchor also matches immediately before a trailing newline.
+    serde_json::json!({"type": "string", "pattern": pattern.as_str(), "not": {"pattern": "\n"}})
 }
 
 impl ArchiveInfo {
@@ -336,11 +368,14 @@ fn invalid_subdirectory() -> &'static Regex {
     regex!(r"^(?:[/\\]|[a-zA-Z]:)|\u0000")
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schemars", schemars(extend("required" = ["vcs", "commit_id"], "oneOf" = VcsKind::revision_schemas())))]
 pub struct VcsInfo {
     pub vcs: VcsKind,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schemars", schemars(with = "String", extend("minLength" = 1)))]
     pub commit_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requested_revision: Option<String>,
@@ -348,6 +383,7 @@ pub struct VcsInfo {
     pub git_lfs: Option<bool>, // Prefix lfs with VcsKind::Git per PEP 610
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VcsKind {
@@ -358,6 +394,23 @@ pub enum VcsKind {
 }
 
 impl VcsKind {
+    /// Constrain the installed commit ID according to the accompanying VCS tag.
+    #[cfg(feature = "schemars")]
+    fn revision_schemas() -> [serde_json::Value; 4] {
+        [Self::Git, Self::Hg, Self::Bzr, Self::Svn].map(|kind| {
+            let (lengths, invalid) = kind.commit_id_constraints();
+            let mut revision =
+                serde_json::json!({"type": "string", "not": {"pattern": invalid.as_str()}});
+            if !lengths.is_empty() {
+                revision["oneOf"] = lengths
+                    .iter()
+                    .map(|length| serde_json::json!({"minLength": length, "maxLength": length}))
+                    .collect();
+            }
+            serde_json::json!({"properties": {"vcs": {"const": kind}, "commit_id": revision}})
+        })
+    }
+
     /// Validate the shape of the installed revision described by the
     /// [Direct URL specification](https://packaging.python.org/en/latest/specifications/direct-url-data-structure/#registered-vcs).
     fn valid_commit_id(self, id: &str) -> bool {

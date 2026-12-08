@@ -33,6 +33,7 @@ pub struct TagsOptions {
     pub is_cross: bool,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Eq, Ord, PartialEq, PartialOrd, Copy, Clone, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum IncompatibleTag {

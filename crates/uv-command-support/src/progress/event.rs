@@ -9,15 +9,17 @@ use serde::Serialize;
 use uv_distribution_types::{
     BuildableSource, CachedDist, DistributionMetadata, InstalledMetadata, VersionOrUrlRef,
 };
+use uv_normalize::PackageName;
 use uv_redacted::SafeUrl;
 
 use super::Direction;
 use crate::Printer;
 
 /// A package being processed. A direct reference may identify a source before its version is known.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 pub struct PackageIdentity {
-    name: String,
+    name: PackageName,
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -26,12 +28,12 @@ pub struct PackageIdentity {
 
 impl PackageIdentity {
     pub fn new(
-        name: impl fmt::Display,
+        name: &PackageName,
         version: Option<impl fmt::Display>,
         url: Option<&SafeUrl>,
     ) -> Self {
         Self {
-            name: name.to_string(),
+            name: name.clone(),
             version: version.map(|version| version.to_string()),
             url: url.map(|url| url.to_report_url().to_string()),
         }
@@ -55,6 +57,8 @@ impl From<&CachedDist> for PackageIdentity {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(extend("unevaluatedProperties" = false), extend("type" = "object")))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum TransferSubject {
@@ -73,12 +77,16 @@ pub enum TransferSubject {
     },
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(extend("unevaluatedProperties" = false), extend("type" = "object")))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum PackageSubject {
     Package(PackageIdentity),
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(extend("unevaluatedProperties" = false), extend("type" = "object")))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum BuildSubject {
@@ -99,6 +107,8 @@ impl From<&BuildableSource<'_>> for BuildSubject {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(extend("unevaluatedProperties" = false), extend("type" = "object")))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum CheckoutSubject {
@@ -106,6 +116,7 @@ pub enum CheckoutSubject {
 }
 
 /// Resolver updates describe candidates. Backtracking can revisit a package.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum ResolutionProgress {
@@ -121,6 +132,7 @@ pub enum ResolutionProgress {
     Failed,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum PackageStatus {
@@ -138,6 +150,7 @@ impl PackageStatus {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum PackageUnit {
@@ -145,6 +158,8 @@ enum PackageUnit {
 }
 
 /// A phase with a fixed set of packages. Each update identifies a finished package.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(extend("allOf" = progress_counts())))]
 #[derive(Debug, Serialize)]
 pub struct PackageProgress {
     #[serde(flatten)]
@@ -154,6 +169,20 @@ pub struct PackageProgress {
     completed: u64,
     /// Number of packages to process in this phase.
     total: u64,
+}
+
+#[cfg(feature = "schemars")]
+fn progress_counts() -> serde_json::Value {
+    serde_json::json!([
+        {
+            "if": {"properties": {"status": {"const": "started"}}},
+            "then": {"properties": {"completed": {"const": 0}}}
+        },
+        {
+            "if": {"properties": {"status": {"const": "updated"}}},
+            "then": {"properties": {"completed": {"type": "integer", "minimum": 1}}}
+        }
+    ])
 }
 
 impl PackageProgress {
@@ -169,6 +198,7 @@ impl PackageProgress {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum AttemptStatus {
@@ -177,14 +207,18 @@ pub(super) enum AttemptStatus {
     Failed,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "schemars", schemars(rename = "{T}Attempt"))]
 pub struct Attempt<T> {
     status: AttemptStatus,
     /// Opaque identifier shared by all records for this attempt in the current process.
+    #[cfg_attr(feature = "schemars", schemars(length(min = 1)))]
     id: String,
     subject: T,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum TransferStatus {
@@ -194,16 +228,20 @@ pub(super) enum TransferStatus {
     Failed,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum TransferUnit {
     Bytes,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(extend("allOf" = progress_counts())))]
 #[derive(Debug, Serialize)]
 pub struct TransferProgress {
     status: TransferStatus,
     /// Opaque identifier shared by all records for this attempt in the current process.
+    #[cfg_attr(feature = "schemars", schemars(length(min = 1)))]
     id: String,
     subject: Arc<TransferSubject>,
     unit: TransferUnit,
@@ -215,6 +253,7 @@ pub struct TransferProgress {
 }
 
 /// The work being performed, with the measurements available for this phase.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "phase", rename_all = "kebab-case")]
 pub enum ProgressEvent {
@@ -284,11 +323,15 @@ impl ProgressEvent {
 }
 
 /// A progress record emitted before a command's final JSONL result.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(extend("unevaluatedProperties" = false), extend("type" = "object")))]
 #[derive(Debug, Serialize)]
-struct JsonlProgressEvent {
+pub struct JsonlProgressEvent {
     #[serde(rename = "type")]
+    #[cfg_attr(feature = "schemars", schemars(extend("const" = "progress")))]
     event_type: &'static str,
     /// Version of the JSONL stream protocol.
+    #[cfg_attr(feature = "schemars", schemars(extend("const" = 1)))]
     protocol_version: u8,
     #[serde(flatten)]
     event: ProgressEvent,

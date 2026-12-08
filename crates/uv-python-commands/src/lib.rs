@@ -8,6 +8,8 @@ pub mod pin;
 pub mod uninstall;
 pub mod update_shell;
 mod upgrade_report;
+#[cfg(feature = "schemars")]
+pub use upgrade_report::python_upgrade_schemas;
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum ChangeEventKind {
@@ -26,11 +28,14 @@ pub(crate) struct ChangeEvent {
 }
 
 /// A Python installation key and its version and platform components.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Eq, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "schemars", schemars(rename = "Python{Location}"))]
 struct PythonReport<Location> {
     /// Canonical installation key, shared across builds of the same interpreter.
     key: String,
     /// Python version, including any pre-release suffix.
+    #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     version: uv_pep440::Version,
     version_parts: PythonVersionParts,
     #[serde(flatten)]
@@ -69,6 +74,7 @@ impl<Location> PythonReport<Location> {
 }
 
 /// Numeric release components of the Python version.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Eq, PartialEq, serde::Serialize)]
 struct PythonVersionParts {
     major: u8,

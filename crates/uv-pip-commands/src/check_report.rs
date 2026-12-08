@@ -21,6 +21,7 @@ use uv_install_operations::report::SchemaReport;
 use uv_lock::EnvironmentReport;
 
 /// The target used to check the installed distributions.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 struct CheckTargetReport {
     /// Normalized, release-only full Python version used for compatibility and marker checks.
@@ -30,6 +31,7 @@ struct CheckTargetReport {
 }
 
 /// The preview `uv pip check` JSON report.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 pub(super) struct Report {
     /// Format information.
@@ -42,6 +44,7 @@ pub(super) struct Report {
     packages_checked: usize,
     /// Compatibility diagnostics, sorted by package, kind, and normalized details.
     #[serde(serialize_with = "serialize_diagnostics")]
+    #[cfg_attr(feature = "schemars", schemars(with = "Vec<DiagnosticReport>"))]
     diagnostics: Vec<SitePackagesDiagnostic>,
 }
 
@@ -120,6 +123,7 @@ impl Report {
     }
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 struct DiagnosticReport {
     /// Normalized name of the package with the incompatibility.
@@ -128,6 +132,7 @@ struct DiagnosticReport {
     detail: DiagnosticKindReport,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum DiagnosticKindReport {
@@ -275,4 +280,10 @@ where
         .collect::<Vec<_>>();
     diagnostics.sort_unstable();
     diagnostics.serialize(serializer)
+}
+
+/// JSON report and JSONL record schemas for pip-check.
+#[cfg(feature = "schemars")]
+pub fn pip_check_schemas() -> (schemars::Schema, schemars::Schema) {
+    uv_command_support::report::report_schemas::<Report>()
 }

@@ -1,13 +1,16 @@
 //! Structured reasons, context, and display messages for failed commands.
 
 use serde::Serialize;
+use uv_normalize::{ExtraName, GroupName, PackageName};
 
 /// A stable category for a failed command. Detailed diagnostics are written to stderr.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum FailureKind {
     NoSolution,
     HttpError {
+        #[cfg_attr(feature = "schemars", schemars(range(min = 100, max = 999)))]
         http_status: u16,
     },
     NetworkError,
@@ -29,6 +32,8 @@ pub enum FailureKind {
     CommandFailed,
 }
 
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(extend("unevaluatedProperties" = false), extend("type" = "object")))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum InstallationFailureReason {
@@ -40,6 +45,7 @@ pub enum InstallationFailureReason {
 }
 
 /// The source of a configuration or metadata error.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum InputDocument {
@@ -49,6 +55,8 @@ pub enum InputDocument {
 }
 
 /// A recognized input error. Names identify settings or normalized dependencies.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(extend("unevaluatedProperties" = false), extend("type" = "object")))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum InvalidRequestReason {
@@ -73,13 +81,13 @@ pub enum InvalidRequestReason {
         second: String,
     },
     MissingDependencyGroup {
-        name: String,
+        name: GroupName,
     },
     MissingExtra {
-        name: String,
+        name: ExtraName,
     },
     MissingWorkspacePackage {
-        name: String,
+        name: PackageName,
     },
 }
 
@@ -164,22 +172,28 @@ impl FailureKind {
 }
 
 /// The failure category and context recovered from typed errors.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(extend("unevaluatedProperties" = false), extend("type" = "object")))]
 #[derive(Serialize)]
 pub struct CommandFailure {
     #[serde(flatten)]
     kind: FailureKind,
     /// The normalized name of the affected package, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
-    package: Option<String>,
+    package: Option<PackageName>,
     /// HTTP(S) scheme, host, and non-default port of the failed request.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "schemars",
+        schemars(regex(pattern = r"^https?://[^/?#@\s]+$"))
+    )]
     origin: Option<String>,
     /// A summary suitable for display. Match on `kind` for programmatic decisions.
     message: String,
 }
 
 impl CommandFailure {
-    pub fn new(kind: FailureKind, package: Option<String>, origin: Option<String>) -> Self {
+    pub fn new(kind: FailureKind, package: Option<PackageName>, origin: Option<String>) -> Self {
         let mut message = kind.message();
         if let Some(origin) = &origin {
             message.push_str(" at ");
@@ -187,7 +201,7 @@ impl CommandFailure {
         }
         if let Some(package) = &package {
             message.push_str(" for package `");
-            message.push_str(package);
+            message.push_str(package.as_str());
             message.push('`');
         }
         Self {
