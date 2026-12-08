@@ -25,8 +25,15 @@ Each attempt in the current process has its own `id`. A restarted download gets 
 For transfers, `unit` is `bytes`, `completed` counts bytes transferred in the current attempt, and
 `total` gives the expected length when known. Updates sample the running count. The final record for
 the attempt gives the number of bytes transferred, including on failure. Package preparation,
-installation, latest-version lookups count `packages`. Each update identifies the package just
-processed.
+installation, latest-version lookups and audits count `packages`. Each update identifies the package
+just processed.
+
+An audit's `completed` count advances when uv receives the last page of vulnerability identifiers
+for a package. After the count reaches `total`, uv can still be fetching full vulnerability records
+and checking project statuses. The phase ends with `status` set to `completed` when the
+vulnerability lookup succeeds and the project status checks finish. uv skips any project status it
+cannot read from the package index. A vulnerability service error ends the phase with `status` set
+to `failed`.
 
 Resolution can report `input_requirements` at the start. Its updates identify candidates as the
 resolver explores them. Backtracking can revisit a package, so the input count gives context for the
