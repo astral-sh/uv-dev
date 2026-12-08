@@ -75,10 +75,6 @@ impl Printer {
         }
     }
 
-    pub fn is_quiet(self) -> bool {
-        matches!(self.mode, PrinterMode::Quiet | PrinterMode::Silent)
-    }
-
     /// Return whether this printer suppresses progress output.
     pub const fn suppresses_progress(self) -> bool {
         match self.mode {
