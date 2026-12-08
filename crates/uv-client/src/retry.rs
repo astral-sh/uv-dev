@@ -17,7 +17,7 @@ use tracing::{debug, trace};
 
 use uv_redacted::SafeUrl;
 
-use crate::error::{as_reqwest_error, find_source};
+use crate::error::{WheelRequestError, as_reqwest_error, find_source};
 use crate::{RequestBuilder, WrappedReqwestError};
 
 /// Passes the request method to the retry strategy.
@@ -299,7 +299,13 @@ fn retryable_on_request_failure_inner(
             );
         }
 
-        current_source = source.source();
+        // The rendered wheel error omits wrappers that can carry credentials.
+        // Inspect its original causes when deciding whether to retry.
+        current_source = if let Some(error) = source.downcast_ref::<WheelRequestError>() {
+            Some(error.retry_source())
+        } else {
+            source.source()
+        };
     }
 
     if !has_known_error {
