@@ -200,14 +200,6 @@ impl CachedDist {
         }
     }
 
-    /// Return the [`CacheInfo`] of the distribution.
-    pub fn cache_info(&self) -> &CacheInfo {
-        match self {
-            Self::Registry(dist) => &dist.cache_info,
-            Self::Url(dist) => &dist.cache_info,
-        }
-    }
-
     /// Return the [`BuildInfo`] of the distribution.
     pub fn build_info(&self) -> Option<&BuildInfo> {
         match self {

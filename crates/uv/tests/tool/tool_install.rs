@@ -6032,6 +6032,46 @@ fn tool_install_lock_dynamic_version_scope() -> Result<()> {
     Ok(())
 }
 
+/// A relative file URL can encode part of a filename before the query.
+#[test]
+fn tool_install_relative_file_url_receipt() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_tool_dirs()
+        .with_filtered_exe_suffix();
+    let (name, wheel) = WheelBuilder::new(&"demo".parse()?, &"1.0".parse()?)
+        .entry_points(&["demo".to_owned()])
+        .build();
+    context.temp_dir.child(&name).write_binary(&wheel)?;
+    context
+        .tool_install()
+        .arg(format!("file://pkg%3Fname?key=/../{name}"))
+        .arg("--offline")
+        .assert()
+        .success();
+
+    insta::with_settings!({filters => context.filters()}, {
+        assert_snapshot!(context.read("tools/demo/uv-receipt.toml"), @r#"
+        [tool]
+        requirements = [{ name = "demo", path = "[TEMP_DIR]/demo-1.0-py3-none-any.whl", file-url = "pkg%3Fname" }]
+        entrypoints = [
+            { name = "demo", install-path = "[TEMP_DIR]/bin/demo", from = "demo" },
+        ]
+
+        [tool.options]
+        exclude-newer = "2024-03-25T00:00:00Z"
+        "#);
+    });
+
+    fs_err::remove_file(context.temp_dir.child(name))?;
+    uv_snapshot!(context.filters(), context.tool_upgrade().args(["demo", "--offline"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to upgrade demo
+      cause: Distribution not found at the local path for `file://[TEMP_DIR]/pkg%3Fname`
+    ");
+    Ok(())
+}
+
 #[test]
 fn tool_install_lock_supports_local_wheel() {
     let context = uv_test::test_context!("3.12").with_tool_dirs();
