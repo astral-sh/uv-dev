@@ -148,8 +148,7 @@ pub(super) fn normalize_requirement(
             RequirementSource::GitDirectory {
                 git,
                 subdirectory,
-                url: VerbatimUrl::from_url(url)
-                    .with_file_url_reference(original.absolute_file_url_reference()),
+                url: original.derive_git_url(url),
             }
         }
         RequirementSource::GitPath {
@@ -188,8 +187,7 @@ pub(super) fn normalize_requirement(
                 git,
                 install_path,
                 ext,
-                url: VerbatimUrl::from_url(url)
-                    .with_file_url_reference(original.absolute_file_url_reference()),
+                url: original.derive_git_url(url),
             }
         }
         RequirementSource::Path {
