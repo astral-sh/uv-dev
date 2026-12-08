@@ -3648,6 +3648,51 @@ fn add_workspace_member_from_url_validates_moved_transitive_location() -> Result
     Ok(())
 }
 
+/// A locked dependency can reject a new path before it becomes a requirement.
+#[test]
+fn add_workspace_member_rejects_protected_dependency_path() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    uv_test::make_project(context.temp_dir.path(), "root", "")?;
+    uv_test::make_project(
+        context.temp_dir.child("tree/hidden").path(),
+        "member",
+        indoc! {r#"
+        dependencies = ["bridge"]
+
+        [tool.uv.sources]
+        bridge = { path = "../../bridge" }
+    "#},
+    )?;
+    let bridge = context.temp_dir.child("bridge");
+    uv_test::make_project(bridge.path(), "bridge", "")?;
+
+    let member = "member @ file:./unused?key=value/../tree/hidden";
+    context
+        .add()
+        .args(["--offline", "--no-sync", member])
+        .assert()
+        .success();
+
+    uv_test::make_project(
+        bridge.path(),
+        "bridge",
+        indoc! {r#"
+        dependencies = ["leaf"]
+
+        [tool.uv.sources]
+        leaf = { path = "../other/hidden/leaf.bad" }
+    "#},
+    )?;
+    uv_snapshot!(context.filters(), context.add().args(["--offline", "--no-sync", "--locked", "--quiet", member]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to generate package metadata for `bridge==0.1.0 @ directory+bridge`
+      cause: Failed to parse entry: `leaf`
+      cause: Expected path (`file://[TEMP_DIR]/other/******/leaf.bad`) to end in a supported file extension: `.whl`, `.tar.gz`, `.zip`, `.tar.bz2`, `.tar.lz`, `.tar.lzma`, `.tar.xz`, `.tar.zst`, `.tar`, `.tbz`, `.tgz`, `.tlz`, or `.txz`
+    ");
+    Ok(())
+}
+
 /// The backend can introduce a local requirement that repeats its referrer's protected name.
 #[test]
 fn add_workspace_member_from_url_validates_backend_requirement() -> Result<()> {
