@@ -1,5 +1,7 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
 use std::fmt::{Debug, Display};
 use std::hash::Hash;
 use std::ops::Deref;
@@ -7,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use arcstr::ArcStr;
+use itertools::Itertools;
 use thiserror::Error;
 #[cfg(feature = "unsafe-url")]
 #[expect(clippy::disallowed_types, reason = "Supports the opt-in raw URL API")]
@@ -98,6 +101,7 @@ pub struct DirectoryOrigin {
     /// Whether an enclosing distribution error identifies the declaration.
     named: bool,
     directory: PathBuf,
+    mask: DirectoryMask,
     declaration: String,
 }
 
@@ -119,18 +123,13 @@ impl DirectoryOrigin {
 
     /// Identify the file in a diagnostic for this source.
     pub fn file_label(&self, path: &Path) -> String {
-        use uv_fs::Simplified;
         if self.named
-            && let Ok(path) = uv_fs::relative_to(path, &self.directory)
+            && let Some(relative) = self.relative_label(path)
         {
-            if path.as_os_str().is_empty() {
+            if relative.is_empty() {
                 return ".".into();
             }
-            return path
-                .portable_display()
-                .to_string()
-                .escape_debug()
-                .to_string();
+            return relative.escape_debug().to_string();
         }
         self.label(path).escape_debug().to_string()
     }
@@ -145,7 +144,7 @@ impl DirectoryOrigin {
         if let Ok(relative) = uv_fs::relative_to(&path, &self.directory)
             && relative.ends_with(suffix)
         {
-            reference.to_owned()
+            self.mask.apply(reference.to_owned())
         } else {
             self.file_label(&path)
         }
@@ -163,16 +162,127 @@ impl DirectoryOrigin {
         })
     }
 
+    fn relative_label(&self, path: &Path) -> Option<String> {
+        use uv_fs::Simplified;
+        let path = uv_fs::relative_to(path, &self.directory).ok()?;
+        Some(self.mask.apply(path.portable_display().to_string()))
+    }
+
     /// Describe a file using its path from the declared directory.
     pub fn label(&self, path: &Path) -> String {
-        use uv_fs::Simplified;
-        if let Ok(relative) = uv_fs::relative_to(path, &self.directory)
-            && !relative.as_os_str().is_empty()
+        if let Some(relative) = self.relative_label(path)
+            && !relative.is_empty()
         {
-            format!("{} for {}", relative.portable_display(), self.declaration)
+            format!("{relative} for {}", self.declaration)
         } else {
             self.declaration.clone()
         }
+    }
+}
+
+/// Components concealed by the declaration of a local directory.
+#[derive(Clone, Default, Eq, PartialEq, Hash)]
+struct DirectoryMask {
+    /// A nested declaration can repeat components of the enclosing directory.
+    components: BTreeSet<OsString>,
+}
+
+impl DirectoryMask {
+    /// Only the resolved path and the masked spelling survive a cache read.
+    /// Parse the spelling at the filesystem root since its original working
+    /// directory and variable values can be unknown. A component can occur
+    /// more than once, including in both a visible segment and a credential.
+    fn from_cached_label(directory: &Path, label: &str) -> Self {
+        let path = VerbatimUrl::parse_expanded_url(label, directory.ancestors().last())
+            .ok()
+            .and_then(|url| url.to_file_path().ok())
+            .unwrap_or_default();
+        let visible = path.iter().counts();
+        let mut mask = Self::default();
+        for (name, count) in directory.iter().counts() {
+            if visible.get(name).copied().unwrap_or_default() < count {
+                mask.components.insert(name.to_owned());
+            }
+        }
+        mask
+    }
+
+    fn from_declaration(directory: &Path, source: &str, masked: &str) -> Option<Self> {
+        // A source entry can be a literal filesystem path containing URL syntax.
+        let literal = uv_fs::normalize_path(Path::new(source));
+        let protected = uv_fs::normalize_path(Path::new(masked));
+        if let Some(mask) = Self::from_paths(directory, &literal, &protected) {
+            return Some(mask);
+        }
+        // Resolve both spellings against the same base, then match the changed
+        // suffix to the actual directory. The input can be relative to a manifest.
+        let path = |source: &str| {
+            VerbatimUrl::parse_expanded_url(source, Some(directory))
+                .ok()?
+                .to_file_path()
+                .ok()
+        };
+        Self::from_paths(directory, &path(source)?, &path(masked)?)
+    }
+
+    fn from_paths(directory: &Path, source: &Path, masked: &Path) -> Option<Self> {
+        let mut actual = source.components();
+        let mut visible = masked.components();
+        let first = actual.find(|part| Some(*part) != visible.next())?;
+        let prefix = directory.ancestors().nth(actual.clone().count())?;
+        if prefix.file_name()? != first.as_os_str() || !directory.ends_with(actual.as_path()) {
+            return None;
+        }
+        let hidden = actual.filter(|part| Some(*part) != visible.next());
+        Some(Self {
+            components: std::iter::once(first)
+                .chain(hidden)
+                .map(|part| part.as_os_str().to_owned())
+                .collect(),
+        })
+    }
+
+    /// Mask a repeated component in a declaration or derived path. The original
+    /// component can be literal in a local path and percent-encoded in a file URL.
+    fn apply(&self, label: String) -> String {
+        if self.components.is_empty() {
+            return label;
+        }
+        let mut ranges = Vec::new();
+        let mut start = 0;
+        for segment in label.split(std::path::is_separator) {
+            let end = start + segment.len();
+            if let Some(range) = self.concealed_part(segment) {
+                ranges.push(start + range.start..start + range.end);
+            }
+            start = end + 1;
+        }
+        match uv_redacted::mask_ranges(&label, &ranges) {
+            Cow::Borrowed(_) => label,
+            Cow::Owned(protected) => protected,
+        }
+    }
+
+    fn concealed_part(&self, segment: &str) -> Option<std::ops::Range<usize>> {
+        if self.components.contains(OsStr::new(segment)) {
+            return Some(0..segment.len());
+        }
+        let value = segment.strip_prefix("file:").unwrap_or(segment);
+        // Try the complete filename first. In a URL spelling, an unescaped
+        // suffix can follow the final component. Split it before decoding.
+        let path = value.split_once(['?', '#']).map(|(path, _)| path);
+        for spelling in std::iter::once(value).chain(path) {
+            let decoded = normalize_url_path(spelling);
+            if self.components.contains(OsStr::new(spelling))
+                || Path::new(decoded.as_ref())
+                    .iter()
+                    .any(|name| self.components.contains(name))
+            {
+                let start = segment.len() - value.len();
+                return Some(start..start + spelling.len());
+            }
+        }
+        None
     }
 }
 
@@ -443,15 +553,38 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
 
     /// The protected declaration to use when naming files in this local directory.
     pub fn directory_origin(&self) -> Option<Arc<DirectoryOrigin>> {
-        if let Some(declaration) = self.redact_declaration(crate::masked_source_url) {
-            Some(Arc::new(DirectoryOrigin {
-                named: false,
-                directory: self.url.to_file_path().ok()?,
-                declaration,
-            }))
+        self.declared_directory_origin()
+            .or_else(|| self.directory_origin.clone())
+    }
+
+    /// The protected location supplied by this directory's own declaration.
+    fn declared_directory_origin(&self) -> Option<Arc<DirectoryOrigin>> {
+        let mut location = None;
+        let declaration = self.redact_declaration(|source| {
+            let masked = crate::masked_source_url(source)?;
+            let directory = self.url.to_file_path().ok()?;
+            let mask = DirectoryMask::from_declaration(&directory, source, &masked);
+            location = Some((directory, mask.unwrap_or_default()));
+            Some(masked)
+        })?;
+        // Cached labels already have a masked spelling and bypass the callback.
+        let (directory, mut mask) = if let Some(location) = location {
+            location
         } else {
-            self.directory_origin.clone()
+            let directory = self.url.to_file_path().ok()?;
+            let mask = DirectoryMask::from_cached_label(&directory, &declaration);
+            (directory, mask)
+        };
+        if let Some(origin) = &self.directory_origin {
+            mask.components
+                .extend(origin.mask.components.iter().cloned());
         }
+        Some(Arc::new(DirectoryOrigin {
+            named: false,
+            directory,
+            mask,
+            declaration,
+        }))
     }
 
     /// Associate this dependency with the protected directory that declared it.
@@ -504,10 +637,15 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
 
     fn redact_declaration(&self, redact: impl FnOnce(&str) -> Option<String>) -> Option<String> {
         let source = self.source.as_deref()?;
+        let protect = |masked| match &self.directory_origin {
+            Some(origin) => origin.mask.apply(masked),
+            None => masked,
+        };
+        let redact = |input: &str| redact(input).map(protect);
         match self.source_kind {
             SourceKind::Declaration => redact(source),
             SourceKind::Expanded => redact_expanded_source(source, redact),
-            SourceKind::CachedLabel => Some(source.to_owned()),
+            SourceKind::CachedLabel => Some(protect(source.to_owned())),
         }
     }
 
@@ -661,26 +799,17 @@ where
     }
 }
 
-impl Pep508Url for VerbatimUrl {
-    type Err = VerbatimUrlError;
-
-    fn display_for_serialization(&self) -> impl Display {
-        self.raw()
-    }
-
-    /// Create a [`VerbatimUrl`] to represent a PEP 508 requirement.
-    ///
-    /// Any environment variables in the URL will be expanded.
+impl VerbatimUrl {
+    /// Parse an already expanded PEP 508 URL.
     #[cfg_attr(not(feature = "non-pep508-extensions"), allow(unused_variables))]
-    fn parse_url(url: &str, working_dir: Option<&Path>) -> Result<Self, Self::Err> {
-        // Expand environment variables in the URL.
-        let expanded = expand_env_vars(url);
-
-        let vars_expanded = were_vars_expanded(url, expanded.as_ref());
+    fn parse_expanded_url(
+        expanded: &str,
+        working_dir: Option<&Path>,
+    ) -> Result<Self, VerbatimUrlError> {
         #[cfg(feature = "non-pep508-extensions")]
-        let path_error = |error| crate::redact_url_error::<Self>(error, &expanded, true);
+        let path_error = |error| crate::redact_url_error::<Self>(error, expanded, true);
 
-        let scheme = split_scheme(&expanded)
+        let scheme = split_scheme(expanded)
             .and_then(|(scheme, path)| Scheme::parse(scheme).map(|scheme| (scheme, path)));
         let parsed = match scheme {
             #[cfg(feature = "non-pep508-extensions")]
@@ -696,14 +825,32 @@ impl Pep508Url for VerbatimUrl {
                 };
                 url.map_err(path_error)?.with_url_fragment(fragment)
             }
-            Some(_) => Self::parse_url(expanded.as_ref())?,
+            Some(_) => Self::parse_url(expanded)?,
             #[cfg(feature = "non-pep508-extensions")]
-            None => {
-                Self::from_path_with_fragment(expanded.as_ref(), working_dir).map_err(path_error)?
-            }
+            None => Self::from_path_with_fragment(expanded, working_dir).map_err(path_error)?,
             #[cfg(not(feature = "non-pep508-extensions"))]
-            None => return Err(Self::Err::NotAUrl(expanded.to_string())),
+            None => return Err(VerbatimUrlError::NotAUrl(expanded.to_string())),
         };
+        Ok(parsed)
+    }
+}
+
+impl Pep508Url for VerbatimUrl {
+    type Err = VerbatimUrlError;
+
+    fn display_for_serialization(&self) -> impl Display {
+        self.raw()
+    }
+
+    /// Create a [`VerbatimUrl`] to represent a PEP 508 requirement.
+    ///
+    /// Any environment variables in the URL will be expanded.
+    fn parse_url(url: &str, working_dir: Option<&Path>) -> Result<Self, Self::Err> {
+        // Expand environment variables in the URL.
+        let expanded = expand_env_vars(url);
+
+        let vars_expanded = were_vars_expanded(url, expanded.as_ref());
+        let parsed = Self::parse_expanded_url(&expanded, working_dir)?;
         Ok(parsed.with_given(url).with_expanded(vars_expanded))
     }
 
