@@ -29,7 +29,7 @@ use uv_warnings::warn_user_once;
 use crate::metadata::DEFAULT_EXCLUDES;
 use crate::{
     BuildBackendSettings, DirectoryWriter, Error, FileList, ListWriter, PyProjectToml,
-    compare_build_entries, error_on_venv, find_roots, write_directory_once,
+    compare_build_entries, display_source, error_on_venv, find_roots, write_directory_once,
     write_file_with_directories,
 };
 
@@ -74,7 +74,7 @@ pub fn build_wheel(
     }
 
     let temp_file = uv_fs::tempfile_in(wheel_dir)?;
-    let wheel_writer = ZipDirectoryWriter::new_wheel(temp_file.as_file());
+    let wheel_writer = ZipDirectoryWriter::new_wheel(temp_file.as_file(), source_tree);
 
     write_wheel(
         source_tree,
@@ -280,7 +280,7 @@ pub fn build_editable(
     }
 
     let temp_file = uv_fs::tempfile_in(wheel_dir)?;
-    let mut wheel_writer = ZipDirectoryWriter::new_editable(temp_file.as_file());
+    let mut wheel_writer = ZipDirectoryWriter::new_editable(temp_file.as_file(), source_tree);
 
     debug!("Adding pth file to `{}`", wheel_path.user_display());
     // Check that a module root exists in the directory we're linking from the `.pth` file
@@ -425,7 +425,7 @@ pub fn metadata(
         "Writing metadata files to `{}`",
         metadata_directory.user_display()
     );
-    let mut wheel_writer = FilesystemWriter::new(metadata_directory);
+    let mut wheel_writer = FilesystemWriter::new(metadata_directory, source_tree);
     let metadata = pyproject_toml.to_metadata(source_tree)?;
     let dist_info_dir = write_dist_info(
         &mut wheel_writer,
@@ -457,11 +457,13 @@ struct RecordEntry {
 ///
 /// We're implementing this tee-ing manually since there is no sync `InspectReader` or std tee
 /// function.
-fn write_hashed(
-    path: &str,
-    reader: &mut dyn Read,
-    writer: &mut dyn Write,
-) -> Result<RecordEntry, io::Error> {
+fn write_hashed(path: &str, file: &Path, writer: &mut dyn Write) -> Result<RecordEntry, Error> {
+    let read_error = |err| Error::Read(file.into(), err);
+    #[expect(
+        clippy::disallowed_types,
+        reason = "The error includes the path separately"
+    )]
+    let mut reader = BufReader::new(std::fs::File::open(file).map_err(read_error)?);
     let mut hasher = Sha256::new();
     let mut size: u64 = 0;
     let mut buffer = vec![0; ZIP_STREAM_BUFFER_SIZE];
@@ -469,7 +471,7 @@ fn write_hashed(
         let read = match reader.read(&mut buffer) {
             Ok(read) => read,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-            Err(err) => return Err(err),
+            Err(err) => return Err(read_error(err)),
         };
         if read == 0 {
             // End of file
@@ -563,12 +565,7 @@ fn wheel_subdir_from_globs(
         .into_iter()
         .map(|license_files| {
             let license_files = license_files.as_ref();
-            trace!(
-                "Including {} at `{}` with `{}`",
-                globs_field,
-                src.user_display(),
-                license_files
-            );
+            trace!("Including {globs_field} with `{license_files}`");
             PortableGlobParser::Pep639.parse(license_files)
         })
         .collect::<Result<_, _>>()
@@ -749,14 +746,15 @@ impl Display for WheelInfo {
 }
 
 /// ZIP archive (wheel) writer.
-struct ZipDirectoryWriter<W: AsyncWrite + AsyncSeek + Unpin> {
+struct ZipDirectoryWriter<'a, W: AsyncWrite + AsyncSeek + Unpin> {
+    source_tree: &'a Path,
     writer: ZipFileWriter<W>,
     compression: Compression,
     /// The entries in the `RECORD` file.
     record: Vec<RecordEntry>,
 }
 
-impl<W: AsyncWrite + AsyncSeek + Unpin> ZipDirectoryWriter<W> {
+impl<W: AsyncWrite + AsyncSeek + Unpin> ZipDirectoryWriter<'_, W> {
     // Include the Unix file type bits because `async_zip` writes this mode
     // directly to the ZIP external attributes. The sync `zip` crate adds
     // those bits internally when starting file and directory entries.
@@ -824,10 +822,11 @@ impl<W: Seek + Unpin> AsyncSeek for SyncWriter<W> {
     }
 }
 
-impl<W: Write + Seek + Unpin> ZipDirectoryWriter<SyncWriter<W>> {
+impl<'a, W: Write + Seek + Unpin> ZipDirectoryWriter<'a, SyncWriter<W>> {
     /// A wheel writer with deflate compression.
-    fn new_wheel(writer: W) -> Self {
+    fn new_wheel(writer: W, source_tree: &'a Path) -> Self {
         Self {
+            source_tree,
             writer: ZipFileWriter::new(SyncWriter::new(writer)),
             compression: Compression::Deflate,
             record: Vec::new(),
@@ -837,8 +836,9 @@ impl<W: Write + Seek + Unpin> ZipDirectoryWriter<SyncWriter<W>> {
     /// A wheel writer with no (stored) compression.
     ///
     /// Since editables are temporary, we save time be skipping compression and decompression.
-    fn new_editable(writer: W) -> Self {
+    fn new_editable(writer: W, source_tree: &'a Path) -> Self {
         Self {
+            source_tree,
             writer: ZipFileWriter::new(SyncWriter::new(writer)),
             compression: Compression::Stored,
             record: Vec::new(),
@@ -884,7 +884,7 @@ impl<W: AsyncWrite + AsyncSeek + Unpin> Write for EntryWriter<'_, W> {
     }
 }
 
-impl<W: AsyncWrite + AsyncSeek + Unpin> DirectoryWriter for ZipDirectoryWriter<W> {
+impl<W: AsyncWrite + AsyncSeek + Unpin> DirectoryWriter for ZipDirectoryWriter<'_, W> {
     fn write_bytes(&mut self, path: &str, bytes: &[u8]) -> Result<(), Error> {
         trace!("Adding `{}`", path);
         // Set appropriate permissions for metadata files (644 = rw-r--r--)
@@ -902,8 +902,13 @@ impl<W: AsyncWrite + AsyncSeek + Unpin> DirectoryWriter for ZipDirectoryWriter<W
     }
 
     fn write_file(&mut self, path: &str, file: &Path) -> Result<(), Error> {
-        trace!("Adding `{}` from `{}`", path, file.user_display());
-        let metadata = file.metadata()?;
+        trace!(
+            "Adding `{path}` from `{}`",
+            display_source(self.source_tree, file)
+        );
+        let metadata = file
+            .metadata()
+            .map_err(|err| Error::Read(file.into(), err))?;
         // Preserve the executable bit, especially for scripts
         #[cfg(unix)]
         let executable_bit = {
@@ -920,7 +925,7 @@ impl<W: AsyncWrite + AsyncSeek + Unpin> DirectoryWriter for ZipDirectoryWriter<W
         };
 
         if metadata.len() <= WHOLE_FILE_ZIP_ENTRY_LIMIT {
-            let bytes = fs_err::read(file)?;
+            let bytes = crate::read_source_bytes(file)?;
             let entry = Self::entry(path, self.compression, mode);
             block_on(self.writer.write_entry_whole(entry, &bytes))?;
 
@@ -931,9 +936,8 @@ impl<W: AsyncWrite + AsyncSeek + Unpin> DirectoryWriter for ZipDirectoryWriter<W
                 size: bytes.len() as u64,
             });
         } else {
-            let mut reader = BufReader::new(File::open(file)?);
             let mut writer = self.new_writer(path, executable_bit)?;
-            let record = write_hashed(path, &mut reader, &mut writer)?;
+            let record = write_hashed(path, file, &mut writer)?;
             writer.close()?;
             self.record.push(record);
         }
@@ -968,16 +972,18 @@ impl<W: AsyncWrite + AsyncSeek + Unpin> DirectoryWriter for ZipDirectoryWriter<W
     }
 }
 
-struct FilesystemWriter {
+struct FilesystemWriter<'a> {
+    source_tree: &'a Path,
     /// The virtualenv or metadata directory that add file paths are relative to.
     root: PathBuf,
     /// The entries in the `RECORD` file.
     record: Vec<RecordEntry>,
 }
 
-impl FilesystemWriter {
-    fn new(root: &Path) -> Self {
+impl<'a> FilesystemWriter<'a> {
+    fn new(root: &Path, source_tree: &'a Path) -> Self {
         Self {
+            source_tree,
             root: root.to_owned(),
             record: Vec::new(),
         }
@@ -991,7 +997,7 @@ impl FilesystemWriter {
 }
 
 /// File system writer.
-impl DirectoryWriter for FilesystemWriter {
+impl DirectoryWriter for FilesystemWriter<'_> {
     fn write_bytes(&mut self, path: &str, bytes: &[u8]) -> Result<(), Error> {
         trace!("Adding `{}`", path);
         let hash = base64.encode(Sha256::new().chain_update(bytes).finalize());
@@ -1004,10 +1010,12 @@ impl DirectoryWriter for FilesystemWriter {
         Ok(fs_err::write(self.root.join(path), bytes)?)
     }
     fn write_file(&mut self, path: &str, file: &Path) -> Result<(), Error> {
-        trace!("Adding `{}` from `{}`", path, file.user_display());
-        let mut reader = BufReader::new(File::open(file)?);
+        trace!(
+            "Adding `{path}` from `{}`",
+            display_source(self.source_tree, file)
+        );
         let mut writer = self.new_writer(path)?;
-        let record = write_hashed(path, &mut reader, &mut writer)?;
+        let record = write_hashed(path, file, &mut writer)?;
         drop(writer);
         self.record.push(record);
         Ok(())

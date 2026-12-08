@@ -19,6 +19,51 @@ use uv_static::EnvVars;
 use uv_test::copy_dir_ignore;
 use uv_test::{uv_snapshot, venv_bin_path};
 
+/// The direct backend can run from outside the project it is building.
+#[test]
+fn build_logs_project_relative_source_paths() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let project = context.temp_dir.child("nested");
+    project.child("lib/example/__init__.py").touch()?;
+    project.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "example"
+        version = "1"
+
+        [tool.uv.build-backend]
+        module-root = "lib"
+
+        [build-system]
+        requires = ["uv_build>=0.7,<10000"]
+        build-backend = "uv_build"
+    "#})?;
+    uv_snapshot!(context.filters(), context.build()
+        .env(EnvVars::RUST_LOG, "uv_build_backend=trace")
+        .args(["--offline", "--wheel", "nested"]), @r#"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Building wheel...
+    DEBUG Writing wheel at `nested/dist/example-1-py3-none-any.whl`
+    DEBUG Wheel excludes: ["__pycache__", "*.pyc", "*.pyo"]
+    DEBUG Adding content files to wheel
+    DEBUG Module root: lib
+    DEBUG Module path: example
+    DEBUG Adding to wheel: example/__init__.py
+    DEBUG Adding directory: example
+    TRACE Adding directory `example`
+    TRACE Adding `example/__init__.py` from `lib/example/__init__.py`
+    DEBUG Visited 2 files for wheel build
+    DEBUG Adding metadata files to wheel
+    TRACE Adding directory `example-1.dist-info`
+    TRACE Adding `example-1.dist-info/WHEEL`
+    TRACE Adding `example-1.dist-info/METADATA`
+    TRACE Adding `example-1.dist-info/RECORD`
+    TRACE Adding central directory
+    Successfully built nested/dist/example-1-py3-none-any.whl
+    "#);
+    Ok(())
+}
+
 #[test]
 fn get_requires_for_build_returns_error() {
     let context = uv_test::test_context!("3.12");

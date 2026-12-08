@@ -13907,7 +13907,7 @@ fn static_metadata_workspace_error_during_preparation() -> Result<()> {
 #[cfg(unix)]
 #[test]
 fn direct_build_diagnostics_for_protected_directory() -> Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context!("3.12").with_filter((r"(?m)^ *\d+\.\d+s ", ""));
     let directory = context.temp_dir.child("user:secret@example.org/demo");
     let mut install = context.pip_install();
     install.args([
@@ -13936,18 +13936,41 @@ fn direct_build_diagnostics_for_protected_directory() -> Result<()> {
     ");
 
     module.touch()?;
-    let output = install
+    let link = directory.child("src/demo/broken");
+    fs_err::os::unix::fs::symlink("missing", &link)?;
+    uv_snapshot!(context.filters(), &mut install, @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to build `demo @ file://user:******@example.org/demo`
+      cause: Failed to read `src/demo/broken`
+      cause: No such file or directory (os error 2)
+    ");
+    fs_err::remove_file(&link)?;
+
+    uv_snapshot!(context.filters(), install
         .env(EnvVars::UV_LOG_CONTEXT, "1")
-        .env(EnvVars::RUST_LOG, "uv_build_backend=debug")
-        .output()?;
-    let stderr = String::from_utf8(output.stderr)?;
-    assert!(output.status.success(), "{stderr}");
-    assert!(
-        stderr.contains("toml::from_str uv build backend"),
-        "{stderr}"
-    );
-    assert!(stderr.contains("Module root: src"), "{stderr}");
-    assert!(!stderr.contains("secret"), "{stderr}");
+        .env(EnvVars::RUST_LOG, "uv_build_backend=trace"), @r#"
+    exit_code: 0 (success)
+    ----- stderr -----
+     uv_build_backend::metadata::toml::from_str check direct build
+     uv_build_backend::metadata::toml::from_str uv build backend
+    DEBUG uv_build_backend::wheel Writing wheel at `[CACHE_DIR]/builds-[VERSION]/[TMP]/demo-0.1.0-py3-none-any.whl`
+    DEBUG uv_build_backend::wheel Wheel excludes: ["__pycache__", "*.pyc", "*.pyo"]
+    DEBUG uv_build_backend::wheel Adding content files to wheel
+    DEBUG uv_build_backend Module root: src
+    DEBUG uv_build_backend Module path: demo
+    DEBUG uv_build_backend::wheel Adding to wheel: demo/__init__.py
+    DEBUG uv_build_backend Adding directory: demo
+    TRACE uv_build_backend::wheel Adding directory `demo`
+    TRACE uv_build_backend::wheel Adding `demo/__init__.py` from `src/demo/__init__.py`
+    DEBUG uv_build_backend::wheel Visited 2 files for wheel build
+    DEBUG uv_build_backend::wheel Adding metadata files to wheel
+    TRACE uv_build_backend::wheel Adding directory `demo-0.1.0.dist-info`
+    TRACE uv_build_backend::wheel Adding `demo-0.1.0.dist-info/WHEEL`
+    TRACE uv_build_backend::wheel Adding `demo-0.1.0.dist-info/METADATA`
+    TRACE uv_build_backend::wheel Adding `demo-0.1.0.dist-info/RECORD`
+    TRACE uv_build_backend::wheel Adding central directory
+    "#);
     Ok(())
 }
 
