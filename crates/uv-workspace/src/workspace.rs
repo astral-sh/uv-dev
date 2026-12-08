@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use uv_distribution_types::RequirementScope;
 
-use glob::{GlobError, MatchOptions, Pattern, PatternError, glob};
+use glob::{MatchOptions, Pattern, PatternError, glob};
 use itertools::Itertools;
 use rustc_hash::FxHashMap;
 use rustc_hash::{FxHashSet, FxHasher};
@@ -533,8 +533,13 @@ pub enum WorkspaceErrorKind {
     #[error("Failed to find directories for glob `{0}`")]
     Pattern(String, #[source] PatternError),
     // Syntax and other errors.
-    #[error("Directory walking failed for `tool.uv.workspace.members` glob `{0}`")]
-    GlobWalk(String, #[source] GlobError),
+    #[error("Failed to read `{path}` while expanding `tool.uv.workspace.members` glob `{pattern}`")]
+    GlobWalk {
+        pattern: String,
+        path: RejectedPath,
+        #[source]
+        source: std::io::Error,
+    },
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error("Failed to read: {0}")]
@@ -1485,11 +1490,21 @@ impl Workspace {
             .join(normalized_glob.as_ref())
             .to_string_lossy()
             .to_string();
+            // Match the escaped root on disk, but use the unescaped path to recover its
+            // declared location if parsing or traversing the glob fails.
+            let glob_label = || {
+                workspace_cache
+                    .rejected_path(&workspace_root.join(normalized_glob.as_ref()))
+                    .to_string()
+            };
             for member_root in glob(&absolute_glob)
-                .map_err(|err| WorkspaceErrorKind::Pattern(absolute_glob.clone(), err))?
+                .map_err(|err| WorkspaceErrorKind::Pattern(glob_label(), err))?
             {
-                let member_root = member_root
-                    .map_err(|err| WorkspaceErrorKind::GlobWalk(absolute_glob.clone(), err))?;
+                let member_root = member_root.map_err(|err| WorkspaceErrorKind::GlobWalk {
+                    pattern: glob_label(),
+                    path: workspace_cache.rejected_path(err.path()),
+                    source: err.into(),
+                })?;
                 let origin = workspace_cache.directory_origin().map(AsRef::as_ref);
                 let name = DirectoryOrigin::label_or(
                     origin,

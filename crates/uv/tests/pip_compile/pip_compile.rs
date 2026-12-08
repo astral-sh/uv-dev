@@ -15280,6 +15280,46 @@ fn malformed_metadata_in_local_source_with_credentials() -> Result<()> {
     Ok(())
 }
 
+/// A glob can fail before uv reads a member manifest. Both paths in the error
+/// must respect the enclosing directory declaration.
+#[cfg(unix)]
+#[test]
+fn unreadable_workspace_glob_in_local_source() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let context = uv_test::test_context!("3.12");
+    let directory = context.temp_dir.child("user:secret@example.org/demo");
+    let packages = directory.child("packages");
+    packages.create_dir_all()?;
+    directory.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "demo"
+        version = "1"
+
+        [tool.uv.workspace]
+        members = ["packages/*"]
+    "#})?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("demo @ file://user:secret@example.org/demo")?;
+    fs_err::set_permissions(&packages, fs::Permissions::from_mode(0o300))?;
+    // Privileged users may still be able to read the directory.
+    if fs_err::read_dir(packages.path()).is_ok() {
+        return Ok(());
+    }
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in").arg("--offline"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `demo @ file://user:******@example.org/demo`
+      cause: Failed to read `packages` while expanding `tool.uv.workspace.members` glob `packages/*`
+      cause: Permission denied (os error 13)
+    ");
+    fs_err::remove_dir(packages)?;
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn unreadable_workspace_member_in_local_source() -> Result<()> {
