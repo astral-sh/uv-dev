@@ -132,7 +132,8 @@ impl Pep508Url for VerbatimParsedUrl {
             ParsedUrlError::MissingExtensionPath(ref mut path, _) if local => {
                 path.set_redacted_label(masked);
             }
-            ParsedUrlError::MissingGitPrefix(ref mut url)
+            ParsedUrlError::GitUrlParse(GitUrlParseError::AmbiguousRevision(ref mut url))
+            | ParsedUrlError::MissingGitPrefix(ref mut url)
             | ParsedUrlError::MissingExtensionUrl(ref mut url, _)
             | ParsedUrlError::UnsupportedUrlPrefix { ref mut url, .. }
             | ParsedUrlError::InvalidFileUrl(ref mut url)
@@ -764,6 +765,16 @@ mod tests {
     use crate::{DirectUrl, ParsedGitDirectoryUrl, parsed_url::ParsedUrl};
     use uv_git_types::{GitLfs, GitReference, GitUrl};
     use uv_redacted::SafeUrl;
+
+    #[test]
+    #[cfg(unix)]
+    fn ambiguous_local_git_revision() {
+        use uv_pep508::Pep508Url;
+        let error =
+            crate::VerbatimParsedUrl::parse_url("file:///repo.git@dev?token=@private.git", None)
+                .unwrap_err();
+        insta::assert_snapshot!(error, @"Ambiguous Git URL `file:///repo.git@dev?******************`: the path contains multiple `@` characters. If the Git revision contains `@`, percent-encode it as `%40`");
+    }
 
     #[test]
     fn invalid_unnamed_file_url() {

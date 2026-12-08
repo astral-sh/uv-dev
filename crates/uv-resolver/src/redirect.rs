@@ -109,6 +109,20 @@ mod tests {
     use crate::redirect::apply_redirect;
 
     #[test]
+    fn debug_pinned_file_repository() -> Result<(), VerbatimUrlError> {
+        let input = VerbatimUrl::parse_url("file:///repo%3Ftoken=private.git")?
+            .with_file_url_reference(Some("file:///repo".to_owned()));
+        let resolved = apply_redirect(
+            &input,
+            SafeUrl::parse(
+                "git+file:///repo%3Ftoken=private.git@b90a4f1f4a370e92054b9cc9db0efcb864f87ebe",
+            )?,
+        );
+        insta::assert_snapshot!(format!("{resolved:?}"), @r#"VerbatimUrl("file:///repo")"#);
+        Ok(())
+    }
+
+    #[test]
     fn test_apply_redirect() -> Result<(), VerbatimUrlError> {
         // If there's no `@` in the original representation, we can just append the precise suffix
         // to the given representation.
