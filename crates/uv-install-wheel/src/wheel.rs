@@ -1067,7 +1067,7 @@ pub fn read_record_into_iter(
     record_entries(record).map(|entry| {
         let entry = entry?;
         Ok(RecordEntry {
-            // selenium uses absolute paths for some reason
+            // Some wheels use a leading `/` for paths relative to the archive root.
             path: entry.path.trim_start_matches('/').to_string(),
             ..entry
         })
