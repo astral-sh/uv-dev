@@ -13,6 +13,7 @@ use uv_command_support::{
 use uv_distribution_types::{BuildableSource, BuiltDist};
 use uv_normalize::PackageName;
 use uv_pep440::Version;
+use uv_pep508::VerbatimUrl;
 use uv_redacted::SafeUrl;
 
 #[derive(Debug)]
@@ -69,7 +70,7 @@ impl uv_resolver::ResolverReporter for ResolverReporter {
             }));
     }
 
-    fn on_progress(&self, name: &PackageName, version: &Version, url: Option<&SafeUrl>) {
+    fn on_progress(&self, name: &PackageName, version: &Version, url: Option<&VerbatimUrl>) {
         let state = self.state.lock().unwrap();
         if !matches!(*state, ResolverProgressState::Started) {
             return;
@@ -77,7 +78,11 @@ impl uv_resolver::ResolverReporter for ResolverReporter {
         self.reporter.root.set_message(format!("{name}=={version}"));
         if self.reporter.printer.emits_jsonl_progress() {
             let event = ProgressEvent::Resolve(ResolutionProgress::Updated {
-                subject: PackageSubject::Package(PackageIdentity::new(name, Some(version), url)),
+                subject: PackageSubject::Package(PackageIdentity::new(
+                    name,
+                    Some(version),
+                    url.map(VerbatimUrl::to_report_url),
+                )),
             });
             self.reporter.emit_progress(event);
         }

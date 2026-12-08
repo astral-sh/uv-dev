@@ -67,6 +67,7 @@ Ok(
                         ),
                     ),
                 },
+                file_url: None,
                 sdist: None,
                 wheels: [
                     Wheel {

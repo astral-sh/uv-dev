@@ -10,7 +10,7 @@ use uv_distribution_types::{
     BuildableSource, CachedDist, DistributionMetadata, InstalledMetadata, VersionOrUrlRef,
 };
 use uv_normalize::PackageName;
-use uv_redacted::SafeUrl;
+use uv_redacted::{ReportUrl, SafeUrl};
 
 use super::Direction;
 use crate::Printer;
@@ -23,19 +23,20 @@ pub struct PackageIdentity {
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
+    #[cfg_attr(feature = "schemars", schemars(with = "Option<String>"))]
+    url: Option<ReportUrl>,
 }
 
 impl PackageIdentity {
     pub fn new(
         name: &PackageName,
         version: Option<impl fmt::Display>,
-        url: Option<&SafeUrl>,
+        url: Option<ReportUrl>,
     ) -> Self {
         Self {
             name: name.clone(),
             version: version.map(|version| version.to_string()),
-            url: url.map(|url| url.to_report_url().to_string()),
+            url,
         }
     }
 
@@ -45,7 +46,7 @@ impl PackageIdentity {
     ) -> Self {
         let url = match dist.version_or_url() {
             VersionOrUrlRef::Version(_) => None,
-            VersionOrUrlRef::Url(url) => Some(url.raw()),
+            VersionOrUrlRef::Url(url) => Some(url.to_report_url()),
         };
         Self::new(dist.name(), version, url)
     }
@@ -91,7 +92,10 @@ pub enum PackageSubject {
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum BuildSubject {
     Package(PackageIdentity),
-    Source { url: String },
+    Source {
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
+        url: ReportUrl,
+    },
 }
 
 impl From<&BuildableSource<'_>> for BuildSubject {
@@ -101,7 +105,7 @@ impl From<&BuildableSource<'_>> for BuildSubject {
                 Self::Package(PackageIdentity::distribution(*dist, source.version()))
             }
             BuildableSource::Url(url) => Self::Source {
-                url: url.url().to_report_url().to_string(),
+                url: url.url().to_report_url(),
             },
         }
     }

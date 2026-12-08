@@ -2838,7 +2838,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 PubGrubPackageInner::Group { .. } => {}
                 PubGrubPackageInner::Package { name, .. } => {
                     let url = match source {
-                        PackageSource::Url(url) => Some(url.verbatim.raw()),
+                        PackageSource::Url(url) => Some(&url.verbatim),
                         PackageSource::Registry(_) => None,
                     };
                     reporter.on_progress(name, version, url);

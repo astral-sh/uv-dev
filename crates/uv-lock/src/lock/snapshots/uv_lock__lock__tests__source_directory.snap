@@ -63,6 +63,7 @@ Ok(
                         "path/to/dir",
                     ),
                 },
+                file_url: None,
                 sdist: None,
                 wheels: [],
                 fork_markers: [],

@@ -155,7 +155,7 @@ mod tests {
     use tokio_util::compat::FuturesAsyncReadCompatExt;
 
     use uv_distribution_types::{ArchiveHashPolicy, DirectSourceUrl, SourceUrl};
-    use uv_redacted::SafeUrl;
+    use uv_pep508::VerbatimUrl;
 
     use super::*;
 
@@ -187,7 +187,8 @@ mod tests {
         reader: impl AsyncRead + Unpin,
         validation: ArchiveValidation<'_>,
     ) -> Result<ValidatedSourceArchive, Error> {
-        let url = SafeUrl::parse("https://example.com/source.tar.gz").expect("valid test URL");
+        let url =
+            VerbatimUrl::parse_url("https://example.com/source.tar.gz").expect("valid test URL");
         let source = BuildableSource::Url(SourceUrl::Direct(DirectSourceUrl {
             url: &url,
             subdirectory: None,
