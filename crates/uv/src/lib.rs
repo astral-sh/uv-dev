@@ -71,7 +71,7 @@ mod logging;
 fn reinstall_directories(
     requirements: &mut [RequirementsSource],
     mut reinstall: Reinstall,
-) -> Reinstall {
+) -> (Reinstall, Option<DirectoryOrigins>) {
     let directories: Vec<_> = requirements
         .iter_mut()
         .filter_map(|source| {
@@ -123,7 +123,7 @@ fn reinstall_directories(
             None => reinstall.with_path(path.clone()),
         };
     }
-    reinstall
+    (reinstall, origins)
 }
 
 /// Construct the shared HTTP client builder from the resolved global settings.
@@ -998,7 +998,7 @@ async fn run_inner(
             args.compat_args.validate()?;
 
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let mut args = PipInstallSettings::resolve(args, filesystem, environment)?;
+            let args = PipInstallSettings::resolve(args, filesystem, environment)?;
             show_settings!(args);
 
             let mut requirements = Vec::with_capacity(
@@ -1041,7 +1041,7 @@ async fn run_inner(
                 groups: args.settings.groups,
             };
 
-            args.settings.reinstall =
+            let (reinstall, directory_origins) =
                 reinstall_directories(&mut requirements, args.settings.reinstall);
 
             // Check for conflicts between offline and refresh.
@@ -1052,7 +1052,7 @@ async fn run_inner(
             // Initialize the cache.
             let cache = cache.init().await?.with_refresh(
                 args.refresh
-                    .combine(Refresh::from(args.settings.reinstall.clone()))
+                    .combine(Refresh::from(reinstall.clone()))
                     .combine(Refresh::from(args.settings.upgrade.clone())),
             );
 
@@ -1081,7 +1081,8 @@ async fn run_inner(
                 args.settings.dependency_metadata,
                 args.settings.keyring_provider,
                 &client_builder.subcommand(vec!["pip".to_owned(), "install".to_owned()]),
-                args.settings.reinstall,
+                reinstall,
+                directory_origins.as_ref(),
                 args.settings.link_mode,
                 args.settings.compile_bytecode,
                 args.settings.hash_checking,
@@ -2647,7 +2648,7 @@ async fn run_project(
                 )
                 .collect::<Result<Vec<_>>>()?;
 
-            args.settings.reinstall =
+            (args.settings.reinstall, _) =
                 reinstall_directories(&mut requirements, args.settings.reinstall);
 
             // Check for conflicts between offline and refresh.
