@@ -29,6 +29,7 @@ use uv_workspace::WorkspaceCache;
 
 /// Installed distributions and their module ownership.
 pub(super) struct CollectedEnvironment {
+    pub(super) selected_packages: BTreeMap<PackageName, String>,
     /// Installed distributions keyed by their selected or unmanaged package IDs.
     pub(super) packages: BTreeMap<String, InstalledDist>,
     /// Maps importable module names to the IDs of their owning distributions.
@@ -111,7 +112,7 @@ pub(super) async fn collect_environment(
         .await?;
     }
 
-    inspect_environment(venv, &package_ids.unwrap_or_default())
+    inspect_environment(venv, package_ids.unwrap_or_default())
 }
 
 /// Select the package IDs that can own modules in the target resolution.
@@ -146,7 +147,7 @@ fn selected_package_ids(
 /// Collect installed distributions and associate their modules with selected or unmanaged package IDs.
 fn inspect_environment(
     venv: &PythonEnvironment,
-    package_ids: &BTreeMap<PackageName, String>,
+    package_ids: BTreeMap<PackageName, String>,
 ) -> Result<CollectedEnvironment> {
     let site_packages = SitePackages::from_environment(venv)?;
     let mut packages = BTreeMap::new();
@@ -188,6 +189,7 @@ fn inspect_environment(
     }
 
     Ok(CollectedEnvironment {
+        selected_packages: package_ids,
         packages,
         module_owners: owners
             .into_iter()

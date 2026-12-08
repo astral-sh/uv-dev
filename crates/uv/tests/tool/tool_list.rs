@@ -828,6 +828,7 @@ fn tool_list_outdated_json() {
           "environment": {
             "path": "[TEMP_DIR]/tools/black",
             "python": {
+              "key": "cpython-3.12.[X]-[PLATFORM]",
               "path": "[TEMP_DIR]/tools/black/[BIN]/[PYTHON]",
               "version": "3.12.[X]",
               "implementation": "cpython"
@@ -896,6 +897,7 @@ fn tool_list_json() -> Result<()> {
           "environment": {
             "path": "[TEMP_DIR]/tools/flask",
             "python": {
+              "key": "cpython-3.12.[X]-[PLATFORM]",
               "path": "[TEMP_DIR]/tools/flask/[BIN]/[PYTHON]",
               "version": "3.12.[X]",
               "implementation": "cpython"

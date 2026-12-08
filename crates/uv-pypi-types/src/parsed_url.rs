@@ -225,6 +225,11 @@ pub enum ParsedUrl {
 }
 
 impl ParsedUrl {
+    /// Reconstruct the requirement URL using only parsed source components in its fragment.
+    pub fn to_report_url(&self) -> SafeUrl {
+        SafeUrl::from(&DirectUrl::from(self).sanitized())
+    }
+
     /// Returns `true` if the URL is editable.
     pub fn is_editable(&self) -> bool {
         matches!(

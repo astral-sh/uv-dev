@@ -2,10 +2,11 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use regex::{Regex, regex};
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
 use thiserror::Error;
-use uv_git_types::GitUrl;
+use uv_git_types::{GitReference, GitUrl};
 use uv_redacted::policy::Stripped;
 use uv_redacted::{SafeUrl, SafeUrlError};
 
@@ -52,6 +53,66 @@ pub enum DirectUrl {
     },
 }
 
+impl DirectUrl {
+    /// Prepare an installed origin record for inspection.
+    pub fn for_report(&self) -> Option<Self> {
+        let subdirectory = match self {
+            Self::LocalDirectory {
+                url, subdirectory, ..
+            } => {
+                if url.scheme() != "file" || !url.path().starts_with('/') {
+                    return None;
+                }
+                subdirectory
+            }
+            Self::VcsUrl {
+                url, subdirectory, ..
+            } => {
+                let revision = url.vcs_info.commit_id.as_deref()?;
+                if !url.vcs_info.vcs.valid_commit_id(revision) {
+                    return None;
+                }
+                // The VCS prefix changes URL parsing. Require the underlying repository URL
+                // to recognize the same authority before relying on userinfo removal.
+                let transport = SafeUrl::parse(url.transport()).ok()?;
+                if transport.scheme() == "file" {
+                    if !url.url.path().starts_with('/') {
+                        return None;
+                    }
+                } else if transport.host().is_none() || url.url.host().is_none() {
+                    return None;
+                }
+                subdirectory
+            }
+            Self::ArchiveUrl {
+                archive_info,
+                subdirectory,
+                ..
+            } => {
+                if !archive_info.valid_hashes() {
+                    return None;
+                }
+                subdirectory
+            }
+        };
+        if let Some(path) = subdirectory
+            && invalid_subdirectory().is_match(path.to_str()?)
+        {
+            return None;
+        }
+        Some(self.clone().sanitized())
+    }
+
+    pub(crate) fn sanitized(mut self) -> Self {
+        let url = match &mut self {
+            Self::LocalDirectory { url, .. } | Self::ArchiveUrl { url, .. } => url,
+            Self::VcsUrl { url, .. } => &mut url.url,
+        };
+        *url = url.to_report_url().into_url().with_policy(Stripped);
+        self
+    }
+}
+
 /// The repository URL and VCS information for a `direct_url.json` source.
 ///
 /// The URL's VCS prefix matches the kind in [`VcsInfo`], for example `git+https://...`.
@@ -76,6 +137,10 @@ impl VcsUrl {
             url: SafeUrl::parse(&format!("{}+{url}", vcs_info.vcs))?.with_policy(Stripped),
             vcs_info,
         })
+    }
+
+    fn transport(&self) -> &str {
+        &self.url.as_str()[self.vcs_info.vcs.as_str().len() + 1..]
     }
 
     /// Return the repository URL with its VCS prefix.
@@ -232,6 +297,45 @@ pub struct ArchiveInfo {
     pub(crate) hashes: Option<BTreeMap<String, String>>,
 }
 
+impl ArchiveInfo {
+    /// The legacy hash, if present alongside the dictionary, must describe the same digest.
+    fn valid_hashes(&self) -> bool {
+        let valid =
+            |name: &str, digest: &str| hash_name().is_match(name) && hex_digest().is_match(digest);
+        if let Some(hashes) = &self.hashes
+            && !hashes.iter().all(|(name, digest)| valid(name, digest))
+        {
+            return false;
+        }
+        let Some(hash) = &self.hash else {
+            return true;
+        };
+        let Some((name, digest)) = hash.split_once('=') else {
+            return false;
+        };
+        valid(name, digest)
+            && self.hashes.as_ref().is_none_or(|hashes| {
+                hashes
+                    .get(name)
+                    .is_some_and(|value| value.eq_ignore_ascii_case(digest))
+            })
+    }
+}
+
+/// Hash names are extensible, including aliases accepted by Python's hashlib.
+fn hash_name() -> &'static Regex {
+    regex!(r"^[a-zA-Z0-9][a-zA-Z0-9._/-]*$")
+}
+
+fn hex_digest() -> &'static Regex {
+    regex!(r"^(?:[a-fA-F0-9]{2})+$")
+}
+
+/// An origin's subdirectory is relative to its project, including across platforms.
+fn invalid_subdirectory() -> &'static Regex {
+    regex!(r"^(?:[/\\]|[a-zA-Z]:)|\u0000")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub struct VcsInfo {
@@ -254,6 +358,32 @@ pub enum VcsKind {
 }
 
 impl VcsKind {
+    /// Validate the shape of the installed revision described by the
+    /// [Direct URL specification](https://packaging.python.org/en/latest/specifications/direct-url-data-structure/#registered-vcs).
+    fn valid_commit_id(self, id: &str) -> bool {
+        let (lengths, invalid) = self.commit_id_constraints();
+        !id.is_empty()
+            && (lengths.is_empty() || lengths.contains(&id.len()))
+            && !invalid.is_match(id)
+    }
+
+    fn commit_id_constraints(self) -> (&'static [usize], &'static Regex) {
+        match self {
+            // Git repositories can use SHA-1 or SHA-256 object names.
+            Self::Git => (&[40, 64], regex!(r"[^a-fA-F0-9]")),
+            Self::Hg => (&[40], regex!(r"[^a-fA-F0-9]")),
+            Self::Svn => (&[], regex!(r"[^0-9]")),
+            // Bazaar revision IDs are UTF-8 without whitespace. Spell out the characters
+            // because regular expression engines disagree about whitespace, e.g., U+FEFF.
+            Self::Bzr => (
+                &[],
+                regex!(
+                    r"[\u0000-\u0020\u007f-\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]"
+                ),
+            ),
+        }
+    }
+
     fn as_str(self) -> &'static str {
         match self {
             Self::Git => "git",
@@ -327,6 +457,12 @@ impl From<&DirectUrl> for SafeUrl {
                     let path = format!("{}@{commit_id}", url.path());
                     url.set_path(&path);
                 } else if let Some(requested_revision) = &vcs_info.requested_revision {
+                    let requested_revision = match vcs_info.vcs {
+                        VcsKind::Git => GitReference::encode_rev(requested_revision),
+                        VcsKind::Hg | VcsKind::Bzr | VcsKind::Svn => {
+                            requested_revision.as_str().into()
+                        }
+                    };
                     let path = format!("{}@{requested_revision}", url.path());
                     url.set_path(&path);
                 }
@@ -371,6 +507,135 @@ mod tests {
         }
         "#);
         insta::assert_snapshot!(format!("{metadata:?}"), @r#"ArchiveUrl { url: SafeUrl { scheme: "https", cannot_be_a_base: false, username: "user", password: Some("****"), host: Some(Domain("example.com")), port: None, path: "/project.whl", query: Some("sig=****&download=1"), fragment: None }, archive_info: ArchiveInfo { hash: None, hashes: None }, subdirectory: None }"#);
+        Ok(())
+    }
+
+    #[test]
+    fn vcs_origin_without_a_commit_is_omitted_from_reports() -> Result<()> {
+        let (metadata, _) = read_direct_url_json(
+            br#"{"url":"https://example.com/project.git","vcs_info":{"vcs":"git","requested_revision":"main"}}"#.as_slice(),
+        )?;
+        assert!(metadata.for_report().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn directory_origin_requires_a_file_url() -> Result<()> {
+        for (url, expected) in [
+            ("file:///local/project", true),
+            ("file://server/share/project", true),
+            ("https://example.com/project", false),
+        ] {
+            let json = serde_json::json!({"url": url, "dir_info": {}});
+            let (metadata, _) = read_direct_url_json(json.to_string().as_bytes())?;
+            assert_eq!(metadata.for_report().is_some(), expected, "{url}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn archive_origin_requires_consistent_hashes() -> Result<()> {
+        let digest = "ab".repeat(32);
+        let hash = format!("sha256={digest}");
+        let different = "cd".repeat(32);
+        for (info, expected) in [
+            (serde_json::json!({}), true),
+            (serde_json::json!({"hash":hash}), true),
+            (serde_json::json!({"hashes":{"sha3_256":digest}}), true),
+            (
+                serde_json::json!({"hash":hash, "hashes":{"sha256":digest.to_ascii_uppercase()}}),
+                true,
+            ),
+            (serde_json::json!({"hash":"not-a-hash"}), false),
+            (serde_json::json!({"hash":"=aa"}), false),
+            (serde_json::json!({"hash":"sha256="}), false),
+            (serde_json::json!({"hashes":{"":"aa"}}), false),
+            (serde_json::json!({"hashes":{"sha256":"gg"}}), false),
+            (serde_json::json!({"hashes":{"sha256":"abc"}}), false),
+            (
+                serde_json::json!({"hash":hash,"hashes":{"sha256":different}}),
+                false,
+            ),
+            (
+                serde_json::json!({"hash":hash,"hashes":{"sha3_256":digest}}),
+                false,
+            ),
+        ] {
+            let json = serde_json::json!({"url":"https://example.org/pkg.whl","archive_info":info});
+            let (metadata, _) = read_direct_url_json(json.to_string().as_bytes())?;
+            assert_eq!(metadata.for_report().is_some(), expected, "{info}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn origin_subdirectory_is_relative() -> Result<()> {
+        for (subdirectory, expected) in [
+            ("", true),
+            (".", true),
+            ("src/python", true),
+            (r"src\python", true),
+            ("/absolute", false),
+            ("C:/absolute", false),
+            (r"C:\absolute", false),
+            (r"\rooted", false),
+            (r"\\host\share\project", false),
+            ("src\0pkg", false),
+        ] {
+            let json =
+                serde_json::json!({"url":"file:///root","dir_info":{},"subdirectory":subdirectory});
+            let (metadata, _) = read_direct_url_json(json.to_string().as_bytes())?;
+            assert_eq!(metadata.for_report().is_some(), expected, "{subdirectory}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn vcs_origin_requires_a_revision_for_its_kind() -> Result<()> {
+        let sha1 = "aA01".repeat(10);
+        let sha256 = "aA01".repeat(16);
+        for (kind, id, expected) in [
+            ("git", sha1.as_str(), true),
+            ("git", sha256.as_str(), true),
+            ("git", "main", false),
+            ("git", "deadbeef", false),
+            ("git", &"x".repeat(40), false),
+            ("hg", &sha1, true),
+            ("hg", "1", false),
+            ("hg", &sha256, false),
+            ("svn", "42", true),
+            ("svn", "r42", false),
+            ("svn", "٤٢", false),
+            ("bzr", "user@example.org-20260101-revision", true),
+            ("bzr", "two words", false),
+            ("bzr", "\u{feff}", false),
+        ] {
+            let json = serde_json::json!({
+                "url": "https://example.org/repo",
+                "vcs_info": {"vcs": kind, "commit_id": id},
+            });
+            let (metadata, _) = read_direct_url_json(json.to_string().as_bytes())?;
+            assert_eq!(metadata.for_report().is_some(), expected, "{kind}: {id}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn vcs_origin_requires_a_repository_url() -> Result<()> {
+        // A VCS prefix can make an invalid transport URL parse as an opaque URL, hiding
+        // userinfo in the path where the URL credential filter cannot recognize it.
+        for (url, expected) in [
+            ("https:secret@example.org/repo", false),
+            ("https:/secret@example.org/repo", false),
+            ("ssh:///repo", false),
+            ("file://localhost/repo", true),
+            ("file:/repo", true),
+            ("ssh://git@example.org/repo", true),
+        ] {
+            let json = serde_json::json!({"url": url, "vcs_info": {"vcs": "git", "commit_id": "a".repeat(40)}});
+            let (metadata, _) = read_direct_url_json(json.to_string().as_bytes())?;
+            assert_eq!(metadata.for_report().is_some(), expected, "{url}");
+        }
         Ok(())
     }
 
