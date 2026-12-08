@@ -601,7 +601,7 @@ pub enum LoweringError {
     MissingIndex {
         package: PackageName,
         index: IndexName,
-        hint: Option<String>,
+        hint: Option<IndexDeclaration>,
         diagnostic: Option<Box<SourceSnippet<'static>>>,
     },
     #[error("Package `{package}` references proxy index `{index}` in `tool.uv.sources`")]
@@ -654,8 +654,24 @@ impl uv_errors::Hinted for LoweringError {
     fn hints(&self) -> uv_errors::Hints<'_> {
         match self {
             Self::MissingIndex {
-                hint: Some(hint), ..
-            } => uv_errors::Hints::from(hint.clone()),
+                index,
+                hint: Some(declaration),
+                ..
+            } => {
+                let mut hints = uv_errors::Hints::explanation(format!(
+                    "Index `{index}` is configured in {}",
+                    declaration.source
+                ));
+                let target = match declaration.origin {
+                    RequirementOrigin::Project => "the project's `pyproject.toml`",
+                    RequirementOrigin::Workspace => "the workspace root's `pyproject.toml`",
+                    RequirementOrigin::Script => "the script's inline metadata",
+                };
+                hints.push(format!(
+                    "Add a `[[tool.uv.index]]` entry named `{index}` to {target}"
+                ));
+                hints
+            }
             Self::ProxyIndexSource { upstream, .. } => uv_errors::Hints::from(match upstream {
                 ProxyIndexUpstream::Name(name) => {
                     format!("Use its upstream index `{name}` instead")
@@ -688,12 +704,19 @@ impl std::fmt::Display for SourceKind {
     }
 }
 
+/// Configuration that defines a named index outside the declaring project or script.
+#[derive(Debug)]
+pub struct IndexDeclaration {
+    source: &'static str,
+    origin: RequirementOrigin,
+}
+
 /// Generate a hint for a missing index if the index name is found in a configuration file.
 fn missing_index_hint(
     locations: &IndexLocations,
     index: &IndexName,
     origin: RequirementOrigin,
-) -> Option<String> {
+) -> Option<IndexDeclaration> {
     let config_index = locations
         .simple_indexes()
         .filter(|idx| !matches!(idx.origin, Some(Origin::Cli)))
@@ -706,17 +729,7 @@ fn missing_index_hint(
             Some(Origin::Project) => "a project-level `uv.toml`",
             Some(Origin::Cli | Origin::RequirementsTxt) | None => return None,
         };
-        Some(match origin {
-            RequirementOrigin::Project | RequirementOrigin::Workspace => format!(
-                "Index `{index}` was found in {source}, but indexes \
-                 referenced via `tool.uv.sources` must be defined in the project's \
-                 `pyproject.toml`"
-            ),
-            RequirementOrigin::Script => format!(
-                "Index `{index}` was found in {source}. To use it in `tool.uv.sources`, \
-                 add a `[[tool.uv.index]]` entry to the script's inline metadata"
-            ),
-        })
+        Some(IndexDeclaration { source, origin })
     })
 }
 
