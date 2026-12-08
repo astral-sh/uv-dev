@@ -93,13 +93,76 @@ pub struct VerbatimUrl<P: SerializationPolicy = Unserializable> {
 }
 
 /// A protected directory declaration and the filesystem location it identifies.
-#[derive(Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq, Hash)]
 pub struct DirectoryOrigin {
+    /// Whether an enclosing distribution error identifies the declaration.
+    named: bool,
     directory: PathBuf,
     declaration: String,
 }
 
+impl Debug for DirectoryOrigin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        Debug::fmt(&self.declaration, f)
+    }
+}
+
 impl DirectoryOrigin {
+    /// A named distribution identifies the directory in the enclosing error.
+    /// Use paths relative to the declaration for files in that error.
+    pub fn with_named_distribution(mut self: Arc<Self>, named: bool) -> Arc<Self> {
+        if self.named != named {
+            Arc::make_mut(&mut self).named = named;
+        }
+        self
+    }
+
+    /// Identify the file in a diagnostic for this source.
+    pub fn file_label(&self, path: &Path) -> String {
+        use uv_fs::Simplified;
+        if self.named
+            && let Ok(path) = uv_fs::relative_to(path, &self.directory)
+        {
+            if path.as_os_str().is_empty() {
+                return ".".into();
+            }
+            return path
+                .portable_display()
+                .to_string()
+                .escape_debug()
+                .to_string();
+        }
+        self.label(path).escape_debug().to_string()
+    }
+
+    /// Show an authored path or glob verbatim when the original reference is visible
+    /// in its path relative to the protected directory. Generated workspace entries
+    /// can include the sensitive directory components that this relative path omits.
+    pub fn reference_label(&self, base: &Path, reference: &str) -> String {
+        let path = base.join(reference);
+        let suffix = Path::new(reference);
+        let suffix = suffix.strip_prefix(".").unwrap_or(suffix);
+        if let Ok(relative) = uv_fs::relative_to(&path, &self.directory)
+            && relative.ends_with(suffix)
+        {
+            reference.to_owned()
+        } else {
+            self.file_label(&path)
+        }
+    }
+
+    /// Display a path with its source declaration if it has one.
+    pub fn label_or<'a>(
+        origin: Option<&'a Self>,
+        path: &'a Path,
+        fallback: impl Display + 'a,
+    ) -> impl Display + 'a {
+        std::fmt::from_fn(move |f| match origin {
+            Some(origin) => write!(f, "{}", origin.label(path).escape_debug()),
+            None => Display::fmt(&fallback, f),
+        })
+    }
+
     /// Describe a file using its path from the declared directory.
     pub fn label(&self, path: &Path) -> String {
         use uv_fs::Simplified;
@@ -382,6 +445,7 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     pub fn directory_origin(&self) -> Option<Arc<DirectoryOrigin>> {
         if let Some(declaration) = self.redact_declaration(crate::masked_source_url) {
             Some(Arc::new(DirectoryOrigin {
+                named: false,
                 directory: self.url.to_file_path().ok()?,
                 declaration,
             }))
@@ -662,13 +726,41 @@ impl Pep508Url for VerbatimUrl {
 /// A rejected filesystem path and its optional protected display label.
 pub struct RejectedPath {
     path: Box<Path>,
-    label: Option<Box<str>>,
+    label: Option<ArcStr>,
 }
 
 impl RejectedPath {
+    /// Display the rejected path using the original directory declaration when available.
+    pub fn with_origin(path: impl Into<PathBuf>, origin: Option<&DirectoryOrigin>) -> Self {
+        let mut rejected = Self::from(path);
+        if let Some(origin) = origin {
+            rejected.set_redacted_label(origin.file_label(rejected.as_ref()));
+        }
+        rejected
+    }
+
+    fn display<'a>(&'a self, fallback: impl Display + 'a) -> impl Display + 'a {
+        std::fmt::from_fn(move |f| match self.label.as_deref() {
+            Some(label) => f.write_str(label),
+            None => Display::fmt(&fallback, f),
+        })
+    }
+
+    /// Display the declared label or the path relative to the working directory.
+    pub fn user_display(&self) -> impl Display + '_ {
+        use uv_fs::Simplified;
+        self.display(self.path.user_display())
+    }
+
+    /// Display the declared label or the simplified filesystem path.
+    pub fn simplified_display(&self) -> impl Display + '_ {
+        use uv_fs::Simplified;
+        self.display(self.path.simplified_display())
+    }
+
     /// Display the supplied redacted label while retaining the checked path.
     pub fn set_redacted_label(&mut self, label: String) {
-        self.label = Some(label.into_boxed_str());
+        self.label = Some(label.into());
     }
 }
 

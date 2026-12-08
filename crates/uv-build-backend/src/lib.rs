@@ -27,6 +27,7 @@ use uv_fs::{Simplified, normalize_path};
 use uv_globfilter::PortableGlobError;
 use uv_macros::DebugNoInline;
 use uv_normalize::PackageName;
+use uv_pep508::{DirectoryOrigin, RejectedPath};
 use uv_pypi_types::{Identifier, IdentifierParseError};
 
 use crate::metadata::ValidationError;
@@ -39,7 +40,9 @@ pub enum Error {
     #[error("Failed to persist temporary file to `{}`", _0.user_display())]
     Persist(PathBuf, #[source] io::Error),
     #[error("Invalid metadata format in: {}", _0.user_display())]
-    Toml(PathBuf, #[source] toml::de::Error),
+    Toml(RejectedPath, #[source] toml::de::Error),
+    #[error("Failed to read `{}`", _0.user_display())]
+    Read(RejectedPath, #[source] io::Error),
     #[error("Failed to serialize `pyproject.toml`")]
     TomlSerialize(#[source] toml::ser::Error),
     #[error("Invalid project metadata")]
@@ -74,9 +77,9 @@ pub enum Error {
     #[error("Failed to write JSON metadata file")]
     Json(#[source] serde_json::Error),
     #[error("Expected a Python module at: {}", _0.user_display())]
-    MissingInitPy(PathBuf),
+    MissingInitPy(RejectedPath),
     #[error("For namespace packages, `__init__.py[i]` is not allowed in parent directory: {}", _0.user_display())]
-    NotANamespace(PathBuf),
+    NotANamespace(RejectedPath),
     /// Either an absolute path or a parent path through `..`.
     #[error("Module root must be inside the project: {}", _0.user_display())]
     InvalidModuleRoot(PathBuf),
@@ -84,7 +87,7 @@ pub enum Error {
     #[error("The path for the data directory {} must be inside the project: {}", name, path.user_display())]
     InvalidDataRoot { name: String, path: PathBuf },
     #[error("Virtual environments must not be added to source distributions or wheels, remove the directory or exclude it from the build: {}", _0.user_display())]
-    VenvInSourceTree(PathBuf),
+    VenvInSourceTree(RejectedPath),
     #[error("Inconsistent metadata between prepare and build step: {0}")]
     InconsistentSteps(&'static str),
     #[error("Failed to write tar archive to `{}`", _0.user_display())]
@@ -96,6 +99,31 @@ pub enum Error {
     ),
     #[error("Failed to finish gzip stream for `{}`", _0.user_display())]
     GzipWrite(PathBuf, #[source] io::Error),
+}
+
+impl Error {
+    /// Identify files in the source tree relative to the protected declaration.
+    #[must_use]
+    pub fn with_origin(mut self, origin: &DirectoryOrigin) -> Self {
+        if let Self::WalkDir { root, err } = self {
+            let path = RejectedPath::with_origin(err.path().unwrap_or(&root), Some(origin));
+            let err = err
+                .into_io_error()
+                .unwrap_or_else(|| io::Error::other("File system loop"));
+            return Self::Read(path, err);
+        }
+        match &mut self {
+            Self::Toml(path, _)
+            | Self::Read(path, _)
+            | Self::MissingInitPy(path)
+            | Self::NotANamespace(path)
+            | Self::VenvInSourceTree(path) => {
+                path.set_redacted_label(origin.file_label(path.as_ref()));
+            }
+            _ => {}
+        }
+        self
+    }
 }
 
 impl uv_errors::Hinted for Error {
@@ -325,7 +353,7 @@ fn find_roots(
     if !normalize_path(&src_root).starts_with(normalize_path(source_tree)) {
         return Err(Error::InvalidModuleRoot(relative_module_root.to_path_buf()));
     }
-    debug!("Source root: {}", src_root.user_display());
+    debug!("Module root: {}", relative_module_root.user_display());
 
     if namespace {
         // `namespace = true` disables module structure checks.
@@ -388,7 +416,7 @@ fn find_module_path_from_package_name(
         let module_relative = PathBuf::from(format!("{module_name}-stubs"));
         let init_pyi = src_root.join(&module_relative).join("__init__.pyi");
         if !init_pyi.is_file() {
-            return Err(Error::MissingInitPy(init_pyi));
+            return Err(Error::MissingInitPy(init_pyi.into()));
         }
         Ok(module_relative)
     } else {
@@ -396,7 +424,7 @@ fn find_module_path_from_package_name(
         let module_relative = PathBuf::from(package_name.as_dist_info_name().to_string());
         let init_py = src_root.join(&module_relative).join("__init__.py");
         if !init_py.is_file() {
-            return Err(Error::MissingInitPy(init_py));
+            return Err(Error::MissingInitPy(init_py.into()));
         }
         Ok(module_relative)
     }
@@ -443,7 +471,7 @@ fn module_path_from_module_name(src_root: &Path, module_name: &str) -> Result<Pa
             .join(&module_relative)
             .join(if stubs { "__init__.pyi" } else { "__init__.py" });
     if !init_py.is_file() {
-        return Err(Error::MissingInitPy(init_py));
+        return Err(Error::MissingInitPy(init_py.into()));
     }
 
     // For a namespace, check that the directories above the lowest are namespace directories.
@@ -451,7 +479,7 @@ fn module_path_from_module_name(src_root: &Path, module_name: &str) -> Result<Pa
         if src_root.join(namespace_dir).join("__init__.py").exists()
             || src_root.join(namespace_dir).join("__init__.pyi").exists()
         {
-            return Err(Error::NotANamespace(src_root.join(namespace_dir)));
+            return Err(Error::NotANamespace(src_root.join(namespace_dir).into()));
         }
     }
 
@@ -484,7 +512,7 @@ pub(crate) fn error_on_venv(file_name: &OsStr, path: &Path) -> Result<(), Error>
     if parent.join("bin").join("python").is_symlink()
         || parent.join("Scripts").join("python.exe").is_file()
     {
-        return Err(Error::VenvInSourceTree(parent.to_path_buf()));
+        return Err(Error::VenvInSourceTree(parent.into()));
     }
 
     Ok(())

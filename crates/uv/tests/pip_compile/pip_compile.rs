@@ -7062,7 +7062,7 @@ fn unnamed_project_metadata_log() -> Result<()> {
     ----- stderr -----
      uv_pypi_types::metadata::pyproject_toml::toml::from_str uv pypi types source=pyproject.toml for file://*******@example.org/demo
     [TIME] DEBUG uv_requirements::unnamed Found PEP 621 metadata for `file://*******@example.org/demo` in `pyproject.toml` (demo)
-     uv_pypi_types::metadata::pyproject_toml::toml::from_str uv pypi types source=pyproject.toml for file://*******@example.org/demo
+     uv_pypi_types::metadata::pyproject_toml::toml::from_str uv pypi types source=pyproject.toml
     error: Failed to build `demo @ file://*******@example.org/demo`
       cause: Failed to extract static metadata from `pyproject.toml`
       cause: Failed to parse version: Unexpected end of version specifier, expected operator:
@@ -15114,6 +15114,363 @@ fn no_version_in_local_source_with_credentials() -> Result<()> {
       4 | dependencies = ["foo>2,<1"]
         |                 ^^^^^^^^^^ no version can satisfy this requirement
     "#);
+
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn malformed_workspace_member_in_local_source_with_credentials() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.temp_dir.child("user:secret@example.org/demo");
+    directory.child("child").create_dir_all()?;
+    directory.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "demo"
+        version = "1.0"
+
+        [tool.uv.workspace]
+        members = ["child"]
+    "#})?;
+    directory
+        .child("child/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "child"
+        version = "1.0"
+        unknown = }
+    "#})?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("file://user:secret@example.org/demo")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in").arg("--offline"), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `demo @ file://user:******@example.org/demo`
+      cause: Failed to parse: child/pyproject.toml
+      cause: missing inline table opening, expected `{`
+       --> child/pyproject.toml:4:11
+        |
+      4 | unknown = }
+        |           ^
+    "#);
+
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn missing_project_in_workspace_member_of_local_source_with_credentials() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.temp_dir.child("user:secret@example.org/demo");
+    directory.child("child").create_dir_all()?;
+    directory.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "demo"
+        version = "1.0"
+
+        [tool.uv.workspace]
+        members = ["child"]
+    "#})?;
+    directory.child("child/pyproject.toml").write_str("")?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("file://user:secret@example.org/demo")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in").arg("--offline"), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `demo @ file://user:******@example.org/demo`
+      cause: No `project` table found in: child/pyproject.toml
+    "#);
+
+    Ok(())
+}
+
+/// A dependency outside the declared directory can discover a workspace member next to it.
+#[cfg(unix)]
+#[test]
+fn missing_project_in_external_workspace_of_local_source_with_credentials() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let host = context.temp_dir.child("user:secret@example.org");
+    host.child("demo/pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "demo"
+        version = "1"
+        dependencies = ["leaf"]
+
+        [tool.uv.sources]
+        leaf = { path = "../../leaf" }
+    "#})?;
+    context
+        .temp_dir
+        .child("leaf/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "leaf"
+        version = "1"
+
+        [tool.uv.workspace]
+        members = ["../*/child"]
+    "#})?;
+    host.child("child/README.md").write_str("child")?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("demo @ file://user:secret@example.org/demo")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `leaf @ ../../leaf for file://user:******@example.org/demo`
+      cause: Workspace member `../child` is missing a `pyproject.toml` (matches: `../*/child`)
+    ");
+
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn malformed_metadata_in_local_source_with_credentials() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.temp_dir.child("user:secret@example.org/demo");
+    directory.create_dir_all()?;
+    directory.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "demo"
+        version = "1.0"
+        requires-python = 42
+    "#})?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("demo @ file://user:secret@example.org/demo")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in").arg("--offline"), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `demo @ file://user:******@example.org/demo`
+      cause: Failed to parse metadata from built wheel
+      cause: invalid type: integer `42`, expected a string
+       --> pyproject.toml:4:19
+        |
+      4 | requires-python = 42
+        |                   ^^
+    "#);
+
+    context
+        .temp_dir
+        .child("unnamed.in")
+        .write_str("file://user:secret@example.org/demo")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("unnamed.in").arg("--offline"), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to parse metadata from built wheel
+      cause: invalid type: integer `42`, expected a string
+       --> pyproject.toml for file://user:******@example.org/demo:4:19
+        |
+      4 | requires-python = 42
+        |                   ^^
+    "#);
+
+    Ok(())
+}
+
+/// A glob can fail before uv reads a member manifest. Both paths in the error
+/// must respect the enclosing directory declaration.
+#[cfg(unix)]
+#[test]
+fn unreadable_workspace_glob_in_local_source() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let context = uv_test::test_context!("3.12");
+    let directory = context.temp_dir.child("user:secret@example.org/demo");
+    let packages = directory.child("packages");
+    packages.create_dir_all()?;
+    directory.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "demo"
+        version = "1"
+
+        [tool.uv.workspace]
+        members = ["packages/*"]
+    "#})?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("demo @ file://user:secret@example.org/demo")?;
+    fs_err::set_permissions(&packages, fs::Permissions::from_mode(0o300))?;
+    // Privileged users may still be able to read the directory.
+    if fs_err::read_dir(packages.path()).is_ok() {
+        return Ok(());
+    }
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in").arg("--offline"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `demo @ file://user:******@example.org/demo`
+      cause: Failed to read `packages` while expanding `tool.uv.workspace.members` glob `packages/*`
+      cause: Permission denied (os error 13)
+    ");
+    fs_err::remove_dir(packages)?;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_workspace_member_in_local_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.temp_dir.child("user:secret@example.org/demo");
+    directory.child("child").create_dir_all()?;
+    directory.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "demo"
+        version = "1"
+
+        [tool.uv.workspace]
+        members = ["child"]
+    "#})?;
+    directory
+        .child("child/pyproject.toml")
+        .write_binary(&[0xff])?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("demo @ file://user:secret@example.org/demo")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in").arg("--offline"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `demo @ file://user:******@example.org/demo`
+      cause: Failed to read: child/pyproject.toml
+      cause: stream did not contain valid UTF-8
+    ");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn deprecated_setting_in_local_source_with_credentials() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.temp_dir.child("user:secret@example.org/demo");
+    directory.create_dir_all()?;
+    directory.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "demo"
+        version = "1"
+
+        [tool.uv]
+        dev-dependencies = []
+
+        [tool.uv.workspace]
+        members = []
+
+        [dependency-groups]
+        dev = [{ include-group = "missing" }]
+    "#})?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("demo @ file://user:secret@example.org/demo")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in").arg("--offline"), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml for file://user:******@example.org/demo`) is deprecated and will be removed in a future release; use `dependency-groups.dev` instead
+    error: Failed to build `demo @ file://user:******@example.org/demo`
+      cause: Failed to find group `missing` included by `dev`
+        --> pyproject.toml:12:26
+         |
+      12 | dev = [{ include-group = "missing" }]
+         |                          ^^^^^^^^^ undefined group
+    "#);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_workspace_member_in_build_requirement() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.temp_dir.child("user:secret@example.org/demo");
+    directory.child("leaf/child").create_dir_all()?;
+    directory.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "demo"
+        dynamic = ["version"]
+
+        [build-system]
+        requires = ["leaf"]
+        build-backend = "leaf"
+
+        [tool.uv.sources]
+        leaf = { path = "leaf" }
+    "#})?;
+    directory
+        .child("leaf/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "leaf"
+        version = "1"
+
+        [tool.uv.workspace]
+        members = ["child"]
+    "#})?;
+    directory
+        .child("leaf/child/pyproject.toml")
+        .write_binary(&[0xff])?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("demo @ file://user:secret@example.org/demo")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in").arg("--offline"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `demo @ file://user:******@example.org/demo`
+      cause: Failed to resolve requirements from `build-system.requires`
+      cause: Failed to build `leaf @ leaf for file://user:******@example.org/demo`
+      cause: Failed to read: leaf/child/pyproject.toml
+      cause: stream did not contain valid UTF-8
+    ");
+    Ok(())
+}
+
+/// Discovering build requirements reads workspace settings before the project has a name.
+#[cfg(unix)]
+#[test]
+fn invalid_workspace_setting_in_unnamed_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.temp_dir.child("user:secret@example.org/demo");
+    directory.create_dir_all()?;
+    directory.child("pyproject.toml").write_str(indoc! {r#"
+        [build-system]
+        requires = []
+        build-backend = "backend"
+        backend-path = ["."]
+
+        [tool.uv]
+        managed = 42
+    "#})?;
+    directory.child("backend.py").write_str("")?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("file://user:secret@example.org/demo")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in").arg("--offline"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to parse: pyproject.toml for file://user:******@example.org/demo
+      cause: invalid type: integer `42`, expected a boolean
+       --> pyproject.toml for file://user:******@example.org/demo:7:11
+        |
+      7 | managed = 42
+        |           ^^
+    ");
 
     Ok(())
 }

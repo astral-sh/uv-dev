@@ -3,8 +3,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::str::FromStr;
 
-use uv_errors::{Diagnostic, SourceAnnotation, SourceFile, SourceSnippet};
-use uv_fs::Simplified;
+use uv_errors::{Diagnostic, SourceAnnotation, SourceSnippet};
 use uv_normalize::PackageName;
 use uv_toml::SourceMap;
 use uv_toml::SourcePathSegment::{Index, Key};
@@ -79,13 +78,7 @@ pub(crate) fn source_reference(
 ) -> Option<SourceSnippet<'static>> {
     let map = SourceMap::parse(pyproject.diagnostic_source()).ok()?;
     let (range, scope, label) = source_reference_location(&map, package, occurrence, source)?;
-    let source = SourceFile::new(
-        project_dir
-            .join("pyproject.toml")
-            .portable_display()
-            .to_string(),
-        pyproject.diagnostic_source().clone(),
-    );
+    let source = pyproject.diagnostic_file(&project_dir.join("pyproject.toml"));
     Some(
         scope
             .snippet(&source, &range)
