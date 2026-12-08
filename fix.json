@@ -1,0 +1,11 @@
+{
+  "outcome": "fixed",
+  "summary": "Editable installs could omit runtime dependencies declared by the wheel because uv resolved them from static project metadata. For Hatchling’s exact mode and pdm-backend’s editables mode, uv now consults the backend during resolution and lockfile validation. Regression tests verify that the dependency is installed, stale lockfiles are rejected, and the package imports after a frozen sync.",
+  "validation": [
+    "Four focused debug integration tests passed: Hatchling and pdm-backend editable installs, stale-lockfile validation and regeneration, and the lock-to-frozen-sync import.",
+    "Five neighboring integration tests passed for static metadata, no-build handling, and non-editable sync.",
+    "Explicit Hatchling development paths and regular wheel installs retained the static metadata path.",
+    "Rust formatting and whitespace checks passed."
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3382"
+}
