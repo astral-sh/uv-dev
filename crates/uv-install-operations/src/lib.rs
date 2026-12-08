@@ -509,8 +509,12 @@ impl InstallationPlan<'_> {
             ..Changelog::from_local(installs, uninstalls)
         };
 
-        // Notify the user of any environment modifications.
-        logger.on_complete(&changelog, printer, dry_run)?;
+        if !has_isolated_phase && !has_shared_phase && compile.is_none() {
+            // Only installer metadata changed. All packages were already up to date.
+            logger.on_check(resolution.len(), start, printer, dry_run)?;
+        } else {
+            logger.on_complete(&changelog, printer, dry_run)?;
+        }
 
         Ok(changelog)
     }

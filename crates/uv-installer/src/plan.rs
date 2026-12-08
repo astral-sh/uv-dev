@@ -325,7 +325,12 @@ impl<'a> Planner<'a> {
                 name: dist.name().clone(),
                 source,
             })?;
-        Ok(update.then(|| RequestedUpdate {
+        if !update {
+            return Ok(None);
+        }
+        let action = if requested { "add" } else { "remove" };
+        debug!("Need to {action} `REQUESTED` for {dist}");
+        Ok(Some(RequestedUpdate {
             dist: dist.clone(),
             requested,
         }))

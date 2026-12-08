@@ -12726,7 +12726,7 @@ fn exact_requested_metadata() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     Resolved 2 packages in [TIME]
-    Would mark child as requested
+    Would update installer metadata
     ");
     assert!(!marker.exists());
     assert_eq!(context.read(&record), original);
@@ -12736,7 +12736,7 @@ fn exact_requested_metadata() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 2 packages in [TIME]
-    Marked child as requested
+    Checked 2 packages in [TIME]
     ");
     assert!(marker.is_file());
     let promoted = context.read(&record);
@@ -12751,7 +12751,7 @@ fn exact_requested_metadata() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 2 packages in [TIME]
-    Would remove REQUESTED from child
+    Would update installer metadata
     ");
     assert!(marker.is_file());
     assert_eq!(context.read(&record), promoted);
@@ -12761,7 +12761,7 @@ fn exact_requested_metadata() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 2 packages in [TIME]
-    Removed REQUESTED from child
+    Checked 2 packages in [TIME]
     ");
     assert!(!marker.exists());
     assert_eq!(context.read(&record), original);
