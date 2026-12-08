@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "On Ubuntu 24.04.5 x86_64 with CPython 3.12.3, I created a minimal Hatchling 1.33.0 project with static metadata and `dev-mode-exact = true`. In fresh environments, `uv pip install --no-cache -v -e ./project` succeeded on uv 0.2.5, 0.13.12, and 0.13.13 but installed only `peight`, even though its installed metadata declared `Requires-Dist: editables~=0.3`. Running `.venv/bin/python -c 'import peight'` failed: the editable hook could not import `editables`. From the project directory, `uv sync --no-cache --python 3.12` on 0.13.12 and 0.13.13 also omitted `editables` from `uv.lock` and produced the same import failure. With the same fixture, uv 0.2.4 and pip 26.3 both installed `editables==0.6` and the import succeeded, confirming the reported 0.2.4-to-0.2.5 regression for `uv pip install -e`. The issue-context README contains the fixture, controls, and verified workaround."
+}
