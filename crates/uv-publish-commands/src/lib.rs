@@ -174,14 +174,14 @@ pub async fn publish(
         session = session.with_check_url(index_url, registry_client_builder, cache);
     }
 
-    // Keep the result so finalization also runs after a preparation or upload error.
-    let result = publish_files(distributions, &mut session, dry_run, printer).await;
-    let outcome = match &result {
-        Ok(ExitStatus::Success) if dry_run => PublishOutcome::DryRun,
-        Ok(ExitStatus::Success) => PublishOutcome::Success,
-        Ok(ExitStatus::Failure | ExitStatus::Error | ExitStatus::External(_)) | Err(_) => {
-            PublishOutcome::Failed
-        }
+    // Finalize the session even if preparation or upload failed.
+    let errors = publish_files(distributions, &mut session, dry_run, printer).await;
+    let outcome = if !errors.is_empty() {
+        PublishOutcome::Failed
+    } else if dry_run {
+        PublishOutcome::DryRun
+    } else {
+        PublishOutcome::Success
     };
     match session.finalize(outcome).await {
         Ok(()) => {}
@@ -193,11 +193,7 @@ pub async fn publish(
         }
     }
 
-    if let Err(err) = &result
-        && matches!(
-            err.downcast_ref::<PublishError>(),
-            Some(PublishError::PublishSend(..))
-        )
+    if let [PublishError::PublishSend(..)] = errors.as_slice()
         && credentials_prompt.was_unavailable()
         && let Some(err) = trusted_publishing_error
     {
@@ -215,54 +211,44 @@ pub async fn publish(
         )?;
     }
 
-    result
+    if dry_run && !errors.is_empty() {
+        let count = errors.len();
+        let noun = if count == 1 { "file" } else { "files" };
+        writeln!(printer.stderr(), "Found issues with {count} {noun}")?;
+    }
+
+    let errors = errors
+        .into_iter()
+        .map(|error| {
+            if error.is_validation_failure() {
+                UvError::user(error)
+            } else {
+                UvError::unexpected(error.into())
+            }
+        })
+        .collect();
+    UvError::batch(errors)?;
+    Ok(ExitStatus::Success)
 }
 
-/// Publish each distribution, reporting all validation failures during a dry run.
+/// Check every distribution during a dry run. Stop uploading on the first error.
 async fn publish_files(
     distributions: Vec<PreparedDistribution>,
     session: &mut PublishSession<'_>,
     dry_run: bool,
     printer: Printer,
-) -> Result<ExitStatus> {
-    let mut error_count: usize = 0;
-    let mut failure_status = ExitStatus::Failure;
-
+) -> Vec<PublishError> {
+    let mut errors = Vec::new();
     for prepared in distributions {
         let reporter = Arc::new(PublishReporter::single(printer, dry_run));
-        match publish_file(prepared, session, reporter, dry_run, printer).await {
-            Ok(()) => {}
-            Err(err) => {
-                let validation_failure = matches!(
-                    &err, PublishError::PublishPrepare(_, cause) if cause.is_validation_failure()
-                );
-                if !dry_run {
-                    return if validation_failure {
-                        Err(UvError::user(err).into())
-                    } else {
-                        Err(err.into())
-                    };
-                }
-                if !validation_failure {
-                    failure_status = ExitStatus::Error;
-                }
-                write_error_chain_with_options(
-                    &err,
-                    &Hints::none(),
-                    ErrorOptions::default().with_stream(printer.stderr()),
-                )?;
-                error_count += 1;
+        if let Err(err) = publish_file(prepared, session, reporter, dry_run, printer).await {
+            errors.push(err);
+            if !dry_run {
+                break;
             }
         }
     }
-
-    if error_count > 0 {
-        let failed = if error_count == 1 { "file" } else { "files" };
-        writeln!(printer.stderr(), "Found issues with {error_count} {failed}")?;
-        return Ok(failure_status);
-    }
-
-    Ok(ExitStatus::Success)
+    errors
 }
 
 /// Upload a prepared distribution unless this is a dry run.

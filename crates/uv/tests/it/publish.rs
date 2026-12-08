@@ -1387,11 +1387,11 @@ async fn trusted_publishing_dry_run() {
     ----- stderr -----
     Checking 1 file against http://[LOCALHOST]/upload
     Checking a-1.0.0-py3-none-any.whl ([SIZE]B)
+    Found issues with 1 file
     error: Failed to publish: a-1.0.0-py3-none-any.whl
       cause: Failed to read metadata
       cause: Failed to read from zip file
       cause: unable to locate the end of central directory record
-    Found issues with 1 file
     "
     );
 
@@ -1629,7 +1629,7 @@ async fn dry_run_does_not_upload() {
     );
 }
 
-/// An unavailable check URL takes precedence over a later invalid distribution.
+/// An invalid distribution takes precedence over a failed index check on another file.
 #[tokio::test]
 async fn dry_run_mixed_failures() -> anyhow::Result<()> {
     let context = uv_test::test_context!("3.12").with_filtered_sizes();
@@ -1652,20 +1652,53 @@ async fn dry_run_mixed_failures() -> anyhow::Result<()> {
         .arg(dummy_wheel())
         .arg(invalid.path())
         .env(EnvVars::UV_HTTP_RETRIES, "0"), @"
-    exit_code: 2 (failure)
+    exit_code: 1 (failure)
     ----- stderr -----
     Checking 2 files against http://[LOCALHOST]/upload
+    Checking z-1.0.0-py3-none-any.whl ([SIZE]B)
+    Found issues with 2 files
     error: Failed to query check URL
       cause: Failed to fetch: http://[LOCALHOST]/simple/ok/
       cause: HTTP status server error (503 Service Unavailable) for url (http://[LOCALHOST]/simple/ok/)
-    Checking z-1.0.0-py3-none-any.whl ([SIZE]B)
     error: Failed to publish: z-1.0.0-py3-none-any.whl
       cause: Failed to read metadata
       cause: Failed to read from zip file
       cause: unable to locate the end of central directory record
-    Found issues with 2 files
     ");
     Ok(())
+}
+
+/// Quiet mode reports each failed index check with its cause.
+#[tokio::test]
+async fn dry_run_index_failures() {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context.publish()
+        .arg("--dry-run")
+        .arg("--quiet")
+        .arg("--publish-url")
+        .arg(format!("{}/upload", server.uri()))
+        .arg("--check-url")
+        .arg(format!("{}/simple", server.uri()))
+        .arg("--token")
+        .arg("dummy")
+        .arg(basic_app_wheel())
+        .arg(dummy_wheel())
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to query check URL
+      cause: Failed to fetch: http://[LOCALHOST]/simple/basic-app/
+      cause: HTTP status server error (503 Service Unavailable) for url (http://[LOCALHOST]/simple/basic-app/)
+    error: Failed to query check URL
+      cause: Failed to fetch: http://[LOCALHOST]/simple/ok/
+      cause: HTTP status server error (503 Service Unavailable) for url (http://[LOCALHOST]/simple/ok/)
+    ");
 }
 
 /// Test that `--dry-run` checks all files and reports all errors instead of
@@ -1692,16 +1725,16 @@ fn dry_run_reports_all_errors() {
     ----- stderr -----
     Checking 2 files against https://test.pypi.org/legacy/
     Checking a-1.0.0-py3-none-any.whl ([SIZE]B)
+    Checking b-1.0.0-py3-none-any.whl ([SIZE]B)
+    Found issues with 2 files
     error: Failed to publish: a-1.0.0-py3-none-any.whl
       cause: Failed to read metadata
       cause: Failed to read from zip file
       cause: unable to locate the end of central directory record
-    Checking b-1.0.0-py3-none-any.whl ([SIZE]B)
     error: Failed to publish: b-1.0.0-py3-none-any.whl
       cause: Failed to read metadata
       cause: Failed to read from zip file
       cause: unable to locate the end of central directory record
-    Found issues with 2 files
     "
     );
 }
@@ -1762,14 +1795,14 @@ async fn publish_invalid_attestations() {
     ----- stderr -----
     Checking 2 files against http://[LOCALHOST]/upload
     Checking basic_app-0.1.0-py3-none-any.whl ([SIZE]KiB)
+    Checking ok-1.0.0-py3-none-any.whl ([SIZE]B)
+    Found issues with 2 files
     error: Failed to publish: [WORKSPACE]/test/links/basic_app-0.1.0-py3-none-any.whl
       cause: Invalid PEP 740 attestation (not JSON): [TEMP_DIR]/basic_app-0.1.0-py3-none-any.whl.publish.attestation
       cause: EOF while parsing an object at line 1 column 1
-    Checking ok-1.0.0-py3-none-any.whl ([SIZE]B)
     error: Failed to publish: [WORKSPACE]/test/links/ok-1.0.0-py3-none-any.whl
       cause: Invalid PEP 740 attestation (not JSON): [TEMP_DIR]/ok-1.0.0-py3-none-any.whl.publish.attestation
       cause: EOF while parsing an object at line 1 column 1
-    Found issues with 2 files
     ");
 
     server.verify().await;
