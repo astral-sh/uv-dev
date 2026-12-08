@@ -51,8 +51,8 @@ fn sync() -> Result<()> {
     Ok(())
 }
 
-/// Direct dependencies remain requested when the project is skipped. An unselected extra
-/// naming a transitive dependency must not make that dependency requested.
+/// A skipped project still has direct requirements. Selecting an extra can promote a
+/// transitive dependency to a direct requirement without reinstalling it.
 #[test]
 fn sync_requested_metadata() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -104,18 +104,46 @@ fn sync_requested_metadata() -> Result<()> {
     let site_packages = context.site_packages();
     assert!(site_packages.join("parent-1.dist-info/REQUESTED").is_file());
     assert!(site_packages.join("helper-1.dist-info/REQUESTED").is_file());
-    assert!(!site_packages.join("child-1.dist-info/REQUESTED").exists());
+    let child = site_packages.join("child-1.dist-info/REQUESTED");
+    assert!(!child.exists());
 
-    uv_snapshot!(context.filters(), context.sync().args(["--frozen", "--extra", "feature"]), @"
+    uv_snapshot!(context.filters(), context.sync().args(["--frozen", "--all-extras"]), @"
     exit_code: 0 (success)
     ----- stderr -----
     Prepared 2 packages in [TIME]
     Installed 2 packages in [TIME]
      + addon==1
      + root==1 (from file://[TEMP_DIR]/)
+    Marked child as requested
     ");
     assert!(site_packages.join("root-1.dist-info/REQUESTED").is_file());
     assert!(site_packages.join("addon-1.dist-info/REQUESTED").is_file());
+    assert!(child.is_file());
+
+    // Without the other extra, the child is still needed by the parent.
+    context
+        .sync()
+        .args(["--inexact", "--extra", "feature"])
+        .assert()
+        .success();
+    assert!(child.is_file());
+    uv_snapshot!(context.filters(), context.sync().args(["--check", "--extra", "feature"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Would use project environment at: .venv
+    Resolved 5 packages in [TIME]
+    Found up-to-date lockfile at: uv.lock
+    Would remove REQUESTED from child
+    error: The environment is outdated; run `uv sync` to update the environment
+    ");
+    assert!(child.is_file());
+    uv_snapshot!(context.filters(), context.sync().args(["--extra", "feature"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    Removed REQUESTED from child
+    ");
+    assert!(!child.exists());
     Ok(())
 }
 
@@ -6527,7 +6555,7 @@ fn sync_group_member() -> Result<()> {
     // Generate a lockfile.
     context.lock().assert().success();
 
-    uv_snapshot!(context.filters(), context.sync().arg("--only-group").arg("foo"), @"
+    uv_snapshot!(context.filters(), context.sync().args(["--all-packages", "--only-group", "foo"]), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 4 packages in [TIME]
@@ -7063,6 +7091,73 @@ fn sync_ignore_extras_check_when_no_provides_extras() -> Result<()> {
     Checked in [TIME]
     ");
 
+    Ok(())
+}
+
+/// Selecting a workspace member makes its dependencies direct even if another project
+/// already pulled them in transitively. Narrowing the selection reverses that change.
+#[test]
+fn sync_workspace_requested_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"leaf".parse()?, &"1".parse()?).build();
+    context.temp_dir.child(filename).write_binary(&wheel)?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "root"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["member"]
+
+        [tool.uv]
+        package = false
+        no-index = true
+        find-links = ["."]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        member = { workspace = true }
+    "#})?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "1"
+        dependencies = ["leaf"]
+
+        [tool.uv]
+        package = false
+    "#})?;
+
+    context
+        .sync()
+        .args(["--package", "root"])
+        .assert()
+        .success();
+    let leaf = context.site_packages().join("leaf-1.dist-info");
+    let marker = leaf.join("REQUESTED");
+    let record = leaf.join("RECORD");
+    let original = context.read(&record);
+    assert!(!marker.exists());
+    assert!(!original.contains("/REQUESTED,"));
+
+    context.sync().arg("--all-packages").assert().success();
+    assert!(marker.is_file());
+    assert!(context.read(&record).contains("/REQUESTED,"));
+
+    context
+        .sync()
+        .args(["--package", "root"])
+        .assert()
+        .success();
+    assert!(!marker.exists());
+    assert_eq!(context.read(&record), original);
     Ok(())
 }
 
