@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt::Write;
 
 use anyhow::Result;
@@ -143,14 +144,14 @@ pub fn pip_show(
         // Print the name, version, and location (e.g., the `site-packages` directory).
         writeln!(printer.stdout(), "Name: {}", distribution.name())?;
         writeln!(printer.stdout(), "Version: {}", distribution.version())?;
+        let location = distribution
+            .install_path()
+            .parent()
+            .expect("package path is not root");
         writeln!(
             printer.stdout(),
             "Location: {}",
-            distribution
-                .install_path()
-                .parent()
-                .expect("package path is not root")
-                .simplified_display()
+            display_path(&location.simplified().to_string_lossy())
         )?;
 
         if let Some(path) = distribution
@@ -160,7 +161,7 @@ pub fn pip_show(
             writeln!(
                 printer.stdout(),
                 "Editable project location: {}",
-                path.simplified_display()
+                display_path(&path.simplified().to_string_lossy())
             )?;
         }
 
@@ -182,10 +183,17 @@ pub fn pip_show(
         )?;
 
         if files {
-            let paths = distribution.read_record_paths()?;
+            let paths = distribution.read_file_list()?;
             writeln!(printer.stdout(), "Files:")?;
-            for path in paths {
-                writeln!(printer.stdout(), "  {path}")?;
+            if let Some(paths) = paths {
+                for path in paths {
+                    writeln!(printer.stdout(), "  {}", display_path(&path))?;
+                }
+            } else {
+                writeln!(
+                    printer.stdout(),
+                    "Cannot locate RECORD or installed-files.txt"
+                )?;
             }
         }
     }
@@ -218,6 +226,18 @@ fn optional_metadata<T>(
             Ok(None)
         }
         Err(err) => Err(err),
+    }
+}
+
+/// Keep each path on its own line even when a filename contains control characters.
+fn display_path(path: &str) -> Cow<'_, str> {
+    if path
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
+        Cow::Owned(format!("{path:?}"))
+    } else {
+        Cow::Borrowed(path)
     }
 }
 
