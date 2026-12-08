@@ -38,6 +38,9 @@ pub enum InstalledDistError {
     #[error(transparent)]
     VersionParse(#[from] uv_pep440::VersionParseError),
 
+    #[error("Invalid `Version` field in installed metadata: `{}`", _0.user_display())]
+    InvalidLegacyMetadataVersion(PathBuf),
+
     #[error(transparent)]
     PackageNameParse(#[from] uv_normalize::InvalidNameError),
 
@@ -60,12 +63,8 @@ pub enum InstalledDistError {
         err: Box<MetadataError>,
     },
 
-    #[error("Failed to parse `PKG-INFO` file: {}", path.user_display())]
-    PkgInfoParse {
-        path: PathBuf,
-        #[source]
-        err: Box<MetadataError>,
-    },
+    #[error("Failed to parse `PKG-INFO` file at `{}`: {reason}", path.user_display())]
+    PkgInfoParse { path: PathBuf, reason: &'static str },
 }
 
 #[derive(Debug, Clone)]
@@ -286,13 +285,17 @@ impl InstalledDist {
             }
 
             if metadata.is_dir() {
-                let Some(egg_metadata) = read_metadata(&path.join("PKG-INFO")) else {
+                let metadata_path = path.join("PKG-INFO");
+                let Some(egg_metadata) = read_metadata(&metadata_path) else {
                     return Ok(None);
                 };
                 return Ok(Some(Self::from(InstalledDistKind::EggInfoDirectory(
                     InstalledEggInfoDirectory {
                         name: file_name.name,
-                        version: Version::from_str(&egg_metadata.version)?,
+                        version: parse_legacy_metadata_version(
+                            &metadata_path,
+                            &egg_metadata.version,
+                        )?,
                         path: path.to_path_buf().into_boxed_path(),
                     },
                 ))));
@@ -305,7 +308,7 @@ impl InstalledDist {
                 return Ok(Some(Self::from(InstalledDistKind::EggInfoFile(
                     InstalledEggInfoFile {
                         name: file_name.name,
-                        version: Version::from_str(&egg_metadata.version)?,
+                        version: parse_legacy_metadata_version(path, &egg_metadata.version)?,
                         path: path.to_path_buf().into_boxed_path(),
                     },
                 ))));
@@ -348,14 +351,15 @@ impl InstalledDist {
                 .map_err(|()| InstalledDistError::InvalidEggLinkTarget(path.to_path_buf()))?;
 
             // Mildly unfortunate that we must read metadata to get the version.
-            let Some(egg_metadata) = read_metadata(&egg_info.join("PKG-INFO")) else {
+            let metadata_path = egg_info.join("PKG-INFO");
+            let Some(egg_metadata) = read_metadata(&metadata_path) else {
                 return Ok(None);
             };
 
             return Ok(Some(Self::from(InstalledDistKind::LegacyEditable(
                 InstalledLegacyEditable {
                     name: egg_metadata.name,
-                    version: Version::from_str(&egg_metadata.version)?,
+                    version: parse_legacy_metadata_version(&metadata_path, &egg_metadata.version)?,
                     egg_link: path.to_path_buf().into_boxed_path(),
                     target: target.into_boxed_path(),
                     target_url: url,
@@ -479,7 +483,7 @@ impl InstalledDist {
                 uv_pypi_types::ResolutionMetadata::parse_metadata(&contents).map_err(|err| {
                     InstalledDistError::PkgInfoParse {
                         path: path.to_path_buf(),
-                        err: Box::new(err),
+                        reason: legacy_metadata_failure(&err),
                     }
                 })?
             }
@@ -661,10 +665,36 @@ fn read_metadata(path: &Path) -> Option<uv_pypi_types::Metadata10> {
     let metadata = match uv_pypi_types::Metadata10::parse_pkg_info(&content) {
         Ok(metadata) => metadata,
         Err(err) => {
-            warn!("Failed to parse metadata for {path:?}: {err}");
+            let reason = legacy_metadata_failure(&err);
+            warn!(
+                "Failed to parse metadata at `{}`: {reason}",
+                path.user_display()
+            );
             return None;
         }
     };
 
     Some(metadata)
+}
+
+/// Parser errors can reproduce arbitrary metadata field values.
+fn legacy_metadata_failure(error: &MetadataError) -> &'static str {
+    match error {
+        MetadataError::FieldNotFound("Name") => "missing `Name` field",
+        MetadataError::FieldNotFound("Version") => "missing `Version` field",
+        MetadataError::InvalidName(_) => "invalid `Name` field",
+        MetadataError::Pep440VersionError(_) => "invalid `Version` field",
+        MetadataError::Pep440Error(_) => "invalid `Requires-Python` field",
+        MetadataError::Pep508Error(_) => "invalid `Requires-Dist` field",
+        _ => "invalid core metadata",
+    }
+}
+
+/// Parse the legacy `Version` field without including its raw value in errors.
+fn parse_legacy_metadata_version(
+    path: &Path,
+    version: &str,
+) -> Result<Version, InstalledDistError> {
+    Version::from_str(version)
+        .map_err(|_| InstalledDistError::InvalidLegacyMetadataVersion(path.to_path_buf()))
 }
