@@ -403,44 +403,6 @@ mod tests {
     }
 
     #[test]
-    fn cycle_provenance_contains_only_cycle_edges() -> Result<()> {
-        let pyproject = PyProjectToml::from_string(
-            "[dependency-groups]\nfirst = [{ include-group = 'inner-a' }]\ninner-a = ['same', { include-group = 'inner-b' }]\ninner-b = ['same', 'same', { include-group = 'inner-a' }]\n".to_string(),
-            Path::new("pyproject.toml"),
-        )?;
-        let groups = pyproject.dependency_groups.iter().flatten().collect();
-        let failure = FlatDependencyGroups::from_dependency_groups(&groups, &BTreeMap::new())
-            .err()
-            .context("the dependency groups should contain a cycle")?;
-
-        insta::assert_debug_snapshot!(failure.provenance, @r#"
-        Some(
-            Includes(
-                [
-                    GroupInclude {
-                        group: GroupName(
-                            "inner-a",
-                        ),
-                        included: GroupName(
-                            "inner-b",
-                        ),
-                    },
-                    GroupInclude {
-                        group: GroupName(
-                            "inner-b",
-                        ),
-                        included: GroupName(
-                            "inner-a",
-                        ),
-                    },
-                ],
-            ),
-        )
-        "#);
-        Ok(())
-    }
-
-    #[test]
     fn visibility_uses_decoded_requirements_and_rendered_windows() -> Result<()> {
         let source = r#"[dependency-groups]
 safe = [

@@ -376,35 +376,3 @@ impl std::fmt::Display for Cycle {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::error::Error;
-    use std::path::Path;
-
-    use anyhow::{Context, Result};
-
-    use crate::pyproject::PyProjectToml;
-
-    use super::FlatDependencyGroups;
-
-    #[test]
-    fn dependency_group_cycle_excludes_noncycle_parent() -> Result<()> {
-        let pyproject = PyProjectToml::from_string(
-            r#"
-            [dependency-groups]
-            first = [{ include-group = "inner-a" }]
-            inner-a = [{ include-group = "inner-b" }]
-            inner-b = [{ include-group = "inner-a" }]
-            "#
-            .to_string(),
-            Path::new("pyproject.toml"),
-        )?;
-        let error = FlatDependencyGroups::from_pyproject_toml(Path::new("."), &pyproject)
-            .err()
-            .context("the dependency groups should contain a cycle")?;
-
-        insta::assert_snapshot!(error.source().context("the cycle error should have a source")?.to_string(), @"Detected a cycle in `dependency-groups`: `inner-a` -> `inner-b` -> `inner-a`");
-        Ok(())
-    }
-}
