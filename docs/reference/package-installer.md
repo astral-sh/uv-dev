@@ -15,7 +15,7 @@ requested.
 `uv pip install` and `uv pip sync` write `REQUESTED` only for direct requirements. For example,
 `uv pip install requests` marks only `requests`. Every requirement in a requirements file that
 applies to the target environment counts as direct, including transitive dependencies listed by
-`uv pip compile`.
+`uv pip compile`. The same applies to each package selected from a `pylock.toml` file.
 
 When syncing a project, uv marks each selected workspace member it installs and its direct
 dependencies, including those from enabled extras and dependency groups. Direct dependencies
