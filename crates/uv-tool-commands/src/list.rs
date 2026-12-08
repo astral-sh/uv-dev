@@ -351,12 +351,10 @@ pub async fn list(
     }
 
     // Determine the latest version for each tool when `--outdated` is requested.
-    let latest: FxHashMap<PackageName, Option<DistFilename>> = if outdated
-        && !valid_tools.is_empty()
-    {
+    let latest = if outdated && !valid_tools.is_empty() {
         let download_concurrency = concurrency.downloads_semaphore.clone();
 
-        let reporter = LatestVersionReporter::from(printer).with_length(valid_tools.len() as u64);
+        let reporter = LatestVersionReporter::new(printer, valid_tools.len() as u64);
 
         // Fetch the latest version for each tool.
         let mut fetches = futures::stream::iter(&valid_tools)
@@ -408,11 +406,7 @@ pub async fn list(
 
         let mut map = FxHashMap::default();
         while let Some((name, version)) = fetches.next().await.transpose()? {
-            if let Some(version) = version.as_ref() {
-                reporter.on_fetch_version(name, version.version());
-            } else {
-                reporter.on_fetch_progress();
-            }
+            reporter.on_fetch_progress(name, version.as_ref().map(DistFilename::version));
             map.insert(name.clone(), version);
         }
         reporter.on_fetch_complete();

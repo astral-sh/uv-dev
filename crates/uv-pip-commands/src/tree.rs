@@ -121,7 +121,7 @@ pub async fn pip_tree(
             requires_python: Some(&requires_python),
         };
 
-        let reporter = LatestVersionReporter::from(printer).with_length(packages.len() as u64);
+        let reporter = LatestVersionReporter::new(printer, packages.len() as u64);
 
         // Fetch the latest version for each package.
         let mut fetches = futures::stream::iter(&packages)
@@ -130,20 +130,18 @@ pub async fn pip_tree(
                     .find_latest(name, None, &download_concurrency)
                     .await?
                 else {
-                    return Ok(None);
+                    return Ok((*name, None));
                 };
-                Ok::<Option<_>, uv_client::Error>(Some((*name, filename.into_version())))
+                Ok::<_, uv_client::Error>((*name, Some(filename.into_version())))
             })
             .buffer_unordered(concurrency.downloads);
 
         let mut map = FxHashMap::default();
-        while let Some(entry) = fetches.next().await.transpose()? {
-            let Some((name, version)) = entry else {
-                reporter.on_fetch_progress();
-                continue;
-            };
-            reporter.on_fetch_version(name, &version);
-            map.insert(name, version);
+        while let Some((name, version)) = fetches.next().await.transpose()? {
+            reporter.on_fetch_progress(name, version.as_ref());
+            if let Some(version) = version {
+                map.insert(name, version);
+            }
         }
         reporter.on_fetch_complete();
         map

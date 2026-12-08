@@ -6292,6 +6292,7 @@ dependencies = [
  "tokio",
  "tracing",
  "uv-console",
+ "uv-distribution-types",
  "uv-fs",
  "uv-redacted",
  "uv-shell",

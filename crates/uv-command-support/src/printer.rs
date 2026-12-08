@@ -15,6 +15,8 @@ pub enum Printer {
     Verbose,
     /// A printer that prints to standard streams, excluding all progress outputs
     NoProgress,
+    /// A printer that streams progress updates to stdout as newline-delimited JSON.
+    Jsonl,
 }
 
 impl Printer {
@@ -33,6 +35,20 @@ impl Printer {
         }
     }
 
+    /// Enable structured progress unless progress output has been explicitly suppressed.
+    #[must_use]
+    pub fn with_jsonl_progress(self) -> Self {
+        match self {
+            Self::Default | Self::Verbose | Self::Jsonl => Self::Jsonl,
+            Self::Silent | Self::Quiet | Self::NoProgress => self,
+        }
+    }
+
+    /// Whether progress updates should be streamed as newline-delimited JSON.
+    pub fn emits_jsonl_progress(self) -> bool {
+        matches!(self, Self::Jsonl)
+    }
+
     /// Return whether this printer suppresses progress output.
     pub const fn suppresses_progress(self) -> bool {
         match self {
@@ -43,6 +59,7 @@ impl Printer {
             // Otherwise, it gets interleaved with debug messages.
             Self::Verbose => true,
             Self::NoProgress => true,
+            Self::Jsonl => true,
         }
     }
 
@@ -63,6 +80,7 @@ impl Printer {
             Self::Default => Stdout::Enabled,
             Self::Verbose => Stdout::Enabled,
             Self::NoProgress => Stdout::Enabled,
+            Self::Jsonl => Stdout::Enabled,
         }
     }
 
@@ -85,6 +103,7 @@ impl Printer {
             Self::Default => Stdout::Enabled,
             Self::Verbose => Stdout::Enabled,
             Self::NoProgress => Stdout::Enabled,
+            Self::Jsonl => Stdout::Enabled,
         }
     }
 
@@ -96,6 +115,7 @@ impl Printer {
             Self::Default => Stderr::Enabled,
             Self::Verbose => Stderr::Enabled,
             Self::NoProgress => Stderr::Enabled,
+            Self::Jsonl => Stderr::Enabled,
         }
     }
 
@@ -107,6 +127,7 @@ impl Printer {
             Self::Default => Stderr::Enabled,
             Self::Verbose => Stderr::Enabled,
             Self::NoProgress => Stderr::Enabled,
+            Self::Jsonl => Stderr::Enabled,
         }
     }
 }

@@ -292,6 +292,8 @@ async fn audit_jsonl_no_vulnerabilities() {
         .arg(server.uri()), @r#"
     exit_code: 0 (success)
     ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"started"}
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"completed"}
     {"type":"result","protocol_version":1,"command":"audit","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"summary":{"audited_packages":1,"vulnerabilities":0,"adverse_statuses":0},"vulnerabilities":[],"adverse_statuses":[]}}
     "#
     );
@@ -316,6 +318,8 @@ async fn audit_jsonl_service_error() {
         .env(EnvVars::UV_INTERNAL__TEST_NO_HTTP_RETRY_DELAY, "true"), @r#"
     exit_code: 2 (failure)
     ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"started"}
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"failed"}
     {"type":"result","protocol_version":1,"command":"audit","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"http-error","http_status":500,"origin":"http://[LOCALHOST]","message":"The server returned HTTP 500 at http://[LOCALHOST]"}}
 
     ----- stderr -----
@@ -341,6 +345,8 @@ async fn audit_jsonl_malformed_response() {
         .arg(server.uri()), @r#"
     exit_code: 2 (failure)
     ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"started"}
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"failed"}
     {"type":"result","protocol_version":1,"command":"audit","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","origin":"http://[LOCALHOST]","message":"The server returned an invalid response at http://[LOCALHOST]"}}
 
     ----- stderr -----
@@ -366,6 +372,8 @@ async fn audit_jsonl_extra_batch_result() {
         .arg(server.uri()), @r#"
     exit_code: 2 (failure)
     ----- stdout -----
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"started"}
+    {"type":"progress","protocol_version":1,"phase":"audit","status":"failed"}
     {"type":"result","protocol_version":1,"command":"audit","producer":{"version":"[VERSION]"},"outcome":"failed","exit_code":2,"error":{"kind":"invalid-response","origin":"http://[LOCALHOST]","message":"The server returned an invalid response at http://[LOCALHOST]"}}
 
     ----- stderr -----

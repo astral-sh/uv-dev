@@ -7,6 +7,31 @@ experimental. Pass `--preview-features jsonl` to silence the preview warning.
 $ uv sync --output-format jsonl --preview-features jsonl
 ```
 
+Progress records have a `type` of `progress`, a `protocol_version` of `1`, a `phase`, and a `status`
+of `started`, `updated`, `completed`, or `failed`. A short operation can finish without an
+intermediate `updated` record. Use `--no-progress` to request only the result.
+
+The `subject` identifies the object a record describes. A package subject has `kind` set to
+`package`, a normalized `name`, a `version` when known, and a `url` for a direct reference. For
+example, all phases that process the registry package `iniconfig==2.0.0` identify it as
+`{"kind":"package","name":"iniconfig","version":"2.0.0"}`. Other subjects identify a source by
+`url`, a repository by `url` and `revision`, or a Python installation by `key`, `implementation`,
+and `version`. Phase summaries can omit `subject`. Subject URLs omit credentials, query strings, and
+fragments.
+
+Use the opaque string `id` to associate records from concurrent builds, checkouts, and transfers.
+Each attempt in the current process has its own `id`. A restarted download gets a new one.
+
+For transfers, `unit` is `bytes`, `completed` counts bytes transferred in the current attempt, and
+`total` gives the expected length when known. Updates sample the running count. The final record for
+the attempt gives the number of bytes transferred, including on failure. Package preparation,
+installation, latest-version lookups count `packages`. Each update identifies the package just
+processed.
+
+Resolution can report `input_requirements` at the start. Its updates identify candidates as the
+resolver explores them. Backtracking can revisit a package, so the input count gives context for the
+search and the completion fraction is unknown.
+
 A JSONL stream ends with one record of type `result`, including when command setup fails after
 argument parsing. The `command` field identifies the subcommand, such as `sync` or `tool list`. The
 numeric `protocol_version` (currently `1`) describes the stream and result envelope.

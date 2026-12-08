@@ -8,8 +8,8 @@ use uv_cache::Cache;
 use uv_configuration::BuildOptions;
 use uv_distribution::{DistributionDatabase, LocalWheel};
 use uv_distribution_types::{
-    BuildableSource, CachedDist, DerivationChain, Dist, DistErrorKind, Hashed, Identifier, Name,
-    RemoteSource, Resolution,
+    BuildableSource, BuiltDist, CachedDist, DerivationChain, Dist, DistErrorKind, Hashed,
+    Identifier, Name, RemoteSource, Resolution,
 };
 use uv_normalize::PackageName;
 use uv_platform_tags::Tags;
@@ -257,7 +257,7 @@ pub trait Reporter: Send + Sync {
     fn on_complete(&self);
 
     /// Callback to invoke when a download is kicked off.
-    fn on_download_start(&self, name: &PackageName, size: Option<u64>) -> usize;
+    fn on_download_start(&self, dist: &BuiltDist, size: Option<u64>) -> usize;
 
     /// Callback to invoke when a download makes progress (i.e. some number of bytes are
     /// downloaded).
@@ -327,8 +327,8 @@ impl uv_distribution::Reporter for Facade {
         self.reporter.on_checkout_failed(url, rev, id);
     }
 
-    fn on_download_start(&self, name: &PackageName, size: Option<u64>) -> usize {
-        self.reporter.on_download_start(name, size)
+    fn on_download_start(&self, dist: &BuiltDist, size: Option<u64>) -> usize {
+        self.reporter.on_download_start(dist, size)
     }
 
     fn on_download_progress(&self, index: usize, inc: u64) {

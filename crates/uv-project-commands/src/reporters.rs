@@ -2,7 +2,7 @@ use indicatif::{MultiProgress, ProgressBar};
 
 use uv_command_support::{
     Printer,
-    progress::{Direction, ProgressReporter},
+    progress::{Direction, ProgressReporter, TransferSubject},
 };
 use uv_pep440::Version;
 
@@ -22,8 +22,15 @@ impl BinaryDownloadReporter {
 
 impl uv_bin_install::Reporter for BinaryDownloadReporter {
     fn on_download_start(&self, name: &str, version: &Version, size: Option<u64>) -> usize {
-        self.reporter
-            .on_request_start(Direction::Download, format!("{name} v{version}"), size)
+        self.reporter.on_request_start(
+            Direction::Download,
+            format!("{name} v{version}"),
+            size,
+            || TransferSubject::Binary {
+                name: name.to_owned(),
+                version: version.to_string(),
+            },
+        )
     }
 
     fn on_download_progress(&self, id: usize, inc: u64) {
@@ -35,6 +42,6 @@ impl uv_bin_install::Reporter for BinaryDownloadReporter {
     }
 
     fn on_download_failed(&self, id: usize) {
-        self.reporter.on_abandon(id);
+        self.reporter.on_request_failed(id);
     }
 }
