@@ -2501,18 +2501,20 @@ fn install_reject_nested_editable_constraint() -> Result<()> {
     requirements_txt.write_str("-c constraints.txt")?;
 
     let constraints_txt = context.temp_dir.child("constraints.txt");
-    constraints_txt.write_str(&formatdoc! {r"
-        -e black @ file://{workspace_root}/test/packages/black_editable
-        ",
-        workspace_root = context.workspace_root.simplified_display(),
-    })?;
+    constraints_txt.write_str("-e black @ ./black_editable")?;
 
     uv_snapshot!(context.filters(), context.pip_install()
         .arg("-r")
         .arg(requirements_txt.path()), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Editable requirements are not allowed as constraints in `constraints.txt`
+    error: Editable requirements are not allowed as constraints
+       --> constraints.txt:1:1
+        |
+       ::: requirements.txt:1:1
+        |
+      1 | -c constraints.txt
+        | ------------------ included here
     "
     );
 
@@ -2527,21 +2529,63 @@ fn install_reject_unnamed_nested_editable_constraint() -> Result<()> {
     requirements_txt.write_str("-c constraints.txt")?;
 
     let constraints_txt = context.temp_dir.child("constraints.txt");
-    constraints_txt.write_str(&formatdoc! {r"
-        -e file://{workspace_root}/test/packages/black_editable
-        ",
-        workspace_root = context.workspace_root.simplified_display(),
-    })?;
+    constraints_txt.write_str("-r shared.txt")?;
+    context
+        .temp_dir
+        .child("shared.txt")
+        .write_str("-e ./black_editable")?;
 
     uv_snapshot!(context.filters(), context.pip_install()
         .arg("-r")
         .arg(requirements_txt.path()), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Editable requirements are not allowed as constraints in `constraints.txt`
+    error: Editable requirements are not allowed as constraints
+       --> shared.txt:1:1
+        |
+      1 | -e ./black_editable
+        | ^^^^^^^^^^^^^^^^^^^ editable requirement
+        |
+       ::: constraints.txt:1:1
+        |
+      1 | -r shared.txt
+        | ------------- included here
+        |
+       ::: requirements.txt:1:1
+        |
+      1 | -c constraints.txt
+        | ------------------ included here
     "
     );
 
+    Ok(())
+}
+
+/// An unnamed constraint in a nested file has the same location through a CLI constraint.
+#[test]
+fn install_reject_unnamed_constraint_in_included_file() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("constraints")
+        .write_str("-r shared.txt")?;
+    context.temp_dir.child("shared.txt").write_str(indoc! {"
+        black>=24
+        https://example.org/black.whl?ticket=private
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--offline","black","-c","constraints"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Unnamed requirements are not allowed as constraints
+       --> shared.txt:2:1
+        |
+       ::: constraints:1:1
+        |
+      1 | -r shared.txt
+        | ------------- included here
+    ");
     Ok(())
 }
 
@@ -2777,14 +2821,18 @@ fn invalid_editable_no_url() -> Result<()> {
     let context = uv_test::test_context!("3.12");
 
     let requirements_txt = context.temp_dir.child("requirements.txt");
-    requirements_txt.write_str("-e black==0.1.0")?;
+    requirements_txt.write_str("-e black==0.1.0\n# source: PyPI\n")?;
 
     uv_snapshot!(context.filters(), context.pip_install()
         .arg("-r")
         .arg("requirements.txt"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Unsupported editable requirement in `requirements.txt` at line 1: `black==0.1.0`
+    error: Unsupported editable requirement
+       --> requirements.txt:1:1
+        |
+      1 | -e black==0.1.0
+        | ^^^^^^^^^^^^^^^ not editable
       cause: Registry requirements cannot be editable
 
     hint: Editable requirements must refer to a local directory
@@ -19552,5 +19600,242 @@ fn compile_bytecode_excludes_stdlib() -> Result<()> {
     assert!(stdlib_sources > site_packages_sources);
     assert!(compiled <= site_packages_sources);
 
+    Ok(())
+}
+
+/// Keep the file and include locations when an invalid requirement comes from nested files.
+#[test]
+fn invalid_requirements_txt_nested_includes() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("requirements.txt")
+        .write_str(indoc! {"
+        --index-url https://user:password@example.com/simple
+        -r sub/requirements.in
+    "})?;
+    context
+        .temp_dir
+        .child("sub/requirements.in")
+        .write_str(indoc! {"
+            # Dépendances
+            -c constraints.txt
+        "})?;
+    context
+        .temp_dir
+        .child("sub/constraints.txt")
+        .write_str(indoc! {r"
+            # café
+            flask==1.0.x \
+                --hash=sha256:abc
+        "})?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--offline")
+        .arg("-r")
+        .arg("requirements.txt"), @r"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: after parsing `1.0`, found `.x`, which is not part of a valid version
+       --> sub/constraints.txt:2:6
+        |
+      2 | flask==1.0.x \
+        |      ^^^^^^^ invalid requirement
+        |
+       ::: sub/requirements.in:2:1
+        |
+      2 | -c constraints.txt
+        | ------------------ included here
+        |
+       ::: requirements.txt:2:1
+        |
+      2 | -r sub/requirements.in
+        | ---------------------- included here
+    ");
+
+    Ok(())
+}
+
+/// An environment variable can supply a URL delimiter before a literal credential.
+#[test]
+fn invalid_requirement_version_with_expanded_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("requirements.txt")
+        .write_str("demo==${SOURCE}secret\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .env("SOURCE", "https://example.com/demo.whl?ticket=")
+        .arg("-r")
+        .arg("requirements.txt"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Expected a version specifier. Use `name @ URL` for a direct reference
+       --> requirements.txt:1:5
+    ");
+
+    Ok(())
+}
+
+/// A source window must not expose a credentialed entry separated by a bare carriage return.
+#[test]
+fn invalid_requirements_txt_with_carriage_return_credentials() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("requirements.txt")
+        .write_str("--index-url https://user:password@example.com/simple\rflask==1.0.x\r")?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--offline")
+        .arg("-r")
+        .arg("requirements.txt"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: after parsing `1.0`, found `.x`, which is not part of a valid version
+       --> requirements.txt:2:6
+        |
+      2 | flask==1.0.x
+        |      ^^^^^^^ invalid requirement
+    ");
+
+    Ok(())
+}
+
+/// Use the decoded stdin contents instead of attempting to read the input a second time.
+#[test]
+fn invalid_requirements_txt_from_stdin() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let requirements_txt = context.temp_dir.child("requirements.txt");
+    requirements_txt.write_str("# café\nflask==1.0.x\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("-r")
+        .arg("-")
+        .stdin(File::open(requirements_txt.path())?.into_file()), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: after parsing `1.0`, found `.x`, which is not part of a valid version
+       --> <stdin>:2:6
+        |
+      2 | flask==1.0.x
+        |      ^^^^^^^ invalid requirement
+    ");
+
+    Ok(())
+}
+
+/// Display a remote source location without revealing the requirements URL's credentials.
+#[tokio::test]
+async fn invalid_remote_requirements_txt() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/requirements.txt"))
+        .and(basic_auth("user", "password"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("# café\nflask==1.0.x\n"))
+        .mount(&server)
+        .await;
+
+    let mut requirements_url =
+        uv_redacted::SafeUrl::parse(&format!("{}/requirements.txt", server.uri()))?;
+    let _ = requirements_url.set_username("user");
+    let _ = requirements_url.set_password(Some("password"));
+
+    requirements_url.set_query(Some("private=access-token"));
+    requirements_url.set_fragment(Some("access-token"));
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("-r")
+        .arg(requirements_url.as_str()), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: after parsing `1.0`, found `.x`, which is not part of a valid version
+       --> http://[LOCALHOST]/requirements.txt:2:6
+        |
+      2 | flask==1.0.x
+        |      ^^^^^^^ invalid requirement
+    ");
+
+    context
+        .temp_dir
+        .child("requirements.txt")
+        .write_str(&format!("-r {}\n", requirements_url.as_str()))?;
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("-r")
+        .arg("requirements.txt"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: after parsing `1.0`, found `.x`, which is not part of a valid version
+       --> http://[LOCALHOST]/requirements.txt:2:6
+        |
+      2 | flask==1.0.x
+        |      ^^^^^^^ invalid requirement
+       ::: requirements.txt:1:1
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn invalid_named_requirement_url_marker() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("requirements.txt").write_str(
+        "# source requirements\r\ndemo @ https://example.com/demo-1.0.0-py3-none-any.whl ; python_version\r\n",
+    )?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["-r", "requirements.txt"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Expected a valid marker operator (such as `>=` or `not in`), found ``
+       --> requirements.txt:2:72
+        |
+      2 | demo @ https://example.com/demo-1.0.0-py3-none-any.whl ; python_version
+        |                                                                        ^ invalid requirement
+    ");
+
+    Ok(())
+}
+
+/// Source spans use decoded UTF-8 coordinates, not offsets in the UTF-16 input bytes.
+#[test]
+fn invalid_utf16le_requirements() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("requirements.txt")
+        .write_binary(&utf8_to_utf16_with_bom_le("# café\r\nflask==1.0.x\r\n"))?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("-r")
+        .arg("requirements.txt"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: after parsing `1.0`, found `.x`, which is not part of a valid version
+       --> requirements.txt:2:6
+        |
+      2 | flask==1.0.x
+        |      ^^^^^^^ invalid requirement
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn requirements_include_with_credential_in_comment() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_filtered_missing_file_error();
+    context
+        .temp_dir
+        .child("requirements.txt")
+        .write_str("-r missing.txt # https:user:sentinel-secret@example.com/simple\n")?;
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--offline").arg("-r").arg("requirements.txt"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: failed to read from file `[TEMP_DIR]/missing.txt`: [OS ERROR 2]
+       --> requirements.txt:1:1
+    ");
     Ok(())
 }

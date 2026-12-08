@@ -4887,10 +4887,11 @@ fn error_missing_unnamed_env_var() -> Result<()> {
             .arg("requirements.in"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Couldn't parse requirement in `requirements.in` at position 0
-      cause: Expected package name starting with an alphanumeric character, found `$`
-             ${URL}
-             ^
+    error: Expected package name starting with an alphanumeric character, found `$`
+       --> requirements.in:1:1
+        |
+      1 | ${URL}
+        | ^ invalid requirement
     "
     );
 
@@ -15764,10 +15765,11 @@ fn invalid_extra() -> Result<()> {
         .arg("requirements.in"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Couldn't parse requirement in `requirements.in` at position 0
-      cause: Expected an alphanumeric character starting the extra name, found `_`
-             .[_anyio]
-               ^
+    error: Expected an alphanumeric character starting the extra name, found `_`
+       --> requirements.in:1:3
+        |
+      1 | .[_anyio]
+        |   ^ invalid requirement
     ");
 
     // Sync the `anyio` extra. We should reject it.
@@ -20592,5 +20594,37 @@ fn overrides_preserve_alternative_optional_extras() -> Result<()> {
     Resolved 1 package in [TIME]
     ");
 
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "test-python")]
+fn duplicate_index_noncanonical_credentials() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("requirements.in").write_str(
+        "--index-url https://example.com/simple\r--index-url https:user:sentinel-secret@example.com/simple\r"
+    )?;
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Multiple `--index-url` values provided
+       --> requirements.in:2:1
+    ");
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "test-python")]
+fn duplicate_index_with_tabs_in_credentials() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("requirements.in").write_str(
+        "--index-url https://example.com/simple\n--index-url https://user:sentinel-secret\t@\texample.com/simple\n"
+    )?;
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Multiple `--index-url` values provided
+       --> requirements.in:2:1
+    ");
     Ok(())
 }

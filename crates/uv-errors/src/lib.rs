@@ -1,5 +1,6 @@
 mod diagnostic;
 mod line_wrap;
+mod report;
 mod source;
 
 use std::borrow::Cow;
@@ -12,7 +13,8 @@ use owo_colors::{AnsiColors, DynColor, OwoColorize};
 use diagnostic::write_info;
 pub use diagnostic::{Diagnostic, DiagnosticFn, Info};
 use line_wrap::{get_wrap_width, wrap_text};
-pub use source::{SourceFile, SourceSnippet};
+use report::resolve_error_chain;
+pub use source::{SourceAnnotation, SourceFile, SourceSnippet};
 use source::{SourceLevel, write_snippets};
 
 /// An error that may carry user-facing hints.
@@ -376,11 +378,8 @@ pub fn write_error_chain_with_options<C: DynColor + Copy, W: fmt::Write>(
     } = options;
     let width = get_wrap_width(width_override);
 
-    let main_diagnostic = diagnostic.and_then(|diagnostic| diagnostic(err));
-    let main_msg = main_diagnostic
-        .as_ref()
-        .and_then(|diagnostic| diagnostic.message.as_deref())
-        .map_or_else(|| Cow::Owned(err.to_string()), Cow::Borrowed);
+    let (main, sources) = resolve_error_chain(err, diagnostic);
+    let main_msg = main.message();
     let main_padding = " ".repeat(level.len() + 2);
     let wrapped_main = wrap_text(&main_msg, width, &main_padding, &main_padding, "");
     writeln!(
@@ -390,26 +389,16 @@ pub fn write_error_chain_with_options<C: DynColor + Copy, W: fmt::Write>(
         ":".bold(),
         wrapped_main.trim()
     )?;
-    if let Some(diagnostic) = &main_diagnostic {
-        write_snippets(
-            &mut stream,
-            &diagnostic.snippets,
-            width,
-            SourceLevel::for_error(&level),
-        )?;
-        write_info(&mut stream, &diagnostic.info, width)?;
-    }
+    write_snippets(
+        &mut stream,
+        &main.diagnostic.snippets,
+        width,
+        SourceLevel::for_error(&level),
+    )?;
+    write_info(&mut stream, &main.diagnostic.info, width)?;
 
-    let mut source_override = main_diagnostic.and_then(|diagnostic| diagnostic.source);
-    for source in iter::successors(err.source(), |&err| err.source()) {
-        let source_diagnostic = source_override
-            .take()
-            .map(|diagnostic| *diagnostic)
-            .or_else(|| diagnostic.and_then(|diagnostic| diagnostic(source)));
-        let msg = source_diagnostic
-            .as_ref()
-            .and_then(|diagnostic| diagnostic.message.as_deref())
-            .map_or_else(|| Cow::Owned(source.to_string()), Cow::Borrowed);
+    for source in sources {
+        let msg = source.message();
         // Reserve the display width of the prefix before wrapping the message. Authored lines
         // retain their own indentation beneath it.
         let wrapped = wrap_text(&msg, width.map(|width| width.saturating_sub(9)), "", "", "");
@@ -431,16 +420,13 @@ pub fn write_error_chain_with_options<C: DynColor + Copy, W: fmt::Write>(
                 }
             }
         }
-        if let Some(diagnostic) = &source_diagnostic {
-            write_snippets(
-                &mut stream,
-                &diagnostic.snippets,
-                width,
-                SourceLevel::for_error(&level),
-            )?;
-            write_info(&mut stream, &diagnostic.info, width)?;
-        }
-        source_override = source_diagnostic.and_then(|diagnostic| diagnostic.source);
+        write_snippets(
+            &mut stream,
+            &source.diagnostic.snippets,
+            width,
+            SourceLevel::for_error(&level),
+        )?;
+        write_info(&mut stream, &source.diagnostic.info, width)?;
     }
 
     for hint in hints {
