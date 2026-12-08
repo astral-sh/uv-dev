@@ -24,12 +24,12 @@ use uv_static::{
 };
 
 use uv_cache::{Cache, CacheBucket, CacheEntry, Error as CacheError};
-use uv_client::{BaseClient, RetriableError, fetch_with_url_fallback};
+use uv_client::{BaseClient, RetriableError, WrappedReqwestError, fetch_with_url_fallback};
 use uv_extract::{Error as ExtractError, stream};
 use uv_macros::DebugNoInline;
 use uv_pep440::{Version, VersionSpecifier, VersionSpecifiers};
 use uv_platform::Platform;
-use uv_redacted::SafeUrl;
+use uv_redacted::{ReportUrl, SafeUrl};
 
 /// Binary tools that can be installed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -103,11 +103,11 @@ impl Binary {
                 let suffix = format!("{version}/ruff-{platform}.{}", format.extension());
                 let mirror_base = astral_mirror_base_url(astral_mirror_url);
                 let mirror = format!("{mirror_base}{RUFF_MIRROR_SUFFIX}{suffix}");
-                let mut urls = vec![parse_url(mirror)?];
+                let mut urls = vec![SafeUrl::parse(&mirror)?];
                 // When using the default mirror, also fall back to GitHub.
                 if astral_mirror_url.is_none() {
                     let canonical = format!("{RUFF_GITHUB_URL_PREFIX}{suffix}");
-                    urls.push(parse_url(canonical)?);
+                    urls.push(SafeUrl::parse(&canonical)?);
                 }
                 Ok(urls)
             }
@@ -115,11 +115,11 @@ impl Binary {
                 let suffix = format!("{version}/ty-{platform}.{}", format.extension());
                 let mirror_base = astral_mirror_base_url(astral_mirror_url);
                 let mirror = format!("{mirror_base}{TY_MIRROR_SUFFIX}{suffix}");
-                let mut urls = vec![parse_url(mirror)?];
+                let mut urls = vec![SafeUrl::parse(&mirror)?];
                 // When using the default mirror, also fall back to GitHub.
                 if astral_mirror_url.is_none() {
                     let canonical = format!("{TY_GITHUB_URL_PREFIX}{suffix}");
-                    urls.push(parse_url(canonical)?);
+                    urls.push(SafeUrl::parse(&canonical)?);
                 }
                 Ok(urls)
             }
@@ -128,7 +128,7 @@ impl Binary {
                     "{UV_GITHUB_URL_PREFIX}{version}/uv-{platform}.{}",
                     format.extension()
                 );
-                Ok(vec![parse_url(canonical)?])
+                Ok(vec![SafeUrl::parse(&canonical)?])
             }
         }
     }
@@ -147,11 +147,11 @@ impl Binary {
         let name = self.name();
         let mirror_base = astral_mirror_base_url(astral_mirror_url);
         let mirror = format!("{mirror_base}{VERSIONS_MANIFEST_MIRROR_SUFFIX}/{name}.ndjson");
-        let mut urls = vec![parse_url(mirror)?];
+        let mut urls = vec![SafeUrl::parse(&mirror)?];
         // When using the default mirror, also fall back to the canonical raw GitHub URL.
         if astral_mirror_url.is_none() {
             let canonical = format!("{VERSIONS_MANIFEST_URL}/{name}.ndjson");
-            urls.push(parse_url(canonical)?);
+            urls.push(SafeUrl::parse(&canonical)?);
         }
         Ok(urls)
     }
@@ -174,7 +174,7 @@ impl Binary {
                 if let Some(suffix) = canonical_url.as_str().strip_prefix(RUFF_GITHUB_URL_PREFIX) {
                     let mirror_base = astral_mirror_base_url(astral_mirror_url);
                     let mirror = format!("{mirror_base}{RUFF_MIRROR_SUFFIX}{suffix}");
-                    let mirror_url = parse_url(mirror)?;
+                    let mirror_url = SafeUrl::parse(&mirror)?;
                     if astral_mirror_url.is_some() {
                         return Ok(vec![mirror_url]);
                     }
@@ -186,7 +186,7 @@ impl Binary {
                 if let Some(suffix) = canonical_url.as_str().strip_prefix(TY_GITHUB_URL_PREFIX) {
                     let mirror_base = astral_mirror_base_url(astral_mirror_url);
                     let mirror = format!("{mirror_base}{TY_MIRROR_SUFFIX}{suffix}");
-                    let mirror_url = parse_url(mirror)?;
+                    let mirror_url = SafeUrl::parse(&mirror)?;
                     if astral_mirror_url.is_some() {
                         return Ok(vec![mirror_url]);
                     }
@@ -298,10 +298,6 @@ const VERSIONS_MANIFEST_MIRROR_SUFFIX: &str = "/github/versions/main/v1";
 /// The canonical base URL for the versions manifest.
 const VERSIONS_MANIFEST_URL: &str = "https://raw.githubusercontent.com/astral-sh/versions/main/v1";
 
-fn parse_url(url: String) -> Result<SafeUrl, Error> {
-    SafeUrl::parse(&url).map_err(|source| Error::UrlParse { url, source })
-}
-
 /// Binary version information from the versions manifest.
 #[derive(Debug, Deserialize)]
 struct BinVersionInfo {
@@ -363,24 +359,20 @@ impl ResolvedVersion {
 pub enum Error {
     #[error("Failed to download from: {url}")]
     Download {
-        url: SafeUrl,
+        url: ReportUrl,
         #[source]
-        source: reqwest_middleware::Error,
+        source: WrappedReqwestError,
     },
 
     #[error("Failed to read from: {url}")]
     Stream {
-        url: SafeUrl,
+        url: ReportUrl,
         #[source]
-        source: reqwest::Error,
+        source: WrappedReqwestError,
     },
 
-    #[error("Failed to parse URL: {url}")]
-    UrlParse {
-        url: String,
-        #[source]
-        source: uv_redacted::SafeUrlError,
-    },
+    #[error("Failed to parse binary download URL")]
+    UrlParse(#[from] uv_redacted::SafeUrlError),
 
     #[error("Failed to extract archive")]
     Extract {
@@ -414,9 +406,9 @@ pub enum Error {
 
     #[error("Failed to fetch version manifest from: {url}")]
     ManifestFetch {
-        url: String,
+        url: ReportUrl,
         #[source]
-        source: reqwest_middleware::Error,
+        source: WrappedReqwestError,
     },
 
     #[error("Failed to parse version manifest")]
@@ -551,22 +543,20 @@ async fn fetch_and_find_matching_version(
     manifest_url: SafeUrl,
     client: &BaseClient,
 ) -> Result<ResolvedVersion, Error> {
+    let manifest_error = |source: reqwest_middleware::Error| Error::ManifestFetch {
+        url: manifest_url.to_report_url(),
+        source: WrappedReqwestError::with_retry_context(source),
+    };
     let response = client
         .for_host(&manifest_url)
         .get(manifest_url.clone())
         .send()
         .await
-        .map_err(|source| Error::ManifestFetch {
-            url: manifest_url.to_string(),
-            source,
-        })?;
+        .map_err(manifest_error)?;
 
     let response = response
         .error_for_status()
-        .map_err(|err| Error::ManifestFetch {
-            url: manifest_url.to_string(),
-            source: reqwest_middleware::Error::Reqwest(err),
-        })?;
+        .map_err(|err| manifest_error(err.into()))?;
 
     // Parse a single JSON line and check if it matches the constraints and platform.
     let parse_and_check = |line: &[u8]| -> Result<Option<ResolvedVersion>, Error> {
@@ -589,10 +579,7 @@ async fn fetch_and_find_matching_version(
     let mut buffer = Vec::new();
 
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|err| Error::ManifestFetch {
-            url: manifest_url.to_string(),
-            source: reqwest_middleware::Error::Reqwest(err),
-        })?;
+        let chunk = chunk.map_err(|err| manifest_error(err.into()))?;
         buffer.extend_from_slice(&chunk);
 
         // Process complete lines
@@ -793,15 +780,16 @@ async fn download_and_unpack(
     // Create a temporary directory for extraction
     let temp_dir = tempfile::tempdir_in(cache.bucket(CacheBucket::Binaries))?;
 
+    let download_error = |source: reqwest_middleware::Error| Error::Download {
+        url: download_url.to_report_url(),
+        source: WrappedReqwestError::with_retry_context(source),
+    };
     let response = client
         .for_host(&download_url)
         .get(download_url.clone())
         .send()
         .await
-        .map_err(|err| Error::Download {
-            url: download_url.clone(),
-            source: err,
-        })?;
+        .map_err(download_error)?;
 
     let inner_retries = response
         .extensions()
@@ -809,10 +797,7 @@ async fn download_and_unpack(
         .map(|retries| retries.value());
 
     if let Err(status_error) = response.error_for_status_ref() {
-        let err = Error::Download {
-            url: download_url.clone(),
-            source: reqwest_middleware::Error::from(status_error),
-        };
+        let err = download_error(status_error.into());
         if let Some(retries) = inner_retries {
             return Err(Error::RetriedError {
                 err: Box::new(err),
@@ -836,8 +821,8 @@ async fn download_and_unpack(
         .bytes_stream()
         .map_err(|err| {
             std::io::Error::other(Error::Stream {
-                url: download_url.clone(),
-                source: err,
+                url: download_url.to_report_url(),
+                source: err.into(),
             })
         })
         .into_async_read()
@@ -1354,8 +1339,8 @@ mod tests {
 
         let err = Error::Extract {
             source: ExtractError::Io(io::Error::other(Error::Stream {
-                url,
-                source: reqwest_err,
+                url: url.into_report_url(),
+                source: reqwest_err.into(),
             })),
         };
 
