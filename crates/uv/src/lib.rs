@@ -2138,6 +2138,7 @@ async fn run_inner(
                     globals.python_preference,
                     globals.python_arch,
                     globals.python_downloads,
+                    globals.installer_metadata,
                     globals.concurrency,
                     config_discovery,
                     &cache,
