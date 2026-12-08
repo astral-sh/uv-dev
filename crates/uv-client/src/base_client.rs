@@ -1037,34 +1037,35 @@ fn request_into_redirect(
         })?;
 
     let mut redirect_url = match SafeUrl::parse(location) {
-        Ok(url) => url,
         // Per RFC 7231, URLs should be resolved against the request URL.
-        Err(SafeUrlError::Url(ParseError::RelativeUrlWithoutBase)) => original_req_url.join(location).map_err(|err| {
-            reqwest_middleware::Error::Middleware(anyhow!(
-                "Invalid HTTP {status} 'Location' value `{location}` relative to `{original_req_url}`: {err}"
-            ))
-        })?,
-        Err(err) => {
-            return Err(reqwest_middleware::Error::Middleware(anyhow!(
-                "Invalid HTTP {status} 'Location' value `{location}`: {err}"
-            )));
+        Err(SafeUrlError::Url(ParseError::RelativeUrlWithoutBase)) => {
+            original_req_url.join(location)
         }
-    };
+        parsed => parsed,
+    }
+    .map_err(|err| {
+        reqwest_middleware::Error::Middleware(anyhow!(
+            "Invalid HTTP {status} 'Location' value for `{}`: {err}",
+            original_req_url.to_report_url()
+        ))
+    })?;
     // Per RFC 7231, fragments must be propagated
     if let Some(fragment) = original_req_url.fragment() {
         redirect_url.set_fragment(Some(fragment));
     }
 
-    // Ensure the URL is a valid HTTP URI.
-    if let Err(err) = redirect_url.as_str().parse::<http::Uri>() {
+    if redirect_url.scheme() != "http" && redirect_url.scheme() != "https" {
         return Err(reqwest_middleware::Error::Middleware(anyhow!(
-            "HTTP {status} 'Location' value `{redirect_url}` is not a valid HTTP URI: {err}"
+            "Invalid HTTP {status} 'Location' scheme `{}`: expected https or http",
+            redirect_url.scheme()
         )));
     }
 
-    if redirect_url.scheme() != "http" && redirect_url.scheme() != "https" {
+    // Ensure the URL is a valid HTTP URI.
+    if let Err(err) = redirect_url.as_str().parse::<http::Uri>() {
         return Err(reqwest_middleware::Error::Middleware(anyhow!(
-            "Invalid HTTP {status} 'Location' value `{redirect_url}`: scheme needs to be https or http"
+            "HTTP {status} 'Location' value `{}` is not a valid HTTP URI: {err}",
+            redirect_url.to_report_url()
         )));
     }
 
@@ -1298,6 +1299,32 @@ mod tests {
         let runtime = CacheReadRuntime::new(1);
         runtime.get().spawn_blocking(|| {}).await.unwrap();
         drop(runtime);
+    }
+
+    #[test]
+    fn invalid_redirect_redacts_location() -> Result<()> {
+        for location in [
+            "http://example.org:invalid/?token=private-token",
+            "https://user/name:password@example.org/path?token=private-token",
+            "ftp://example.org/file?token=private-token",
+        ] {
+            let request = Client::new()
+                .get("https://example.org/start?token=private-token")
+                .build()?;
+            let response = Response::from(
+                http::Response::builder()
+                    .status(302)
+                    .header(LOCATION, location)
+                    .body("")?,
+            );
+            let err =
+                request_into_redirect(request, &response, CrossOriginCredentialsPolicy::Secure)
+                    .expect_err("expected an invalid redirect")
+                    .to_string();
+            assert!(err.contains("Location"), "{err}");
+            assert!(!err.contains("private-token"), "{err}");
+        }
+        Ok(())
     }
 
     #[tokio::test]

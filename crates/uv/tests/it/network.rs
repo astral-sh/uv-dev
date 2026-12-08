@@ -300,6 +300,36 @@ async fn invalid_ssl_cert_dir_warns_default_roots_are_disabled() {
     ");
 }
 
+/// A failed response from the redirect target identifies the resource without its access token.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn simple_redirected_content_type() {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/tqdm/"))
+        .respond_with(
+            ResponseTemplate::new(302).insert_header("Location", "/project?ticket=private"),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/project"))
+        .and(query_param("ticket", "private"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw("response", "text/xml"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("tqdm")
+        .arg("--index-url")
+        .arg(server.uri()), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Unsupported `Content-Type` "text/xml" for `http://[LOCALHOST]/project`. Expected JSON or HTML.
+    "#);
+}
+
 /// Check the simple index error message when the server returns HTTP status 500, a retryable error.
 #[tokio::test]
 async fn simple_http_500() {
@@ -318,6 +348,47 @@ async fn simple_http_500() {
     error: Request failed after 3 retries in [TIME]
       cause: Failed to fetch: http://[LOCALHOST]/tqdm/
       cause: HTTP status server error (500 Internal Server Error) for url (http://[LOCALHOST]/tqdm/)
+    ");
+}
+
+/// The uncached OSV batch query reports the retries from the request middleware.
+#[cfg(all(feature = "test-python", feature = "test-pypi"))]
+#[tokio::test]
+async fn audit_query_retries() {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+            [project]
+            name = "project"
+            version = "0.1.0"
+            requires-python = ">=3.12"
+            dependencies = ["iniconfig==2.0.0"]
+        "#})
+        .unwrap();
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/querybatch"))
+        .respond_with_err(connection_reset)
+        .expect(3)
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context
+        .audit()
+        .args(["--preview-features", "audit", "--service-url"])
+        .arg(server.uri())
+        .env(EnvVars::UV_HTTP_RETRIES, "2")
+        .env(EnvVars::UV_INTERNAL__TEST_NO_HTTP_RETRY_DELAY, "true"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    error: Request failed after 2 retries
+      cause: error sending request for url (http://[LOCALHOST]/v1/querybatch)
+      cause: client error (SendRequest)
+      cause: connection closed before message completed
     ");
 }
 
