@@ -3350,6 +3350,22 @@ impl Lock {
             .is_some_and(|&index| self.package(index).id == package.id)
     }
 
+    /// Workspace members that may declare a missing display location for a local dependency.
+    pub fn members_with_unlabeled_file_dependencies(
+        &self,
+    ) -> impl Iterator<Item = (&PackageName, &Path)> {
+        self.workspace_packages().filter_map(|member| {
+            let path = member.id.source.as_source_tree()?;
+            member
+                .all_dependencies()
+                .any(|dependency| {
+                    let package = self.package(dependency.index);
+                    package.needs_file_url() && !self.is_workspace_member(package)
+                })
+                .then_some((member.name(), path))
+        })
+    }
+
     /// Fill missing report locations on a reused lock from declarations that identify
     /// the same file. A path alone cannot distinguish a query from an encoded question
     /// mark in a filename. A declaration in the lock or target can supply that distinction.
@@ -3385,13 +3401,7 @@ impl Lock {
             spec.requirement.source.file_url_reference().is_none()
                 && requirement_key(&spec.requirement).is_some()
         });
-        if !restore_constraints
-            && !self.packages.iter().any(|package| {
-                package.file_url.is_none()
-                    && package.id.source.is_file_source()
-                    && !package.id.source.is_implicit_root()
-            })
-        {
+        if !restore_constraints && !self.packages.iter().any(Package::needs_file_url) {
             return;
         }
         let mut declarations = declarations();
@@ -7340,6 +7350,12 @@ pub struct Package {
 }
 
 impl Package {
+    fn needs_file_url(&self) -> bool {
+        self.file_url.is_none()
+            && self.id.source.is_file_source()
+            && !self.id.source.is_implicit_root()
+    }
+
     /// Restore the declared location for progress while installing from the locked path.
     fn verbatim_url(&self, path: &Path) -> Result<VerbatimUrl, LockError> {
         let url =
