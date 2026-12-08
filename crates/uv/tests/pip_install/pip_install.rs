@@ -13,6 +13,8 @@ use fs_err as fs;
 use fs_err::File;
 #[cfg(unix)]
 use fs_err::os::unix::fs::symlink;
+#[cfg(windows)]
+use fs_err::os::windows::fs::OpenOptionsExt;
 use futures::executor::block_on;
 use indoc::{formatdoc, indoc};
 use insta::{allow_duplicates, assert_snapshot};
@@ -12765,6 +12767,39 @@ fn exact_requested_metadata() -> Result<()> {
     ");
     assert!(!marker.exists());
     assert_eq!(context.read(&record), original);
+    Ok(())
+}
+
+/// If Windows prevents removal of `REQUESTED`, uninstall must still find it in `RECORD`.
+#[cfg(windows)]
+#[test]
+fn locked_requested_marker() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .pip_install()
+        .args(["anyio==4.3.0", "idna==3.6"])
+        .assert()
+        .success();
+
+    let idna = context.site_packages().join("idna-3.6.dist-info");
+    let record = context.read(idna.join("RECORD"));
+    let marker = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1) // FILE_SHARE_READ, without FILE_SHARE_DELETE.
+        .open(idna.join("REQUESTED"))?;
+    context
+        .pip_install()
+        .args(["--exact", "anyio==4.3.0"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "Failed to update `REQUESTED` for idna",
+        ));
+    drop(marker);
+    assert_eq!(context.read(idna.join("RECORD")), record);
+
+    context.pip_uninstall().arg("idna").assert().success();
+    assert!(!idna.exists());
     Ok(())
 }
 

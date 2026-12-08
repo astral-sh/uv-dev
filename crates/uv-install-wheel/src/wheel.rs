@@ -1016,16 +1016,23 @@ pub fn update_requested(dist_info: &Path, requested: bool) -> Result<(), Error> 
         record.push(record_entry(&relative, b""));
     }
 
-    // Replace RECORD atomically, as it may be hardlinked. Write the marker last so a failed
-    // update is retried when comparing the installed marker with the requested state.
+    // Replace `RECORD` atomically, as it may be hardlinked.
     let file = uv_fs::tempfile_in(dist_info)?;
     write_record_entries(file.as_file(), record)?;
     file.as_file().set_permissions(permissions)?;
-    persist_with_retry_sync(file, &record_path)?;
+
+    // Keep the marker in `RECORD` for as long as it exists so uninstall can always find it.
     if requested {
+        persist_with_retry_sync(file, &record_path)?;
         uv_fs::write_atomic_sync(marker, b"")?;
     } else {
-        fs::remove_file(marker)?;
+        fs::remove_file(&marker)?;
+        if let Err(err) = persist_with_retry_sync(file, &record_path) {
+            if let Err(restore_err) = uv_fs::write_atomic_sync(marker, b"") {
+                warn!("Failed to restore `REQUESTED`: {restore_err}");
+            }
+            return Err(err.into());
+        }
     }
     Ok(())
 }
