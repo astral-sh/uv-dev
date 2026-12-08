@@ -943,14 +943,16 @@ async fn do_lock(
             // Print the success message after completing resolution.
             logger.on_complete(lock.len(), start, printer)?;
 
-            if matches!(mode, LockMode::Write(_) | LockMode::DryRun(_))
-                && let Some(origins) = workspace_cache.promoted_origins()
+            if let Some(origins) = workspace_cache.promoted_origins()
                 && let Some(updated) =
                     lock.with_promoted_locations(target.install_path(), &origins, |lock| {
                         target.apply_file_urls(lock, dependency_metadata);
                     })
             {
-                return Ok((LockResult::Updated(lock, updated), None));
+                return Ok((
+                    LockResult::Updated(lock, updated),
+                    Some(LockMismatchReason::DirectoryLocations),
+                ));
             }
             target.apply_file_urls(&mut lock, dependency_metadata);
             Ok((LockResult::Unchanged(lock), None))

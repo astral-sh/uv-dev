@@ -238,6 +238,8 @@ struct PackageDifference<T> {
 impl LockReason {
     fn mismatch(reason: &LockMismatchReason) -> Option<Self> {
         Some(match reason {
+            // Only edits supply new directory declarations when reusing a lock.
+            LockMismatchReason::DirectoryLocations => return None,
             // These options request resolution even for a fresh lockfile.
             LockMismatchReason::Upgrade | LockMismatchReason::Refresh => return None,
             LockMismatchReason::ResolutionMode { locked, requested } => {

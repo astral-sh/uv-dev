@@ -2805,14 +2805,31 @@ fn add_workspace_member_updates_locked_child_url() -> Result<()> {
         .env("MEMBER", member.path())
         .assert()
         .success();
+
+    let pyproject = context.read("pyproject.toml");
+    let lock = context.read("uv.lock");
+    let args = [
+        "--offline",
+        "--no-sync",
+        "--dev",
+        "member @ file://private@host/member",
+    ];
+    uv_snapshot!(context.filters(), context.add().args(args).arg("--locked").env("MEMBER", member.path()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
+      cause: Protected directory locations changed
+
+    hint: To record the protected locations, rerun this command with `--no-locked`.
+    ");
+    assert_eq!(context.read("pyproject.toml"), pyproject);
+    assert_eq!(context.read("uv.lock"), lock);
+
     context
         .add()
-        .args([
-            "--offline",
-            "--no-sync",
-            "--dev",
-            "member @ file://private@host/member",
-        ])
+        .args(args)
+        .arg("--no-locked")
         .env("MEMBER", member.path())
         .assert()
         .success();
@@ -2856,6 +2873,12 @@ fn add_workspace_member_updates_locked_child_url() -> Result<()> {
         requires-dist = [{ name = "leaf", directory = "private@host/member/leaf?query", file-url = "../../************/member/leaf" }]
         "#);
     });
+
+    uv_snapshot!(context.filters(), context.sync().args(["--offline", "--frozen", "--no-build", "--all-packages"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Distribution `leaf==0.1.0 @ directory+file://[TEMP_DIR]/************/member/leaf` can't be installed because it is marked as `--no-build` but has no binary distribution
+    ");
     Ok(())
 }
 
