@@ -537,11 +537,15 @@ struct DirectoryMask {
     components: BTreeMap<OsString, Option<usize>>,
 }
 
-/// Match a label to its source spelling or to the filenames already concealed in it.
+/// Match a label against its declaration, a prior mask, or the resolved path.
 #[derive(Clone, Copy)]
 enum MaskSource<'a> {
     Spelling(&'a str),
     Masked(&'a DirectoryMask),
+    Resolved {
+        path: &'a str,
+        filename: Option<&'a str>,
+    },
 }
 
 impl DirectoryMask {
@@ -737,55 +741,62 @@ impl DirectoryMask {
         }
         let mut ranges = Vec::new();
         let mut start = 0;
-        let file_url = label.starts_with("file:");
         let mut names = match original {
-            Some(MaskSource::Spelling(spelling)) => Some(spelling.split(std::path::is_separator)),
+            Some(MaskSource::Spelling(path) | MaskSource::Resolved { path, .. }) => {
+                Some(path.split(std::path::is_separator))
+            }
             Some(MaskSource::Masked(_)) | None => None,
         };
         for segment in label.split(std::path::is_separator) {
             let name = names.as_mut().and_then(Iterator::next);
             let end = start + segment.len();
-            let concealed = if file_url && let Some(original) = original {
-                let value = if start == 0 {
-                    segment.strip_prefix("file:").unwrap_or(segment)
-                } else {
-                    segment
-                };
-                // An escaped question mark belongs to the name, while a query
-                // can shorten the portion of that name that is still visible.
-                let shown = value.split_once(['?', '#']).map_or(value, |(path, _)| path);
-                let decoded = normalize_url_path(shown);
-                let hidden = match original {
-                    MaskSource::Spelling(_) => name.is_some_and(|name| {
-                        let name = if start == 0 {
-                            name.strip_prefix("file:").unwrap_or(name)
-                        } else {
-                            name
-                        };
+            let last = end == label.len();
+            let concealed = match original {
+                Some(MaskSource::Resolved { path, filename }) => {
+                    // A traversal in the query can remove its shortened filename
+                    // from this position in the resolved path.
+                    let hidden = if !last {
+                        name.is_some_and(|name| self.conceals_original(name, segment))
+                    } else if let Some(name) =
+                        filename.or_else(|| name.filter(|name| Self::matches_mask(name, segment)))
+                    {
+                        self.conceals_original(name, segment)
+                    } else {
+                        // A saved reference omits the query. If the two paths
+                        // diverge, check the filenames still present in the path.
+                        path.split(std::path::is_separator)
+                            .any(|name| self.conceals_original(name, segment))
+                    };
+                    hidden.then_some(0..segment.len())
+                }
+                Some(MaskSource::Spelling(_)) => name.and_then(|name| {
+                    let name = if start == 0 {
+                        name.strip_prefix("file:").unwrap_or(name)
+                    } else {
+                        name
+                    };
+                    Self::concealed_url_part(segment, start == 0, |shown| {
                         normalize_url_path(name)
                             .split(std::path::is_separator)
-                            .zip(decoded.split(std::path::is_separator))
+                            .zip(shown.split(std::path::is_separator))
                             .any(|(name, shown)| self.conceals_original(name, shown))
-                    }),
-                    MaskSource::Masked(previous) => {
-                        // A saved spelling may omit the whole query. Consider only
-                        // names that were already concealed in that spelling.
-                        let filename = decoded
+                    })
+                }),
+                Some(MaskSource::Masked(previous)) if last || segment.contains(['?', '*']) => {
+                    // A saved spelling may omit the whole query. Consider only
+                    // names that were already concealed in that spelling.
+                    Self::concealed_url_part(segment, start == 0, |shown| {
+                        let filename = shown
                             .rsplit(std::path::is_separator)
                             .next()
                             .unwrap_or_default();
-                        (end == label.len() || value.contains(['?', '*']))
-                            && previous.components.keys().any(|name| {
-                                name.to_str()
-                                    .is_some_and(|name| self.conceals_original(name, filename))
-                            })
-                    }
-                };
-                let offset = segment.len() - value.len();
-                hidden.then_some(offset..offset + shown.len())
-            } else {
-                name.filter(|name| self.conceals_original(name, segment))
-                    .map(|_| 0..segment.len())
+                        previous.components.keys().any(|name| {
+                            name.to_str()
+                                .is_some_and(|name| self.conceals_original(name, filename))
+                        })
+                    })
+                }
+                Some(MaskSource::Masked(_)) | None => None,
             };
             if let Some(range) = concealed.or_else(|| self.concealed_part(segment)) {
                 ranges.push(start + range.start..start + range.end);
@@ -793,6 +804,23 @@ impl DirectoryMask {
             start = end + 1;
         }
         ranges
+    }
+
+    /// Match a decoded URL component while masking only its visible spelling.
+    /// An escaped question mark belongs to the filename.
+    fn concealed_url_part(
+        segment: &str,
+        first: bool,
+        hidden: impl FnOnce(&str) -> bool,
+    ) -> Option<std::ops::Range<usize>> {
+        let value = if first {
+            segment.strip_prefix("file:").unwrap_or(segment)
+        } else {
+            segment
+        };
+        let shown = value.split_once(['?', '#']).map_or(value, |(path, _)| path);
+        let offset = segment.len() - value.len();
+        hidden(&normalize_url_path(shown)).then_some(offset..offset + shown.len())
     }
 
     /// Match the physical filename when the displayed component already has
@@ -1359,7 +1387,12 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
             }
             let original = self.url.to_file_path().ok();
             let original = original.as_ref().map(|path| path.to_string_lossy());
-            mask.ranges(&path, original.as_deref().map(MaskSource::Spelling))
+            let filename = self.declared_filename(&path);
+            let source = original.as_deref().map(|path| MaskSource::Resolved {
+                path,
+                filename: filename.as_deref(),
+            });
+            mask.ranges(&path, source)
         });
         let Cow::Owned(masked) = uv_redacted::redact_url_value_with_ranges(&path, ranges) else {
             return None;
@@ -1368,6 +1401,31 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
             SafeUrl::from_file_path(masked)
                 .map_or_else(|()| Self::unknown_location(), SafeUrl::into_report_url),
         )
+    }
+
+    /// Recover the unshortened filename from the declaration. A traversal
+    /// inside its query can remove that component from the operational path.
+    fn declared_filename(&self, location: &str) -> Option<String> {
+        let input = self.source.input();
+        let text = input.text.as_deref()?;
+        let spelling = match input.kind {
+            SourceKind::Declaration => Cow::Borrowed(text),
+            SourceKind::Expanded => expand_env_vars(text),
+            SourceKind::CachedLabel | SourceKind::LockedPath => return None,
+        };
+        let (scheme, source) = split_scheme(&spelling)?;
+        if !scheme.eq_ignore_ascii_case("file") {
+            return None;
+        }
+        let (path, query) = source.split_once('?')?;
+        let name = normalize_url_path(path.rsplit(std::path::is_separator).next()?);
+        let name = name.rsplit(std::path::is_separator).next()?;
+        if name != location.rsplit(std::path::is_separator).next()? {
+            return None;
+        }
+        let query = normalize_url_path(query.split(['/', '#']).next()?);
+        let query = query.split(std::path::is_separator).next()?;
+        Some(format!("{name}?{query}"))
     }
 
     fn resolve_file_url(&self, reference: &str) -> ReportUrl {
@@ -2274,6 +2332,43 @@ mod tests {
         .with_given("file:./tree/private?other/leaf");
         other.inherit_directory_origin(&origin);
         assert_eq!(other.to_string(), "file:./****/private");
+        Ok(())
+    }
+
+    /// A traversal inside the query removes the last component of the report
+    /// location from the resolved path.
+    #[cfg(feature = "non-pep508-extensions")]
+    #[test]
+    fn inherited_location_after_parent_traversal() -> Result<(), VerbatimUrlError> {
+        let cwd = std::env::current_dir().unwrap();
+        let member: VerbatimUrl = Pep508Url::parse_url(
+            "file:./unused?key=value/../tree/private?query/member",
+            Some(&cwd),
+        )?;
+        let origin = member.directory_origin().unwrap();
+        let mut child: VerbatimUrl = Pep508Url::parse_url(
+            "file:./private?query/../tree/private?query/leaf",
+            Some(&cwd),
+        )?;
+        child.inherit_directory_origin(&origin);
+        let mut recorded = VerbatimUrl::from_url(child.to_url())
+            .with_file_url_reference(Some("../../private".to_owned()));
+        recorded.inherit_directory_origin(&origin);
+        for url in [&child, &recorded] {
+            assert_eq!(url.file_url_reference().as_deref(), Some("../../*******"));
+            assert_eq!(
+                url.to_report_url().as_url().to_file_path().unwrap(),
+                cwd.join("*******")
+            );
+        }
+
+        let mut other: VerbatimUrl = Pep508Url::parse_url(
+            "file:./private?other/../tree/private?query/leaf",
+            Some(&cwd),
+        )?;
+        other.inherit_directory_origin(&origin);
+        assert_eq!(other.raw(), child.raw());
+        assert_eq!(other.file_url_reference().as_deref(), Some("../../private"));
         Ok(())
     }
 
