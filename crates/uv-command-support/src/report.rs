@@ -92,14 +92,6 @@ pub enum JsonlOutcome<T> {
 }
 
 impl<T: Serialize> JsonlOutcome<T> {
-    pub fn failed(exit_code: u8, kind: FailureKind, data: Option<T>) -> Self {
-        Self::Failed {
-            exit_code,
-            error: CommandFailure::new(kind),
-            data,
-        }
-    }
-
     pub fn write(
         self,
         printer: Printer,

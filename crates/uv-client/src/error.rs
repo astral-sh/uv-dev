@@ -128,33 +128,43 @@ impl ProblemDetails {
 
 #[derive(Debug)]
 pub struct Error {
-    kind: Box<ErrorKind>,
+    inner: Box<ErrorDetails>,
+}
+
+#[derive(Debug)]
+struct ErrorDetails {
+    kind: ErrorKind,
+    package: Option<PackageName>,
     retries: u32,
     duration: Duration,
 }
 
 impl Display for Error {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        if self.retries > 0 {
+        if self.inner.retries > 0 {
             write!(
                 f,
                 "Request failed after {retries} {subject} in {duration:.1}s",
-                retries = self.retries,
-                subject = if self.retries > 1 { "retries" } else { "retry" },
-                duration = self.duration.as_secs_f32(),
+                retries = self.inner.retries,
+                subject = if self.inner.retries > 1 {
+                    "retries"
+                } else {
+                    "retry"
+                },
+                duration = self.inner.duration.as_secs_f32(),
             )
         } else {
-            Display::fmt(&self.kind, f)
+            Display::fmt(&self.inner.kind, f)
         }
     }
 }
 
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        if self.retries > 0 {
-            Some(&self.kind)
+        if self.inner.retries > 0 {
+            Some(&self.inner.kind)
         } else {
-            self.kind.source()
+            self.inner.kind.source()
         }
     }
 }
@@ -202,35 +212,49 @@ impl Error {
     /// Create a new [`Error`] with the given [`ErrorKind`] and number of retries.
     pub fn new(kind: ErrorKind, retries: u32, duration: Duration) -> Self {
         Self {
-            kind: Box::new(kind),
-            retries,
-            duration,
+            inner: Box::new(ErrorDetails {
+                kind,
+                package: None,
+                retries,
+                duration,
+            }),
         }
     }
 
     /// Return the number of retries that were attempted before this error was returned.
     pub fn retries(&self) -> u32 {
-        self.retries
+        self.inner.retries
     }
 
     /// Return the time taken for network requests, including retries, backoff and jitter,
     /// before this error was returned.
     pub fn duration(&self) -> Duration {
-        self.duration
+        self.inner.duration
     }
 
     /// Convert this error into an [`ErrorKind`].
     pub fn into_kind(self) -> ErrorKind {
-        *self.kind
+        self.inner.kind
     }
 
     /// Return the [`ErrorKind`] of this error.
     pub fn kind(&self) -> &ErrorKind {
-        &self.kind
+        &self.inner.kind
+    }
+
+    /// Attach the package whose registry metadata was being fetched.
+    #[must_use]
+    pub fn with_package(mut self, package: PackageName) -> Self {
+        self.inner.package = Some(package);
+        self
+    }
+
+    pub fn package(&self) -> Option<&PackageName> {
+        self.inner.package.as_ref()
     }
 
     pub(crate) fn with_retries(mut self, retries: u32) -> Self {
-        self.retries = retries;
+        self.inner.retries = retries;
         self
     }
 
@@ -277,12 +301,12 @@ impl Error {
 
     /// Returns `true` if this error corresponds to an offline error.
     pub(crate) fn is_offline(&self) -> bool {
-        matches!(&*self.kind, ErrorKind::Offline(_))
+        matches!(&self.inner.kind, ErrorKind::Offline(_))
     }
 
     /// Returns `true` if this error corresponds to an I/O "not found" error.
     pub(crate) fn is_file_not_exists(&self) -> bool {
-        let ErrorKind::Io(err) = &*self.kind else {
+        let ErrorKind::Io(err) = &self.inner.kind else {
             return false;
         };
         matches!(err.kind(), std::io::ErrorKind::NotFound)
@@ -291,7 +315,7 @@ impl Error {
     /// Returns `true` if this TLS error could be resolved by using system certificate roots.
     fn suggests_system_certs(&self) -> bool {
         matches!(
-            &*self.kind,
+            &self.inner.kind,
             ErrorKind::WrappedReqwestError(_, err) if err.suggests_system_certs()
         )
     }
@@ -302,7 +326,7 @@ impl Error {
         url: &SafeUrl,
         index: Option<&IndexUrl>,
     ) -> bool {
-        match &*self.kind {
+        match &self.inner.kind {
             // The server doesn't support range requests (as reported by the `HEAD` check).
             ErrorKind::AsyncHttpRangeReader(
                 _,
@@ -410,7 +434,7 @@ impl Error {
     /// streaming, like data descriptors.
     pub fn is_http_streaming_unsupported(&self) -> bool {
         matches!(
-            &*self.kind,
+            &self.inner.kind,
             ErrorKind::Zip(_, ZipError::FeatureNotSupported(_))
         )
     }
@@ -431,11 +455,7 @@ impl Hinted for Error {
 
 impl From<ErrorKind> for Error {
     fn from(kind: ErrorKind) -> Self {
-        Self {
-            kind: Box::new(kind),
-            retries: 0,
-            duration: Duration::default(),
-        }
+        Self::new(kind, 0, Duration::default())
     }
 }
 
@@ -591,6 +611,25 @@ impl ErrorKind {
             url,
             WrappedReqwestError::with_problem_details(error.into(), problem_details),
         )
+    }
+}
+
+/// Recover only the server origin of a request, including failures inside a stream reader.
+pub fn request_origin(error: &(dyn std::error::Error + 'static)) -> Option<String> {
+    if let Some(status) = request_cause(error).downcast_ref::<InvalidHttpStatus>() {
+        return Some(status.origin.clone());
+    }
+    match error.downcast_ref::<ErrorKind>() {
+        // The outer URL can be the initial request before a redirect.
+        Some(ErrorKind::WrappedReqwestError(_, err)) => request_origin(err),
+        Some(
+            ErrorKind::BadJson { url, .. }
+            | ErrorKind::BadHtml { url, .. }
+            | ErrorKind::MissingContentType(url)
+            | ErrorKind::InvalidContentTypeHeader(url, _)
+            | ErrorKind::UnsupportedMediaType(url, _),
+        ) => url.as_url().http_origin(),
+        _ => SafeUrl::ref_cast(as_reqwest_error(request_cause(error))?.url()?).http_origin(),
     }
 }
 

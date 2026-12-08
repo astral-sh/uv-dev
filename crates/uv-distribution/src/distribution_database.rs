@@ -1246,6 +1246,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
                 bytes_retrieved = 0;
             }
 
+            let response_url = SafeUrl::ref_cast(response.url()).to_report_url();
             let reader = response
                 .bytes_stream()
                 .map_err(|err| distribution_read_error(err, self.client.unmanaged.read_timeout()))
@@ -1302,14 +1303,20 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
                     //
                     // Observe that we don't return this error; we bind it for handling
                     // below.
-                    Error::ReadWheelResponse(io::Error::new(
-                        io::ErrorKind::UnexpectedEof,
-                        "Range response did not complete the download",
-                    ))
+                    Error::ReadWheelResponse {
+                        url: Box::new(response_url),
+                        source: io::Error::new(
+                            io::ErrorKind::UnexpectedEof,
+                            "Range response did not complete the download",
+                        ),
+                    }
                 }
                 // `copy` can fail on either the HTTP reader or the local file writer.
                 Err(err) => match RequestFailureKind::from_error(&err) {
-                    Some(_) => Error::ReadWheelResponse(err),
+                    Some(_) => Error::ReadWheelResponse {
+                        url: Box::new(response_url),
+                        source: err,
+                    },
                     None => Error::CacheWrite(err),
                 },
             };
