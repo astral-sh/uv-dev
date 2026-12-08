@@ -50,7 +50,7 @@ use memchr::memchr3;
 
 use uv_cache_key::CanonicalUrl;
 use uv_distribution_filename::{
-    DistExtension, SourceDistExtension, SourceDistFilename, WheelFilename,
+    DistExtension, SourceDistExtension, SourceDistFilename, WheelFilename, WheelSource,
 };
 use uv_fs::normalize_absolute_path;
 use uv_git_types::GitUrl;
@@ -292,7 +292,7 @@ pub struct DirectUrlBuiltDist {
 }
 
 /// A built distribution (wheel) that exists in a local directory.
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 pub struct PathBuiltDist {
     pub filename: WheelFilename,
     /// The absolute path to the wheel which we use for installing.
@@ -750,6 +750,16 @@ impl<'a> From<&'a BuiltDist> for DistRef<'a> {
 }
 
 impl BuiltDist {
+    /// The selected wheel and its source for diagnostics.
+    pub fn wheel_source(&self) -> WheelSource<'_> {
+        match self {
+            Self::Path(wheel) => wheel.wheel_source(),
+            Self::Registry(_) | Self::GitPath(_) | Self::DirectUrl(_) => {
+                self.wheel_filename().into()
+            }
+        }
+    }
+
     /// Return the filename of the selected wheel.
     pub fn wheel_filename(&self) -> &WheelFilename {
         match self {
@@ -907,6 +917,14 @@ impl DirectUrlBuiltDist {
 }
 
 impl PathBuiltDist {
+    /// The filename with its declared location for diagnostics.
+    pub fn wheel_source(&self) -> WheelSource<'_> {
+        WheelSource::new(
+            &self.filename,
+            protected_wheel_source(&self.install_path, &self.url),
+        )
+    }
+
     /// Return the [`ParsedUrl`] for the distribution.
     pub fn to_parsed_url(&self) -> ParsedUrl {
         ParsedUrl::Path(ParsedPathUrl::from_source(

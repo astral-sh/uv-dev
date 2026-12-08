@@ -12876,6 +12876,63 @@ fn missing_explicit_source_tree_log() {
     ");
 }
 
+/// Supplied dependency metadata lets uv proceed directly to extracting a local wheel.
+#[test]
+fn local_wheel_extraction_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("private@example.org/demo-1.0-py3-none-any.whl")
+        .write_binary(b"broken archive")?;
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("[[dependency-metadata]]\nname = 'demo'\nversion = '1.0'\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("file://private@example.org/demo-1.0-py3-none-any.whl")
+        .arg("--config-file")
+        .arg("uv.toml"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to read `demo @ file://*******@example.org/demo-1.0-py3-none-any.whl`
+      cause: Failed to extract archive: file://*******@example.org/demo-1.0-py3-none-any.whl
+      cause: Invalid zip file structure
+      cause: unable to locate the end of central directory record
+    ");
+
+    Ok(())
+}
+
+/// A query that includes a slash can supply the entire filename of a local wheel.
+#[cfg(unix)]
+#[test]
+fn local_wheel_metadata_filename_in_query() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let mut wheel = ZipFileWriter::new(Vec::new());
+    let metadata = ZipEntryBuilder::new(
+        "demo-1.0.dist-info/METADATA".to_owned().into(),
+        Compression::Stored,
+    );
+    block_on(wheel.write_entry_whole(metadata, b"Metadata-Version: 2.3\nVersion: 1.0\n"))?;
+    context
+        .temp_dir
+        .child("example.org/?sig=/demo-1.0-1private-py3-none-any.whl")
+        .write_binary(&block_on(wheel.close())?)?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("demo @ file://example.org/?sig=/demo-1.0-1private-py3-none-any.whl"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to read `demo @ file://example.org/`
+      cause: Couldn't parse metadata from `demo @ file://example.org/`
+      cause: Metadata field Name not found
+    ");
+
+    Ok(())
+}
+
 #[test]
 fn missing_subdirectory_url() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_filtered_http_retries();

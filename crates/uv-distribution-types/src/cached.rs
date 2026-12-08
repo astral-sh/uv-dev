@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use uv_cache_info::CacheInfo;
-use uv_distribution_filename::WheelFilename;
+use uv_distribution_filename::{WheelFilename, WheelSource};
 use uv_normalize::PackageName;
 use uv_pypi_types::{HashDigest, HashDigests, VerbatimParsedUrl};
 
@@ -37,6 +37,18 @@ pub struct CachedDirectUrlDist {
     pub hashes: HashDigests,
     pub cache_info: CacheInfo,
     pub build_info: Option<BuildInfo>,
+}
+
+impl CachedDirectUrlDist {
+    /// The cached wheel and its source for diagnostics.
+    pub fn wheel_source(&self) -> WheelSource<'_> {
+        let declaration = if let ParsedUrl::Path(path) = &self.url.parsed_url {
+            crate::protected_wheel_source(&path.install_path, &self.url.verbatim)
+        } else {
+            None
+        };
+        WheelSource::new(&self.filename, declaration)
+    }
 }
 
 impl CachedDist {
