@@ -196,6 +196,20 @@ impl RequirementScope {
 }
 
 impl Requirement {
+    /// Lower the file URL declarations in a set of PEP 508 requirements.
+    pub(crate) fn file_requirements<'a>(
+        requirements: impl Iterator<Item = Cow<'a, uv_pep508::Requirement<VerbatimParsedUrl>>>,
+    ) -> impl Iterator<Item = Self> {
+        requirements
+            .filter(|requirement| {
+                let Some(VersionOrUrl::Url(url)) = &requirement.version_or_url else {
+                    return false;
+                };
+                url.verbatim.scheme() == "file"
+            })
+            .map(|requirement| Self::from(requirement.into_owned()))
+    }
+
     /// Returns whether the markers apply for the given environment.
     ///
     /// When `env` is `None`, this specifically evaluates all marker
