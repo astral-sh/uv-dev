@@ -3,6 +3,54 @@ use uv_static::EnvVars;
 use uv_test::uv_snapshot;
 
 #[test]
+fn index_argument_error_redacts_invalid_value() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.command().args([
+        "pip", "compile", "-", "--default-index",
+        "https://user:password@example.invalid:bad/simple?sig=signature"
+    ]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: invalid value '****' for '--default-index <DEFAULT_INDEX>': invalid port number
+
+    For more information, try '--help'.
+    ");
+}
+
+/// A misspelled scheme falls back to a path. On Unix, traversing above the
+/// root directory produces a normalization error containing the entire path.
+#[cfg(unix)]
+#[test]
+fn index_argument_path_error_redacts_invalid_value() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.command().current_dir("/").args([
+        "pip", "compile", "-", "--index-url",
+        "htps://user:password@example.invalid/../../.."
+    ]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: invalid value '****' for '--index-url <INDEX_URL>': index path could not be normalized
+
+    For more information, try '--help'.
+    ");
+}
+
+/// Whitespace in a URL can turn part of a credential into a rejected index name.
+#[test]
+fn index_environment_error_redacts_all_values() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.command().args(["pip", "compile", "-"]).env(
+        EnvVars::UV_INDEX, "https://user:password@example.invalid https://example.invalid/simple?authorization=Bearer token&v=1"
+    ), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: invalid value '****' for '--index <INDEX>': Index names may only contain letters, digits, hyphens, underscores, and periods, but found unsupported character (`&`)
+
+    For more information, try '--help'.
+    ");
+}
+
+#[test]
 fn cert_is_limited_to_pip() {
     let context = uv_test::test_context_with_versions!(&[]);
 
