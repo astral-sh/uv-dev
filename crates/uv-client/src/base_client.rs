@@ -37,6 +37,7 @@ use uv_threads::min_stack_size;
 use uv_version::version;
 use uv_warnings::warn_user_once_with_chain;
 
+use crate::error::WrappedReqwestError;
 use crate::linehaul::LineHaul;
 use crate::middleware::{AzureStorageMiddleware, OfflineMiddleware, StatusCodeMiddleware};
 use crate::tls::{Certificates, read_identity};
@@ -911,11 +912,16 @@ impl RedirectClientWithMiddleware {
 
     /// Executes a request, applying the redirect policy.
     async fn execute(&self, req: Request) -> reqwest_middleware::Result<Response> {
-        match self.redirect_policy {
+        let mut result = match self.redirect_policy {
             RedirectPolicy::BypassMiddleware => self.client.execute(req).await,
             RedirectPolicy::RetriggerMiddleware => self.execute_with_redirect_handling(req).await,
             RedirectPolicy::NoRedirect => self.client.execute(req).await,
+        };
+        // A redirect can attach a signed destination to an error inside the retry middleware.
+        if let Err(error) = &mut result {
+            WrappedReqwestError::redact_error_url(error);
         }
+        result
     }
 
     /// Executes a request. If the response is a redirect (one of HTTP 301, 302, 303, 307, or 308), the
@@ -1176,7 +1182,11 @@ impl<'a> RequestBuilder<'a> {
 
     /// Build a `Request`.
     pub fn build(self) -> reqwest::Result<Request> {
-        self.builder.build()
+        let mut request = self.builder.build();
+        if let Err(error) = &mut request {
+            WrappedReqwestError::redact_reqwest_url(error);
+        }
+        request
     }
 
     /// Constructs the Request and sends it to the target URL, returning a
