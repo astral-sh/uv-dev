@@ -13937,13 +13937,14 @@ fn direct_build_diagnostics_for_protected_directory() -> Result<()> {
 
     module.touch()?;
     let link = directory.child("src/demo/broken");
-    fs_err::os::unix::fs::symlink("missing", &link)?;
+    // The symlink has metadata, but reading its target as a file fails.
+    fs_err::os::unix::fs::symlink("..", &link)?;
     uv_snapshot!(context.filters(), &mut install, @"
     exit_code: 2 (failure)
     ----- stderr -----
     error: Failed to build `demo @ file://user:******@example.org/demo`
       cause: Failed to read `src/demo/broken`
-      cause: No such file or directory (os error 2)
+      cause: Is a directory (os error 21)
     ");
     fs_err::remove_file(&link)?;
 
