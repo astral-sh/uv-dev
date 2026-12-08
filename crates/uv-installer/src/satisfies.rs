@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::fmt::Debug;
+use std::path::Path;
 
 use same_file::is_same_file;
 use tracing::{debug, trace};
@@ -35,6 +36,16 @@ pub(crate) enum RequirementSatisfaction {
     Satisfied,
     OutOfDate,
     CacheInvalid,
+}
+
+/// Compare explicit source roots in the form used when reading a lockfile. A portable
+/// path serializes the empty path as `.`, then deserializes `.` as an empty path.
+fn locked_subdirectory(path: &Path) -> &Path {
+    if path == Path::new(".") {
+        Path::new("")
+    } else {
+        path
+    }
 }
 
 impl RequirementSatisfaction {
@@ -138,7 +149,9 @@ impl RequirementSatisfaction {
                     return Self::Mismatch;
                 }
 
-                if requested_subdirectory != installed_subdirectory {
+                if requested_subdirectory.as_deref().map(locked_subdirectory)
+                    != installed_subdirectory.as_deref().map(locked_subdirectory)
+                {
                     return Self::Mismatch;
                 }
 
@@ -200,7 +213,9 @@ impl RequirementSatisfaction {
                 };
                 let installed_url = installed_vcs.url();
 
-                if requested_subdirectory != installed_subdirectory {
+                if requested_subdirectory.as_deref().map(locked_subdirectory)
+                    != installed_subdirectory.as_deref().map(locked_subdirectory)
+                {
                     debug!(
                         "Subdirectory mismatch: {:?} vs. {:?}",
                         installed_subdirectory, requested_subdirectory
