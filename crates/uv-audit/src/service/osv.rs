@@ -24,7 +24,7 @@ use uv_configuration::Concurrency;
 use uv_normalize::PackageName;
 use uv_pep440::Version;
 use uv_redacted::policy::Raw;
-use uv_redacted::{SafeUrl, SafeUrlError};
+use uv_redacted::{ReportUrl, SafeUrl, SafeUrlError};
 
 pub static API_BASE: LazyLock<SafeUrl> = LazyLock::new(|| {
     SafeUrl::parse("https://api.osv.dev/").expect("embedded OSV URL is a valid URL")
@@ -48,6 +48,15 @@ pub enum Error {
         id: String,
         #[source]
         err: reqwest_middleware::Error,
+    },
+    /// The response must include one result for each query in the batch.
+    #[error(
+        "Invalid result count from OSV at {url} (expected {query_count}, received {result_count})"
+    )]
+    InvalidBatchResponse {
+        url: ReportUrl,
+        query_count: usize,
+        result_count: usize,
     },
     /// An error when OSV returns an invalid vulnerability record.
     #[error("OSV returned a malformed vulnerability record for `{id}`")]
@@ -349,7 +358,7 @@ impl Osv {
 
                 // NOTE: we need `uncached` here to access the underlying
                 // client for our POST request.
-                let batch_response: QueryBatchResponse = self
+                let response = self
                     .client
                     .uncached()
                     .for_host(&url)
@@ -359,10 +368,20 @@ impl Osv {
                     .send()
                     .await?
                     .error_for_status()
-                    .map_err(reqwest_middleware::Error::Reqwest)?
+                    .map_err(reqwest_middleware::Error::Reqwest)?;
+                let response_url = SafeUrl::from_url(response.url().clone());
+                let batch_response: QueryBatchResponse = response
                     .json()
                     .await
                     .map_err(reqwest_middleware::Error::Reqwest)?;
+
+                if batch_response.results.len() != pending_batch.len() {
+                    return Err(Error::InvalidBatchResponse {
+                        url: response_url.into_report_url(),
+                        query_count: pending_batch.len(),
+                        result_count: batch_response.results.len(),
+                    });
+                }
 
                 for ((dep, _), batch_result) in
                     pending_batch.iter().zip(batch_response.results.iter())
