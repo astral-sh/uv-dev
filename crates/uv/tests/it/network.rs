@@ -20,9 +20,7 @@ use insta::{allow_duplicates, assert_snapshot};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tokio_stream::wrappers::ReceiverStream;
-use wiremock::matchers::{any, method};
-#[cfg(feature = "test-python")]
-use wiremock::matchers::{path, query_param};
+use wiremock::matchers::{any, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 #[cfg(feature = "test-pypi")]
@@ -1252,6 +1250,67 @@ async fn sync_jsonl_invalid_content_encoding() -> Result<()> {
       cause: request or response body error
       cause: Invalid gzip header
     "#);
+    Ok(())
+}
+
+/// A malformed mirror URL can contain credentials even when the parser rejects it.
+#[test]
+fn format_invalid_mirror_url() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context
+        .format()
+        .args(["--version", "latest", "--show-version"])
+        .env("UV_ASTRAL_MIRROR_URL", "https://token@example.org:bad?ticket=private"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    warning: `uv format` is experimental and may change without warning. Pass `--preview-features format-command` to disable this warning.
+    error: Failed to find latest ruff version
+      cause: Failed to parse binary download URL
+      cause: invalid port number
+    ");
+}
+
+/// Download failures must omit signed URL parameters from both retry logs and the error chain.
+#[tokio::test]
+async fn format_binary_download_redacts_url() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]).with_http_retries("0");
+    let server = MockServer::start().await;
+    let manifest = json!({
+        "version": "1.0.0",
+        "date": "2025-01-01T00:00:00Z",
+        "artifacts": [{
+            "platform": uv_platform::Platform::from_env()?.as_cargo_dist_triple(),
+            "url": format!("{}/ruff.tar.gz?ticket=private", server.uri()),
+            "archive_format": "tar.gz",
+        }],
+    });
+    Mock::given(path("/github/versions/main/v1/ruff.ndjson"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(manifest.to_string()))
+        .mount(&server)
+        .await;
+    Mock::given(path("/ruff.tar.gz"))
+        .and(query_param("ticket", "private"))
+        .respond_with_err(connection_reset)
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context
+        .format()
+        .args(["--version", "latest", "--show-version"])
+        .env("UV_ASTRAL_MIRROR_URL", server.uri())
+        .env(EnvVars::RUST_LOG, "uv_client::retry=trace"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    warning: `uv format` is experimental and may change without warning. Pass `--preview-features format-command` to disable this warning.
+    ruff 1.0.0
+    TRACE Considering retry of request for `http://[LOCALHOST]/ruff.tar.gz`
+    TRACE Transient nested reqwest error
+    error: Failed to install ruff 1.0.0
+      cause: Failed to download from: http://[LOCALHOST]/ruff.tar.gz
+      cause: error sending request for url (http://[LOCALHOST]/ruff.tar.gz)
+      cause: client error (SendRequest)
+      cause: connection closed before message completed
+    ");
     Ok(())
 }
 

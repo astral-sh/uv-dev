@@ -237,10 +237,8 @@ fn retryable_on_request_failure_inner(
             url = SafeUrl::ref_cast(url).to_report_url()
         );
     } else if let Some(url) = request_error_url(err) {
-        trace!(
-            "Considering retry of error: {}",
-            redact_request_url(url, &err.to_string())
-        );
+        // The outer error can retain a different URL from the request that failed.
+        trace!("Considering retry of request for `{}`", url.to_report_url());
     }
 
     let mut has_known_error = false;

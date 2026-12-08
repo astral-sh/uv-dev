@@ -19,7 +19,7 @@ use uv_client::{BaseClientBuilder, RetriableError, WrappedReqwestError, fetch_wi
 use uv_command_support::{ExitStatus, Printer};
 use uv_fs::Simplified;
 use uv_pep440::{Version as Pep440Version, VersionSpecifier, VersionSpecifiers};
-use uv_redacted::SafeUrl;
+use uv_redacted::{ReportUrl, SafeUrl};
 use uv_static::{
     EnvVars, astral_mirror_base_url, astral_mirror_url_from_env, custom_astral_mirror_url,
 };
@@ -410,15 +410,12 @@ fn official_installer_urls_with_mirror(
     let mirror_prefix = effective_uv_mirror_prefix(astral_mirror_url);
     let mirror = format!("{mirror_prefix}{version}/{filename}");
 
-    let mut urls =
-        vec![SafeUrl::parse(&mirror).with_context(|| format!("Failed to parse `{mirror}`"))?];
+    let mut urls = vec![SafeUrl::parse(&mirror).context("Failed to parse installer mirror URL")?];
 
     // When using the default mirror, also fall back to the canonical GitHub URL.
     if astral_mirror_url.is_none() {
         let canonical = format!("{UV_GITHUB_RELEASES_DOWNLOAD_PREFIX}{version}/{filename}");
-        urls.push(
-            SafeUrl::parse(&canonical).with_context(|| format!("Failed to parse `{canonical}`"))?,
-        );
+        urls.push(SafeUrl::parse(&canonical).context("Failed to parse installer URL")?);
     }
     Ok(urls)
 }
@@ -448,7 +445,7 @@ async fn download_installer_from_urls(
             .send()
             .await
             .map_err(|source| InstallerDownloadError::Download {
-                url: url.clone(),
+                url: url.to_report_url(),
                 source: source.into(),
             })?;
 
@@ -456,7 +453,7 @@ async fn download_installer_from_urls(
             response
                 .error_for_status()
                 .map_err(|source| InstallerDownloadError::Download {
-                    url: url.clone(),
+                    url: url.to_report_url(),
                     source: source.into(),
                 })?;
 
@@ -464,7 +461,7 @@ async fn download_installer_from_urls(
             .bytes()
             .await
             .map_err(|source| InstallerDownloadError::Download {
-                url,
+                url: url.into_report_url(),
                 source: source.into(),
             })?;
 
@@ -744,7 +741,7 @@ const fn default_modify_path() -> bool {
 enum InstallerDownloadError {
     #[error("Failed to download installer from: {url}")]
     Download {
-        url: SafeUrl,
+        url: ReportUrl,
         #[source]
         source: WrappedReqwestError,
     },
@@ -1023,6 +1020,19 @@ mod tests {
     }
 
     #[test]
+    fn test_invalid_installer_mirror_url() {
+        let err = official_installer_urls_with_mirror(
+            &Pep440Version::new([1, 2, 3]),
+            Some("https://token@example.org:bad?ticket=private"),
+        )
+        .expect_err("invalid mirror port");
+        assert_eq!(
+            format!("{err:#}"),
+            "Failed to parse installer mirror URL: invalid port number"
+        );
+    }
+
+    #[test]
     fn test_official_installer_urls_empty_astral_mirror_uses_default() {
         let default_urls =
             official_installer_urls_with_mirror(&Pep440Version::new([1, 2, 3]), None).unwrap();
@@ -1073,6 +1083,32 @@ mod tests {
             Some("token")
         );
         assert_eq!(installer_download_github_token(&github, None), None);
+    }
+
+    #[tokio::test]
+    async fn test_download_installer_error_redacts_query() {
+        let (mut url, _requests, shutdown_tx, handle) = spawn_http_server(not_found_response());
+        let location = url.to_string();
+        url.set_query(Some("ticket=private"));
+        let temp_dir = TempDir::new().unwrap();
+
+        let err = download_installer_from_urls(
+            &[url],
+            &temp_dir.path().join("installer.sh"),
+            BaseClientBuilder::default(),
+            None,
+        )
+        .await
+        .expect_err("installer is unavailable");
+        let _ = shutdown_tx.send(());
+        handle.join().unwrap();
+
+        assert_eq!(
+            format!("{err:#}"),
+            format!(
+                "Failed to download installer from: {location}: HTTP status client error (404 Not Found) for url ({location})"
+            )
+        );
     }
 
     #[tokio::test]
