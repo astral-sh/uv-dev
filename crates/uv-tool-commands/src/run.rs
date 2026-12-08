@@ -318,7 +318,7 @@ pub async fn run(
 
     let explicit_from = from.is_some();
     let (from, environment) = match result {
-        Ok(resolution) => resolution,
+        Ok((from, environment)) => (from, environment.select()),
         Err(
             err @ (ToolError::Resolve(_)
             | ToolError::Environment(
@@ -834,7 +834,7 @@ async fn get_or_create_environment(
         install_mirrors.python_downloads_json_url.as_deref(),
     )
     .await?
-    .into_interpreter();
+    .into_candidate();
 
     let build_constraints = Constraints::from_specifications(
         operations::read_constraints(build_constraints, client_builder).await?,

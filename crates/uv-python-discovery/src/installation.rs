@@ -448,8 +448,13 @@ impl PythonInstallation {
         &self.interpreter
     }
 
-    /// Consume the [`PythonInstallation`] and return the [`Interpreter`].
+    /// Select this installation for use and report interpreter diagnostics.
     pub fn into_interpreter(self) -> Interpreter {
+        Interpreter::select(self.interpreter)
+    }
+
+    /// Take an interpreter that may still be replaced during tool resolution.
+    pub fn into_candidate(self) -> Interpreter {
         self.interpreter
     }
 

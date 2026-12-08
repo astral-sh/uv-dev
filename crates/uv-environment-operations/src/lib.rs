@@ -311,7 +311,7 @@ fn discover_project_environment(
     }
 
     match compatibility {
-        Ok(()) => Ok(Some(environment)),
+        Ok(()) => {}
         Err(err) if matches!(policy, ProjectEnvironmentPolicy::Preserve) => {
             if centralized {
                 let root = environment.root();
@@ -328,13 +328,14 @@ fn discover_project_environment(
                     environment.root().user_display().cyan(),
                 );
             }
-            Ok(Some(environment))
         }
         Err(err) => {
             debug!("{err}");
-            Ok(None)
+            return Ok(None);
         }
     }
+
+    Ok(Some(environment.select()))
 }
 
 /// Return whether to use centralized project environments for this invocation.
@@ -828,7 +829,7 @@ impl ProjectInterpreter {
 
         let managed = python.source().is_managed();
         let implementation = python.implementation();
-        let interpreter = python.into_interpreter();
+        let interpreter = python.interpreter();
 
         if managed {
             writeln!(
@@ -849,7 +850,7 @@ impl ProjectInterpreter {
             )?;
         }
 
-        Ok(Self::Interpreter(project_python.validate(interpreter)?))
+        Ok(Self::Interpreter(project_python.validate(python)?))
     }
 
     /// Convert the [`ProjectInterpreter`] into an [`Interpreter`].

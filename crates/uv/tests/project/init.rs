@@ -2693,7 +2693,7 @@ fn init_requires_python_version() -> Result<()> {
 /// specifiers verbatim.
 #[test]
 fn init_requires_python_specifiers() -> Result<()> {
-    let context = uv_test::test_context_with_versions!(&["3.9", "3.12"]);
+    let context = uv_test::test_context_with_versions!(&["3.11", "3.12"]);
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(indoc! {
@@ -2709,7 +2709,7 @@ fn init_requires_python_specifiers() -> Result<()> {
     })?;
 
     let child = context.temp_dir.join("foo");
-    uv_snapshot!(context.filters(), context.init().arg(&child).arg("--python").arg("==3.9.*"), @"
+    uv_snapshot!(context.filters(), context.init().arg(&child).arg("--python").arg("==3.11.*"), @"
     exit_code: 0 (success)
     ----- stderr -----
     Adding `foo` as member of workspace `[TEMP_DIR]/`
@@ -2727,7 +2727,7 @@ fn init_requires_python_specifiers() -> Result<()> {
         version = "0.1.0"
         description = "Add your description here"
         readme = "README.md"
-        requires-python = "==3.9.*"
+        requires-python = "==3.11.*"
         dependencies = []
 
         [project.scripts]
@@ -2745,7 +2745,7 @@ fn init_requires_python_specifiers() -> Result<()> {
         filters => context.filters(),
     }, {
         assert_snapshot!(
-            python_version, @"3.9"
+            python_version, @"3.11"
         );
     });
 
@@ -2901,7 +2901,7 @@ fn init_unusable_redirect_environment() -> Result<()> {
 /// Run `uv init`, it should ignore the Python version from a parent `.venv`
 #[test]
 fn init_existing_environment_parent() {
-    let context = uv_test::test_context_with_versions!(&["3.9", "3.12"]);
+    let context = uv_test::test_context_with_versions!(&["3.11", "3.12"]);
 
     // Create a new virtual environment in the parent directory
     uv_snapshot!(context.filters(), context.venv().arg("--python").arg("3.12"), @"
@@ -2931,7 +2931,7 @@ fn init_existing_environment_parent() {
         version = "0.1.0"
         description = "Add your description here"
         readme = "README.md"
-        requires-python = ">=3.9"
+        requires-python = ">=3.11"
         dependencies = []
 
         [project.scripts]

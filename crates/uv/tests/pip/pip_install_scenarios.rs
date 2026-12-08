@@ -4119,6 +4119,7 @@ fn python_greater_than_current_backtrack_many() {
         , @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: CPython 3.9.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -4159,6 +4160,7 @@ fn python_greater_than_current_backtrack() {
         , @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: CPython 3.9.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -4198,6 +4200,7 @@ fn python_greater_than_current_excluded() {
         , @"
     exit_code: 1 (failure)
     ----- stderr -----
+    warning: CPython 3.9.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     error: No solution found when resolving dependencies
       cause: Because the current Python version (3.9.[X]) does not satisfy Python>=3.10 and a==2.0.0 depends on Python>=3.10, we can conclude that a==2.0.0 cannot be used.
              And because only the following versions of a are available:
@@ -4266,6 +4269,7 @@ fn python_greater_than_current_many() {
         , @"
     exit_code: 1 (failure)
     ----- stderr -----
+    warning: CPython 3.9.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     error: No solution found when resolving dependencies
       cause: Because there is no version of a==1.0.0 and you require a==1.0.0, we can conclude that your requirements are unsatisfiable.
     ");
@@ -4297,6 +4301,7 @@ fn python_greater_than_current_patch() {
         , @"
     exit_code: 1 (failure)
     ----- stderr -----
+    warning: CPython 3.13.0 may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.13.18 or check for a backport.
     error: No solution found when resolving dependencies
       cause: Because the current Python version (3.13) does not satisfy Python>=3.13.2 and a==1.0.0 depends on Python>=3.13.2, we can conclude that a==1.0.0 cannot be used.
              And because you require a==1.0.0, we can conclude that your requirements are unsatisfiable.
@@ -4328,6 +4333,7 @@ fn python_greater_than_current() {
         , @"
     exit_code: 1 (failure)
     ----- stderr -----
+    warning: CPython 3.9.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     error: No solution found when resolving dependencies
       cause: Because the current Python version (3.9.[X]) does not satisfy Python>=3.10 and a==1.0.0 depends on Python>=3.10, we can conclude that a==1.0.0 cannot be used.
              And because you require a==1.0.0, we can conclude that your requirements are unsatisfiable.
@@ -4359,6 +4365,7 @@ fn python_less_than_current() {
         , @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: CPython 3.9.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]

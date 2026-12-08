@@ -103,22 +103,19 @@ pub async fn find(
         )
         .await?;
 
+    let interpreter = python.into_interpreter();
     // Warn if the discovered Python version is incompatible with the current workspace
-    if let Err(err) = project_python.check(python.interpreter()) {
+    if let Err(err) = project_python.check(&interpreter) {
         warn_user!("{err}");
     }
 
     if show_version {
-        writeln!(
-            printer.stdout(),
-            "{}",
-            python.interpreter().python_version()
-        )?;
+        writeln!(printer.stdout(), "{}", interpreter.python_version())?;
     } else {
         let path = if resolve_links {
-            dunce::canonicalize(python.interpreter().sys_executable())?
+            dunce::canonicalize(interpreter.sys_executable())?
         } else {
-            std::path::absolute(python.interpreter().sys_executable())?
+            std::path::absolute(interpreter.sys_executable())?
         };
         writeln!(printer.stdout(), "{}", path.simplified_display())?;
     }

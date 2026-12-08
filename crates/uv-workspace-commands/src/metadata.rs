@@ -24,6 +24,7 @@ use uv_preview::{Preview, PreviewFeature};
 use uv_python_discovery::ConfigDiscovery;
 use uv_python_discovery::ProjectPythonRequest;
 use uv_python_discovery::ScriptInterpreter;
+use uv_python_interpreter::PythonEnvironment;
 use uv_python_types::{PythonArchitecture, PythonDownloads, PythonPreference, PythonRequest};
 use uv_resolve_operations::loggers::DefaultResolveLogger;
 use uv_scripts::Pep723Script;
@@ -287,6 +288,7 @@ pub async fn metadata(
                 ProjectInterpreter::discover_existing(workspace.root(), active, cache)?
             }
         }
+        .map(PythonEnvironment::select)
     };
 
     if let Some(environment) = environment {

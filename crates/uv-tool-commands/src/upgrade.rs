@@ -118,7 +118,7 @@ pub async fn upgrade(
                 install_mirrors.python_downloads_json_url.as_deref(),
             )
             .await?
-            .into_interpreter(),
+            .into_candidate(),
         )
     } else {
         None
@@ -384,12 +384,13 @@ async fn upgrade_tool(
     // requested tool.
     let requested_interpreter =
         interpreter.filter(|interpreter| !environment.environment().uses(interpreter));
+    let target_interpreter = Interpreter::select(
+        requested_interpreter.unwrap_or_else(|| environment.environment().interpreter()),
+    );
     let tool_dir = installed_tools.tool_dir(name);
     // TODO(zanieb): When updating an existing environment, build it in the cache directory then
     // copy it into the tool directory.
     let (environment, outcome, tool_lock) = if tool_locks {
-        let target_interpreter =
-            requested_interpreter.unwrap_or_else(|| environment.environment().interpreter());
         let site_packages = SitePackages::from_environment(environment.environment())?;
         let universal_resolution = resolve_environment(
             tool_environment_spec(spec, None, Some(&site_packages)),

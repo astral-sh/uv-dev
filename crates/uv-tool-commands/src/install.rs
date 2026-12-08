@@ -155,7 +155,7 @@ pub async fn install(
         install_mirrors.python_downloads_json_url.as_deref(),
     )
     .await?
-    .into_interpreter();
+    .into_candidate();
 
     let receipt_build_constraints =
         operations::read_constraints(build_constraints, &client_builder).await?;
@@ -539,7 +539,7 @@ pub async fn install(
     let validation_interpreter = existing_environment
         .as_ref()
         .map_or(&interpreter, |environment| {
-            environment.environment().interpreter()
+            Interpreter::select(environment.environment().interpreter())
         });
     let mut existing_tool_lock = if tool_locks {
         if let Some(lock) = ToolLock::read(&tool_dir).map_err(UvError::user)? {
@@ -1036,7 +1036,8 @@ pub async fn install(
         } else {
             HashStrategy::default()
         };
-        let environment = installed_tools.create_environment(package_name, interpreter)?;
+        let environment =
+            installed_tools.create_environment(package_name, Interpreter::select(interpreter))?;
 
         // At this point, we removed any existing environment, so we should remove any of its
         // executables.

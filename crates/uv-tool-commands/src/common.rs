@@ -715,7 +715,7 @@ pub(super) async fn refine_interpreter(
         install_mirrors.python_downloads_json_url.as_deref(),
     )
     .await?
-    .into_interpreter();
+    .into_candidate();
 
     // If the user passed a `--python` request, and the refined interpreter is incompatible, we
     // can't use it.

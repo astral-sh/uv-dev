@@ -590,6 +590,19 @@ impl TestContext {
         self
     }
 
+    /// Ignore the eMudhra advisory in tests that require an older interpreter.
+    #[must_use]
+    pub fn with_filtered_emudhra_warning(self) -> Self {
+        self.with_filter((
+            concat!(
+                r"(?m)^(?:\n?----- stderr -----\n",
+                r"(?:warning: CPython [^\r\n]+ \(CVE-2026-115557\)\.[^\r\n]*\r?\n)+\z|",
+                r"warning: CPython [^\r\n]+ \(CVE-2026-115557\)\.[^\r\n]*\r?\n)",
+            ),
+            "",
+        ))
+    }
+
     /// Adds a filter for platform-specific errors when a file is not executable.
     #[inline]
     #[must_use]
@@ -2291,7 +2304,7 @@ fn python_installations_for_versions(
                 None,
                 &cache,
             ) {
-                python.into_interpreter().sys_executable().to_owned()
+                python.interpreter().sys_executable().to_owned()
             } else {
                 panic!("Could not find Python {python_version} for test\nTry `cargo run python install` first, or refer to CONTRIBUTING.md");
             }

@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 use std::collections::{BTreeSet, HashMap};
 use std::env::consts::ARCH;
 use std::fmt::{Display, Formatter};
@@ -23,14 +23,14 @@ use uv_fs::{
     LockedFile, LockedFileError, LockedFileMode, PythonExt, Simplified, write_atomic_sync,
 };
 use uv_install_wheel::Layout;
-use uv_pep440::Version;
+use uv_pep440::{Prerelease, PrereleaseKind, Version};
 use uv_pep508::{MarkerEnvironment, StringVersion};
 use uv_platform::{Arch, Libc, Os};
 use uv_platform_tags::{CpuInfo, Platform, Tags, TagsError, TagsOptions};
 use uv_preview::PreviewFeature;
 use uv_pypi_types::{ResolverMarkerEnvironment, Scheme};
 use uv_static::EnvVars;
-use uv_warnings::warn_user_once_with_chain;
+use uv_warnings::{warn_user_once, warn_user_once_with_chain};
 
 use crate::PointerSize;
 use crate::PyVenvConfiguration;
@@ -349,6 +349,25 @@ impl Interpreter {
     #[inline]
     pub fn python_version(&self) -> &Version {
         &self.markers.python_full_version().version
+    }
+
+    /// Accept an interpreter for an operation and return the same owned or borrowed handle.
+    #[must_use]
+    pub fn select<T: Borrow<Self>>(interpreter: T) -> T {
+        interpreter.borrow().report_selection();
+        interpreter
+    }
+
+    /// Report warnings for an interpreter selected for an operation.
+    pub(crate) fn report_selection(&self) {
+        let version = self.python_version();
+        if let Some(fixed_version) =
+            emudhra_fixed_version(self.implementation_name(), self.os(), version)
+        {
+            warn_user_once!(
+                "CPython {version} may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython {fixed_version} or check for a backport."
+            );
+        }
     }
 
     /// Returns the Python version up to the minor component.
@@ -889,6 +908,32 @@ impl Interpreter {
             PythonRequest::Key(request) => self.matches_download_request(request),
         }
     }
+}
+
+/// Return the first upstream release with the eMudhra distrust fix for an affected version.
+fn emudhra_fixed_version(implementation: &str, os: Os, version: &Version) -> Option<Version> {
+    // Emscripten interpreters such as Pyodide report their implementation as CPython.
+    if !implementation.eq_ignore_ascii_case(ImplementationName::CPython.long_name())
+        || os.is_emscripten()
+    {
+        return None;
+    }
+
+    // See <https://blog.python.org/2026/10/python-3152-31410-31318-31216-31118/>.
+    let fixed_version = match *version.release() {
+        [3, 0..=11, ..] => Version::new([3, 11, 18]),
+        [3, 12, ..] => Version::new([3, 12, 16]),
+        [3, 13, ..] => Version::new([3, 13, 18]),
+        [3, 14, ..] => Version::new([3, 14, 10]),
+        [3, 15, ..] => Version::new([3, 15, 2]),
+        // See <https://docs.python.org/3.16/whatsnew/changelog.html#python-3-16-0-alpha-2>.
+        [3, 16, ..] => Version::new([3, 16, 0]).with_pre(Some(Prerelease {
+            kind: PrereleaseKind::Alpha,
+            number: 2,
+        })),
+        _ => return None,
+    };
+    (version < &fixed_version).then_some(fixed_version)
 }
 
 /// Calls `fs_err::canonicalize` on Unix. On Windows, avoids attempting to resolve symlinks
@@ -1786,6 +1831,61 @@ fn python_home(interpreter: &Path) -> Option<PathBuf> {
     let venv_root = interpreter.parent()?.parent()?;
     let pyvenv_cfg = PyVenvConfiguration::parse(venv_root.join("pyvenv.cfg")).ok()?;
     pyvenv_cfg.home
+}
+
+#[cfg(test)]
+mod emudhra_tests {
+    use anyhow::Result;
+
+    use crate::interpreter::emudhra_fixed_version;
+
+    #[test]
+    fn emudhra_version_boundaries() -> Result<()> {
+        let os = "linux".parse()?;
+        for (version, fixed_version) in [
+            ("3.10.22", Some("3.11.18")),
+            ("3.11.17", Some("3.11.18")),
+            ("3.11.18", None),
+            ("3.12.15", Some("3.12.16")),
+            ("3.12.16", None),
+            ("3.13.17", Some("3.13.18")),
+            ("3.13.18", None),
+            ("3.14.9", Some("3.14.10")),
+            ("3.14.10", None),
+            ("3.15.1", Some("3.15.2")),
+            ("3.15.2rc1", Some("3.15.2")),
+            ("3.15.2", None),
+            ("3.15.3", None),
+            ("3.16.0a1", Some("3.16.0a2")),
+            ("3.16.0a1+vendor", Some("3.16.0a2")),
+            ("3.16.0a2", None),
+            ("3.16.0a2+vendor", None),
+            ("3.16.0b1", None),
+            ("3.16.0", None),
+            ("3.17.0a1", None),
+        ] {
+            assert_eq!(
+                emudhra_fixed_version("cpython", os, &version.parse()?),
+                fixed_version.map(str::parse).transpose()?,
+                "CPython {version}"
+            );
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn emudhra_implementation_applicability() -> Result<()> {
+        let version = "3.11.17".parse()?;
+        let os = "linux".parse()?;
+
+        assert!(emudhra_fixed_version("CPython", os, &version).is_some());
+        assert!(emudhra_fixed_version("pypy", os, &version).is_none());
+        assert!(emudhra_fixed_version("graalpy", os, &version).is_none());
+        assert!(emudhra_fixed_version("cpython", "emscripten".parse()?, &version).is_none());
+
+        Ok(())
+    }
 }
 
 #[cfg(unix)]

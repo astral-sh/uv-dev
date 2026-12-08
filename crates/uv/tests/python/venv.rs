@@ -106,6 +106,7 @@ fn create_venv_skips_distutils_patch_on_py310() {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
+    warning: CPython 3.10.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -129,6 +130,7 @@ fn create_venv_keeps_distutils_patch_on_py39() {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
+    warning: CPython 3.9.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -142,40 +144,40 @@ fn create_venv_keeps_distutils_patch_on_py39() {
 
 #[test]
 fn create_venv_with_removed_distutils_patch_preview() {
-    let context = uv_test::test_context_with_versions!(&["3.10"]);
+    let context = uv_test::test_context_with_versions!(&["3.11"]);
 
     uv_snapshot!(context.filters(), context.venv()
         .arg("--python")
-        .arg("3.10")
+        .arg("3.11")
         .arg("--preview-features")
         .arg("no-distutils-patch"), @"
     exit_code: 0 (success)
     ----- stderr -----
     warning: Unknown preview feature: `no-distutils-patch`
-    Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
+    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     ");
 
-    let site_packages = site_packages_path(context.venv.path(), "python3.10");
+    let site_packages = site_packages_path(context.venv.path(), "python3.11");
     assert!(!site_packages.join("_virtualenv.py").exists());
     assert!(!site_packages.join("_virtualenv.pth").exists());
 }
 
 #[test]
 fn create_venv_preserves_existing_distutils_patch() -> Result<()> {
-    let context = uv_test::test_context!("3.10");
-    let site_packages = site_packages_path(context.venv.path(), "python3.10");
+    let context = uv_test::test_context!("3.11");
+    let site_packages = site_packages_path(context.venv.path(), "python3.11");
     fs_err::write(site_packages.join("_virtualenv.py"), "")?;
     fs_err::write(site_packages.join("_virtualenv.pth"), "import _virtualenv")?;
 
     uv_snapshot!(context.filters(), context.venv()
         .arg("--allow-existing")
         .arg("--python")
-        .arg("3.10"), @"
+        .arg("3.11"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
+    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     ");
@@ -187,7 +189,7 @@ fn create_venv_preserves_existing_distutils_patch() -> Result<()> {
         .venv()
         .arg("--clear")
         .arg("--python")
-        .arg("3.10")
+        .arg("3.11")
         .assert()
         .success();
     assert!(!site_packages.join("_virtualenv.py").exists());
@@ -933,45 +935,25 @@ fn create_venv_reads_request_from_python_versions_file() {
 
 #[test]
 fn create_venv_respects_pyproject_requires_python() -> Result<()> {
-    let context = uv_test::test_context_with_versions!(&["3.11", "3.9", "3.10", "3.12"]);
+    let context = uv_test::test_context_with_versions!(&["3.13", "3.11", "3.12", "3.14"]);
 
     // Without a Python requirement, we use the first on the PATH
     uv_snapshot!(context.filters(), context.venv(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
+    Using CPython 3.13.[X] interpreter at: [PYTHON-3.13]
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
     );
 
-    // With `requires-python = "<3.11"`, we prefer the first available version
+    // With `requires-python = "<3.13"`, we prefer the first available version
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(indoc! { r#"
         [project]
         name = "foo"
         version = "1.0.0"
-        requires-python = "<3.11"
-        dependencies = []
-        "#
-    })?;
-
-    uv_snapshot!(context.filters(), context.venv().arg("--clear"), @"
-    exit_code: 0 (success)
-    ----- stderr -----
-    Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
-    Creating virtual environment at: .venv
-    Activate with: source .venv/[BIN]/activate
-    "
-    );
-
-    // With `requires-python = "==3.11.*"`, we prefer exact version (3.11)
-    let pyproject_toml = context.temp_dir.child("pyproject.toml");
-    pyproject_toml.write_str(indoc! { r#"
-        [project]
-        name = "foo"
-        version = "1.0.0"
-        requires-python = "==3.11.*"
+        requires-python = "<3.13"
         dependencies = []
         "#
     })?;
@@ -985,13 +967,13 @@ fn create_venv_respects_pyproject_requires_python() -> Result<()> {
     "
     );
 
-    // With `requires-python = ">=3.11,<3.12"`, we prefer exact version (3.11)
+    // With `requires-python = "==3.13.*"`, we prefer exact version (3.13)
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(indoc! { r#"
         [project]
         name = "foo"
         version = "1.0.0"
-        requires-python = ">=3.11,<3.12"
+        requires-python = "==3.13.*"
         dependencies = []
         "#
     })?;
@@ -999,30 +981,19 @@ fn create_venv_respects_pyproject_requires_python() -> Result<()> {
     uv_snapshot!(context.filters(), context.venv().arg("--clear"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
+    Using CPython 3.13.[X] interpreter at: [PYTHON-3.13]
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
     );
 
-    // With `requires-python = ">=3.10"`, we prefer first compatible version (3.11)
+    // With `requires-python = ">=3.13,<3.14"`, we prefer exact version (3.13)
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(indoc! { r#"
         [project]
         name = "foo"
         version = "1.0.0"
-        requires-python = ">=3.11"
-        dependencies = []
-        "#
-    })?;
-
-    // With `requires-python = ">=3.11"`, we prefer first compatible version (3.11)
-    let pyproject_toml = context.temp_dir.child("pyproject.toml");
-    pyproject_toml.write_str(indoc! { r#"
-        [project]
-        name = "foo"
-        version = "1.0.0"
-        requires-python = ">=3.11"
+        requires-python = ">=3.13,<3.14"
         dependencies = []
         "#
     })?;
@@ -1030,19 +1001,19 @@ fn create_venv_respects_pyproject_requires_python() -> Result<()> {
     uv_snapshot!(context.filters(), context.venv().arg("--clear"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
+    Using CPython 3.13.[X] interpreter at: [PYTHON-3.13]
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
     );
 
-    // With `requires-python = ">3.11"`, we prefer first compatible version (3.11)
+    // With `requires-python = ">=3.13"`, we prefer first compatible version (3.13)
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(indoc! { r#"
         [project]
         name = "foo"
         version = "1.0.0"
-        requires-python = ">3.11"
+        requires-python = ">=3.13"
         dependencies = []
         "#
     })?;
@@ -1050,19 +1021,19 @@ fn create_venv_respects_pyproject_requires_python() -> Result<()> {
     uv_snapshot!(context.filters(), context.venv().arg("--clear"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
+    Using CPython 3.13.[X] interpreter at: [PYTHON-3.13]
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
     );
 
-    // With `requires-python = ">=3.12"`, we prefer first compatible version (3.12)
+    // With `requires-python = ">3.13"`, we prefer first compatible version (3.13)
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(indoc! { r#"
         [project]
         name = "foo"
         version = "1.0.0"
-        requires-python = ">=3.12"
+        requires-python = ">3.13"
         dependencies = []
         "#
     })?;
@@ -1070,7 +1041,27 @@ fn create_venv_respects_pyproject_requires_python() -> Result<()> {
     uv_snapshot!(context.filters(), context.venv().arg("--clear"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Using CPython 3.13.[X] interpreter at: [PYTHON-3.13]
+    Creating virtual environment at: .venv
+    Activate with: source .venv/[BIN]/activate
+    "
+    );
+
+    // With `requires-python = ">=3.14"`, we prefer first compatible version (3.14)
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(indoc! { r#"
+        [project]
+        name = "foo"
+        version = "1.0.0"
+        requires-python = ">=3.14"
+        dependencies = []
+        "#
+    })?;
+
+    uv_snapshot!(context.filters(), context.venv().arg("--clear"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Using CPython 3.14.[X] interpreter at: [PYTHON-3.14]
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -1079,11 +1070,11 @@ fn create_venv_respects_pyproject_requires_python() -> Result<()> {
     context.venv.assert(predicates::path::is_dir());
 
     // We warn if we receive an incompatible version
-    uv_snapshot!(context.filters(), context.venv().arg("--clear").arg("--python").arg("3.11"), @"
+    uv_snapshot!(context.filters(), context.venv().arg("--clear").arg("--python").arg("3.13"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
-    warning: The requested interpreter resolved to Python 3.11.[X], which is incompatible with the project's Python requirement: `>=3.12` (from `project.requires-python`)
+    Using CPython 3.13.[X] interpreter at: [PYTHON-3.13]
+    warning: The requested interpreter resolved to Python 3.13.[X], which is incompatible with the project's Python requirement: `>=3.14` (from `project.requires-python`)
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -1094,19 +1085,19 @@ fn create_venv_respects_pyproject_requires_python() -> Result<()> {
 
 #[test]
 fn create_venv_respects_group_requires_python() -> Result<()> {
-    let context = uv_test::test_context_with_versions!(&["3.9", "3.10", "3.11", "3.12"]);
+    let context = uv_test::test_context_with_versions!(&["3.11", "3.12", "3.13", "3.14"]);
 
     // Without a Python requirement, we use the first on the PATH
     uv_snapshot!(context.filters(), context.venv(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
+    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
     );
 
-    // With `requires-python = ">=3.10"` on the default group, we pick 3.10
+    // With `requires-python = ">=3.12"` on the default group, we pick 3.12
     // However non-default groups should not be consulted!
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(indoc! { r#"
@@ -1120,15 +1111,15 @@ fn create_venv_respects_group_requires_python() -> Result<()> {
         other = ["sniffio"]
 
         [tool.uv.dependency-groups]
-        dev = {requires-python = ">=3.10"}
-        other = {requires-python = ">=3.12"}
+        dev = {requires-python = ">=3.12"}
+        other = {requires-python = ">=3.14"}
         "#
     })?;
 
     uv_snapshot!(context.filters(), context.venv().arg("--clear"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -1142,7 +1133,7 @@ fn create_venv_respects_group_requires_python() -> Result<()> {
         [project]
         name = "foo"
         version = "1.0.0"
-        requires-python = ">=3.11"
+        requires-python = ">=3.13"
         dependencies = []
 
         [dependency-groups]
@@ -1150,15 +1141,15 @@ fn create_venv_respects_group_requires_python() -> Result<()> {
         other = ["sniffio"]
 
         [tool.uv.dependency-groups]
-        dev = {requires-python = ">=3.10"}
-        other = {requires-python = ">=3.12"}
+        dev = {requires-python = ">=3.12"}
+        other = {requires-python = ">=3.14"}
         "#
     })?;
 
     uv_snapshot!(context.filters(), context.venv().arg("--clear"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
+    Using CPython 3.13.[X] interpreter at: [PYTHON-3.13]
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -1172,7 +1163,7 @@ fn create_venv_respects_group_requires_python() -> Result<()> {
         [project]
         name = "foo"
         version = "1.0.0"
-        requires-python = ">=3.10"
+        requires-python = ">=3.12"
         dependencies = []
 
         [dependency-groups]
@@ -1180,15 +1171,15 @@ fn create_venv_respects_group_requires_python() -> Result<()> {
         other = ["sniffio"]
 
         [tool.uv.dependency-groups]
-        dev = {requires-python = ">=3.11"}
-        other = {requires-python = ">=3.12"}
+        dev = {requires-python = ">=3.13"}
+        other = {requires-python = ">=3.14"}
         "#
     })?;
 
     uv_snapshot!(context.filters(), context.venv().arg("--clear"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
+    Using CPython 3.13.[X] interpreter at: [PYTHON-3.13]
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -1206,15 +1197,15 @@ fn create_venv_respects_group_requires_python() -> Result<()> {
         dev = ["sortedcontainers"]
 
         [tool.uv.dependency-groups]
-        dev = {requires-python = ">=3.12"}
+        dev = {requires-python = ">=3.14"}
         "#
     })?;
 
-    uv_snapshot!(context.filters(), context.venv().arg("--clear").arg("--python").arg("3.11"), @"
+    uv_snapshot!(context.filters(), context.venv().arg("--clear").arg("--python").arg("3.13"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
-    warning: The requested interpreter resolved to Python 3.11.[X], which is incompatible with the project's Python requirement: `>=3.12` (from `tool.uv.dependency-groups.dev.requires-python`).
+    Using CPython 3.13.[X] interpreter at: [PYTHON-3.13]
+    warning: The requested interpreter resolved to Python 3.13.[X], which is incompatible with the project's Python requirement: `>=3.14` (from `tool.uv.dependency-groups.dev.requires-python`).
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "
@@ -1227,7 +1218,7 @@ fn create_venv_respects_group_requires_python() -> Result<()> {
         [project]
         name = "foo"
         version = "1.0.0"
-        requires-python = "<3.12"
+        requires-python = "<3.14"
         dependencies = []
 
         [dependency-groups]
@@ -1235,17 +1226,17 @@ fn create_venv_respects_group_requires_python() -> Result<()> {
         other = ["sniffio"]
 
         [tool.uv.dependency-groups]
-        dev = {requires-python = ">=3.12"}
-        other = {requires-python = ">=3.11"}
+        dev = {requires-python = ">=3.14"}
+        other = {requires-python = ">=3.13"}
         "#
     })?;
 
-    uv_snapshot!(context.filters(), context.venv().arg("--clear").arg("--python").arg("3.11"), @"
+    uv_snapshot!(context.filters(), context.venv().arg("--clear").arg("--python").arg("3.13"), @"
     exit_code: 2 (failure)
     ----- stderr -----
     error: Found conflicting Python requirements:
-    - foo: <3.12
-    - foo:dev: >=3.12
+    - foo: <3.14
+    - foo:dev: >=3.14
     "
     );
 
@@ -1389,6 +1380,7 @@ fn seed_skips_distutils_patch_on_py310() {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.10.[X] interpreter at: [PYTHON-3.10]
+    warning: CPython 3.10.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     Creating virtual environment with seed packages at: .venv
      + pip==24.0
      + setuptools==69.2.0
@@ -1413,6 +1405,7 @@ fn seed_keeps_distutils_patch_on_py39() {
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
+    warning: CPython 3.9.[X] may trust compromised eMudhra certificates (CVE-2026-115557). Upgrade to CPython 3.11.18 or check for a backport.
     Creating virtual environment with seed packages at: .venv
      + pip==24.0
      + setuptools==69.2.0
@@ -1773,27 +1766,25 @@ fn create_venv_then_allow_existing() {
 #[test]
 #[cfg(windows)]
 fn windows_shims() -> Result<()> {
-    let context = uv_test::test_context_with_versions!(&["3.10", "3.9"]);
+    let context = uv_test::test_context_with_versions!(&["3.12", "3.11"]);
     let shim_path = context.temp_dir.child("shim");
 
-    let py39 = context
+    let python = context
         .python_versions
         .last()
         .expect("python_path_with_versions to set up the python versions");
 
-    // We want 3.9 and the first version should be 3.10.
-    // Picking the last is necessary to prove that shims work because the python version selects
-    // the python version from the first path segment by default, so we take the last to prove it's not
-    // returning that version.
-    assert!(py39.0.to_string().contains("3.9"));
+    // Forward to the second interpreter so the snapshot verifies that the shim takes
+    // precedence over the first interpreter on the search path.
+    assert!(python.0.to_string().contains("3.11"));
 
-    // Write the shim script that forwards the arguments to the python3.9 installation.
+    // Write the shim script that forwards arguments to Python 3.11.
     fs_err::create_dir(&shim_path)?;
     fs_err::write(
         shim_path.child("python.bat"),
         format!(
             "@echo off\r\n{}/python.exe %*",
-            py39.1.parent().unwrap().display()
+            python.1.parent().unwrap().display()
         ),
     )?;
 
@@ -1803,7 +1794,7 @@ fn windows_shims() -> Result<()> {
         .env(EnvVars::UV_PYTHON_SEARCH_PATH, format!("{};{}", shim_path.display(), context.python_path().to_string_lossy())), @r###"
     exit_code: 0 (success)
     ----- stderr -----
-    Using CPython 3.9.[X] interpreter at: [PYTHON-3.9]
+    Using CPython 3.11.[X] interpreter at: [PYTHON-3.11]
     Creating virtual environment at: .venv
     Activate with: source .venv/[BIN]/activate
     "###

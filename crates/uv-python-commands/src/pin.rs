@@ -203,17 +203,12 @@ pub async fn pin(
         }
     }
 
+    let python = python.map(PythonInstallation::into_interpreter);
+
     let request = if resolved {
         // SAFETY: We exit early if Python is not found and resolved is `true`
         // TODO(zanieb): Maybe avoid reparsing here?
-        PythonRequest::parse(
-            &python
-                .unwrap()
-                .interpreter()
-                .sys_executable()
-                .user_display()
-                .to_string(),
-        )
+        PythonRequest::parse(&python.unwrap().sys_executable().user_display().to_string())
     } else {
         request
     };
