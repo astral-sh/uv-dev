@@ -232,6 +232,12 @@ impl WorkspaceCache {
         }
     }
 
+    /// Start a fresh discovery with the protected local declarations from this resolution.
+    #[must_use]
+    pub fn into_next_phase(self) -> Self {
+        Self::from_member_origins(self.directory_origins().as_ref())
+    }
+
     /// Snapshot the members and the dependency locations read so far.
     pub fn directory_origins(&self) -> Option<DirectoryOrigins> {
         self.discoveries

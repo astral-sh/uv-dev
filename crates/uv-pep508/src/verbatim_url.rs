@@ -425,10 +425,8 @@ impl DirectoryOrigin {
     /// can include the sensitive directory components that this relative path omits.
     pub fn reference_label(&self, base: &Path, reference: &str) -> String {
         let path = base.join(reference);
-        let suffix = Path::new(reference);
-        let suffix = suffix.strip_prefix(".").unwrap_or(suffix);
         if let Ok(relative) = uv_fs::relative_to(&path, &self.directory)
-            && relative.ends_with(suffix)
+            && has_reference_suffix(&relative, reference)
         {
             self.mask.apply(reference.to_owned())
         } else {
@@ -464,6 +462,12 @@ impl DirectoryOrigin {
             self.declaration.clone()
         }
     }
+}
+
+/// A relative reference can spell the visible suffix of a location with an explicit `./`.
+fn has_reference_suffix(path: &Path, reference: &str) -> bool {
+    let suffix = Path::new(reference);
+    path.ends_with(suffix.strip_prefix(".").unwrap_or(suffix))
 }
 
 /// Components concealed by the declaration of a local directory.
@@ -979,10 +983,20 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
     }
 
     fn redact_source(&self, redact: impl FnOnce(&str) -> Option<String>) -> Option<String> {
-        self.redact_declaration(redact).or_else(|| {
-            let origin = self.directory_origin.as_ref()?;
-            Some(origin.label(&self.url.to_file_path().ok()?))
-        })
+        // Two declarations can resolve to the same file and conceal different
+        // fields. A relative declaration can shorten a protected filename
+        // when its entire suffix is already visible there.
+        let label = self.redact_declaration(redact);
+        if let Some(origin) = &self.directory_origin
+            && let Ok(path) = self.url.to_file_path()
+            && label.as_ref().is_none_or(|label| {
+                path == origin.directory
+                    && has_reference_suffix(Path::new(label), &origin.declaration)
+            })
+        {
+            return Some(origin.label(&path));
+        }
+        label
     }
 
     /// The protected declaration when a file URL contains a sensitive path or
@@ -1703,6 +1717,29 @@ mod tests {
                 );
             },
         );
+    }
+
+    /// Encoding the first query delimiter changes which fields the declaration conceals.
+    #[test]
+    fn inherited_location_preserves_declared_and_cached_labels() -> Result<(), VerbatimUrlError> {
+        let path = std::path::absolute("member?key?extra").unwrap();
+        let source = VerbatimUrl::from_absolute_path(path)?;
+        let origin = source
+            .clone()
+            .with_given("file:./member%3Fkey?extra")
+            .directory_origin()
+            .unwrap();
+        let declared = source.clone().with_given("file:./member?key?extra");
+        let mut cached = source;
+        cached.restore_path_label(&declared.redacted_path_url().unwrap());
+        for mut source in [declared, cached] {
+            source.inherit_directory_origin(&origin);
+            assert_eq!(
+                source.redacted_path_url().as_deref(),
+                Some("file:./member?*********")
+            );
+        }
+        Ok(())
     }
 
     #[test]

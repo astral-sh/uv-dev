@@ -1074,6 +1074,12 @@ async fn do_lock(
                 lock
             };
 
+            lock.register_member_dependencies(
+                target.install_path(),
+                target.packages(),
+                workspace_cache,
+            );
+
             let unchanged = if let Some(check_lockfile_contents) = check_lockfile_contents {
                 previous.is_some() && check_lockfile_contents == lock.to_toml()?.as_str()
             } else {

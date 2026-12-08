@@ -20,7 +20,7 @@ use uv_distribution_types::{
 use uv_fs::Simplified;
 use uv_normalize::PackageName;
 use uv_pep440::{Version, VersionSpecifiers};
-use uv_pep508::VersionOrUrl;
+use uv_pep508::{DirectoryOrigins, VersionOrUrl};
 use uv_platform_tags::Tags;
 use uv_pypi_types::{ResolverMarkerEnvironment, VerbatimParsedUrl};
 use uv_python_interpreter::{Interpreter, PythonEnvironment};
@@ -54,24 +54,33 @@ impl SitePackages {
         Self::from_interpreter(environment.interpreter())
     }
 
+    /// Index installed packages using the declarations supplied by the workspace edit.
+    pub fn from_environment_with_directory_origins(
+        environment: &PythonEnvironment,
+        origins: Option<&DirectoryOrigins>,
+    ) -> Result<Self> {
+        Self::from_interpreter_with_options(environment.interpreter(), None, origins)
+    }
+
     /// Build an index of the requested installed packages from the given Python environment.
     pub fn from_environment_for_packages<'a>(
         environment: &PythonEnvironment,
         package_names: impl IntoIterator<Item = &'a PackageName>,
     ) -> Result<Self> {
         let package_names = package_names.into_iter().collect::<FxHashSet<_>>();
-        Self::from_interpreter_with_filter(environment.interpreter(), Some(&package_names))
+        Self::from_interpreter_with_options(environment.interpreter(), Some(&package_names), None)
     }
 
     /// Build an index of installed packages from the given Python executable.
     pub fn from_interpreter(interpreter: &Interpreter) -> Result<Self> {
-        Self::from_interpreter_with_filter(interpreter, None)
+        Self::from_interpreter_with_options(interpreter, None, None)
     }
 
     /// Build an index of installed packages from the given Python executable.
-    fn from_interpreter_with_filter(
+    fn from_interpreter_with_options(
         interpreter: &Interpreter,
         package_names: Option<&FxHashSet<&PackageName>>,
+        origins: Option<&DirectoryOrigins>,
     ) -> Result<Self> {
         let mut distributions: Vec<Option<InstalledDist>> = Vec::new();
         let mut by_name: FxHashMap<PackageName, Vec<usize>> = FxHashMap::default();
@@ -101,7 +110,7 @@ impl SitePackages {
                     continue;
                 }
 
-                let dist_info = match InstalledDist::try_from_path(&path) {
+                let mut dist_info = match InstalledDist::try_from_path(&path) {
                     Ok(Some(dist_info)) => dist_info,
                     Ok(None) => continue,
                     Err(_)
@@ -138,11 +147,16 @@ impl SitePackages {
                     .push(idx);
 
                 // Index the distribution by URL.
-                if let InstalledDistKind::Url(dist) = &dist_info.kind {
-                    by_url
-                        .entry(dist.origin.url.to_url())
-                        .or_default()
-                        .push(idx);
+                if let InstalledDistKind::Url(dist) = &mut dist_info.kind {
+                    let url = &mut dist.origin.url;
+                    if let Some(origins) = origins
+                        && url.scheme() == "file"
+                        && let Ok(path) = url.to_file_path()
+                        && let Some(origin) = origins.find(&path)
+                    {
+                        url.inherit_directory_origin(&origin);
+                    }
+                    by_url.entry(url.to_url()).or_default().push(idx);
                 }
 
                 // Add the distribution to the database.

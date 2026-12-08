@@ -200,6 +200,8 @@ pub async fn sync_from_lock(
         .map_err(EnvironmentError::from)?;
 
     // Read the lockfile.
+    let install_options =
+        install_options.with_directory_origins(workspace_cache.directory_origins());
     let resolution = target.to_resolution(
         &marker_env,
         &tags,
@@ -225,7 +227,10 @@ pub async fn sync_from_lock(
     store_credentials_from_target(target, &client_builder)?;
 
     let bytecode_compilation = compile_bytecode.then_some(BytecodeCompilation::All);
-    let site_packages = SitePackages::from_environment(venv)?;
+    let site_packages = SitePackages::from_environment_with_directory_origins(
+        venv,
+        install_options.directory_origins(),
+    )?;
     let installation_plan = InstallationPlan::build(
         &resolution,
         site_packages,
