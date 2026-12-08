@@ -61,6 +61,7 @@ pub(crate) fn write_error_chain(err: &anyhow::Error, printer: Printer) -> std::f
         err.as_ref(),
         &hints_for_error(err),
         uv_errors::ErrorOptions::default()
+            .with_format(printer.error_format())
             .with_diagnostic(|error| {
                 diagnostic_for_error(error)
                     .or_else(|| uv_publish_commands::diagnostic_for_error(error))

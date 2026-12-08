@@ -2,7 +2,7 @@ use anstream::{eprint, print};
 use indicatif::ProgressDrawTarget;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Printer {
+enum PrinterMode {
     /// A printer that suppresses all output.
     Silent,
     /// A printer that suppresses most output, but preserves "important" stdout.
@@ -15,32 +15,76 @@ pub enum Printer {
     NoProgress,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Printer {
+    mode: PrinterMode,
+    error_format: uv_errors::ErrorFormat,
+}
+
 impl Printer {
+    /// Suppress all output, including important stdout.
+    pub fn silent() -> Self {
+        Self {
+            mode: PrinterMode::Silent,
+            error_format: uv_errors::ErrorFormat::Text,
+        }
+    }
+
     /// Create a printer from the global output settings.
     pub fn new(quiet: u8, verbose: u8, no_progress: bool) -> Self {
-        if quiet == 1 {
-            Self::Quiet
+        let mode = if quiet == 1 {
+            PrinterMode::Quiet
         } else if quiet > 1 {
-            Self::Silent
+            PrinterMode::Silent
         } else if verbose > 0 {
-            Self::Verbose
+            PrinterMode::Verbose
         } else if no_progress {
-            Self::NoProgress
+            PrinterMode::NoProgress
         } else {
-            Self::Default
+            PrinterMode::Default
+        };
+        Self {
+            mode,
+            error_format: uv_errors::ErrorFormat::Text,
+        }
+    }
+
+    #[must_use]
+    pub fn with_error_format(mut self, format: uv_errors::ErrorFormat) -> Self {
+        self.error_format = format;
+        self
+    }
+
+    pub fn error_format(self) -> uv_errors::ErrorFormat {
+        self.error_format
+    }
+
+    /// Report a command failure on the regular stderr stream, respecting output suppression.
+    pub fn write_error_message(self, message: impl std::fmt::Display) -> std::fmt::Result {
+        use std::fmt::Write as _;
+
+        match self.error_format {
+            uv_errors::ErrorFormat::Text => writeln!(self.stderr(), "{message}"),
+            uv_errors::ErrorFormat::Json => uv_errors::write_error_chain_with_options(
+                anyhow::anyhow!("{message}").as_ref(),
+                &uv_errors::Hints::none(),
+                uv_errors::ErrorOptions::default()
+                    .with_format(self.error_format)
+                    .with_stream(self.stderr()),
+            ),
         }
     }
 
     /// Return whether this printer suppresses progress output.
     pub const fn suppresses_progress(self) -> bool {
-        match self {
-            Self::Silent => true,
-            Self::Quiet => true,
-            Self::Default => false,
+        match self.mode {
+            PrinterMode::Silent => true,
+            PrinterMode::Quiet => true,
+            PrinterMode::Default => false,
             // Confusingly, hide the progress bar when in verbose mode.
             // Otherwise, it gets interleaved with debug messages.
-            Self::Verbose => true,
-            Self::NoProgress => true,
+            PrinterMode::Verbose => true,
+            PrinterMode::NoProgress => true,
         }
     }
 
@@ -55,45 +99,45 @@ impl Printer {
 
     /// Return the [`Stdout`] for this printer.
     pub fn stdout_important(self) -> Stdout {
-        match self {
-            Self::Silent => Stdout::Disabled,
-            Self::Quiet => Stdout::Enabled,
-            Self::Default => Stdout::Enabled,
-            Self::Verbose => Stdout::Enabled,
-            Self::NoProgress => Stdout::Enabled,
+        match self.mode {
+            PrinterMode::Silent => Stdout::Disabled,
+            PrinterMode::Quiet => Stdout::Enabled,
+            PrinterMode::Default => Stdout::Enabled,
+            PrinterMode::Verbose => Stdout::Enabled,
+            PrinterMode::NoProgress => Stdout::Enabled,
         }
     }
 
     /// Return the [`Stdout`] for this printer.
     pub fn stdout(self) -> Stdout {
-        match self {
-            Self::Silent => Stdout::Disabled,
-            Self::Quiet => Stdout::Disabled,
-            Self::Default => Stdout::Enabled,
-            Self::Verbose => Stdout::Enabled,
-            Self::NoProgress => Stdout::Enabled,
+        match self.mode {
+            PrinterMode::Silent => Stdout::Disabled,
+            PrinterMode::Quiet => Stdout::Disabled,
+            PrinterMode::Default => Stdout::Enabled,
+            PrinterMode::Verbose => Stdout::Enabled,
+            PrinterMode::NoProgress => Stdout::Enabled,
         }
     }
 
     /// Return the [`Stderr`] for this printer.
     pub fn stderr_important(self) -> Stderr {
-        match self {
-            Self::Silent => Stderr::Disabled,
-            Self::Quiet => Stderr::Enabled,
-            Self::Default => Stderr::Enabled,
-            Self::Verbose => Stderr::Enabled,
-            Self::NoProgress => Stderr::Enabled,
+        match self.mode {
+            PrinterMode::Silent => Stderr::Disabled,
+            PrinterMode::Quiet => Stderr::Enabled,
+            PrinterMode::Default => Stderr::Enabled,
+            PrinterMode::Verbose => Stderr::Enabled,
+            PrinterMode::NoProgress => Stderr::Enabled,
         }
     }
 
     /// Return the [`Stderr`] for this printer.
     pub fn stderr(self) -> Stderr {
-        match self {
-            Self::Silent => Stderr::Disabled,
-            Self::Quiet => Stderr::Disabled,
-            Self::Default => Stderr::Enabled,
-            Self::Verbose => Stderr::Enabled,
-            Self::NoProgress => Stderr::Enabled,
+        match self.mode {
+            PrinterMode::Silent => Stderr::Disabled,
+            PrinterMode::Quiet => Stderr::Disabled,
+            PrinterMode::Default => Stderr::Enabled,
+            PrinterMode::Verbose => Stderr::Enabled,
+            PrinterMode::NoProgress => Stderr::Enabled,
         }
     }
 }

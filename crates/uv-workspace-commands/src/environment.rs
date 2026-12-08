@@ -100,7 +100,7 @@ pub(super) async fn collect_environment(
             cache,
             workspace_cache,
             DryRun::Disabled,
-            Printer::Silent,
+            Printer::silent(),
             preview,
             MalwareCheckContext::from(malware_settings),
         )

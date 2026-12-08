@@ -339,12 +339,11 @@ async fn do_uninstall(
 
     if !errors.is_empty() {
         for (key, err) in errors {
-            writeln!(
-                printer.stderr(),
+            printer.write_error_message(format_args!(
                 "Failed to uninstall {}: {}",
                 key.green(),
                 err.to_string().trim()
-            )?;
+            ))?;
         }
         return Ok(ExitStatus::Failure);
     }

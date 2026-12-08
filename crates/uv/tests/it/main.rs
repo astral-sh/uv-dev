@@ -7,6 +7,7 @@ mod auth;
 #[cfg(all(feature = "test-pypi", feature = "test-universal"))]
 mod branching_urls;
 
+mod diagnostics;
 #[cfg(all(
     feature = "test-python",
     feature = "test-pypi",

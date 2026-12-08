@@ -17,7 +17,7 @@ use uv_build_backend::check_direct_build;
 use uv_build_frontend::SourceBuild;
 use uv_cache::{Cache, CacheBucket};
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
-use uv_command_support::{ExitStatus, Printer};
+use uv_command_support::{ExitStatus, Printer, Stderr};
 use uv_configuration::{
     BuildIsolation, BuildKind, BuildOptions, BuildOutput, Concurrency, Constraints,
     DependencyGroupsWithDefaults, DependencyMode, DependencyModifiers, HashCheckingMode,
@@ -770,15 +770,13 @@ async fn build_package(
     let subdirectory = None;
     let version_id = source.path().file_name().and_then(|name| name.to_str());
 
-    let build_output = match printer {
-        Printer::Default | Printer::NoProgress | Printer::Verbose => {
-            if build_logs && !uv_flags::contains(uv_flags::EnvironmentFlags::HIDE_BUILD_OUTPUT) {
-                BuildOutput::Stderr
-            } else {
-                BuildOutput::Quiet
-            }
-        }
-        Printer::Quiet | Printer::Silent => BuildOutput::Quiet,
+    let build_output = if build_logs
+        && printer.stderr() == Stderr::Enabled
+        && !uv_flags::contains(uv_flags::EnvironmentFlags::HIDE_BUILD_OUTPUT)
+    {
+        BuildOutput::Stderr
+    } else {
+        BuildOutput::Quiet
     };
 
     let mut build_results = Vec::new();
