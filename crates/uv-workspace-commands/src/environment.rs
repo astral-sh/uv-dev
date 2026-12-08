@@ -139,7 +139,7 @@ fn inspect_environment(
         selected_packages.insert(dist.name().clone(), id);
     }
 
-    let mut packages = BTreeMap::new();
+    let mut packages = BTreeMap::<String, InspectedDist>::new();
     let mut owners = BTreeMap::<ModuleName, BTreeSet<String>>::new();
     for dist in site_packages {
         let selection = comparisons.remove(dist.install_path());
@@ -149,8 +149,8 @@ fn inspect_environment(
         } else {
             Metadata::unmanaged_package_node_id(&dist)
         };
-        let dist = match packages.entry(package_id.clone()) {
-            Entry::Vacant(entry) => &entry.insert(InspectedDist { dist, selection }).dist,
+        let entry = match packages.entry(package_id.clone()) {
+            Entry::Vacant(entry) => entry,
             Entry::Occupied(entry) => {
                 warn_user!(
                     "Multiple installed distributions match package `{}`; using metadata from `{}`",
@@ -160,22 +160,13 @@ fn inspect_environment(
                 continue;
             }
         };
-        // TODO: Editable installs often only record a `.pth` file; we'll
-        // need to handle them specially.
-        let modules = match dist.read_modules(venv.interpreter().extension_suffixes()) {
-            Ok(modules) => modules,
-            Err(err) if !matched => {
-                // Incomplete module metadata in an unmanaged package should not prevent
-                // inventory collection or module discovery for other packages.
-                tracing::warn!(
-                    "Failed to discover modules for unmanaged package `{}`: {err}",
-                    dist.name()
-                );
-                continue;
-            }
-            Err(err) => return Err(err.into()),
-        };
-        for module in modules {
+        let modules = dist.discover_modules(venv.interpreter().extension_suffixes());
+        entry.insert(InspectedDist {
+            dist,
+            selection,
+            module_discovery: modules.discovery,
+        });
+        for module in modules.names {
             owners.entry(module).or_default().insert(package_id.clone());
         }
     }

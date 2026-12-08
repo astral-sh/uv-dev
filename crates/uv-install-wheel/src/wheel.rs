@@ -992,13 +992,40 @@ fn get_relocatable_executable(
     })
 }
 
+fn record_reader() -> csv::ReaderBuilder {
+    let mut reader = csv::ReaderBuilder::new();
+    reader.has_headers(false).escape(Some(b'"'));
+    reader
+}
+
+/// Read each entry independently, so a malformed first row can be followed by readable entries.
+pub fn recover_record_entries(record: impl Read) -> impl Iterator<Item = csv::Result<RecordEntry>> {
+    // A CSV struct consumes its declared fields and ignores the rest of the row.
+    // The fourth field defaults when absent and fails deserialization when present.
+    #[derive(serde::Deserialize)]
+    struct CompleteRow(
+        RecordEntry,
+        #[serde(default, deserialize_with = "reject_extra_field")] (),
+    );
+
+    fn reject_extra_field<'de, D: serde::Deserializer<'de>>(_: D) -> Result<(), D::Error> {
+        Err(serde::de::Error::custom(
+            "expected exactly three fields in a `RECORD` entry",
+        ))
+    }
+
+    record_reader()
+        .flexible(true)
+        .from_reader(record)
+        .into_deserialize()
+        .map(|row| row.map(|CompleteRow(entry, ())| entry))
+}
+
 /// Read the paths, hashes and sizes as recorded in `RECORD`.
 ///
 /// Installed distributions can declare absolute paths, including files outside the import root.
 pub fn read_verbatim_record(record: impl Read) -> impl Iterator<Item = Result<RecordEntry, Error>> {
-    csv::ReaderBuilder::new()
-        .has_headers(false)
-        .escape(Some(b'"'))
+    record_reader()
         .from_reader(record)
         .into_deserialize()
         .map(|row| row.map_err(Error::from))
