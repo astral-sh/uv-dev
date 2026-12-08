@@ -14,6 +14,7 @@ use uv_fs::Simplified;
 use uv_install_wheel::WheelFile;
 use uv_normalize::PackageName;
 use uv_pep440::Version;
+use uv_pep508::VerbatimUrl;
 use uv_pypi_types::{DirectUrl, DirectUrlError, MetadataError, read_direct_url_json};
 use uv_redacted::SafeUrl;
 
@@ -129,12 +130,18 @@ pub struct InstalledRegistryDist {
 pub struct InstalledDirectUrlDist {
     pub name: PackageName,
     pub version: Version,
-    pub direct_url: Box<DirectUrl>,
-    pub url: SafeUrl,
+    pub origin: Box<InstalledOrigin>,
     pub editable: bool,
     pub path: Box<Path>,
     pub cache_info: Option<CacheInfo>,
     pub build_info: Option<BuildInfo>,
+}
+
+/// An installed distribution's direct URL metadata and the location it identifies.
+#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+pub struct InstalledOrigin {
+    pub metadata: DirectUrl,
+    pub url: VerbatimUrl,
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
@@ -183,14 +190,13 @@ impl InstalledDist {
             let cache_info = Self::read_cache_info(path)?;
             let build_info = Self::read_build_info(path)?;
 
-            return if let Some((direct_url, url)) = Self::read_direct_url(path)? {
+            return if let Some(origin) = Self::read_direct_url(path)? {
                 Ok(Some(Self::from(InstalledDistKind::Url(
                     InstalledDirectUrlDist {
                         name,
                         version,
-                        editable: matches!(&direct_url, DirectUrl::LocalDirectory { dir_info, .. } if dir_info.editable == Some(true)),
-                        direct_url: Box::new(direct_url),
-                        url,
+                        editable: matches!(&origin.metadata, DirectUrl::LocalDirectory { dir_info, .. } if dir_info.editable == Some(true)),
+                        origin: Box::new(origin),
                         path: path.to_path_buf().into_boxed_path(),
                         cache_info,
                         build_info,
@@ -365,7 +371,7 @@ impl InstalledDist {
     }
 
     /// Read the `direct_url.json` file from a `.dist-info` directory.
-    fn read_direct_url(path: &Path) -> Result<Option<(DirectUrl, SafeUrl)>, InstalledDistError> {
+    fn read_direct_url(path: &Path) -> Result<Option<InstalledOrigin>, InstalledDistError> {
         let path = path.join("direct_url.json");
         let file = match fs_err::File::open(&path) {
             Ok(file) => file,
@@ -373,7 +379,10 @@ impl InstalledDist {
             Err(err) => return Err(err.into()),
         };
         match read_direct_url_json(BufReader::new(file)) {
-            Ok(direct_url) => Ok(Some(direct_url)),
+            Ok((metadata, url)) => Ok(Some(InstalledOrigin {
+                metadata,
+                url: VerbatimUrl::from_url(url),
+            })),
             Err(DirectUrlError::Url(err)) => {
                 warn!("Failed to parse direct URL: {err}");
                 Ok(None)
@@ -495,7 +504,7 @@ impl InstalledDist {
     pub fn as_editable(&self) -> Option<&SafeUrl> {
         match &self.kind {
             InstalledDistKind::Registry(_) => None,
-            InstalledDistKind::Url(dist) => dist.editable.then_some(&dist.url),
+            InstalledDistKind::Url(dist) => dist.editable.then_some(&dist.origin.url),
             InstalledDistKind::EggInfoFile(_) => None,
             InstalledDistKind::EggInfoDirectory(_) => None,
             InstalledDistKind::LegacyEditable(dist) => Some(&dist.target_url),
@@ -507,7 +516,7 @@ impl InstalledDist {
         match &self.kind {
             InstalledDistKind::Registry(_) => false,
             InstalledDistKind::Url(dist) => {
-                matches!(&*dist.direct_url, DirectUrl::LocalDirectory { .. })
+                matches!(dist.origin.metadata, DirectUrl::LocalDirectory { .. })
             }
             InstalledDistKind::EggInfoFile(_) => false,
             InstalledDistKind::EggInfoDirectory(_) => false,
@@ -572,7 +581,7 @@ impl InstalledMetadata for InstalledRegistryDist {
 
 impl InstalledMetadata for InstalledDirectUrlDist {
     fn installed_version(&self) -> InstalledVersion<'_> {
-        InstalledVersion::Url(&self.url, &self.version)
+        InstalledVersion::Url(&self.origin.url, &self.version)
     }
 }
 

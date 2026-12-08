@@ -139,7 +139,10 @@ impl SitePackages {
 
                 // Index the distribution by URL.
                 if let InstalledDistKind::Url(dist) = &dist_info.kind {
-                    by_url.entry(dist.url.clone()).or_default().push(idx);
+                    by_url
+                        .entry(dist.origin.url.to_url())
+                        .or_default()
+                        .push(idx);
                 }
 
                 // Add the distribution to the database.

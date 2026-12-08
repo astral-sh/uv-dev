@@ -3626,7 +3626,6 @@ fn widen_to_gap(version: &Version, known_versions: Option<&[Version]>) -> Range<
 
 /// Fetch the metadata for an item
 #[derive(Debug)]
-#[expect(clippy::large_enum_variant)]
 pub(crate) enum Request {
     /// A request to fetch the metadata for a package.
     Package(PackageName, Option<IndexMetadata>),
@@ -3708,7 +3707,6 @@ impl Display for Request {
 }
 
 #[derive(Debug)]
-#[expect(clippy::large_enum_variant)]
 enum Response {
     /// The returned metadata for a package hosted on a registry.
     Package(PackageName, Option<IndexUrl>, VersionsResponse),
