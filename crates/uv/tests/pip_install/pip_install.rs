@@ -7529,7 +7529,7 @@ fn dry_run_install_reversed_compatible_release_markers() {
     Resolved 1 package in [TIME]
     Would download 1 package
     Would install 1 package
-     + six==1.16.0
+     + iniconfig==2.0.0
     ");
 }
 

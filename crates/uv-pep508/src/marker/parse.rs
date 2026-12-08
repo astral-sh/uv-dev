@@ -596,7 +596,7 @@ fn parse_version_expr(
     Some(MarkerExpression::Version { key, specifier })
 }
 
-/// Creates an instance of [`MarkerExpression::Version`] from an inverted expression.
+/// Creates a version marker expression from a comparison with the literal on the left.
 ///
 /// Reports a warning on failure, and returns `None`.
 fn parse_inverted_version_expr(
@@ -605,9 +605,6 @@ fn parse_inverted_version_expr(
     key: MarkerValueVersion,
     reporter: &mut impl Reporter,
 ) -> Option<MarkerExpression> {
-    // Invert the operator to normalize the expression order.
-    let marker_operator = marker_operator.invert();
-
     // Not star allowed here, `'3.*' == python_version` is not a valid PEP 440 comparison.
     let version = match value.parse::<Version>() {
         Ok(version) => version,
@@ -624,6 +621,19 @@ fn parse_inverted_version_expr(
         }
     };
 
+    if marker_operator == MarkerOperator::TildeEqual {
+        match key {
+            MarkerValueVersion::PythonVersion | MarkerValueVersion::PythonFullVersion => {
+                return Some(MarkerExpression::ReversedPythonCompatibleRelease {
+                    candidate: version,
+                    full: key == MarkerValueVersion::PythonFullVersion,
+                });
+            }
+            MarkerValueVersion::ImplementationVersion => {}
+        }
+    }
+
+    let marker_operator = marker_operator.invert();
     let Some(operator) = marker_operator.to_pep440_operator() else {
         reporter.report(
             MarkerWarningKind::Pep440Error,
