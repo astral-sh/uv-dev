@@ -7497,6 +7497,7 @@ dependencies = [
  "uv-python-interpreter",
  "uv-python-managed",
  "uv-python-types",
+ "uv-redacted",
  "uv-scripts",
  "uv-settings",
  "uv-shell",

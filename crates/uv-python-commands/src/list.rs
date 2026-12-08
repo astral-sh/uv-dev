@@ -2,7 +2,6 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 use uv_configuration::PythonListFormat;
-use uv_pep440::Version;
 
 use anyhow::Result;
 use itertools::Either;
@@ -19,6 +18,7 @@ use uv_python_types::{
 };
 use uv_settings::PythonInstallMirrors;
 
+use crate::PythonReport;
 use uv_command_support::{ExitStatus, ReportWriter};
 use uv_settings::PythonListKinds;
 
@@ -29,26 +29,24 @@ enum Kind {
     System,
 }
 
+/// An installed executable or an available download. The list format writes all three
+/// location fields, with null for fields that don't apply to the location.
 #[derive(Debug, Serialize)]
-struct NamedVersionParts {
-    major: u64,
-    minor: u64,
-    patch: u64,
-}
-
-#[derive(Debug, Serialize)]
-struct PrintData {
-    key: String,
-    version: Version,
-    version_parts: NamedVersionParts,
-    path: Option<String>,
-    symlink: Option<String>,
-    url: Option<String>,
-    os: String,
-    variant: String,
-    implementation: String,
-    arch: String,
-    libc: String,
+#[serde(untagged)]
+enum ListEntry {
+    Installed {
+        /// Path to the discovered Python executable.
+        path: String,
+        /// Recorded target when the executable is a symbolic link.
+        symlink: Option<String>,
+        url: (),
+    },
+    Download {
+        path: (),
+        symlink: (),
+        /// Download URL from the catalog. Custom URLs can contain sensitive query parameters.
+        url: String,
+    },
 }
 
 /// List available Python installations.
@@ -245,44 +243,26 @@ pub async fn list(
             let data = include
                 .iter()
                 .map(|(key, uri)| -> Result<_> {
-                    let mut path_or_none: Option<String> = None;
-                    let mut symlink_or_none: Option<String> = None;
-                    let mut url_or_none: Option<String> = None;
-                    match uri {
+                    let location = match uri {
                         Either::Left(path) => {
-                            path_or_none = Some(path.user_display().to_string());
-
-                            let is_symlink = fs_err::symlink_metadata(path)?.is_symlink();
-                            if is_symlink {
-                                symlink_or_none =
-                                    Some(path.read_link()?.user_display().to_string());
+                            let symlink = if fs_err::symlink_metadata(path)?.is_symlink() {
+                                Some(path.read_link()?.user_display().to_string())
+                            } else {
+                                None
+                            };
+                            ListEntry::Installed {
+                                path: path.user_display().to_string(),
+                                symlink,
+                                url: (),
                             }
                         }
-                        Either::Right(url) => {
-                            url_or_none = Some((*url).to_string());
-                        }
-                    }
-                    let version = key.version();
-                    let release = version.release();
-
-                    Ok(PrintData {
-                        key: key.to_string(),
-                        version: version.version().clone(),
-                        #[expect(clippy::get_first)]
-                        version_parts: NamedVersionParts {
-                            major: release.get(0).copied().unwrap_or(0),
-                            minor: release.get(1).copied().unwrap_or(0),
-                            patch: release.get(2).copied().unwrap_or(0),
+                        Either::Right(url) => ListEntry::Download {
+                            path: (),
+                            symlink: (),
+                            url: (*url).to_string(),
                         },
-                        path: path_or_none,
-                        symlink: symlink_or_none,
-                        url: url_or_none,
-                        arch: key.arch().to_string(),
-                        implementation: key.implementation().to_string(),
-                        os: key.os().to_string(),
-                        variant: key.variant().to_string(),
-                        libc: key.libc().to_string(),
-                    })
+                    };
+                    Ok(PythonReport::new(key, location))
                 })
                 .collect::<Result<Vec<_>>>()?;
             if matches!(output_format, PythonListFormat::Jsonl) {

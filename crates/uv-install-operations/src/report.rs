@@ -4,19 +4,7 @@ use uv_normalize::PackageName;
 
 use crate::{ChangedDist, Changelog};
 
-#[derive(Serialize, Debug, Default)]
-#[serde(rename_all = "snake_case")]
-enum SchemaVersion {
-    /// An unstable, experimental schema.
-    #[default]
-    Preview,
-}
-
-#[derive(Serialize, Debug, Default)]
-pub struct SchemaReport {
-    /// The version of the schema.
-    version: SchemaVersion,
-}
+pub use uv_command_support::SchemaReport;
 
 /// A summary of all package changes made or planned during an installation.
 #[derive(Serialize, Debug, Clone, Default)]
