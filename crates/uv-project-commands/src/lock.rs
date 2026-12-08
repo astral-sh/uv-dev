@@ -7,7 +7,7 @@ use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use uv_cache::{Cache, Refresh};
 use uv_client::BaseClientBuilder;
-use uv_command_support::{ExitStatus, Printer, UvError};
+use uv_command_support::{ExitStatus, Printer, ReportWriter, UvError};
 use uv_configuration::{
     ActiveEnvironment, Concurrency, DependencyGroupsWithDefaults, DryRun, ReportOutputFormat,
 };
@@ -58,13 +58,16 @@ pub async fn lock(
     config_discovery: ConfigDiscovery,
     cache: &Cache,
     workspace_cache: &WorkspaceCache,
-    printer: Printer,
+    writer: ReportWriter<'_>,
     preview: Preview,
 ) -> anyhow::Result<ExitStatus> {
+    let printer = writer.printer();
     let mut report = match output_format {
         ReportOutputFormat::Text => None,
-        ReportOutputFormat::Json => {
-            if !preview.is_enabled(PreviewFeature::JsonOutput) {
+        ReportOutputFormat::Json | ReportOutputFormat::Jsonl => {
+            if matches!(output_format, ReportOutputFormat::Json)
+                && !preview.is_enabled(PreviewFeature::JsonOutput)
+            {
                 warn_user!(
                     "The `--output-format json` option is experimental and the schema may change without warning. Pass `--preview-features {}` to disable this warning.",
                     PreviewFeature::JsonOutput
@@ -97,7 +100,7 @@ pub async fn lock(
     ))
     .await;
     if let Some(report) = report {
-        printer.write_json(&serde_json::to_string_pretty(&report)?)?;
+        writer.write(&report)?;
     }
     result
 }

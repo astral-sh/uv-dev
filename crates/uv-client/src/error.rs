@@ -11,7 +11,7 @@ use serde::Deserialize;
 use tracing::warn;
 
 use crate::base_client::CertificateSource;
-use crate::middleware::OfflineError;
+use crate::middleware::{InvalidHttpStatus, OfflineError};
 use crate::{FlatIndexError, html};
 use uv_cache::Error as CacheError;
 use uv_distribution_filename::{WheelFilename, WheelFilenameError};
@@ -605,16 +605,15 @@ pub enum RequestFailureKind {
 impl RequestFailureKind {
     /// Identify a request failure wrapped by the client, middleware, or a stream adapter.
     pub fn from_error(error: &(dyn std::error::Error + 'static)) -> Option<Self> {
-        if let Some(error) = error.downcast_ref::<std::io::Error>() {
-            return Self::from_error(error.get_ref()?);
+        let error = request_cause(error);
+        if error.is::<InvalidHttpStatus>() {
+            return Some(Self::InvalidResponse);
         }
         if let Some(request) = as_reqwest_error(error) {
             return Some(Self::from(request));
         }
-        (error.is::<DistributionDownloadTimeout>()
-            || error.is::<WrappedReqwestError>()
-            || error.is::<reqwest_middleware::Error>())
-        .then_some(Self::Network)
+        (error.is::<DistributionDownloadTimeout>() || error.is::<reqwest_middleware::Error>())
+            .then_some(Self::Network)
     }
 }
 
@@ -634,6 +633,39 @@ impl From<&reqwest::Error> for RequestFailureKind {
         }
         Self::Network
     }
+}
+
+/// Recover a request error held by a reader adapter, including errors from middleware.
+fn request_cause<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> &'a (dyn std::error::Error + 'static) {
+    if let Some(io) = error.downcast_ref::<std::io::Error>()
+        && let Some(inner) = io.get_ref()
+    {
+        return request_cause(inner);
+    }
+    if let Some(wrapper) = error.downcast_ref::<WrappedReqwestError>() {
+        if let Some(reqwest) = wrapper.inner() {
+            return reqwest;
+        }
+        return request_cause(&wrapper.error);
+    }
+    let retry =
+        if let Some(reqwest_middleware::Error::Middleware(middleware)) = error.downcast_ref() {
+            if let Some(status) = middleware.downcast_ref::<InvalidHttpStatus>() {
+                return status;
+            }
+            middleware.downcast_ref()
+        } else {
+            error.downcast_ref()
+        };
+    if let Some(
+        reqwest_retry::RetryError::WithRetries { err, .. } | reqwest_retry::RetryError::Error(err),
+    ) = retry
+    {
+        return request_cause(err);
+    }
+    error
 }
 
 /// A read timeout surfaced through an archive reader's I/O interface.

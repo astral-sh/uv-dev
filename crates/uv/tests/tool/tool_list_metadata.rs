@@ -786,3 +786,24 @@ fn tool_list_json_outdated_without_candidate() -> Result<()> {
     "#);
     Ok(())
 }
+
+#[test]
+fn tool_list_jsonl() -> Result<()> {
+    let context = tool_context();
+    let installed = create_tool(&context, "fixture", r#"[{ name = "fixture" }]"#)?;
+    write_distribution(
+        &installed,
+        "fixture",
+        "1.0",
+        Some(local_source(&context.temp_dir.join("source"), true)?),
+    )?;
+
+    uv_snapshot!(context.filters(), context.tool_list().args([
+        "--output-format", "jsonl", "--preview-features", "jsonl",
+    ]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {"type":"result","protocol_version":1,"command":"tool list","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"outdated_only":false,"tools":[{"name":"fixture","version":"1.0","editable_project_location":"[TEMP_DIR]/source","latest_version":null,"environment":{"path":"[TEMP_DIR]/tools/fixture","python":{"path":"[TEMP_DIR]/tools/fixture/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"commands":[{"name":"fixture","path":"[TEMP_DIR]/bin/fixture"}],"requirement":{"name":"fixture","source":{"kind":"registry","specifier":""}},"with":[]}],"skipped":[]}}
+    "#);
+    Ok(())
+}

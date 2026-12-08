@@ -40,7 +40,7 @@ use uv_fs::{Simplified, rename_with_retry};
 use uv_macros::DebugNoInline;
 use uv_platform::{Arch, Libc, Os, Platform};
 use uv_pypi_types::{Digest, HashAlgorithm, HashDigest};
-use uv_redacted::{SafeUrl, SafeUrlError};
+use uv_redacted::{ReportUrl, SafeUrl, SafeUrlError};
 use uv_static::{
     EnvVars, TarBackend, astral_mirror_base_url, astral_mirror_url_from_env,
     custom_astral_mirror_url,
@@ -109,9 +109,9 @@ pub enum Error {
     #[error("A mirror was provided via `{0}`, but the URL does not match the expected format: {1}")]
     Mirror(&'static str, SafeUrl),
     #[error("Unable to parse the JSON Python download list at `{0}`")]
-    InvalidPythonDownloadsJSON(String, #[source] serde_json::Error),
+    InvalidPythonDownloadsJSON(CatalogSource, #[source] serde_json::Error),
     #[error("This version of uv is too old to support the JSON Python download list at `{0}`")]
-    UnsupportedPythonDownloadsJSON(String),
+    UnsupportedPythonDownloadsJSON(CatalogSource),
     #[error("Error while fetching remote python downloads json from `{0}`")]
     FetchingPythonDownloadsJSONError(String, #[source] Box<Self>),
     #[error(transparent)]
@@ -208,6 +208,30 @@ pub struct ManagedPythonDownload {
 const BUILTIN_PYTHON_DOWNLOADS_ZSTD: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/download-metadata.json.zst"));
 
+/// The location of a Python download catalog. Requests use [`SafeUrl`], and
+/// errors use [`ReportUrl`] to identify the catalog.
+pub enum CatalogSource<Url = ReportUrl> {
+    BuiltIn,
+    Path(PathBuf),
+    Http(Url),
+}
+
+impl Display for CatalogSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BuiltIn => f.write_str("EMBEDDED IN THE BINARY"),
+            Self::Path(path) => Display::fmt(&path.display(), f),
+            Self::Http(url) => Display::fmt(url, f),
+        }
+    }
+}
+
+impl std::fmt::Debug for CatalogSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        Display::fmt(self, f)
+    }
+}
+
 pub struct ManagedPythonDownloadList {
     downloads: Vec<ManagedPythonDownload>,
 }
@@ -288,35 +312,28 @@ impl ManagedPythonDownloadList {
         // filenames like "/tmp/py.json", not just "file:///tmp/py.json". Note that
         // "C:\Temp\py.json" should be considered a filename, even though Url::parse would
         // successfully misparse it as a URL with scheme "C".
-        enum Source<'a> {
-            BuiltIn,
-            Path(Cow<'a, Path>),
-            Http(SafeUrl),
-        }
-
         let json_source = if let Some(url_or_path) = python_downloads_json_url {
             if let Ok(url) = SafeUrl::parse(url_or_path) {
                 match url.scheme() {
-                    "http" | "https" => Source::Http(url),
-                    "file" => Source::Path(Cow::Owned(
+                    "http" | "https" => CatalogSource::Http(url),
+                    "file" => CatalogSource::Path(
                         url.to_file_path().or(Err(Error::InvalidUrlFormat(url)))?,
-                    )),
-                    _ => Source::Path(Cow::Borrowed(Path::new(url_or_path))),
+                    ),
+                    _ => CatalogSource::Path(PathBuf::from(url_or_path)),
                 }
             } else {
-                Source::Path(Cow::Borrowed(Path::new(url_or_path)))
+                CatalogSource::Path(PathBuf::from(url_or_path))
             }
         } else {
-            Source::BuiltIn
+            CatalogSource::BuiltIn
         };
 
         let json_downloads = match json_source {
-            Source::BuiltIn => parse_builtin_downloads()?,
-            Source::Path(ref path) => parse_downloads_json(
-                &fs_err::read(path.as_ref())?,
-                path.to_string_lossy().to_string(),
-            )?,
-            Source::Http(ref url) => {
+            CatalogSource::BuiltIn => parse_builtin_downloads()?,
+            CatalogSource::Path(path) => {
+                parse_downloads_json(&fs_err::read(&path)?, CatalogSource::Path(path))?
+            }
+            CatalogSource::Http(ref url) => {
                 let client = CachedClient::new(
                     client_builder
                         .build()
@@ -349,7 +366,7 @@ impl ManagedPythonDownloadList {
 fn parse_builtin_downloads() -> Result<HashMap<String, JsonPythonDownload>, Error> {
     let mut json = Vec::new();
     Decoder::with_buffer(BUILTIN_PYTHON_DOWNLOADS_ZSTD)?.read_to_end(&mut json)?;
-    parse_downloads_json(&json, "EMBEDDED IN THE BINARY".to_owned())
+    parse_downloads_json(&json, CatalogSource::BuiltIn)
 }
 
 /// Parse the downloads JSON.
@@ -357,7 +374,7 @@ fn parse_builtin_downloads() -> Result<HashMap<String, JsonPythonDownload>, Erro
 /// `source` is where the JSON came from for error reporting.
 fn parse_downloads_json(
     buf: &[u8],
-    source: String,
+    source: CatalogSource,
 ) -> Result<HashMap<String, JsonPythonDownload>, Error> {
     match serde_json::from_slice(buf) {
         Ok(data) => Ok(data),
@@ -407,7 +424,7 @@ async fn fetch_downloads_from_url(
             .bytes()
             .await
             .map_err(|err| Error::NetworkError(url.clone(), WrappedReqwestError::from(err)))?;
-        parse_downloads_json(&bytes, url.to_string())
+        parse_downloads_json(&bytes, CatalogSource::Http(url.to_report_url()))
     };
 
     client

@@ -19,7 +19,7 @@ use uv_tool::InstalledTools;
 use uv_warnings::warn_user;
 
 use uv_command_support::ExitStatus;
-use uv_command_support::Printer;
+use uv_command_support::{Printer, ReportWriter};
 use uv_resolve_operations::latest::LatestClient;
 use uv_resolve_operations::reporters::LatestVersionReporter;
 
@@ -125,14 +125,12 @@ impl ToolListReport {
         &self,
         format: ReportOutputFormat,
         output: ToolListOutput,
-        printer: Printer,
+        writer: ReportWriter<'_>,
     ) -> Result<()> {
+        let printer = writer.printer();
         match format {
             ReportOutputFormat::Text => self.render_text(output, printer),
-            ReportOutputFormat::Json => {
-                printer.write_json(&serde_json::to_string_pretty(self)?)?;
-                Ok(())
-            }
+            ReportOutputFormat::Json | ReportOutputFormat::Jsonl => writer.write(self),
         }
     }
 
@@ -247,9 +245,10 @@ pub async fn list(
     client_builder: BaseClientBuilder<'_>,
     concurrency: Concurrency,
     cache: &Cache,
-    printer: Printer,
+    writer: ReportWriter<'_>,
     preview: Preview,
 ) -> Result<ExitStatus> {
+    let printer = writer.printer();
     if matches!(output_format, ReportOutputFormat::Json)
         && !preview.is_enabled(PreviewFeature::JsonOutput)
     {
@@ -267,7 +266,7 @@ pub async fn list(
                 .as_io_error()
                 .is_some_and(|err| err.kind() == std::io::ErrorKind::NotFound) =>
         {
-            return render_no_tools(outdated, output_format, printer);
+            return render_no_tools(outdated, output_format, writer);
         }
         Err(err) => return Err(err.into()),
     };
@@ -276,7 +275,7 @@ pub async fn list(
     tools.sort_by_key(|(name, _)| name.clone());
 
     if tools.is_empty() {
-        return render_no_tools(outdated, output_format, printer);
+        return render_no_tools(outdated, output_format, writer);
     }
 
     // Collect valid tools before checking for outdated versions.
@@ -477,23 +476,24 @@ pub async fn list(
         tools,
         skipped,
     };
-    report.render(output_format, output, printer)?;
+    report.render(output_format, output, writer)?;
     Ok(ExitStatus::Success)
 }
 
 fn render_no_tools(
     outdated_only: bool,
     format: ReportOutputFormat,
-    printer: Printer,
+    writer: ReportWriter<'_>,
 ) -> Result<ExitStatus> {
+    let printer = writer.printer();
     match format {
         ReportOutputFormat::Text => writeln!(printer.stderr(), "No tools installed")?,
-        ReportOutputFormat::Json => {
+        ReportOutputFormat::Json | ReportOutputFormat::Jsonl => {
             ToolListReport {
                 outdated_only,
                 ..ToolListReport::default()
             }
-            .render(format, ToolListOutput::empty(), printer)?;
+            .render(format, ToolListOutput::empty(), writer)?;
         }
     }
     Ok(ExitStatus::Success)
