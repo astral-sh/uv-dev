@@ -3004,7 +3004,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 } else {
                     BuildKind::Wheel
                 },
-                Some(&source.to_string()),
+                source,
             )
             .await
             .map_err(|err| Error::Build(err.into()))?

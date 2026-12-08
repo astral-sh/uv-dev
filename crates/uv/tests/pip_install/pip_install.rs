@@ -13548,9 +13548,12 @@ fn static_metadata_workspace_error_during_preparation() -> Result<()> {
 
     uv_snapshot!(context.filters(), context.pip_install().args([
         "--quiet", "--offline", "demo @ file://user:secret@example.org/demo"
-    ]), @r#"
+    ])
+        .env(EnvVars::UV_LOG_CONTEXT, "1")
+        .env(EnvVars::RUST_LOG, "uv_build_backend::metadata=info"), @r#"
     exit_code: 1 (failure)
     ----- stderr -----
+     uv_build_backend::metadata::toml::from_str check direct build
     error: Failed to build `demo @ file://user:******@example.org/demo`
       cause: Failed to parse: child/pyproject.toml
       cause: unclosed table, expected `]`
@@ -13560,6 +13563,53 @@ fn static_metadata_workspace_error_during_preparation() -> Result<()> {
         |         ^
     "#);
 
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn direct_build_diagnostics_for_protected_directory() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.temp_dir.child("user:secret@example.org/demo");
+    let mut install = context.pip_install();
+    install.args([
+        "--offline",
+        "--quiet",
+        "demo @ file://user:secret@example.org/demo",
+    ]);
+
+    uv_test::make_project(directory.path(), "demo", r#"readme = "README.md""#)?;
+    uv_snapshot!(context.filters(), &mut install, @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to build `demo @ file://user:******@example.org/demo`
+      cause: Failed to read `README.md`
+      cause: No such file or directory (os error 2)
+    ");
+
+    directory.child("README.md").touch()?;
+    let module = directory.child("src/demo/__init__.py");
+    fs_err::remove_file(&module)?;
+    uv_snapshot!(context.filters(), &mut install, @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to build `demo @ file://user:******@example.org/demo`
+      cause: Expected a Python module at: src/demo/__init__.py
+    ");
+
+    module.touch()?;
+    let output = install
+        .env(EnvVars::UV_LOG_CONTEXT, "1")
+        .env(EnvVars::RUST_LOG, "uv_build_backend=debug")
+        .output()?;
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("toml::from_str uv build backend"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("Module root: src"), "{stderr}");
+    assert!(!stderr.contains("secret"), "{stderr}");
     Ok(())
 }
 

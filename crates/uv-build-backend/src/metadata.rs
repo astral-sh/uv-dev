@@ -125,6 +125,8 @@ pub enum ValidationError {
 /// as an error.
 #[derive(Debug, Error)]
 pub enum DirectBuildIncompatibility {
+    #[error("its `pyproject.toml` could not be read: {0}")]
+    ReadPyproject(std::io::Error),
     #[error("its `pyproject.toml` failed to parse: {0}")]
     PyprojectToml(String),
     #[error("`build_system.build-backend` is not `uv_build`, but `{0}`")]
@@ -268,18 +270,15 @@ pub fn check_direct_build(
     }
 
     let path = source_tree.join("pyproject.toml");
-    let pyproject_toml: PyProjectToml = match fs_err::read_to_string(&path)
-        .map_err(|err| err.to_string())
-        .and_then(|pyproject_toml| {
-            tracing::info_span!("toml::from_str check direct build", path = %path.display())
-                .in_scope(|| toml::from_str(&pyproject_toml))
-                .map_err(|err| err.to_string())
-        }) {
-        Ok(pyproject_toml) => pyproject_toml,
-        Err(err) => {
-            return Err(DirectBuildIncompatibility::PyprojectToml(err));
-        }
-    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "The caller logs the probe failure and the source path can contain credentials"
+    )]
+    let contents =
+        std::fs::read_to_string(&path).map_err(DirectBuildIncompatibility::ReadPyproject)?;
+    let pyproject_toml: PyProjectToml = tracing::info_span!("toml::from_str check direct build")
+        .in_scope(|| toml::from_str(&contents))
+        .map_err(|err| DirectBuildIncompatibility::PyprojectToml(err.to_string()))?;
 
     if pyproject_toml.build_system.build_backend.as_deref() != Some("uv_build") {
         return Err(DirectBuildIncompatibility::WrongBackend(
@@ -400,6 +399,15 @@ pub(crate) struct PyProjectToml {
     build_system: BuildSystem,
 }
 
+/// Keep the source path separate from the I/O error so it can use the declared location.
+fn read_project_file(path: &Path) -> Result<String, Error> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "The error includes the path separately"
+    )]
+    std::fs::read_to_string(path).map_err(|err| Error::Read(path.into(), err))
+}
+
 impl PyProjectToml {
     pub(crate) fn name(&self) -> &PackageName {
         &self.project.name.normalized
@@ -410,11 +418,10 @@ impl PyProjectToml {
     }
 
     pub(crate) fn parse(path: &Path) -> Result<Self, Error> {
-        let contents = fs_err::read_to_string(path)?;
-        let pyproject_toml =
-            tracing::info_span!("toml::from_str uv build backend", path = %path.display())
-                .in_scope(|| toml::from_str(&contents))
-                .map_err(|err| Error::Toml(path.to_path_buf(), err))?;
+        let contents = read_project_file(path)?;
+        let pyproject_toml = tracing::info_span!("toml::from_str uv build backend")
+            .in_scope(|| toml::from_str(&contents))
+            .map_err(|err| Error::Toml(path.into(), err))?;
         Ok(pyproject_toml)
     }
 
@@ -469,7 +476,7 @@ impl PyProjectToml {
         let supported_content_types = ["text/plain", "text/x-rst", "text/markdown"];
         let (description, description_content_type) = match &self.project.readme {
             Some(Readme::String(path)) => {
-                let content = fs_err::read_to_string(root.join(path))?;
+                let content = read_project_file(&root.join(path))?;
                 let content_type = match path.extension().and_then(OsStr::to_str) {
                     Some("txt") => "text/plain",
                     Some("rst") => "text/x-rst",
@@ -487,7 +494,7 @@ impl PyProjectToml {
                 content_type,
                 charset,
             }) => {
-                let content = fs_err::read_to_string(root.join(file))?;
+                let content = read_project_file(&root.join(file))?;
                 if !supported_content_types.contains(&content_type.as_str()) {
                     return Err(
                         ValidationError::UnsupportedContentType(content_type.clone()).into(),
@@ -847,7 +854,7 @@ impl PyProjectToml {
                 }
                 Some(License::Text { text }) => (Some(text.clone()), None, Vec::new()),
                 Some(License::File { file }) => {
-                    let text = fs_err::read_to_string(root.join(file))?;
+                    let text = read_project_file(&root.join(file))?;
                     (Some(text), None, Vec::new())
                 }
             }
@@ -2012,15 +2019,7 @@ mod tests {
             .unwrap()
             .to_metadata(Path::new("/do/not/read"))
             .unwrap_err();
-        // Strip away OS specific part.
-        let err = err
-            .to_string()
-            .replace('\\', "/")
-            .split_once(':')
-            .unwrap()
-            .0
-            .to_string();
-        assert_snapshot!(err, @"failed to open file `/do/not/read/Readme.md`");
+        assert_snapshot!(err.to_string().replace('\\', "/"), @"Failed to read `/do/not/read/Readme.md`");
     }
 
     #[test]
@@ -2236,6 +2235,18 @@ mod tests {
         .expect("write project metadata");
         check_direct_build(temp_dir.path(), "0.13.0", &marker_environment(), [])
             .expect("uv 0.13 can use its bundled backend for uv_build 0.12 requirements");
+    }
+
+    #[test]
+    fn check_direct_build_missing_manifest() {
+        let temp_dir = TempDir::new().unwrap();
+        let source = temp_dir.path().join("private@example.org");
+        fs_err::create_dir(&source).unwrap();
+        let reason = check_direct_build(&source, "0.10.0", &marker_environment(), [])
+            .unwrap_err()
+            .to_string();
+        assert!(reason.contains("pyproject.toml"), "{reason}");
+        assert!(!reason.contains("private@example.org"), "{reason}");
     }
 
     #[test]

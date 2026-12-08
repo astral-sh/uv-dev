@@ -200,7 +200,7 @@ pub trait BuildContext {
     /// Checks if the source tree uses uv as build backend. If not, it returns `Ok(None)`, otherwise
     /// it builds and returns the name of the built file.
     ///
-    /// `version_id` is for error reporting only.
+    /// `target` identifies the distribution and its source files in diagnostics.
     fn direct_build<'a>(
         &'a self,
         source: &'a Path,
@@ -208,7 +208,7 @@ pub trait BuildContext {
         output_dir: &'a Path,
         sources: NoSources,
         build_kind: BuildKind,
-        version_id: Option<&'a str>,
+        target: &'a BuildableSource<'_>,
     ) -> impl Future<Output = Result<Option<DistFilename>, impl IsBuildBackendError>> + 'a;
 }
 

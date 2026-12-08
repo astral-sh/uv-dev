@@ -678,7 +678,7 @@ impl BuildContext for BuildDispatch<'_> {
         output_dir: &'data Path,
         sources: NoSources,
         build_kind: BuildKind,
-        version_id: Option<&'data str>,
+        target: &'data BuildableSource<'_>,
     ) -> Result<Option<DistFilename>, BuildDispatchError> {
         let source_tree = if let Some(subdir) = subdirectory {
             source.join(subdir)
@@ -687,8 +687,6 @@ impl BuildContext for BuildDispatch<'_> {
         };
 
         // Only perform the direct build if the backend is uv in a compatible version.
-        let source_tree_str = source_tree.display().to_string();
-        let identifier = version_id.unwrap_or_else(|| &source_tree_str);
         if let Err(reason) = check_direct_build(
             &source_tree,
             uv_version::version(),
@@ -699,7 +697,7 @@ impl BuildContext for BuildDispatch<'_> {
             return Ok(None);
         }
 
-        debug!("Performing direct build for {identifier}");
+        debug!("Performing direct build for {target}");
 
         let output_dir = output_dir.to_path_buf();
         let tar_backend = self.tar_backend;
@@ -738,7 +736,11 @@ impl BuildContext for BuildDispatch<'_> {
             };
             Ok(filename)
         })
-        .await??;
+        .await?
+        .map_err(|err| match target.directory_origin() {
+            Some(origin) => err.with_origin(&origin),
+            None => err,
+        })?;
 
         Ok(Some(filename))
     }
