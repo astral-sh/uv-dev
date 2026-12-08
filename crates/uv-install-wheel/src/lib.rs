@@ -17,7 +17,7 @@ pub use linker::{InstallState, LinkMode};
 pub use record::RecordEntry;
 pub use uninstall::{Uninstall, uninstall_egg, uninstall_legacy_editable, uninstall_wheel};
 pub use wheel::{
-    WheelFile, read_record, read_record_into_iter, read_verbatim_record, reserved_script_name,
+    WheelFile, read_record_into_iter, read_verbatim_record, reserved_script_name,
     validate_and_heal_record,
 };
 

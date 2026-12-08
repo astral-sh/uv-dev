@@ -1018,7 +1018,7 @@ pub fn read_record_into_iter(
     })
 }
 
-pub fn read_record(record: impl Read) -> Result<Vec<RecordEntry>, Error> {
+pub(crate) fn read_record(record: impl Read) -> Result<Vec<RecordEntry>, Error> {
     read_record_into_iter(record).collect()
 }
 
