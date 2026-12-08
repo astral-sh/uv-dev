@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
-use std::str::FromStr;
 
 use itertools::Either;
 use rustc_hash::FxHashSet;
@@ -14,10 +13,7 @@ use uv_distribution_types::{Index, RequiresPython};
 use uv_lock::{Installable, InstallableRootKind, Lock, LockError, LockedResolution, Package};
 use uv_normalize::{DEV_DEPENDENCIES, ExtraName, GroupName, PackageName};
 use uv_platform_tags::Tags;
-use uv_pypi_types::{
-    DependencyGroupSpecifier, DependencyGroups, LenientRequirement, ResolverMarkerEnvironment,
-    VerbatimParsedUrl,
-};
+use uv_pypi_types::{DependencyGroups, ResolverMarkerEnvironment, VerbatimParsedUrl};
 use uv_python_discovery::ProjectPythonRequirement;
 use uv_python_discovery::PythonRequirementSource;
 use uv_scripts::Pep723Script;
@@ -520,8 +516,8 @@ impl<'lock> InstallTarget<'lock> {
         }
     }
 
-    /// Return an iterator over all requirements defined by the target.
-    pub(crate) fn requirements(
+    /// Return the URL requirements declared by the target.
+    pub(crate) fn url_requirements(
         &self,
     ) -> impl Iterator<Item = Cow<'lock, uv_pep508::Requirement<VerbatimParsedUrl>>> {
         match self {
@@ -529,81 +525,15 @@ impl<'lock> InstallTarget<'lock> {
             | Self::Projects { workspace, .. }
             | Self::Workspace { workspace, .. }
             | Self::NonProjectWorkspace { workspace, .. } => {
-                Either::Left(
-                    // Iterate over the non-member requirements in the workspace.
-                    workspace
-                        .requirements()
-                        .into_iter()
-                        .map(Cow::Owned)
-                        .chain(
-                            workspace
-                                .workspace_dependency_groups()
-                                .ok()
-                                .into_iter()
-                                .flat_map(|dependency_groups| {
-                                    dependency_groups
-                                        .into_values()
-                                        .flat_map(|group| group.requirements)
-                                        .map(Cow::Owned)
-                                }),
-                        )
-                        .chain(workspace.packages().values().flat_map(|member| {
-                            // Iterate over all dependencies in each member.
-                            let dependencies = member
-                                .pyproject_toml()
-                                .project
-                                .as_ref()
-                                .and_then(|project| project.dependencies.as_ref())
-                                .into_iter()
-                                .flatten();
-                            let optional_dependencies = member
-                                .pyproject_toml()
-                                .project
-                                .as_ref()
-                                .and_then(|project| project.optional_dependencies.as_ref())
-                                .into_iter()
-                                .flat_map(|optional| optional.values())
-                                .flatten();
-                            let dependency_groups = member
-                                .pyproject_toml()
-                                .dependency_groups
-                                .as_ref()
-                                .into_iter()
-                                .flatten()
-                                .flat_map(|(_, dependencies)| {
-                                    dependencies.iter().filter_map(|specifier| {
-                                        if let DependencyGroupSpecifier::Requirement(requirement) =
-                                            specifier
-                                        {
-                                            Some(requirement)
-                                        } else {
-                                            None
-                                        }
-                                    })
-                                });
-                            let dev_dependencies = member
-                                .pyproject_toml()
-                                .tool
-                                .as_ref()
-                                .and_then(|tool| tool.uv.as_ref())
-                                .and_then(|uv| uv.dev_dependencies.as_ref())
-                                .into_iter()
-                                .flatten();
-                            dependencies
-                                .chain(optional_dependencies)
-                                .chain(dependency_groups)
-                                .filter_map(|requires_dist| {
-                                    LenientRequirement::<VerbatimParsedUrl>::from_str(requires_dist)
-                                        .map(uv_pep508::Requirement::from)
-                                        .map(Cow::Owned)
-                                        .ok()
-                                })
-                                .chain(dev_dependencies.map(Cow::Borrowed))
-                        })),
-                )
+                Either::Left(workspace.url_requirements())
             }
             Self::Script { script, .. } => Either::Right(Either::Left(
-                script.metadata.dependencies.iter().map(Cow::Borrowed),
+                script
+                    .metadata
+                    .dependencies
+                    .iter()
+                    .filter(|r| matches!(r.version_or_url, Some(uv_pep508::VersionOrUrl::Url(_))))
+                    .map(Cow::Borrowed),
             )),
             Self::Lockfile { .. } => Either::Right(Either::Right(std::iter::empty())),
         }
@@ -670,7 +600,7 @@ impl<'lock> InstallTarget<'lock> {
         Ok(())
     }
 
-    /// Validate the dependency groups requested by the [`DependencyGroupSpecifier`].
+    /// Validate the dependency groups requested by the dependency group selection.
     pub fn validate_groups(
         self,
         groups: &DependencyGroupsWithDefaults,

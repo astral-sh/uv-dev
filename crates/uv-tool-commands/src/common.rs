@@ -555,12 +555,20 @@ impl ToolLock {
         .await?;
         let satisfied = validated.is_satisfied();
         let usable = validated.is_usable();
+        let mut lock = validated.into_lock();
+        if satisfied {
+            lock.restore_file_urls(&root, dependency_metadata, || {
+                requirements
+                    .iter()
+                    .chain(constraints)
+                    .chain(overrides.iter().flat_map(Override::requirements))
+                    .cloned()
+                    .collect()
+            });
+        }
 
         Ok(ValidatedToolLock {
-            lock: Self {
-                root,
-                lock: validated.into_lock(),
-            },
+            lock: Self { root, lock },
             satisfied,
             usable,
         })

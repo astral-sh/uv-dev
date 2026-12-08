@@ -14,6 +14,7 @@ use uv_configuration::{
     Modifications, VersionBump, VersionBumpSpec, VersionFormat,
 };
 use uv_dispatch::UniversalState;
+use uv_distribution_types::DependencyMetadata;
 use uv_environment_operations::install_target::{InstallTarget, PackageSelection};
 use uv_environment_operations::malware::MalwareCheckContext;
 use uv_environment_operations::{
@@ -131,6 +132,7 @@ pub async fn project_version(
                 project,
                 &name,
                 frozen_source,
+                &settings.resolver.dependency_metadata,
                 short,
                 output_format,
                 writer,
@@ -465,13 +467,14 @@ async fn print_frozen_version(
     project: VirtualProject,
     name: &PackageName,
     frozen_source: FrozenSource,
+    dependency_metadata: &DependencyMetadata,
     short: bool,
     output_format: VersionFormat,
     writer: ReportWriter<'_>,
 ) -> Result<ExitStatus> {
     let target = LockTarget::Workspace(project.workspace());
     let lock = target
-        .read_frozen(frozen_source.into(), project_dir)
+        .read_frozen(frozen_source.into(), project_dir, dependency_metadata)
         .await
         .map_err(UvError::from)?;
 

@@ -422,7 +422,7 @@ pub fn store_credentials_from_target(
     }
 
     // Iterate over any dependencies defined in the target.
-    for requirement in target.requirements() {
+    for requirement in target.url_requirements() {
         let Some(VersionOrUrl::Url(url)) = &requirement.version_or_url else {
             continue;
         };

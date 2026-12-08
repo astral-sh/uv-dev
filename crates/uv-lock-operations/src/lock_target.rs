@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -14,8 +15,8 @@ use uv_configuration::{
 };
 use uv_distribution::LoweredRequirement;
 use uv_distribution_types::{
-    Index, IndexLocations, MinimumLibcVersion, NameRequirementSpecification, Requirement,
-    RequiresPython,
+    DependencyMetadata, Index, IndexLocations, MinimumLibcVersion, NameRequirementSpecification,
+    Requirement, RequiresPython,
 };
 use uv_lock::Lock;
 use uv_normalize::{GroupName, PackageName};
@@ -371,13 +372,44 @@ impl<'lock> LockTarget<'lock> {
         )
     }
 
+    /// A reused lock may contain only the filename of a local dependency. Recover
+    /// the display location when the target supplies a declaration for that file.
+    pub(crate) fn apply_file_urls(self, lock: &mut Lock, dependency_metadata: &DependencyMetadata) {
+        lock.restore_file_urls(self.install_path(), dependency_metadata, || {
+            let requirements = match self {
+                Self::Workspace(workspace) => Either::Left(workspace.url_requirements()),
+                Self::Script(script) => {
+                    Either::Right(script.metadata.dependencies.iter().map(Cow::Borrowed))
+                }
+            };
+            let overrides = self.overrides().into_iter().flat_map(|entry| match entry {
+                OverrideDependency::Requirement(requirement) => {
+                    Either::Left(std::iter::once(requirement))
+                }
+                OverrideDependency::Package(entry) => {
+                    Either::Right(entry.dependencies.into_vec().into_iter())
+                }
+            });
+            Requirement::file_requirements(
+                requirements.chain(
+                    self.constraints()
+                        .into_iter()
+                        .chain(overrides)
+                        .map(Cow::Owned),
+                ),
+            )
+            .collect()
+        });
+    }
+
     /// Read an existing lockfile and validate that it contains the discovered workspace members.
     pub async fn read_frozen(
         self,
         source: MissingLockfileSource,
         project_dir: &Path,
+        dependency_metadata: &DependencyMetadata,
     ) -> Result<Lock, LockError> {
-        let existing = self
+        let mut existing = self
             .read()
             .await?
             .ok_or_else(|| self.missing_lockfile(source, project_dir))?;
@@ -390,6 +422,7 @@ impl<'lock> LockTarget<'lock> {
                     .map_err(|reason| LockError::LockWorkspaceMismatch(Box::new(reason), source))?;
             }
         }
+        self.apply_file_urls(&mut existing, dependency_metadata);
         Ok(existing)
     }
 
