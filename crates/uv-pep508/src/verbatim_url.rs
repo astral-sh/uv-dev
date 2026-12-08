@@ -92,6 +92,16 @@ pub struct VerbatimUrl<P: SerializationPolicy = Unserializable> {
 impl<P: SerializationPolicy> Debug for VerbatimUrl<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let given = self.given.as_deref().map(|given| {
+            // Expansion can introduce a delimiter before a literal secret in the
+            // declaration. The parsed URL provides the location for this case.
+            let has_credentials = !self.url.username().is_empty() || self.url.password().is_some();
+            if self.url.query().is_some()
+                || self.url.fragment().is_some()
+                || given.contains(['?', '#'])
+                || (has_credentials && given.contains("${"))
+            {
+                return Cow::Borrowed("****");
+            }
             SafeUrl::parse(given).map_or_else(
                 |_| Cow::Borrowed(given),
                 |url| {
@@ -882,6 +892,24 @@ mod tests {
     use uv_redacted::policy::{Raw, Stripped};
 
     use super::*;
+
+    #[test]
+    fn debug_masks_parameters_in_the_parsed_and_given_url() -> Result<(), VerbatimUrlError> {
+        let parsed = "https://example.org/demo.whl?ticket=private-query#tag=private-fragment";
+        let given = "https://example.org/demo.whl${QUERY}ticket=private-query${FRAGMENT}tag=private-fragment";
+        let url = VerbatimUrl::parse_url(parsed)?.with_given(given);
+        assert_snapshot!(format!("{url:?}"), @r#"VerbatimUrl { url: SafeUrl { scheme: "https", cannot_be_a_base: false, username: "", password: None, host: Some(Domain("example.org")), port: None, path: "/demo.whl", query: Some("****"), fragment: Some("****") }, given: Some("****"), expanded: false, force_relative: false }"#);
+        Ok(())
+    }
+
+    #[test]
+    fn debug_masks_credentials_in_an_expanded_url() -> Result<(), VerbatimUrlError> {
+        let parsed = "https://user:literal-secret@example.org/demo.whl";
+        let given = "${PREFIX}literal-secret@example.org/demo.whl";
+        let url = VerbatimUrl::parse_url(parsed)?.with_given(given);
+        assert_snapshot!(format!("{url:?}"), @r#"VerbatimUrl { url: SafeUrl { scheme: "https", cannot_be_a_base: false, username: "user", password: Some("****"), host: Some(Domain("example.org")), port: None, path: "/demo.whl", query: None, fragment: None }, given: Some("****"), expanded: false, force_relative: false }"#);
+        Ok(())
+    }
 
     #[test]
     #[cfg(feature = "unsafe-url")]
