@@ -7553,12 +7553,14 @@ dependencies = [
 name = "uv-python-discovery"
 version = "0.0.104"
 dependencies = [
+ "anstream",
  "anyhow",
  "assert_fs",
  "astral-reqwest-retry",
  "fs-err",
  "indicatif",
  "indoc",
+ "insta",
  "itertools 0.14.0",
  "owo-colors",
  "rayon",
@@ -7581,6 +7583,7 @@ dependencies = [
  "uv-errors",
  "uv-fs",
  "uv-macros",
+ "uv-normalize",
  "uv-pep440",
  "uv-platform",
  "uv-preview",
@@ -7591,6 +7594,7 @@ dependencies = [
  "uv-settings",
  "uv-state",
  "uv-static",
+ "uv-toml",
  "uv-warnings",
  "uv-workspace",
  "which",

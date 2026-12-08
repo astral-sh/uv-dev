@@ -48,7 +48,7 @@ impl EditTarget {
                 }
             }
             Self::Project(project) => {
-                if content == project.pyproject_toml().raw {
+                if content == project.pyproject_toml().raw.as_ref() {
                     debug!("No changes to dependencies; skipping update");
                     Ok(false)
                 } else {
