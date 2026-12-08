@@ -72,31 +72,35 @@ impl Resolution {
         else {
             return FxHashSet::default();
         };
-        let mut requested = FxHashSet::default();
-        let mut request = |index| {
-            if let Node::Dist { dist, .. } = &self.graph[index] {
-                requested.insert(dist.name());
-            }
+        let name = |index| match &self.graph[index] {
+            Node::Dist { dist, .. } => Some(dist.name()),
+            Node::Root | Node::Excluded { .. } => None,
         };
+        let mut requested = FxHashSet::default();
         for edge in self.graph.edges(root) {
             let target = edge.target();
             match edge.weight() {
-                Edge::Project => {
-                    request(target);
+                Edge::Prod | Edge::Optional(_) | Edge::Dev(_) => requested.extend(name(target)),
+                Edge::Project(extras) => {
+                    requested.extend(name(target));
                     // Virtual and skipped projects still have outgoing dependency edges.
-                    for dependency in self.graph.neighbors(target) {
-                        request(dependency);
+                    for dep in self.graph.edges(target) {
+                        if let Edge::Optional(extra) = dep.weight()
+                            && !extras.contains(extra)
+                        {
+                            continue;
+                        }
+                        requested.extend(name(dep.target()));
                     }
                 }
                 Edge::ProjectGroups => {
                     // The project itself may also be present as a transitive dependency.
-                    for dependency in self.graph.edges(target) {
-                        if let Edge::Dev(_) = dependency.weight() {
-                            request(dependency.target());
+                    for dep in self.graph.edges(target) {
+                        if let Edge::Dev(_) = dep.weight() {
+                            requested.extend(name(dep.target()));
                         }
                     }
                 }
-                Edge::Prod | Edge::Optional(_) | Edge::Dev(_) => request(target),
             }
         }
         requested
@@ -238,8 +242,8 @@ pub enum Node {
 /// An edge in the resolution graph.
 #[derive(Debug, Clone)]
 pub enum Edge {
-    /// A project selected for installation, including its active dependencies.
-    Project,
+    /// A selected project and the extras requested directly for it.
+    Project(Box<[ExtraName]>),
     /// A project selected only for its dependency groups.
     ProjectGroups,
     Prod,

@@ -17,9 +17,13 @@ requested.
 applies to the target environment counts as direct, including transitive dependencies listed by
 `uv pip compile`. The same applies to each package selected from a `pylock.toml` file.
 
-When syncing a project, uv marks each selected workspace member it installs and its direct
-dependencies, including those from enabled extras and dependency groups. Direct dependencies
-still count as requested if the project is virtual or skipped with `--no-install-project`.
+When syncing a project, uv marks each selected project and its direct dependencies, including
+requirements from selected extras and dependency groups. Direct dependencies still count if the
+project is virtual or skipped with `--no-install-project`.
+
+For example, if workspace member `app` depends on `lib`, `uv sync --package app` marks `app` and
+`lib`. With `uv sync --all-packages`, uv also marks `lib`'s direct dependencies. Dependencies of
+an extra enabled only by another member are transitive.
 
 During an exact sync, uv adds or removes `REQUESTED` and updates `RECORD` for packages that
 remain installed. This applies to `uv sync`, `uv pip sync`, and `uv pip install --exact`.

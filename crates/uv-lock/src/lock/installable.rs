@@ -333,19 +333,24 @@ trait InstallableExt<'lock>: Installable<'lock> {
             let edge = if !self.lock().is_workspace_member(dist) {
                 Edge::Prod
             } else if include_production {
-                Edge::Project
+                Edge::Project(
+                    extras
+                        .extra_names(dist.optional_dependencies.keys())
+                        .cloned()
+                        .collect(),
+                )
             } else {
                 Edge::ProjectGroups
             };
             petgraph.add_edge(root, index, edge);
 
             // Push the package onto the queue.
-            initialized_roots.push((dist, package_index, index, root_kind));
+            initialized_roots.push((dist, package_index, index, include_production));
         }
 
         // Add the workspace dependencies to the queue.
-        for (dist, package_index, index, root_kind) in initialized_roots {
-            if root_kind == InstallableRootKind::Production && groups.prod() {
+        for (dist, package_index, index, include_production) in initialized_roots {
+            if include_production {
                 // Push its dependencies onto the queue.
                 queue.push_back((package_index, None));
                 add_reachability(

@@ -7101,6 +7101,8 @@ fn sync_workspace_requested_metadata() -> Result<()> {
     let context = uv_test::test_context!("3.12");
     let (filename, wheel) = WheelBuilder::new(&"leaf".parse()?, &"1".parse()?).build();
     context.temp_dir.child(filename).write_binary(&wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"optional".parse()?, &"1".parse()?).build();
+    context.temp_dir.child(filename).write_binary(&wheel)?;
     context
         .temp_dir
         .child("pyproject.toml")
@@ -7109,7 +7111,7 @@ fn sync_workspace_requested_metadata() -> Result<()> {
         name = "root"
         version = "1"
         requires-python = ">=3.12"
-        dependencies = ["member"]
+        dependencies = ["member[feature]"]
 
         [tool.uv]
         package = false
@@ -7131,6 +7133,9 @@ fn sync_workspace_requested_metadata() -> Result<()> {
         version = "1"
         dependencies = ["leaf"]
 
+        [project.optional-dependencies]
+        feature = ["optional"]
+
         [tool.uv]
         package = false
     "#})?;
@@ -7147,9 +7152,20 @@ fn sync_workspace_requested_metadata() -> Result<()> {
     assert!(!marker.exists());
     assert!(!original.contains("/REQUESTED,"));
 
+    // Selecting the member requests its base dependencies. The root alone activates the extra.
+    let optional = context.site_packages().join("optional-1.dist-info");
+    assert!(optional.is_dir());
     context.sync().arg("--all-packages").assert().success();
+    assert!(!optional.join("REQUESTED").exists());
     assert!(marker.is_file());
     assert!(context.read(&record).contains("/REQUESTED,"));
+
+    context
+        .sync()
+        .args(["--all-packages", "--extra", "feature"])
+        .assert()
+        .success();
+    assert!(optional.join("REQUESTED").is_file());
 
     context
         .sync()
@@ -7158,6 +7174,8 @@ fn sync_workspace_requested_metadata() -> Result<()> {
         .success();
     assert!(!marker.exists());
     assert_eq!(context.read(&record), original);
+    assert!(optional.is_dir());
+    assert!(!optional.join("REQUESTED").exists());
     Ok(())
 }
 
@@ -7840,6 +7858,7 @@ fn no_install_workspace() -> Result<()> {
      - anyio==3.7.0
      - idna==3.6
      - sniffio==1.3.1
+    Marked iniconfig as requested
     ");
 
     // Unless the package doesn't exist.
@@ -7866,7 +7885,7 @@ fn no_install_workspace() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     warning: Using `uv.lock` without a `pyproject.toml` is experimental and may change without warning. Pass `--preview-features frozen-lockfile` to disable this warning.
-    Checked 4 packages in [TIME]
+    Removed REQUESTED from iniconfig
     ");
 
     Ok(())
@@ -12144,6 +12163,7 @@ fn sync_all_extras() -> Result<()> {
     Resolved 8 packages in [TIME]
     Uninstalled 1 package in [TIME]
      - typing-extensions==4.10.0
+    Removed REQUESTED from sniffio
     ");
 
     // Sync an extra that doesn't exist.
@@ -12408,6 +12428,7 @@ fn sync_all_groups() -> Result<()> {
     Resolved 8 packages in [TIME]
     Uninstalled 1 package in [TIME]
      - packaging==24.0
+    Removed REQUESTED from iniconfig
     ");
 
     Ok(())
