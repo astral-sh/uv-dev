@@ -3299,8 +3299,10 @@ impl StaticMetadata {
             })
         });
 
-        // Attempt to read static metadata from the `pyproject.toml`.
-        if let Some(pyproject_toml) = pyproject_toml {
+        // Use static metadata if the editable build does not need to supply its own requirements.
+        if let Some(pyproject_toml) = pyproject_toml
+            && !(source.is_editable() && pyproject_toml.requires_editable_metadata())
+        {
             match ResolutionMetadata::parse_pyproject_toml(pyproject_toml, source.version()) {
                 Ok(metadata) => {
                     debug!("Found static `pyproject.toml` for: {source}");

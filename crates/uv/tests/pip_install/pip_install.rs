@@ -2306,6 +2306,7 @@ fn install_editable() {
     );
 }
 
+/// An editable wheel can add runtime requirements to otherwise static project metadata.
 #[test]
 fn install_editable_backend_runtime_dependency() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_exclude_newer("2026-11-01T00:00:00Z");
@@ -2329,20 +2330,52 @@ fn install_editable_backend_runtime_dependency() -> Result<()> {
     uv_snapshot!(context.filters(), context.pip_install().args(["-e", "./project"]), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolved 1 package in [TIME]
+    Resolved 2 packages in [TIME]
     Prepared 1 package in [TIME]
-    Installed 1 package in [TIME]
+    Installed 2 packages in [TIME]
+     + editables==0.6
      + peight==0.1.0 (from file://[TEMP_DIR]/project)
     ");
 
-    // Static project metadata misses the editable wheel's runtime dependency, leaving the
-    // installed package unusable (astral-sh/uv#23629).
     uv_snapshot!(context.filters(), context.pip_check(), @"
-    exit_code: 1 (failure)
+    exit_code: 0 (success)
     ----- stderr -----
-    Checked 1 package in [TIME]
-    Found 1 incompatibility
-    The package `peight` requires `editables~=0.3`, but it's not installed
+    Checked 2 packages in [TIME]
+    All installed packages are compatible
+    ");
+
+    Ok(())
+}
+
+/// The pdm-backend editable hook adds its runtime requirement in proxy-module mode.
+#[test]
+fn install_editable_backend_runtime_dependency_pdm() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2026-11-01T00:00:00Z");
+
+    let project = context.temp_dir.child("project");
+    project.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "peight"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [build-system]
+        requires = ["pdm-backend==2.4.6"]
+        build-backend = "pdm.backend"
+
+        [tool.pdm.build]
+        editable-backend = "editables"
+    "#})?;
+    project.child("src/peight/__init__.py").touch()?;
+
+    uv_snapshot!(context.filters(), context.pip_install().args(["-e", "./project"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Prepared 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     + editables==0.6
+     + peight==0.1.0 (from file://[TEMP_DIR]/project)
     ");
 
     Ok(())

@@ -6191,6 +6191,11 @@ impl Lock {
                         path: path.clone(),
                         err,
                     })?;
+                if matches!(package.id.source, Source::Editable(_))
+                    && pyproject_toml.requires_editable_metadata()
+                {
+                    return Ok(None);
+                }
                 let version = pyproject_toml
                     .project
                     .as_ref()
