@@ -1,11 +1,10 @@
 use arcstr::ArcStr;
 use itertools::Itertools;
 use smallvec::SmallVec;
+use std::borrow::Cow;
 use std::str::FromStr;
 use std::sync::Arc;
-use uv_normalize::{
-    ExtraName, GroupName, InvalidVariantComponent, VariantFeature, VariantNamespace, VariantValue,
-};
+use uv_normalize::{ExtraName, GroupName, InvalidVariantComponent};
 use uv_pep440::{Version, VersionPattern, VersionSpecifier};
 
 use crate::cursor::Cursor;
@@ -15,7 +14,28 @@ use crate::marker::tree::{ContainerOperator, MarkerValueList};
 use crate::{
     ExtraOperator, MarkerExpression, MarkerOperator, MarkerTree, MarkerValue, MarkerValueString,
     MarkerValueVersion, MarkerWarningKind, Pep508Error, Pep508ErrorSource, Pep508Url, Reporter,
+    redact_requirement_urls, token_error,
 };
+
+/// Select a rejected variant component from the masked requirement. The closing
+/// `@` of malformed userinfo can occur after a `::` separator or even the quoted member.
+fn parse_variant_component<T: FromStr<Err = InvalidVariantComponent>>(
+    input: &str,
+    component: &str,
+) -> Result<T, String> {
+    component.parse().map_err(|mut error| {
+        if let Cow::Owned(masked) = redact_requirement_urls(input) {
+            let range = input
+                .substr_range(component)
+                .expect("component is a subslice of the requirement");
+            let (InvalidVariantComponent::InvalidNamespace(value)
+            | InvalidVariantComponent::InvalidFeature(value)
+            | InvalidVariantComponent::InvalidValue(value)) = &mut error;
+            masked[range].clone_into(value);
+        }
+        error.to_string()
+    })
+}
 
 /// Where a marker is declared determines whether it can refer to a wheel variant.
 #[derive(Debug, Clone, Copy)]
@@ -71,13 +91,10 @@ fn parse_marker_operator<T: Pep508Url>(
         cursor.next_expect_char('n', cursor.pos())?;
         return Ok(MarkerOperator::NotIn);
     }
-    MarkerOperator::from_str(operator).map_err(|_| Pep508Error {
-        message: Pep508ErrorSource::String(format!(
-            "Expected a valid marker operator (such as `>=` or `not in`), found `{operator}`"
-        )),
-        start,
-        len,
-        input: cursor.to_string(),
+    MarkerOperator::from_str(operator).map_err(|_| {
+        token_error(cursor, start, len, |token| {
+            format!("Expected a valid marker operator (such as `>=` or `not in`), found `{token}`")
+        })
     })
 }
 
@@ -119,13 +136,10 @@ fn parse_marker_value<T: Pep508Url>(
             });
             let key = cursor.slice(start, len);
             let value = MarkerValue::from_str(key)
-                .map_err(|_| Pep508Error {
-                    message: Pep508ErrorSource::String(format!(
-                        "Expected a quoted string or a valid marker name, found `{key}`"
-                    )),
-                    start,
-                    len,
-                    input: cursor.to_string(),
+                .map_err(|_| {
+                    token_error(cursor, start, len, |token| {
+                        format!("Expected a quoted string or a valid marker name, found `{token}`")
+                    })
                 })
                 .inspect(|value| match value {
                     MarkerValue::MarkerEnvString(MarkerValueString::OsNameDeprecated) => {
@@ -380,17 +394,18 @@ pub(crate) fn parse_marker_key_op_value<T: Pep508Url>(
                         len: l_value_end - start,
                         input: cursor.to_string(),
                     };
-                    let invalid_component =
-                        |error: InvalidVariantComponent| invalid_member(error.to_string());
+                    // Keep the quoted contents as a slice of the requirement for error ranges.
+                    let input = cursor.input();
+                    let member = &input[start + 1..l_value_end - 1];
                     // PEP 825 ignores whitespace adjacent to the `::` separators.
                     let pair = match key {
                         MarkerValueList::VariantNamespaces => {
                             CanonicalMarkerListPair::VariantNamespace(
-                                VariantNamespace::from_str(&l_string).map_err(invalid_component)?,
+                                parse_variant_component(input, member).map_err(invalid_member)?,
                             )
                         }
                         MarkerValueList::VariantFeatures => {
-                            let Some((namespace, feature)) = l_string.split("::").collect_tuple()
+                            let Some((namespace, feature)) = member.split("::").collect_tuple()
                             else {
                                 return Err(invalid_member(
                                     "Expected a variant feature in the form `namespace :: feature`"
@@ -398,15 +413,15 @@ pub(crate) fn parse_marker_key_op_value<T: Pep508Url>(
                                 ));
                             };
                             CanonicalMarkerListPair::VariantFeature(Arc::new((
-                                VariantNamespace::from_str(namespace.trim_end())
-                                    .map_err(invalid_component)?,
-                                VariantFeature::from_str(feature.trim_start())
-                                    .map_err(invalid_component)?,
+                                parse_variant_component(input, namespace.trim_end())
+                                    .map_err(invalid_member)?,
+                                parse_variant_component(input, feature.trim_start())
+                                    .map_err(invalid_member)?,
                             )))
                         }
                         MarkerValueList::VariantProperties => {
                             let Some((namespace, feature, value)) =
-                                l_string.split("::").collect_tuple()
+                                member.split("::").collect_tuple()
                             else {
                                 return Err(invalid_member(
                                     "Expected a variant property in the form \
@@ -415,12 +430,12 @@ pub(crate) fn parse_marker_key_op_value<T: Pep508Url>(
                                 ));
                             };
                             CanonicalMarkerListPair::VariantProperty(Arc::new((
-                                VariantNamespace::from_str(namespace.trim_end())
-                                    .map_err(invalid_component)?,
-                                VariantFeature::from_str(feature.trim())
-                                    .map_err(invalid_component)?,
-                                VariantValue::from_str(value.trim_start())
-                                    .map_err(invalid_component)?,
+                                parse_variant_component(input, namespace.trim_end())
+                                    .map_err(invalid_member)?,
+                                parse_variant_component(input, feature.trim())
+                                    .map_err(invalid_member)?,
+                                parse_variant_component(input, value.trim_start())
+                                    .map_err(invalid_member)?,
                             )))
                         }
                         // `'...' in extras`

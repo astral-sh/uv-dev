@@ -36548,6 +36548,89 @@ fn lock_group_include_missing() -> Result<()> {
 
 #[cfg(feature = "test-universal")]
 #[test]
+fn lock_group_invalid_entry_redacts_credentials() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [dependency-groups]
+        dev = ["demo-a @ https://user:pąss@example.invalid/demo.whl ; invalid_marker_name == 'value'"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock().arg("--offline"), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Project `project` has malformed dependency groups
+      cause: Failed to parse entry in group `dev`: `demo-a @ https://user:*****@example.invalid/demo.whl ; invalid_marker_name == 'value'`
+      cause: Expected a quoted string or a valid marker name, found `invalid_marker_name`
+             demo-a @ https://user:*****@example.invalid/demo.whl ; invalid_marker_name == 'value'
+                                                                    ^^^^^^^^^^^^^^^^^^^
+    "#);
+    Ok(())
+}
+
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_group_invalid_marker_redacts_credentials() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [dependency-groups]
+        dev = ['demo-a ; https://user:two words@example.invalid/demo.whl']
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock().arg("--offline"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Project `project` has malformed dependency groups
+      cause: Failed to parse entry in group `dev`: `demo-a ; https://user:*********@example.invalid/demo.whl`
+      cause: Expected a quoted string or a valid marker name, found `https://user:***`
+             demo-a ; https://user:*********@example.invalid/demo.whl
+                      ^^^^^^^^^^^^^^^^
+    ");
+    Ok(())
+}
+
+/// The variant namespace and its quoted member both end before the closing `@`.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_group_invalid_variant_component_redacts_credentials() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [dependency-groups]
+        dev = ["demo ; 'https://user:token::rest' in variant_features @example.invalid"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock(), @r"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Project `project` has malformed dependency groups
+      cause: Failed to parse entry in group `dev`: `demo ; 'https://user:*********************************@example.invalid`
+      cause: Invalid variant namespace: `https://user:*****`
+             demo ; 'https://user:*********************************@example.invalid
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ");
+    Ok(())
+}
+
+#[cfg(feature = "test-universal")]
+#[test]
 fn lock_group_invalid_entry_package() -> Result<()> {
     let context = uv_test::test_context!("3.12");
 

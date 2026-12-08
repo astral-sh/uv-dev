@@ -735,7 +735,7 @@ fn git_source(
         let ext = match DistExtension::from_path(&path) {
             Ok(ext) => ext,
             Err(err) => {
-                return Err(ParsedUrlError::MissingExtensionPath(path, err).into());
+                return Err(ParsedUrlError::MissingExtensionPath(path.into(), err).into());
             }
         };
         Ok(RequirementSource::GitPath {
@@ -1031,7 +1031,7 @@ fn path_source(
         }
         Ok(RequirementSource::Path {
             ext: DistExtension::from_path(&install_path)
-                .map_err(|err| ParsedUrlError::MissingExtensionPath(path.to_path_buf(), err))?,
+                .map_err(|err| ParsedUrlError::MissingExtensionPath(path.into(), err))?,
             install_path: install_path.into_boxed_path(),
             url,
         })
@@ -1075,7 +1075,7 @@ fn git_archive_source_from_path(
         uv_fs::relative_to(install_path, fetch_root).map_err(LoweringError::RelativeTo)?;
     let install_path = normalize_path(install_path).into_owned();
     let ext = DistExtension::from_path(&install_path)
-        .map_err(|err| ParsedUrlError::MissingExtensionPath(install_path.clone(), err))?;
+        .map_err(|err| ParsedUrlError::MissingExtensionPath(install_path.as_path().into(), err))?;
     let url = SafeUrl::from(ParsedGitPathUrl {
         url: git.clone(),
         install_path: install_path.clone(),

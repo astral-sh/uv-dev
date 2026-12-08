@@ -54,6 +54,7 @@ use uv_distribution_types::{
     Requirement, UnresolvedRequirement, UnresolvedRequirementSpecification,
 };
 use uv_fs::normalize_path;
+use uv_pep508::redact_expanded_url;
 use uv_pep508::{Pep508Error, RequirementOrigin, VerbatimUrl, expand_env_vars};
 use uv_pypi_types::VerbatimParsedUrl;
 #[cfg(feature = "http")]
@@ -748,7 +749,7 @@ fn parse_entry(
             VerbatimUrl::from_absolute_path(path).map_err(|err| {
                 RequirementsTxtParserError::VerbatimUrl {
                     source: err,
-                    url: given.to_string(),
+                    url: invalid_directive_url(&given, &content[s.cursor()..]),
                     start,
                     end: s.cursor(),
                 }
@@ -757,7 +758,7 @@ fn parse_entry(
             VerbatimUrl::parse_url(expanded.as_ref()).map_err(|err| {
                 RequirementsTxtParserError::Url {
                     source: err,
-                    url: given.to_string(),
+                    url: invalid_directive_url(&given, &content[s.cursor()..]),
                     start,
                     end: s.cursor(),
                 }
@@ -779,7 +780,7 @@ fn parse_entry(
             VerbatimUrl::from_absolute_path(path).map_err(|err| {
                 RequirementsTxtParserError::VerbatimUrl {
                     source: err,
-                    url: given.to_string(),
+                    url: invalid_directive_url(&given, &content[s.cursor()..]),
                     start,
                     end: s.cursor(),
                 }
@@ -788,7 +789,7 @@ fn parse_entry(
             VerbatimUrl::parse_url(expanded.as_ref()).map_err(|err| {
                 RequirementsTxtParserError::Url {
                     source: err,
-                    url: given.to_string(),
+                    url: invalid_directive_url(&given, &content[s.cursor()..]),
                     start,
                     end: s.cursor(),
                 }
@@ -821,7 +822,7 @@ fn parse_entry(
                 VerbatimUrl::parse_url(expanded.as_ref()).map_err(|err| {
                     RequirementsTxtParserError::Url {
                         source: err,
-                        url: given.to_string(),
+                        url: invalid_directive_url(&given, &content[s.cursor()..]),
                         start,
                         end: s.cursor(),
                     }
@@ -832,7 +833,7 @@ fn parse_entry(
                     VerbatimUrl::from_absolute_path(path).map_err(|err| {
                         RequirementsTxtParserError::VerbatimUrl {
                             source: err,
-                            url: given.to_string(),
+                            url: invalid_directive_url(&given, &content[s.cursor()..]),
                             start,
                             end: s.cursor(),
                         }
@@ -841,7 +842,7 @@ fn parse_entry(
                     VerbatimUrl::parse_url(expanded.as_ref()).map_err(|err| {
                         RequirementsTxtParserError::Url {
                             source: err,
-                            url: given.to_string(),
+                            url: invalid_directive_url(&given, &content[s.cursor()..]),
                             start,
                             end: s.cursor(),
                         }
@@ -1033,10 +1034,13 @@ fn parse_requirement_and_hashes(
                 requirement
             }
         })
-        .map_err(|err| RequirementsTxtParserError::Pep508 {
-            source: err,
-            start,
-            end,
+        .map_err(|mut err| {
+            err.redact_with_suffix(line_suffix(&content[end..]));
+            RequirementsTxtParserError::Pep508 {
+                source: err,
+                start,
+                end,
+            }
         })?;
 
     let hashes = if has_hashes {
@@ -1107,6 +1111,27 @@ fn parse_value<'a, T>(
     }
 
     Ok(value)
+}
+
+/// Read the remainder of a logical line, including backslash continuations.
+fn line_suffix(rest: &str) -> &str {
+    let mut scanner = Scanner::new(rest);
+    while scanner.eat_until(['\r', '\n']).ends_with('\\') {
+        scanner.eat_if('\r');
+        scanner.eat_if('\n');
+    }
+    &rest[..scanner.cursor()]
+}
+
+/// A directive ends at `#`, which can also occur in a malformed URL before its `@`.
+/// Inspect the rest of that logical line before displaying the rejected prefix.
+fn invalid_directive_url(value: &str, rest: &str) -> String {
+    if rest.starts_with('#') {
+        let suffix = line_suffix(rest);
+        let line = format!("{value}{suffix}");
+        return redact_expanded_url(&line)[..value.len()].to_owned();
+    }
+    redact_expanded_url(value).into_owned()
 }
 
 /// Fetch the contents of a URL and return them as a string.
@@ -1227,10 +1252,12 @@ impl Display for RequirementsTxtParserError {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Io(err) => err.fmt(f),
-            Self::Url { url, start, .. } => {
+            Self::VerbatimUrl { url, start, .. } | Self::Url { url, start, .. } => {
+                let url = redact_expanded_url(url);
                 write!(f, "Invalid URL at position {start}: {url}")
             }
             Self::FileUrl { url, start, .. } => {
+                let url = redact_expanded_url(url);
                 write!(f, "Invalid file URL at position {start}: {url}")
             }
             Self::RequirementsInput { source, start, .. } => {
@@ -1239,13 +1266,12 @@ impl Display for RequirementsTxtParserError {
                     "Invalid requirements input at position {start}: {source}"
                 )
             }
-            Self::VerbatimUrl { url, start, .. } => {
-                write!(f, "Invalid URL at position {start}: {url}")
-            }
             Self::UrlConversion(given) => {
+                let given = redact_expanded_url(given);
                 write!(f, "Unable to convert URL to path: {given}")
             }
             Self::UnsupportedUrl(url) => {
+                let url = redact_expanded_url(url);
                 write!(f, "Unsupported URL (expected a `file://` scheme): {url}")
             }
             Self::NonEditable {
@@ -1343,10 +1369,13 @@ impl Display for RequirementsTxtFileError {
         let file = self.file.user_display();
         match &self.error {
             RequirementsTxtParserError::Io(err) => err.fmt(f),
-            RequirementsTxtParserError::Url { url, start, .. } => {
+            RequirementsTxtParserError::VerbatimUrl { url, start, .. }
+            | RequirementsTxtParserError::Url { url, start, .. } => {
+                let url = redact_expanded_url(url);
                 write!(f, "Invalid URL in `{file}` at position {start}: {url}")
             }
             RequirementsTxtParserError::FileUrl { url, start, .. } => {
+                let url = redact_expanded_url(url);
                 write!(f, "Invalid file URL in `{file}` at position {start}: {url}")
             }
             RequirementsTxtParserError::RequirementsInput { source, start, .. } => {
@@ -1355,13 +1384,12 @@ impl Display for RequirementsTxtFileError {
                     "Invalid requirements input in `{file}` at position {start}: {source}",
                 )
             }
-            RequirementsTxtParserError::VerbatimUrl { url, start, .. } => {
-                write!(f, "Invalid URL in `{file}` at position {start}: {url}")
-            }
             RequirementsTxtParserError::UrlConversion(given) => {
+                let given = redact_expanded_url(given);
                 write!(f, "Unable to convert URL to path `{file}`: {given}")
             }
             RequirementsTxtParserError::UnsupportedUrl(url) => {
+                let url = redact_expanded_url(url);
                 write!(
                     f,
                     "Unsupported URL (expected a `file://` scheme) in `{file}`: {url}",
@@ -1916,6 +1944,50 @@ mod test {
             insta::assert_snapshot!(errors, @"
             Invalid URL in `<REQUIREMENTS_TXT>` at position 0: 123
             relative URL without a base
+            ");
+        });
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn invalid_requirement_with_comment_redacts_credentials() -> Result<()> {
+        let temp_dir = assert_fs::TempDir::new()?;
+        let requirements_txt = temp_dir.child("requirements.txt");
+        requirements_txt.write_str("demo @ https://user:secret #suffix@example.com/demo.whl\n")?;
+
+        let error = RequirementsTxt::parse(requirements_txt.path(), temp_dir.path())
+            .await
+            .unwrap_err();
+        insta::assert_snapshot!(anyhow::Error::new(error).root_cause(), @"
+        ambiguous credentials in URL. Percent-encode special characters in the username and password
+        demo @ https:*************
+               ^^^^^^^^^^^^^^^^^^^
+        ");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn invalid_index_url_redacts_credentials() -> Result<()> {
+        let temp_dir = assert_fs::TempDir::new()?;
+        let requirements_txt = temp_dir.child("requirements.txt");
+        requirements_txt.write_str(indoc! {r#"
+            --index-url 'https://user:pa"ss@[invalid/simple?ticket=two words'
+        "#})?;
+
+        let error = RequirementsTxt::parse(requirements_txt.path(), temp_dir.path())
+            .await
+            .unwrap_err();
+        let errors = anyhow::Error::new(error).chain().join("\n");
+
+        let requirement_txt = regex::escape(&requirements_txt.path().user_display().to_string());
+        let filters = vec![(requirement_txt.as_str(), "<REQUIREMENTS_TXT>")];
+        insta::with_settings!({
+            filters => filters
+        }, {
+            insta::assert_snapshot!(errors, @"
+            Invalid URL in `<REQUIREMENTS_TXT>` at position 0: https://user:*****@[invalid/simple?****************
+            invalid IPv6 address
             ");
         });
 

@@ -1183,7 +1183,7 @@ impl TryFrom<RequirementSourceWire> for RequirementSource {
                     Ok(Self::GitPath {
                         git,
                         ext: DistExtension::from_path(install_path.as_path()).map_err(|err| {
-                            ParsedUrlError::MissingExtensionPath(install_path.clone(), err)
+                            ParsedUrlError::MissingExtensionPath(install_path.as_path().into(), err)
                         })?,
                         install_path,
                         url,
@@ -1222,7 +1222,7 @@ impl TryFrom<RequirementSourceWire> for RequirementSource {
                 let url = VerbatimUrl::from_normalized_path(normalize_path(CWD.join(&path)))?;
                 Ok(Self::Path {
                     ext: DistExtension::from_path(&path).map_err(|err| {
-                        ParsedUrlError::MissingExtensionPath(path.to_path_buf(), err)
+                        ParsedUrlError::MissingExtensionPath(path.as_ref().into(), err)
                     })?,
                     install_path: path,
                     url,
