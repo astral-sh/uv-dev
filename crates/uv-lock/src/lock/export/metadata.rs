@@ -75,21 +75,10 @@ pub struct Metadata {
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum MetadataRoot {
-    #[cfg_attr(feature = "schemars", schemars(transform = omit_root("workspace")))]
+    #[cfg_attr(feature = "schemars", schemars(transform = uv_distribution_types::omit_alternative("workspace")))]
     Script(MetadataScript),
-    #[cfg_attr(feature = "schemars", schemars(transform = omit_root("script")))]
+    #[cfg_attr(feature = "schemars", schemars(transform = uv_distribution_types::omit_alternative("script")))]
     Workspace(MetadataWorkspace),
-}
-
-/// State the excluded field explicitly so generated clients can narrow the flattened
-/// root by checking for `metadata.workspace` or `metadata.script`.
-#[cfg(feature = "schemars")]
-fn omit_root(name: &'static str) -> impl Fn(&mut schemars::Schema) {
-    move |schema| {
-        schema
-            .get_mut("properties")
-            .expect("an externally tagged variant has properties")[name] = false.into();
-    }
 }
 
 /// The schema metadata for the metadata report.
@@ -216,7 +205,7 @@ impl MetadataInstalledPackage {
                         .iter()
                         .map(|requirement| {
                             requirement
-                                .display_with_url(|url| url.parsed_url.to_report_url())
+                                .display_with_url(uv_pypi_types::VerbatimParsedUrl::to_report_url)
                                 .to_string()
                         })
                         .collect(),

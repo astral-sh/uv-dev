@@ -11,7 +11,7 @@ use uv_cache_info::Timestamp;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::Concurrency;
 use uv_distribution_filename::DistFilename;
-use uv_distribution_types::{IndexCapabilities, Requirement, RequiresPython};
+use uv_distribution_types::{IndexCapabilities, LocalSourceLocation, Requirement, RequiresPython};
 use uv_fs::Simplified;
 use uv_normalize::PackageName;
 use uv_settings::{Combine, ResolverInstallerOptions, ResolverInstallerSettings};
@@ -69,10 +69,9 @@ struct ToolReport {
     /// Installed version of the tool.
     #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     version: Version,
-    /// Local project path recorded for an editable installation, when available.
+    /// Source of the installed editable project, when available.
     #[serde(skip_serializing_if = "Option::is_none", default)]
-    #[cfg_attr(feature = "schemars", schemars(with = "Option<String>"))]
-    editable_project_location: Option<PortablePathBuf>,
+    editable_project_location: Option<LocalSourceLocation>,
     /// Latest available version when `--outdated` is requested, or null otherwise.
     #[cfg_attr(feature = "schemars", schemars(with = "Option<String>"))]
     latest_version: Option<Version>,
@@ -155,9 +154,14 @@ impl ToolListReport {
             let editable = tool
                 .editable_project_location
                 .as_ref()
-                .map(|path| {
+                .map(|location| {
                     // Keep metadata-controlled paths on one line without terminal escape sequences.
-                    let path = path.as_ref().simplified_display().to_string();
+                    let path = match location {
+                        LocalSourceLocation::Path(path) => {
+                            path.as_ref().simplified_display().to_string()
+                        }
+                        LocalSourceLocation::Url(url) => url.to_string(),
+                    };
                     let path = anstream::adapter::strip_str(&path).to_string();
                     let mut escaped = String::with_capacity(path.len());
                     for character in path.chars() {
@@ -449,10 +453,8 @@ pub async fn list(
                 }
             }
 
-            let editable_project_location = distribution
-                .as_editable()
-                .and_then(|url| url.to_file_path().ok())
-                .map(|path| path.as_path().into());
+            let editable_project_location =
+                LocalSourceLocation::editable_project(&distribution, tool.requirements());
             let commands = tool
                 .entrypoints()
                 .iter()

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
 use std::path::{Path, PathBuf};
 
@@ -68,6 +69,25 @@ impl CacheKey for VerbatimParsedUrl {
 }
 
 impl VerbatimParsedUrl {
+    /// Reconstruct a requirement URL for command output with its parsed source selectors.
+    pub fn to_report_url(&self) -> SafeUrl {
+        let mut parsed = Cow::Borrowed(&self.parsed_url);
+        if let Some(location) = self.verbatim.file_url_for_report() {
+            match parsed.to_mut() {
+                ParsedUrl::GitDirectory(source) => {
+                    source.url = source.url.with_file_url_for_report(location);
+                }
+                ParsedUrl::GitPath(source) => {
+                    source.url = source.url.with_file_url_for_report(location);
+                }
+                ParsedUrl::Directory(source) => source.url = location.into_url(),
+                ParsedUrl::Path(source) => source.url = location.into_url(),
+                ParsedUrl::Archive(source) => source.url = location.into_url(),
+            }
+        }
+        SafeUrl::from(&DirectUrl::from(parsed.as_ref()).sanitized())
+    }
+
     /// Returns `true` if the URL is editable.
     pub fn is_editable(&self) -> bool {
         self.parsed_url.is_editable()
@@ -263,11 +283,6 @@ pub enum ParsedUrl {
 }
 
 impl ParsedUrl {
-    /// Reconstruct the requirement URL using only parsed source components in its fragment.
-    pub fn to_report_url(&self) -> SafeUrl {
-        SafeUrl::from(&DirectUrl::from(self).sanitized())
-    }
-
     /// Returns `true` if the URL is editable.
     pub fn is_editable(&self) -> bool {
         matches!(

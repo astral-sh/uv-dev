@@ -345,12 +345,43 @@ fn audit_schemas_require_summary_counts_to_agree_with_empty_findings() -> Result
 }
 
 fn metadata_definition(name: &str) -> Result<jsonschema::Validator> {
-    let metadata = schema("metadata")?;
+    definition("metadata", name)
+}
+
+fn definition(report: &str, name: &str) -> Result<jsonschema::Validator> {
+    let document = schema(report)?;
     Ok(jsonschema::validator_for(&json!({
-        "$schema": metadata["$schema"],
-        "$defs": metadata["$defs"],
+        "$schema": document["$schema"],
+        "$defs": document["$defs"],
         "$ref": format!("#/$defs/{name}"),
     }))?)
+}
+
+#[test]
+fn schema_requires_one_local_location() -> Result<()> {
+    let requirement = definition("pip-check", "RequirementSourceReport")?;
+    let editable = definition("tool-list", "LocalSourceLocation")?;
+    for (source, mut location) in [
+        (&requirement, json!({"kind":"path"})),
+        (
+            &requirement,
+            json!({"kind":"directory","editable":false,"virtual":false}),
+        ),
+        (&editable, json!({})),
+    ] {
+        assert!(!source.is_valid(&location));
+        location["url"] = json!("file:///local/pkg?query");
+        assert!(!source.is_valid(&location));
+        location["url"] = json!("https://example.com/pkg");
+        assert!(!source.is_valid(&location));
+        location["url"] = json!("file:///local/pkg");
+        assert!(source.is_valid(&location));
+        location["path"] = json!("/local/pkg");
+        assert!(!source.is_valid(&location));
+        location.as_object_mut().unwrap().remove("url");
+        assert!(source.is_valid(&location));
+    }
+    Ok(())
 }
 
 #[test]

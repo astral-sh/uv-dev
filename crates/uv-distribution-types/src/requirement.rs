@@ -389,61 +389,7 @@ impl Display for Requirement {
                     .join(",")
             )?;
         }
-        match &self.source {
-            RequirementSource::Registry {
-                specifier, index, ..
-            } => {
-                write!(f, "{specifier}")?;
-                if let Some(index) = index {
-                    write!(f, " (index: {})", index.url)?;
-                }
-            }
-            RequirementSource::Url { url, .. } => {
-                write!(f, " @ {url}")?;
-            }
-            RequirementSource::GitDirectory {
-                url: _,
-                git,
-                subdirectory,
-            } => {
-                write!(f, " @ git+{}", git.url())?;
-                if let Some(reference) = git.reference().as_url_rev() {
-                    write!(f, "@{reference}")?;
-                }
-                if let Some(subdirectory) = subdirectory {
-                    writeln!(f, "#subdirectory={}", subdirectory.display())?;
-                }
-                if git.lfs().enabled() {
-                    writeln!(
-                        f,
-                        "{}lfs=true",
-                        if subdirectory.is_some() { "&" } else { "#" }
-                    )?;
-                }
-            }
-            RequirementSource::GitPath {
-                url: _,
-                git,
-                install_path,
-                ext: _,
-            } => {
-                write!(f, " @ git+{}", git.url())?;
-                if let Some(reference) = git.reference().as_url_rev() {
-                    write!(f, "@{reference}")?;
-                }
-                write!(f, "#path={}", install_path.display())?;
-                if git.lfs().enabled() {
-                    write!(f, "&lfs=true")?;
-                }
-                writeln!(f)?;
-            }
-            RequirementSource::Path { url, .. } => {
-                write!(f, " @ {url}")?;
-            }
-            RequirementSource::Directory { url, .. } => {
-                write!(f, " @ {url}")?;
-            }
-        }
+        self.source.fmt_with_url_prefix(f, Some(" @ "))?;
         if let Some(marker) = self.marker.contents() {
             write!(f, " ; {marker}")?;
         }
@@ -935,6 +881,12 @@ impl Display for RequirementSource {
     /// Display the [`RequirementSource`], with the intention of being shown directly to a user,
     /// rather than for inclusion in a `requirements.txt` file.
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        self.fmt_with_url_prefix(f, None)
+    }
+}
+
+impl RequirementSource {
+    fn fmt_with_url_prefix(&self, f: &mut Formatter<'_>, prefix: Option<&str>) -> std::fmt::Result {
         match self {
             Self::Registry {
                 specifier, index, ..
@@ -945,14 +897,15 @@ impl Display for RequirementSource {
                 }
             }
             Self::Url { url, .. } => {
-                write!(f, " {url}")?;
+                write!(f, "{}{url}", prefix.unwrap_or(" "))?;
             }
             Self::GitDirectory {
-                url: _,
+                url,
                 git,
                 subdirectory,
             } => {
-                write!(f, " git+{}", git.url())?;
+                let git = git.for_report(url.file_url_for_report());
+                write!(f, "{}git+{}", prefix.unwrap_or(" "), git.url())?;
                 if let Some(reference) = git.reference().as_url_rev() {
                     write!(f, "@{reference}")?;
                 }
@@ -968,12 +921,13 @@ impl Display for RequirementSource {
                 }
             }
             Self::GitPath {
-                url: _,
+                url,
                 git,
                 install_path,
                 ext: _,
             } => {
-                write!(f, " git+{}", git.url())?;
+                let git = git.for_report(url.file_url_for_report());
+                write!(f, "{}git+{}", prefix.unwrap_or(" "), git.url())?;
                 if let Some(reference) = git.reference().as_url_rev() {
                     write!(f, "@{reference}")?;
                 }
@@ -983,11 +937,8 @@ impl Display for RequirementSource {
                 }
                 writeln!(f)?;
             }
-            Self::Path { url, .. } => {
-                write!(f, "{url}")?;
-            }
-            Self::Directory { url, .. } => {
-                write!(f, "{url}")?;
+            Self::Path { url, .. } | Self::Directory { url, .. } => {
+                write!(f, "{}{url}", prefix.unwrap_or_default())?;
             }
         }
         Ok(())

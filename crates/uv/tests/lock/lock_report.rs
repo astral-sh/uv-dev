@@ -797,6 +797,235 @@ async fn lock_json_failed_create() -> Result<()> {
     Ok(())
 }
 
+/// A lock rebuilt from cached backend metadata has the same file URL in its differences.
+#[test]
+fn lock_json_cached_file_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    uv_test::make_project(
+        &context.temp_dir,
+        "parent",
+        indoc! {r#"
+        dependencies = ["provider"]
+
+        [tool.uv.sources]
+        provider = { path = "provider" }
+    "#},
+    )?;
+    let provider = context.temp_dir.child("provider");
+    provider.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "provider"
+        version = "0.1.0"
+        requires-python = ">=3.11,<3.13"
+        dynamic = ["dependencies"]
+
+        [build-system]
+        requires = []
+        backend-path = ["."]
+        build-backend = "backend"
+    "#})?;
+    provider.child("backend.py").write_str(indoc! {r#"
+        import os
+        from pathlib import Path
+
+        def prepare_metadata_for_build_wheel(metadata_directory, config_settings=None):
+            info = Path(metadata_directory, "provider-0.1.0.dist-info")
+            info.mkdir()
+            (info / "METADATA").write_text(
+                "Metadata-Version: 2.3\n"
+                "Name: provider\n"
+                "Version: 0.1.0\n"
+                f"Requires-Dist: dep @ {os.environ['DECLARATION']}\n"
+            )
+            return info.name
+    "#})?;
+    let url = uv_redacted::SafeUrl::from_file_path(context.temp_dir.join("visible")).unwrap();
+    uv_test::make_project(&context.temp_dir.join("private-value"), "dep", "")?;
+    context
+        .lock()
+        .arg("--offline")
+        .env("DECLARATION", format!("{url}${{QUERY}}"))
+        .env("QUERY", "?key=/../private-value")
+        .assert()
+        .success();
+
+    // The backend requires `DECLARATION`, so the second invocation must reuse its cached metadata.
+    fs_err::remove_file(context.temp_dir.join("uv.lock"))?;
+    context
+        .lock()
+        .arg("--offline")
+        .env_remove("DECLARATION")
+        .assert()
+        .success();
+
+    uv_test::make_project(&provider, "provider", "")?;
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--offline", "--check", "--output-format", "json", "--preview-features", "json-output"]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {
+      "schema": {
+        "version": "preview"
+      },
+      "path": "[TEMP_DIR]/uv.lock",
+      "status": {
+        "kind": "stale",
+        "reason": {
+          "kind": "package-requirements-changed",
+          "package": "provider",
+          "expected": [],
+          "actual": [
+            {
+              "name": "dep",
+              "source": {
+                "kind": "directory",
+                "url": "file://[TEMP_DIR]/visible",
+                "editable": false,
+                "virtual": false
+              }
+            }
+          ]
+        }
+      },
+      "action": "check",
+      "dry_run": false
+    }
+
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Requirements for `provider==0.1.0` differ; removed: dep @ file://[TEMP_DIR]/visible
+
+    hint: To update the lockfile, run `uv lock`.
+    "#);
+    Ok(())
+}
+
+#[test]
+fn lock_json_distinguishes_file_queries_from_file_names() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let project = context.temp_dir.child("pyproject.toml");
+    let declaration = indoc! {r#"
+        [project]
+        name = "parent"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+    "#};
+    let dir = uv_redacted::SafeUrl::from_directory_path(context.temp_dir.path()).unwrap();
+    project.write_str(&formatdoc! {r#"
+        {declaration}
+        [tool.uv]
+        build-constraint-dependencies = [
+            "dir @ {dir}pkg%3Fname?key=private-value",
+            "git @ {dir}repo?key=@private.git#subdirectory=src",
+            "literal @ {dir}pkg%3Fkey=filename",
+        ]
+    "#})?;
+    context.lock().arg("--offline").assert().success();
+    insta::with_settings!({ filters => context.filters() }, {
+        insta::assert_snapshot!(context.read("uv.lock"), @r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+
+        [options]
+        exclude-newer = "2024-03-25T00:00:00Z"
+
+        [manifest]
+        build-constraints = [
+            { name = "dir", directory = "[TEMP_DIR]/pkg?name?key=private-value", file-url = "pkg%3Fname" },
+            { name = "git", git = "file://[TEMP_DIR]/repo%3Fkey=?subdirectory=src&rev=private.git", file-url = "file://[TEMP_DIR]/repo" },
+            { name = "literal", directory = "[TEMP_DIR]/pkg?key=filename" },
+        ]
+
+        [[package]]
+        name = "parent"
+        version = "0.1.0"
+        source = { virtual = "." }
+        "#);
+    });
+
+    project.write_str(&formatdoc! {r#"
+        {declaration}
+        [tool.uv]
+        build-constraint-dependencies = ["file @ {dir}pkg?key=private-value.whl"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock().args([
+        "--check", "--offline", "--output-format", "json", "--preview-features", "json-output",
+    ]), @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    {
+      "schema": {
+        "version": "preview"
+      },
+      "path": "[TEMP_DIR]/uv.lock",
+      "status": {
+        "kind": "stale",
+        "reason": {
+          "kind": "build-constraints-changed",
+          "expected": [
+            {
+              "name": "file",
+              "source": {
+                "kind": "path",
+                "url": "file://[TEMP_DIR]/pkg"
+              },
+              "hashes": []
+            }
+          ],
+          "actual": [
+            {
+              "name": "dir",
+              "source": {
+                "kind": "directory",
+                "url": "file://[TEMP_DIR]/pkg%3Fname",
+                "editable": false,
+                "virtual": false
+              },
+              "hashes": []
+            },
+            {
+              "name": "git",
+              "source": {
+                "kind": "git",
+                "url": "file://[TEMP_DIR]/repo",
+                "reference": {
+                  "kind": "default-branch"
+                },
+                "subdirectory": "src",
+                "lfs": false
+              },
+              "hashes": []
+            },
+            {
+              "name": "literal",
+              "source": {
+                "kind": "directory",
+                "path": "[TEMP_DIR]/pkg?key=filename",
+                "editable": false,
+                "virtual": false
+              },
+              "hashes": []
+            }
+          ]
+        }
+      },
+      "action": "check",
+      "dry_run": false
+    }
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Build constraints differ; added: `file @ file://[TEMP_DIR]/pkg`; removed: `dir @ file://[TEMP_DIR]/pkg%3Fname`, `git @ git+file://[TEMP_DIR]/repo#subdirectory=src`, `literal @ file://[TEMP_DIR]/pkg%3Fkey=filename`
+
+    hint: To update the lockfile, run `uv lock`.
+    "#);
+    Ok(())
+}
+
 #[test]
 fn lock_json_build_constraint_changes() -> Result<()> {
     let context = uv_test::test_context!("3.12");

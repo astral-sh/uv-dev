@@ -1,5 +1,5 @@
 {
-  "$id": "tag:astral.sh,2026:uv/schema/tool-list/sha256/5d4428fadfe1af9363aecebbd1e7745b921d800f94df6b35f1521ec88bda46cc",
+  "$id": "tag:astral.sh,2026:uv/schema/tool-list/sha256/8fd87216f4d20c20e3bbc9d1611491cf84a9daf0f2c227ab08e0b3f0ce5da86b",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "uv tool list JSON report",
   "description": "Installed tools, their requirements, environments and commands.",
@@ -212,6 +212,39 @@
         "pattern": "\n"
       },
       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "LocalSourceLocation": {
+      "oneOf": [
+        {
+          "description": "Resolved filesystem path.",
+          "type": "object",
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/PortablePathBuf"
+            },
+            "url": false
+          },
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "description": "Declared file URL with the query removed when the path would disclose its parameters.",
+          "type": "object",
+          "properties": {
+            "path": false,
+            "url": {
+              "type": "string",
+              "pattern": "^file://[^?#]*$"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "url"
+          ]
+        }
+      ]
     },
     "PackageName": {
       "description": "The normalized name of a package.\n\nConverts the name to lowercase and collapses runs of `-`, `_`, and `.` down to a single `-`.\nFor example, `---`, `.`, and `__` are all converted to a single `-`.\n\nSee: <https://packaging.python.org/en/latest/specifications/name-normalization/>",
@@ -426,16 +459,41 @@
             "kind": {
               "type": "string",
               "const": "path"
-            },
-            "path": {
-              "$ref": "#/$defs/PortablePathBuf"
             }
           },
-          "additionalProperties": false,
+          "oneOf": [
+            {
+              "description": "Resolved filesystem path.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "$ref": "#/$defs/PortablePathBuf"
+                },
+                "url": false
+              },
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "description": "Declared file URL with the query removed when the path would disclose its parameters.",
+              "type": "object",
+              "properties": {
+                "path": false,
+                "url": {
+                  "type": "string",
+                  "pattern": "^file://[^?#]*$"
+                }
+              },
+              "required": [
+                "url"
+              ]
+            }
+          ],
           "required": [
-            "kind",
-            "path"
-          ]
+            "kind"
+          ],
+          "unevaluatedProperties": false
         },
         {
           "type": "object",
@@ -447,20 +505,45 @@
               "type": "string",
               "const": "directory"
             },
-            "path": {
-              "$ref": "#/$defs/PortablePathBuf"
-            },
             "virtual": {
               "type": "boolean"
             }
           },
-          "additionalProperties": false,
+          "oneOf": [
+            {
+              "description": "Resolved filesystem path.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "$ref": "#/$defs/PortablePathBuf"
+                },
+                "url": false
+              },
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "description": "Declared file URL with the query removed when the path would disclose its parameters.",
+              "type": "object",
+              "properties": {
+                "path": false,
+                "url": {
+                  "type": "string",
+                  "pattern": "^file://[^?#]*$"
+                }
+              },
+              "required": [
+                "url"
+              ]
+            }
+          ],
           "required": [
             "kind",
-            "path",
             "editable",
             "virtual"
-          ]
+          ],
+          "unevaluatedProperties": false
         }
       ]
     },
@@ -553,8 +636,8 @@
           }
         },
         "editable_project_location": {
-          "description": "Local project path recorded for an editable installation, when available.",
-          "type": "string"
+          "description": "Source of the installed editable project, when available.",
+          "$ref": "#/$defs/LocalSourceLocation"
         },
         "environment": {
           "description": "The tool environment and its Python interpreter.",

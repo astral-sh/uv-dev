@@ -270,7 +270,9 @@ fn tool_list_installed_sources() -> Result<()> {
         {
           "name": "editable",
           "version": "4.0",
-          "editable_project_location": "[TEMP_DIR]/source tree/é",
+          "editable_project_location": {
+            "path": "[TEMP_DIR]/source tree/é"
+          },
           "latest_version": null,
           "environment": {
             "path": "[TEMP_DIR]/tools/editable",
@@ -299,7 +301,9 @@ fn tool_list_installed_sources() -> Result<()> {
         {
           "name": "legacy-tool",
           "version": "5.0",
-          "editable_project_location": "[TEMP_DIR]/legacy-source",
+          "editable_project_location": {
+            "path": "[TEMP_DIR]/legacy-source"
+          },
           "latest_version": null,
           "environment": {
             "path": "[TEMP_DIR]/tools/legacy-tool",
@@ -565,10 +569,132 @@ fn tool_list_editable_source_is_single_line() -> Result<()> {
         .stderr("");
     let report: Value = serde_json::from_slice(&output.get_output().stdout)?;
     assert_eq!(
-        report["tools"][0]["editable_project_location"],
+        report["tools"][0]["editable_project_location"]["path"],
         serde_json::to_value(PortablePathBuf::from(source.as_path()))?,
     );
 
+    Ok(())
+}
+
+/// The receipt and the current editable installation can have independent protected declarations.
+#[test]
+fn tool_list_protected_editable_location() -> Result<()> {
+    let context = tool_context();
+    let script = indoc! {r#"
+        [project.scripts]
+        example = "example:main"
+    "#};
+    make_project(
+        &context.temp_dir.join("previous-component"),
+        "example",
+        script,
+    )?;
+    make_project(
+        &context.temp_dir.join("private-component"),
+        "example",
+        script,
+    )?;
+    context
+        .tool_install()
+        .args([
+            "--editable",
+            "--offline",
+            "file:requested?key=/../previous-component",
+        ])
+        .env_remove(EnvVars::UV_NO_BUILD)
+        .assert()
+        .success();
+    context
+        .pip_install()
+        .arg("--python")
+        .arg(context.temp_dir.join("tools").join("example"))
+        .args([
+            "--offline",
+            "--reinstall",
+            "--editable",
+            "file:visible${QUERY}",
+        ])
+        .env("QUERY", "?key=/../private-component")
+        .env_remove(EnvVars::UV_NO_BUILD)
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.tool_list(), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    example v0.1.0 (editable from file://[TEMP_DIR]/visible)
+    - example
+    ");
+    uv_snapshot!(context.filters(), context.tool_list().args([
+        "--output-format", "json", "--preview-features", "json-output",
+    ]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    {
+      "schema": {
+        "version": "preview"
+      },
+      "outdated_only": false,
+      "tools": [
+        {
+          "name": "example",
+          "version": "0.1.0",
+          "editable_project_location": {
+            "url": "file://[TEMP_DIR]/visible"
+          },
+          "latest_version": null,
+          "environment": {
+            "path": "[TEMP_DIR]/tools/example",
+            "python": {
+              "key": "cpython-3.12.[X]-[PLATFORM]",
+              "path": "[TEMP_DIR]/tools/example/[BIN]/[PYTHON]",
+              "version": "3.12.[X]",
+              "implementation": "cpython"
+            }
+          },
+          "commands": [
+            {
+              "name": "example",
+              "path": "[TEMP_DIR]/bin/example"
+            }
+          ],
+          "requirement": {
+            "name": "example",
+            "source": {
+              "kind": "directory",
+              "url": "file://[TEMP_DIR]/requested",
+              "editable": true,
+              "virtual": false
+            }
+          },
+          "with": []
+        }
+      ],
+      "skipped": []
+    }
+    "#);
+
+    Ok(())
+}
+
+#[test]
+fn tool_list_text_git_file_requirements() -> Result<()> {
+    let context = tool_context();
+    let installed = create_tool(
+        &context,
+        "fixture",
+        r#"[
+            { name = "fixture", git = "file:///C:/repo%3Fkey=private.git", file-url = "file:///C:/repo" },
+            { name = "extra", git = "file:///C:/other?rev=dev%3Fkey%3Dprivate.git", file-url = "file:///C:/other@dev" },
+        ]"#,
+    )?;
+    write_distribution(&installed, "fixture", "1.0", None)?;
+    uv_snapshot!(context.filters(), context.tool_list().args(["--show-version-specifiers", "--show-with"]), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    fixture v1.0 [required:  git+file://C:/repo] [with: extra @ git+file://C:/other@dev]
+    - fixture
+    "#);
     Ok(())
 }
 
@@ -634,7 +760,9 @@ fn tool_list_editable_reports_real_install() -> Result<()> {
         {
           "name": "editable-fixture",
           "version": "0.1.0",
-          "editable_project_location": "[TEMP_DIR]/source tree/é",
+          "editable_project_location": {
+            "path": "[TEMP_DIR]/source tree/é"
+          },
           "latest_version": null,
           "environment": {
             "path": "[TEMP_DIR]/tools/editable-fixture",
@@ -668,7 +796,7 @@ fn tool_list_editable_reports_real_install() -> Result<()> {
     "#);
     let report: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(
-        report["tools"][0]["editable_project_location"],
+        report["tools"][0]["editable_project_location"]["path"],
         serde_json::to_value(PortablePathBuf::from(installed_source.as_path()))?,
     );
 
@@ -811,7 +939,7 @@ fn tool_list_jsonl() -> Result<()> {
     ]), @r#"
     exit_code: 0 (success)
     ----- stdout -----
-    {"type":"result","protocol_version":1,"command":"tool list","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"outdated_only":false,"tools":[{"name":"fixture","version":"1.0","editable_project_location":"[TEMP_DIR]/source","latest_version":null,"environment":{"path":"[TEMP_DIR]/tools/fixture","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[TEMP_DIR]/tools/fixture/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"commands":[{"name":"fixture","path":"[TEMP_DIR]/bin/fixture"}],"requirement":{"name":"fixture","source":{"kind":"registry","specifier":""}},"with":[]}],"skipped":[]}}
+    {"type":"result","protocol_version":1,"command":"tool list","producer":{"version":"[VERSION]"},"outcome":"completed","exit_code":0,"data":{"schema":{"version":"preview"},"outdated_only":false,"tools":[{"name":"fixture","version":"1.0","editable_project_location":{"path":"[TEMP_DIR]/source"},"latest_version":null,"environment":{"path":"[TEMP_DIR]/tools/fixture","python":{"key":"cpython-3.12.[X]-[PLATFORM]","path":"[TEMP_DIR]/tools/fixture/[BIN]/[PYTHON]","version":"3.12.[X]","implementation":"cpython"}},"commands":[{"name":"fixture","path":"[TEMP_DIR]/bin/fixture"}],"requirement":{"name":"fixture","source":{"kind":"registry","specifier":""}},"with":[]}],"skipped":[]}}
     "#);
     Ok(())
 }
