@@ -1,6 +1,6 @@
 use serde::Serialize;
 use std::collections::BTreeSet;
-use std::fmt::Write;
+use std::io::Write;
 use uv_configuration::PythonListFormat;
 use uv_pep440::Version;
 

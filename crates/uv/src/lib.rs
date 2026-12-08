@@ -2,8 +2,7 @@
 
 use std::borrow::Cow;
 use std::ffi::OsString;
-use std::fmt::Write;
-use std::io::stdout;
+use std::io::{Write, stderr, stdout};
 #[cfg(feature = "self-update")]
 use std::ops::Bound;
 use std::path::Path;
@@ -1508,7 +1507,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
             .into());
         }
         Commands::GenerateShellCompletion(args) => {
-            args.shell.generate(&mut Cli::command(), &mut stdout());
+            uv_cli::write_shell_completion(args.shell, &mut Cli::command(), stdout().lock())?;
             Ok(ExitStatus::Success)
         }
         Commands::Tool(ToolNamespace {
@@ -1541,7 +1540,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                         uvx = uvx.arg(arg);
                     }
                 }
-                shell.generate(&mut uvx, &mut stdout());
+                uv_cli::write_shell_completion(shell, &mut uvx, stdout().lock())?;
                 return Ok(ExitStatus::Success);
             }
 
@@ -3101,7 +3100,14 @@ where
         Ok(cli) => cli,
         Err(mut err) => {
             suggest_subcommand(&mut err);
-            err.exit()
+            if err.use_stderr() {
+                err.exit();
+            }
+            if let Err(err) = err.print() {
+                let _ = writeln!(stderr(), "error: {err}");
+                return ExitStatus::Error.into();
+            }
+            return ExitCode::SUCCESS;
         }
     };
 
@@ -3147,17 +3153,9 @@ where
                 Err(err) if err.is::<ArgumentError>() => UvError::argument(err),
                 Err(err) => UvError::unexpected(err),
             };
-            match error {
-                UvError::User(err) => {
-                    commands::diagnostics::write_error_chain(&err, printer)
-                        .expect("writing to stderr should not fail");
-                    ExitStatus::Failure.into()
-                }
-                UvError::Argument(err) => {
-                    commands::diagnostics::write_error_chain(&err, printer)
-                        .expect("writing to stderr should not fail");
-                    ExitStatus::Error.into()
-                }
+            let (err, status) = match error {
+                UvError::User(err) => (err, ExitStatus::Failure),
+                UvError::Argument(err) => (err, ExitStatus::Error),
                 UvError::Unexpected(err) => {
                     trace!(
                         "Error chain:\n{}",
@@ -3166,11 +3164,11 @@ where
                     if err.backtrace().status() == std::backtrace::BacktraceStatus::Captured {
                         trace!("Error backtrace:\n{}", err.backtrace());
                     }
-                    commands::diagnostics::write_error_chain(&err, printer)
-                        .expect("writing to stderr should not fail");
-                    ExitStatus::Error.into()
+                    (err, ExitStatus::Error)
                 }
-            }
+            };
+            let _ = commands::diagnostics::write_error_chain(&err, printer);
+            status.into()
         }
     }
 }

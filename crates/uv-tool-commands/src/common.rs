@@ -1,3 +1,4 @@
+use std::io::Write as _;
 use std::{
     collections::{BTreeMap, BTreeSet, Bound},
     ffi::OsString,
@@ -70,6 +71,10 @@ pub enum NoExecutablesError {
         matching_dependency_packages: Vec<PackageName>,
     },
 }
+
+#[derive(Debug, Error)]
+#[error("Failed to write installation output for `{0}`")]
+pub(super) struct ToolReportError(PackageName);
 
 impl Hinted for NoExecutablesError {
     fn hints(&self) -> Hints<'_> {
@@ -760,6 +765,27 @@ pub(super) fn finalize_tool_install(
         executable_directory.user_display()
     );
 
+    let rollback = |entrypoints: &[ToolEntrypoint]| {
+        remove_entrypoint_paths(
+            entrypoints
+                .iter()
+                .map(|entrypoint| entrypoint.install_path.as_path()),
+        );
+        installed_tools.remove_environment(name)
+    };
+
+    let remove_tool_without_executables = |entrypoints: &[ToolEntrypoint]| {
+        rollback(entrypoints)?;
+        writeln!(
+            printer.stdout(),
+            "No executables are provided by package `{}`; removing tool",
+            name.cyan()
+        )
+        .with_context(|| ToolReportError(name.clone()))
+    };
+
+    // Defer reporting errors until the installed entrypoints have a receipt.
+    let mut report_result = Ok(());
     let mut installed_entrypoints: Vec<ToolEntrypoint> = Vec::new();
     let site_packages = SitePackages::from_environment(environment)?;
     let ordered_packages = entrypoints
@@ -784,17 +810,7 @@ pub(super) fn finalize_tool_install(
                 bail!("Expected package `{package}` to be installed");
             }
 
-            writeln!(
-                printer.stdout(),
-                "No executables are provided by package `{}`; removing tool",
-                package.cyan()
-            )?;
-            remove_entrypoint_paths(
-                installed_entrypoints
-                    .iter()
-                    .map(|entrypoint| entrypoint.install_path.as_path()),
-            );
-            installed_tools.remove_environment(name)?;
+            remove_tool_without_executables(&installed_entrypoints)?;
 
             return Err(NoExecutablesError::Root {
                 package: package.clone(),
@@ -838,28 +854,17 @@ pub(super) fn finalize_tool_install(
 
             if package != name {
                 // Non-root package: display the error with hints and continue.
-                writeln!(
+                let report = writeln!(
                     printer.stdout(),
                     "{}",
                     ErrorWithHints::new(&err, err.hints())
-                )?;
+                );
+                report_result = report_result.and(report.map_err(anyhow::Error::from));
                 continue;
             }
 
             // For the root package, this is a fatal error.
-            writeln!(
-                printer.stdout(),
-                "No executables are provided by package `{}`; removing tool",
-                package.cyan()
-            )?;
-
-            // Clean up the environment we just created.
-            remove_entrypoint_paths(
-                installed_entrypoints
-                    .iter()
-                    .map(|entrypoint| entrypoint.install_path.as_path()),
-            );
-            installed_tools.remove_environment(name)?;
+            remove_tool_without_executables(&installed_entrypoints)?;
 
             return Err(err.into());
         }
@@ -871,13 +876,7 @@ pub(super) fn finalize_tool_install(
                 .filter(|(_, _, target_path)| target_path.exists())
                 .peekable();
             if existing_entrypoints.peek().is_some() {
-                // Clean up the environment we just created
-                remove_entrypoint_paths(
-                    installed_entrypoints
-                        .iter()
-                        .map(|entrypoint| entrypoint.install_path.as_path()),
-                );
-                installed_tools.remove_environment(name)?;
+                rollback(&installed_entrypoints)?;
 
                 let existing_entrypoints = existing_entrypoints
                     // SAFETY: We know the target has a filename because we just constructed it above
@@ -928,12 +927,13 @@ pub(super) fn finalize_tool_install(
         } else {
             format!(" from `{package}`")
         };
-        writeln!(
+        let report = writeln!(
             printer.stderr(),
             "Installed {} executable{s}{from_pkg}: {}",
             names.len(),
             names.iter().map(|name| name.bold()).join(", ")
-        )?;
+        );
+        report_result = report_result.and(report.map_err(anyhow::Error::from));
     }
 
     debug!("Adding receipt for tool `{name}`");
@@ -952,7 +952,7 @@ pub(super) fn finalize_tool_install(
 
     warn_out_of_path(&executable_directory);
 
-    Ok(())
+    report_result.with_context(|| ToolReportError(name.clone()))
 }
 
 fn warn_out_of_path(executable_directory: &Path) {

@@ -1,6 +1,8 @@
 #[cfg(unix)]
 use std::fs::Permissions;
 #[cfg(unix)]
+use std::io::pipe;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
@@ -2256,6 +2258,48 @@ fn version_get_missing_with_hint() -> Result<()> {
     hint: If you meant to view uv's version, use `uv self version` instead
     ");
 
+    Ok(())
+}
+
+#[test]
+#[cfg(unix)]
+fn self_version_broken_stdout() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let (reader, writer) = pipe()?;
+    drop(reader);
+
+    uv_snapshot!(context.self_version().stdout(writer), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Broken pipe (os error 32)
+    ");
+    Ok(())
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn self_version_both_streams_full() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let full = fs_err::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")?
+        .into_file();
+    uv_snapshot!(context.self_version().stdout(full.try_clone()?).stderr(full), @"exit_code: 2 (failure)");
+    Ok(())
+}
+
+#[test]
+#[cfg(unix)]
+fn version_flag_broken_stdout() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let (reader, writer) = pipe()?;
+    drop(reader);
+
+    uv_snapshot!(context.command().arg("--version").stdout(writer), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Broken pipe (os error 32)
+    ");
     Ok(())
 }
 

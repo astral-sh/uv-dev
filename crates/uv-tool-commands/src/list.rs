@@ -1,4 +1,5 @@
 use std::fmt::Write;
+use std::io::Write as _;
 
 use anyhow::Result;
 use futures::StreamExt;

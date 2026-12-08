@@ -1,5 +1,6 @@
 use std::ffi::OsString;
 use std::fmt::Write;
+use std::io::Write as _;
 use std::path::Path;
 use std::path::PathBuf;
 use std::str::FromStr;

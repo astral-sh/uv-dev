@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use std::io::pipe;
 use std::process::Command;
 
 use anyhow::{Result, bail};
@@ -16,7 +18,67 @@ use uv_static::EnvVars;
 
 use uv_test::package_server::PackageServer;
 use uv_test::packse::PackseServer;
+#[cfg(unix)]
+use uv_test::{assert_path_missing, packse::WheelBuilder};
 use uv_test::{uv_snapshot, venv_bin_path};
+
+/// The receipt must reflect the upgraded executables even if the warning for a removed one fails.
+#[test]
+#[cfg(unix)]
+fn tool_upgrade_broken_stdout() -> Result<()> {
+    let context = uv_test::test_context!("3.13").with_tool_dirs();
+    context
+        .tool_install()
+        .arg("simple-launcher")
+        .args([
+            "--with-executables-from",
+            "basic-app",
+            "--no-index",
+            "--find-links",
+        ])
+        .arg(context.workspace_root.join("test/links"))
+        .assert()
+        .success();
+
+    let links = context.temp_dir.child("links");
+    let (filename, wheel) = WheelBuilder::new(&"simple-launcher".parse()?, &"0.2.0".parse()?)
+        .entry_points(&["launcher".to_string()])
+        .build();
+    links.child(filename).write_binary(&wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"basic-app".parse()?, &"0.2.0".parse()?).build();
+    links.child(filename).write_binary(&wheel)?;
+
+    let (reader, writer) = pipe()?;
+    drop(reader);
+    let bin = context.temp_dir.child("bin");
+    uv_snapshot!(context.filters(), context.tool_upgrade()
+        .arg("simple-launcher")
+        .arg("--find-links")
+        .arg(links.path())
+        .env(EnvVars::PATH, bin.as_os_str())
+        .stdout(writer), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Updated simple-launcher v0.1.0 -> v0.2.0
+     - basic-app==0.1.0
+     + basic-app==0.2.0
+     - simple-launcher==0.1.0
+     + simple-launcher==0.2.0
+    Installed 1 executable: launcher
+    error: Failed to write installation output for `simple-launcher`
+      cause: Broken pipe (os error 32)
+    ");
+
+    assert_path_missing(bin.child("basic-app"));
+    bin.child("launcher").assert(predicate::path::exists());
+    context
+        .tool_uninstall()
+        .arg("simple-launcher")
+        .assert()
+        .success();
+    assert_path_missing(bin.child("launcher"));
+    Ok(())
+}
 
 #[test]
 fn tool_upgrade_empty() {

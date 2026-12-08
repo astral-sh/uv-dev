@@ -2,9 +2,9 @@ use std::borrow::Cow;
 #[cfg(unix)]
 use std::ffi::OsStr;
 use std::ffi::OsString;
-use std::fmt::Write;
 use std::io;
 use std::io::Read;
+use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};

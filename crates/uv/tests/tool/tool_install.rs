@@ -2,6 +2,8 @@
 use std::collections::BTreeSet;
 #[cfg(feature = "test-git")]
 use std::ffi::OsString;
+#[cfg(unix)]
+use std::io::pipe;
 use std::process::Command;
 
 use anyhow::Result;
@@ -20,6 +22,8 @@ use sha2::{Digest, Sha256};
 use uv_fs::Simplified;
 use uv_static::EnvVars;
 
+#[cfg(unix)]
+use uv_test::assert_path_missing;
 use uv_test::packse::{PackseServer, WheelBuilder};
 use uv_test::{TestContext, copy_dir_ignore, uv_snapshot};
 
@@ -2990,6 +2994,39 @@ fn tool_install_no_entrypoints() {
     bin_dir
         .child("iniconfig")
         .assert(predicate::path::missing());
+}
+
+/// A failed write reporting a missing executable must allow rollback of additional entrypoints.
+#[test]
+#[cfg(unix)]
+fn tool_install_cleanup_with_broken_stdout() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let (reader, writer) = pipe()?;
+    drop(reader);
+
+    uv_snapshot!(context.filters(), context.tool_install()
+        .arg("--no-index")
+        .arg("--find-links")
+        .arg(context.workspace_root.join("test/links"))
+        .arg("--with-executables-from")
+        .arg("simple-launcher")
+        .arg("ok")
+        .stdout(writer), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Prepared 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     + ok==2.0.0
+     + simple-launcher==0.1.0
+    Installed 1 executable from `simple-launcher`: simple_launcher
+    error: Failed to write installation output for `ok`
+      cause: Broken pipe (os error 32)
+    ");
+
+    assert_path_missing(context.temp_dir.child("tools/ok"));
+    assert_path_missing(context.temp_dir.child("bin/simple_launcher"));
+    Ok(())
 }
 
 /// Test that a failed tool installation removes entrypoints installed from additional packages.

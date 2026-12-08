@@ -1,6 +1,5 @@
-use crate::common::finalize_tool_install;
+use crate::common::{ToolReportError, finalize_tool_install};
 use anyhow::{Context, Result};
-use itertools::Itertools;
 use owo_colors::OwoColorize;
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -173,23 +172,25 @@ pub async fn upgrade(
                 }
             }
             Err(err) => {
-                errors.push((name, err));
+                trace!("Error trace: {err:?}");
+                if err.is::<ToolReportError>() {
+                    errors.push(err);
+                } else {
+                    errors.push(err.context(format!("Failed to upgrade {}", name.green())));
+                }
             }
         }
     }
 
     if !errors.is_empty() {
-        for (name, err) in errors
-            .into_iter()
-            .sorted_unstable_by(|(name_a, _), (name_b, _)| name_a.cmp(name_b))
-        {
-            trace!("Error trace: {err:?}");
-            render_error(
-                &err.context(format!("Failed to upgrade {}", name.green())),
-                printer,
-            )?;
+        for err in &errors {
+            render_error(err, printer)?;
         }
-        return Ok(ExitStatus::Failure);
+        return Ok(if errors.iter().any(anyhow::Error::is::<ToolReportError>) {
+            ExitStatus::Error
+        } else {
+            ExitStatus::Failure
+        });
     }
 
     if did_upgrade_tool.is_empty() && did_upgrade_environment.is_empty() {

@@ -1,4 +1,5 @@
 use std::ffi::OsString;
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::{fmt::Display, fmt::Write};
@@ -331,8 +332,6 @@ impl FromStr for Pager {
 impl Pager {
     /// Display `contents` using the pager.
     fn spawn(self, heading: String, contents: impl Display) -> Result<()> {
-        use std::io::Write;
-
         let command = self
             .path
             .as_ref()

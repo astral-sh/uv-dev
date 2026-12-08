@@ -1,5 +1,5 @@
 use owo_colors::OwoColorize;
-use std::fmt::Write;
+use std::io::Write;
 
 use uv_cache::Cache;
 use uv_command_support::{ExitStatus, Printer};

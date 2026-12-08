@@ -1,4 +1,4 @@
-use std::fmt::Write;
+use std::io::Write;
 
 use anyhow::{Result, bail};
 use uv_auth::{AuthBackend, Credentials, Service};

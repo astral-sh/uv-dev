@@ -1,6 +1,6 @@
 use std::collections::HashMap;
-use std::fmt::Write;
 use std::io::Read;
+use std::io::Write;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};

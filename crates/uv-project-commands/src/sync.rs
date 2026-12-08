@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::fmt::Write;
+use std::io::Write as _;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
