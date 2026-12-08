@@ -6,17 +6,64 @@ Classification: question
 
 ## Summary
 
-The reporter wants `uv sync` to manage an exact set of user-site packages without risking other files in `~/.local`. They report losing the contents of that directory after a system or Homebrew Python update while using `UV_PROJECT_ENVIRONMENT` on Ubuntu 26.04 with uv 0.13.12. The closest threads establish that the user install scheme is unsupported and that project sync can recreate an incompatible virtual environment. Neither tracks exact user-site syncing, and the data-loss report does not establish that uv deleted a directory it did not recognize as a virtual environment.
+The reporter wants exact package syncing without risking unrelated files in `~/.local`. They report losing the contents of that directory after a system or Homebrew Python update on Ubuntu 26.04 with uv 0.13.12 (Homebrew, x86_64). Their linked write-up, “Venv at home,” describes making `~/.local` itself a virtual environment with a hand-written `pyvenv.cfg` and a symlink to Python, then pointing `UV_PROJECT_ENVIRONMENT` at it. That is different from using Python's version-specific user site as an install target. A simulated Python upgrade reproduced deletion of unrelated files when uv recreated the configured virtual environment.
+
+## Reproduction
+
+**Outcome: reproducible.** Tested with the installed uv 0.13.12 (`x86_64-unknown-linux-gnu`) on Ubuntu 24.04.5, using CPython 3.13.18 and 3.14.10. All fixtures, the home directory, and caches were isolated in temporary directories; uv ran offline with configuration and Python downloads disabled. The report does not give the original Python versions, link state, or `uv sync` output, so the exact trigger on the reporter's machine remains unconfirmed.
+
+Minimal reproduction: make a temporary home and a separate project with no dependencies. Give the project the same Python range as the write-up, `>=3.12, <4.0`. Substitute the paths to installed CPython 3.13.18 and 3.14.10 for `PY_OLD` and `PY_NEW` below. The two temporary interpreter paths simulate an old installation being removed after an upgrade makes the new one available on `PATH`.
+
+```sh
+set -eu
+uv_bin=$(command -v uv)
+tmp=$(mktemp -d)
+export HOME="$tmp/home" UV_CACHE_DIR="$tmp/cache" TMPDIR="$tmp/tmp"
+export XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" XDG_CACHE_HOME="$tmp/xdg-cache"
+export UV_PROJECT_ENVIRONMENT="$HOME/.local"
+export PATH="$tmp/new/bin:/usr/bin:/bin"
+mkdir -p "$TMPDIR" "$tmp/project" "$tmp/old/bin" "$tmp/new/bin" \
+  "$HOME/.local/bin" "$HOME/.local/share"
+ln -s "$PY_OLD" "$tmp/old/bin/python3"
+ln -s "$PY_NEW" "$tmp/new/bin/python3"
+ln -s "$tmp/old/bin/python3" "$HOME/.local/bin/python3"
+printf 'include-system-site-packages = true\n' > "$HOME/.local/pyvenv.cfg"
+touch "$HOME/.local/share/keep-me"
+cd "$tmp/project"
+cat > pyproject.toml <<'EOF'
+[project]
+name = "repro"
+version = "0.1.0"
+requires-python = ">=3.12, <4.0"
+dependencies = []
+EOF
+"$uv_bin" --no-config --offline --no-python-downloads sync </dev/null
+test -f "$HOME/.local/share/keep-me"
+unlink "$tmp/old/bin/python3"
+"$uv_bin" --no-config --offline --no-python-downloads sync </dev/null
+test ! -e "$HOME/.local/share/keep-me"
+```
+
+The first sync succeeded and kept the marker. After the interpreter link went dangling, the second sync succeeded without prompting, selected Python 3.14.10, printed `Removed virtual environment at:` followed by `Creating virtual environment at:`, and left the unrelated `share/keep-me` file gone. No packages were installed, so this was whole-environment replacement, not exact package pruning.
+
+- With the same hand-written `pyvenv.cfg` and an interpreter link that **continued to work** after switching from 3.13.18 to 3.14.10, `uv sync` reused the environment and preserved the marker. A version change alone was not sufficient in that setup.
+- With a venv created by `uv venv --allow-existing --python "$stable" "$HOME/.local"`, switching the temporary `$stable` interpreter from 3.13.18 to 3.14.10 reproduced deletion even though the link still worked: before the second sync, the venv's Python ran as 3.14.10 while `pyvenv.cfg` recorded `version_info = 3.13.18`.
+- Pointing `UV_PROJECT_ENVIRONMENT` at an ordinary nonempty directory with no `pyvenv.cfg` or Python executable produced exit 2 (`no Python executable was found`) and preserved the marker.
+- A separate workflow check ran `uv pip sync --python "$python" --target "$site_dir" requirements.txt`, where `site_dir` came from `"$python" -m site --user-site` for the base interpreter. Python could import the local test wheel from that directory. Its console script landed in `site-packages/bin`, not `~/.local/bin`. Syncing an empty requirements file with `--allow-empty-requirements` removed the package and preserved markers elsewhere in `~/.local`.
+
+Existing coverage in `crates/uv/tests/sync/sync.rs`: `sync_custom_environment_path` expects a non-venv custom path to be rejected and an incompatible custom venv containing an extra file to be recreated; it does not assert deletion of the extra file. `sync_when_virtual_environment_incompatible_with_interpreter` tests stale `version` and `version_info` keys separately and verifies recreation and rewritten metadata. `target_built_distribution` in `crates/uv/tests/pip/pip_sync.rs` checks installation and replacement in an explicit target, plus console script placement in the target's `bin` directory.
 
 ## Draft response
 
-uv doesn't support exact syncing into Python's user site (`pip install --user` uses a separate install scheme; see astral-sh/uv#2077). `UV_PROJECT_ENVIRONMENT` sets the path of the whole project environment, not just its `site-packages` directory. If `~/.local` was set up as a virtual environment and uv needs to recreate it, `uv sync` can clear the entire directory without prompting. The `Removed virtual environment` message comes after removal, and `--inexact` only changes package pruning, not environment replacement.
+`uv sync` has no `--user` install mode (see astral-sh/uv#2077). `UV_PROJECT_ENVIRONMENT` sets the root of the whole project environment, not just its `site-packages`. With `~/.local` configured as a venv, `uv sync` can replace the whole directory without prompting when it cannot reuse the environment. `Removed virtual environment` comes after removal, and `--inexact` only changes package pruning, not environment replacement.
 
 To keep exact syncing without putting the rest of `~/.local` at risk, unset `UV_PROJECT_ENVIRONMENT` in your dependency project and run `uv sync` there to use its default `.venv`. Use `uv run python` from that project to access those packages. If you prefer a custom location, point uv at a dedicated directory for that project only. Neither option installs packages into the user site of your system Python.
 
+If the goal is specifically to import packages from your base Python's user site, an explicit directory target is a narrower workaround. With a fully resolved requirements file (for example, from `uv pip compile pyproject.toml -o requirements.txt`), point `uv pip sync --python "$python" --target "$("$python" -m site --user-site)" requirements.txt` at that Python's user-site directory, not at `~/.local`. This prunes other packages in that target. It is not the `--user` install scheme: the path is Python-version-specific, and console scripts go into `bin` under the target rather than the standard user scripts directory.
+
 ## Classification
 
-This is primarily a question about a supported workflow. The source confirms that project sync may replace a directory it recognizes as a virtual environment, but rejects an ordinary nonempty custom target without `pyvenv.cfg` when it cannot reuse it. The report does not establish deletion outside the configured virtual environment, and no existing item tracks the same exact user-site workflow. The suggestion to warn or prompt before replacement is a separate potential improvement.
+This is primarily a question about a supported workflow. The reproduced data loss is inside a directory explicitly made into and configured as a project virtual environment. It is not evidence of deletion outside that environment or of a regression in uv 0.13.12. No existing item identified tracks the same exact user-site workflow. A warning or prompt before replacing a configured environment is a separate potential improvement.
 
 ## Related
 
@@ -30,8 +77,8 @@ This is primarily a question about a supported workflow. The source confirms tha
 ## Supporting evidence
 
 - `docs/concepts/projects/config.md:162` describes `UV_PROJECT_ENVIRONMENT` as the project venv path, with absolute paths used as-is. `docs/concepts/projects/sync.md:93` describes exact package syncing and what `--inexact` changes. `docs/pip/compatibility.md:278` documents the lack of `--user` support or automatic fallback to the user install scheme.
-- In the `0.13.12` tag, `crates/uv-environment-operations/src/lib.rs:1053` checks whether the incompatible custom directory is a venv before replacing it. At `crates/uv-environment-operations/src/lib.rs:1129`, the ordinary directory replacement branch calls `clear_virtualenv` before printing the removal message. `crates/uv-fs/src/lib.rs:1057` removes directory contents, not just installed packages. The checkout test `sync_when_virtual_environment_incompatible_with_interpreter` at `crates/uv/tests/sync/sync.rs:15338` expects removal and recreation.
-- The source establishes the replacement mechanism, not which interpreter check fired in this installation. The report contains neither the pre-upgrade directory contents nor a sync transcript. The reporter's linked blog was inaccessible, so the handoff does not assume any additional setup steps from it.
+- In the checkout, `crates/uv-environment-operations/src/lib.rs:1053` checks for `pyvenv.cfg` before replacing an incompatible ordinary directory. The replacement branch calls `clear_virtualenv` before printing the removal message, and `crates/uv-fs/src/lib.rs:1068` removes directory contents, not just installed packages.
+- The uv 0.13.12 release notes do not describe a change to project environment replacement. The older compatibility check is recorded in `changelogs/0.6.x.md:764` under astral-sh/uv#12884. The report describes a Python upgrade, not an upgrade from a known-good uv version.
 
 ## Search scope
 
