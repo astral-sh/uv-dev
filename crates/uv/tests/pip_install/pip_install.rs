@@ -12787,14 +12787,13 @@ fn locked_requested_marker() -> Result<()> {
         .read(true)
         .share_mode(1) // FILE_SHARE_READ, without FILE_SHARE_DELETE.
         .open(idna.join("REQUESTED"))?;
-    context
-        .pip_install()
-        .args(["--exact", "anyio==4.3.0"])
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains(
-            "Failed to update `REQUESTED` for idna",
-        ));
+    uv_snapshot!(context.filters(), context.pip_install().args(["--exact", "anyio==4.3.0"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    error: Failed to update `REQUESTED` for idna==3.6
+      cause: failed to remove file `[SITE_PACKAGES]/idna-3.6.dist-info/REQUESTED`: The process cannot access the file because it is being used by another process. (os error 32)
+    ");
     drop(marker);
     assert_eq!(context.read(idna.join("RECORD")), record);
 
