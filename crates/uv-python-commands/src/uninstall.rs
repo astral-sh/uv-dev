@@ -44,14 +44,13 @@ pub async fn uninstall(
 
     let _lock = installations.lock().await?;
 
-    // Keep each removal failure even if a later step, such as repairing a minor
-    // version link, interrupts the uninstall.
-    let mut failures = Vec::new();
-    let result = match do_uninstall(&installations, targets, all, printer, &mut failures).await {
-        Ok(()) => cleanup_empty_directories(&installations).await,
-        Err(err) => Err(err),
-    };
-    let failures = failures
+    let mut removal_errors = Vec::new();
+    let result = async {
+        remove_installations(&installations, targets, all, printer, &mut removal_errors).await?;
+        cleanup_empty_directories(&installations).await
+    }
+    .await;
+    let removal_errors = removal_errors
         .into_iter()
         .sorted_by(|(left, _), (right, _)| left.cmp(right))
         .map(|(key, err)| err.context(format!("Failed to uninstall {key}")));
@@ -59,8 +58,11 @@ pub async fn uninstall(
     // Failed removals exit with code `1` when cleanup succeeds. If the uninstall
     // cannot finish, report all causes with the operational exit code `2`.
     let errors = match result {
-        Ok(()) => failures.map(UvError::user).collect(),
-        Err(err) => failures.chain([err]).map(UvError::unexpected).collect(),
+        Ok(()) => removal_errors.map(UvError::user).collect(),
+        Err(err) => removal_errors
+            .chain([err])
+            .map(UvError::unexpected)
+            .collect(),
     };
     UvError::batch(errors)?;
     Ok(ExitStatus::Success)
@@ -91,13 +93,16 @@ async fn cleanup_empty_directories(installations: &ManagedPythonInstallations) -
     Ok(())
 }
 
-/// Perform the uninstallation of managed Python installations.
-async fn do_uninstall(
+/// Remove matching Python installations and repair their minor version links.
+///
+/// Record individual removal errors in `removal_errors` so the caller can
+/// report them even if a later step fails and this function returns `Err`.
+async fn remove_installations(
     installations: &ManagedPythonInstallations,
     targets: Vec<String>,
     all: bool,
     printer: Printer,
-    errors: &mut Vec<(PythonInstallationKey, anyhow::Error)>,
+    removal_errors: &mut Vec<(PythonInstallationKey, anyhow::Error)>,
 ) -> Result<()> {
     let start = std::time::Instant::now();
 
@@ -178,7 +183,7 @@ async fn do_uninstall(
         uv_python_managed::windows_registry::remove_registry_entry(
             &matching_installations,
             all,
-            errors,
+            removal_errors,
         );
         uv_python_managed::windows_registry::remove_orphan_registry_entries(
             &installed_installations,
@@ -246,7 +251,7 @@ async fn do_uninstall(
     let mut uninstalled = IndexSet::<PythonInstallationKey>::default();
     while let Some((key, result)) = tasks.next().await {
         if let Err(err) = result {
-            errors.push((key.clone(), anyhow::Error::new(err)));
+            removal_errors.push((key.clone(), anyhow::Error::new(err)));
         } else {
             uninstalled.insert(key.clone());
         }
