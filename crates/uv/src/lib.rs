@@ -111,6 +111,7 @@ fn reinstall_directories(
         if let Some(origin) = origins
             .as_ref()
             .and_then(|origins| origins.find_repeated(path))
+            && url.directory_origin().as_ref() != Some(&origin)
         {
             url.inherit_directory_origin(&origin);
         }

@@ -575,77 +575,46 @@ pub async fn add(
             debug!("Pinning all requirements to index: `{index}`");
         });
 
-    // Determine whether to use workspace mode.
-    let use_workspace = match workspace {
-        Some(workspace) => workspace,
-        None => {
-            // Check if we're in a project (not a script), and if any requirements are path
-            // dependencies within the workspace.
-            if let EditTarget::Project(ref project) = target {
-                let workspace_root = project.workspace().install_path();
-                requirements.iter().any(|req| {
-                    if let RequirementSource::Directory { install_path, .. } = &req.source {
-                        let absolute_path = if install_path.is_absolute() {
-                            install_path.to_path_buf()
-                        } else {
-                            project.root().join(install_path)
-                        };
-                        absolute_path.starts_with(workspace_root)
-                    } else {
-                        false
-                    }
-                })
-            } else {
-                false
-            }
-        }
-    };
-
-    // If workspace mode is enabled, add any members to the `workspace` section of the
-    // `pyproject.toml` file.
-    let mut member_origins: Option<DirectoryOrigins> = None;
-    if use_workspace {
-        let mut added_members = Vec::new();
-        let EditTarget::Project(project) = target else {
-            unreachable!("`--workspace` and `--script` are conflicting options");
+    // Lowering a directory requirement to a workspace member or a path source
+    // removes its URL. Retain the declaration for both locking and installation.
+    let mut directory_origins: Option<DirectoryOrigins> = None;
+    let mut added_members = Vec::new();
+    for requirement in &requirements {
+        let RequirementSource::Directory {
+            install_path, url, ..
+        } = &requirement.source
+        else {
+            continue;
         };
+        let path = match &target {
+            EditTarget::Project(project) => project.root().join(install_path),
+            EditTarget::Script(script) => script
+                .path
+                .parent()
+                .expect("script path has no parent")
+                .join(install_path),
+        };
+        if let Some(origin) = url.directory_origin() {
+            directory_origins
+                .get_or_insert_default()
+                .insert(&path, &origin);
+        }
+        if let EditTarget::Project(project) = &target
+            && workspace.unwrap_or_else(|| path.starts_with(project.workspace().install_path()))
+            && !project.workspace().includes(&path)?
+        {
+            added_members.push(path);
+        }
+    }
 
+    if !added_members.is_empty() {
+        let EditTarget::Project(project) = target else {
+            unreachable!("Only projects can add workspace members");
+        };
         let mut toml = PyProjectTomlMut::from_toml(
             &project.workspace().pyproject_toml().raw,
             DependencyTarget::PyProjectToml,
         )?;
-
-        // Check each requirement to see if it's a path dependency
-        for requirement in &requirements {
-            if let RequirementSource::Directory {
-                install_path, url, ..
-            } = &requirement.source
-            {
-                let absolute_path = if install_path.is_absolute() {
-                    install_path.to_path_buf()
-                } else {
-                    project.root().join(install_path)
-                };
-
-                // Either `--workspace` was provided explicitly, or it was omitted but the path is
-                // within the workspace root.
-                let use_workspace = workspace.unwrap_or_else(|| {
-                    absolute_path.starts_with(project.workspace().install_path())
-                });
-                if !use_workspace {
-                    continue;
-                }
-
-                if let Some(origin) = url.directory_origin() {
-                    member_origins
-                        .get_or_insert_default()
-                        .insert(&absolute_path, &origin);
-                }
-                if !project.workspace().includes(&absolute_path)? {
-                    added_members.push(absolute_path);
-                }
-            }
-        }
 
         // A sibling's declaration can identify a protected location shared by both paths.
         for path in &added_members {
@@ -653,7 +622,7 @@ pub async fn add(
                 .strip_prefix(project.workspace().install_path())
                 .unwrap_or(path);
             toml.add_workspace(relative_path)?;
-            let origin = member_origins
+            let origin = directory_origins
                 .as_ref()
                 .and_then(|origins| origins.find(path));
             let name = DirectoryOrigin::label_or(origin, path, relative_path.user_display());
@@ -664,23 +633,15 @@ pub async fn add(
             )?;
         }
 
-        // If we modified the workspace root, we need to reload it entirely, since this can impact
-        // the discovered members, etc.
-        target = if !added_members.is_empty() {
-            let workspace_content = toml.to_string();
-            fs_err::write(
-                project.workspace().install_path().join("pyproject.toml"),
-                &workspace_content,
-            )?;
-
-            EditTarget::Project(
-                project
-                    .reload_members(cache, member_origins.as_ref())
-                    .await?,
-            )
-        } else {
-            EditTarget::Project(project)
-        }
+        fs_err::write(
+            project.workspace().install_path().join("pyproject.toml"),
+            toml.to_string(),
+        )?;
+        target = EditTarget::Project(
+            project
+                .reload_members(cache, directory_origins.as_ref())
+                .await?,
+        );
     }
 
     let mut toml = match &target {
@@ -789,7 +750,7 @@ pub async fn add(
 
     match Box::pin(lock_and_sync(
         project_dir,
-        member_origins.as_ref(),
+        directory_origins.as_ref(),
         target,
         &python_target,
         &mut toml,
@@ -1079,7 +1040,7 @@ fn edits(
 #[expect(clippy::fn_params_excessive_bools)]
 async fn lock_and_sync(
     project_dir: &Path,
-    member_origins: Option<&DirectoryOrigins>,
+    directory_origins: Option<&DirectoryOrigins>,
     mut target: EditTarget,
     python_target: &PythonTarget,
     toml: &mut PyProjectTomlMut,
@@ -1130,7 +1091,7 @@ async fn lock_and_sync(
         }
         EditTarget::Script(..) => BTreeSet::new(),
     };
-    let mut discoveries = WorkspaceCache::from_member_origins(member_origins);
+    let mut discoveries = WorkspaceCache::from_member_origins(directory_origins);
     let mut lock = Box::pin(
         LockOperation::new(
             if let LockCheck::Enabled(lock_check) = lock_check {
