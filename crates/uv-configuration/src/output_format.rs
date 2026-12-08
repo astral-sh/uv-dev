@@ -102,3 +102,15 @@ pub enum ListFormat {
     /// Display the list of packages in a machine-readable JSON format.
     Json,
 }
+
+bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    /// Display options for a human-readable tool list.
+    pub struct ToolListOutput: u8 {
+        const PATHS = 1 << 0;
+        const VERSION_SPECIFIERS = 1 << 1;
+        const WITH = 1 << 2;
+        const EXTRAS = 1 << 3;
+        const PYTHON = 1 << 4;
+    }
+}
