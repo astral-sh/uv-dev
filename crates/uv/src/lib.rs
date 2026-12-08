@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::stdout;
 #[cfg(feature = "self-update")]
 use std::ops::Bound;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
 use std::sync::atomic::Ordering;
@@ -170,10 +170,12 @@ async fn run_inner(
     }
 
     // Respect `UV_WORKING_DIRECTORY` for backwards compatibility.
-    let directory =
-        cli.top_level.global_args.directory.clone().or_else(|| {
-            std::env::var_os(EnvVars::UV_WORKING_DIRECTORY).map(std::path::PathBuf::from)
-        });
+    let directory = cli
+        .top_level
+        .global_args
+        .directory
+        .clone()
+        .or_else(|| std::env::var_os(EnvVars::UV_WORKING_DIRECTORY).map(PathBuf::from));
 
     // Switch directories as early as possible.
     if let Some(directory) = directory.as_ref() {
@@ -276,17 +278,11 @@ async fn run_inner(
     if !skip_project_validation {
         if let Some(project_path) = cli.top_level.global_args.project.as_ref() {
             if !project_dir.exists() {
-                bail!(
-                    "Project directory `{}` does not exist",
-                    project_path.user_display()
-                );
+                bail!(SetupError::MissingProject(project_path.clone()));
             } else if !project_dir.is_dir() {
                 // `--project path/to/pyproject.toml` is resolved to its parent above,
                 // so this only triggers for other file types (see #18508).
-                bail!(
-                    "Project path `{}` is not a directory",
-                    project_path.user_display()
-                );
+                bail!(SetupError::InvalidProjectPath(project_path.clone()));
             }
         }
     }
@@ -450,24 +446,7 @@ async fn run_inner(
             | ProjectCommand::Check(uv_cli::CheckArgs {
                 script: Some(script),
                 ..
-            }) => match Pep723Script::read(script).await {
-                Ok(Some(script)) => Some(Pep723Item::Script(script)),
-                Ok(None) => {
-                    bail!(
-                        "`{}` does not contain a PEP 723 metadata tag; run `{}` to initialize the script",
-                        script.user_display().cyan(),
-                        format!("uv init --script {}", script.user_display()).green()
-                    )
-                }
-                Err(Pep723Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
-                    bail!(
-                        "Failed to read `{}` (not found); run `{}` to create a PEP 723 script",
-                        script.user_display().cyan(),
-                        format!("uv init --script {}", script.user_display()).green()
-                    )
-                }
-                Err(err) => return Err(err.into()),
-            },
+            }) => Some(read_required_script(script).await?),
             _ => None,
         }
     } else if let Commands::Workspace(WorkspaceNamespace {
@@ -475,24 +454,7 @@ async fn run_inner(
     }) = &*cli.command
         && let Some(script) = args.script.as_ref()
     {
-        match Pep723Script::read(script).await {
-            Ok(Some(script)) => Some(Pep723Item::Script(script)),
-            Ok(None) => {
-                bail!(
-                    "`{}` does not contain a PEP 723 metadata tag; run `{}` to initialize the script",
-                    script.user_display().cyan(),
-                    format!("uv init --script {}", script.user_display()).green()
-                )
-            }
-            Err(Pep723Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
-                bail!(
-                    "Failed to read `{}` (not found); run `{}` to create a PEP 723 script",
-                    script.user_display().cyan(),
-                    format!("uv init --script {}", script.user_display()).green()
-                )
-            }
-            Err(err) => return Err(err.into()),
-        }
+        Some(read_required_script(script).await?)
     } else if let Commands::Python(uv_cli::PythonNamespace {
         command:
             PythonCommand::Find(uv_cli::PythonFindArgs {
@@ -501,24 +463,7 @@ async fn run_inner(
             }),
     }) = &*cli.command
     {
-        match Pep723Script::read(&script).await {
-            Ok(Some(script)) => Some(Pep723Item::Script(script)),
-            Ok(None) => {
-                bail!(
-                    "`{}` does not contain a PEP 723 metadata tag; run `{}` to initialize the script",
-                    script.user_display().cyan(),
-                    format!("uv init --script {}", script.user_display()).green()
-                )
-            }
-            Err(Pep723Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
-                bail!(
-                    "Failed to read `{}` (not found); run `{}` to create a PEP 723 script",
-                    script.user_display().cyan(),
-                    format!("uv init --script {}", script.user_display()).green()
-                )
-            }
-            Err(err) => return Err(err.into()),
-        }
+        Some(read_required_script(script).await?)
     } else {
         None
     };
@@ -2272,6 +2217,36 @@ fn map_settings_error(err: uv_settings::Error) -> anyhow::Error {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+enum SetupError {
+    #[error("Project directory `{}` does not exist", .0.user_display())]
+    MissingProject(PathBuf),
+    #[error("Project path `{}` is not a directory", .0.user_display())]
+    InvalidProjectPath(PathBuf),
+    #[error("Failed to read `{}` (not found); run `{}` to create a PEP 723 script",
+        .0.user_display().cyan(), format!("uv init --script {}", .0.user_display()).green())]
+    MissingScript(PathBuf),
+    #[error("`{}` does not contain a PEP 723 metadata tag; run `{}` to initialize the script",
+        .0.user_display().cyan(), format!("uv init --script {}", .0.user_display()).green())]
+    MissingScriptMetadata(PathBuf),
+    #[error("{error}{hint}")]
+    UvVersion {
+        error: Box<uv_settings::Error>,
+        hint: String,
+    },
+}
+
+async fn read_required_script(path: &Path) -> Result<Pep723Item> {
+    match Pep723Script::read(path).await {
+        Ok(Some(script)) => Ok(Pep723Item::Script(script)),
+        Ok(None) => Err(SetupError::MissingScriptMetadata(path.to_owned()).into()),
+        Err(Pep723Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
+            Err(SetupError::MissingScript(path.to_owned()).into())
+        }
+        Err(err) => Err(err.into()),
+    }
+}
+
 fn required_version_error(
     required_version: &uv_configuration::RequiredVersion,
     package_version: &uv_pep440::Version,
@@ -2302,11 +2277,16 @@ fn required_version_error(
         }
     };
     #[cfg(not(feature = "self-update"))]
-    let hint = "";
+    let hint = String::new();
 
-    anyhow!(
-        "Required uv version `{required_version}` does not match the running version `{package_version}`{hint}",
-    )
+    SetupError::UvVersion {
+        error: Box::new(uv_settings::Error::RequiredVersion {
+            required_version: required_version.clone(),
+            package_version: package_version.clone(),
+        }),
+        hint,
+    }
+    .into()
 }
 
 /// Run a [`ProjectCommand`].

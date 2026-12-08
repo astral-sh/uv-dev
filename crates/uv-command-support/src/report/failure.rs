@@ -7,7 +7,9 @@ use serde::Serialize;
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum FailureKind {
     NoSolution,
-    HttpError { http_status: u16 },
+    HttpError {
+        http_status: u16,
+    },
     NetworkError,
     GitError,
     BuildFailed,
@@ -16,9 +18,106 @@ pub enum FailureKind {
     OfflineCacheMiss,
     LockfileOutOfDate,
     EnvironmentOutOfDate,
-    InstallationFailed,
-    InvalidRequest,
+    InstallationFailed {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<InstallationFailureReason>,
+    },
+    InvalidRequest {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<InvalidRequestReason>,
+    },
     CommandFailed,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum InstallationFailureReason {
+    BuildDisabled,
+    BinaryDisabled,
+    BuildAndBinaryDisabled,
+    CyclicBuildDependency,
+    SymlinkWithoutCache,
+}
+
+/// The source of a configuration or metadata error.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InputDocument {
+    Project,
+    Settings,
+    Script,
+}
+
+/// A recognized input error. Names identify settings or normalized dependencies.
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum InvalidRequestReason {
+    InvalidEnvironmentVariable {
+        name: String,
+    },
+    InvalidConfiguration {
+        document: InputDocument,
+        /// Half-open byte offsets in the TOML document, when the parser identifies a span.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        span: Option<std::ops::Range<usize>>,
+    },
+    MissingScript,
+    MissingScriptMetadata,
+    InvalidProjectPath,
+    WorkingDirectoryUnavailable,
+    InterpreterNotFound,
+    IncompatibleInterpreter,
+    IncompatibleUvVersion,
+    ConflictingSettings {
+        first: String,
+        second: String,
+    },
+    MissingDependencyGroup {
+        name: String,
+    },
+    MissingExtra {
+        name: String,
+    },
+    MissingWorkspacePackage {
+        name: String,
+    },
+}
+
+impl InvalidRequestReason {
+    fn message(&self) -> String {
+        match self {
+            Self::InvalidEnvironmentVariable { name } => format!("Invalid value for `{name}`"),
+            Self::InvalidConfiguration { document, .. } => match document {
+                InputDocument::Project => "Invalid project metadata",
+                InputDocument::Settings => "Invalid uv settings",
+                InputDocument::Script => "Invalid inline script metadata",
+            }
+            .to_string(),
+            Self::MissingScript => "The requested script was not found".to_owned(),
+            Self::MissingScriptMetadata => "The script has no metadata block".to_owned(),
+            Self::WorkingDirectoryUnavailable => {
+                "Failed to determine the current working directory".to_owned()
+            }
+            Self::InvalidProjectPath => "The project path is not a directory".to_owned(),
+            Self::InterpreterNotFound => "No Python interpreter matched the request".to_owned(),
+            Self::IncompatibleInterpreter => {
+                "The selected Python interpreter does not satisfy the Python requirement".to_owned()
+            }
+            Self::IncompatibleUvVersion => {
+                "The running uv version does not satisfy the required version".to_owned()
+            }
+            Self::ConflictingSettings { first, second } => {
+                format!("`{first}` cannot be used with `{second}`")
+            }
+            Self::MissingDependencyGroup { name } => {
+                format!("Dependency group `{name}` was not found")
+            }
+            Self::MissingExtra { name } => format!("Extra `{name}` was not found"),
+            Self::MissingWorkspacePackage { name } => {
+                format!("Package `{name}` was not found in the workspace")
+            }
+        }
+    }
 }
 
 impl FailureKind {
@@ -36,8 +135,28 @@ impl FailureKind {
             Self::OfflineCacheMiss => "Required data is unavailable in the offline cache",
             Self::LockfileOutOfDate => "The lockfile is missing or needs changes",
             Self::EnvironmentOutOfDate => "The environment needs changes",
-            Self::InstallationFailed => "Package installation failed",
-            Self::InvalidRequest => "The request could not be satisfied",
+            Self::InstallationFailed { reason } => match reason {
+                None => "Package installation failed",
+                Some(InstallationFailureReason::BuildDisabled) => {
+                    "Building source distributions is disabled"
+                }
+                Some(InstallationFailureReason::BinaryDisabled) => {
+                    "Using pre-built wheels is disabled"
+                }
+                Some(InstallationFailureReason::BuildAndBinaryDisabled) => {
+                    "Building source distributions and using pre-built wheels are both disabled"
+                }
+                Some(InstallationFailureReason::CyclicBuildDependency) => {
+                    "Cyclic build dependency detected"
+                }
+                Some(InstallationFailureReason::SymlinkWithoutCache) => {
+                    "Symlink installation requires a persistent cache"
+                }
+            },
+            Self::InvalidRequest {
+                reason: Some(reason),
+            } => return reason.message(),
+            Self::InvalidRequest { reason: None } => "The request could not be satisfied",
             Self::CommandFailed => "The command could not complete",
         }
         .to_owned()

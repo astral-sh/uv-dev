@@ -20,6 +20,11 @@ available at build time. The `data` payload has the same schema as the commandâ€
   human-readable `message`. HTTP errors include `http_status`. If the command produced a partial
   report, it is available in `data`. Detailed diagnostics go to stderr.
 
+When uv identifies a more specific cause, `error.reason.kind` describes it. For example, selecting a
+missing dependency group produces a reason with `kind` set to `missing-dependency-group` and `name`
+set to the normalized group name. A configuration error can carry the `document` type and a `span`
+with zero-based byte offsets (`start` inclusive, `end` exclusive) in the TOML.
+
 A failed request can identify its `package` and `origin` (HTTP scheme, host, and non-default port).
 The error summary omits URL credentials, paths, query strings, fragments, and raw setting values.
 Use the structured fields for decisions and the `message` for display.

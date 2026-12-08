@@ -9968,6 +9968,14 @@ fn normalize_url(mut url: SafeUrl) -> UrlString {
     UrlString::from(url)
 }
 
+/// Distribution formats disabled for a locked package that cannot be installed.
+#[derive(Debug, Clone, Copy)]
+pub enum DisabledFormats {
+    Source,
+    Binary,
+    Both,
+}
+
 #[derive(Debug)]
 pub struct LockError {
     kind: Box<LockErrorKind>,
@@ -10014,9 +10022,21 @@ impl LockError {
     /// Returns true if the [`LockError`] is caused by disabled builds.
     pub fn is_no_build(&self) -> bool {
         matches!(
-            &*self.kind,
-            LockErrorKind::NoBuild { .. } | LockErrorKind::NoBinaryNoBuild { .. }
+            self.disabled_formats(),
+            Some((_, DisabledFormats::Source | DisabledFormats::Both))
         )
+    }
+
+    /// Identify the package and policy that prevented installation from the lockfile.
+    pub fn disabled_formats(&self) -> Option<(&PackageName, DisabledFormats)> {
+        match &*self.kind {
+            LockErrorKind::NoBuild { id } => Some((&id.name, DisabledFormats::Source)),
+            LockErrorKind::NoBinary { id } | LockErrorKind::NoBinaryWheelOnly { id } => {
+                Some((&id.name, DisabledFormats::Binary))
+            }
+            LockErrorKind::NoBinaryNoBuild { id } => Some((&id.name, DisabledFormats::Both)),
+            _ => None,
+        }
     }
 
     /// Returns true if the [`LockError`] indicates that the lockfile references a

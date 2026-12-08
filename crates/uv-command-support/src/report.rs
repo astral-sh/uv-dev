@@ -1,7 +1,9 @@
 //! Delivery of command reports and terminal JSONL records.
 
 mod failure;
-pub use failure::{CommandFailure, FailureKind};
+pub use failure::{
+    CommandFailure, FailureKind, InputDocument, InstallationFailureReason, InvalidRequestReason,
+};
 
 use std::sync::OnceLock;
 
