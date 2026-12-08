@@ -1,0 +1,13 @@
+{
+  "outcome": "fixed",
+  "summary": "uv used the version literal on the left of `~=` as the specifier instead of the candidate, selecting the wrong dependencies. The fix preserves operand order for `python_version` and `python_full_version` by translating the comparison into equivalent version bounds. The updated regressions verify dependency selection in direct installs, compiled requirements, and frozen lockfile sync.",
+  "validation": [
+    "cargo test --locked -p uv --test pip_compile --test pip_install --no-fail-fast reversed_compatible_release",
+    "cargo test --locked -p uv --test lock test_tilde_equals_python_version",
+    "cargo test --locked -p uv-pep508 --features non-pep508-extensions test_marker_negation",
+    "Verified that all three reported dry runs match pip on CPython 3.12.15.",
+    "cargo +stable fmt --all --check",
+    "git diff --check"
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3362"
+}
