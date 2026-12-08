@@ -3365,11 +3365,33 @@ impl Lock {
             Git(SmallString, GitSourceKind),
         }
 
-        if !self.packages.iter().any(|package| {
-            package.file_url.is_none()
-                && package.id.source.is_file_source()
-                && !package.id.source.is_implicit_root()
-        }) {
+        let path_key = |path: &Path| Location::Path(normalize_path(root.join(path)).into_owned());
+        // A path dependency inside a checkout shares the repository and
+        // requested reference. The lock URL encodes its own selectors in
+        // the query and the resolved commit in the fragment.
+        let git_key = |url: &str, kind: GitSourceKind| {
+            let repository = url.split_once(['?', '#']).map_or(url, |(prefix, _)| prefix);
+            Location::Git(SmallString::from(repository), kind)
+        };
+        let requirement_key = |requirement: &Requirement| match &requirement.source {
+            RequirementSource::Path { install_path, .. }
+            | RequirementSource::Directory { install_path, .. } => Some(path_key(install_path)),
+            RequirementSource::GitDirectory { git, .. }
+            | RequirementSource::GitPath { git, .. } => (git.url().scheme() == "file")
+                .then(|| git_key(git.url().as_str(), git.reference().clone().into())),
+            RequirementSource::Registry { .. } | RequirementSource::Url { .. } => None,
+        };
+        let restore_constraints = self.manifest.build_constraints.iter().any(|spec| {
+            spec.requirement.source.file_url_reference().is_none()
+                && requirement_key(&spec.requirement).is_some()
+        });
+        if !restore_constraints
+            && !self.packages.iter().any(|package| {
+                package.file_url.is_none()
+                    && package.id.source.is_file_source()
+                    && !package.id.source.is_implicit_root()
+            })
+        {
             return;
         }
         let mut declarations = declarations();
@@ -3386,39 +3408,20 @@ impl Lock {
             .chain(self.manifest.constraints.iter())
             .chain(
                 self.manifest
+                    .build_constraints
+                    .iter()
+                    .map(|spec| &spec.requirement),
+            )
+            .chain(
+                self.manifest
                     .overrides
                     .iter()
                     .flat_map(Override::requirements),
             )
             .chain(&declarations);
-        let path_key = |path: &Path| Location::Path(normalize_path(root.join(path)).into_owned());
-        // A path dependency inside a checkout shares the repository and
-        // requested reference. The lock URL encodes its own selectors in
-        // the query and the resolved commit in the fragment.
-        let git_key = |url: &str, kind: GitSourceKind| {
-            let repository = url.split_once(['?', '#']).map_or(url, |(prefix, _)| prefix);
-            Location::Git(SmallString::from(repository), kind)
-        };
         let requirement_location = |requirement: &Requirement| {
-            let (key, label) = match &requirement.source {
-                RequirementSource::Path {
-                    install_path, url, ..
-                }
-                | RequirementSource::Directory {
-                    install_path, url, ..
-                } => url
-                    .file_url_reference()
-                    .map(|label| (path_key(install_path), label)),
-                RequirementSource::GitDirectory { git, url, .. }
-                | RequirementSource::GitPath { git, url, .. } => {
-                    url.absolute_file_url_reference().map(|label| {
-                        let key = git_key(git.url().as_str(), git.reference().clone().into());
-                        (key, label)
-                    })
-                }
-                RequirementSource::Registry { .. } | RequirementSource::Url { .. } => None,
-            }?;
-            Some((key, SmallString::from(label)))
+            let label = requirement.source.file_url_reference()?;
+            Some((requirement_key(requirement)?, SmallString::from(label)))
         };
         let stored_locations = self.packages.iter().flat_map(|package| {
             // A lock written without metadata can record the location on the
@@ -3454,6 +3457,19 @@ impl Lock {
         }
         if references.is_empty() {
             return;
+        }
+        // Frozen builds use the recorded constraints, including their hashes and markers.
+        if restore_constraints {
+            for mut spec in std::mem::take(&mut self.manifest.build_constraints) {
+                if let Some(key) = requirement_key(&spec.requirement)
+                    && let Some(reference) = references.get(&key)
+                {
+                    spec.requirement
+                        .source
+                        .restore_file_url_reference(reference.as_ref());
+                }
+                self.manifest.build_constraints.insert(spec);
+            }
         }
         for package in &mut self.packages {
             if package.file_url.is_some() {

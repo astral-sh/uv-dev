@@ -356,11 +356,17 @@ impl<'lock> LockTarget<'lock> {
     /// Read the lockfile from the workspace.
     ///
     /// Returns `Ok(None)` if the lockfile does not exist.
-    pub async fn read(self) -> Result<Option<Lock>, LockError> {
+    pub async fn read(
+        self,
+        dependency_metadata: &DependencyMetadata,
+    ) -> Result<Option<Lock>, LockError> {
         Ok(self
             .read_with_contents(false)
             .await?
-            .map(|(lock, _contents)| lock))
+            .map(|(mut lock, _contents)| {
+                self.apply_file_urls(&mut lock, dependency_metadata);
+                lock
+            }))
     }
 
     /// Report a missing lockfile with a command to create it for this target.
@@ -395,6 +401,11 @@ impl<'lock> LockTarget<'lock> {
                     self.constraints()
                         .into_iter()
                         .chain(overrides)
+                        .chain(
+                            self.build_constraints()
+                                .into_iter()
+                                .map(|entry| entry.into_parts().0),
+                        )
                         .map(Cow::Owned),
                 ),
             )
@@ -409,8 +420,8 @@ impl<'lock> LockTarget<'lock> {
         project_dir: &Path,
         dependency_metadata: &DependencyMetadata,
     ) -> Result<Lock, LockError> {
-        let mut existing = self
-            .read()
+        let existing = self
+            .read(dependency_metadata)
             .await?
             .ok_or_else(|| self.missing_lockfile(source, project_dir))?;
 
@@ -422,7 +433,6 @@ impl<'lock> LockTarget<'lock> {
                     .map_err(|reason| LockError::LockWorkspaceMismatch(Box::new(reason), source))?;
             }
         }
-        self.apply_file_urls(&mut existing, dependency_metadata);
         Ok(existing)
     }
 
