@@ -20,7 +20,7 @@ use insta::{allow_duplicates, assert_snapshot};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tokio_stream::wrappers::ReceiverStream;
-use wiremock::matchers::{any, method};
+use wiremock::matchers::{any, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 #[cfg(feature = "test-pypi")]
@@ -771,6 +771,83 @@ async fn rfc9457_problem_details_license_violation() {
       cause: Failed to fetch: http://[LOCALHOST]/packages/tqdm-4.67.1-py3-none-any.whl
       cause: Server message: License Compliance Issue, This package version has a license that violates organizational policy.
       cause: HTTP status client error (403 Forbidden) for url (http://[LOCALHOST]/packages/tqdm-4.67.1-py3-none-any.whl)
+    ");
+}
+
+/// A charset parameter currently hides the server's explanation for a blocked wheel
+/// (astral-sh/uv#23575).
+#[tokio::test]
+async fn rfc9457_problem_details_with_charset() {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+
+    Mock::given(method("GET"))
+        .and(path("/simple/demo/"))
+        .respond_with(ResponseTemplate::new(StatusCode::OK).set_body_raw(
+            r#"<a href="/demo-1.0.0-py3-none-any.whl">demo-1.0.0-py3-none-any.whl</a>"#,
+            "text/html",
+        ))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("HEAD"))
+        .and(path("/demo-1.0.0-py3-none-any.whl"))
+        .respond_with(ResponseTemplate::new(StatusCode::OK))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/demo-1.0.0-py3-none-any.whl"))
+        .respond_with(ResponseTemplate::new(StatusCode::FORBIDDEN).set_body_raw(
+            r#"{"title":"Forbidden","status":403,"detail":"This file is blocked by policy."}"#,
+            "application/problem+json; charset=utf-8",
+        ))
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--no-cache")
+        .arg("--index-url")
+        .arg(format!("{}/simple/", server.uri()))
+        .arg("demo")
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to fetch: http://[LOCALHOST]/demo-1.0.0-py3-none-any.whl
+      cause: HTTP status client error (403 Forbidden) for url (http://[LOCALHOST]/demo-1.0.0-py3-none-any.whl)
+    ");
+}
+
+/// Mixed-case media types also hide the server's explanation, even though media types are
+/// case-insensitive (astral-sh/uv#23575).
+#[tokio::test]
+async fn rfc9457_problem_details_with_mixed_case() {
+    let context = uv_test::test_context!("3.12");
+    let server = MockServer::start().await;
+
+    Mock::given(method("HEAD"))
+        .and(path("/demo-1.0.0-py3-none-any.whl"))
+        .respond_with(ResponseTemplate::new(StatusCode::OK))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/demo-1.0.0-py3-none-any.whl"))
+        .respond_with(ResponseTemplate::new(StatusCode::FORBIDDEN).set_body_raw(
+            r#"{"title":"Forbidden","status":403,"detail":"This file is blocked by policy."}"#,
+            "Application/Problem+JSON",
+        ))
+        .mount(&server)
+        .await;
+
+    let wheel_url = format!("{}/demo-1.0.0-py3-none-any.whl", server.uri());
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg(format!("demo @ {wheel_url}")), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to download `demo @ http://[LOCALHOST]/demo-1.0.0-py3-none-any.whl`
+      cause: Failed to fetch: http://[LOCALHOST]/demo-1.0.0-py3-none-any.whl
+      cause: HTTP status client error (403 Forbidden) for url (http://[LOCALHOST]/demo-1.0.0-py3-none-any.whl)
     ");
 }
 
