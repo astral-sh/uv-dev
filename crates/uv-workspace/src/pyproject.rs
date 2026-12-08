@@ -13,6 +13,7 @@ use std::fmt::Formatter;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::Arc;
 
 use glob::Pattern;
 use rustc_hash::{FxBuildHasher, FxHashSet};
@@ -108,6 +109,9 @@ pub struct PyProjectToml {
     /// The raw unserialized document.
     #[serde(skip)]
     pub raw: String,
+    /// The source restored on failure of a transaction that edited this manifest.
+    #[serde(skip)]
+    original: Option<Arc<str>>,
 
     /// Used to determine whether a `build-system` section is present.
     #[serde(default, skip_serializing)]
@@ -115,6 +119,22 @@ pub struct PyProjectToml {
 }
 
 impl PyProjectToml {
+    /// Parse a provisional edit. Diagnostics must refer to the document the user
+    /// will have on disk if the operation rolls back, even after multiple edits.
+    pub fn parse_edit(&self, raw: String, path: &Path) -> Result<Self, PyprojectTomlError> {
+        let mut edited = Self::from_string(raw, path)?;
+        edited.original = self
+            .original
+            .clone()
+            .or_else(|| (self.raw != edited.raw).then(|| Arc::from(self.raw.as_str())));
+        Ok(edited)
+    }
+
+    /// The manifest in which a user can locate a declaration after a failed command.
+    pub(crate) fn diagnostic_source(&self) -> &str {
+        self.original.as_deref().unwrap_or(&self.raw)
+    }
+
     /// Return whether this manifest explicitly defines a workspace root.
     pub fn is_workspace_root(&self) -> bool {
         self.tool

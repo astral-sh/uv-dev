@@ -46,7 +46,7 @@ use uv_types::{
 };
 use uv_workspace::WorkspaceCache;
 
-#[derive(Debug, Error)]
+#[derive(Debug, Error, uv_errors::TransparentError)]
 pub enum BuildDispatchError {
     #[error(transparent)]
     BuildFrontend(#[from] AnyErrorBuild),

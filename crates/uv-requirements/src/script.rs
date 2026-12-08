@@ -15,7 +15,7 @@ use uv_workspace::pyproject::ExtraBuildDependency;
 use crate::RequirementsSpecification;
 
 /// A failure while lowering a script's requirements or extra build dependencies.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, thiserror::Error, uv_errors::TransparentError)]
 pub enum ScriptRequirementsError {
     #[error(transparent)]
     Io(#[from] std::io::Error),

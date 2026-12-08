@@ -15,7 +15,7 @@ use uv_workspace::dependency_groups::DependencyGroupError;
 use crate::ConflictError;
 
 /// A failure while resolving, creating, or updating a Python environment.
-#[derive(thiserror::Error, DebugNoInline)]
+#[derive(thiserror::Error, DebugNoInline, uv_errors::TransparentError)]
 pub enum EnvironmentError {
     #[error(transparent)]
     Conflict(#[from] ConflictError),

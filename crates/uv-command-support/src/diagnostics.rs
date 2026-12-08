@@ -8,5 +8,6 @@ pub fn diagnostic_for_error<'a>(error: &'a (dyn Error + 'static)) -> Option<Diag
         .or_else(|| uv_requirements_txt::diagnostic_for_error(error))
         .or_else(|| uv_scripts::diagnostic_for_error(error))
         .or_else(|| uv_workspace::pyproject::diagnostic_for_error(error))
+        .or_else(|| uv_workspace::dependency_groups::diagnostic_for_error(error))
         .or_else(|| uv_pypi_types::diagnostic_for_error(error))
 }
