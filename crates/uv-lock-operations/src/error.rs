@@ -157,6 +157,8 @@ impl From<FrozenSource> for MissingLockfileSource {
 /// A validation mismatch that can explain a changed lockfile.
 #[derive(Debug, thiserror::Error)]
 pub enum LockMismatchReason {
+    #[error("Protected directory locations changed")]
+    DirectoryLocations,
     #[error("An upgrade was requested")]
     Upgrade,
     #[error("A refresh was requested")]
@@ -410,6 +412,16 @@ impl LockError {
 impl Hinted for LockError {
     fn hints(&self) -> Hints<'_> {
         match self {
+            Self::LockMismatch { reason, .. }
+                if matches!(
+                    reason.as_deref(),
+                    Some(LockMismatchReason::DirectoryLocations)
+                ) =>
+            {
+                Hints::from(
+                    "To record the protected locations, rerun this command with `--no-locked`.",
+                )
+            }
             Self::LockMismatch { .. } | Self::LockWorkspaceMismatch(..) => {
                 Hints::from("To update the lockfile, run `uv lock`.")
             }
