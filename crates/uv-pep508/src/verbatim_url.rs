@@ -337,6 +337,22 @@ impl DirectoryMask {
         Self::from_paths(directory, &path(source)?, &path(masked)?)
     }
 
+    /// An authority can recur in the visible path of the same declaration.
+    /// Names inside a concealed query do not conceal their visible counterparts.
+    fn protect_declaration(&self, source: &str, masked: String) -> String {
+        if let Some((path, _)) = source.split_once(['?', '#']) {
+            if masked.starts_with(path) {
+                return masked;
+            }
+            if let Some(name) = self.prefix.as_deref().and_then(Path::file_name) {
+                let mut authority = Self::default();
+                authority.components.insert(name.to_owned());
+                return authority.apply(masked);
+            }
+        }
+        self.apply(masked)
+    }
+
     fn from_paths(directory: &Path, source: &Path, masked: &Path) -> Option<Self> {
         let mut actual = source.components();
         let mut visible = masked.components();
@@ -676,9 +692,11 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
         let declaration = self.redact_declaration(|source| {
             let masked = crate::masked_source_url(source)?;
             let directory = self.url.to_file_path().ok()?;
-            let mask = DirectoryMask::from_declaration(&directory, source, &masked);
-            location = Some((directory, mask.unwrap_or_default()));
-            Some(masked)
+            let mask =
+                DirectoryMask::from_declaration(&directory, source, &masked).unwrap_or_default();
+            let declaration = mask.protect_declaration(source, masked);
+            location = Some((directory, mask));
+            Some(declaration)
         })?;
         // Cached labels already have a masked spelling and bypass the callback.
         let (directory, mut mask) = if let Some(location) = location {
@@ -1402,6 +1420,18 @@ mod tests {
         assert_snapshot!(url.as_path().expect_err("localhost URL has no drive letter"), @"URL could not be converted to a path: file://localhost/share/package");
 
         Ok(())
+    }
+
+    #[test]
+    fn repeated_authority_before_query() {
+        let source = "user@host/user@host/tree?key/tree";
+        let masked = "****@host/user@host/tree?********";
+        let path = Path::new(source);
+        let mask = DirectoryMask::from_paths(path, path, Path::new(masked)).unwrap();
+        assert_eq!(
+            mask.protect_declaration(source, masked.to_owned()),
+            "****@host/*********/tree?********"
+        );
     }
 
     #[test]

@@ -2678,7 +2678,7 @@ fn add_workspace_member_from_url_nested_declaration() -> Result<()> {
     Ok(())
 }
 
-/// Both member announcements can share a protected prefix from the last argument.
+/// Members can share a protected prefix and repeat it within their own declarations.
 #[test]
 fn add_workspace_member_from_url_announces_sibling() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -2686,16 +2686,23 @@ fn add_workspace_member_from_url_announces_sibling() -> Result<()> {
     let parent = context.temp_dir.child("private@example.org");
     uv_test::make_project(parent.child("first").path(), "first", "")?;
     uv_test::make_project(parent.child("second").path(), "second", "")?;
+    uv_test::make_project(
+        parent.child("sub/private@example.org/third").path(),
+        "third",
+        "",
+    )?;
 
     uv_snapshot!(context.filters(), context.add().args([
         "--offline", "--frozen",
         "first @ ./private@example.org/first",
         "second @ file://private@example.org/second",
+        "third @ file://private@example.org/sub/private@example.org/third",
     ]), @"
     exit_code: 0 (success)
     ----- stderr -----
     Added `../first for file://*******@example.org/second` to workspace members
     Added `file://*******@example.org/second` to workspace members
+    Added `file://*******@example.org/sub/*******************/third` to workspace members
     ");
     Ok(())
 }
