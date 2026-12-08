@@ -132,7 +132,9 @@ fn lock_check_json_freshness() -> Result<()> {
     }
 
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `--check` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--check` was provided.
+
+    hint: To create the lockfile, run `uv lock --project [TEMP_DIR]/` with the same global and resolution options.
     "#);
     serde_json::from_slice::<Value>(&output.stdout)?;
     assert!(!context.temp_dir.child("uv.lock").exists());

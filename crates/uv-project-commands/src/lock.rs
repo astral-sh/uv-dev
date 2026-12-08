@@ -253,7 +253,7 @@ async fn lock_inner(
                 .as_mut()
                 .map(|report| report as &mut dyn LockReporter),
         )
-        .execute(target),
+        .execute(target, project_dir),
     )
     .await;
     if let Some(report) = report {
