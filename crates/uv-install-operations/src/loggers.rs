@@ -234,14 +234,8 @@ impl InstallLogger for DefaultInstallLogger {
                 }
             }
         }
-        for update in &changelog.requested_updates {
-            let name = update.dist.name().bold();
-            match (update.requested, dry_run.enabled()) {
-                (true, true) => writeln!(printer.stderr(), "Would mark {name} as requested"),
-                (true, false) => writeln!(printer.stderr(), "Marked {name} as requested"),
-                (false, true) => writeln!(printer.stderr(), "Would remove REQUESTED from {name}"),
-                (false, false) => writeln!(printer.stderr(), "Removed REQUESTED from {name}"),
-            }?;
+        if dry_run.enabled() && !changelog.requested_updates.is_empty() {
+            writeln!(printer.stderr(), "Would update installer metadata")?;
         }
         Ok(())
     }
