@@ -12789,9 +12789,10 @@ fn respect_no_installer_metadata_env_var() {
 
     context.assert_command("import urllib3").success();
 
-    // Verify the directory exists so a version mismatch can't make both checks pass.
     let dist_info = context.site_packages().join("urllib3-2.2.1.dist-info");
     assert!(dist_info.is_dir());
+
+    // Assert INSTALLER file was _not_ created.
     assert!(!dist_info.join("INSTALLER").exists());
     assert!(!dist_info.join("REQUESTED").exists());
 }
