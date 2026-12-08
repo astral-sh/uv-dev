@@ -645,12 +645,13 @@ mod tests {
             "z-tool",
         ])?;
         let normalized = NormalizedRequirements::from(original.clone());
-        assert_snapshot!(normalized.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"), @"
-        a
-        b @ https://example.org/b.whl#sha256=1111
-        b @ https://example.org/b.whl#sha256=2222
-        z-tool
-        ");
+        let expected = requirements(&[
+            "a",
+            "b @ https://example.org/b.whl#sha256=1111",
+            "b @ https://example.org/b.whl#sha256=2222",
+            "z-tool",
+        ])?;
+        assert_eq!(*normalized, expected);
         let mut reordered = original;
         reordered.reverse();
         assert_eq!(normalized, NormalizedRequirements::from(reordered));

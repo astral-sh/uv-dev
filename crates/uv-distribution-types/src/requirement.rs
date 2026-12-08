@@ -16,7 +16,7 @@ use uv_pep508::{
 use uv_redacted::policy::{Raw, Stripped};
 use uv_redacted::{SafeUrl, SafeUrlError};
 
-use crate::{IndexMetadata, IndexUrl};
+use crate::{DistributionUrl, IndexMetadata, IndexUrl};
 
 use uv_pypi_types::{
     ConflictItem, HashError, Hashes, ParsedArchiveUrl, ParsedDirectoryUrl, ParsedGitDirectoryUrl,
@@ -389,61 +389,10 @@ impl Display for Requirement {
                     .join(",")
             )?;
         }
-        match &self.source {
-            RequirementSource::Registry {
-                specifier, index, ..
-            } => {
-                write!(f, "{specifier}")?;
-                if let Some(index) = index {
-                    write!(f, " (index: {})", index.url)?;
-                }
-            }
-            RequirementSource::Url { url, .. } => {
-                write!(f, " @ {url}")?;
-            }
-            RequirementSource::GitDirectory {
-                url: _,
-                git,
-                subdirectory,
-            } => {
-                write!(f, " @ git+{}", git.url())?;
-                if let Some(reference) = git.reference().as_url_rev() {
-                    write!(f, "@{reference}")?;
-                }
-                if let Some(subdirectory) = subdirectory {
-                    writeln!(f, "#subdirectory={}", subdirectory.display())?;
-                }
-                if git.lfs().enabled() {
-                    writeln!(
-                        f,
-                        "{}lfs=true",
-                        if subdirectory.is_some() { "&" } else { "#" }
-                    )?;
-                }
-            }
-            RequirementSource::GitPath {
-                url: _,
-                git,
-                install_path,
-                ext: _,
-            } => {
-                write!(f, " @ git+{}", git.url())?;
-                if let Some(reference) = git.reference().as_url_rev() {
-                    write!(f, "@{reference}")?;
-                }
-                write!(f, "#path={}", install_path.display())?;
-                if git.lfs().enabled() {
-                    write!(f, "&lfs=true")?;
-                }
-                writeln!(f)?;
-            }
-            RequirementSource::Path { url, .. } => {
-                write!(f, " @ {url}")?;
-            }
-            RequirementSource::Directory { url, .. } => {
-                write!(f, " @ {url}")?;
-            }
+        if !matches!(self.source, RequirementSource::Registry { .. }) {
+            write!(f, " @ ")?;
         }
+        self.source.fmt_label(f)?;
         if let Some(marker) = self.marker.contents() {
             write!(f, " ; {marker}")?;
         }
@@ -859,24 +808,36 @@ impl Display for RequirementSource {
     /// Display the [`RequirementSource`], with the intention of being shown directly to a user,
     /// rather than for inclusion in a `requirements.txt` file.
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        if matches!(
+            self,
+            Self::Url { .. } | Self::GitDirectory { .. } | Self::GitPath { .. }
+        ) {
+            write!(f, " ")?;
+        }
+        self.fmt_label(f)
+    }
+}
+
+impl RequirementSource {
+    fn fmt_label(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Registry {
                 specifier, index, ..
             } => {
                 write!(f, "{specifier}")?;
                 if let Some(index) = index {
-                    write!(f, " (index: {})", index.url)?;
+                    write!(f, " (index: {})", DistributionUrl(index.url.url()))?;
                 }
             }
-            Self::Url { url, .. } => {
-                write!(f, " {url}")?;
+            Self::Url { url, .. } | Self::Path { url, .. } | Self::Directory { url, .. } => {
+                write!(f, "{}", DistributionUrl(url))?;
             }
             Self::GitDirectory {
                 url: _,
                 git,
                 subdirectory,
             } => {
-                write!(f, " git+{}", git.url())?;
+                write!(f, "git+{}", DistributionUrl(git.url()))?;
                 if let Some(reference) = git.reference().as_url_rev() {
                     write!(f, "@{reference}")?;
                 }
@@ -897,7 +858,7 @@ impl Display for RequirementSource {
                 install_path,
                 ext: _,
             } => {
-                write!(f, " git+{}", git.url())?;
+                write!(f, "git+{}", DistributionUrl(git.url()))?;
                 if let Some(reference) = git.reference().as_url_rev() {
                     write!(f, "@{reference}")?;
                 }
@@ -906,12 +867,6 @@ impl Display for RequirementSource {
                     write!(f, "&lfs=true")?;
                 }
                 writeln!(f)?;
-            }
-            Self::Path { url, .. } => {
-                write!(f, "{url}")?;
-            }
-            Self::Directory { url, .. } => {
-                write!(f, "{url}")?;
             }
         }
         Ok(())

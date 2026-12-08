@@ -3,7 +3,7 @@ use std::str::FromStr;
 use rustc_hash::FxHashMap;
 use tracing::trace;
 
-use uv_distribution_types::{IndexUrl, InstalledDist, InstalledDistKind};
+use uv_distribution_types::{DistributionUrl, IndexUrl, InstalledDist, InstalledDistKind};
 use uv_normalize::PackageName;
 use uv_pep440::{Operator, Version};
 use uv_pep508::{MarkerTree, VersionOrUrl};
@@ -45,7 +45,10 @@ impl Preference {
 
         let Some(VersionOrUrl::VersionSpecifier(specifier)) = requirement.version_or_url.as_ref()
         else {
-            trace!("Excluding {requirement} from preferences due to non-version specifier");
+            trace!(
+                "Excluding {} from preferences due to non-version specifier",
+                requirement.display_with_url(|url| DistributionUrl(&url.verbatim))
+            );
             return Ok(None);
         };
 
