@@ -1,0 +1,35 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 3869,
+        "title": "Remove special-casing for editable requirements",
+        "url": "https://github.com/astral-sh/uv/pull/3869",
+        "state": "merged",
+        "reason": "Shipped in 0.2.5 and replaced the dedicated editable build-and-resolve path with the generic source-tree path, which can return static metadata before consulting the backend. This matches the reported regression window; it is not a fix for the missing dependencies."
+      },
+      {
+        "kind": "pull_request",
+        "number": 3870,
+        "title": "Add support for `prepare_metadata_for_build_editable` hook",
+        "url": "https://github.com/astral-sh/uv/pull/3870",
+        "state": "merged",
+        "reason": "Also shipped in 0.2.5. It added the editable metadata hook, but the static metadata path can return before the hook is reached."
+      },
+      {
+        "kind": "issue",
+        "number": 2695,
+        "title": "Add metadata-only paths for editables",
+        "url": "https://github.com/astral-sh/uv/issues/2695",
+        "state": "closed",
+        "reason": "Closed by astral-sh/uv#3869, this issue proposed using the source-tree metadata shortcuts to avoid always building an editable wheel. It tracks the optimization, not whether resolution includes runtime requirements added by the editable wheel."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed-unmerged, and merged pull requests on astral-sh/uv, using paginated PR listings to supplement keyword search. Literal searches covered editables, dev-mode-exact, editable-backend, _editable_impl_peight, ModuleNotFoundError, Requires-Dist, and the editable metadata hook. Conceptual searches covered missing dependencies after successful editable installs, lockfile omissions, and differences between project and wheel metadata without package, platform, or version constraints. Fix-oriented searches covered PEP 660, static metadata, and the 0.2.4-to-0.2.5 release changes. Reviewed candidate comments and linked fixes. Ruled out astral-sh/uv#21824, where malformed Hatchling metadata hid already-declared dependencies; astral-sh/uv#2130 and astral-sh/uv#2645, which concern dynamic metadata for non-editable wheels; and astral-sh/uv#12626, which concerns a build-time path-rewrite error."
+  },
+  "type": "bug",
+  "type_reason": "PEP 660 permits editable wheels to add runtime requirements, but the source confirms that uv can resolve an editable from static project metadata without reading those requirements. The source and release comparison support the reported regression from 0.2.4 to 0.2.5. No existing issue or PR was found tracking the same regression.",
+  "summary": "The closest history is the editable metadata refactor and hook support shipped in 0.2.5. Neither tracks the loss of editable-only runtime dependencies, and no existing issue or fix specifically tracking that loss was found.",
+  "draft_response": "PEP 660 allows editable wheels to add runtime dependencies even when `[project]` metadata is static. uv can use that static metadata before asking the backend for editable metadata, so it can leave `editables` out of the resolution even though the wheel requires it. The 0.2.4-to-0.2.5 change you observed matches the refactor in astral-sh/uv#3869: the static path can return before reaching the hook added in astral-sh/uv#3870. As a workaround, include `editables~=0.3` explicitly alongside the editable requirement for `uv pip install -e`, or in a dependency group included by `uv sync`."
+}
