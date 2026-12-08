@@ -12,8 +12,7 @@ use owo_colors::OwoColorize;
 use rustc_hash::{FxHashMap, FxHashSet};
 use tracing::{debug, warn};
 
-use uv_command_support::Printer;
-use uv_command_support::{ExitStatus, elapsed};
+use uv_command_support::{ExitStatus, Printer, UvError, elapsed};
 use uv_fs::Simplified;
 use uv_python_managed::{
     ManagedPythonInstallation, ManagedPythonInstallations, PythonMinorVersionLink,
@@ -45,10 +44,29 @@ pub async fn uninstall(
 
     let _lock = installations.lock().await?;
 
-    // Perform the uninstallation.
-    let status = do_uninstall(&installations, targets, all, printer).await?;
+    // Keep each removal failure even if a later step, such as repairing a minor
+    // version link, interrupts the uninstall.
+    let mut failures = Vec::new();
+    let result = match do_uninstall(&installations, targets, all, printer, &mut failures).await {
+        Ok(()) => cleanup_empty_directories(&installations).await,
+        Err(err) => Err(err),
+    };
+    let failures = failures
+        .into_iter()
+        .sorted_by(|(left, _), (right, _)| left.cmp(right))
+        .map(|(key, err)| err.context(format!("Failed to uninstall {key}")));
 
-    // Clean up any empty directories.
+    // Failed removals exit with code `1` when cleanup succeeds. If the uninstall
+    // cannot finish, report all causes with the operational exit code `2`.
+    let errors = match result {
+        Ok(()) => failures.map(UvError::user).collect(),
+        Err(err) => failures.chain([err]).map(UvError::unexpected).collect(),
+    };
+    UvError::batch(errors)?;
+    Ok(ExitStatus::Success)
+}
+
+async fn cleanup_empty_directories(installations: &ManagedPythonInstallations) -> Result<()> {
     if uv_fs::directories(installations.root())?.all(|path| uv_fs::is_temporary(&path)) {
         fs_err::tokio::remove_dir_all(&installations.root()).await?;
 
@@ -70,7 +88,7 @@ pub async fn uninstall(
         }
     }
 
-    Ok(status)
+    Ok(())
 }
 
 /// Perform the uninstallation of managed Python installations.
@@ -79,7 +97,8 @@ async fn do_uninstall(
     targets: Vec<String>,
     all: bool,
     printer: Printer,
-) -> Result<ExitStatus> {
+    errors: &mut Vec<(PythonInstallationKey, anyhow::Error)>,
+) -> Result<()> {
     let start = std::time::Instant::now();
 
     let requests = if all {
@@ -133,7 +152,7 @@ async fn do_uninstall(
 
             if matches!(requests.as_slice(), [PythonRequest::Default]) {
                 writeln!(printer.stderr(), "No Python installations found")?;
-                return Ok(ExitStatus::Success);
+                return Ok(());
             }
 
             writeln!(
@@ -149,18 +168,17 @@ async fn do_uninstall(
             printer.stderr(),
             "No Python installations found matching the requests"
         )?;
-        return Ok(ExitStatus::Success);
+        return Ok(());
     }
 
     // Remove registry entries first, so we don't have dangling entries between the file removal
     // and the registry removal.
-    let mut errors = vec![];
     #[cfg(windows)]
     {
         uv_python_managed::windows_registry::remove_registry_entry(
             &matching_installations,
             all,
-            &mut errors,
+            errors,
         );
         uv_python_managed::windows_registry::remove_orphan_registry_entries(
             &installed_installations,
@@ -337,17 +355,5 @@ async fn do_uninstall(
         }
     }
 
-    if !errors.is_empty() {
-        for (key, err) in errors {
-            writeln!(
-                printer.stderr(),
-                "Failed to uninstall {}: {}",
-                key.green(),
-                err.to_string().trim()
-            )?;
-        }
-        return Ok(ExitStatus::Failure);
-    }
-
-    Ok(ExitStatus::Success)
+    Ok(())
 }
