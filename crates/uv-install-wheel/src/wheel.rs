@@ -1067,7 +1067,7 @@ pub fn read_record_into_iter(
     record_entries(record).map(|entry| {
         let entry = entry?;
         Ok(RecordEntry {
-            // Some wheels use a leading `/` for paths relative to the archive root.
+            // Some wheels list the archive member `pkg/file.py` as `/pkg/file.py` in `RECORD`.
             path: entry.path.trim_start_matches('/').to_string(),
             ..entry
         })
