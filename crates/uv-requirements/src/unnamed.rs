@@ -169,7 +169,11 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
                 let ext = match parsed_path_url.ext {
                     DistExtension::Source(ext) => ext,
                     DistExtension::Wheel => {
-                        return Ok(wheel_filename_from_path(&parsed_path_url.install_path)?.name);
+                        return Ok(wheel_filename_from_path(
+                            &parsed_path_url.install_path,
+                            &url.verbatim,
+                        )?
+                        .name);
                     }
                 };
                 SourceUrl::Path(PathSourceUrl {
@@ -202,7 +206,11 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
                 let ext = match parsed_git_url.ext {
                     DistExtension::Source(ext) => ext,
                     DistExtension::Wheel => {
-                        return Ok(wheel_filename_from_path(&parsed_git_url.install_path)?.name);
+                        return Ok(wheel_filename_from_path(
+                            &parsed_git_url.install_path,
+                            &url.verbatim,
+                        )?
+                        .name);
                     }
                 };
                 SourceUrl::GitPath(GitPathSourceUrl {
