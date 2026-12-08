@@ -6,6 +6,8 @@
 //!
 //! Then lowers them into a dependency specification.
 
+mod source_diagnostics;
+
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::error::Error as StdError;
@@ -15,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
 
+use crate::{MarkerLabel, MarkerReplacement};
 use glob::Pattern;
 use rustc_hash::{FxBuildHasher, FxHashSet};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -43,16 +46,19 @@ use uv_toml::{ParseError, deserialize_unique_map, diagnostic_for_span};
 
 use crate::DefaultGroupsError;
 
+pub use self::source_diagnostics::SourcesDiagnostic;
+use self::source_diagnostics::{SourceMarker, SourcesProvenance};
+
 #[derive(Error, Debug)]
 pub enum PyprojectTomlError {
     #[error(transparent)]
     Toml(#[from] ParseError<toml::de::Error>),
     #[error("Failed to parse `tool.uv.sources`")]
-    Source(
-        #[from]
+    Source {
         #[source]
-        SourceError,
-    ),
+        error: SourceError,
+        diagnostic: Option<Box<SourcesDiagnostic>>,
+    },
     #[error(
         "`pyproject.toml` is using the `[project]` table, but the required `project.name` field is not set"
     )]
@@ -61,6 +67,21 @@ pub enum PyprojectTomlError {
         "`pyproject.toml` is using the `[project]` table, but the required `project.version` field is neither set nor present in the `project.dynamic` list"
     )]
     MissingVersion,
+}
+
+impl From<toml::de::Error> for PyprojectTomlError {
+    fn from(error: toml::de::Error) -> Self {
+        Self::Toml(error.into())
+    }
+}
+
+impl From<SourceError> for PyprojectTomlError {
+    fn from(error: SourceError) -> Self {
+        Self::Source {
+            error,
+            diagnostic: None,
+        }
+    }
 }
 
 /// Resolve source presentation for a parsed `pyproject.toml` error.
@@ -76,9 +97,10 @@ pub fn diagnostic_for_error<'a>(error: &'a (dyn StdError + 'static)) -> Option<D
             error.original().span(),
             error.document()?,
         ),
-        PyprojectTomlError::Source(_)
-        | PyprojectTomlError::MissingName
-        | PyprojectTomlError::MissingVersion => None,
+        PyprojectTomlError::Source { error, diagnostic } => diagnostic
+            .as_deref()
+            .map(|diagnostic| Diagnostic::context().with_source(diagnostic.diagnostic(error))),
+        PyprojectTomlError::MissingName | PyprojectTomlError::MissingVersion => None,
     }
 }
 
@@ -143,6 +165,20 @@ impl PyProjectToml {
             .is_some_and(|uv| uv.workspace.is_some())
     }
 
+    /// The sources declared in this manifest.
+    pub fn sources(&self) -> Option<&BTreeMap<PackageName, Sources>> {
+        Some(self.tool.as_ref()?.uv.as_ref()?.sources.as_ref()?.inner())
+    }
+
+    /// The indexes declared in this manifest.
+    pub fn indexes(&self) -> &[Index] {
+        self.tool
+            .as_ref()
+            .and_then(|tool| tool.uv.as_ref())
+            .and_then(|uv| uv.index.as_deref())
+            .unwrap_or_default()
+    }
+
     /// Return explicitly configured default groups without validating the group names.
     ///
     /// `None` means the setting is absent, so uv uses `dev`; an empty list disables defaults.
@@ -190,7 +226,21 @@ impl PyProjectToml {
                     .and_then(|tool| tool.uv)
                     .and_then(|uv| uv.sources);
                 if let Some(sources) = sources {
-                    ToolUvSources::try_from(sources)?;
+                    if let Err(failure) = ToolUvSources::from_wire(sources) {
+                        let diagnostic = SourcesDiagnostic::new(
+                            &document,
+                            &failure.package,
+                            *failure.sources.provenance,
+                        )
+                        .map(Box::new);
+                        return Err(PyprojectTomlError::Source {
+                            error: failure
+                                .sources
+                                .error
+                                .with_source_suggestion(diagnostic.as_deref()),
+                            diagnostic,
+                        });
+                    }
                 }
                 return Err(PyprojectTomlError::Toml(ParseError::new(error, document)));
             }
@@ -917,17 +967,29 @@ impl ToolUvSources {
     pub(crate) fn into_inner(self) -> BTreeMap<PackageName, Sources> {
         self.0
     }
+
+    fn from_wire(wire: ToolUvSourcesWire) -> Result<Self, ToolUvSourcesFailure> {
+        wire.0
+            .into_iter()
+            .map(|(package, sources)| match Sources::from_wire(sources) {
+                Ok(sources) => Ok((package, sources)),
+                Err(sources) => Err(ToolUvSourcesFailure { package, sources }),
+            })
+            .collect::<Result<BTreeMap<_, _>, _>>()
+            .map(Self)
+    }
+}
+
+struct ToolUvSourcesFailure {
+    package: PackageName,
+    sources: SourcesFailure,
 }
 
 impl TryFrom<ToolUvSourcesWire> for ToolUvSources {
     type Error = SourceError;
 
     fn try_from(wire: ToolUvSourcesWire) -> Result<Self, Self::Error> {
-        wire.0
-            .into_iter()
-            .map(|(name, sources)| Sources::try_from(sources).map(|sources| (name, sources)))
-            .collect::<Result<BTreeMap<_, _>, _>>()
-            .map(Self)
+        Self::from_wire(wire).map_err(|failure| failure.sources.error)
     }
 }
 
@@ -1197,12 +1259,104 @@ pub struct Sources(#[cfg_attr(feature = "schemars", schemars(with = "SourcesWire
 impl Sources {
     /// Return an [`Iterator`] over the sources.
     ///
-    /// If the iterator contains multiple entries, they will always use disjoint markers.
-    ///
-    /// The iterator will contain at most one registry source.
+    /// Entries with the same extra and dependency-group selectors use pairwise-disjoint markers.
     pub fn iter(&self) -> impl Iterator<Item = &Source> {
         self.0.iter()
     }
+
+    fn from_wire(wire: SourcesWire) -> Result<Self, SourcesFailure> {
+        match wire {
+            SourcesWire::One(source) => Ok(Self(vec![source])),
+            SourcesWire::Many(sources) => {
+                for (left_index, lhs) in sources.iter().enumerate() {
+                    for (right_index, rhs) in sources.iter().enumerate().skip(left_index + 1) {
+                        if lhs.extra() != rhs.extra() {
+                            continue;
+                        }
+                        if lhs.group() != rhs.group() {
+                            continue;
+                        }
+
+                        let (extra, group) = (lhs.extra(), lhs.group());
+                        let lhs = lhs.marker();
+                        let rhs = rhs.marker();
+                        if !lhs.is_disjoint(rhs) {
+                            let left = SourceMarker {
+                                index: left_index,
+                                marker: lhs,
+                            };
+                            let right = SourceMarker {
+                                index: right_index,
+                                marker: rhs,
+                            };
+                            let provenance = |index| {
+                                let (primary, related) = if index == left_index {
+                                    (left, right)
+                                } else {
+                                    (right, left)
+                                };
+                                SourcesProvenance::Markers {
+                                    count: sources.len(),
+                                    primary,
+                                    related,
+                                }
+                            };
+                            if lhs.contents().is_none() {
+                                return Err(SourcesFailure {
+                                    error: SourceError::MissingMarkers,
+                                    provenance: Box::new(provenance(left_index)),
+                                });
+                            }
+
+                            if rhs.contents().is_none() {
+                                return Err(SourcesFailure {
+                                    error: SourceError::MissingMarkers,
+                                    provenance: Box::new(provenance(right_index)),
+                                });
+                            }
+
+                            let replacement = MarkerReplacement::for_overlap_in(
+                                left_index,
+                                right_index,
+                                &sources,
+                                |source| {
+                                    (source.extra() == extra && source.group() == group)
+                                        .then(|| source.marker())
+                                },
+                                &[],
+                            );
+                            let primary = replacement
+                                .as_ref()
+                                .map_or(right_index, MarkerReplacement::index);
+                            return Err(SourcesFailure {
+                                error: SourceError::OverlappingMarkers {
+                                    left: MarkerLabel(lhs),
+                                    right: MarkerLabel(rhs),
+                                    replacement: replacement.map(Box::new),
+                                },
+                                provenance: Box::new(provenance(primary)),
+                            });
+                        }
+                    }
+                }
+
+                // Ensure that there is at least one source.
+                if sources.is_empty() {
+                    return Err(SourcesFailure {
+                        error: SourceError::EmptySources,
+                        provenance: Box::new(SourcesProvenance::Empty),
+                    });
+                }
+
+                Ok(Self(sources))
+            }
+        }
+    }
+}
+
+struct SourcesFailure {
+    error: SourceError,
+    provenance: Box<SourcesProvenance>,
 }
 
 impl FromIterator<Source> for Sources {
@@ -1234,47 +1388,7 @@ impl TryFrom<SourcesWire> for Sources {
     type Error = SourceError;
 
     fn try_from(wire: SourcesWire) -> Result<Self, Self::Error> {
-        match wire {
-            SourcesWire::One(source) => Ok(Self(vec![source])),
-            SourcesWire::Many(sources) => {
-                for [lhs, rhs] in sources.array_windows() {
-                    if lhs.extra() != rhs.extra() {
-                        continue;
-                    }
-                    if lhs.group() != rhs.group() {
-                        continue;
-                    }
-
-                    let lhs = lhs.marker();
-                    let rhs = rhs.marker();
-                    if !lhs.is_disjoint(rhs) {
-                        let Some(left) = lhs.contents().map(|contents| contents.to_string()) else {
-                            return Err(SourceError::MissingMarkers);
-                        };
-
-                        let Some(right) = rhs.contents().map(|contents| contents.to_string())
-                        else {
-                            return Err(SourceError::MissingMarkers);
-                        };
-
-                        let hint = lhs.negate().and(rhs);
-                        let hint = hint
-                            .contents()
-                            .map(|contents| contents.to_string())
-                            .unwrap_or_else(|| "true".to_string());
-
-                        return Err(SourceError::OverlappingMarkers(left, right, hint));
-                    }
-                }
-
-                // Ensure that there is at least one source.
-                if sources.is_empty() {
-                    return Err(SourceError::EmptySources);
-                }
-
-                Ok(Self(sources))
-            }
-        }
+        Self::from_wire(wire).map_err(|failure| failure.error)
     }
 }
 
@@ -1781,8 +1895,14 @@ pub enum SourceError {
     Absolute(#[from] std::io::Error),
     #[error("Path contains invalid characters: {}", _0.display())]
     NonUtf8Path(PathBuf),
-    #[error("Source markers must be disjoint, but the following markers overlap: `{0}` and `{1}`.")]
-    OverlappingMarkers(String, String, String),
+    #[error(
+        "Source markers must be disjoint, but the following markers overlap: `{left}` and `{right}`."
+    )]
+    OverlappingMarkers {
+        left: MarkerLabel,
+        right: MarkerLabel,
+        replacement: Option<Box<MarkerReplacement>>,
+    },
     #[error(
         "When multiple sources are provided, each source must include a platform marker (e.g., `marker = \"sys_platform == 'linux'\"`)"
     )]
@@ -1791,12 +1911,30 @@ pub enum SourceError {
     EmptySources,
 }
 
+impl SourceError {
+    fn with_source_suggestion(mut self, diagnostic: Option<&SourcesDiagnostic>) -> Self {
+        if let Self::OverlappingMarkers {
+            replacement: Some(replacement),
+            ..
+        } = &mut self
+            && let Some(diagnostic) = diagnostic
+        {
+            diagnostic.locate(replacement);
+        }
+        self
+    }
+}
+
 impl uv_errors::Hinted for SourceError {
     fn hints(&self) -> uv_errors::Hints<'_> {
         match self {
-            Self::OverlappingMarkers(_, rhs, replacement) => {
-                uv_errors::Hints::from(format!("replace `{rhs}` with `{replacement}`"))
-            }
+            Self::OverlappingMarkers {
+                replacement: Some(replacement),
+                ..
+            } => replacement.hint().into(),
+            Self::OverlappingMarkers { .. } => uv_errors::Hints::from(
+                "make the source markers disjoint, or remove one of the overlapping sources",
+            ),
             _ => uv_errors::Hints::none(),
         }
     }

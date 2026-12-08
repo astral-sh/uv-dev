@@ -64,6 +64,16 @@ impl<'a> SourceMap<'a> {
         self.item(path)?.as_str()
     }
 
+    /// Decode the original value at this path for comparison with the semantic input.
+    pub fn deserialize<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &[SourcePathSegment<'_>],
+    ) -> Option<T> {
+        use serde::de::IntoDeserializer;
+        let value = self.item(path)?.clone().into_value().ok()?;
+        T::deserialize(value.into_deserializer()).ok()
+    }
+
     /// Return the number of values or tables in an array.
     pub fn array_len(&self, path: &[SourcePathSegment<'_>]) -> Option<usize> {
         let item = self.item(path)?;
