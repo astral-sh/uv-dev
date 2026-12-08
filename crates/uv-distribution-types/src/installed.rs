@@ -11,7 +11,7 @@ use tracing::warn;
 use uv_cache_info::CacheInfo;
 use uv_distribution_filename::{EggInfoFilename, ExpandedTags};
 use uv_fs::Simplified;
-use uv_install_wheel::WheelFile;
+use uv_install_wheel::{WheelFile, read_verbatim_record};
 use uv_normalize::PackageName;
 use uv_pep440::Version;
 use uv_pypi_types::{DirectUrl, DirectUrlError, MetadataError, read_direct_url_json};
@@ -451,6 +451,14 @@ impl InstalledDist {
 
         let _ = self.metadata_cache.set(metadata);
         Ok(self.metadata_cache.get().expect("metadata should be set"))
+    }
+
+    /// Read the file paths as declared in the installed distribution's `RECORD`.
+    pub fn read_record_paths(&self) -> Result<Vec<String>, InstalledDistError> {
+        let record = fs::File::open(self.install_path().join("RECORD"))?;
+        read_verbatim_record(record)
+            .map(|entry| Ok(entry?.path))
+            .collect()
     }
 
     /// Return the supported wheel tags for the distribution from the `WHEEL` file, if available.

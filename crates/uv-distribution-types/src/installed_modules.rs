@@ -10,9 +10,7 @@
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
-use fs_err::File;
-use uv_fs::normalize_path;
-use uv_install_wheel::read_record;
+use uv_fs::{Simplified, normalize_path};
 use uv_pypi_types::ModuleName;
 
 use crate::installed::{InstalledDist, InstalledDistError};
@@ -24,30 +22,29 @@ impl InstalledDist {
         extension_suffixes: &[Box<str>],
     ) -> Result<BTreeSet<ModuleName>, InstalledDistError> {
         let dist_info = self.install_path();
-        if !has_extension(dist_info, "dist-info") {
+        let Some(root) = dist_info
+            .parent()
+            .filter(|_| has_extension(dist_info, "dist-info"))
+        else {
             return Ok(BTreeSet::new());
-        }
-
-        let record_path = dist_info.join("RECORD");
-        let record = read_record(File::open(&record_path)?)?;
+        };
 
         let mut modules = BTreeSet::new();
-        for entry in record {
-            add_record_module(&entry.path, extension_suffixes, &mut modules);
+        for path in self.read_record_paths()? {
+            if let Some(components) = record_path_components(&path, root) {
+                add_record_components(&components, extension_suffixes, &mut modules);
+            }
         }
 
         Ok(modules)
     }
 }
 
-fn add_record_module(
-    path: &str,
+fn add_record_components(
+    components: &[Box<str>],
     extension_suffixes: &[Box<str>],
     modules: &mut BTreeSet<ModuleName>,
 ) {
-    let Some(components) = record_path_components(path) else {
-        return;
-    };
     let Some((file_name, parents)) = components.split_last() else {
         return;
     };
@@ -102,15 +99,16 @@ fn add_record_module(
     add_module_components(&module_components, modules);
 }
 
-fn record_path_components(path: &str) -> Option<Vec<Box<str>>> {
+fn record_path_components(path: &str, root: &Path) -> Option<Vec<Box<str>>> {
     let normalized = normalize_path(Path::new(path));
     let path = normalized.as_ref();
-
-    // `RECORD` can include absolute paths and relative paths that leave the directory containing
-    // `.dist-info`, for example installed scripts. Those entries cannot describe modules here.
-    if path.is_absolute() {
-        return None;
-    }
+    let path = if path.is_absolute() {
+        path.strip_prefix(root)
+            .or_else(|_| path.simplified().strip_prefix(root.simplified()))
+            .ok()?
+    } else {
+        path
+    };
 
     let mut components = Vec::new();
     for component in path.components() {
@@ -167,8 +165,6 @@ mod tests {
     use indoc::indoc;
     use uv_pypi_types::ModuleName;
 
-    use super::add_record_module;
-
     fn extension_suffixes() -> Vec<Box<str>> {
         [
             ".cpython-312-darwin.so",
@@ -180,6 +176,16 @@ mod tests {
         .into_iter()
         .map(Box::from)
         .collect()
+    }
+
+    fn add_record_module(
+        path: &str,
+        extension_suffixes: &[Box<str>],
+        modules: &mut BTreeSet<ModuleName>,
+    ) {
+        if let Some(components) = super::record_path_components(path, std::path::Path::new("")) {
+            super::add_record_components(&components, extension_suffixes, modules);
+        }
     }
 
     fn module_names(modules: BTreeSet<ModuleName>) -> String {

@@ -415,6 +415,37 @@ fn show_required_by_multiple() -> Result<()> {
     Ok(())
 }
 
+/// Installed `RECORD` entries can give the absolute path to files outside site-packages.
+#[test]
+#[cfg(feature = "test-python")]
+fn show_files_absolute_record_path() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let directory = context.site_packages().join("example-1.0.dist-info");
+    fs_err::create_dir(&directory)?;
+    fs_err::write(
+        directory.join("METADATA"),
+        "Metadata-Version: 2.1\nName: example\nVersion: 1.0\n",
+    )?;
+    fs_err::write(
+        directory.join("RECORD"),
+        "example.py,,\n/opt/bin/example,,\n",
+    )?;
+
+    uv_snapshot!(context.filters(), context.pip_show().args(["--files", "example"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Name: example
+    Version: 1.0
+    Location: [SITE_PACKAGES]/
+    Requires:
+    Required-by:
+    Files:
+      example.py
+      /opt/bin/example
+    ");
+    Ok(())
+}
+
 #[test]
 #[cfg(feature = "test-pypi")]
 fn show_files() {

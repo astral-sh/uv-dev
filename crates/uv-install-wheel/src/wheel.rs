@@ -992,24 +992,30 @@ fn get_relocatable_executable(
     })
 }
 
-/// Reads the record file
-/// <https://www.python.org/dev/peps/pep-0376/#record>
-pub fn read_record_into_iter(
-    record: impl Read,
-) -> impl Iterator<Item = Result<RecordEntry, Error>> {
+/// Read the paths, hashes and sizes as recorded in `RECORD`.
+///
+/// Installed distributions can declare absolute paths, including files outside the import root.
+pub fn read_verbatim_record(record: impl Read) -> impl Iterator<Item = Result<RecordEntry, Error>> {
     csv::ReaderBuilder::new()
         .has_headers(false)
         .escape(Some(b'"'))
         .from_reader(record)
         .into_deserialize()
-        .map(|entry| {
-            let entry: RecordEntry = entry?;
-            Ok(RecordEntry {
-                // selenium uses absolute paths for some reason
-                path: entry.path.trim_start_matches('/').to_string(),
-                ..entry
-            })
-        })
+        .map(|row| row.map_err(Error::from))
+}
+
+/// Read `RECORD` entries with paths relative to the wheel root.
+pub fn read_record_into_iter(
+    record: impl Read,
+) -> impl Iterator<Item = Result<RecordEntry, Error>> {
+    read_verbatim_record(record).map(|entry| {
+        let mut entry = entry?;
+        // Some wheels (e.g., selenium) list archive entries with a leading slash.
+        if entry.path.starts_with('/') {
+            entry.path = entry.path.trim_start_matches('/').to_string();
+        }
+        Ok(entry)
+    })
 }
 
 pub fn read_record(record: impl Read) -> Result<Vec<RecordEntry>, Error> {
