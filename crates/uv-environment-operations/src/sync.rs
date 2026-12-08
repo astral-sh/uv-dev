@@ -226,11 +226,20 @@ pub async fn sync_from_lock(
 
     let bytecode_compilation = compile_bytecode.then_some(BytecodeCompilation::All);
     let site_packages = SitePackages::from_environment(venv)?;
+    let requested = match target {
+        InstallTarget::Script { .. } => RequestedPackages::All,
+        InstallTarget::Project { .. }
+        | InstallTarget::Projects { .. }
+        | InstallTarget::Workspace { .. }
+        | InstallTarget::NonProjectWorkspace { .. }
+        | InstallTarget::Lockfile { .. } => RequestedPackages::Direct,
+    };
+
     let installation_plan = InstallationPlan::build(
         &resolution,
         modifications,
         installer_metadata,
-        RequestedPackages::All,
+        requested,
         site_packages,
         InstallationStrategy::Strict,
         reinstall,

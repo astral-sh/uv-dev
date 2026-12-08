@@ -322,25 +322,35 @@ trait InstallableExt<'lock>: Installable<'lock> {
         {
             // Add the workspace package to the graph.
             let package_index = self.lock().by_id[&dist.id];
-            let index = petgraph.add_node(
-                if root_kind == InstallableRootKind::Production && groups.prod() {
-                    self.package_to_node(dist, tags, build_options, install_options, marker_env)?
-                } else {
-                    excluded_node(dist)
-                },
-            );
+            let include_production = root_kind == InstallableRootKind::Production && groups.prod();
+            let index = petgraph.add_node(if include_production {
+                self.package_to_node(dist, tags, build_options, install_options, marker_env)?
+            } else {
+                excluded_node(dist)
+            });
             inverse[package_index.0] = Some(index);
 
-            // Add an edge from the root.
-            petgraph.add_edge(root, index, Edge::Prod);
+            let edge = if !self.lock().is_workspace_member(dist) {
+                Edge::Prod
+            } else if include_production {
+                Edge::Project(
+                    extras
+                        .extra_names(dist.optional_dependencies.keys())
+                        .cloned()
+                        .collect(),
+                )
+            } else {
+                Edge::ProjectGroups
+            };
+            petgraph.add_edge(root, index, edge);
 
             // Push the package onto the queue.
-            initialized_roots.push((dist, package_index, index, root_kind));
+            initialized_roots.push((dist, package_index, index, include_production));
         }
 
         // Add the workspace dependencies to the queue.
-        for (dist, package_index, index, root_kind) in initialized_roots {
-            if root_kind == InstallableRootKind::Production && groups.prod() {
+        for (dist, package_index, index, include_production) in initialized_roots {
+            if include_production {
                 // Push its dependencies onto the queue.
                 queue.push_back((package_index, None));
                 add_reachability(

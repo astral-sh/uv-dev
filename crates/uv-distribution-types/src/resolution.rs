@@ -1,3 +1,4 @@
+use petgraph::visit::EdgeRef;
 use rustc_hash::FxHashSet;
 
 use uv_distribution_filename::DistExtension;
@@ -62,7 +63,7 @@ impl Resolution {
             })
     }
 
-    /// Return the names of distributions that are direct dependencies of the resolution root.
+    /// Return the direct requirements of the resolution and of any selected projects.
     pub fn requested_packages(&self) -> FxHashSet<&PackageName> {
         let Some(root) = self
             .graph
@@ -71,13 +72,38 @@ impl Resolution {
         else {
             return FxHashSet::default();
         };
-        self.graph
-            .neighbors(root)
-            .filter_map(|index| match &self.graph[index] {
-                Node::Dist { dist, .. } => Some(dist.name()),
-                Node::Root | Node::Excluded { .. } => None,
-            })
-            .collect()
+        let name = |index| match &self.graph[index] {
+            Node::Dist { dist, .. } => Some(dist.name()),
+            Node::Root | Node::Excluded { .. } => None,
+        };
+        let mut requested = FxHashSet::default();
+        for edge in self.graph.edges(root) {
+            let target = edge.target();
+            match edge.weight() {
+                Edge::Prod | Edge::Optional(_) | Edge::Dev(_) => requested.extend(name(target)),
+                Edge::Project(extras) => {
+                    requested.extend(name(target));
+                    // Virtual and skipped projects still have outgoing dependency edges.
+                    for dep in self.graph.edges(target) {
+                        if let Edge::Optional(extra) = dep.weight()
+                            && !extras.contains(extra)
+                        {
+                            continue;
+                        }
+                        requested.extend(name(dep.target()));
+                    }
+                }
+                Edge::ProjectGroups => {
+                    // The project itself may also be present as a transitive dependency.
+                    for dep in self.graph.edges(target) {
+                        if let Edge::Dev(_) = dep.weight() {
+                            requested.extend(name(dep.target()));
+                        }
+                    }
+                }
+            }
+        }
+        requested
     }
 
     /// Return the number of distributions in this resolution.
@@ -216,6 +242,10 @@ pub enum Node {
 /// An edge in the resolution graph.
 #[derive(Debug, Clone)]
 pub enum Edge {
+    /// A selected project and the extras requested directly for it.
+    Project(Box<[ExtraName]>),
+    /// A project selected only for its dependency groups.
+    ProjectGroups,
     Prod,
     Optional(ExtraName),
     Dev(GroupName),

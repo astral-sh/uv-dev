@@ -51,6 +51,101 @@ fn sync() -> Result<()> {
     Ok(())
 }
 
+/// A skipped project still has direct requirements. Selecting an extra can promote a
+/// transitive dependency to a direct requirement without reinstalling it.
+#[test]
+fn sync_requested_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let version = "1".parse()?;
+    let (filename, wheel) = WheelBuilder::new(&"parent".parse()?, &version)
+        .requires(&["child".parse()?])
+        .build();
+    context.temp_dir.child(filename).write_binary(&wheel)?;
+    for name in ["child", "helper", "addon"] {
+        let (filename, wheel) = WheelBuilder::new(&name.parse()?, &version).build();
+        context.temp_dir.child(filename).write_binary(&wheel)?;
+    }
+    context.temp_dir.child("src/root/__init__.py").touch()?;
+    context.temp_dir.child("pyproject.toml").write_str(
+        r#"
+        [project]
+        name = "root"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["parent"]
+
+        [project.optional-dependencies]
+        feature = ["addon"]
+        other = ["child"]
+
+        [dependency-groups]
+        dev = ["helper"]
+
+        [build-system]
+        requires = ["uv_build>=0.7,<10000"]
+        build-backend = "uv_build"
+
+        [tool.uv]
+        no-index = true
+        find-links = ["."]
+        "#,
+    )?;
+
+    uv_snapshot!(context.filters(), context.sync().arg("--no-install-project"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    Prepared 3 packages in [TIME]
+    Installed 3 packages in [TIME]
+     + child==1
+     + helper==1
+     + parent==1
+    ");
+    let site_packages = context.site_packages();
+    assert!(site_packages.join("parent-1.dist-info/REQUESTED").is_file());
+    assert!(site_packages.join("helper-1.dist-info/REQUESTED").is_file());
+    let child = site_packages.join("child-1.dist-info/REQUESTED");
+    assert!(!child.exists());
+
+    uv_snapshot!(context.filters(), context.sync().args(["--frozen", "--all-extras"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     + addon==1
+     + root==1 (from file://[TEMP_DIR]/)
+    ");
+    assert!(site_packages.join("root-1.dist-info/REQUESTED").is_file());
+    assert!(site_packages.join("addon-1.dist-info/REQUESTED").is_file());
+    assert!(child.is_file());
+
+    // Without the `other` extra, only `parent` depends on `child`.
+    context
+        .sync()
+        .args(["--inexact", "--extra", "feature"])
+        .assert()
+        .success();
+    assert!(child.is_file());
+    uv_snapshot!(context.filters(), context.sync().args(["--check", "--extra", "feature"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Would use project environment at: .venv
+    Resolved 5 packages in [TIME]
+    Found up-to-date lockfile at: uv.lock
+    Would update installer metadata
+    error: The environment is outdated; run `uv sync` to update the environment
+    ");
+    assert!(child.is_file());
+    uv_snapshot!(context.filters(), context.sync().args(["--extra", "feature"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    Checked 5 packages in [TIME]
+    ");
+    assert!(!child.exists());
+    Ok(())
+}
+
 /// Regenerating an unreadable preview lock discards all package hashes and needs a full upgrade.
 #[test]
 fn lockfile_unknown_preview_with_unreadable_packages() -> Result<()> {
@@ -3365,6 +3460,16 @@ fn sync_non_project_group_standard() -> Result<()> {
      + sniffio==1.3.1
     ");
 
+    let site_packages = context.site_packages();
+    assert!(
+        site_packages
+            .join("anyio-4.3.0.dist-info/REQUESTED")
+            .is_file()
+    );
+    let idna = site_packages.join("idna-3.6.dist-info");
+    assert!(idna.is_dir());
+    assert!(!idna.join("REQUESTED").exists());
+
     uv_snapshot!(context.filters(), context.sync().arg("--group").arg("bar"), @"
     exit_code: 0 (success)
     ----- stderr -----
@@ -5027,6 +5132,16 @@ fn sync_dev() -> Result<()> {
      + sniffio==1.3.1
     ");
 
+    let site_packages = context.site_packages();
+    assert!(
+        site_packages
+            .join("anyio-4.3.0.dist-info/REQUESTED")
+            .is_file()
+    );
+    let idna = site_packages.join("idna-3.6.dist-info");
+    assert!(idna.is_dir());
+    assert!(!idna.join("REQUESTED").exists());
+
     uv_snapshot!(context.filters(), context.sync().arg("--no-dev"), @"
     exit_code: 0 (success)
     ----- stderr -----
@@ -5039,6 +5154,11 @@ fn sync_dev() -> Result<()> {
      - sniffio==1.3.1
      + typing-extensions==4.10.0
     ");
+    assert!(
+        site_packages
+            .join("typing_extensions-4.10.0.dist-info/REQUESTED")
+            .is_file()
+    );
 
     uv_snapshot!(context.filters(), context.sync(), @"
     exit_code: 0 (success)
@@ -6438,7 +6558,7 @@ fn sync_group_member() -> Result<()> {
     // Generate a lockfile.
     context.lock().assert().success();
 
-    uv_snapshot!(context.filters(), context.sync().arg("--only-group").arg("foo"), @"
+    uv_snapshot!(context.filters(), context.sync().args(["--all-packages", "--only-group", "foo"]), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 4 packages in [TIME]
@@ -6448,6 +6568,17 @@ fn sync_group_member() -> Result<()> {
      + iniconfig==2.0.0
      + typing-extensions==4.10.0
     ");
+
+    // The group requests the member, but its production dependencies are transitive.
+    let site_packages = context.site_packages();
+    assert!(
+        site_packages
+            .join("child-0.1.0.dist-info/REQUESTED")
+            .is_file()
+    );
+    let iniconfig = site_packages.join("iniconfig-2.0.0.dist-info");
+    assert!(iniconfig.is_dir());
+    assert!(!iniconfig.join("REQUESTED").exists());
 
     Ok(())
 }
@@ -6961,6 +7092,92 @@ fn sync_ignore_extras_check_when_no_provides_extras() -> Result<()> {
     Checked in [TIME]
     ");
 
+    Ok(())
+}
+
+/// Selecting a workspace member makes its dependencies direct even if another project
+/// already pulled them in transitively. Narrowing the selection reverses that change.
+#[test]
+fn sync_workspace_requested_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"leaf".parse()?, &"1".parse()?).build();
+    context.temp_dir.child(filename).write_binary(&wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"optional".parse()?, &"1".parse()?).build();
+    context.temp_dir.child(filename).write_binary(&wheel)?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "root"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["member[feature]"]
+
+        [tool.uv]
+        package = false
+        no-index = true
+        find-links = ["."]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        member = { workspace = true }
+    "#})?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "1"
+        dependencies = ["leaf"]
+
+        [project.optional-dependencies]
+        feature = ["optional"]
+
+        [tool.uv]
+        package = false
+    "#})?;
+
+    context
+        .sync()
+        .args(["--package", "root"])
+        .assert()
+        .success();
+    let leaf = context.site_packages().join("leaf-1.dist-info");
+    let marker = leaf.join("REQUESTED");
+    let record = leaf.join("RECORD");
+    let original = context.read(&record);
+    assert!(!marker.exists());
+    assert!(!original.contains("/REQUESTED,"));
+
+    // `--all-packages` makes `leaf` direct. Only `root` requests `member[feature]`,
+    // so `optional` is still transitive.
+    context.sync().arg("--all-packages").assert().success();
+    let optional = context.site_packages().join("optional-1.dist-info");
+    assert!(optional.is_dir());
+    assert!(!optional.join("REQUESTED").exists());
+    assert!(marker.is_file());
+    assert!(context.read(&record).contains("/REQUESTED,"));
+
+    context
+        .sync()
+        .args(["--all-packages", "--extra", "feature"])
+        .assert()
+        .success();
+    assert!(optional.join("REQUESTED").is_file());
+
+    context
+        .sync()
+        .args(["--package", "root"])
+        .assert()
+        .success();
+    assert!(!marker.exists());
+    assert_eq!(context.read(&record), original);
+    assert!(optional.is_dir());
+    assert!(!optional.join("REQUESTED").exists());
     Ok(())
 }
 

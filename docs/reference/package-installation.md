@@ -17,9 +17,18 @@ requested.
 applies to the target environment counts as direct, including transitive dependencies listed by
 `uv pip compile`. The same applies to each package selected from a `pylock.toml` file.
 
-`uv pip sync` and `uv pip install --exact` also add or remove `REQUESTED` for packages that
-remain installed, updating `RECORD` without reinstalling the packages. By default,
-`uv pip install` leaves those packages' markers unchanged. uv skips updates if `RECORD`
-is missing or if the metadata directory or either file is a symbolic link.
+When syncing a project, uv marks each selected project and its direct dependencies, including
+requirements from selected extras and dependency groups. Direct dependencies still count if the
+project is virtual or skipped with `--no-install-project`.
 
-Other uv commands and older versions of `uv pip` mark every package they install.
+For example, if workspace member `app` depends on `lib`, `uv sync --package app` marks `app` and
+`lib`. With `uv sync --all-packages`, uv also marks `lib`'s direct dependencies. Dependencies of
+an extra enabled only by another member are transitive.
+
+During an exact sync, uv adds or removes `REQUESTED` and updates `RECORD` for packages that
+remain installed. This applies to `uv sync`, `uv pip sync`, and `uv pip install --exact`.
+Inexact syncs, such as `uv sync --inexact` and the default `uv pip install`, leave existing
+markers unchanged. uv skips updates if `RECORD` is missing or if the metadata directory or
+either file is a symbolic link.
+
+Other installation workflows and older versions of uv mark every package they install.
