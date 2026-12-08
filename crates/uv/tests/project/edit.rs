@@ -2668,8 +2668,8 @@ fn add_workspace_member_from_url_validates_dynamic_version() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Added `file://*******@example.org/member` to workspace members
-    DEBUG Static `provides-extra` for `member @ editable+file://*******@example.org/member` is up-to-date
-    DEBUG Static `requires-dist` for `member @ editable+file://*******@example.org/member` is up-to-date
+    DEBUG Static `provides-extra` for `member @ editable+file://*******************/member` is up-to-date
+    DEBUG Static `requires-dist` for `member @ editable+file://*******************/member` is up-to-date
     Resolved 2 packages in [TIME]
     ");
     Ok(())
@@ -2715,10 +2715,10 @@ fn add_workspace_member_from_url_validates_existing_lock() -> Result<()> {
     Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
     Added `file://*******@example.org/member` to workspace members
     warning: Failed to validate existing lockfile
-      cause: Failed to parse `leaf/pyproject.toml for file://*******@example.org/member`
+      cause: Failed to parse `leaf/pyproject.toml for file://*******************/member`
       cause: Invalid `pyproject.toml`
       cause: unclosed table, expected `]`
-       --> leaf/pyproject.toml for file://*******@example.org/member:1:9
+       --> leaf/pyproject.toml for file://*******************/member:1:9
         |
       1 | [project
         |         ^
@@ -2922,7 +2922,7 @@ fn add_workspace_member_from_url_reuses_supplied_metadata() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     Added `file://user:******@example.org/member` to workspace members
-    DEBUG No static `requires-dist` available for: file://user:******@example.org/member (DynamicField("dependencies"))
+    DEBUG No static `requires-dist` available for: file://***********************/member (DynamicField("dependencies"))
     DEBUG Found static `requires-dist` for: [TEMP_DIR]/
     DEBUG Found static `requires-dist` for: file://${MEMBER}/leaf?*******
     DEBUG Existing `uv.lock` satisfies workspace requirements
@@ -3386,10 +3386,10 @@ fn add_workspace_member_from_url_validates_transitive_location() -> Result<()> {
     uv_snapshot!(context.filters(), context.add().args(["--offline", "--no-sync", "--locked", "--quiet"]).args(members), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Failed to generate package metadata for `leaf==0.1.0 @ directory+../*******************/******/leaf for file://******@example.org/second`
-      cause: Failed to parse: ../*******************/******/leaf/pyproject.toml for file://******@example.org/second
+    error: Failed to generate package metadata for `leaf==0.1.0 @ directory+../*******************/******/leaf for file://******************/second`
+      cause: Failed to parse: ../*******************/******/leaf/pyproject.toml for file://******************/second
       cause: invalid type: boolean `false`, expected a map with unique keys
-       --> ../*******************/******/leaf/pyproject.toml for file://******@example.org/second:6:11
+       --> ../*******************/******/leaf/pyproject.toml for file://******************/second:6:11
         |
       6 | sources = false
         |           ^^^^^
