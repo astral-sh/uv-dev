@@ -52,8 +52,7 @@ pub(super) fn owned_launchers(
     Ok(owned)
 }
 
-/// A link in another executable directory can point to the same copy. Unlinking
-/// it only affects that directory entry, even if the contents match both tools.
+/// Two receipts compete for a launcher only if they name the same directory entry.
 #[cfg(windows)]
 fn same_launcher(left: &Path, right: &Path) -> bool {
     if left == right {
@@ -62,9 +61,31 @@ fn same_launcher(left: &Path, right: &Path) -> bool {
     let Some((left_parent, right_parent)) = left.parent().zip(right.parent()) else {
         return false;
     };
-    uv_fs::is_same_file_allow_missing(left_parent, right_parent) == Some(true)
-        && uv_fs::is_same_file_allow_missing(left, right) == Some(true)
-        && left.is_symlink() == right.is_symlink()
+    if uv_fs::is_same_file_allow_missing(left_parent, right_parent) != Some(true) {
+        return false;
+    }
+    if left.file_name() == right.file_name() {
+        return true;
+    }
+    if uv_fs::is_same_file_allow_missing(left, right) != Some(true) {
+        return false;
+    }
+
+    // Different spellings can resolve to one entry on Windows. If both names
+    // occur in the directory, they are separate links to the same file. Leave
+    // the launcher alone if we cannot establish that the entries are distinct.
+    let Ok(entries) = fs_err::read_dir(left_parent) else {
+        return true;
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            Some(name.as_os_str()) == left.file_name()
+                || Some(name.as_os_str()) == right.file_name()
+        })
+        .nth(1)
+        .is_none()
 }
 
 fn belongs_to(environment: &Path, launcher: &Path) -> io::Result<bool> {
