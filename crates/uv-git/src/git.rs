@@ -741,7 +741,8 @@ fn fetch_with_cli(
 ) -> Result<()> {
     let settings = repo.settings;
     let mut cmd = fetch_command(settings)?;
-    // Git identifies missing refs and disallowed transports in localized diagnostics.
+    // Use the C locale so Git's missing-ref and disallowed-transport diagnostics
+    // match the English text parsed below.
     cmd.env(EnvVars::LC_ALL, "C");
     cmd.arg("fetch");
     if tags {
