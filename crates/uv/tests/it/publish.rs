@@ -1566,6 +1566,78 @@ async fn upload_error_pypi_json() {
     );
 }
 
+/// A charset parameter makes `uv publish` print raw JSON instead of the error's `code`
+/// (astral-sh/uv#23579).
+#[tokio::test]
+async fn upload_error_pypi_json_with_charset() {
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_sizes();
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/upload"))
+        .respond_with(ResponseTemplate::new(400).set_body_raw(
+            r#"{"message": "Error", "code": "400 Invalid distribution file.", "title": "Bad Request"}"#,
+            "application/json; charset=utf-8",
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context.publish()
+        .arg("-u")
+        .arg("dummy")
+        .arg("-p")
+        .arg("dummy")
+        .arg("--publish-url")
+        .arg(format!("{}/upload", server.uri()))
+        .arg(dummy_wheel()), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Publishing 1 file to http://[LOCALHOST]/upload
+    Hashing ok-1.0.0-py3-none-any.whl ([SIZE]B)
+    Uploading ok-1.0.0-py3-none-any.whl ([SIZE]B)
+    error: Failed to publish `[WORKSPACE]/test/links/ok-1.0.0-py3-none-any.whl` to `http://[LOCALHOST]/upload`
+      cause: Server returned status code 400 Bad Request. Server says: {"message": "Error", "code": "400 Invalid distribution file.", "title": "Bad Request"}
+    "#
+    );
+}
+
+/// A case-insensitive media type should still allow `uv publish` to show the error's `code`
+/// instead of raw JSON (astral-sh/uv#23579).
+#[tokio::test]
+async fn upload_error_pypi_json_with_mixed_case() {
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_sizes();
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/upload"))
+        .respond_with(ResponseTemplate::new(400).set_body_raw(
+            r#"{"message": "Error", "code": "400 Invalid distribution file.", "title": "Bad Request"}"#,
+            "Application/JSON",
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context.publish()
+        .arg("-u")
+        .arg("dummy")
+        .arg("-p")
+        .arg("dummy")
+        .arg("--publish-url")
+        .arg(format!("{}/upload", server.uri()))
+        .arg(dummy_wheel()), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Publishing 1 file to http://[LOCALHOST]/upload
+    Hashing ok-1.0.0-py3-none-any.whl ([SIZE]B)
+    Uploading ok-1.0.0-py3-none-any.whl ([SIZE]B)
+    error: Failed to publish `[WORKSPACE]/test/links/ok-1.0.0-py3-none-any.whl` to `http://[LOCALHOST]/upload`
+      cause: Server returned status code 400 Bad Request. Server says: {"message": "Error", "code": "400 Invalid distribution file.", "title": "Bad Request"}
+    "#
+    );
+}
+
 /// Handle `application/problem+json` errors with RFC 9457 Problem Details.
 #[tokio::test]
 async fn upload_error_problem_details() {
