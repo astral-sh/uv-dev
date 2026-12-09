@@ -37,6 +37,11 @@ This is an enhancement tracker for a new capability and its rollout, not a repor
 - The stated stable default, P-384 migration, and Astral service-key mirror are plans, not completed work. No separate uv item tracking the mirror or P-384 implementation surfaced. The upstream format proposal does not establish post-quantum support.
 - astral-sh/uv#19278 and astral-sh/uv#16871 concern missing GitHub Artifact Attestations for uv's own release binaries, not generating Python distribution attestations with `uv publish`.
 
+## Post-MVP follow-ups
+
+- **Consolidate cryptographic dependencies.** A maintainer proposed reducing the number of PEM and X.509 handlers. One longer-term option is to consolidate around `asn1`, `pem`, and PyCA's Rust X.509 implementation. No dependency choice has been made.
+- **Serve the Sigstore trust root from the Astral mirror.** This clarifies the existing service-key mirror task. The maintainer expects fewer network round trips to The Update Framework (TUF) and less dependence on TUF's timeline for adopting stronger signing keys. These are design goals, not measured performance gains or an established security improvement.
+
 ## Search scope
 
 Searched open and closed uv issues and open, closed, and merged PRs with authenticated GitHub CLI queries. Literal searches covered `uv publish`, PEP 740, `--attestations`, existing attestations, Sigstore, Fulcio, Rekor, P-256, P-384, and service keys. Conceptual searches covered Trusted Publishing provenance, sidecar upload, publisher identity and install-time verification, trust roots and key mirrors, and post-quantum signing. Followed issue comments and cross-references to find the earlier generation attempt and merged sidecar support, and checked PR states and branch dependencies for the preview stack. Keyword PR searches were sparse and some were rate-limited, so the results were supplemented with recent PR listings across states and direct PR lookups. The reported stack locator did not resolve; the individual PRs were verified separately.
