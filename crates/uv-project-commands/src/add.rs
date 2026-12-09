@@ -529,7 +529,8 @@ pub async fn add(
                 )
                 .with_reporter(Arc::new(ResolverReporter::from(printer)))
                 .resolve(unnamed.into_iter())
-                .await?,
+                .await
+                .map_err(|err| UvError::from(ResolveError::Requirements(err)))?,
             );
         }
 

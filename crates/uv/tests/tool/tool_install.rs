@@ -49,6 +49,28 @@ fn tool_install_git_path(bin_dir: &ChildPath) -> OsString {
     std::env::join_paths(paths).unwrap()
 }
 
+#[test]
+fn tool_install_missing_unnamed_requirement() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    uv_snapshot!(context.filters(), context.tool_install().arg("./missing"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Distribution not found at: file://[TEMP_DIR]/missing
+    ");
+}
+
+#[test]
+fn tool_install_missing_unnamed_requirement_under_file() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context.temp_dir.child("file").touch()?;
+    uv_snapshot!(context.filters(), context.tool_install().arg("./file/missing"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Distribution not found at: file://[TEMP_DIR]/file/missing
+    ");
+    Ok(())
+}
+
 /// A symlink loop produces a lookup error even when the tests run as root.
 #[cfg(unix)]
 #[test]
@@ -6582,7 +6604,7 @@ fn tool_install_with_build_hashes() -> Result<()> {
                 .args(["--build-constraint", "constraints.txt", "--no-cache"])
                 .arg(preview)
                 .env(EnvVars::PATH, bin_dir.as_os_str()), @"
-            exit_code: 2 (failure)
+            exit_code: 1 (failure)
             ----- stderr -----
             error: Failed to install requirements from `build-system.requires`
               cause: Failed to download `build-dependency==1.0.0`
