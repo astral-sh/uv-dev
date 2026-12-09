@@ -13,7 +13,6 @@ use std::path::Path;
 use std::process::Command;
 use tar_codec::{Archive as _, TarArchive, extract::ExtractPolicy};
 use tempfile::TempDir;
-use test_case::test_case;
 use tokio_util::compat::FuturesAsyncReadCompatExt;
 use uv_static::EnvVars;
 #[cfg(feature = "test-pypi")]
@@ -645,10 +644,10 @@ fn sdist_zip_directory_collision() {
     "#);
 }
 
-/// The legacy tar reader reports invalid hard links as filesystem errors.
-#[test_case("missing")]
-#[test_case("directory")]
-fn sdist_invalid_hard_link_target(target: &str) {
+/// A hard link to a missing member is an invalid sdist even when the legacy
+/// tar reader reports it as a filesystem lookup failure.
+#[test]
+fn sdist_missing_hard_link_target() {
     let context = uv_test::test_context!("3.12");
     let sdist = context.temp_dir.child("foo-1.0.0.tar.gz");
     context
@@ -659,32 +658,63 @@ fn sdist_invalid_hard_link_target(target: &str) {
             import tarfile
 
             with tarfile.open(sys.argv[1], "w:gz") as archive:
-                if sys.argv[2] == "directory":
-                    directory = tarfile.TarInfo("target")
-                    directory.type = tarfile.DIRTYPE
-                    archive.addfile(directory)
                 link = tarfile.TarInfo("link")
                 link.type = tarfile.LNKTYPE
-                link.linkname = "target"
+                link.linkname = "missing"
                 archive.addfile(link)
         "#})
         .arg(sdist.path())
-        .arg(target)
         .assert()
         .success();
 
-    allow_duplicates! {
-        uv_snapshot!(context.filters(), context.pip_install()
-            .arg("--offline")
-            .arg(sdist.path())
-            .env(EnvVars::UV_LEGACY_TAR_BACKEND, "1"), @"
-        exit_code: 1 (failure)
-        ----- stderr -----
-        error: Failed to build `foo @ file://[TEMP_DIR]/foo-1.0.0.tar.gz`
-          cause: Failed to extract archive: foo @ file://[TEMP_DIR]/foo-1.0.0.tar.gz
-          cause: Hard link `link` does not point to a previously extracted file: `target`
-        ");
-    }
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--offline")
+        .arg(sdist.path())
+        .env(EnvVars::UV_LEGACY_TAR_BACKEND, "1"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `foo @ file://[TEMP_DIR]/foo-1.0.0.tar.gz`
+      cause: Failed to extract archive: foo @ file://[TEMP_DIR]/foo-1.0.0.tar.gz
+      cause: Hard link `link` does not point to a previously extracted file: `missing`
+    ");
+}
+
+/// Creating a hard link to a directory can fail with a permission error even
+/// when the extraction directory is writable.
+#[test]
+fn sdist_directory_hard_link_target() {
+    let context = uv_test::test_context!("3.12");
+    let sdist = context.temp_dir.child("foo-1.0.0.tar.gz");
+    context
+        .python_command()
+        .arg("-c")
+        .arg(indoc! {r#"
+            import sys
+            import tarfile
+
+            with tarfile.open(sys.argv[1], "w:gz") as archive:
+                directory = tarfile.TarInfo("directory")
+                directory.type = tarfile.DIRTYPE
+                archive.addfile(directory)
+                link = tarfile.TarInfo("link")
+                link.type = tarfile.LNKTYPE
+                link.linkname = "directory"
+                archive.addfile(link)
+        "#})
+        .arg(sdist.path())
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--offline")
+        .arg(sdist.path())
+        .env(EnvVars::UV_LEGACY_TAR_BACKEND, "1"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `foo @ file://[TEMP_DIR]/foo-1.0.0.tar.gz`
+      cause: Failed to extract archive: foo @ file://[TEMP_DIR]/foo-1.0.0.tar.gz
+      cause: Hard link `link` does not point to a previously extracted file: `directory`
+    ");
 }
 
 /// Python's `tarfile` omits the NUL terminator when a group name fills the 32-byte header field.
