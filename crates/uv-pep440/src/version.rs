@@ -2132,9 +2132,8 @@ impl<'a> Parser<'a> {
 
     /// Attempts to parse a trailing wildcard after the numbers in the release
     /// component. Upon success, this returns `true` and positions the parser
-    /// immediately after the `.*` (which must necessarily be the end of
-    /// input), or leaves it unchanged if no wildcard was found. It is an error
-    /// if a `.*` is found and there is still more input after the `.*`.
+    /// at the end of input, or leaves it unchanged if no wildcard was found.
+    /// It is an error if `.*` is followed by non-whitespace input.
     ///
     /// Callers should use this immediately after parsing all of the numbers in
     /// the release component of the version.
@@ -2142,6 +2141,7 @@ impl<'a> Parser<'a> {
         if !self.bump_if(".*") {
             return Ok(false);
         }
+        self.bump_while(|byte| byte.is_ascii_whitespace());
         if !self.is_done() {
             return Err(PatternErrorKind::WildcardNotTrailing.into());
         }

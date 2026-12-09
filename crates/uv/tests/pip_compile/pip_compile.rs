@@ -86,8 +86,7 @@ fn compile_requirements_in() -> Result<()> {
     Ok(())
 }
 
-/// A trailing space inside the quoted wildcard drops the Python 2 marker, so the dependency
-/// is incorrectly pinned for Python 3.11 (astral-sh/uv#23659).
+/// A local wheel makes the requirement resolvable if the quoted Python 2 marker is ignored.
 #[test]
 fn compile_requirements_in_wildcard_marker_trailing_space() -> Result<()> {
     let context = uv_test::test_context!("3.11");
@@ -112,12 +111,8 @@ fn compile_requirements_in_wildcard_marker_trailing_space() -> Result<()> {
         .arg("--no-header")
         .arg("requirements.in"), @"
     exit_code: 0 (success)
-    ----- stdout -----
-    example==1.0.0
-        # via -r requirements.in
-
     ----- stderr -----
-    Resolved 1 package in [TIME]
+    Resolved in [TIME]
     ");
 
     Ok(())

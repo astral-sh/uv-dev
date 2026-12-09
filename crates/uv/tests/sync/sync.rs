@@ -5206,7 +5206,7 @@ fn sync_relative_wheel() -> Result<()> {
     Ok(())
 }
 
-/// Syncing against an unstable environment should fail (but locking should succeed).
+/// The project can be locked for Python 3.10, but the lockfile cannot be synced on Python 3.12.
 #[test]
 fn sync_environment() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -5221,7 +5221,7 @@ fn sync_environment() -> Result<()> {
         dependencies = ["iniconfig"]
 
         [tool.uv]
-        environments = ["python_version < '3.11'"]
+        environments = ["python_version == '3.10.* '"]
         "#,
     )?;
 
@@ -5233,6 +5233,12 @@ fn sync_environment() -> Result<()> {
     ");
 
     assert!(context.temp_dir.child("uv.lock").exists());
+
+    uv_snapshot!(context.filters(), context.sync().arg("--frozen").arg("--offline"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: The current Python platform is not compatible with the lockfile's supported environments: `python_full_version < '3.11'`
+    ");
 
     Ok(())
 }
