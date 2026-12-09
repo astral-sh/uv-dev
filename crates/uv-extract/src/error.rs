@@ -1,7 +1,10 @@
-use std::{ffi::OsString, path::PathBuf};
+use std::{ffi::OsString, io, path::PathBuf};
+
+use tar_codec::ExtractError;
 
 use uv_macros::DebugNoInline;
 
+use crate::dirhash::DirhashError;
 use crate::validate_archive_member_name;
 
 #[derive(DebugNoInline, thiserror::Error)]
@@ -20,10 +23,10 @@ pub enum Error {
     TarCodec(
         #[source]
         #[from]
-        tar_codec::ExtractError<tar_codec::DecodeError>,
+        ExtractError<tar_codec::DecodeError>,
     ),
     #[error(transparent)]
-    DirectoryHash(#[from] crate::dirhash::DirhashError),
+    DirectoryHash(#[from] DirhashError),
     #[error(
         "The top-level of the archive must only contain a list directory, but it contains: {0:?}"
     )]
@@ -139,6 +142,80 @@ impl From<async_zip::error::ZipError> for Error {
 }
 
 impl Error {
+    /// Whether extraction failed because the archive is invalid or unsupported.
+    pub fn is_user_failure(&self) -> bool {
+        match self {
+            Self::TarCodec(ExtractError::Filesystem { .. } | ExtractError::BlockingTask(_))
+            | Self::DirectoryHash(DirhashError::Io(_)) => false,
+
+            Self::Io(_)
+            | Self::AsyncZip(_)
+            | Self::Tar(_)
+            | Self::TarCodec(ExtractError::Archive(_)) => causes(self).all(|cause| {
+                if is_transport_cause(cause) || cause.is::<tokio::task::JoinError>() {
+                    return false;
+                }
+                let Some(error) = cause.downcast_ref::<io::Error>() else {
+                    return true;
+                };
+                match error.kind() {
+                    // Decoders can report malformed data as a custom I/O error.
+                    io::ErrorKind::InvalidData
+                    | io::ErrorKind::InvalidInput
+                    | io::ErrorKind::UnexpectedEof
+                    | io::ErrorKind::Other => true,
+                    // A ZIP member can conflict with the path of another member.
+                    io::ErrorKind::AlreadyExists
+                    | io::ErrorKind::IsADirectory
+                    | io::ErrorKind::NotADirectory => true,
+                    _ => false,
+                }
+            }),
+
+            Self::TarCodec(
+                ExtractError::UnsafePath { .. }
+                | ExtractError::PathCollision { .. }
+                | ExtractError::UnsupportedMember { .. }
+                | ExtractError::InvalidLink { .. }
+                | ExtractError::PolicyViolation { .. },
+            )
+            | Self::DirectoryHash(
+                DirhashError::InvalidPath { .. }
+                | DirhashError::MissingPath { .. }
+                | DirhashError::DuplicatePath { .. }
+                | DirhashError::FileDirectoryConflict { .. }
+                | DirhashError::SymlinkCycle { .. },
+            )
+            | Self::NonSingularArchive(_)
+            | Self::EmptyArchive
+            | Self::LocalHeaderNotUtf8 { .. }
+            | Self::CentralDirectoryEntryNotUtf8 { .. }
+            | Self::BadCrc32 { .. }
+            | Self::BadUncompressedSize { .. }
+            | Self::BadCompressedSize { .. }
+            | Self::DuplicateLocalFileHeader { .. }
+            | Self::DuplicateOutputPath { .. }
+            | Self::MissingCentralDirectoryEntry { .. }
+            | Self::MissingLocalFileHeader { .. }
+            | Self::ConflictingPaths { .. }
+            | Self::ConflictingEntryTypes { .. }
+            | Self::ConflictingCompressionMethods { .. }
+            | Self::ConflictingChecksums { .. }
+            | Self::ConflictingCompressedSizes { .. }
+            | Self::ConflictingUncompressedSizes { .. }
+            | Self::TrailingContents
+            | Self::ConflictingNumberOfEntries { .. }
+            | Self::MissingDataDescriptor { .. }
+            | Self::UnexpectedDataDescriptor { .. }
+            | Self::ZipInZip
+            | Self::ExtensibleData
+            | Self::DuplicateExecutableFileHeader { .. }
+            | Self::EmptyFilename
+            | Self::UnacceptableFilename { .. }
+            | Self::UnsupportedCompression => true,
+        }
+    }
+
     /// When reading from a ZIP archive, the error can either be an I/O error from the underlying
     /// operating system, or an error with the archive. Both get wrapped into an I/O error through
     /// e.g., `io::copy`. This method extracts ZIP errors to distinguish them from invalid archives.
@@ -192,18 +269,61 @@ impl Error {
 /// A truncated ZIP can produce an upstream read error even when the entire
 /// response arrived. Check the underlying cause before attributing it to the transfer.
 pub fn is_transport_error(error: &(dyn std::error::Error + 'static)) -> bool {
-    if error.is::<reqwest::Error>() {
-        return true;
-    }
-    if let Some(error) = error.downcast_ref::<std::io::Error>() {
-        // Wheel downloads convert HTTP timeouts to I/O errors with a timeout hint.
-        if error.kind() == std::io::ErrorKind::TimedOut {
-            return true;
+    causes(error).any(is_transport_cause)
+}
+
+fn is_transport_cause(error: &(dyn std::error::Error + 'static)) -> bool {
+    // Wheel downloads convert HTTP timeouts to I/O errors with a timeout hint.
+    error.is::<reqwest::Error>()
+        || error
+            .downcast_ref::<io::Error>()
+            .is_some_and(|error| error.kind() == io::ErrorKind::TimedOut)
+}
+
+/// Iterate over the error and its causes, including custom I/O errors skipped by `source()`.
+fn causes<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> impl Iterator<Item = &'a (dyn std::error::Error + 'static)> {
+    std::iter::successors(Some(error), |&error| {
+        if let Some(error) = error.downcast_ref::<io::Error>()
+            && let Some(inner) = error.get_ref()
+        {
+            return Some(inner);
         }
-        // `std::io::Error::source` skips the custom error itself.
-        if let Some(inner) = error.get_ref() {
-            return is_transport_error(inner);
-        }
+        error.source()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{self, ErrorKind};
+
+    use async_zip::error::ZipError;
+    use tar_codec::ExtractError;
+
+    use super::Error;
+
+    #[test]
+    fn extraction_filesystem_failures() {
+        let zip = Error::Io(ErrorKind::StorageFull.into());
+        assert!(!zip.is_user_failure());
+        assert!(!zip.is_http_streaming_failed());
+
+        let tar = Error::TarCodec(ExtractError::Filesystem {
+            operation: "write",
+            path: "file".into(),
+            source: ErrorKind::PermissionDenied.into(),
+        });
+        assert!(!tar.is_user_failure());
+        assert!(!tar.is_http_streaming_failed());
     }
-    error.source().is_some_and(is_transport_error)
+
+    #[test]
+    fn zip_read_errors() {
+        let error = io::Error::other(io::Error::from(ErrorKind::PermissionDenied));
+        assert!(!Error::AsyncZip(ZipError::UpstreamReadError(error)).is_user_failure());
+        let truncated =
+            Error::AsyncZip(ZipError::UpstreamReadError(ErrorKind::UnexpectedEof.into()));
+        assert!(truncated.is_user_failure());
+    }
 }
