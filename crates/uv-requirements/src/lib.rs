@@ -10,7 +10,9 @@ pub use crate::unnamed::*;
 pub use uv_configuration::RequirementsInput;
 
 use uv_distribution::check_supported_wheel_variant;
-use uv_distribution_types::{Dist, DistErrorKind, Requirement, RequirementSource};
+use uv_distribution_types::{
+    Dist, DistErrorKind, LocalDirectoryUrl, LocalFileUrl, Requirement, RequirementSource,
+};
 
 mod extras;
 mod lookahead;
@@ -115,7 +117,11 @@ pub(crate) fn required_dist(requirement: &Requirement) -> Result<Option<Dist>, E
             install_path,
             ext,
             url,
-        } => Dist::from_file_url(requirement.name.clone(), url.clone(), install_path, *ext)?,
+        } => Dist::from_file_url(
+            requirement.name.clone(),
+            LocalFileUrl::new(install_path, url.clone())?,
+            *ext,
+        )?,
         RequirementSource::Directory {
             install_path,
             r#virtual,
@@ -123,11 +129,10 @@ pub(crate) fn required_dist(requirement: &Requirement) -> Result<Option<Dist>, E
             editable,
         } => Dist::from_directory_url(
             requirement.name.clone(),
-            url.clone(),
-            install_path,
+            LocalDirectoryUrl::new(install_path, url.clone())?,
             *editable,
             *r#virtual,
-        )?,
+        ),
     };
 
     // Check whether this source supports wheel variants before fetching metadata.
