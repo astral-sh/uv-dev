@@ -19014,47 +19014,16 @@ fn abi_compatibility_on_freethreaded_python() {
     ");
 }
 
-fn build_debug_wheel(context: &TestContext) -> PathBuf {
-    // Build a wheel with debug ABI tag (cp314d).
-    let package_dir = context.temp_dir.child("cpython_debug_package");
-    package_dir
-        .child("pyproject.toml")
-        .write_str(indoc! {r#"
-            [project]
-            name = "cpython-debug-package"
-            version = "1.0.0"
-
-            [build-system]
-            requires = ["hatchling"]
-            build-backend = "hatchling.build"
-
-            [tool.hatch.build.hooks.custom]
-        "#})
-        .unwrap();
-    package_dir
-        .child("hatch_build.py")
-        .write_str(indoc! {r#"
-        from hatchling.builders.hooks.plugin.interface import BuildHookInterface
-
-        class CustomBuildHook(BuildHookInterface):
-            def initialize(self, version, build_data):
-                build_data["tag"] = "cp314-cp314d-manylinux_2_17_x86_64"
-                build_data["pure_python"] = False
-    "#})
-        .unwrap();
-    package_dir
-        .child("src/cpython_debug_package/__init__.py")
-        .write_str("# Test package")
-        .unwrap();
-
-    context
-        .build()
-        .arg("--wheel")
-        .current_dir(&package_dir)
-        .assert()
-        .success();
-
-    package_dir.join("dist/cpython_debug_package-1.0.0-cp314-cp314d-manylinux_2_17_x86_64.whl")
+fn build_debug_wheel(context: &TestContext) -> Result<PathBuf> {
+    let (filename, wheel) = WheelBuilder::new(&"cpython-debug-package".parse()?, &"1.0.0".parse()?)
+        .tag("cp314-cp314d-manylinux_2_17_x86_64")
+        .platlib()
+        .build();
+    let dist = context.temp_dir.join("cpython_debug_package/dist");
+    fs::create_dir_all(&dist)?;
+    let path = dist.join(filename);
+    fs::write(&path, wheel)?;
+    Ok(path)
 }
 
 /// Since Python 3.8, a debug interpreter accepts both debug (`cp314d`) and non-debug (`cp314`)
@@ -19062,7 +19031,7 @@ fn build_debug_wheel(context: &TestContext) -> PathBuf {
 #[test]
 #[cfg(feature = "test-python-managed")]
 #[cfg(any(target_os = "macos", target_os = "linux"))] // PBS doesn't have debug builds for windows
-fn abi_compatibility_on_debug_python() {
+fn abi_compatibility_on_debug_python() -> Result<()> {
     let context = uv_test::test_context_with_versions!(&[])
         .with_filtered_python_keys()
         .with_managed_python_dirs()
@@ -19102,7 +19071,7 @@ fn abi_compatibility_on_debug_python() {
     ");
 
     // Check that debug wheels are supported.
-    let debug_wheel = build_debug_wheel(&context);
+    let debug_wheel = build_debug_wheel(&context)?;
     uv_snapshot!(context.filters(), context.pip_install()
         .arg("--python-platform").arg("linux")
         .arg(debug_wheel), @"
@@ -19113,16 +19082,18 @@ fn abi_compatibility_on_debug_python() {
     Installed 1 package in [TIME]
      + cpython-debug-package==1.0.0 (from file://[TEMP_DIR]/cpython_debug_package/dist/cpython_debug_package-1.0.0-cp314-cp314d-manylinux_2_17_x86_64.whl)
     ");
+
+    Ok(())
 }
 
 /// Non-debug CPython cannot install wheels tagged `cp314d` — matching pip's behavior where only
 /// the debug interpreter adds the non-debug ABI as a fallback, not vice versa.
 #[test]
-fn abi_compatibility_on_nondebug_python_with_debug_wheel() {
+fn abi_compatibility_on_nondebug_python_with_debug_wheel() -> Result<()> {
     let context = uv_test::test_context!("3.14");
 
     // Check that debug wheels are rejected with a helpful error message.
-    let debug_wheel = build_debug_wheel(&context);
+    let debug_wheel = build_debug_wheel(&context)?;
     uv_snapshot!(context.filters(), context.pip_install()
         .arg("--python-platform").arg("linux")
         .arg(debug_wheel), @"
@@ -19134,6 +19105,8 @@ fn abi_compatibility_on_nondebug_python_with_debug_wheel() {
 
     hint: The wheel is compatible with CPython 3.14 (`cp314d`), but you're using CPython 3.14 (`cp314`)
     ");
+
+    Ok(())
 }
 
 #[test]

@@ -1488,7 +1488,7 @@ fn python_find_freethreaded_314() {
 #[cfg(feature = "test-python-managed")]
 #[cfg(unix)]
 fn python_find_version_range_installation_key_order() {
-    let context = uv_test::test_context_with_versions!(&[])
+    let context = uv_test::test_context_with_versions!(&["3.14"])
         .with_filtered_python_keys()
         .with_filtered_latest_python_versions()
         .with_filtered_python_sources()
@@ -1555,13 +1555,11 @@ fn python_find_version_range_installation_key_order() {
     [TEMP_DIR]/misleading-names/python3.15t
     ");
 
-    context.python_install().arg("3.14").assert().success();
-
     // Preferred executable names must remain ahead of newer minor-version fallback candidates.
     let preferred_names = context.temp_dir.child("preferred-names");
     preferred_names.create_dir_all().unwrap();
     fs_err::os::unix::fs::symlink(
-        context.bin_dir.path().join("python3.14"),
+        &context.python_versions[0].1,
         preferred_names.join("python3"),
     )
     .unwrap();

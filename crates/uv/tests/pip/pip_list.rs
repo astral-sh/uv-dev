@@ -632,15 +632,15 @@ fn list_format_json() {
     // Install the editable package.
     uv_snapshot!(context.filters(), context.pip_install()
         .arg("-e")
-        .arg(context.workspace_root.join("test/packages/poetry_editable")), @"
+        .arg(context.workspace_root.join("test/packages/built-by-uv")), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 4 packages in [TIME]
     Prepared 4 packages in [TIME]
     Installed 4 packages in [TIME]
      + anyio==4.3.0
+     + built-by-uv==0.1.0 (from file://[WORKSPACE]/test/packages/built-by-uv)
      + idna==3.6
-     + poetry-editable==0.1.0 (from file://[WORKSPACE]/test/packages/poetry_editable)
      + sniffio==1.3.1
     "
     );
@@ -649,7 +649,7 @@ fn list_format_json() {
     .arg("--format=json"), @r#"
     exit_code: 0 (success)
     ----- stdout -----
-    [{"name":"anyio","version":"4.3.0"},{"name":"idna","version":"3.6"},{"name":"poetry-editable","version":"0.1.0","editable_project_location":"[WORKSPACE]/test/packages/poetry_editable"},{"name":"sniffio","version":"1.3.1"}]
+    [{"name":"anyio","version":"4.3.0"},{"name":"built-by-uv","version":"0.1.0","editable_project_location":"[WORKSPACE]/test/packages/built-by-uv"},{"name":"idna","version":"3.6"},{"name":"sniffio","version":"1.3.1"}]
     "#
     );
 
@@ -658,7 +658,7 @@ fn list_format_json() {
     .arg("--editable"), @r#"
     exit_code: 0 (success)
     ----- stdout -----
-    [{"name":"poetry-editable","version":"0.1.0","editable_project_location":"[WORKSPACE]/test/packages/poetry_editable"}]
+    [{"name":"built-by-uv","version":"0.1.0","editable_project_location":"[WORKSPACE]/test/packages/built-by-uv"}]
     "#
     );
 
@@ -681,15 +681,15 @@ fn list_format_freeze() {
     uv_snapshot!(context.filters(), context
         .pip_install()
         .arg("-e")
-        .arg(context.workspace_root.join("test/packages/poetry_editable")), @"
+        .arg(context.workspace_root.join("test/packages/built-by-uv")), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 4 packages in [TIME]
     Prepared 4 packages in [TIME]
     Installed 4 packages in [TIME]
      + anyio==4.3.0
+     + built-by-uv==0.1.0 (from file://[WORKSPACE]/test/packages/built-by-uv)
      + idna==3.6
-     + poetry-editable==0.1.0 (from file://[WORKSPACE]/test/packages/poetry_editable)
      + sniffio==1.3.1
     "
     );
@@ -699,8 +699,8 @@ fn list_format_freeze() {
     exit_code: 0 (success)
     ----- stdout -----
     anyio==4.3.0
+    built-by-uv==0.1.0
     idna==3.6
-    poetry-editable==0.1.0
     sniffio==1.3.1
     "
     );
@@ -710,7 +710,7 @@ fn list_format_freeze() {
     .arg("--editable"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    poetry-editable==0.1.0
+    built-by-uv==0.1.0
     "
     );
 
@@ -818,15 +818,15 @@ fn list_ignores_quiet_flag_format_freeze() {
     uv_snapshot!(context.filters(), context
         .pip_install()
         .arg("-e")
-        .arg(context.workspace_root.join("test/packages/poetry_editable")), @"
+        .arg(context.workspace_root.join("test/packages/built-by-uv")), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 4 packages in [TIME]
     Prepared 4 packages in [TIME]
     Installed 4 packages in [TIME]
      + anyio==4.3.0
+     + built-by-uv==0.1.0 (from file://[WORKSPACE]/test/packages/built-by-uv)
      + idna==3.6
-     + poetry-editable==0.1.0 (from file://[WORKSPACE]/test/packages/poetry_editable)
      + sniffio==1.3.1
     "
     );
@@ -837,8 +837,8 @@ fn list_ignores_quiet_flag_format_freeze() {
     exit_code: 0 (success)
     ----- stdout -----
     anyio==4.3.0
+    built-by-uv==0.1.0
     idna==3.6
-    poetry-editable==0.1.0
     sniffio==1.3.1
     "
     );
@@ -849,7 +849,7 @@ fn list_ignores_quiet_flag_format_freeze() {
     .arg("--quiet"), @"
     exit_code: 0 (success)
     ----- stdout -----
-    poetry-editable==0.1.0
+    built-by-uv==0.1.0
     "
     );
 

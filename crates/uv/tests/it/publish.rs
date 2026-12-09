@@ -79,7 +79,7 @@ fn username_password_error() -> ResponseTemplate {
 
 #[tokio::test]
 async fn username_password_no_longer_supported() {
-    let context = uv_test::test_context!("3.12").with_filtered_sizes();
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_sizes();
     let server = MockServer::start().await;
 
     Mock::given(method("POST"))
@@ -114,7 +114,7 @@ async fn username_password_no_longer_supported() {
 
 #[tokio::test]
 async fn invalid_token() {
-    let context = uv_test::test_context!("3.12").with_filtered_sizes();
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_sizes();
     let server = MockServer::start().await;
 
     Mock::given(method("POST"))
@@ -152,7 +152,7 @@ async fn invalid_token() {
 /// Emulate a missing `permission` `id-token: write` situation.
 #[test]
 fn mixed_credentials() {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     uv_snapshot!(context.filters(), context.publish()
         .arg("--username")
@@ -177,7 +177,7 @@ fn mixed_credentials() {
 /// Emulate a missing `permission` `id-token: write` situation.
 #[test]
 fn missing_trusted_publishing_permission() {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     uv_snapshot!(context.filters(), context.publish()
         .arg("--publish-url")
@@ -467,7 +467,7 @@ async fn trusted_publishing_failure_after_successful_upload() {
 /// Hint people that it's not `--skip-existing` but `--check-url`.
 #[test]
 fn skip_existing_redirect() {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     uv_snapshot!(context.filters(), context.publish()
         .arg("--skip-existing")
@@ -482,7 +482,7 @@ fn skip_existing_redirect() {
 
 #[test]
 fn dubious_filenames() {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     context.temp_dir.child("not-a-wheel.whl").touch().unwrap();
     context.temp_dir.child("data.tar.gz").touch().unwrap();
@@ -513,7 +513,7 @@ fn dubious_filenames() {
 
 #[tokio::test]
 async fn publish_wheels_before_sdist_in_filename_order() {
-    let context = uv_test::test_context!("3.12").with_filtered_sizes();
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_sizes();
     let server = MockServer::start().await;
     let app_wheel = basic_app_wheel();
     let sdist = basic_package_sdist();
@@ -701,7 +701,7 @@ async fn check_keyring_behaviours() {
 
 #[test]
 fn invalid_index() {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let pyproject_toml = indoc! {r#"
         [project]
@@ -932,7 +932,7 @@ async fn index_username_used_for_keyring() {
 
 #[tokio::test]
 async fn check_url_missing_package_ignores_content_type() {
-    let context = uv_test::test_context!("3.12").with_filtered_sizes();
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_sizes();
 
     let server = MockServer::start().await;
 
@@ -972,7 +972,7 @@ async fn check_url_missing_package_ignores_content_type() {
 
 #[tokio::test]
 async fn check_url_missing_package_follows_redirect() {
-    let context = uv_test::test_context!("3.12").with_filtered_sizes();
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_sizes();
 
     let gitlab_server = MockServer::start().await;
     let pypi_server = MockServer::start().await;
@@ -1024,7 +1024,7 @@ async fn check_url_missing_package_follows_redirect() {
 /// Native GitLab CI trusted publishing using `PYPI_ID_TOKEN` revokes the token after all uploads.
 #[tokio::test]
 async fn gitlab_trusted_publishing_pypi_id_token() {
-    let context = uv_test::test_context!("3.12").with_filtered_sizes();
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_sizes();
 
     let server = MockServer::start().await;
 
@@ -1102,7 +1102,7 @@ async fn gitlab_trusted_publishing_pypi_id_token() {
 /// Native GitLab CI trusted publishing using `TESTPYPI_ID_TOKEN`
 #[tokio::test]
 async fn gitlab_trusted_publishing_testpypi_id_token() {
-    let context = uv_test::test_context!("3.12").with_filtered_sizes();
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_sizes();
 
     let server = MockServer::start().await;
 
@@ -1163,7 +1163,7 @@ async fn gitlab_trusted_publishing_testpypi_id_token() {
 /// Failure to revoke a token must not change the outcome of publishing.
 #[tokio::test]
 async fn trusted_publishing_burn_failure() {
-    let context = uv_test::test_context!("3.12")
+    let context = uv_test::test_context_with_versions!(&[])
         .with_filtered_sizes()
         .with_filtered_http_retries();
     let server = MockServer::start().await;
@@ -1246,7 +1246,7 @@ async fn trusted_publishing_burn_failure() {
 /// A token is revoked even if reading distribution metadata fails before the upload.
 #[tokio::test]
 async fn trusted_publishing_burn_after_prepare_failure() {
-    let context = uv_test::test_context!("3.12").with_filtered_sizes();
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_sizes();
     let server = MockServer::start().await;
     let wheel = context.temp_dir.child("a-1.0.0-py3-none-any.whl");
     wheel.touch().expect("Failed to create wheel");
@@ -1345,7 +1345,7 @@ async fn trusted_publishing_burn_after_prepare_failure() {
 /// Both successful and failed dry runs finalize the session without uploading.
 #[tokio::test]
 async fn trusted_publishing_dry_run() {
-    let context = uv_test::test_context!("3.12").with_filtered_sizes();
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_sizes();
     let server = MockServer::start().await;
 
     mock_trusted_publishing(&server, 2).await;
@@ -1417,7 +1417,7 @@ async fn trusted_publishing_dry_run() {
 /// Skipped files are not prepared, and the session still invalidates its token.
 #[tokio::test]
 async fn trusted_publishing_all_skipped() {
-    let context = uv_test::test_context!("3.12").with_filtered_sizes();
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_sizes();
     let server = MockServer::start().await;
     let non_normalized = context.temp_dir.child("ok-1.01.0-py3-none-any.whl");
     non_normalized.touch().expect("Failed to create wheel");
@@ -1496,7 +1496,7 @@ async fn trusted_publishing_all_skipped() {
 /// Explicit credentials are not revoked, even in a trusted publishing environment.
 #[tokio::test]
 async fn trusted_publishing_does_not_burn_explicit_token() {
-    let context = uv_test::test_context!("3.12").with_filtered_sizes();
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_sizes();
     let server = MockServer::start().await;
 
     Mock::given(method("POST"))
@@ -1533,7 +1533,7 @@ async fn trusted_publishing_does_not_burn_explicit_token() {
 /// PyPI returns `application/json` errors with a `code` field.
 #[tokio::test]
 async fn upload_error_pypi_json() {
-    let context = uv_test::test_context!("3.12")
+    let context = uv_test::test_context_with_versions!(&[])
         .with_filtered_sizes()
         .with_filtered_http_retries();
     let server = MockServer::start().await;
@@ -1569,7 +1569,7 @@ async fn upload_error_pypi_json() {
 /// Handle `application/problem+json` errors with RFC 9457 Problem Details.
 #[tokio::test]
 async fn upload_error_problem_details() {
-    let context = uv_test::test_context!("3.12")
+    let context = uv_test::test_context_with_versions!(&[])
         .with_filtered_sizes()
         .with_filtered_http_retries();
     let server = MockServer::start().await;
@@ -1605,7 +1605,7 @@ async fn upload_error_problem_details() {
 /// A dry run checks valid distribution metadata without uploading the file.
 #[tokio::test]
 async fn dry_run_does_not_upload() {
-    let context = uv_test::test_context!("3.12").with_filtered_sizes();
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_sizes();
     let server = MockServer::start().await;
 
     Mock::given(method("POST"))
@@ -1632,7 +1632,7 @@ async fn dry_run_does_not_upload() {
 /// An unavailable check URL takes precedence over a later invalid distribution.
 #[tokio::test]
 async fn dry_run_mixed_failures() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12").with_filtered_sizes();
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_sizes();
     let server = MockServer::start().await;
     Mock::given(path("/simple/ok/"))
         .respond_with(ResponseTemplate::new(503))
@@ -1672,7 +1672,7 @@ async fn dry_run_mixed_failures() -> anyhow::Result<()> {
 /// stopping at the first failure.
 #[test]
 fn dry_run_reports_all_errors() {
-    let context = uv_test::test_context!("3.12").with_filtered_sizes();
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_sizes();
 
     // Create two fake wheel files that will fail metadata reading.
     let wheel_a = context.temp_dir.child("a-1.0.0-py3-none-any.whl");
@@ -1709,7 +1709,7 @@ fn dry_run_reports_all_errors() {
 /// Preparation validates attestations, including during dry runs, unless they are disabled.
 #[tokio::test]
 async fn publish_invalid_attestations() {
-    let context = uv_test::test_context!("3.12").with_filtered_sizes();
+    let context = uv_test::test_context_with_versions!(&[]).with_filtered_sizes();
     let server = MockServer::start().await;
     let app_attestation = context
         .temp_dir
@@ -1820,7 +1820,7 @@ async fn publish_invalid_attestations() {
 /// Skip distributions with non-normalized filenames (e.g., leading zeros in version).
 #[test]
 fn non_normalized_filename_skip() {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     // Create wheel and source distribution files with non-normalized versions.
     let wheel = context.temp_dir.child("ok-1.01.0-py3-none-any.whl");

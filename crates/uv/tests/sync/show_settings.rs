@@ -19,6 +19,10 @@ fn add_shared_args(mut command: Command) -> Command {
         .env(EnvVars::UV_CONCURRENT_BUILDS, "16")
         .env(EnvVars::UV_CONCURRENT_INSTALLS, "8")
         .env(EnvVars::UV_CONCURRENT_CACHE_READS, "2")
+        // Settings output includes the contents of custom CA bundles. Avoid loading and
+        // formatting the host's certificates only to filter them out of the snapshots.
+        .env_remove(EnvVars::SSL_CERT_FILE)
+        .env_remove(EnvVars::SSL_CERT_DIR)
         .env_remove(EnvVars::UV_EXCLUDE_NEWER)
         .env_remove(EnvVars::UV_PYTHON_DOWNLOADS);
 
@@ -171,7 +175,7 @@ fn show_settings_returns_before_running_commands() {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn pip_compile_baseline() {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     capture_uv_snapshot!(context.filters(), add_shared_args(context.pip_compile())
         .arg("--show-settings")
@@ -369,7 +373,7 @@ fn pip_compile_baseline() {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn publish_resolved_settings() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     context
         .temp_dir
@@ -571,7 +575,7 @@ fn publish_resolved_settings() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn pip_install_baseline() {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     capture_uv_snapshot!(context.filters(), add_shared_args(context.pip_install())
         .arg("--show-settings")
@@ -768,7 +772,7 @@ fn pip_install_baseline() {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn lock_baseline() {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     capture_uv_snapshot!(context.filters(), add_shared_args(context.lock())
         .arg("--show-settings"), @r#"
@@ -899,7 +903,7 @@ fn lock_baseline() {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn version_baseline() {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     capture_uv_snapshot!(context.filters(), add_shared_args(context.version())
         .arg("--show-settings"), @r#"
@@ -1044,7 +1048,7 @@ fn version_baseline() {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn tool_install_baseline() {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     capture_uv_snapshot!(context.filters(), add_shared_args(context.tool_install())
         .arg("--show-settings")
@@ -1229,7 +1233,7 @@ fn tool_install_baseline() {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn resolve_uv_toml() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -1378,7 +1382,7 @@ fn resolve_uv_toml() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn resolve_pyproject_toml() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -1546,7 +1550,7 @@ fn resolve_pyproject_toml() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn resolve_index_url() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -1735,7 +1739,7 @@ fn resolve_index_url() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn resolve_find_links() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -1827,7 +1831,7 @@ fn resolve_find_links() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn resolve_top_level() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -2012,7 +2016,7 @@ fn resolve_user_configuration() -> anyhow::Result<()> {
     let xdg = assert_fs::TempDir::new().expect("Failed to create temp dir");
     let uv = xdg.child("uv");
     let config = uv.child("uv.toml");
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -2118,7 +2122,7 @@ fn resolve_system_configuration_can_be_disabled() -> anyhow::Result<()> {
     let xdg = assert_fs::TempDir::new().expect("Failed to create temp dir");
     let uv = xdg.child("uv");
     let config = uv.child("uv.toml");
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -2179,7 +2183,7 @@ fn resolve_tool() -> anyhow::Result<()> {
     let xdg = assert_fs::TempDir::new().expect("Failed to create temp dir");
     let uv = xdg.child("uv");
     let config = uv.child("uv.toml");
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -2240,7 +2244,7 @@ fn resolve_tool() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn resolve_poetry_toml() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -2300,7 +2304,7 @@ fn resolve_poetry_toml() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn resolve_both() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -2436,7 +2440,7 @@ fn resolve_both() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn resolve_both_special_fields() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -2558,7 +2562,7 @@ fn resolve_both_special_fields() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn resolve_both_preview() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let uv_config = context.temp_dir.child("uv.toml");
     let pyproject = context.temp_dir.child("pyproject.toml");
@@ -2860,7 +2864,7 @@ fn unknown_uv_toml_settings() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn resolve_config_file() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     // Write a `uv.toml` to a temporary location. (Use the cache directory for convenience, since
     // it's already obfuscated in the fixtures.)
@@ -3029,7 +3033,7 @@ fn resolve_config_file() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn resolve_skip_empty() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let child = context.temp_dir.child("child");
     fs_err::create_dir(&child)?;
@@ -3104,7 +3108,7 @@ fn resolve_skip_empty() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn allow_insecure_host() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -3157,7 +3161,7 @@ fn allow_insecure_host() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn allow_insecure_host_invalid_fields() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
     let config = context.temp_dir.child("uv.toml");
 
     config.write_str(r#"allow-insecure-host = [{ scheme = "https" }]"#)?;
@@ -3196,7 +3200,7 @@ fn allow_insecure_host_invalid_fields() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn resolve_relative_indexes_with_directory() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
     context.temp_dir.child("project").create_dir_all()?;
 
     // Add a configured index to ensure `--directory` does not rebase it.
@@ -3351,7 +3355,7 @@ fn resolve_relative_indexes_with_directory() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn index_priority() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -3593,7 +3597,7 @@ fn index_by_name(
     command_args: &[&str],
     argument: &str,
 ) -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
     context
         .temp_dir
         .child("uv.toml")
@@ -3630,7 +3634,7 @@ fn index_by_name(
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn index_by_name_preview() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
     context
         .temp_dir
         .child("uv.toml")
@@ -3685,7 +3689,7 @@ fn index_by_name_preview() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn index_by_name_with_matching_path() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
     context
         .temp_dir
         .child("uv.toml")
@@ -3760,7 +3764,7 @@ fn index_by_name_with_matching_path() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn index_by_name_from_user_configuration() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
     let user_configuration = context.user_config_dir.child("uv");
     user_configuration.create_dir_all()?;
     user_configuration
@@ -3823,7 +3827,7 @@ fn tool_index_by_name(
     new_command: fn(&TestContext) -> Command,
     argument: &str,
 ) -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
     let configuration = context.temp_dir.child("uv.toml");
     configuration.write_str(EXPLICIT_DEFAULT_INDEX_CONFIG)?;
 
@@ -3865,7 +3869,7 @@ fn tool_index_by_name(
 #[test_case("--index"; "index")]
 #[test_case("--default-index"; "default_index")]
 fn index_by_name_with_directory(argument: &str) -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12").with_filter((
+    let context = uv_test::test_context_with_versions!(&[]).with_filter((
         r#"given: Some\(\s+"file://[^"]+/configuration/configured-index",\s+\)"#,
         "given: None",
     ));
@@ -3923,7 +3927,7 @@ fn index_by_name_with_directory(argument: &str) -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn verify_hashes() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -4045,7 +4049,7 @@ fn verify_hashes() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn preview_features() {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -4265,7 +4269,7 @@ fn preview_features() {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn preview_precedence() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let show_settings = || {
         let mut cmd = context.version();
@@ -4531,7 +4535,7 @@ fn preview_precedence() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn preview_features_uv_toml() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let config = context.temp_dir.child("uv.toml");
 
@@ -4675,7 +4679,7 @@ fn preview_features_uv_toml() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn preview_features_pyproject_toml() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let pyproject = context.temp_dir.child("pyproject.toml");
 
@@ -4780,7 +4784,7 @@ fn preview_features_pyproject_toml() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn run_pep723_script_preview_features() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let show_settings = || {
         let mut cmd = context.run();
@@ -4980,7 +4984,7 @@ fn run_pep723_script_preview_features() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn offline_env_false_overrides_config() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -5009,7 +5013,7 @@ fn offline_env_false_overrides_config() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn system_certs_cli_aliases_override_env() {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -5077,7 +5081,7 @@ fn system_certs_env_overrides_native_tls(native_tls: &str) {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn system_certs_config_aliases() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -5145,7 +5149,7 @@ fn system_certs_config_aliases() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn upgrade_pip_cli_config_interaction() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -5335,7 +5339,7 @@ fn upgrade_pip_cli_config_interaction() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn upgrade_project_cli_config_interaction() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -5534,7 +5538,7 @@ fn upgrade_project_cli_config_interaction() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn build_isolation_override() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
 
     let baseline = capture_uv_snapshot!(
         context.filters(),
@@ -5613,7 +5617,7 @@ fn build_isolation_override() -> anyhow::Result<()> {
     ignore = "Configuration tests are not yet supported on Windows"
 )]
 fn no_cache_env_override() -> anyhow::Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
     context.temp_dir.child("requirements.in").write_str("")?;
     context
         .temp_dir

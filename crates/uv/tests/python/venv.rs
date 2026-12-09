@@ -400,7 +400,7 @@ async fn create_venv_project_environment_lock() -> Result<()> {
     uv_snapshot!(context.filters(), context.venv()
         .env(EnvVars::UV_PROJECT_ENVIRONMENT, "foo")
         .env(EnvVars::RUST_LOG, "warn")
-        .env(EnvVars::UV_LOCK_TIMEOUT, "1"), @"
+        .env(EnvVars::UV_LOCK_TIMEOUT, "0"), @"
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
@@ -452,7 +452,7 @@ async fn create_venv_project_environment_lock_symlink() -> Result<()> {
         .arg(project_link.path())
         .env(EnvVars::UV_PROJECT_ENVIRONMENT, "foo")
         .env(EnvVars::RUST_LOG, "warn")
-        .env(EnvVars::UV_LOCK_TIMEOUT, "1"), @"
+        .env(EnvVars::UV_LOCK_TIMEOUT, "0"), @"
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
