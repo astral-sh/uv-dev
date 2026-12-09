@@ -127,16 +127,11 @@ async fn uninstall_tool(
         .cloned()
         .collect::<Vec<_>>();
 
-    // Remove the tool itself.
-    tools.remove_environment(name)?;
-    if entrypoints.is_empty() {
-        writeln!(printer.stderr(), "Removed environment for `{name}`")?;
-    }
-
     #[cfg(windows)]
     let itself = std::env::current_exe().ok();
 
-    // Remove the tool's entrypoints.
+    // On Windows, a retry needs the original scripts to identify any remaining
+    // launchers. Keep the environment intact until they have all been removed.
     for entrypoint in &entrypoints {
         debug!(
             "Removing executable: {}",
@@ -165,5 +160,9 @@ async fn uninstall_tool(
         }
     }
 
+    tools.remove_environment(name)?;
+    if entrypoints.is_empty() {
+        writeln!(printer.stderr(), "Removed environment for `{name}`")?;
+    }
     Ok(entrypoints)
 }

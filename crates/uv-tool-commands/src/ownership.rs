@@ -47,7 +47,13 @@ pub(super) fn owned_launchers(
 }
 
 fn belongs_to(environment: &Path, launcher: &Path) -> io::Result<bool> {
-    let metadata = match fs_err::symlink_metadata(launcher) {
+    #[cfg(unix)]
+    let metadata = fs_err::symlink_metadata(launcher);
+    // A Windows launcher may have been copied through a destination symlink.
+    // Compare the file it points to, but only remove the recorded path.
+    #[cfg(windows)]
+    let metadata = fs_err::metadata(launcher);
+    let metadata = match metadata {
         Ok(metadata) => metadata,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(err) => return Err(err),
