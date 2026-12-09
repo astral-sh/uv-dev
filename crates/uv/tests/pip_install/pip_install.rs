@@ -880,6 +880,8 @@ fn invalid_pyproject_toml_option_schema() -> Result<()> {
 #[test]
 fn pyproject_toml_unknown_setting() -> Result<()> {
     let context = uv_test::test_context!("3.12");
+    // With no project metadata, setuptools infers the package name from this directory.
+    context.temp_dir.child("cache").create_dir_all()?;
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
     pyproject_toml.write_str(indoc! {r#"
         [tool.uv]

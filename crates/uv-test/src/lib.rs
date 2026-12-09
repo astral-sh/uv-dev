@@ -168,9 +168,7 @@ impl TestContext {
     ///
     /// This is called by the `test_context!` macro.
     pub fn new_with_bin(python_version: &str, uv_bin: PathBuf) -> Self {
-        let new = Self::new_with_versions_and_bin(&[python_version], uv_bin);
-        new.create_venv();
-        new
+        Self::new(&[python_version], uv_bin, true)
     }
 
     /// Set the cache directory for all commands and update its snapshot filters.
@@ -951,6 +949,10 @@ impl TestContext {
     ///
     /// This is called by the `test_context_with_versions!` macro.
     pub fn new_with_versions_and_bin(python_versions: &[&str], uv_bin: PathBuf) -> Self {
+        Self::new(python_versions, uv_bin, false)
+    }
+
+    fn new(python_versions: &[&str], uv_bin: PathBuf, create_venv: bool) -> Self {
         let bucket = Self::test_bucket_dir();
         fs_err::create_dir_all(&bucket).expect("Failed to create test bucket");
 
@@ -1008,11 +1010,18 @@ impl TestContext {
             .expect("CARGO_MANIFEST_DIR should be doubly nested in workspace")
             .to_path_buf();
 
+        // Let fixture creation reuse the interpreter probe in this test's cache. Without
+        // a fixture venv, keep discovery separate so the first command sees a cold cache.
+        let discovery_cache = if create_venv {
+            cache_dir.to_path_buf()
+        } else {
+            temp_dir.join("cache")
+        };
         let python_versions: Vec<_> = python_versions
             .iter()
             .map(|version| PythonVersion::from_str(version).unwrap())
             .zip(
-                python_installations_for_versions(&temp_dir, python_versions)
+                python_installations_for_versions(discovery_cache, python_versions)
                     .expect("Failed to find test Python versions"),
             )
             .collect();
@@ -1206,7 +1215,7 @@ impl TestContext {
             ));
         }
 
-        Self {
+        let context = Self {
             root: ChildPath::new(root.path()),
             temp_dir,
             cache_dir,
@@ -1232,7 +1241,11 @@ impl TestContext {
             )],
             _root: root,
             _extra_tempdirs: vec![],
+        };
+        if create_venv {
+            context.create_venv();
         }
+        context
     }
 
     /// Create a uv command for testing.
@@ -2262,7 +2275,7 @@ pub fn python_path_with_versions(
     python_versions: &[&str],
 ) -> anyhow::Result<OsString> {
     Ok(env::join_paths(
-        python_installations_for_versions(temp_dir, python_versions)?
+        python_installations_for_versions(temp_dir.join("cache"), python_versions)?
             .into_iter()
             .map(|path| path.parent().unwrap().to_path_buf()),
     )?)
@@ -2272,10 +2285,10 @@ pub fn python_path_with_versions(
 ///
 /// Generally this should be used with `UV_PYTHON_SEARCH_PATH`.
 fn python_installations_for_versions(
-    temp_dir: &ChildPath,
+    cache_dir: PathBuf,
     python_versions: &[&str],
 ) -> anyhow::Result<Vec<PathBuf>> {
-    let cache = Cache::from_path(temp_dir.child("cache").to_path_buf())
+    let cache = Cache::from_path(cache_dir)
         .init_no_wait()?
         .expect("No cache contention when setting up Python in tests");
     let _preview = uv_preview::test::with_features(&[]);
