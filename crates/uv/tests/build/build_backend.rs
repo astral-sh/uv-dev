@@ -613,6 +613,41 @@ fn build_sdist_with_hard_link() -> Result<()> {
     Ok(())
 }
 
+/// A hard link to a missing member is an invalid sdist even when the legacy
+/// tar reader reports it as a filesystem lookup failure.
+#[test]
+fn sdist_missing_hard_link_target() {
+    let context = uv_test::test_context!("3.12");
+    let sdist = context.temp_dir.child("foo-1.0.0.tar.gz");
+    context
+        .python_command()
+        .arg("-c")
+        .arg(indoc! {r#"
+            import sys
+            import tarfile
+
+            with tarfile.open(sys.argv[1], "w:gz") as archive:
+                link = tarfile.TarInfo("link")
+                link.type = tarfile.LNKTYPE
+                link.linkname = "missing"
+                archive.addfile(link)
+        "#})
+        .arg(sdist.path())
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--offline")
+        .arg(sdist.path())
+        .env(EnvVars::UV_LEGACY_TAR_BACKEND, "1"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `foo @ file://[TEMP_DIR]/foo-1.0.0.tar.gz`
+      cause: Failed to extract archive: foo @ file://[TEMP_DIR]/foo-1.0.0.tar.gz
+      cause: Hard link `link` points to missing archive member `missing`
+    ");
+}
+
 /// Python's `tarfile` omits the NUL terminator when a group name fills the 32-byte header field.
 ///
 /// See <https://github.com/astral-sh/uv/issues/22510>.

@@ -10,7 +10,7 @@ use crate::validate_archive_member_name;
 #[derive(DebugNoInline, thiserror::Error)]
 pub enum Error {
     #[error("I/O operation failed during extraction")]
-    Io(#[source] std::io::Error),
+    Io(#[from] io::Error),
     #[error("Invalid zip file structure")]
     AsyncZip(#[source] async_zip::error::ZipError),
     #[error("Invalid tar file")]
@@ -25,6 +25,8 @@ pub enum Error {
         #[from]
         ExtractError<tar_codec::DecodeError>,
     ),
+    #[error("Hard link `{}` points to missing archive member `{}`", path.display(), target.display())]
+    MissingHardLinkTarget { path: PathBuf, target: PathBuf },
     #[error(transparent)]
     DirectoryHash(#[from] DirhashError),
     #[error(
@@ -186,6 +188,7 @@ impl Error {
                 | DirhashError::FileDirectoryConflict { .. }
                 | DirhashError::SymlinkCycle { .. },
             )
+            | Self::MissingHardLinkTarget { .. }
             | Self::NonSingularArchive(_)
             | Self::EmptyArchive
             | Self::LocalHeaderNotUtf8 { .. }
