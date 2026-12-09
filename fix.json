@@ -1,0 +1,9 @@
+{
+  "outcome": "fixed",
+  "summary": "uv silently discarded Python version markers when whitespace followed `.*` inside the quoted value. The shared version parser now accepts trailing ASCII whitespace after the wildcard while still rejecting other suffixes. The updated compile and lock regressions verify that the marker excludes dependencies and rejects conflicting environments, and the sync test confirms that a generated lockfile retains the restriction when read by frozen sync.",
+  "validation": [
+    "Six focused debug-profile integration tests passed across pip compile, lock, and sync, including the frozen lockfile round trip.",
+    "`cargo +stable fmt --all -- --check` and `git diff --check` passed."
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3400"
+}
