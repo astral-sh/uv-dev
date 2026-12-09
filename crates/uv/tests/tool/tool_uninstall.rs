@@ -319,8 +319,8 @@ fn tool_uninstall_replaced_launcher() -> Result<()> {
     Ok(())
 }
 
-/// An older Windows installation may have copied a launcher through a symlink
-/// to an identical command in another directory. Uninstall must remove just the link.
+/// Older Windows installations can copy through symlinks. Uninstalling one
+/// link must leave the shared file and the other link in its directory intact.
 #[cfg(windows)]
 #[test]
 fn tool_uninstall_linked_copy() -> Result<()> {
@@ -334,6 +334,10 @@ fn tool_uninstall_linked_copy() -> Result<()> {
         .files(&[("second-1.0.data/scripts/fmt", "shared script")])
         .build();
     wheels.child(filename).write_binary(&wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"third".parse()?, &"1.0".parse()?)
+        .files(&[("third-1.0.data/scripts/format", "shared script")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
     context
         .tool_install()
         .args(["--no-index", "--find-links", "wheels", "first"])
@@ -342,6 +346,12 @@ fn tool_uninstall_linked_copy() -> Result<()> {
     context
         .tool_install()
         .args(["--no-index", "--find-links", "wheels", "second"])
+        .env(EnvVars::UV_TOOL_BIN_DIR, context.temp_dir.join("alternate"))
+        .assert()
+        .success();
+    context
+        .tool_install()
+        .args(["--no-index", "--find-links", "wheels", "third"])
         .env(EnvVars::UV_TOOL_BIN_DIR, context.temp_dir.join("alternate"))
         .assert()
         .success();
@@ -355,12 +365,18 @@ fn tool_uninstall_linked_copy() -> Result<()> {
         }
         return Err(error.into());
     }
+    let other = context.temp_dir.join("alternate/format");
+    fs_err::remove_file(&other)?;
+    fs_err::os::windows::fs::symlink_file(&copy, &other)?;
     uv_snapshot!(context.filters(), context.tool_uninstall().arg("second"), @"
     exit_code: 0 (success)
     ----- stderr -----
     Uninstalled 1 executable: fmt
     ");
     assert!(!launcher.is_symlink());
+    assert_eq!(fs_err::read_to_string(&other)?, "shared script");
+    context.tool_uninstall().arg("third").assert().success();
+    assert!(!other.is_symlink());
     assert_eq!(fs_err::read_to_string(&copy)?, "shared script");
     context.tool_uninstall().arg("first").assert().success();
     assert!(!copy.exists());
