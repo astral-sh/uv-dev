@@ -12,6 +12,8 @@ use uv_tool::{InstalledTools, Tool, ToolEntrypoint};
 use uv_command_support::ExitStatus;
 use uv_command_support::Printer;
 
+use crate::ownership::{Receipts, owned_launchers};
+
 /// Uninstall a tool.
 pub async fn uninstall(name: Vec<PackageName>, printer: Printer) -> Result<ExitStatus> {
     let installed_tools = InstalledTools::from_settings()?.init()?;
@@ -47,73 +49,36 @@ async fn do_uninstall(
     names: Vec<PackageName>,
     printer: Printer,
 ) -> Result<()> {
-    let mut dangling = false;
-    let mut entrypoints = if names.is_empty() {
-        let mut entrypoints = vec![];
-        for (name, receipt) in installed_tools.tools()? {
-            let Ok(receipt) = receipt else {
-                // If the tool is not installed properly, attempt to remove the environment anyway.
-                match installed_tools.remove_environment(&name) {
-                    Ok(()) => {
-                        dangling = true;
-                        writeln!(
-                            printer.stderr(),
-                            "Removed dangling environment for `{name}`"
-                        )?;
-                        continue;
-                    }
-                    Err(err)
-                        if err
-                            .as_io_error()
-                            .is_some_and(|err| err.kind() == std::io::ErrorKind::NotFound) =>
-                    {
-                        bail!("`{name}` is not installed");
-                    }
-                    Err(err) => {
-                        return Err(err.into());
-                    }
-                }
-            };
-
-            entrypoints.extend(uninstall_tool(&name, &receipt, installed_tools).await?);
+    let mut entrypoints = Vec::new();
+    if names.is_empty() {
+        let tools = installed_tools.tools()?;
+        if tools.is_empty() {
+            writeln!(printer.stderr(), "Nothing to uninstall")?;
+            return Ok(());
         }
-        entrypoints
+        let mut remaining = tools.into_iter();
+        while let Some((name, receipt)) = remaining.next() {
+            entrypoints.extend(
+                uninstall_tool(
+                    &name,
+                    receipt.ok(),
+                    installed_tools,
+                    Some(remaining.as_slice()),
+                    printer,
+                )
+                .await?,
+            );
+        }
     } else {
-        let mut entrypoints = vec![];
         for name in names {
-            let Some(receipt) = installed_tools.get_tool_receipt(&name)? else {
-                // If the tool is not installed properly, attempt to remove the environment anyway.
-                match installed_tools.remove_environment(&name) {
-                    Ok(()) => {
-                        dangling = true;
-                        writeln!(
-                            printer.stderr(),
-                            "Removed dangling environment for `{name}`"
-                        )?;
-                        continue;
-                    }
-                    Err(uv_tool::Error::VirtualEnvError(uv_virtualenv::Error::Io(err)))
-                        if err.kind() == std::io::ErrorKind::NotFound =>
-                    {
-                        bail!("`{name}` is not installed");
-                    }
-                    Err(err) => {
-                        return Err(err.into());
-                    }
-                }
-            };
-
-            entrypoints.extend(uninstall_tool(&name, &receipt, installed_tools).await?);
+            let receipt = installed_tools.get_tool_receipt(&name)?;
+            entrypoints
+                .extend(uninstall_tool(&name, receipt, installed_tools, None, printer).await?);
         }
-        entrypoints
-    };
+    }
     entrypoints.sort_unstable_by(|a, b| a.name.cmp(&b.name));
 
     if entrypoints.is_empty() {
-        // If we removed at least one dangling environment, there's no need to summarize.
-        if !dangling {
-            writeln!(printer.stderr(), "Nothing to uninstall")?;
-        }
         return Ok(());
     }
 
@@ -134,18 +99,52 @@ async fn do_uninstall(
 /// Uninstall a tool.
 async fn uninstall_tool(
     name: &PackageName,
-    receipt: &Tool,
+    receipt: Option<Tool>,
     tools: &InstalledTools,
+    remaining: Option<&Receipts>,
+    printer: Printer,
 ) -> Result<Vec<ToolEntrypoint>> {
-    // Remove the tool itself.
-    tools.remove_environment(name)?;
+    let Some(receipt) = receipt else {
+        // Without a receipt we can remove the environment but cannot identify its exports.
+        match tools.remove_environment(name) {
+            Ok(()) => writeln!(
+                printer.stderr(),
+                "Removed dangling environment for `{name}`"
+            )?,
+            Err(err)
+                if err
+                    .as_io_error()
+                    .is_some_and(|err| err.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                bail!("`{name}` is not installed");
+            }
+            Err(err) => return Err(err.into()),
+        }
+        return Ok(Vec::new());
+    };
+
+    let mut owned = owned_launchers(
+        tools,
+        name,
+        receipt
+            .entrypoints()
+            .iter()
+            .map(|entry| entry.install_path.clone()),
+        remaining,
+    )?;
+    let entrypoints = receipt
+        .entrypoints()
+        .iter()
+        .filter(|entry| owned.remove(&entry.install_path))
+        .cloned()
+        .collect::<Vec<_>>();
 
     #[cfg(windows)]
     let itself = std::env::current_exe().ok();
 
-    // Remove the tool's entrypoints.
-    let entrypoints = receipt.entrypoints();
-    for entrypoint in entrypoints {
+    // On Windows, a retry needs the original scripts to identify any remaining
+    // launchers. Keep the environment intact until they have all been removed.
+    for entrypoint in &entrypoints {
         debug!(
             "Removing executable: {}",
             entrypoint.install_path.user_display()
@@ -173,5 +172,9 @@ async fn uninstall_tool(
         }
     }
 
-    Ok(entrypoints.to_vec())
+    tools.remove_environment(name)?;
+    if entrypoints.is_empty() {
+        writeln!(printer.stderr(), "Removed environment for `{name}`")?;
+    }
+    Ok(entrypoints)
 }
