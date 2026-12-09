@@ -32,18 +32,31 @@ pub(super) fn owned_launchers(
             }
             let Ok(receipt) = receipt else { continue };
             for entry in receipt.entrypoints() {
-                let same_file = |path: &PathBuf| {
-                    uv_fs::is_same_file_allow_missing(path, &entry.install_path) == Some(true)
-                };
-                if owned.iter().any(same_file)
+                let shared = |path: &PathBuf| same_launcher(path, &entry.install_path);
+                if owned.iter().any(shared)
                     && belongs_to(&tools.tool_dir(&other), &entry.install_path)?
                 {
-                    owned.retain(|path| !same_file(path));
+                    owned.retain(|path| !shared(path));
                 }
             }
         }
     }
     Ok(owned)
+}
+
+/// A link in another executable directory can point to the same copy. Unlinking
+/// it only affects that directory entry, even if the contents match both tools.
+#[cfg(windows)]
+fn same_launcher(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    let Some((left_parent, right_parent)) = left.parent().zip(right.parent()) else {
+        return false;
+    };
+    uv_fs::is_same_file_allow_missing(left_parent, right_parent) == Some(true)
+        && uv_fs::is_same_file_allow_missing(left, right) == Some(true)
+        && left.is_symlink() == right.is_symlink()
 }
 
 fn belongs_to(environment: &Path, launcher: &Path) -> io::Result<bool> {
