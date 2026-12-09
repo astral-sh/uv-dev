@@ -22,31 +22,57 @@ pub(super) fn owned_launchers(
         }
     }
 
-    // Windows exports copies. If two tools with matching receipts ship identical
-    // binaries, neither can safely remove the shared command while both are installed.
     #[cfg(windows)]
     if !owned.is_empty() {
-        for (other, receipt) in tools.tools()? {
-            if other == *name {
-                continue;
-            }
-            let Ok(receipt) = receipt else { continue };
-            for entry in receipt.entrypoints() {
-                let shared = |path: &PathBuf| same_launcher(path, &entry.install_path);
-                if owned.iter().any(shared)
-                    && belongs_to(&tools.tool_dir(&other), &entry.install_path)?
-                {
-                    owned.retain(|path| !shared(path));
-                }
-            }
-        }
+        exclude_shared_launchers(tools, name, &mut owned)?;
     }
     Ok(owned)
 }
 
-/// Two receipts compete for a launcher only if they name the same directory entry.
+/// Two tools can ship identical Windows binaries. Don't unlink a command
+/// if another installed tool can still claim it.
 #[cfg(windows)]
-fn same_launcher(left: &Path, right: &Path) -> bool {
+fn exclude_shared_launchers(
+    tools: &InstalledTools,
+    name: &PackageName,
+    owned: &mut BTreeSet<PathBuf>,
+) -> anyhow::Result<()> {
+    for (other, receipt) in tools.tools()? {
+        if other == *name {
+            continue;
+        }
+        let Ok(receipt) = receipt else { continue };
+        for entry in receipt.entrypoints() {
+            let shared = owned.iter().any(|path| {
+                uv_fs::is_same_file_allow_missing(path, &entry.install_path) == Some(true)
+            });
+            if !shared || !belongs_to(&tools.tool_dir(&other), &entry.install_path)? {
+                continue;
+            }
+
+            // A copy installed through a symlink needs both the link and
+            // its target. Unlinking an independent alias is still safe.
+            let mut launcher = entry.install_path.clone();
+            loop {
+                owned.retain(|path| !same_directory_entry(path, &launcher));
+                if owned.is_empty() {
+                    return Ok(());
+                }
+                if !launcher.is_symlink() {
+                    break;
+                }
+                let target = fs_err::read_link(&launcher)?;
+                launcher.pop();
+                launcher.push(target);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// File identity alone cannot distinguish two links to the same file.
+#[cfg(windows)]
+fn same_directory_entry(left: &Path, right: &Path) -> bool {
     if left == right {
         return true;
     }
