@@ -27,8 +27,8 @@ pub enum Error {
         #[from]
         ExtractError<tar_codec::DecodeError>,
     ),
-    #[error("Hard link `{}` points to missing archive member `{}`", path.display(), target.display())]
-    MissingHardLinkTarget { path: PathBuf, target: PathBuf },
+    #[error("Hard link `{}` does not point to a previously extracted file: `{}`", path.display(), target.display())]
+    InvalidHardLinkTarget { path: PathBuf, target: PathBuf },
     #[error(transparent)]
     DirectoryHash(#[from] DirhashError),
     #[error(
@@ -190,7 +190,7 @@ impl Error {
                 | DirhashError::FileDirectoryConflict { .. }
                 | DirhashError::SymlinkCycle { .. },
             )
-            | Self::MissingHardLinkTarget { .. }
+            | Self::InvalidHardLinkTarget { .. }
             | Self::NonSingularArchive(_)
             | Self::EmptyArchive
             | Self::LocalHeaderNotUtf8 { .. }

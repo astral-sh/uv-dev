@@ -867,14 +867,16 @@ async fn untar_in_tokio_tar(
 
         let unpacked_at = match file.unpack_in_raw(&dst, &mut memo).await {
             Ok(path) => path,
-            // A tar hard link must point to a previously extracted member.
-            // `tokio-tar` reports a missing target as a filesystem lookup error.
+            // A directory is an invalid hard-link target, but the OS can report
+            // the same permission error as for a protected regular file.
             Err(error)
                 if entry_type.is_hard_link()
-                    && error.kind() == io::ErrorKind::NotFound
-                    && let Some(target) = file.link_name()? =>
+                    && let Some(target) = file.link_name()?
+                    && (error.kind() == io::ErrorKind::NotFound
+                        || (error.kind() == io::ErrorKind::PermissionDenied
+                            && dst.join(&target).is_dir())) =>
             {
-                return Err(Error::MissingHardLinkTarget {
+                return Err(Error::InvalidHardLinkTarget {
                     path: file.path()?.into_owned(),
                     target: target.into_owned(),
                 });
