@@ -33,6 +33,8 @@ use crate::{InstallationStrategy, SitePackages};
 /// A failure while determining which distributions to install.
 #[derive(Debug, thiserror::Error)]
 pub enum PlanError {
+    #[error("Cannot use the installed version of `{0}` selected during resolution")]
+    InstalledPackageChanged(PackageName),
     #[error(transparent)]
     IncompatibleWheel(#[from] Box<IncompatibleWheelError>),
     #[error("A Git path dependency is incompatible with the current platform: {}", .0.user_display())]
@@ -52,6 +54,11 @@ pub enum PlanError {
 impl uv_errors::Hinted for PlanError {
     fn hints(&self) -> uv_errors::Hints<'_> {
         match self {
+            Self::InstalledPackageChanged(name) => {
+                let mut hints = uv_errors::Hints::none();
+                hints.push(format!("Retry with `--reinstall-package {name}`"));
+                hints
+            }
             Self::IncompatibleWheel(error) => error.hints(),
             Self::Distribution(error) => error.hints(),
             Self::IncompatibleGitPath(_)
@@ -330,17 +337,6 @@ impl<'a> Planner<'a> {
         let mut reinstalls = vec![];
         let mut extraneous = vec![];
 
-        // TODO(charlie): There are a few assumptions here that are hard to spot:
-        //
-        // 1. Apparently, we never return direct URL distributions as [`ResolvedDist::Installed`].
-        //    If you trace the resolver, we only ever return [`ResolvedDist::Installed`] if you go
-        //    through the [`CandidateSelector`], and we only go through the [`CandidateSelector`]
-        //    for registry distributions.
-        //
-        // 2. We expect any distribution returned as [`ResolvedDist::Installed`] to hit the
-        //    "Requirement already installed" path (hence the `unreachable!`) a few lines below it.
-        //    So, e.g., if a package is marked as `--reinstall`, we _expect_ that it's not passed in
-        //    as [`ResolvedDist::Installed`] here.
         for dist in self.resolution.distributions() {
             if let ResolvedDist::Installable { dist, .. } = dist
                 && let Dist::Built(built) = dist.as_ref()
@@ -426,7 +422,9 @@ impl<'a> Planner<'a> {
             }
 
             let ResolvedDist::Installable { dist, .. } = dist else {
-                unreachable!("Installed distribution could not be found in site-packages: {dist}");
+                // A non-isolated build can remove a package the resolver selected
+                // from the environment. That selection has no artifact to install.
+                return Err(PlanError::InstalledPackageChanged(dist.name().clone()));
             };
 
             // Validate direct URL wheel tags even when refreshing the cache.

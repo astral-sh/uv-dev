@@ -430,17 +430,14 @@ async fn upgrade_tool(
         (resolution.into(), None, HashStrategy::default())
     };
 
-    let (environment, installed) = if let Some(interpreter) = requested_interpreter {
+    let environment = if let Some(interpreter) = requested_interpreter {
         transaction = ToolTransaction::replace(&tool_dir)?;
-        let environment = installed_tools.create_environment(name, interpreter.clone())?;
-        let installed = SitePackages::from_environment(&environment)?;
-        (environment, installed)
+        installed_tools.create_environment(name, interpreter.clone())?
     } else {
-        (environment.into_environment(), installed)
+        environment.into_environment()
     };
     let plan = EnvironmentPlan::new(
         &environment,
-        installed,
         &resolution,
         hash_strategy,
         (&settings).into(),

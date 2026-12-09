@@ -2542,8 +2542,8 @@ fn tool_upgrade_dependency_loses_executable() -> Result<()> {
     Ok(())
 }
 
-/// A shared build changes the environment during resolution and both installation
-/// phases rename commands. A late metadata error must undo all three changes.
+/// A shared build removes a runtime dependency during resolution. Both a
+/// rollback after publishing launchers and a successful retry must restore it.
 #[test]
 fn tool_upgrade_shared_build_metadata_failure() -> Result<()> {
     let context = uv_test::test_context!("3.12")
@@ -2565,20 +2565,29 @@ fn tool_upgrade_shared_build_metadata_failure() -> Result<()> {
     project.child("backend.py").write_str(indoc! {r#"
         import shutil
         import sys
+        import sysconfig
         from pathlib import Path
 
         def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
             project = Path(__file__).parent
             wheel = max((project.parent / "wheels").glob("formatter-*.whl"))
             if Path(sys.prefix, "uv-receipt.toml").is_file():
-                Path(sys.prefix, "modified-by-build").touch()
+                site = Path(sysconfig.get_path("purelib"))
+                shutil.rmtree(site / "runtime")
+                shutil.rmtree(site / "runtime-1.0.dist-info")
                 (project / "hook-ran").touch()
             shutil.copyfile(wheel, Path(wheel_directory) / wheel.name)
             return wheel.name
     "#})?;
+    let (filename, wheel) = WheelBuilder::new(&"runtime".parse()?, &"1.0".parse()?).build();
+    wheels.child(filename).write_binary(&wheel)?;
     let (filename, wheel) = WheelBuilder::new(&"formatter".parse()?, &"1.0".parse()?)
+        .requires(&["runtime".parse()?])
         .files(&[
-            ("formatter/old.py", "def main(): print('v1')\n"),
+            (
+                "formatter/old.py",
+                "import runtime\ndef main(): print('v1')\n",
+            ),
             (
                 "formatter-1.0.dist-info/entry_points.txt",
                 "[console_scripts]\nformatter = formatter.old:main\n",
@@ -2598,6 +2607,9 @@ fn tool_upgrade_shared_build_metadata_failure() -> Result<()> {
             "wheels",
             "--with-executables-from",
             "extra",
+            // Resolve from the wheel even after the hook removes the installed metadata.
+            "--with",
+            "./wheels/runtime-1.0-py3-none-any.whl",
             "formatter @ ./project",
         ])
         .assert()
@@ -2605,7 +2617,17 @@ fn tool_upgrade_shared_build_metadata_failure() -> Result<()> {
     let receipt = context.read("tools/formatter/uv-receipt.toml");
 
     let (filename, wheel) = WheelBuilder::new(&"formatter".parse()?, &"2.0".parse()?)
-        .files(&[("formatter-2.0.data/scripts/fmt", "renamed script")])
+        .requires(&["runtime".parse()?])
+        .files(&[
+            (
+                "formatter/new.py",
+                "import runtime\ndef main(): print('v2')\n",
+            ),
+            (
+                "formatter-2.0.dist-info/entry_points.txt",
+                "[console_scripts]\nfmt = formatter.new:main\n",
+            ),
+        ])
         .build();
     wheels.child(filename).write_binary(&wheel)?;
     let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"2.0".parse()?)
@@ -2629,16 +2651,13 @@ fn tool_upgrade_shared_build_metadata_failure() -> Result<()> {
       cause: failed to remove file `[TEMP_DIR]/tools/formatter/uv.lock`: [OS ERROR]
     ");
     project.child("hook-ran").assert(predicate::path::exists());
-    context
-        .temp_dir
-        .child("tools/formatter/modified-by-build")
-        .assert(predicate::path::missing());
+    let renamed = bin.child(format!("fmt{}", std::env::consts::EXE_SUFFIX));
     assert!(
         fs_err::symlink_metadata(bin.child("new"))
             .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
     );
     assert!(
-        fs_err::symlink_metadata(bin.child("fmt"))
+        fs_err::symlink_metadata(&renamed)
             .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
     );
     bin.child("old").assert("old script");
@@ -2651,7 +2670,90 @@ fn tool_upgrade_shared_build_metadata_failure() -> Result<()> {
     fs_err::remove_dir(&lock)?;
     context.tool_upgrade().args(upgrade).assert().success();
     bin.child("new").assert("new script");
-    bin.child("fmt").assert("renamed script");
+    uv_snapshot!(context.filters(), Command::new(renamed.path()), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    v2
+    ");
+    Ok(())
+}
+
+/// Resolution reuses the pinned, installed tool before building its dependency.
+/// If the build removes the tool, there is no wheel for it in the resolution.
+#[test]
+fn tool_upgrade_shared_build_removes_resolved_package() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheels = context.temp_dir.child("wheels");
+    let (filename, wheel) = WheelBuilder::new(&"app".parse()?, &"1.0".parse()?)
+        .requires(&["extra".parse()?])
+        .entry_points(&["app".to_string()])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"1.0".parse()?).build();
+    wheels.child(filename).write_binary(&wheel)?;
+    context
+        .tool_install()
+        .args(["--no-index", "--find-links", "wheels", "app==1.0"])
+        .assert()
+        .success();
+
+    let source = context.temp_dir.child("extra-2.0");
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"2.0".parse()?).build();
+    source.child(filename).write_binary(&wheel)?;
+    source.child("pyproject.toml").write_str(indoc! {r#"
+        [build-system]
+        requires = []
+        build-backend = "backend"
+        backend-path = ["."]
+    "#})?;
+    source.child("backend.py").write_str(indoc! {r#"
+        import shutil
+        import sys
+        import sysconfig
+        from pathlib import Path
+
+        def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
+            if Path(sys.prefix, "uv-receipt.toml").is_file():
+                site = Path(sysconfig.get_path("purelib"))
+                shutil.rmtree(site / "app")
+                shutil.rmtree(site / "app-1.0.dist-info")
+            wheel = next(Path(__file__).parent.glob("extra-*.whl"))
+            shutil.copyfile(wheel, Path(wheel_directory) / wheel.name)
+            return wheel.name
+    "#})?;
+    context
+        .python_command()
+        .args([
+            "-m",
+            "tarfile",
+            "-c",
+            "wheels/extra-2.0.tar.gz",
+            "extra-2.0",
+        ])
+        .assert()
+        .success();
+
+    let upgrade = ["--no-cache", "--no-build-isolation", "app"];
+    uv_snapshot!(context.filters(), context.tool_upgrade().args(upgrade), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to upgrade app
+      cause: Failed to determine installation plan
+      cause: Cannot use the installed version of `app` selected during resolution
+
+    hint: Retry with `--reinstall-package app`
+    ");
+    let command = context
+        .temp_dir
+        .join(format!("bin/app{}", std::env::consts::EXE_SUFFIX));
+    Command::new(&command).assert().success();
+    context
+        .tool_upgrade()
+        .args(upgrade)
+        .args(["--reinstall-package", "app"])
+        .assert()
+        .success();
+    Command::new(command).assert().success();
     Ok(())
 }
 

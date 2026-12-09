@@ -829,13 +829,8 @@ pub async fn install(
         transaction = ToolTransaction::replace(&tool_dir)?;
         installed_tools.create_environment(package_name, interpreter)?
     };
-    let installed = match installed {
-        Some(installed) => installed,
-        None => SitePackages::from_environment(&environment)?,
-    };
     let plan = EnvironmentPlan::new(
         &environment,
-        installed,
         &resolution,
         hash_strategy,
         (&settings).into(),

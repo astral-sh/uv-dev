@@ -19,7 +19,6 @@ use uv_client::BaseClientBuilder;
 use uv_distribution_types::{
     BuiltDist, Dist, Identifier, Node, Resolution, ResolvedDist, SourceDist,
 };
-use uv_installer::SitePackages;
 use uv_preview::Preview;
 use uv_python_interpreter::{Interpreter, PythonEnvironment, canonicalize_executable};
 use uv_settings::MalwareCheckSettings;
@@ -270,7 +269,6 @@ impl CachedEnvironment {
 
         let plan = EnvironmentPlan::new(
             &venv,
-            SitePackages::from_environment(&venv)?,
             resolution,
             hash_strategy,
             settings.into(),

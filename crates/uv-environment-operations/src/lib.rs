@@ -1771,7 +1771,6 @@ impl<'a> EnvironmentPlan<'a> {
     /// Determine which packages will change before modifying the environment.
     pub fn new(
         venv: &'a PythonEnvironment,
-        site_packages: SitePackages,
         resolution: &'a Resolution,
         hasher: HashStrategy,
         settings: InstallerSettingsRef<'a>,
@@ -1784,6 +1783,8 @@ impl<'a> EnvironmentPlan<'a> {
             settings.extra_build_dependencies.clone(),
         )
         .into_inner();
+        // Shared metadata hooks can change the environment during resolution.
+        let site_packages = SitePackages::from_environment(venv)?;
         let plan = InstallationPlan::build(
             resolution,
             site_packages,
