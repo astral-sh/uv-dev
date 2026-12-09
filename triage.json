@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 1816,
+        "title": "Enforce registry archive sizes",
+        "url": "https://github.com/astral-sh/uv-dev/pull/1816",
+        "state": "open",
+        "reason": "Exact match. Makes advertised sizes authoritative for ordinary indexes, flat indexes, and uv.lock; rejects mismatched wheel and source archives before cache publication, requires a matching measured size for cache reuse, and supports missing sizes."
+      },
+      {
+        "kind": "pull_request",
+        "number": 1815,
+        "title": "Warn on incorrect registry archive sizes",
+        "url": "https://github.com/astral-sh/uv-dev/pull/1815",
+        "state": "open",
+        "reason": "Warning-stage prerequisite for astral-sh/uv-dev#1816. Compares the same byte counts before cache publication and during cache reuse, but warns rather than rejecting registry mismatches."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21717,
+        "title": "Enforce archive sizes recorded in uv.lock",
+        "url": "https://github.com/astral-sh/uv/pull/21717",
+        "state": "open",
+        "reason": "Would enforce sizes during preparation and cache reuse for locked distributions while leaving ordinary index metadata advisory. Review identifies the inconsistency: the cache records measured bytes, whereas uv.lock stores the advertised size."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21609,
+        "title": "Validate archive sizes before reusing cached distributions",
+        "url": "https://github.com/astral-sh/uv/pull/21609",
+        "state": "merged",
+        "reason": "Fixes cache reuse for authoritative pylock.toml sizes, including registry and direct-URL distributions and wheels built from source. It does not make registry-advertised or uv.lock sizes authoritative."
+      }
+    ],
+    "search_scope": "Searched astral-sh/uv open and closed issues and open, closed, and merged pull requests using authenticated GitHub CLI queries and pull-list metadata when the search endpoint did not reliably return pull requests. Literal queries covered the title, archive size mismatch, advertised or missing sizes, flat indexes, uv.lock, and cached archives. Conceptual queries covered wheel and source distribution byte counts, Simple API and --find-links metadata, locked installs, and cache reuse. Separate cause and fix checks covered pylock.toml, HTTP Content-Length and truncated transfers, ZIP validation, and merged size checks. Inspected the proposed PR stack and its prerequisite. Ruled out astral-sh/uv-dev#2176, which uses advertised sizes to optimize wheel metadata range requests; astral-sh/uv#23332, which compares ZIP entry sizes inside a wheel; and astral-sh/uv#17943, which concerns an invalid HTTP HEAD response, not registry archive metadata."
+  },
+  "type": "duplicate",
+  "type_reason": "The open astral-sh/uv-dev#1816 was created on September 15, 2026, before astral-sh/uv#23666 was opened on December 9, 2026. It matches the entire request, including cache publication, cache reuse, and support for absent sizes. The earlier merged cache fix applies to authoritative pylock.toml sizes, not registry-advertised sizes, so it does not establish a regression here.",
+  "summary": "astral-sh/uv-dev#1816 is the exact match. astral-sh/uv-dev#1815 is its warning stage, astral-sh/uv#21717 is lockfile-only groundwork, and astral-sh/uv#21609 is the narrower merged pylock.toml cache check.",
+  "draft_response": "Please follow astral-sh/uv-dev#1816 for this change. uv currently treats registry sizes as advisory. The open PR covers rejecting mismatched wheel and source archives before caching them and checking their measured sizes before reuse, across ordinary indexes, flat indexes, and `uv.lock`. Archives without a declared size would still be supported. Enforcement builds on the warning phase proposed in astral-sh/uv-dev#1815."
+}
