@@ -357,7 +357,7 @@ fn tool_uninstall_linked_copy() -> Result<()> {
     Ok(())
 }
 
-/// Resolve aliases of the environment even when the script's subdirectory is gone.
+/// Resolve aliases of the environment even when the entire scripts directory is gone.
 #[cfg(unix)]
 #[test]
 fn tool_uninstall_dangling_launcher() -> Result<()> {
@@ -374,7 +374,7 @@ fn tool_uninstall_dangling_launcher() -> Result<()> {
         .env(EnvVars::UV_TOOL_DIR, context.temp_dir.join("work/../tools"))
         .assert()
         .success();
-    fs_err::remove_dir_all(context.temp_dir.join("tools/app/bin/nested"))?;
+    fs_err::remove_dir_all(context.temp_dir.join("tools/app/bin"))?;
     let alias = context.temp_dir.join("alias");
     fs_err::os::unix::fs::symlink(context.temp_dir.join("tools"), &alias)?;
 

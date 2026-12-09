@@ -76,7 +76,7 @@ fn belongs_to(environment: &Path, launcher: &Path) -> io::Result<bool> {
         // existing parent in case the directory is gone. Don't follow the script
         // itself, which may point into the cache.
         for parent in source.ancestors().skip(1) {
-            if parent == scripts {
+            if uv_fs::is_same_file_allow_missing(parent, &scripts) == Some(true) {
                 return Ok(true);
             }
             match fs_err::canonicalize(parent) {
