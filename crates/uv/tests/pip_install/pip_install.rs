@@ -745,6 +745,31 @@ fn missing_pyproject_toml() {
     );
 }
 
+/// On Windows, trying to read a directory as a file can look like a permission failure.
+#[test]
+fn workspace_member_pyproject_is_directory() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let project = context.temp_dir.child("demo");
+    project.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "demo"
+        version = "1.0"
+
+        [tool.uv.workspace]
+        members = ["member"]
+    "#})?;
+    project.child("member/pyproject.toml").create_dir_all()?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg("--offline").arg("demo @ ./demo"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `demo @ file://[TEMP_DIR]/demo`
+      cause: Expected a file at `[TEMP_DIR]/demo/member/pyproject.toml`, but found a directory
+    ");
+
+    Ok(())
+}
+
 #[test]
 fn missing_find_links() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_filtered_missing_file_error();

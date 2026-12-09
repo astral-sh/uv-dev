@@ -55,7 +55,8 @@ pub enum MetadataError {
 }
 
 impl MetadataError {
-    pub(crate) fn is_user_failure(&self) -> bool {
+    /// Whether the distribution metadata or workspace configuration is missing or invalid.
+    pub fn is_user_failure(&self) -> bool {
         match self {
             Self::Workspace(error) => error.is_user_failure(),
             Self::LoweringError(_, error) | Self::GroupLoweringError(_, _, error) => {

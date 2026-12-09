@@ -285,6 +285,7 @@ impl WorkspaceError {
         match self.as_ref() {
             WorkspaceErrorKind::MissingPyprojectToml
             | WorkspaceErrorKind::MissingPyprojectTomlMember(..)
+            | WorkspaceErrorKind::PyprojectTomlIsDirectory(_)
             | WorkspaceErrorKind::MissingProject(_)
             | WorkspaceErrorKind::MissingWorkspace(_)
             | WorkspaceErrorKind::NonWorkspace(_)
@@ -354,6 +355,8 @@ pub enum WorkspaceErrorKind {
     MissingPyprojectToml,
     #[error("Workspace member `{}` is missing a `pyproject.toml` (matches: `{}`)", _0.simplified_display(), _1)]
     MissingPyprojectTomlMember(PathBuf, String),
+    #[error("Expected a file at `{}`, but found a directory", _0.simplified_display())]
+    PyprojectTomlIsDirectory(PathBuf),
     #[error("No `project` table found in: {}", _0.simplified_display())]
     MissingProject(PathBuf),
     #[error("No workspace found for: {}", _0.simplified_display())]
@@ -1436,6 +1439,14 @@ impl Workspace {
                                     member_glob.to_string(),
                                 ),
                             ));
+                        }
+
+                        // Windows can report `PermissionDenied` when reading a directory.
+                        if pyproject_path.is_dir() {
+                            return Err(WorkspaceErrorKind::PyprojectTomlIsDirectory(
+                                pyproject_path,
+                            )
+                            .into());
                         }
 
                         return Err(err.into());
