@@ -326,7 +326,6 @@ impl Error {
             | Self::PkgInfo(_)
             | Self::MissingPyprojectToml
             | Self::PyprojectToml(_)
-            | Self::MetadataLowering(_)
             | Self::NotFound(_)
             | Self::RequiresPython(..)
             | Self::MismatchedHashes { .. }
@@ -338,8 +337,9 @@ impl Error {
             | Self::MissingExpectedHashes { .. }
             | Self::HashesNotSupportedSourceTree(_)
             | Self::HashesNotSupportedGit(_) => true,
-            Self::Extract(_, error) => !uv_extract::is_transport_error(error),
+            Self::Extract(_, error) => error.is_user_failure(),
             Self::Build(error) => error.is_user_failure(),
+            Self::MetadataLowering(error) => error.is_user_failure(),
             Self::InstallWheelError(error) => error.is_user_failure(),
             Self::Git(error) => error.is_user_failure(),
             Self::Reqwest(error) => error.is_user_failure(),
@@ -424,6 +424,28 @@ mod tests {
     use uv_distribution_filename::WheelFilename;
     use uv_platform_tags::{Arch, Os, Platform};
     use uv_python_types::PythonVariant;
+
+    #[test]
+    fn workspace_metadata_io_errors() {
+        use std::io::ErrorKind;
+
+        use crate::metadata::{LoweringError, MetadataError};
+
+        for (kind, expected) in [
+            (ErrorKind::PermissionDenied, false),
+            (ErrorKind::InvalidData, true),
+        ] {
+            let workspace = uv_workspace::WorkspaceError::from(std::io::Error::from(kind));
+            let direct = MetadataError::Workspace(workspace.clone());
+            let dependency = MetadataError::LoweringError(
+                "demo".parse().unwrap(),
+                Box::new(LoweringError::Workspace(workspace)),
+            );
+            for metadata in [direct, dependency] {
+                assert_eq!(Error::from(metadata).is_user_failure(), expected);
+            }
+        }
+    }
 
     #[test]
     fn built_wheel_error_formats_freethreaded_python() {

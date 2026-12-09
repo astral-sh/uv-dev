@@ -65,17 +65,16 @@ impl IsBuildBackendError for Error {
             | Self::InvalidPyprojectTomlSchema(_)
             | Self::InvalidBackendPath(_)
             | Self::BackendPathOutsideSourceTree(_)
-            | Self::CommandFailed(..)
             | Self::BuildBackend(_)
             | Self::MissingHeader(_)
             | Self::BuildScriptPath(_)
             | Self::CyclicBuildDependency(_)
-            | Self::UnmatchedRuntime(..)
-            | Self::Lowering(_) => true,
+            | Self::UnmatchedRuntime(..) => true,
+            Self::Lowering(error) => error.is_user_failure(),
             Self::RequirementsResolve(_, error) | Self::RequirementsInstall(_, error) => {
                 error.is_user_failure()
             }
-            Self::Io(_) | Self::Virtualenv(_) => false,
+            Self::Io(_) | Self::Virtualenv(_) | Self::CommandFailed(..) => false,
         }
     }
 
@@ -465,12 +464,14 @@ impl Error {
 #[cfg(test)]
 mod test {
     use std::assert_matches;
+    use std::io;
 
     use crate::{Error, PythonRunnerOutput};
     use indoc::indoc;
     use std::process::ExitStatus;
     use std::str::FromStr;
     use uv_configuration::BuildOutput;
+    use uv_distribution_types::IsBuildBackendError;
     use uv_errors::{ErrorWithHints, Hinted};
     use uv_normalize::PackageName;
     use uv_pep440::Version;
@@ -483,6 +484,12 @@ mod test {
             .replace("exit status: ", "exit code: ");
         let formatted = ErrorWithHints::new(formatted, err.hints()).to_string();
         anstream::adapter::strip_str(&formatted).to_string()
+    }
+
+    #[test]
+    fn backend_process_io_error() {
+        let error = Error::CommandFailed("python".into(), io::ErrorKind::WouldBlock.into());
+        assert!(!error.is_user_failure());
     }
 
     #[test]
@@ -673,5 +680,13 @@ mod test {
 
         hint: `distutils` was removed from the standard library in Python 3.12. Consider adding a constraint (like `pygraphviz >1.11`) to avoid building a version of `pygraphviz` that depends on `distutils`.
         ");
+    }
+
+    #[test]
+    fn build_requirement_workspace_io_error() {
+        let error = Error::Lowering(uv_distribution::MetadataError::Workspace(
+            io::Error::from(io::ErrorKind::PermissionDenied).into(),
+        ));
+        assert!(!error.is_user_failure());
     }
 }
