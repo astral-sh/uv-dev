@@ -19821,7 +19821,7 @@ fn project_build_hashes_add() -> Result<()> {
     let mut filters = context.filters();
     filters.extend(child.filters());
     uv_snapshot!(&filters, context.add().arg(child.temp_dir.path()).arg("--no-sync").arg("--no-cache"), @"
-    exit_code: 2 (failure)
+    exit_code: 1 (failure)
     ----- stderr -----
     warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
     error: Failed to resolve requirements from `build-system.requires`

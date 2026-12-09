@@ -209,7 +209,8 @@ pub async fn install(
                 preview,
                 lfs,
             )
-            .await?
+            .await
+            .map_err(UvError::from)?
             .pop()
             .unwrap();
 
@@ -402,7 +403,8 @@ pub async fn install(
                 preview,
                 lfs,
             )
-            .await?,
+            .await
+            .map_err(UvError::from)?,
         );
         requirements
     };
@@ -459,7 +461,8 @@ pub async fn install(
         preview,
         lfs,
     )
-    .await?;
+    .await
+    .map_err(UvError::from)?;
 
     // Resolve the excludes.
     let receipt_excludes = spec.excludes.clone();

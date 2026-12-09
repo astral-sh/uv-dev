@@ -1245,6 +1245,52 @@ async fn source_archive_read_timeout() {
     ");
 }
 
+/// The URL has no package name, so the fetch fails during name discovery.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn tool_install_unnamed_http_404() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(StatusCode::NOT_FOUND))
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context.tool_install()
+        .arg(format!("{}/source.tar.gz", server.uri())), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to fetch: http://[LOCALHOST]/source.tar.gz
+      cause: HTTP status client error (404 Not Found) for url (http://[LOCALHOST]/source.tar.gz)
+    ");
+}
+
+/// A timeout while discovering a package name can surface as an invalid archive.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn tool_install_unnamed_source_read_timeout() {
+    let context = uv_test::test_context!("3.12")
+        .with_tool_dirs()
+        .with_fast_http_retry();
+    let (server, _guard) = streaming_server(time_out_response);
+
+    uv_snapshot!(context.filters(), context
+        .tool_install()
+        .arg(format!("{server}/source.tar.gz"))
+        .env_remove(EnvVars::UV_LEGACY_TAR_BACKEND)
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to extract archive: http://[LOCALHOST]/source.tar.gz
+      cause: Invalid tar file
+      cause: at byte 0: failed to read tar data
+      cause: failed to read tar data
+      cause: error decoding response body
+      cause: request or response body error
+      cause: operation timed out
+    ");
+}
+
 /// The server sends the full response, but the ZIP header is incomplete.
 #[cfg(feature = "test-python")]
 #[tokio::test]
