@@ -279,6 +279,36 @@ fn has_intermediate_pyproject(workspace_root: &Path, project_dir: &Path) -> bool
 #[derive(Debug, Clone)]
 pub struct WorkspaceError(Arc<WorkspaceErrorKind>);
 
+impl WorkspaceError {
+    /// Whether the workspace is missing or invalid.
+    pub fn is_user_failure(&self) -> bool {
+        match self.as_ref() {
+            WorkspaceErrorKind::MissingPyprojectToml
+            | WorkspaceErrorKind::MissingPyprojectTomlMember(..)
+            | WorkspaceErrorKind::MissingProject(_)
+            | WorkspaceErrorKind::MissingWorkspace(_)
+            | WorkspaceErrorKind::NonWorkspace(_)
+            | WorkspaceErrorKind::NestedWorkspace(_)
+            | WorkspaceErrorKind::NoSuchMember(..)
+            | WorkspaceErrorKind::DuplicatePackage { .. }
+            | WorkspaceErrorKind::DynamicNotAllowed(_)
+            | WorkspaceErrorKind::EditableConflict(_)
+            | WorkspaceErrorKind::Pattern(..)
+            | WorkspaceErrorKind::Toml(..)
+            | WorkspaceErrorKind::Conflicts(_) => true,
+            // Reading a non-UTF-8 `pyproject.toml` yields `InvalidData`.
+            WorkspaceErrorKind::Io(error) => matches!(
+                error.kind(),
+                std::io::ErrorKind::InvalidData
+                    | std::io::ErrorKind::IsADirectory
+                    | std::io::ErrorKind::NotADirectory
+                    | std::io::ErrorKind::NotFound
+            ),
+            WorkspaceErrorKind::GlobWalk(..) | WorkspaceErrorKind::Normalize(_) => false,
+        }
+    }
+}
+
 impl AsRef<WorkspaceErrorKind> for WorkspaceError {
     fn as_ref(&self) -> &WorkspaceErrorKind {
         &self.0

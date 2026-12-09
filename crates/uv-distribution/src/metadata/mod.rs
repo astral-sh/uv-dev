@@ -54,6 +54,23 @@ pub enum MetadataError {
     IncompleteSourceGroup(PackageName, GroupName),
 }
 
+impl MetadataError {
+    pub(crate) fn is_user_failure(&self) -> bool {
+        match self {
+            Self::Workspace(error) => error.is_user_failure(),
+            Self::LoweringError(_, error) | Self::GroupLoweringError(_, _, error) => {
+                error.is_user_failure()
+            }
+            Self::DependencyGroup(_)
+            | Self::MissingPyprojectToml(_)
+            | Self::MissingSourceExtra(..)
+            | Self::IncompleteSourceExtra(..)
+            | Self::MissingSourceGroup(..)
+            | Self::IncompleteSourceGroup(..) => true,
+        }
+    }
+}
+
 impl uv_errors::Hinted for MetadataError {
     fn hints(&self) -> uv_errors::Hints<'_> {
         match self {
