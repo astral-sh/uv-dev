@@ -305,61 +305,29 @@ fn tool_run_suggest_valid_commands() {
 
 #[test]
 fn tool_run_warn_executable_not_in_from() {
-    // FastAPI 0.111 is only available from this date onwards.
     let context = uv_test::test_context!("3.12")
-        .with_exclude_newer("2024-05-04T00:00:00Z")
+        .with_exclude_newer("2025-06-01T00:00:00Z")
         .with_filtered_exe_suffix()
-        .with_tool_dirs();
-
-    let context = context
-        .with_filter(("\\+ uvloop(.+)\n ", ""))
-        // Strip off the `fastapi` command output.
-        .with_filter(("(?s)fastapi` instead.*", "fastapi` instead."));
+        .with_tool_dirs()
+        // Strip off the `dotenv` command output.
+        .with_filter(("(?s)dotenv` instead.*", "dotenv` instead."));
 
     uv_snapshot!(context.filters(), context.tool_run()
+        // The `dotenv` entry point requires the optional `click` dependency.
+        .arg("--with")
+        .arg("click")
         .arg("--from")
-        .arg("fastapi")
-        .arg("fastapi"), @"
+        .arg("dotenv")
+        .arg("dotenv"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    Resolved 35 packages in [TIME]
-    Prepared 35 packages in [TIME]
-    Installed 35 packages in [TIME]
-     + annotated-types==0.6.0
-     + anyio==4.3.0
-     + certifi==2024.2.2
-     + click==8.1.7
-     + dnspython==2.6.1
-     + email-validator==2.1.1
-     + fastapi==0.111.0
-     + fastapi-cli==0.0.2
-     + h11==0.14.0
-     + httpcore==1.0.5
-     + httptools==0.6.1
-     + httpx==0.27.0
-     + idna==3.7
-     + jinja2==3.1.3
-     + markdown-it-py==3.0.0
-     + markupsafe==2.1.5
-     + mdurl==0.1.2
-     + orjson==3.10.3
-     + pydantic==2.7.1
-     + pydantic-core==2.18.2
-     + pygments==2.17.2
-     + python-dotenv==1.0.1
-     + python-multipart==0.0.9
-     + pyyaml==6.0.1
-     + rich==13.7.1
-     + shellingham==1.5.4
-     + sniffio==1.3.1
-     + starlette==0.37.2
-     + typer==0.12.3
-     + typing-extensions==4.11.0
-     + ujson==5.9.0
-     + uvicorn==0.29.0
-     + watchfiles==0.21.0
-     + websockets==12.0
-    warning: An executable named `fastapi` is not provided by package `fastapi` but is available via the dependency `fastapi-cli`. Consider using `uv tool run --from fastapi-cli fastapi` instead.
+    Resolved 3 packages in [TIME]
+    Prepared 3 packages in [TIME]
+    Installed 3 packages in [TIME]
+     + click==8.2.1
+     + dotenv==0.9.9
+     + python-dotenv==1.1.0
+    warning: An executable named `dotenv` is not provided by package `dotenv` but is available via the dependency `python-dotenv`. Consider using `uv tool run --from python-dotenv dotenv` instead.
     ");
 }
 

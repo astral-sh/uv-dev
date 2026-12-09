@@ -1568,61 +1568,27 @@ fn tool_install_with_incompatible_build_constraints() -> Result<()> {
 
 #[test]
 fn tool_install_suggest_other_packages_with_executable() {
-    // FastAPI 0.111 is only available from this date onwards.
     let context = uv_test::test_context!("3.12")
-        .with_exclude_newer("2024-05-04T00:00:00Z")
+        .with_exclude_newer("2025-06-01T00:00:00Z")
         .with_filtered_exe_suffix()
-        .with_filter(("\\+ uvloop(.+)\n ", ""))
         .with_tool_dirs();
 
     uv_snapshot!(context.filters(), context.tool_install()
-        .arg("fastapi==0.111.0"), @"
+        .arg("dotenv==0.9.9"), @"
     exit_code: 2 (failure)
     ----- stdout -----
-    No executables are provided by package `fastapi`; removing tool
+    No executables are provided by package `dotenv`; removing tool
 
     ----- stderr -----
-    Resolved 35 packages in [TIME]
-    Prepared 35 packages in [TIME]
-    Installed 35 packages in [TIME]
-     + annotated-types==0.6.0
-     + anyio==4.3.0
-     + certifi==2024.2.2
-     + click==8.1.7
-     + dnspython==2.6.1
-     + email-validator==2.1.1
-     + fastapi==0.111.0
-     + fastapi-cli==0.0.2
-     + h11==0.14.0
-     + httpcore==1.0.5
-     + httptools==0.6.1
-     + httpx==0.27.0
-     + idna==3.7
-     + jinja2==3.1.3
-     + markdown-it-py==3.0.0
-     + markupsafe==2.1.5
-     + mdurl==0.1.2
-     + orjson==3.10.3
-     + pydantic==2.7.1
-     + pydantic-core==2.18.2
-     + pygments==2.17.2
-     + python-dotenv==1.0.1
-     + python-multipart==0.0.9
-     + pyyaml==6.0.1
-     + rich==13.7.1
-     + shellingham==1.5.4
-     + sniffio==1.3.1
-     + starlette==0.37.2
-     + typer==0.12.3
-     + typing-extensions==4.11.0
-     + ujson==5.9.0
-     + uvicorn==0.29.0
-     + watchfiles==0.21.0
-     + websockets==12.0
-    error: Failed to install entrypoints for `fastapi`
+    Resolved 2 packages in [TIME]
+    Prepared 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     + dotenv==0.9.9
+     + python-dotenv==1.1.0
+    error: Failed to install entrypoints for `dotenv`
 
-    hint: An executable with the name `fastapi` is available via dependency `fastapi-cli`.
-          Did you mean `uv tool install fastapi-cli`?
+    hint: An executable with the name `dotenv` is available via dependency `python-dotenv`.
+          Did you mean `uv tool install python-dotenv`?
     ");
 }
 
