@@ -1234,7 +1234,7 @@ async fn truncated_source_zip() {
     ");
 }
 
-/// A failed range request after a successful `HEAD` surfaces as a ZIP read error.
+/// A failed range request must not expose the signature from the wheel URL.
 #[cfg(feature = "test-python")]
 #[tokio::test]
 async fn wheel_metadata_range_server_error() {
@@ -1256,15 +1256,13 @@ async fn wheel_metadata_range_server_error() {
         .await;
 
     uv_snapshot!(context.filters(), context.pip_install()
-        .arg(format!("{}/tqdm-0.1-py3-none-any.whl", server.uri()))
+        .arg(format!("{}/tqdm-0.1-py3-none-any.whl?sig=signature&keep=value", server.uri()))
         .env(EnvVars::UV_HTTP_RETRIES, "0"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Failed to download `tqdm @ http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl`
-      cause: Failed to unzip wheel: tqdm-0.1-py3-none-any.whl
-      cause: an upstream reader returned an error: io error occurred: HTTP status server error (500 Internal Server Error) for url (http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl)
-      cause: io error occurred: HTTP status server error (500 Internal Server Error) for url (http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl)
-      cause: HTTP status server error (500 Internal Server Error) for url (http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl)
+    error: Failed to download `tqdm @ http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl?sig=****&keep=value`
+      cause: Failed to fetch wheel metadata: http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl?sig=****&keep=value
+      cause: HTTP status 500 Internal Server Error
     ");
 }
 
@@ -1290,15 +1288,13 @@ async fn wheel_metadata_range_not_found() {
         .await;
 
     uv_snapshot!(context.filters(), context.pip_install()
-        .arg(format!("{}/tqdm-0.1-py3-none-any.whl", server.uri()))
+        .arg(format!("{}/tqdm-0.1-py3-none-any.whl?sig=signature&keep=value", server.uri()))
         .env(EnvVars::UV_HTTP_RETRIES, "0"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Failed to download `tqdm @ http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl`
-      cause: Failed to unzip wheel: tqdm-0.1-py3-none-any.whl
-      cause: an upstream reader returned an error: io error occurred: HTTP status client error (404 Not Found) for url (http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl)
-      cause: io error occurred: HTTP status client error (404 Not Found) for url (http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl)
-      cause: HTTP status client error (404 Not Found) for url (http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl)
+    error: Failed to download `tqdm @ http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl?sig=****&keep=value`
+      cause: Failed to fetch wheel metadata: http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl?sig=****&keep=value
+      cause: HTTP status 404 Not Found
     ");
 }
 
