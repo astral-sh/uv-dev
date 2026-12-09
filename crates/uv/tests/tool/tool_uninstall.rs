@@ -1,10 +1,10 @@
 use anyhow::Result;
 use assert_cmd::assert::OutputAssertExt;
-use assert_fs::fixture::{FileWriteStr, PathChild};
+use assert_fs::fixture::{FileWriteBin, FileWriteStr, PathChild};
 
 use uv_static::EnvVars;
 
-use uv_test::uv_snapshot;
+use uv_test::{packse::WheelBuilder, uv_snapshot};
 
 #[test]
 fn tool_uninstall() {
@@ -235,4 +235,122 @@ fn tool_uninstall_all_missing_receipt() {
     ----- stderr -----
     Removed dangling environment for `black`
     ");
+}
+
+/// Two tools can ship byte-identical scripts. Taking one over with `--force` must
+/// not let the original tool's stale receipt remove the replacement on uninstall.
+#[test]
+fn tool_uninstall_after_executable_takeover() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheels = context.temp_dir.child("wheels");
+    let (filename, wheel) = WheelBuilder::new(&"original".parse()?, &"1.0".parse()?)
+        .files(&[("original-1.0.data/scripts/fmt", "shared script")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"replacement".parse()?, &"1.0".parse()?)
+        .files(&[("replacement-1.0.data/scripts/fmt", "shared script")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+
+    context
+        .tool_install()
+        .args(["--no-index", "--find-links", "wheels", "original"])
+        .assert()
+        .success();
+    context
+        .tool_install()
+        .args([
+            "--force",
+            "--no-index",
+            "--find-links",
+            "wheels",
+            "replacement",
+        ])
+        .assert()
+        .success();
+    uv_snapshot!(context.filters(), context.tool_uninstall().arg("original"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Removed environment for `original`
+    ");
+    assert_eq!(context.read("bin/fmt"), "shared script");
+
+    uv_snapshot!(context.filters(), context.tool_uninstall().arg("replacement"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Uninstalled 1 executable: fmt
+    ");
+    assert!(
+        fs_err::symlink_metadata(context.temp_dir.join("bin/fmt"))
+            .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+    );
+    Ok(())
+}
+
+/// An entry in the receipt may now be a user-provided script.
+#[test]
+fn tool_uninstall_replaced_launcher() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context
+        .tool_install()
+        .arg("--offline")
+        .arg(
+            context
+                .workspace_root
+                .join("test/links/simple_launcher-0.1.0-py3-none-any.whl"),
+        )
+        .assert()
+        .success();
+
+    let command = context
+        .temp_dir
+        .child("bin")
+        .child(format!("simple_launcher{}", std::env::consts::EXE_SUFFIX));
+    fs_err::remove_file(command.path())?;
+    command.write_str("my launcher")?;
+
+    uv_snapshot!(context.filters(), context.tool_uninstall().arg("--all"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Removed environment for `simple-launcher`
+    ");
+    assert_eq!(fs_err::read_to_string(command.path())?, "my launcher");
+    assert!(!context.temp_dir.child("tools/simple-launcher").exists());
+    Ok(())
+}
+
+/// Resolve aliases of the environment even when the script itself is missing.
+#[cfg(unix)]
+#[test]
+fn tool_uninstall_dangling_launcher() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    fs_err::create_dir(context.temp_dir.join("work"))?;
+    context
+        .tool_install()
+        .arg("--offline")
+        .arg(
+            context
+                .workspace_root
+                .join("test/links/simple_launcher-0.1.0-py3-none-any.whl"),
+        )
+        .env(EnvVars::UV_TOOL_DIR, context.temp_dir.join("work/../tools"))
+        .assert()
+        .success();
+    fs_err::remove_file(
+        context
+            .temp_dir
+            .join("tools/simple-launcher/bin/simple_launcher"),
+    )?;
+    let alias = context.temp_dir.join("alias");
+    fs_err::os::unix::fs::symlink(context.temp_dir.join("tools"), &alias)?;
+
+    uv_snapshot!(context.filters(), context.tool_uninstall()
+        .arg("simple-launcher")
+        .env(EnvVars::UV_TOOL_DIR, alias), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Uninstalled 1 executable: simple_launcher
+    ");
+    assert!(!context.temp_dir.join("bin/simple_launcher").is_symlink());
+    Ok(())
 }
