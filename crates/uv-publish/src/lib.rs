@@ -93,6 +93,29 @@ pub enum PublishError {
     CredentialsPrompt(#[from] CredentialsPromptError),
 }
 
+impl PublishError {
+    /// Whether publication failed because a distribution or its attestation is invalid.
+    pub fn is_validation_failure(&self) -> bool {
+        match self {
+            Self::PublishPrepare(_, error) => error.is_validation_failure(),
+            Self::Pattern(..)
+            | Self::Glob(_)
+            | Self::NoFiles
+            | Self::Fmt(_)
+            | Self::InvalidFilename(_)
+            | Self::PublishSend(..)
+            | Self::TrustedPublishing(_)
+            | Self::MixedCredentials(_)
+            | Self::CheckUrlIndex(_)
+            | Self::ClientBuild(_)
+            | Self::HashMismatch { .. }
+            | Self::MissingHash(_)
+            | Self::RetryParsing(_)
+            | Self::CredentialsPrompt(_) => false,
+        }
+    }
+}
+
 /// Failure to get the metadata for a specific file.
 #[derive(Error, Debug)]
 pub enum PublishPrepareError {
@@ -124,7 +147,7 @@ pub enum PublishPrepareError {
 
 impl PublishPrepareError {
     /// Whether preparation failed because the distribution or its attestation is invalid.
-    pub fn is_validation_failure(&self) -> bool {
+    fn is_validation_failure(&self) -> bool {
         match self {
             Self::Metadata23(_)
             | Self::InvalidExtension(_)
