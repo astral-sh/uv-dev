@@ -32285,9 +32285,7 @@ fn lock_conflicting_environment() -> Result<()> {
     Ok(())
 }
 
-/// A trailing space inside the quoted wildcard drops the Python 2 environment restriction.
-/// Lock should reject the conflict with `requires-python` rather than write an unrestricted
-/// lockfile that frozen sync accepts on Python 3.11 (astral-sh/uv#23659).
+/// The quoted wildcard restricts the environment to Python 2 even with trailing whitespace.
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_environment_wildcard_marker_trailing_space() -> Result<()> {
@@ -32307,32 +32305,12 @@ fn lock_environment_wildcard_marker_trailing_space() -> Result<()> {
     )?;
 
     uv_snapshot!(context.filters(), context.lock().arg("--offline"), @"
-    exit_code: 0 (success)
+    exit_code: 2 (failure)
     ----- stderr -----
-    Resolved 1 package in [TIME]
+    error: Environment markers `python_full_version >= '2' and python_full_version < '3'` don't overlap with Python requirement `>=3.11`
     ");
 
-    assert_snapshot!(context.read("uv.lock"), @r#"
-    version = 1
-    revision = 5
-    requires-python = ">=3.11"
-    supported-markers = [
-    ]
-
-    [options]
-    exclude-newer = "2024-03-25T00:00:00Z"
-
-    [[package]]
-    name = "project"
-    version = "0.1.0"
-    source = { virtual = "." }
-    "#);
-
-    uv_snapshot!(context.filters(), context.sync().arg("--frozen").arg("--offline"), @"
-    exit_code: 0 (success)
-    ----- stderr -----
-    Checked in [TIME]
-    ");
+    assert!(!context.temp_dir.child("uv.lock").exists());
 
     Ok(())
 }
