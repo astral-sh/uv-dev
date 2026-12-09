@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 6820,
+        "title": "refactor `ExcludeNewer` to avoid accidentally exposing \"local date\" input",
+        "url": "https://github.com/astral-sh/uv/issues/6820",
+        "state": "open",
+        "reason": "Tracks the same regression. Comments show `uv lock --check` failing when a persistent `exclude-newer-package` date resolved to different cutoffs locally and in CI. A maintainer confirms that local dates are meant to be CLI-only."
+      },
+      {
+        "kind": "pull_request",
+        "number": 881,
+        "title": "Warn on timezone-less exclude-newer configuration",
+        "url": "https://github.com/astral-sh/uv-dev/pull/881",
+        "state": "open",
+        "reason": "Proposes a compatibility warning that gives the equivalent explicit timestamp. It still accepts local dates during deserialization and does not add the preview switch."
+      },
+      {
+        "kind": "pull_request",
+        "number": 16814,
+        "title": "Add support for relative durations in `exclude-newer`",
+        "url": "https://github.com/astral-sh/uv/pull/16814",
+        "state": "merged",
+        "reason": "Shipped in uv 0.9.17 on December 9, 2025. Its diff shows string deserialization switching from a timestamp type to the CLI-compatible parser, admitting local dates in persistent settings."
+      },
+      {
+        "kind": "pull_request",
+        "number": 9135,
+        "title": "Clarify exclude-newer only allows full timestamps in settings docs",
+        "url": "https://github.com/astral-sh/uv/pull/9135",
+        "state": "merged",
+        "reason": "Documents the earlier policy that persistent `exclude-newer` settings require a full timestamp rather than a local date. It did not change parsing."
+      }
+    ],
+    "search_scope": "Used authenticated gh to search open and closed issues and open, closed, and merged pull requests for `local-date-exclude-newer`, `UV_PREVIEW_FEATURES`, `exclude-newer`, Serde deserialization, and the lock timestamp diagnostic. Broader queries covered local dates, time zones, explicit timestamps and offsets, configuration discovery, compatibility warnings, and inconsistent lockfile cutoffs. Followed issue comments, PR reviews and diffs, and merged commit searches for relative durations, timestamp parsing, and deserialization. Ruled out astral-sh/uv#18922 because it concerns already-invalid settings being ignored after a parse failure, astral-sh/uv#22887 because it concerns lockfile and receipt table parsing, and astral-sh/uv#22557 because it changes timezone database dependencies without changing local date conversion."
+  },
+  "type": "duplicate",
+  "type_reason": "The checkout confirms the persistent parsing regression, but open astral-sh/uv#6820 already tracks that same regression and the intended CLI exception. The preview switch and migration warning are rollout details for restoring the same parsing policy. The duplicate classification is based on the open issue, not the warning-only pull request.",
+  "summary": "The same date-only `exclude-newer` value in persistent configuration can resolve to different cutoffs on machines in different time zones. astral-sh/uv#6820 already tracks restoring the file-versus-CLI parsing distinction. astral-sh/uv-dev#881 proposes a compatibility warning, not rejection.",
+  "draft_response": "This is the same regression tracked in astral-sh/uv#6820: a date-only cutoff in a config file uses the machine’s time zone, so the same file can produce a different cutoff in CI. astral-sh/uv-dev#881 proposes a warning without changing what’s accepted. Please add your preview rollout proposal to the tracking issue so the warning and enforcement can be discussed together. For now, replace the date in your config file with an RFC 3339 timestamp for the intended cutoff. Date-only CLI arguments are outside the proposed restriction."
+}
