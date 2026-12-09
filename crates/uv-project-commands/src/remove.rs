@@ -124,63 +124,63 @@ pub async fn remove(
         ),
     }?;
 
-    for package in packages {
+    for package in &packages {
         match dependency_type {
             DependencyType::Production => {
-                let deps = toml.remove_dependency(&package)?;
+                let deps = toml.remove_dependency(package)?;
                 if deps.is_empty() {
                     return Err(DependencyNotFoundError {
                         package: package.clone(),
                         dependency_type: dependency_type.clone(),
-                        found_in: toml.find_dependency(&package, None),
+                        found_in: toml.find_dependency(package, None),
                     }
                     .into());
                 }
             }
             DependencyType::Dev => {
-                let dev_deps = toml.remove_dev_dependency(&package)?;
+                let dev_deps = toml.remove_dev_dependency(package)?;
                 let group_deps =
-                    toml.remove_dependency_group_requirement(&package, &DEV_DEPENDENCIES)?;
+                    toml.remove_dependency_group_requirement(package, &DEV_DEPENDENCIES)?;
                 if dev_deps.is_empty() && group_deps.is_empty() {
                     return Err(DependencyNotFoundError {
                         package: package.clone(),
                         dependency_type: dependency_type.clone(),
-                        found_in: toml.find_dependency(&package, None),
+                        found_in: toml.find_dependency(package, None),
                     }
                     .into());
                 }
             }
             DependencyType::Optional(ref extra) => {
-                let deps = toml.remove_optional_dependency(&package, extra)?;
+                let deps = toml.remove_optional_dependency(package, extra)?;
                 if deps.is_empty() {
                     return Err(DependencyNotFoundError {
                         package: package.clone(),
                         dependency_type: dependency_type.clone(),
-                        found_in: toml.find_dependency(&package, None),
+                        found_in: toml.find_dependency(package, None),
                     }
                     .into());
                 }
             }
             DependencyType::Group(ref group) => {
                 if group == &*DEV_DEPENDENCIES {
-                    let dev_deps = toml.remove_dev_dependency(&package)?;
+                    let dev_deps = toml.remove_dev_dependency(package)?;
                     let group_deps =
-                        toml.remove_dependency_group_requirement(&package, &DEV_DEPENDENCIES)?;
+                        toml.remove_dependency_group_requirement(package, &DEV_DEPENDENCIES)?;
                     if dev_deps.is_empty() && group_deps.is_empty() {
                         return Err(DependencyNotFoundError {
                             package: package.clone(),
                             dependency_type: dependency_type.clone(),
-                            found_in: toml.find_dependency(&package, None),
+                            found_in: toml.find_dependency(package, None),
                         }
                         .into());
                     }
                 } else {
-                    let deps = toml.remove_dependency_group_requirement(&package, group)?;
+                    let deps = toml.remove_dependency_group_requirement(package, group)?;
                     if deps.is_empty() {
                         return Err(DependencyNotFoundError {
                             package: package.clone(),
                             dependency_type: dependency_type.clone(),
-                            found_in: toml.find_dependency(&package, None),
+                            found_in: toml.find_dependency(package, None),
                         }
                         .into());
                     }
@@ -188,6 +188,15 @@ pub async fn remove(
             }
         }
     }
+
+    // Only the workspace root defines sources inherited by other projects.
+    let workspace = match &target {
+        EditTarget::Project(project) if project.pyproject_toml().is_workspace_root() => {
+            Some(project.workspace())
+        }
+        EditTarget::Project(_) | EditTarget::Script(_) => None,
+    };
+    toml.remove_unused_sources(packages, workspace)?;
 
     let content = toml.to_string();
 

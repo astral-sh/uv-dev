@@ -4033,6 +4033,122 @@ fn add_update_git_reference_script() -> Result<()> {
     Ok(())
 }
 
+/// Removing a root dependency must not redirect a member to a different index.
+#[test]
+fn remove_source_inherited_by_member() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let internal = context.temp_dir.child("internal");
+    internal.create_dir_all()?;
+    fs_err::copy(
+        context
+            .workspace_root
+            .join("test/links/ok-1.0.0-py3-none-any.whl"),
+        internal.child("ok-1.0.0-py3-none-any.whl"),
+    )?;
+
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    pyproject.write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["ok", "service"]
+
+        [tool.uv.workspace]
+        members = ["service"]
+
+        [tool.uv.sources]
+        ok = { index = "internal" }
+        service = { workspace = true }
+
+        [[tool.uv.index]]
+        name = "internal"
+        url = "./internal"
+        format = "flat"
+        explicit = true
+    "#})?;
+    context
+        .temp_dir
+        .child("service/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "service"
+        version = "0.1.0"
+        dependencies = ["ok"]
+
+        [tool.uv]
+        package = false
+    "#})?;
+
+    // The fallback also offers ok 2.0.0.
+    uv_snapshot!(context.filters(), context.remove()
+        .args(["ok", "--offline", "--find-links"])
+        .arg(context.workspace_root.join("test/links")), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + ok==1.0.0
+    ");
+
+    Ok(())
+}
+
+/// Only the mappings inherited by members should survive a root edit.
+#[test]
+fn remove_source_overridden_by_member() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    pyproject.write_str(indoc! {r#"
+        [dependency-groups]
+        dev = ["inherited", "backend", "overridden", "unused"]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        inherited = { path = "a" }
+        backend = { path = "build" }
+        overridden = { path = "b" }
+        unused = { path = "c" }
+    "#})?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+
+        [build-system]
+        requires = ["backend"]
+        build-backend = "backend"
+
+        [dependency-groups]
+        test = ["inherited", "overridden"]
+
+        [tool.uv.sources]
+        overridden = { path = "local" }
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.remove()
+        .args(["--dev", "--frozen", "inherited", "backend", "overridden", "unused"]), @"exit_code: 0 (success)");
+
+    assert_snapshot!(context.read("pyproject.toml"), @r#"
+    [dependency-groups]
+    dev = []
+
+    [tool.uv.workspace]
+    members = ["member"]
+
+    [tool.uv.sources]
+    inherited = { path = "a" }
+    backend = { path = "build" }
+    "#);
+    Ok(())
+}
+
 /// If a source defined in `tool.uv.sources` but its name is not normalized, `uv remove` should
 /// remove the source.
 #[test]

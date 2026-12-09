@@ -19,6 +19,7 @@ use uv_fs::{PortablePath, is_same_file_allow_missing, try_relative_to_if};
 use uv_normalize::{ExtraName, GroupName, PackageName};
 use uv_pep440::{Version, VersionParseError};
 use uv_pep508::{MarkerTree, Requirement, VersionOrUrl};
+use uv_workspace::Workspace;
 use uv_workspace::pyproject::{DependencyType, Source};
 
 /// Raw and mutable representation of a `pyproject.toml`.
@@ -952,10 +953,7 @@ impl PyProjectTomlMut {
             return Ok(Vec::new());
         };
 
-        let requirements = remove_dependency(name, dependencies);
-        self.remove_source(name)?;
-
-        Ok(requirements)
+        Ok(remove_dependency(name, dependencies))
     }
 
     /// Removes all occurrences of development dependencies with the given name.
@@ -980,10 +978,7 @@ impl PyProjectTomlMut {
             return Ok(Vec::new());
         };
 
-        let requirements = remove_dependency(name, dev_dependencies);
-        self.remove_source(name)?;
-
-        Ok(requirements)
+        Ok(remove_dependency(name, dev_dependencies))
     }
 
     /// Removes all occurrences of optional dependencies in the group with the given name.
@@ -1021,10 +1016,7 @@ impl PyProjectTomlMut {
             return Ok(Vec::new());
         };
 
-        let requirements = remove_dependency(name, optional_dependencies);
-        self.remove_source(name)?;
-
-        Ok(requirements)
+        Ok(remove_dependency(name, optional_dependencies))
     }
 
     /// Removes all occurrences of the dependency in the group with the given name.
@@ -1062,19 +1054,72 @@ impl PyProjectTomlMut {
             return Ok(Vec::new());
         };
 
-        let requirements = remove_dependency(name, group_dependencies);
-        self.remove_source(name)?;
+        Ok(remove_dependency(name, group_dependencies))
+    }
 
-        Ok(requirements)
+    /// Clean up sources after removing dependencies. When editing a workspace root,
+    /// check all members that inherit its sources, including unselected extras and groups.
+    pub fn remove_unused_sources(
+        &mut self,
+        mut names: Vec<PackageName>,
+        workspace: Option<&Workspace>,
+    ) -> Result<(), Error> {
+        names.retain(|name| !self.uses_source(name));
+        if let Some(workspace) = workspace {
+            names.retain(|name| workspace.sources().contains_key(name));
+            for member in workspace.packages().values() {
+                if names.is_empty() {
+                    break;
+                }
+                if member.root() == workspace.install_path() {
+                    continue;
+                }
+                let pyproject = member.pyproject_toml();
+                let overrides = pyproject
+                    .tool
+                    .as_ref()
+                    .and_then(|tool| tool.uv.as_ref())
+                    .and_then(|uv| uv.sources.as_ref());
+                let member = Self::from_toml(&pyproject.raw, DependencyTarget::PyProjectToml)?;
+                names.retain(|name| {
+                    overrides.is_some_and(|sources| sources.inner().contains_key(name))
+                        || !member.uses_source(name)
+                });
+            }
+        }
+        for name in names {
+            self.remove_source(&name)?;
+        }
+        Ok(())
+    }
+
+    /// Keep sources for build requirements and for dependencies that cannot be
+    /// ruled out without running a build backend.
+    fn uses_source(&self, name: &PackageName) -> bool {
+        !self.find_dependency(name, None).is_empty()
+            || self
+                .doc
+                .get("build-system")
+                .and_then(|section| section.get("requires"))
+                .and_then(Item::as_array)
+                .is_some_and(|requires| !find_dependencies(name, None, requires).is_empty())
+            || self
+                .doc
+                .get("project")
+                .and_then(|project| project.get("dynamic"))
+                .and_then(Item::as_array)
+                .is_some_and(|fields| {
+                    fields.iter().any(|field| {
+                        matches!(
+                            field.as_str(),
+                            Some("dependencies" | "optional-dependencies")
+                        )
+                    })
+                })
     }
 
     /// Remove a matching source from `tool.uv.sources`, if it exists.
     fn remove_source(&mut self, name: &PackageName) -> Result<(), Error> {
-        // If the dependency is still in use, don't remove the source.
-        if !self.find_dependency(name, None).is_empty() {
-            return Ok(());
-        }
-
         if let Some(sources) = self
             .doc
             .get_mut("tool")
@@ -1143,7 +1188,7 @@ impl PyProjectTomlMut {
     ) -> Vec<DependencyType> {
         let mut types = Vec::new();
 
-        if let Some(project) = self.doc.get("project").and_then(Item::as_table) {
+        if let Some(project) = self.doc.get("project").and_then(Item::as_table_like) {
             // Check `project.dependencies`.
             if let Some(dependencies) = project.get("dependencies").and_then(Item::as_array)
                 && !find_dependencies(name, marker, dependencies).is_empty()
@@ -1154,9 +1199,9 @@ impl PyProjectTomlMut {
             // Check `project.optional-dependencies`.
             if let Some(extras) = project
                 .get("optional-dependencies")
-                .and_then(Item::as_table)
+                .and_then(Item::as_table_like)
             {
-                for (extra, dependencies) in extras {
+                for (extra, dependencies) in extras.iter() {
                     let Some(dependencies) = dependencies.as_array() else {
                         continue;
                     };
@@ -1172,8 +1217,12 @@ impl PyProjectTomlMut {
         }
 
         // Check `dependency-groups`.
-        if let Some(groups) = self.doc.get("dependency-groups").and_then(Item::as_table) {
-            for (group, dependencies) in groups {
+        if let Some(groups) = self
+            .doc
+            .get("dependency-groups")
+            .and_then(Item::as_table_like)
+        {
+            for (group, dependencies) in groups.iter() {
                 let Some(dependencies) = dependencies.as_array() else {
                     continue;
                 };
@@ -1191,9 +1240,9 @@ impl PyProjectTomlMut {
         if let Some(dev_dependencies) = self
             .doc
             .get("tool")
-            .and_then(Item::as_table)
+            .and_then(Item::as_table_like)
             .and_then(|tool| tool.get("uv"))
-            .and_then(Item::as_table)
+            .and_then(Item::as_table_like)
             .and_then(|uv| uv.get("dev-dependencies"))
             .and_then(Item::as_array)
             && !find_dependencies(name, marker, dev_dependencies).is_empty()
