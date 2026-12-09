@@ -4095,23 +4095,28 @@ fn remove_source_inherited_by_member() -> Result<()> {
     Ok(())
 }
 
-/// Only the mappings inherited by members should survive a root edit.
+/// The member needs `unused` at runtime and in `dev` on Linux. Neither requirement
+/// selects the Windows-only `dev` source.
 #[test]
 fn remove_source_overridden_by_member() -> Result<()> {
     let context = uv_test::test_context!("3.12");
     let pyproject = context.temp_dir.child("pyproject.toml");
     pyproject.write_str(indoc! {r#"
         [dependency-groups]
-        dev = ["inherited", "backend", "overridden", "unused"]
+        dev = ["inherited", "backend", "plugin", "overridden", "unused"]
 
         [tool.uv.workspace]
         members = ["member"]
 
+        [tool.uv.extra-build-dependencies]
+        member = ["plugin"]
+
         [tool.uv.sources]
         inherited = [{ path = "a" }, { path = "dev", group = "dev" }]
         backend = { path = "build" }
+        plugin = { path = "plugin" }
         overridden = { path = "b" }
-        unused = { path = "c", group = "dev" }
+        unused = { path = "c", group = "dev", marker = "sys_platform == 'win32'" }
     "#})?;
     context
         .temp_dir
@@ -4127,6 +4132,7 @@ fn remove_source_overridden_by_member() -> Result<()> {
         build-backend = "backend"
 
         [dependency-groups]
+        dev = ["unused; sys_platform == 'linux'"]
         test = ["inherited", "overridden"]
 
         [tool.uv.sources]
@@ -4134,7 +4140,7 @@ fn remove_source_overridden_by_member() -> Result<()> {
     "#})?;
 
     uv_snapshot!(context.filters(), context.remove()
-        .args(["--dev", "--frozen", "inherited", "backend", "overridden", "unused"]), @"exit_code: 0 (success)");
+        .args(["--dev", "--frozen", "inherited", "backend", "plugin", "overridden", "unused"]), @"exit_code: 0 (success)");
 
     assert_snapshot!(context.read("pyproject.toml"), @r#"
     [dependency-groups]
@@ -4143,9 +4149,13 @@ fn remove_source_overridden_by_member() -> Result<()> {
     [tool.uv.workspace]
     members = ["member"]
 
+    [tool.uv.extra-build-dependencies]
+    member = ["plugin"]
+
     [tool.uv.sources]
     inherited = [{ path = "a" }]
     backend = { path = "build" }
+    plugin = { path = "plugin" }
     "#);
     Ok(())
 }

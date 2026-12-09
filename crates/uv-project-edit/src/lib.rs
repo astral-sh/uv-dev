@@ -14,7 +14,7 @@ use toml_edit::{
 };
 
 use uv_cache_key::CanonicalUrl;
-use uv_configuration::AddBoundsKind;
+use uv_configuration::{AddBoundsKind, Override};
 use uv_distribution_types::{Index, IndexFormat, IndexUrl};
 use uv_fs::{PortablePath, is_same_file_allow_missing, try_relative_to_if};
 use uv_normalize::{ExtraName, GroupName, PackageName};
@@ -25,7 +25,7 @@ use uv_workspace::Workspace;
 use uv_workspace::dependency_groups::{
     DependencyGroupError, FlatDependencyGroup, FlatDependencyGroups,
 };
-use uv_workspace::pyproject::{DependencyType, PyProjectToml, Source};
+use uv_workspace::pyproject::{DependencyType, ExtraBuildDependencies, PyProjectToml, Source};
 
 /// Raw and mutable representation of a `pyproject.toml`.
 ///
@@ -1077,6 +1077,7 @@ impl PyProjectTomlMut {
         &mut self,
         mut names: Vec<PackageName>,
         workspace: Option<&Workspace>,
+        extra_build_dependencies: &ExtraBuildDependencies,
     ) -> Result<(), Error> {
         let Some(workspace) = workspace else {
             for name in names {
@@ -1092,13 +1093,34 @@ impl PyProjectTomlMut {
             return Ok(());
         }
         let root: PyProjectToml = toml::from_str(&self.to_string()).map_err(Box::new)?;
-        let root = SourceUses::new(self.doc.clone(), &root, workspace.install_path())?;
+        let mut root = SourceUses::new(self.doc.clone(), &root, workspace.install_path())?;
+        // Count workspace constraints, overrides, and extra build dependencies at the root.
+        // uv resolves them against the root sources even for members with their own sources.
+        root.additional.extend(
+            extra_build_dependencies
+                .values()
+                .flatten()
+                .map(|dep| dep.requirement.clone()),
+        );
+        root.additional.extend(workspace.constraints());
+        root.additional.extend(
+            workspace
+                .build_constraints()
+                .into_iter()
+                .map(|entry| entry.into_parts().0),
+        );
+        for entry in workspace.overrides() {
+            match entry {
+                Override::Requirement(requirement) => root.additional.push(requirement),
+                Override::Package(package) => root.additional.extend(package.dependencies),
+            }
+        }
         let mut candidates = Vec::new();
         for name in names {
             let sources = &workspace.sources()[&name];
             let used: Vec<_> = sources
                 .iter()
-                .map(|source| root.uses(&name, source))
+                .map(|source| root.uses(&name, source, None))
                 .collect();
             if used.contains(&false) {
                 candidates.push((name, sources, used));
@@ -1131,7 +1153,7 @@ impl PyProjectTomlMut {
             let member = SourceUses::new(document, pyproject, member.root())?;
             for (name, sources, used) in inherited {
                 for (source, used) in sources.iter().zip(used) {
-                    if *used || !member.uses(name, source) {
+                    if *used || !member.uses(name, source, Some(source.marker())) {
                         continue;
                     }
                     // A scoped source must refer to a dependency in the declaring project's
@@ -1744,7 +1766,7 @@ struct SourceUses {
     requirements: Option<Box<[Requirement<VerbatimParsedUrl>]>>,
     dynamic_dependencies: bool,
     groups: BTreeMap<GroupName, FlatDependencyGroup>,
-    build: Vec<PackageName>,
+    additional: Vec<Requirement<VerbatimParsedUrl>>,
 }
 
 impl SourceUses {
@@ -1753,14 +1775,13 @@ impl SourceUses {
             .map_err(Box::new)?
             .into_iter()
             .collect();
-        let build = document
+        let additional = document
             .get("build-system")
             .and_then(|section| section.get("requires"))
             .and_then(Item::as_array)
             .into_iter()
             .flatten()
-            .filter_map(|value| value.as_str().and_then(try_parse_requirement))
-            .map(|requirement| requirement.name)
+            .filter_map(|value| value.as_str()?.parse().ok())
             .collect();
         // Use the resolver's lenient PEP 621 parser, including its extra markers. If static
         // metadata is unavailable, keep sources that the backend might use.
@@ -1797,26 +1818,33 @@ impl SourceUses {
             requirements,
             dynamic_dependencies,
             groups,
-            build,
+            additional,
         })
     }
 
-    fn uses(&self, name: &PackageName, source: &Source) -> bool {
-        let in_group =
-            |group: &FlatDependencyGroup| group.requirements.iter().any(|req| &req.name == name);
+    /// At the root, scope validation requires a matching declaration regardless of markers.
+    /// For members, consider only requirements whose markers overlap the source marker.
+    fn uses(&self, name: &PackageName, source: &Source, marker: Option<MarkerTree>) -> bool {
+        if marker.is_some_and(MarkerTree::is_false) {
+            return false;
+        }
+        let applies = |req: &Requirement<VerbatimParsedUrl>| {
+            &req.name == name && marker.is_none_or(|marker| !marker.is_disjoint(req.marker))
+        };
+        let in_group = |group: &FlatDependencyGroup| group.requirements.iter().any(applies);
         if let Some(group) = source.group() {
             return self.groups.get(group).is_some_and(in_group);
         }
         if source.extra().is_none()
             && (self.dynamic_dependencies
-                || self.build.contains(name)
+                || self.additional.iter().any(applies)
                 || self.groups.values().any(in_group))
         {
             return true;
         }
         self.requirements.as_ref().is_none_or(|requirements| {
             requirements.iter().any(|req| {
-                &req.name == name
+                applies(req)
                     && source.extra().is_none_or(|extra| {
                         req.marker.top_level_extra_name().as_deref() == Some(extra)
                     })

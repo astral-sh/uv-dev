@@ -196,7 +196,11 @@ pub async fn remove(
         }
         EditTarget::Project(_) | EditTarget::Script(_) => None,
     };
-    toml.remove_unused_sources(packages, workspace)?;
+    toml.remove_unused_sources(
+        packages,
+        workspace,
+        &settings.resolver.extra_build_dependencies,
+    )?;
 
     let content = toml.to_string();
 
