@@ -4033,7 +4033,7 @@ fn add_update_git_reference_script() -> Result<()> {
     Ok(())
 }
 
-/// Removing a root dependency must not redirect a member to a different index.
+/// Source cleanup must recognize the same missing-comma specifier the resolver accepts.
 #[test]
 fn remove_source_inherited_by_member() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -4074,7 +4074,7 @@ fn remove_source_inherited_by_member() -> Result<()> {
         [project]
         name = "service"
         version = "0.1.0"
-        dependencies = ["ok"]
+        dependencies = ["ok>=1.0<3"]
 
         [tool.uv]
         package = false
@@ -4108,10 +4108,10 @@ fn remove_source_overridden_by_member() -> Result<()> {
         members = ["member"]
 
         [tool.uv.sources]
-        inherited = { path = "a" }
+        inherited = [{ path = "a" }, { path = "dev", group = "dev" }]
         backend = { path = "build" }
         overridden = { path = "b" }
-        unused = { path = "c" }
+        unused = { path = "c", group = "dev" }
     "#})?;
     context
         .temp_dir
@@ -4120,6 +4120,7 @@ fn remove_source_overridden_by_member() -> Result<()> {
         [project]
         name = "member"
         version = "0.1.0"
+        dependencies = ["unused"]
 
         [build-system]
         requires = ["backend"]
@@ -4143,9 +4144,54 @@ fn remove_source_overridden_by_member() -> Result<()> {
     members = ["member"]
 
     [tool.uv.sources]
-    inherited = { path = "a" }
+    inherited = [{ path = "a" }]
     backend = { path = "build" }
     "#);
+    Ok(())
+}
+
+/// An inherited source scoped to an extra would become invalid without the root requirement.
+#[test]
+fn remove_scoped_source_inherited_by_member() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let root = indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        dynamic = ["dependencies"]
+
+        [project.optional-dependencies]
+        cli = ["ok"]
+
+        [tool.poetry.dependencies]
+        python = ">=3.12"
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        ok = { path = "local", extra = "cli" }
+    "#};
+    context.temp_dir.child("pyproject.toml").write_str(root)?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+
+        [project.optional-dependencies]
+        cli = ["ok"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.remove()
+        .args(["--frozen", "--optional", "cli", "ok"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Workspace member `member` still uses the scoped source for `ok`. Move the source to the member's `tool.uv.sources` before removing the root dependency.
+    ");
+    assert_eq!(context.read("pyproject.toml"), root);
     Ok(())
 }
 
