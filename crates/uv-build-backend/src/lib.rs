@@ -158,6 +158,27 @@ trait DirectoryWriter {
     fn close(self, dist_info_dir: &str) -> Result<(), Error>;
 }
 
+/// Identify an input file within the project being built.
+fn display_source(source_tree: &Path, path: &Path) -> impl std::fmt::Display {
+    let Ok(relative) = path.strip_prefix(source_tree) else {
+        return Path::new("<outside project>").display();
+    };
+    if relative.as_os_str().is_empty() {
+        Path::new(".").display()
+    } else {
+        relative.display()
+    }
+}
+
+/// Keep the input path separate from the I/O error for protected directory builds.
+fn read_source_bytes(path: &Path) -> Result<Vec<u8>, Error> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "The error includes the path separately"
+    )]
+    std::fs::read(path).map_err(|err| Error::Read(path.into(), err))
+}
+
 fn write_directory_once(
     writer: &mut impl DirectoryWriter,
     directories: &mut FxHashSet<PathBuf>,

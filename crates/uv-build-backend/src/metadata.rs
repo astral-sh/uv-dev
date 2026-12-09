@@ -836,7 +836,7 @@ impl PyProjectToml {
 
             for license_file in &license_files {
                 let file_path = root.join(license_file);
-                let bytes = fs_err::read(&file_path)?;
+                let bytes = crate::read_source_bytes(&file_path)?;
                 if str::from_utf8(&bytes).is_err() {
                     return Err(ValidationError::LicenseFileNotUtf8(license_file.clone()).into());
                 }
