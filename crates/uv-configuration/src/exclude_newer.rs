@@ -8,7 +8,7 @@ use jiff::Timestamp;
 use rustc_hash::FxHashSet;
 use serde::ser::SerializeMap;
 use uv_distribution_types::{
-    ExcludeNewerOverride, ExcludeNewerSpan, ExcludeNewerValue, IndexLocations,
+    ExcludeNewerOverride, ExcludeNewerSpan, ExcludeNewerValue, Index, IndexLocations, IndexUrl,
 };
 use uv_normalize::PackageName;
 use uv_preview::PreviewFeature;
@@ -293,6 +293,7 @@ impl ExcludeNewerPackage {
         &self,
         other: &ExcludeNewer,
         indexes: &IndexLocations,
+        locked_indexes: &BTreeMap<&PackageName, Vec<IndexUrl>>,
     ) -> Option<ExcludeNewerPackageChange> {
         for (package, setting) in self {
             match (setting, other.package.get(package)) {
@@ -323,7 +324,12 @@ impl ExcludeNewerPackage {
                 }
                 (ExcludeNewerOverride::Disabled, Some(ExcludeNewerOverride::Disabled)) => {}
                 (ExcludeNewerOverride::Enabled(locked), None)
-                    if other.covers_package_cutoff(package, locked, indexes) => {}
+                    if other.covers_package_cutoff(
+                        package,
+                        locked,
+                        indexes,
+                        locked_indexes.get(package).map_or(&[], Vec::as_slice),
+                    ) => {}
                 (_, None) => {
                     return Some(ExcludeNewerPackageChange::PackageRemoved(package.clone()));
                 }
@@ -465,6 +471,7 @@ impl ExcludeNewer {
         package: &PackageName,
         locked: &ExcludeNewerValue,
         indexes: &IndexLocations,
+        locked_indexes: &[IndexUrl],
     ) -> bool {
         let Some(global) = &self.global else {
             return false;
@@ -474,10 +481,12 @@ impl ExcludeNewer {
         }
 
         // Backtracking can consult indexes absent from the final resolution. Check every
-        // known index using the same URL-based precedence as the resolver.
+        // known index as well as any locked indexes omitted by `--no-index`.
         indexes
             .known_indexes()
-            .filter_map(|index| indexes.exclude_newer_for(index.url(), package))
+            .map(Index::url)
+            .chain(locked_indexes)
+            .filter_map(|url| indexes.exclude_newer_for(url, package))
             .all(|setting| match setting {
                 ExcludeNewerOverride::Disabled => true,
                 ExcludeNewerOverride::Enabled(cutoff) => {
@@ -495,9 +504,15 @@ impl ExcludeNewer {
     /// A later absolute timestamp permits every artifact in an existing lockfile, so it does not
     /// invalidate that lockfile. It will be recorded when another change triggers a resolution.
     ///
-    /// Removing a package override can expose a stricter index cutoff. We check the cutoff for
-    /// the package on each known index before treating the override as redundant.
-    pub fn compare(&self, other: &Self, indexes: &IndexLocations) -> Option<ExcludeNewerChange> {
+    /// Removing an absolute package override can expose a stricter index cutoff. Check the
+    /// package's cutoff on each known index and any locked registry indexes omitted by
+    /// `--no-index` before treating the override as redundant.
+    pub fn compare(
+        &self,
+        other: &Self,
+        indexes: &IndexLocations,
+        locked_indexes: &BTreeMap<&PackageName, Vec<IndexUrl>>,
+    ) -> Option<ExcludeNewerChange> {
         match (&self.global, &other.global) {
             (Some(self_global), Some(other_global)) => {
                 if let Some(change) = compare_exclude_newer_value(self_global, other_global) {
@@ -511,7 +526,7 @@ impl ExcludeNewer {
             (None, None) => (),
         }
         self.package
-            .compare(other, indexes)
+            .compare(other, indexes, locked_indexes)
             .map(ExcludeNewerChange::Package)
     }
 }

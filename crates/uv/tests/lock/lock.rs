@@ -22502,6 +22502,93 @@ fn lock_check_remove_exclude_newer_package_with_stricter_index() -> Result<()> {
     Ok(())
 }
 
+/// With `--no-index`, a lock can still contain a registry source pinned via `tool.uv.sources`.
+/// Removing an override must respect that registry's cutoff.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_check_remove_exclude_newer_package_with_no_index_and_pinned_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2024-03-26T00:00:00Z");
+    let server = PackseServer::new("simple/single-package.toml");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["a==1.0.0"]
+
+        [tool.uv]
+        preview-features = ["index-exclude-newer"]
+
+        [tool.uv.sources]
+        a = {{ index = "releases" }}
+
+        [[tool.uv.index]]
+        name = "releases"
+        url = "{index}"
+        explicit = true
+        exclude-newer = "2024-03-23T00:00:00Z"
+    "#, index = server.index_url()})?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--exclude-newer-package").arg("a=2024-03-25T00:00:00Z"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--check").arg("--no-index").arg("--no-cache"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolving despite existing lockfile: Exclude-newer override removed for package `a`
+    error: No solution found when resolving dependencies
+      cause: Because a was not found in the provided package locations and your project depends on a==1.0.0, we can conclude that your project's requirements are unsatisfiable.
+
+    hint: Packages were unavailable because index lookups were disabled and no additional package locations were provided (try: `--find-links <uri>`)
+    ");
+
+    Ok(())
+}
+
+/// With `--find-links` as the only source, the global cutoff can cover the removed override.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_check_remove_exclude_newer_package_with_find_links_only() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2024-03-26T00:00:00Z");
+    let links = context.workspace_root.join("test/links");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["ok==1.0.0"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--no-index").arg("--find-links").arg(&links)
+        .arg("--exclude-newer-package").arg("ok=2024-03-25T00:00:00Z"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--no-index").arg("--find-links").arg(&links)
+        .arg("--check").arg("--offline").arg("--no-cache"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+
+    Ok(())
+}
+
 /// Checks that relaxing a package-specific cutoff does not prevent `--upgrade` from upgrading the
 /// package.
 #[cfg(feature = "test-universal")]
