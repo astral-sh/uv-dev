@@ -6697,7 +6697,6 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uv-distribution-filename",
- "uv-errors",
  "uv-macros",
  "uv-pypi-types",
  "uv-static",

@@ -209,6 +209,19 @@ fn time_out_response(
         .body(delayed_body(Bytes::new(), Duration::from_mins(1)))
 }
 
+/// Only the first byte of the gzip header arrives before the server closes the connection.
+#[cfg(feature = "test-python")]
+fn interrupted_gzip_response(
+    _request: hyper::Request<hyper::body::Incoming>,
+) -> Result<StreamingResponse, http::Error> {
+    hyper::Response::builder()
+        .header(CONTENT_LENGTH, "2")
+        .body(delayed_body(
+            Bytes::from_static(b"\x1f"),
+            Duration::from_millis(50),
+        ))
+}
+
 /// Run a streaming HTTP server on its own runtime so test subprocesses cannot starve it.
 /// Dropping the guard shuts down the runtime and all connection tasks.
 fn streaming_server<F>(handler: F) -> (String, impl Drop)
@@ -1207,23 +1220,15 @@ async fn source_archive_read_timeout() {
       cause: request or response body error
       cause: operation timed out
 
-    hint: Try increasing `UV_HTTP_TIMEOUT`.
+    hint: Try increasing `UV_HTTP_TIMEOUT` (currently 1 second).
     ");
 }
 
-/// Only the first byte of the gzip header arrives before the server closes the connection.
 #[cfg(feature = "test-python")]
 #[tokio::test]
-async fn source_archive_interrupted_download() {
+async fn source_archive_interrupted_download_retries_disabled() {
     let context = uv_test::test_context!("3.12");
-    let (server, _guard) = streaming_server(|_| {
-        hyper::Response::builder()
-            .header(CONTENT_LENGTH, "2")
-            .body(delayed_body(
-                Bytes::from_static(b"\x1f"),
-                Duration::from_millis(50),
-            ))
-    });
+    let (server, _guard) = streaming_server(interrupted_gzip_response);
 
     uv_snapshot!(context.filters(), context
         .pip_install()
@@ -1242,7 +1247,35 @@ async fn source_archive_interrupted_download() {
       cause: error reading a body from connection
       cause: end of file before message length reached
 
-    hint: Check your network connection and try again.
+    hint: Retries are disabled. Set `UV_HTTP_RETRIES` to a positive number to enable them.
+    ");
+}
+
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn source_archive_interrupted_download_retries_exhausted() {
+    let context = uv_test::test_context!("3.12");
+    let (server, _guard) = streaming_server(interrupted_gzip_response);
+
+    uv_snapshot!(context.filters(), context
+        .pip_install()
+        .arg(format!("demo @ {server}/source.tar.gz"))
+        .env_remove(EnvVars::UV_LEGACY_TAR_BACKEND)
+        .env(EnvVars::UV_INTERNAL__TEST_NO_HTTP_RETRY_DELAY, "true")
+        .env(EnvVars::UV_HTTP_RETRIES, "2"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to download and build `demo @ http://[LOCALHOST]/source.tar.gz`
+      cause: Failed to extract archive: demo @ http://[LOCALHOST]/source.tar.gz
+      cause: The tar file download was interrupted
+      cause: at byte 0: failed to read tar data
+      cause: failed to read tar data
+      cause: error decoding response body
+      cause: request or response body error
+      cause: error reading a body from connection
+      cause: end of file before message length reached
+
+    hint: Check your network connection or increase `UV_HTTP_RETRIES` (currently 2).
     ");
 }
 

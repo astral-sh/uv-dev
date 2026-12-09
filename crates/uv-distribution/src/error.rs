@@ -6,7 +6,7 @@ use tokio::task::JoinError;
 
 use crate::metadata::MetadataError;
 use uv_cache::Error as CacheError;
-use uv_client::WrappedReqwestError;
+use uv_client::{CachedClientError, RegistryClient, WrappedReqwestError};
 use uv_distribution_filename::{VariantLabel, WheelFilename, WheelFilenameError};
 use uv_distribution_types::{
     InstalledDist, InstalledDistError, IsBuildBackendError, UnsupportedVariantProperties,
@@ -138,6 +138,13 @@ pub enum Error {
     ReadInstalled(Box<InstalledDist>, #[source] InstalledDistError),
     #[error("Failed to extract archive: {0}")]
     Extract(String, #[source] uv_extract::Error),
+    #[error("Failed to extract archive: {distribution}")]
+    TarDownload {
+        distribution: String,
+        #[source]
+        error: Box<uv_extract::Error>,
+        hint: String,
+    },
     #[error("The source distribution is missing a `PKG-INFO` file")]
     MissingPkgInfo,
     #[error("The source distribution `{}` has no subdirectory `{}`", _0, _1.display())]
@@ -281,7 +288,7 @@ impl uv_errors::Hinted for Error {
         match self {
             Self::Build(err) => err.hints(),
             Self::Client(err) => uv_errors::Hinted::hints(err),
-            Self::Extract(_, err) => err.hints(),
+            Self::TarDownload { hint, .. } => uv_errors::Hints::from(hint.as_str()),
             Self::MetadataLowering(err) => err.hints(),
             _ => uv_errors::Hints::none(),
         }
@@ -358,8 +365,40 @@ impl Error {
             | Self::CacheHeal(..)
             | Self::BaseInterpreter(_)
             | Self::Join(_)
+            | Self::TarDownload { .. }
             | Self::HashExhaustion(_) => false,
             Self::ReqwestMiddlewareError(error) => is_not_found_error(error.as_ref()),
+        }
+    }
+
+    /// Attach the effective HTTP settings once a source download has failed.
+    pub(crate) fn source_download(error: CachedClientError<Self>, client: &RegistryClient) -> Self {
+        let err = match error {
+            CachedClientError::Client(err) => return Self::Client(err),
+            CachedClientError::Callback { err, .. } => err,
+        };
+        let Self::Extract(distribution, error) = err else {
+            return err;
+        };
+        let hint = match error.tar_transport_error() {
+            Some(uv_extract::TransportError::Timeout) => {
+                let seconds = client.read_timeout().as_secs();
+                let unit = if seconds == 1 { "second" } else { "seconds" };
+                format!("Try increasing `UV_HTTP_TIMEOUT` (currently {seconds} {unit}).")
+            }
+            Some(uv_extract::TransportError::Interrupted) => {
+                match client.cached_client().uncached().retry_limit_for(&error) {
+                    Some(0) => "Retries are disabled. Set `UV_HTTP_RETRIES` to a positive number to enable them.".to_string(),
+                    Some(limit) => format!("Check your network connection or increase `UV_HTTP_RETRIES` (currently {limit})."),
+                    None => "Check your network connection and try again.".to_string(),
+                }
+            }
+            None => return Self::Extract(distribution, error),
+        };
+        Self::TarDownload {
+            distribution,
+            error: Box::new(error),
+            hint,
         }
     }
 

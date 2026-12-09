@@ -1,6 +1,5 @@
 use std::{ffi::OsString, path::PathBuf};
 
-use uv_errors::{Hinted, Hints};
 use uv_macros::DebugNoInline;
 
 use crate::validate_archive_member_name;
@@ -179,6 +178,14 @@ impl Error {
         )
     }
 
+    /// The transfer failure, if any, reported by the tar backend.
+    pub fn tar_transport_error(&self) -> Option<TransportError> {
+        match self {
+            Self::Tar(_) | Self::TarCodec(_) => transport_error(self),
+            _ => None,
+        }
+    }
+
     /// Whether a failed streaming extraction warrants downloading the wheel to disk.
     pub fn is_http_streaming_failed(&self) -> bool {
         if let Self::AsyncZip(async_zip::error::ZipError::UpstreamReadError(_)) = self {
@@ -196,22 +203,9 @@ fn tar_error_message(error: &(dyn std::error::Error + 'static)) -> &'static str 
     }
 }
 
-impl Hinted for Error {
-    fn hints(&self) -> Hints<'_> {
-        let (Self::Tar(_) | Self::TarCodec(_)) = self else {
-            return Hints::none();
-        };
-        match transport_error(self) {
-            Some(TransportError::Timeout) => Hints::from("Try increasing `UV_HTTP_TIMEOUT`."),
-            Some(TransportError::Interrupted) => {
-                Hints::from("Check your network connection and try again.")
-            }
-            None => Hints::none(),
-        }
-    }
-}
-
-enum TransportError {
+/// The transport failure underlying a streaming archive read.
+#[derive(Debug, Clone, Copy)]
+pub enum TransportError {
     Timeout,
     Interrupted,
 }

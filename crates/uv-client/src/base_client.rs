@@ -12,8 +12,8 @@ use http::header::{
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use reqwest::{Certificate, Client, ClientBuilder, NoProxy, Proxy, Request, Response, multipart};
 use reqwest_middleware::{ClientWithMiddleware, Middleware};
-use reqwest_retry::Jitter;
 use reqwest_retry::policies::ExponentialBackoff;
+use reqwest_retry::{Jitter, Retryable};
 use thiserror::Error;
 use tracing::{debug, warn};
 use url::ParseError;
@@ -856,6 +856,14 @@ impl BaseClient {
     /// The configured connectivity mode.
     pub fn connectivity(&self) -> Connectivity {
         self.connectivity
+    }
+
+    /// The configured retry limit, if the response failure is eligible for retries.
+    pub fn retry_limit_for(&self, error: &(dyn std::error::Error + 'static)) -> Option<u32> {
+        match crate::retryable_on_request_failure(error) {
+            Some(Retryable::Transient) => Some(self.retries),
+            Some(Retryable::Fatal) | None => None,
+        }
     }
 
     /// The [`RetryPolicy`] for the client.
