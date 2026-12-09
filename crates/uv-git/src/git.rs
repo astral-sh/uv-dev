@@ -22,7 +22,7 @@ use crate::GitHttpSettings;
 /// See [`GitCheckout::reset`] for why we need this.
 const CHECKOUT_READY_EXTENSION: &str = "ok";
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum GitError {
     #[error("Git executable not found. Ensure that Git is installed and available.")]
     GitNotFound,
@@ -65,14 +65,6 @@ pub static GIT: LazyLock<Result<ProcessBuilder, GitError>> = LazyLock::new(|| {
 
     Ok(cmd)
 });
-
-/// Strategy when fetching refspecs for a [`GitReference`]
-enum RefspecStrategy {
-    /// All refspecs should be fetched, if any fail then the fetch will fail.
-    All,
-    /// Stop after the first successful fetch, if none succeed then the fetch will fail.
-    First,
-}
 
 /// A remote repository. It gets cloned into a local [`GitDatabase`].
 #[derive(PartialEq, Clone, Debug)]
@@ -608,14 +600,7 @@ fn remote_url_root(mut url: SafeUrl) -> SafeUrl {
     url
 }
 
-/// Attempts to fetch the given git `reference` for a Git repository.
-///
-/// This is the main entry for git clone/fetch. It does the following:
-///
-/// * Turns [`GitReference`] into refspecs accordingly.
-/// * Dispatches `git fetch` using the git CLI.
-///
-/// The `remote_url` argument is the git remote URL where we want to fetch from.
+/// Fetch the refspecs needed to resolve the requested [`GitReference`].
 fn fetch(repo: &GitRepository, remote_url: &SafeUrl, reference: &GitReference) -> Result<()> {
     if let GitReference::Commit(commit) = reference
         && repo
@@ -625,97 +610,76 @@ fn fetch(repo: &GitRepository, remote_url: &SafeUrl, reference: &GitReference) -
         return Ok(());
     }
 
-    // Translate the reference desired here into an actual list of refspecs
-    // which need to get fetched. Additionally record if we're fetching tags.
-    let mut refspecs = Vec::new();
-    let mut tags = false;
-    let mut refspec_strategy = RefspecStrategy::All;
-    // The `+` permits non-fast-forward updates after an upstream force push.
-    match reference {
-        // For branches and tags we can fetch simply one reference and copy it
-        // locally, no need to fetch other branches/tags.
-        GitReference::Branch(branch) => {
-            refspecs.push(format!("+refs/heads/{branch}:refs/remotes/origin/{branch}"));
-        }
+    debug!("Performing a Git fetch for: {remote_url}");
 
-        GitReference::Tag(tag) => {
-            refspecs.push(format!("+refs/tags/{tag}:refs/remotes/origin/tags/{tag}"));
-        }
+    let fetch_ref = |source: &str, destination: &str| {
+        fetch_with_cli(repo, remote_url, &[(source, destination)], false)
+    };
+    let fetch_branch = |name: &str| {
+        fetch_ref(
+            &format!("refs/heads/{name}"),
+            &format!("refs/remotes/origin/{name}"),
+        )
+    };
+    let fetch_tag = |name: &str| {
+        fetch_ref(
+            &format!("refs/tags/{name}"),
+            &format!("refs/remotes/origin/tags/{name}"),
+        )
+    };
 
-        GitReference::BranchOrTag(branch_or_tag) => {
-            refspecs.push(format!(
-                "+refs/heads/{branch_or_tag}:refs/remotes/origin/{branch_or_tag}"
-            ));
-            refspecs.push(format!(
-                "+refs/tags/{branch_or_tag}:refs/remotes/origin/tags/{branch_or_tag}"
-            ));
-            refspec_strategy = RefspecStrategy::First;
-        }
+    let result = match reference {
+        GitReference::Branch(name) => fetch_branch(name),
+        GitReference::Tag(name) => fetch_tag(name),
+        GitReference::BranchOrTag(name) => {
+            let Err(branch_error) = fetch_branch(name) else {
+                return Ok(());
+            };
+            debug!("Failed to fetch branch `{name}`: {branch_error}");
 
+            let Err(tag_error) = fetch_tag(name) else {
+                return Ok(());
+            };
+            debug!("Failed to fetch tag `{name}`: {tag_error}");
+
+            // A missing tag cannot rule out a branch we couldn't fetch.
+            // When both lookups fail in the same way, report the tag error.
+            if !branch_error.is_user_failure() && tag_error.is_user_failure() {
+                Err(branch_error)
+            } else {
+                Err(tag_error)
+            }
+        }
         // Fetch all branches and tags so ambiguous references can resolve to either a named
         // reference or a short commit hash.
-        GitReference::BranchOrTagOrCommit(_) => {
-            refspecs.push(String::from("+refs/heads/*:refs/remotes/origin/*"));
-            refspecs.push(String::from("+HEAD:refs/remotes/origin/HEAD"));
-            tags = true;
-        }
-
+        GitReference::BranchOrTagOrCommit(_) => fetch_with_cli(
+            repo,
+            remote_url,
+            &[
+                ("refs/heads/*", "refs/remotes/origin/*"),
+                ("HEAD", "refs/remotes/origin/HEAD"),
+            ],
+            true,
+        ),
         GitReference::DefaultBranch => {
-            refspecs.push(String::from("+HEAD:refs/remotes/origin/HEAD"));
+            // There is no user-specified revision to include in the error.
+            return fetch_ref("HEAD", "refs/remotes/origin/HEAD").map_err(Into::into);
         }
-
-        GitReference::NamedRef(rev) => {
-            refspecs.push(format!("+{rev}:{rev}"));
-        }
-
-        GitReference::Commit(rev) => {
-            refspecs.push(format!("+{rev}:refs/commit/{rev}"));
-        }
-    }
-
-    debug!("Performing a Git fetch for: {remote_url}");
-    let result = match refspec_strategy {
-        RefspecStrategy::All => fetch_with_cli(repo, remote_url, refspecs.as_slice(), tags),
-        RefspecStrategy::First => {
-            let mut errors = Vec::new();
-            for refspec in &refspecs {
-                let Err(error) =
-                    fetch_with_cli(repo, remote_url, std::slice::from_ref(refspec), tags)
-                else {
-                    return Ok(());
-                };
-                debug!("Failed to fetch refspec `{refspec}`: {error}");
-                errors.push(error);
-            }
-
-            // A missing tag does not rule out a branch we couldn't fetch.
-            errors
-                .into_iter()
-                .max_by_key(anyhow::Error::is::<GitFetchFailure>)
-                .map_or(Ok(()), Err)
-        }
+        GitReference::NamedRef(rev) => fetch_ref(rev, rev),
+        GitReference::Commit(rev) => fetch_ref(rev.as_str(), &format!("refs/commit/{rev}")),
     };
-    match reference {
-        // With the default branch, adding context is confusing
-        GitReference::DefaultBranch => result,
-        GitReference::Commit(_)
-        | GitReference::Branch(_)
-        | GitReference::Tag(_)
-        | GitReference::BranchOrTag(_)
-        | GitReference::BranchOrTagOrCommit(_)
-        | GitReference::NamedRef(_) => result.with_context(|| {
-            format!(
-                "failed to fetch {} `{}`",
-                reference.kind_str(),
-                reference.as_rev()
-            )
-        }),
-    }
+    result.with_context(|| {
+        format!(
+            "failed to fetch {} `{}`",
+            reference.kind_str(),
+            reference.as_rev()
+        )
+    })
 }
 
 /// Prepare a Git command with the transport settings for this fetch.
-fn fetch_command(settings: GitHttpSettings) -> Result<ProcessBuilder> {
-    let mut cmd = GIT.as_ref().cloned()?;
+fn fetch_command(settings: GitHttpSettings) -> Result<ProcessBuilder, GitError> {
+    let mut cmd = GIT.clone()?;
     // Disable interactive prompts in the terminal, as they'll be erased by the progress bar
     // animation and the process will "hang". Interactive prompts via the GUI like `SSH_ASKPASS`
     // are still usable.
@@ -732,13 +696,13 @@ fn fetch_command(settings: GitHttpSettings) -> Result<ProcessBuilder> {
     Ok(cmd)
 }
 
-/// Attempts to use `git` CLI installed on the system to fetch a repository.
+/// Fetch the given (source, destination) pairs in one Git invocation.
 fn fetch_with_cli(
     repo: &GitRepository,
     url: &SafeUrl,
-    refspecs: &[String],
+    refspecs: &[(&str, &str)],
     tags: bool,
-) -> Result<()> {
+) -> Result<(), FetchError> {
     let settings = repo.settings;
     let mut cmd = fetch_command(settings)?;
     // Use the C locale so Git's diagnostics match the English text parsed below.
@@ -750,28 +714,49 @@ fn fetch_with_cli(
     cmd.arg("--force") // handle force pushes
         .arg("--update-head-ok") // see discussion in #2078
         .arg(url.as_str())
-        .args(refspecs)
         .cwd(&repo.path);
+    for (source, destination) in refspecs {
+        // The `+` permits non-fast-forward updates after an upstream force push.
+        cmd.arg(format!("+{source}:{destination}"));
+    }
 
-    // We capture the output to avoid streaming it to the user's console during clones.
-    // The required `on...line` callbacks currently do nothing.
-    // The output appears to be included in error messages by default.
+    // Capture Git's output for diagnostics without streaming it during the fetch.
     cmd.exec_with_output()
         .map_err(|err| git_fetch_error(err, url, settings, refspecs))?;
     Ok(())
 }
 
-/// A fetch failure that Git did not identify as a user error.
 #[derive(Debug, thiserror::Error)]
-#[error(transparent)]
-pub(super) struct GitFetchFailure(anyhow::Error);
+pub(super) enum FetchError {
+    /// Git identified the requested ref as missing.
+    #[error(transparent)]
+    MissingRef(anyhow::Error),
+    /// Git rejected the refspec or the credentials.
+    #[error(transparent)]
+    Rejected(anyhow::Error),
+    /// Git is unavailable or the transport is disabled.
+    #[error(transparent)]
+    Git(#[from] GitError),
+    /// The fetch failed without establishing whether the ref exists.
+    #[error(transparent)]
+    LookupFailed(anyhow::Error),
+}
+
+impl FetchError {
+    pub(super) fn is_user_failure(&self) -> bool {
+        match self {
+            Self::MissingRef(_) | Self::Rejected(_) | Self::Git(_) => true,
+            Self::LookupFailed(_) => false,
+        }
+    }
+}
 
 fn git_fetch_error(
     error: anyhow::Error,
     url: &SafeUrl,
     settings: GitHttpSettings,
-    refspecs: &[String],
-) -> anyhow::Error {
+    refspecs: &[(&str, &str)],
+) -> FetchError {
     if settings.offline {
         let message = error.to_string();
         if message.contains("transport '") && message.contains("' not allowed") {
@@ -779,14 +764,15 @@ fn git_fetch_error(
         }
     }
     let error = redact_git_error(error, url);
-    if let Some(stderr) = fatal_stderr(&error)
-        && stderr
-            .lines()
-            .any(|line| is_rejected_fetch(line) || is_missing_ref(line, refspecs))
-    {
-        return error;
+    if let Some(stderr) = fatal_stderr(&error) {
+        if stderr.lines().any(is_rejected_fetch) {
+            return FetchError::Rejected(error);
+        }
+        if stderr.lines().any(|line| is_missing_ref(line, refspecs)) {
+            return FetchError::MissingRef(error);
+        }
     }
-    GitFetchFailure(error).into()
+    FetchError::LookupFailed(error)
 }
 
 /// Git uses exit status 128 for both user errors and transport failures.
@@ -821,18 +807,14 @@ fn is_rejected_fetch(line: &str) -> bool {
 }
 
 /// Only recognize a missing ref when Git identifies the one we tried to fetch.
-fn is_missing_ref(line: &str, refspecs: &[String]) -> bool {
+fn is_missing_ref(line: &str, refspecs: &[(&str, &str)]) -> bool {
     let Some(missing) = line
         .strip_prefix("fatal: couldn't find remote ref ")
         .or_else(|| line.strip_prefix("fatal: remote error: upload-pack: not our ref "))
     else {
         return false;
     };
-    refspecs.iter().any(|spec| {
-        spec.strip_prefix('+')
-            .and_then(|spec| spec.split_once(':'))
-            .is_some_and(|(source, _)| source == missing)
-    })
+    refspecs.iter().any(|(source, _)| *source == missing)
 }
 
 /// A global cache of the `git lfs` command.
@@ -963,12 +945,12 @@ mod tests {
             error.into(),
             &url,
             GitHttpSettings::default(),
-            &["+refs/heads/main:refs/remotes/origin/main".to_string()],
+            &[("refs/heads/main", "refs/remotes/origin/main")],
         );
 
         assert!(!error.to_string().contains("secret-token"));
         assert_eq!(
-            GitResolverError::Git(error.context("fetch")).is_user_failure(),
+            GitResolverError::Git(anyhow::Error::new(error).context("fetch")).is_user_failure(),
             is_user_failure
         );
         Ok(())
