@@ -269,6 +269,7 @@ async fn unzip_inner<R: tokio::io::AsyncRead + Unpin>(
                 .write(true)
                 .create_new(true)
                 .open(&path)
+                .map_err(|error| Error::zip_create(error, &path, relpath.as_path()))
             {
                 Ok(file) => {
                     // Write the file to disk.
@@ -307,7 +308,7 @@ async fn unzip_inner<R: tokio::io::AsyncRead + Unpin>(
                         (bytes_read, None)
                     }
                 }
-                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(Error::Io(err)) if err.kind() == std::io::ErrorKind::AlreadyExists => {
                     debug!(
                         "Found duplicate local file header for: {}",
                         relpath.as_path().display()
@@ -336,7 +337,7 @@ async fn unzip_inner<R: tokio::io::AsyncRead + Unpin>(
                     let digest = hash_contents.then(|| blake3::hash(&expected_contents));
                     (bytes_read as u64, digest)
                 }
-                Err(err) => return Err(Error::Io(err)),
+                Err(err) => return Err(err),
             };
 
             // Validate the uncompressed size.

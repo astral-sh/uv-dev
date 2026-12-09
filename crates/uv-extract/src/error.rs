@@ -1,4 +1,6 @@
-use std::{ffi::OsString, io, path::PathBuf};
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use tar_codec::ExtractError;
 
@@ -217,6 +219,18 @@ impl Error {
             | Self::UnacceptableFilename { .. }
             | Self::UnsupportedCompression => true,
         }
+    }
+
+    /// Windows can report permission denied when opening a directory as a file.
+    /// Diagnose a conflicting archive member only when the output is a directory.
+    pub(crate) fn zip_create(error: io::Error, output: &Path, member: &Path) -> Self {
+        if output.is_dir() {
+            return DirhashError::FileDirectoryConflict {
+                path: member.to_path_buf(),
+            }
+            .into();
+        }
+        Self::Io(error)
     }
 
     /// When reading from a ZIP archive, the error can either be an I/O error from the underlying

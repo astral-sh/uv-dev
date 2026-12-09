@@ -613,6 +613,37 @@ fn build_sdist_with_hard_link() -> Result<()> {
     Ok(())
 }
 
+/// Opening a directory as a file can report permission denied on Windows.
+#[test]
+fn sdist_zip_directory_collision() {
+    let context = uv_test::test_context!("3.12");
+    let sdist = context.temp_dir.child("foo-1.0.0.zip");
+    context
+        .python_command()
+        .arg("-c")
+        .arg(indoc! {r#"
+            import sys
+            import zipfile
+
+            with zipfile.ZipFile(sys.argv[1], "w") as archive:
+                archive.writestr("pkg/data.txt", "")
+                archive.writestr("pkg", "")
+        "#})
+        .arg(sdist.path())
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--offline")
+        .arg(sdist.path()), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `foo @ file://[TEMP_DIR]/foo-1.0.0.zip`
+      cause: Failed to extract archive: foo @ file://[TEMP_DIR]/foo-1.0.0.zip
+      cause: Archive path is used as both a file and a directory: "pkg"
+    "#);
+}
+
 /// A hard link to a missing member is an invalid sdist even when the legacy
 /// tar reader reports it as a filesystem lookup failure.
 #[test]
