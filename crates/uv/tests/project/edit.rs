@@ -4150,7 +4150,8 @@ fn remove_source_overridden_by_member() -> Result<()> {
     Ok(())
 }
 
-/// An inherited source scoped to an extra would become invalid without the root requirement.
+/// Poetry provides the root's production dependencies, but the extra is static. Its
+/// inherited source would become invalid if the root removed the last requirement.
 #[test]
 fn remove_scoped_source_inherited_by_member() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -4158,7 +4159,6 @@ fn remove_scoped_source_inherited_by_member() -> Result<()> {
         [project]
         name = "project"
         version = "0.1.0"
-        dynamic = ["dependencies"]
 
         [project.optional-dependencies]
         cli = ["ok"]
@@ -4192,6 +4192,50 @@ fn remove_scoped_source_inherited_by_member() -> Result<()> {
     error: Workspace member `member` still uses the scoped source for `ok`. Move the source to the member's `tool.uv.sources` before removing the root dependency.
     ");
     assert_eq!(context.read("pyproject.toml"), root);
+    Ok(())
+}
+
+/// A frozen edit need not resolve groups in a member that overrides the root source.
+#[test]
+fn remove_frozen_source_overridden_by_member() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [dependency-groups]
+        dev = ["ok"]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        ok = { path = "local" }
+    "#})?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+        dependencies = ["ok"]
+
+        [dependency-groups]
+        test = [{ include-group = "missing" }]
+
+        [tool.uv.sources]
+        ok = { path = "other" }
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.remove().args(["--dev", "--frozen", "ok"]), @"exit_code: 0 (success)");
+    assert_snapshot!(context.read("pyproject.toml"), @r#"
+    [dependency-groups]
+    dev = []
+
+    [tool.uv.workspace]
+    members = ["member"]
+    "#);
     Ok(())
 }
 

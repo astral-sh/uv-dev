@@ -1118,12 +1118,18 @@ impl PyProjectTomlMut {
                 .as_ref()
                 .and_then(|tool| tool.uv.as_ref())
                 .and_then(|uv| uv.sources.as_ref());
+            let mut inherited = candidates
+                .iter_mut()
+                .filter(|(name, _, _)| {
+                    !overrides.is_some_and(|sources| sources.inner().contains_key(name))
+                })
+                .peekable();
+            if inherited.peek().is_none() {
+                continue;
+            }
             let document = pyproject.raw.parse().map_err(Box::new)?;
             let member = SourceUses::new(document, pyproject, member.root())?;
-            for (name, sources, used) in &mut candidates {
-                if overrides.is_some_and(|sources| sources.inner().contains_key(name)) {
-                    continue;
-                }
+            for (name, sources, used) in inherited {
                 for (source, used) in sources.iter().zip(used) {
                     if *used || !member.uses(name, source) {
                         continue;
@@ -1765,15 +1771,23 @@ impl SourceUses {
             toml_edit::de::from_document::<uv_pypi_types::PyProjectToml>(document)
                 .ok()
                 .and_then(|mut metadata| {
-                    // Dynamic production dependencies may need any unscoped source.
-                    // Still inspect statically declared extras for extra-scoped sources.
+                    // If production dependencies come from the backend (including Poetry),
+                    // keep unscoped sources but inspect any static extras independently.
                     let project = metadata.project.as_mut()?;
-                    if let Some(dynamic) = &mut project.dynamic {
-                        dynamic_dependencies = dynamic.iter().any(|field| field == "dependencies");
-                        if dynamic_dependencies {
-                            dynamic.retain(|field| field != "dependencies");
-                            project.dependencies.get_or_insert_default();
+                    let poetry = project.dependencies.is_none()
+                        && metadata
+                            .tool
+                            .as_ref()
+                            .is_some_and(|tool| tool.poetry.is_some());
+                    let dynamic = project.dynamic.get_or_insert_default();
+                    dynamic_dependencies =
+                        poetry || dynamic.iter().any(|field| field == "dependencies");
+                    if dynamic_dependencies {
+                        if poetry && project.optional_dependencies.is_none() {
+                            return None;
                         }
+                        dynamic.retain(|field| field != "dependencies");
+                        project.dependencies.get_or_insert_default();
                     }
                     RequiresDist::from_pyproject_toml(metadata).ok()
                 })
