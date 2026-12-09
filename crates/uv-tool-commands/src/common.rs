@@ -75,7 +75,7 @@ impl Hinted for NoExecutablesError {
         let (package, matching_dependency_packages) = match self {
             Self::Dependency { package } => {
                 hints.push(format!(
-                    "Use `--with {}` to include `{}` as a dependency without installing its executables",
+                    "Use `--with {}` when installing the tool to include `{}` without exporting its executables",
                     package.cyan(),
                     package.cyan(),
                 ));
@@ -755,6 +755,7 @@ fn tool_executables<'a>(
     directory: &Path,
     name: &PackageName,
     dependencies: &BTreeSet<PackageName>,
+    previous: Option<&Tool>,
     printer: Printer,
 ) -> anyhow::Result<Vec<Executable<'a>>> {
     let mut commands = Vec::new();
@@ -780,6 +781,11 @@ fn tool_executables<'a>(
             let err = NoExecutablesError::Dependency {
                 package: package.clone(),
             };
+            // The receipt records `--with-executables-from` on each entrypoint.
+            // Dropping the last one would also forget the selection for future upgrades.
+            if previous.is_some_and(|tool| executable_dependencies(name, tool).contains(package)) {
+                return Err(err.into());
+            }
             writeln!(
                 printer.stdout(),
                 "{}",
@@ -875,7 +881,14 @@ pub(super) fn finalize_tool_install(
     fs_err::create_dir_all(&directory).context("Failed to create executable directory")?;
     let site_packages = SitePackages::from_environment(environment)?;
     let backup = transaction.previous_environment();
-    let commands = tool_executables(&site_packages, &directory, name, dependencies, printer)?;
+    let commands = tool_executables(
+        &site_packages,
+        &directory,
+        name,
+        dependencies,
+        previous,
+        printer,
+    )?;
 
     let candidates: Vec<_> = if let Some(previous) = previous {
         previous

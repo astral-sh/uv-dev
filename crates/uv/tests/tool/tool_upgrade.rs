@@ -2481,6 +2481,67 @@ fn tool_upgrade_dependency_executable_conflict() -> Result<()> {
     Ok(())
 }
 
+/// An exporting dependency can temporarily stop shipping its command. Keep the
+/// selection so that a later upgrade refreshes the launcher, including Windows
+/// copies that uninstall compares against the script in the environment.
+#[test]
+fn tool_upgrade_dependency_loses_executable() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_exe_suffix()
+        .with_tool_dirs();
+    let wheels = context.temp_dir.child("wheels");
+    let command = context.temp_dir.child("bin/helper");
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"1.0".parse()?)
+        .files(&[("extra-1.0.data/scripts/helper", "original")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    context
+        .tool_install()
+        .args(["--no-index", "--find-links", "wheels", "--find-links"])
+        .arg(context.workspace_root.join("test/links"))
+        .args(["--with-executables-from", "extra", "simple-launcher==0.1.0"])
+        .assert()
+        .success();
+    let receipt = context.read("tools/simple-launcher/uv-receipt.toml");
+
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"2.0".parse()?).build();
+    wheels.child(filename).write_binary(&wheel)?;
+    uv_snapshot!(context.filters(), context.tool_upgrade().arg("simple-launcher"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to upgrade simple-launcher
+      cause: No executables are provided by package `extra`
+
+    hint: Use `--with extra` when installing the tool to include `extra` without exporting its executables
+    ");
+    command.assert("original");
+    assert_eq!(
+        context.read("tools/simple-launcher/uv-receipt.toml"),
+        receipt
+    );
+
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"3.0".parse()?)
+        .files(&[("extra-3.0.data/scripts/helper", "updated")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    context
+        .tool_upgrade()
+        .arg("simple-launcher")
+        .assert()
+        .success();
+    command.assert("updated");
+    uv_snapshot!(context.filters(), context.tool_uninstall().arg("simple-launcher"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Uninstalled 2 executables: helper, simple_launcher
+    ");
+    assert!(
+        fs_err::symlink_metadata(&command)
+            .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+    );
+    Ok(())
+}
+
 /// A shared build changes the environment during resolution and both installation
 /// phases rename commands. A late metadata error must undo all three changes.
 #[test]
