@@ -262,6 +262,17 @@ impl InstallationPlan {
         })
     }
 
+    /// Packages that an exact sync will install, replace, or remove.
+    pub fn changed_packages(&self) -> impl Iterator<Item = &PackageName> {
+        self.plan
+            .cached
+            .iter()
+            .map(Name::name)
+            .chain(self.plan.remote.iter().map(|dist| dist.name()))
+            .chain(self.plan.reinstalls.iter().map(Name::name))
+            .chain(self.plan.extraneous.iter().map(Name::name))
+    }
+
     /// Returns `true` if executing the plan would not modify the environment.
     pub fn is_noop(
         &self,

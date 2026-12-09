@@ -6637,7 +6637,7 @@ fn tool_install_with_build_hashes() -> Result<()> {
             ----- stderr -----
             Modified hash-tool environment
              ~ hash-tool==1.0.0 (from file://[TEMP_DIR]/project)
-            Nothing to upgrade
+            Installed 1 executable: hash-tool
             ");
         } else {
             upgrade.assert().success();

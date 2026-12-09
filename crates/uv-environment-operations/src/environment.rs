@@ -1,11 +1,11 @@
 use tracing::debug;
 
 use crate::{
-    EnvironmentError, EnvironmentResolution, EnvironmentSpecification, resolve_environment,
-    sync_environment,
+    EnvironmentError, EnvironmentPlan, EnvironmentResolution, EnvironmentSpecification,
+    resolve_environment, sync_environment,
 };
 use uv_command_support::Printer;
-use uv_configuration::{Concurrency, Constraints, HashCheckingMode, Modifications, TargetTriple};
+use uv_configuration::{Concurrency, Constraints, HashCheckingMode, TargetTriple};
 use uv_dispatch::PlatformState;
 use uv_install_operations::loggers::InstallLogger;
 use uv_resolve_operations::loggers::ResolveLogger;
@@ -19,6 +19,7 @@ use uv_client::BaseClientBuilder;
 use uv_distribution_types::{
     BuiltDist, Dist, Identifier, Node, Resolution, ResolvedDist, SourceDist,
 };
+use uv_installer::SitePackages;
 use uv_preview::Preview;
 use uv_python_interpreter::{Interpreter, PythonEnvironment, canonicalize_executable};
 use uv_settings::MalwareCheckSettings;
@@ -267,13 +268,19 @@ impl CachedEnvironment {
             UpgradePolicy::Fixed,
         )?;
 
-        sync_environment(
-            venv,
+        let plan = EnvironmentPlan::new(
+            &venv,
+            SitePackages::from_environment(&venv)?,
             resolution,
             hash_strategy,
-            Modifications::Exact,
-            build_constraints,
             settings.into(),
+            None,
+            cache,
+        )?;
+        sync_environment(
+            plan,
+            SourceTreeEditablePolicy::Project,
+            build_constraints,
             client_builder,
             state,
             install,
