@@ -35,6 +35,7 @@ pub struct WheelBuilder<'a> {
     extras: Option<&'a BTreeMap<ExtraName, Vec<Requirement>>>,
     requires_python: Option<&'a VersionSpecifiers>,
     tag: &'a str,
+    purelib: bool,
     entry_points: &'a [String],
     files: &'a [(&'a str, &'a str)],
     variant: Option<(&'a VariantLabel, &'a str)>,
@@ -49,6 +50,7 @@ impl<'a> WheelBuilder<'a> {
             extras: None,
             requires_python: None,
             tag: DEFAULT_WHEEL_TAG,
+            purelib: true,
             entry_points: &[],
             files: &[],
             variant: None,
@@ -75,6 +77,12 @@ impl<'a> WheelBuilder<'a> {
         self
     }
 
+    /// Install the wheel's root into `platlib`.
+    pub fn platlib(mut self) -> Self {
+        self.purelib = false;
+        self
+    }
+
     pub fn entry_points(mut self, entry_points: &'a [String]) -> Self {
         self.entry_points = entry_points;
         self
@@ -97,6 +105,7 @@ impl<'a> WheelBuilder<'a> {
         let normalized = self.name.as_dist_info_name();
         let version = self.version;
         let tag = self.tag;
+        let purelib = self.purelib;
         let dist_info = format!("{normalized}-{version}.dist-info");
         let metadata = build_metadata(
             self.name,
@@ -116,7 +125,7 @@ impl<'a> WheelBuilder<'a> {
                 formatdoc! {"
                     Wheel-Version: 1.0
                     Generator: uv-test
-                    Root-Is-Purelib: true
+                    Root-Is-Purelib: {purelib}
                     Tag: {tag}
                 "},
             ),
