@@ -1,10 +1,8 @@
-use crate::common::finalize_tool_install;
 use crate::error::ToolError;
 use anyhow::{Context, Result};
 use owo_colors::OwoColorize;
 use std::collections::BTreeMap;
 use std::fmt::Write;
-use std::str::FromStr;
 use tracing::debug;
 
 use uv_cache::Cache;
@@ -30,12 +28,15 @@ use uv_tool::{InstalledTools, Tool};
 use uv_types::{HashStrategy, SourceTreeEditablePolicy};
 use uv_workspace::WorkspaceCache;
 
-use crate::common::{ToolLock, remove_entrypoints, tool_environment_spec};
+use crate::common::{
+    ToolLock, commit_tool, executable_dependencies, finalize_tool_install, tool_environment_spec,
+};
+use crate::transaction::ToolTransaction;
 use uv_command_support::{ExitStatus, Printer, UvError, conjunction};
 use uv_environment_operations::{
     EnvironmentPlan, EnvironmentResolution, resolve_environment, sync_environment,
 };
-use uv_install_operations::loggers::{DefaultInstallLogger, UpgradeInstallLogger};
+use uv_install_operations::loggers::{DefaultInstallLogger, SilentInstallLogger};
 use uv_python_discovery::PythonDownloadReporter;
 use uv_resolve_operations::loggers::SummaryResolveLogger;
 use uv_settings::ResolverInstallerSettings;
@@ -425,7 +426,9 @@ async fn upgrade_tool(
         (resolution.into(), None, HashStrategy::default())
     };
 
+    let mut transaction = None;
     let (environment, installed) = if let Some(interpreter) = requested_interpreter {
+        transaction = Some(ToolTransaction::replace(&tool_dir)?);
         let environment = installed_tools.create_environment(name, interpreter.clone())?;
         let installed = SitePackages::from_environment(&environment)?;
         (environment, installed)
@@ -450,65 +453,85 @@ async fn upgrade_tool(
     } else {
         UpgradeOutcome::UpgradeDependencies
     };
-    if !plan.is_empty() || settings.compile_bytecode {
-        sync_environment(
-            plan,
-            SourceTreeEditablePolicy::Tool,
-            build_constraints,
-            client_builder,
-            &state,
-            if requested_interpreter.is_some() {
-                Box::new(DefaultInstallLogger)
-            } else {
-                Box::new(UpgradeInstallLogger::new(name.clone()))
-            },
-            installer_metadata,
-            concurrency,
-            cache,
-            printer,
-            preview,
-        )
-        .await?;
+    let dependencies = executable_dependencies(name, &existing_tool_receipt);
+    let needs_backup = match outcome {
+        UpgradeOutcome::UpgradeTool => true,
+        UpgradeOutcome::UpgradeDependencies => plan
+            .changed_packages()
+            .any(|package| dependencies.contains(package)),
+        UpgradeOutcome::UpgradeEnvironment | UpgradeOutcome::NoOp => false,
+    };
+    if needs_backup {
+        transaction = Some(ToolTransaction::update(&tool_dir)?);
     }
+    let changelog = if !plan.is_empty() || settings.compile_bytecode {
+        Some(
+            sync_environment(
+                plan,
+                SourceTreeEditablePolicy::Tool,
+                build_constraints,
+                client_builder,
+                &state,
+                if requested_interpreter.is_some() {
+                    Box::new(DefaultInstallLogger)
+                } else {
+                    Box::new(SilentInstallLogger)
+                },
+                installer_metadata,
+                concurrency,
+                cache,
+                printer,
+                preview,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
 
     let options = ToolOptions::from_options(options, &settings.resolver.index_locations);
-    if matches!(
-        outcome,
-        UpgradeOutcome::UpgradeEnvironment | UpgradeOutcome::UpgradeTool
-    ) {
-        // At this point, we updated the existing environment, so we should remove any of its
-        // existing executables.
-        remove_entrypoints(&existing_tool_receipt);
-
-        let entrypoints: Vec<_> = existing_tool_receipt
-            .entrypoints()
-            .iter()
-            .filter_map(|entry| PackageName::from_str(entry.from.as_ref()?).ok())
-            .collect();
-
-        // If we modified the target tool, reinstall the entrypoints.
-        finalize_tool_install(
+    let tool = existing_tool_receipt.clone().with_options(options);
+    let installed = if let Some(transaction) = transaction {
+        Some(finalize_tool_install(
+            transaction,
             &environment,
             name,
-            &entrypoints,
+            &dependencies,
             installed_tools,
-            &options,
-            true,
-            existing_tool_receipt.python().to_owned(),
-            existing_tool_receipt.requirements().to_vec(),
-            existing_tool_receipt.constraints().to_vec(),
-            existing_tool_receipt.overrides().to_vec(),
-            existing_tool_receipt.excludes().to_vec(),
-            existing_tool_receipt.build_constraints().to_vec(),
+            Some(&existing_tool_receipt),
+            tool,
+            false,
             tool_lock.as_ref(),
             printer,
-        )?;
+        )?)
     } else {
         if tool_locks {
-            ToolLock::write(&tool_dir, tool_lock.as_ref())?;
+            commit_tool(
+                ToolTransaction::default(),
+                installed_tools,
+                name,
+                tool,
+                tool_lock.as_ref(),
+            )?;
+        } else {
+            // Rewriting the receipt also discards ignored settings, such as saved proxy indexes.
+            installed_tools.add_tool_receipt(name, tool)?;
         }
-        installed_tools
-            .add_tool_receipt(name, existing_tool_receipt.clone().with_options(options))?;
+        None
+    };
+
+    if let Some(changelog) = changelog
+        && matches!(
+            outcome,
+            UpgradeOutcome::UpgradeTool | UpgradeOutcome::UpgradeDependencies
+        )
+    {
+        changelog
+            .report_upgrade(name, printer)
+            .map_err(anyhow::Error::from)?;
+    }
+    if let Some(installed) = installed {
+        installed.report(name, printer)?;
     }
 
     let constraint = match &outcome {

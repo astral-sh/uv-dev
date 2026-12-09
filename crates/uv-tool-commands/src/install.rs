@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::str::FromStr;
 use uv_dispatch::PlatformState;
@@ -41,11 +42,12 @@ use uv_workspace::WorkspaceCache;
 use uv_lock_operations::LockValidationError;
 
 use crate::common::{
-    ToolLock, ToolPython, ValidatedToolLock, finalize_tool_install, refine_interpreter,
-    remove_entrypoints, tool_environment_spec,
+    ToolLock, ToolPython, ValidatedToolLock, commit_tool, executable_dependencies,
+    finalize_tool_install, refine_interpreter, tool_environment_spec,
 };
 use crate::error::ToolLockError;
 use crate::requirements::resolve_names;
+use crate::transaction::ToolTransaction;
 use crate::{Target, ToolRequest};
 use uv_command_support::{ExitStatus, Printer, UvError};
 use uv_environment_operations::{
@@ -485,40 +487,24 @@ pub async fn install(
     let _lock = installed_tools.lock().await?;
     let tool_dir = installed_tools.tool_dir(package_name);
 
-    // Find the existing receipt, if it exists. If the receipt is present but malformed, we'll
-    // remove the environment and continue with the install.
-    //
-    // Later on, we want to replace entrypoints if the tool already exists, regardless of whether
-    // the receipt was valid.
-    //
-    // (If we find existing entrypoints later on, and the tool _doesn't_ exist, we'll avoid removing
-    // the external tool's entrypoints (without `--force`).)
-    let (existing_tool_receipt, invalid_tool_receipt) =
-        match installed_tools.get_tool_receipt(package_name) {
-            Ok(None) => (None, false),
-            Ok(Some(receipt)) => (Some(receipt), false),
-            Err(_) => {
-                // If the tool is not installed properly, remove the environment and continue.
-                match installed_tools.remove_environment(package_name) {
-                    Ok(()) => {
-                        warn_user!(
-                            "Removed existing `{}` with invalid receipt",
-                            package_name.cyan()
-                        );
-                    }
-                    Err(err)
-                        if err
-                            .as_io_error()
-                            .is_some_and(|err| err.kind() == std::io::ErrorKind::NotFound) => {}
-                    Err(err) => {
-                        return Err(err.into());
-                    }
-                }
-                (None, true)
-            }
-        };
+    let existing_tool_receipt = match installed_tools.get_tool_receipt(package_name) {
+        Ok(receipt) => receipt,
+        Err(err)
+            if matches!(err, uv_tool::Error::ReceiptRead(..))
+                || err
+                    .as_io_error()
+                    .is_some_and(|err| err.kind() == std::io::ErrorKind::InvalidData) =>
+        {
+            warn_user!(
+                "Replacing existing `{}` with invalid receipt",
+                package_name.cyan()
+            );
+            None
+        }
+        Err(err) => return Err(err.into()),
+    };
 
-    let existing_environment = if force {
+    let existing_environment = if force || existing_tool_receipt.is_none() {
         None
     } else {
         installed_tools
@@ -541,7 +527,7 @@ pub async fn install(
         .map_or(&interpreter, |environment| {
             environment.environment().interpreter()
         });
-    let mut existing_tool_lock = if tool_locks {
+    let mut existing_tool_lock = if tool_locks && existing_tool_receipt.is_some() {
         if let Some(lock) = ToolLock::read(&tool_dir).map_err(UvError::user)? {
             match Box::pin(lock.validate(
                 &requirements,
@@ -586,10 +572,21 @@ pub async fn install(
         None
     };
 
-    // If the requested and receipt requirements are the same...
+    let dependencies = entrypoints
+        .iter()
+        .filter(|package| *package != package_name)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    // Switching between `--with` and `--with-executables-from` can change
+    // which commands to publish without changing any requirements.
+    let same_exports = existing_tool_receipt
+        .as_ref()
+        .is_some_and(|receipt| executable_dependencies(package_name, receipt) == dependencies);
     if let Some(environment) = existing_environment.as_ref().filter(|_| {
-        // And the user didn't request a reinstall or upgrade...
-        !request.is_latest() && settings.reinstall.is_none() && settings.resolver.upgrade.is_none()
+        same_exports
+            && !request.is_latest()
+            && settings.reinstall.is_none()
+            && settings.resolver.upgrade.is_none()
     }) {
         if let Some(tool_receipt) = existing_tool_receipt.as_ref() {
             if !tool_locks
@@ -827,9 +824,11 @@ pub async fn install(
     } else {
         HashStrategy::default()
     };
+    let mut transaction = ToolTransaction::default();
     let environment = if let Some(environment) = existing_environment {
         environment.into_environment()
     } else {
+        transaction = ToolTransaction::replace(&tool_dir)?;
         installed_tools.create_environment(package_name, interpreter)?
     };
     let installed = match installed {
@@ -847,6 +846,7 @@ pub async fn install(
     )?;
     if existing
         && tool_locks
+        && same_exports
         && plan.is_empty()
         && !settings.compile_bytecode
         && !request.is_latest()
@@ -861,8 +861,9 @@ pub async fn install(
         } else {
             existing_tool_receipt.python().clone()
         };
-        ToolLock::write(&tool_dir, tool_lock.as_ref())?;
-        installed_tools.add_tool_receipt(
+        commit_tool(
+            transaction,
+            &installed_tools,
             package_name,
             Tool::new(
                 requirements.clone(),
@@ -874,6 +875,7 @@ pub async fn install(
                 existing_tool_receipt.entrypoints().iter().cloned(),
                 options.clone(),
             ),
+            tool_lock.as_ref(),
         )?;
         writeln!(
             printer.stderr(),
@@ -883,6 +885,9 @@ pub async fn install(
         return Ok(ExitStatus::Success);
     }
 
+    if existing && !plan.is_empty() {
+        transaction = ToolTransaction::update(&tool_dir)?;
+    }
     if !tool_locks || !plan.is_empty() || settings.compile_bytecode {
         sync_environment(
             plan,
@@ -898,38 +903,36 @@ pub async fn install(
             preview,
         )
         .await
-        .inspect_err(|_| {
-            if !existing {
-                let _ = installed_tools.remove_environment(package_name);
-            }
-        })
         .map_err(UvError::from)?;
     }
-    if let Some(existing_receipt) = existing_tool_receipt.as_ref() {
-        remove_entrypoints(existing_receipt);
-    }
 
-    finalize_tool_install(
-        &environment,
-        package_name,
-        entrypoints,
-        &installed_tools,
-        &options,
-        force || invalid_tool_receipt,
-        // Only persist the Python request if it was explicitly provided
-        if explicit_python_request {
-            python_request
-        } else {
-            None
-        },
+    let tool = Tool::new(
         requirements,
         receipt_constraints,
         receipt_overrides,
         receipt_excludes,
         receipt_build_constraints,
+        if explicit_python_request {
+            python_request
+        } else {
+            None
+        },
+        [],
+        options,
+    );
+    let installed = finalize_tool_install(
+        transaction,
+        &environment,
+        package_name,
+        &dependencies,
+        &installed_tools,
+        existing_tool_receipt.as_ref(),
+        tool,
+        force,
         tool_lock.as_ref(),
         printer,
     )?;
+    installed.report(package_name, printer)?;
 
     Ok(ExitStatus::Success)
 }

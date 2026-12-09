@@ -15,7 +15,7 @@ use wiremock::{
 use uv_static::EnvVars;
 
 use uv_test::package_server::PackageServer;
-use uv_test::packse::PackseServer;
+use uv_test::packse::{PackseServer, WheelBuilder};
 use uv_test::{uv_snapshot, venv_bin_path};
 
 #[test]
@@ -2329,4 +2329,303 @@ fn new_tool_index() -> PackseServer {
         entry_points = ["dotenv"]
     "#})
     .expect("new tool scenario should parse")
+}
+
+/// When an upgrade renames a command to an occupied destination, the original
+/// launcher still needs both its script and the old version of the package.
+#[test]
+fn tool_upgrade_executable_conflict() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_exe_suffix()
+        .with_tool_dirs();
+    let wheels = context.temp_dir.child("wheels");
+    let bin = context.temp_dir.child("bin");
+    let (filename, wheel) = WheelBuilder::new(&"formatter".parse()?, &"1.0".parse()?)
+        .files(&[
+            ("formatter/old.py", "def main(): print('v1')\n"),
+            (
+                "formatter-1.0.dist-info/entry_points.txt",
+                "[console_scripts]\nformatter = formatter.old:main\n",
+            ),
+        ])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    context
+        .tool_install()
+        .args(["--no-index", "--find-links", "wheels", "formatter"])
+        .assert()
+        .success();
+    let receipt = context.read("tools/formatter/uv-receipt.toml");
+
+    let fmt = bin.child(format!("fmt{}", std::env::consts::EXE_SUFFIX));
+    fmt.write_str("my formatter")?;
+    let (filename, wheel) = WheelBuilder::new(&"formatter".parse()?, &"2.0".parse()?)
+        .files(&[
+            ("formatter/new.py", "def main(): print('v2')\n"),
+            (
+                "formatter-2.0.dist-info/entry_points.txt",
+                "[console_scripts]\nfmt = formatter.new:main\n",
+            ),
+        ])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+
+    uv_snapshot!(context.filters(), context.tool_upgrade().arg("--all"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to upgrade formatter
+      cause: Executable already exists: fmt (use `uv tool install --force` to overwrite)
+    ");
+    fmt.assert("my formatter");
+    assert_eq!(context.read("tools/formatter/uv-receipt.toml"), receipt);
+    uv_snapshot!(context.filters(), Command::new(bin.child(format!("formatter{}", std::env::consts::EXE_SUFFIX)).path()), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    v1
+    ");
+
+    uv_snapshot!(context.filters(), context.tool_install()
+        .args(["--upgrade", "--no-index", "--find-links", "wheels", "formatter"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Uninstalled 1 package in [TIME]
+    Installed 1 package in [TIME]
+     - formatter==1.0
+     + formatter==2.0
+    error: Executable already exists: fmt (use `uv tool install --force` to overwrite)
+    ");
+    fmt.assert("my formatter");
+    assert_eq!(context.read("tools/formatter/uv-receipt.toml"), receipt);
+
+    fs_err::remove_file(&fmt)?;
+    uv_snapshot!(context.filters(), context.tool_upgrade().arg("formatter")
+        .env(EnvVars::PATH, bin.as_os_str()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Updated formatter v1.0 -> v2.0
+     - formatter==1.0
+     + formatter==2.0
+    Installed 1 executable: fmt
+    ");
+    uv_snapshot!(context.filters(), Command::new(fmt.path()), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    v2
+    ");
+    assert!(
+        fs_err::symlink_metadata(bin.child(format!("formatter{}", std::env::consts::EXE_SUFFIX)))
+            .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+    );
+    Ok(())
+}
+
+/// With a tool lock, a dependency can change its commands without a new version
+/// of the tool itself. A conflict must leave the lock and both packages usable.
+#[test]
+fn tool_upgrade_dependency_executable_conflict() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_exe_suffix()
+        .with_tool_dirs();
+    let bin = context.temp_dir.child("bin");
+    let wheels = context.temp_dir.child("wheels");
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"1.0".parse()?)
+        .files(&[("extra-1.0.data/scripts/old", "old script")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    context
+        .tool_install()
+        .args(["--no-index", "--find-links", "wheels", "--find-links"])
+        .arg(context.workspace_root.join("test/links"))
+        .args(["--with-executables-from", "extra", "simple-launcher"])
+        .env(EnvVars::UV_PREVIEW_FEATURES, "tool-install-locks")
+        .assert()
+        .success();
+    let lock = context.read("tools/simple-launcher/uv.lock");
+
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"2.0".parse()?)
+        .files(&[("extra-2.0.data/scripts/new", "new script")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    let new = bin.child("new");
+    new.write_str("other script")?;
+    uv_snapshot!(context.filters(), context.tool_upgrade()
+        .arg("simple-launcher")
+        .env(EnvVars::UV_PREVIEW_FEATURES, "tool-install-locks"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to upgrade simple-launcher
+      cause: Executable already exists: new (use `uv tool install --force` to overwrite)
+    ");
+    new.assert("other script");
+    bin.child("old").assert("old script");
+    assert_eq!(context.read("tools/simple-launcher/uv.lock"), lock);
+
+    fs_err::remove_file(&new)?;
+    uv_snapshot!(context.filters(), context.tool_upgrade()
+        .arg("simple-launcher")
+        .env(EnvVars::UV_PREVIEW_FEATURES, "tool-install-locks")
+        .env(EnvVars::PATH, bin.as_os_str()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Modified simple-launcher environment
+     - extra==1.0
+     + extra==2.0
+    Installed 1 executable from `extra`: new
+    Installed 1 executable: simple_launcher
+    ");
+    new.assert("new script");
+    bin.child("old").assert(predicate::path::missing());
+    assert_ne!(context.read("tools/simple-launcher/uv.lock"), lock);
+    Ok(())
+}
+
+/// Both installation phases rename commands. A late metadata error must undo
+/// these changes together, including any new launchers that would block a retry.
+#[test]
+fn tool_upgrade_shared_build_metadata_failure() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheels = context.temp_dir.child("wheels");
+    let bin = context.temp_dir.child("bin");
+    let (filename, wheel) = WheelBuilder::new(&"formatter".parse()?, &"1.0".parse()?)
+        .files(&[
+            ("formatter/old.py", "def main(): print('v1')\n"),
+            (
+                "formatter-1.0.dist-info/entry_points.txt",
+                "[console_scripts]\nformatter = formatter.old:main\n",
+            ),
+        ])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"1.0".parse()?)
+        .files(&[("extra-1.0.data/scripts/old", "old script")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    context
+        .tool_install()
+        .args([
+            "--no-index",
+            "--find-links",
+            "wheels",
+            "--with-executables-from",
+            "extra",
+            "formatter",
+        ])
+        .assert()
+        .success();
+    let receipt = context.read("tools/formatter/uv-receipt.toml");
+
+    let (filename, wheel) = WheelBuilder::new(&"formatter".parse()?, &"2.0".parse()?)
+        .files(&[("formatter-2.0.data/scripts/fmt", "renamed script")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"2.0".parse()?)
+        .files(&[("extra-2.0.data/scripts/new", "new script")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    // An unlocked install removes `uv.lock` after publishing the launchers.
+    // A directory at that path makes the removal fail even as root.
+    let lock = context.temp_dir.child("tools/formatter/uv.lock");
+    lock.create_dir_all()?;
+    context
+        .tool_upgrade()
+        .args(["--no-build-isolation-package", "extra", "formatter"])
+        .assert()
+        .failure();
+    assert!(
+        fs_err::symlink_metadata(bin.child("new"))
+            .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+    );
+    assert!(
+        fs_err::symlink_metadata(bin.child("fmt"))
+            .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+    );
+    bin.child("old").assert("old script");
+    assert_eq!(context.read("tools/formatter/uv-receipt.toml"), receipt);
+    uv_snapshot!(context.filters(), Command::new(bin.child(format!("formatter{}", std::env::consts::EXE_SUFFIX)).path()), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    v1
+    ");
+    fs_err::remove_dir(&lock)?;
+    context.tool_upgrade().arg("formatter").assert().success();
+    bin.child("new").assert("new script");
+    bin.child("fmt").assert("renamed script");
+    Ok(())
+}
+
+/// A new Python interpreter requires replacing the entire tool environment.
+#[test]
+fn tool_upgrade_interpreter_executable_conflict() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&["3.12", "3.13"])
+        .with_filtered_exe_suffix()
+        .with_tool_dirs();
+    context
+        .tool_install()
+        .args(["--python", "3.12", "--no-index", "--find-links"])
+        .arg(context.workspace_root.join("test/links"))
+        .arg("simple-launcher")
+        .assert()
+        .success();
+    let config = context.read("tools/simple-launcher/pyvenv.cfg");
+    let alternate = context.temp_dir.child("alternate");
+    let command = format!("simple_launcher{}", std::env::consts::EXE_SUFFIX);
+    alternate.child(&command).write_str("other script")?;
+    uv_snapshot!(context.filters(), context.tool_upgrade()
+        .args(["--python", "3.13", "simple-launcher"])
+        .env(EnvVars::UV_TOOL_BIN_DIR, alternate.as_os_str()), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + simple-launcher==0.1.0
+    error: Failed to upgrade simple-launcher
+      cause: Executable already exists: simple_launcher (use `uv tool install --force` to overwrite)
+    ");
+    alternate.child(&command).assert("other script");
+    assert_eq!(context.read("tools/simple-launcher/pyvenv.cfg"), config);
+    uv_snapshot!(context.filters(), Command::new(context.temp_dir.child("bin").child(command).path()), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
+    Ok(())
+}
+
+/// A user-created link to a tool command resolves to the same file, but is a
+/// separate directory entry on a case-sensitive filesystem.
+#[cfg(unix)]
+#[test]
+fn tool_upgrade_case_alias_conflict() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheels = context.temp_dir.child("wheels");
+    let (filename, wheel) = WheelBuilder::new(&"app".parse()?, &"1.0".parse()?)
+        .files(&[("app-1.0.data/scripts/run", "original")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    context
+        .tool_install()
+        .args(["--no-index", "--find-links", "wheels", "app"])
+        .assert()
+        .success();
+    let alias = context.temp_dir.join("bin/RUN");
+    if alias.exists() {
+        return Ok(());
+    }
+    fs_err::os::unix::fs::symlink("run", &alias)?;
+    let (filename, wheel) = WheelBuilder::new(&"app".parse()?, &"2.0".parse()?)
+        .files(&[("app-2.0.data/scripts/RUN", "replacement")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+
+    uv_snapshot!(context.filters(), context.tool_upgrade().arg("app"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to upgrade app
+      cause: Executable already exists: RUN (use `uv tool install --force` to overwrite)
+    ");
+    assert_eq!(fs_err::read_link(&alias)?, std::path::Path::new("run"));
+    assert_eq!(context.read("bin/RUN"), "original");
+    Ok(())
 }

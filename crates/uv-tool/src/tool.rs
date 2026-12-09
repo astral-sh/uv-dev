@@ -203,6 +203,16 @@ impl Tool {
         Self { options, ..self }
     }
 
+    /// Set the launchers exported by this tool.
+    #[must_use]
+    pub fn with_entrypoints(self, mut entrypoints: Vec<ToolEntrypoint>) -> Self {
+        entrypoints.sort();
+        Self {
+            entrypoints,
+            ..self
+        }
+    }
+
     /// Returns the TOML table for this tool.
     pub(crate) fn to_toml(&self) -> Result<Table, toml_edit::ser::Error> {
         let mut table = Table::new();

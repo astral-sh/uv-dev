@@ -1836,7 +1836,7 @@ pub async fn sync_environment(
     cache: &Cache,
     printer: Printer,
     preview: Preview,
-) -> Result<(), EnvironmentError> {
+) -> Result<Changelog, EnvironmentError> {
     let EnvironmentPlan {
         venv,
         resolution,
@@ -1927,32 +1927,33 @@ pub async fn sync_environment(
     );
 
     // Sync the environment.
-    plan.execute(
-        resolution,
-        Modifications::Exact,
-        build_options,
-        link_mode,
-        compile_bytecode.then_some(uv_install_operations::BytecodeCompilation::All),
-        &hasher,
-        &tags,
-        &client,
-        state.in_flight(),
-        concurrency,
-        &build_dispatch,
-        cache,
-        venv,
-        logger,
-        installer_metadata,
-        dry_run,
-        printer,
-        preview,
-    )
-    .await?;
+    let changelog = plan
+        .execute(
+            resolution,
+            Modifications::Exact,
+            build_options,
+            link_mode,
+            compile_bytecode.then_some(uv_install_operations::BytecodeCompilation::All),
+            &hasher,
+            &tags,
+            &client,
+            state.in_flight(),
+            concurrency,
+            &build_dispatch,
+            cache,
+            venv,
+            logger,
+            installer_metadata,
+            dry_run,
+            printer,
+            preview,
+        )
+        .await?;
 
     // Notify the user of any resolution diagnostics.
     uv_resolve_operations::diagnose_resolution(resolution.diagnostics(), printer)?;
 
-    Ok(())
+    Ok(changelog)
 }
 
 /// The result of updating a [`PythonEnvironment`] to satisfy a [`RequirementsSpecification`].

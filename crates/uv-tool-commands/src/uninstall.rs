@@ -115,6 +115,7 @@ async fn uninstall_tool(
     let mut owned = owned_launchers(
         tools,
         name,
+        None,
         receipt
             .entrypoints()
             .iter()
