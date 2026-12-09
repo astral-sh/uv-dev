@@ -4510,7 +4510,7 @@ impl Lock {
             }
         }
 
-        let filter = ManifestFilter::from_lock(self);
+        let filter = ManifestFilter::from_lock(self, overrides);
         let omit_constraints = uv_preview::is_enabled(PreviewFeature::ResolutionInputs);
 
         let normalized_constraints: BTreeSet<_> = {

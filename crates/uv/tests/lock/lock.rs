@@ -50812,6 +50812,56 @@ fn lock_resolution_inputs_metadata_declarations() -> Result<()> {
     Ok(())
 }
 
+/// An ordinary range only constrains the child when resolving dependencies of its parent.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_resolution_inputs_absent_parent_override() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    let manifest = indoc! {r#"
+        [project]
+        name = "project"
+        version = "1.0"
+        requires-python = ">=3.12"
+        dependencies = ["iniconfig>=2"]
+
+        [tool.uv]
+        preview-features = ["resolution-inputs"]
+        override-dependencies = [
+            { package = { name = "absent" }, dependencies = ["iniconfig>=1"] },
+        ]
+    "#};
+    pyproject.write_str(manifest)?;
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+
+    // The new range excludes the locked version, but the parent is absent.
+    pyproject.write_str(&manifest.replace("iniconfig>=1", "iniconfig<2"))?;
+    uv_snapshot!(context.filters(), context.lock().arg("--locked").arg("--offline").arg("--no-cache"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+
+    // An exact pin can affect yanked-release eligibility even when its parent is absent.
+    pyproject.write_str(&manifest.replace("iniconfig>=1", "iniconfig==2.0.0"))?;
+    uv_snapshot!(context.filters(), context.lock().arg("--locked"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
+      cause: Dependency overrides differ; added: absent: iniconfig==2
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+
+    Ok(())
+}
+
 /// Scoped overrides can affect candidate policy even when their parent is absent.
 #[cfg(feature = "test-universal")]
 #[test]
@@ -50828,8 +50878,9 @@ fn lock_resolution_inputs_candidate_policy_override() -> Result<()> {
 
         [tool.uv]
         preview-features = ["resolution-inputs"]
+        prerelease = "explicit"
         override-dependencies = [
-            { package = { name = "absent" }, dependencies = ["numpy==2.4.0rc1"] },
+            { package = { name = "absent" }, dependencies = ["numpy>=2.4.0rc1"] },
         ]
         exclude-dependencies = [
             { package = { name = "absent" }, dependencies = ["numpy"] },
@@ -50860,8 +50911,9 @@ fn lock_resolution_inputs_candidate_policy_override() -> Result<()> {
 
         [tool.uv]
         preview-features = ["resolution-inputs"]
+        prerelease = "explicit"
         override-dependencies = [
-            { package = { name = "absent" }, dependencies = ["numpy==2.4.0rc1"] },
+            { package = { name = "absent" }, dependencies = ["numpy>=2.4.0rc1"] },
         ]
         exclude-dependencies = [
             { package = { name = "absent" }, dependencies = [] },
@@ -50887,6 +50939,7 @@ fn lock_resolution_inputs_candidate_policy_override() -> Result<()> {
 
         [tool.uv]
         preview-features = ["resolution-inputs"]
+        prerelease = "explicit"
         override-dependencies = [
             { package = { name = "absent" }, dependencies = ["unrelated==1.0"] },
         ]
@@ -50899,7 +50952,7 @@ fn lock_resolution_inputs_candidate_policy_override() -> Result<()> {
     ----- stderr -----
     Resolved 2 packages in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
-      cause: Dependency overrides changed from `absent: numpy==2.4rc1` to `absent: unrelated==1`
+      cause: Dependency overrides changed from `absent: numpy>=2.4rc1` to `absent: unrelated==1`
 
     hint: To update the lockfile, run `uv lock`.
     ");
