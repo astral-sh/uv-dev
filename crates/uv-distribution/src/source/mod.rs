@@ -24,8 +24,7 @@ use uv_auth::CredentialsCache;
 use uv_cache::{Cache, CacheBucket, CacheEntry, CacheShard, Removal, WheelCache};
 use uv_cache_info::CacheInfo;
 use uv_client::{
-    BaseClientBuilder, CacheControl, CachedClientError, Connectivity, DataWithCachePolicy,
-    RegistryClient, RetryState,
+    BaseClientBuilder, CacheControl, Connectivity, DataWithCachePolicy, RegistryClient, RetryState,
 };
 use uv_configuration::{BuildKind, BuildOutput, NoSources};
 use uv_distribution_filename::{SourceDistExtension, WheelFilename};
@@ -1024,10 +1023,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 )
             })
             .await
-            .map_err(|err| match err {
-                CachedClientError::Callback { err, .. } => err,
-                CachedClientError::Client(err) => Error::Client(err),
-            })?;
+            .map_err(|err| Error::source_download(err, client.unmanaged))?;
 
         let expected_size = match source {
             BuildableSource::Dist(SourceDist::Registry(dist)) if dist.size_is_authoritative => {
@@ -1065,10 +1061,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                             download,
                         )
                         .await
-                        .map_err(|err| match err {
-                            CachedClientError::Callback { err, .. } => err,
-                            CachedClientError::Client(err) => Error::Client(err),
-                        })
+                        .map_err(|err| Error::source_download(err, client))
                 })
                 .await
         }
@@ -2734,10 +2727,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                         download,
                     )
                     .await
-                    .map_err(|err| match err {
-                        CachedClientError::Callback { err, .. } => err,
-                        CachedClientError::Client(err) => Error::Client(err),
-                    })
+                    .map_err(|err| Error::source_download(err, client))
             })
             .await
     }
