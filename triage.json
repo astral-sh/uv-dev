@@ -1,0 +1,91 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 15618,
+        "title": "uv publish: create attestations",
+        "url": "https://github.com/astral-sh/uv/issues/15618",
+        "state": "open",
+        "reason": "The original request for native PEP 740 attestation generation during upload. A maintainer outlined the need for Rust Sigstore support and CLI controls; the reporter distinguished this request from install-time verification."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23431,
+        "title": "Sign and upload PyPI Publish attestations",
+        "url": "https://github.com/astral-sh/uv/pull/23431",
+        "state": "open",
+        "reason": "Implements native signing and upload behind preview. Automatic signing targets Trusted Publishing uploads to PyPI and TestPyPI and skips distributions with an existing PyPI Publish attestation."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23428,
+        "title": "Configure when uv publish generates attestations",
+        "url": "https://github.com/astral-sh/uv/pull/23428",
+        "state": "open",
+        "reason": "Defines automatic, always, and never. The never setting disables generation but still permits uploading existing attestation files, unlike --no-attestations."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23427,
+        "title": "Add a preview feature for PyPI attestations",
+        "url": "https://github.com/astral-sh/uv/pull/23427",
+        "state": "open",
+        "reason": "Registers the pypi-attestations preview feature. It does not enable signing by default outside preview."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23425,
+        "title": "Return the signed statement and its verification material from uv-sigstore",
+        "url": "https://github.com/astral-sh/uv/pull/23425",
+        "state": "open",
+        "reason": "Exposes the native Sigstore signing result and Fulcio/Rekor verification material. It does not integrate generation into uv publish or add the proposed service-key mirror."
+      },
+      {
+        "kind": "pull_request",
+        "number": 16731,
+        "title": "Collect and upload PEP 740 attestations during `uv publish`",
+        "url": "https://github.com/astral-sh/uv/pull/16731",
+        "state": "merged",
+        "reason": "Added collection and upload of existing attestation files on November 24, 2025. It explicitly did not generate attestations."
+      },
+      {
+        "kind": "pull_request",
+        "number": 19489,
+        "title": "Generate PEP 740 attestations",
+        "url": "https://github.com/astral-sh/uv/pull/19489",
+        "state": "closed",
+        "reason": "Earlier generation proposal linked by a maintainer from astral-sh/uv#15618. It was closed without merging on October 19, 2026, because the approach had gone stale and the author was dissatisfied with it."
+      },
+      {
+        "kind": "issue",
+        "number": 9122,
+        "title": "Incorporate PEP 740",
+        "url": "https://github.com/astral-sh/uv/issues/9122",
+        "state": "open",
+        "reason": "Primarily requests displaying and enforcing publisher identity when locking or installing packages. A comment also requests publish-side generation, but the upload stack does not implement install-time verification."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23420,
+        "title": "Generate an ephemeral ECDSA P-256 key for each Sigstore statement",
+        "url": "https://github.com/astral-sh/uv/pull/23420",
+        "state": "merged",
+        "reason": "Introduced per-statement ECDSA P-256 key generation on December 4, 2026, confirming the starting point for the planned curve change."
+      },
+      {
+        "kind": "pull_request",
+        "number": 2224,
+        "title": "index-hosted-attestations: propose version 2",
+        "url": "https://github.com/python/packaging.python.org/pull/2224",
+        "state": "open",
+        "reason": "Upstream proposal for a v2 index-hosted attestation format requiring P-384 signatures. It is not a merged specification change or a uv implementation."
+      }
+    ],
+    "search_scope": "Used authenticated GitHub CLI searches across open and closed uv issues and open, closed, and merged PRs. Literal searches covered uv publish, PEP 740, --attestations, existing attestations, Sigstore, Fulcio, Rekor, P-256, P-384, and service keys. Conceptual searches covered Trusted Publishing provenance, sidecar upload, publisher identity and install-time verification, trust roots and key mirrors, and post-quantum signing. Followed comments and cross-references to the closed generation attempt and merged sidecar support. Supplemented sparse and partly rate-limited PR keyword results with recent PR listings across states and direct stack PR lookups. The reported stack locator did not resolve, but the individual PRs were verified. No separate uv item for the P-384 implementation or service-key mirror surfaced. Ruled out astral-sh/uv#19278 and astral-sh/uv#16871 because they concern missing attestations for uv's own release binaries, not attestations generated by uv publish."
+  },
+  "type": "enhancement",
+  "type_reason": "This tracks a new capability and its rollout, not incorrect existing behavior. Although astral-sh/uv#15618 already tracks generating attestations at upload time, neither that issue nor a single implementation PR covers the preview-to-default rollout, signature-format transition, and service-key mirror together.",
+  "summary": "astral-sh/uv#15618 is the original upload-side request. The open preview stack adds native signing in astral-sh/uv#23431 and generation controls in astral-sh/uv#23428. Uploading existing attestations already works; install-time verification remains separate.",
+  "draft_response": "Let's use this issue to track the preview rollout, signature-format transition, and service-key mirror. astral-sh/uv#23431 covers generating attestations for Trusted Publishing uploads to PyPI and TestPyPI in preview, without replacing a PyPI Publish attestation that's already present. That addresses the generation request in astral-sh/uv#15618; it doesn't implement the install-time checks discussed in astral-sh/uv#9122. Please link the uv follow-ups for the P-384 transition and mirror here as they're opened."
+}
