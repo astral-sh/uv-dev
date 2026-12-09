@@ -758,6 +758,31 @@ pub async fn read_manifest(
     }
 }
 
+/// `uv add` escapes literal member paths in the workspace manifest.
+/// Match that spelling so an escaped component like `child[?]token` can
+/// inherit the protection of the original `child?token` filename.
+fn member_pattern_label(
+    root: &Path,
+    member: &Path,
+    pattern: &str,
+    origin: Option<&DirectoryOrigin>,
+) -> String {
+    let Some(origin) = origin else {
+        return pattern.to_owned();
+    };
+    if pattern.contains('[') {
+        let path = member.strip_prefix(root).unwrap_or(member);
+        let literal = uv_fs::PortablePath::from(path).to_string();
+        if Pattern::escape(&literal) == pattern {
+            let label = origin.reference_label(root, &literal);
+            if label != literal {
+                return label;
+            }
+        }
+    }
+    origin.reference_label(root, pattern)
+}
+
 fn manifest_io_error(
     path: &Path,
     origin: Option<&DirectoryOrigin>,
@@ -1935,12 +1960,12 @@ impl Workspace {
                                 continue;
                             }
 
-                            let pattern = match origin {
-                                Some(origin) => {
-                                    origin.reference_label(workspace_root, member_glob.as_str())
-                                }
-                                None => member_glob.as_str().to_string(),
-                            };
+                            let pattern = member_pattern_label(
+                                workspace_root,
+                                &member_root,
+                                member_glob.as_str(),
+                                origin,
+                            );
                             return Err(WorkspaceError::from(
                                 WorkspaceErrorKind::MissingPyprojectTomlMember(
                                     RejectedPath::with_origin(member_root, origin),

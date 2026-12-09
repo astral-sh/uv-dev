@@ -1097,8 +1097,14 @@ fn path_source(
             return Err(LoweringError::PackagedFile(location()));
         }
         Ok(RequirementSource::Path {
-            ext: DistExtension::from_path(&install_path)
-                .map_err(|err| ParsedUrlError::MissingExtensionPath(path.into(), err))?,
+            ext: DistExtension::from_path(&install_path).map_err(|err| {
+                let mut rejected = RejectedPath::from(path);
+                if let Some(origin) = url.directory_origin() {
+                    rejected
+                        .set_redacted_label(origin.reference_label(base, &path.to_string_lossy()));
+                }
+                ParsedUrlError::MissingExtensionPath(rejected, err)
+            })?,
             install_path: install_path.into_boxed_path(),
             url,
         })

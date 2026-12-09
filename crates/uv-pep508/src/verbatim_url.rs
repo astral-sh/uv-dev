@@ -842,13 +842,15 @@ impl DirectoryMask {
             // Each concealed percent escape accounts for two additional asterisks.
             let suffix = suffix.trim_start_matches('*');
             let width = displayed.len() - prefix.len() - suffix.len();
-            if let Some((value, tail)) = name
-                .strip_prefix(prefix)
-                .and_then(|name| name.rsplit_once(suffix))
-                && (tail.is_empty() || tail.starts_with('?'))
-                && width > value.len()
-                && width <= 3 * value.len()
-                && (width - value.len()).is_multiple_of(2)
+            // The visible suffix of a masked authority can recur in the omitted query.
+            if let Some(name) = name.strip_prefix(prefix)
+                && name.match_indices(suffix).any(|(len, _)| {
+                    let tail = &name[len + suffix.len()..];
+                    (tail.is_empty() || tail.starts_with('?'))
+                        && width > len
+                        && width <= 3 * len
+                        && (width - len).is_multiple_of(2)
+                })
             {
                 return true;
             }
@@ -1382,12 +1384,13 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
         let path = location.as_url().to_file_path().ok()?;
         let path = path.to_string_lossy();
         let ranges = mask.map_or_else(Vec::new, |mask| {
-            if self.url.path() == location.as_url().path() {
+            // A query can traverse back to the same path while concealing a longer name.
+            let filename = self.declared_filename(&path);
+            if filename.is_none() && self.url.path() == location.as_url().path() {
                 return mask.ranges(&path, None);
             }
             let original = self.url.to_file_path().ok();
             let original = original.as_ref().map(|path| path.to_string_lossy());
-            let filename = self.declared_filename(&path);
             let source = original.as_deref().map(|path| MaskSource::Resolved {
                 path,
                 filename: filename.as_deref(),
@@ -2372,6 +2375,28 @@ mod tests {
         Ok(())
     }
 
+    /// The query-free location and the resolved path can coincide after traversal.
+    #[cfg(feature = "non-pep508-extensions")]
+    #[test]
+    fn inherited_location_after_returning_to_shortened_filename() -> Result<(), VerbatimUrlError> {
+        let cwd = std::env::current_dir().unwrap();
+        let member: VerbatimUrl = Pep508Url::parse_url(
+            "file:./unused?key=value/../tree/private?query/member",
+            Some(&cwd),
+        )?;
+        let origin = member.directory_origin().unwrap();
+        for (spelling, expected) in [
+            ("file:./tree/private?query/../private", "../****/*******"),
+            ("file:./tree/private?other/../private", "../****/private"),
+        ] {
+            let mut child: VerbatimUrl = Pep508Url::parse_url(spelling, Some(&cwd))?;
+            child.inherit_directory_origin(&origin);
+            assert_eq!(child.to_file_path().unwrap(), cwd.join("tree/private"));
+            assert_eq!(child.file_url_reference().as_deref(), Some(expected));
+        }
+        Ok(())
+    }
+
     /// A stricter member mask also applies when the child's URL hides part of the
     /// same filename. A different filename sharing a visible prefix stays visible.
     #[cfg(feature = "non-pep508-extensions")]
@@ -2385,6 +2410,8 @@ mod tests {
         "file://******************"; "encoded password before a query")]
     #[test_case::test_case("tree/private?query", "file:./tree/private%3Fquery/private?other/leaf",
         "file:./****/***************/private"; "distinct shortened filename")]
+    #[test_case::test_case("user:secret@host?key=@host", "file://user:se%63ret@host?key=@host/leaf",
+        "file://******************"; "host repeated in query")]
     fn inherited_label_matches_declared_component(
         hidden: &str,
         spelling: &str,
