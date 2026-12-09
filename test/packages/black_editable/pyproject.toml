@@ -1,7 +1,7 @@
 [project]
 name = "black"
 version = "0.1.0"
-description = "Default template for a Flit project"
+description = "An editable package with optional dependencies and a console script"
 authors = [
     {name = "konstin", email = "konstin@mailbox.org"},
 ]
@@ -29,5 +29,8 @@ dev = [
 ]
 
 [build-system]
-requires = ["flit_core>=3.4,<4"]
-build-backend = "flit_core.buildapi"
+requires = ["uv_build>=0.8.0,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
