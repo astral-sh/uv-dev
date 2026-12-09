@@ -3563,6 +3563,9 @@ fn build_unconfigured_setuptools() -> Result<()> {
 #[test]
 fn build_workspace_virtual_root() -> Result<()> {
     let context = uv_test::test_context!("3.12");
+    // Setuptools infers the sdist name from this empty directory, then omits
+    // the directory from the sdist, leaving no name to infer for the wheel.
+    context.temp_dir.child("cache").create_dir_all()?;
     context
         .temp_dir
         .child("pyproject.toml")
@@ -3588,6 +3591,9 @@ fn build_workspace_virtual_root() -> Result<()> {
 #[test]
 fn build_pyproject_toml_not_a_project() -> Result<()> {
     let context = uv_test::test_context!("3.12");
+    // Setuptools infers the sdist name from this empty directory, then omits
+    // the directory from the sdist, leaving no name to infer for the wheel.
+    context.temp_dir.child("cache").create_dir_all()?;
     context
         .temp_dir
         .child("pyproject.toml")
