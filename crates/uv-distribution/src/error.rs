@@ -383,8 +383,8 @@ impl Error {
         let hint = match error.tar_transport_error() {
             Some(uv_extract::TransportError::Timeout) => {
                 let seconds = client.read_timeout().as_secs();
-                let unit = if seconds == 1 { "second" } else { "seconds" };
-                format!("Try increasing `UV_HTTP_TIMEOUT` (currently {seconds} {unit}).")
+                let s = if seconds == 1 { "" } else { "s" };
+                format!("Try increasing `UV_HTTP_TIMEOUT` (currently {seconds} second{s}).")
             }
             Some(uv_extract::TransportError::Interrupted) => {
                 match client.cached_client().uncached().retry_limit_for(&error) {
