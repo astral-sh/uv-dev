@@ -10,11 +10,9 @@ The report describes fresh `uv lock --python 3.14` failing in an Android split o
 
 The split is already documented in astral-sh/uv#22805, and the fix in astral-sh/uv#22806 covers it as well as the explicitly Android-only environment. The fix first shipped in uv 0.13.5; fresh resolution also succeeds in uv 0.13.13.
 
-## Draft response
+## Disposition
 
-This is the same Android split reported in astral-sh/uv#22805, not just the Android-only `environments` case. The fix in astral-sh/uv#22806 first shipped in uv 0.13.5. I verified that the split fails on 0.12.14 through 0.12.17 and resolves on 0.13.5 and 0.13.13, using static `psutil` metadata to avoid building it. `uv lock --check` can pass on the older lock because it checks whether that lock is up to date, not whether a fresh solve would succeed.
-
-Please retry with uv 0.13.13 using `uv lock --upgrade --dry-run --python 3.14`. That forces a new solve without rewriting your lockfile. If it still fails on your project, please share the new split and error output.
+The reporter closed astral-sh/uv#23632 on December 9, 2026, citing the repository's AI policy because an AI agent drafted the report. The reporter did not retract the reproduction or version matrix. This was a withdrawal of the report, not a maintainer decision on the resolver behavior; the duplicate classification and verification are unchanged.
 
 ## Classification
 
@@ -30,6 +28,8 @@ Duplicate of astral-sh/uv#22805. Its second reproduction uses the same `sherpa-o
 ## Verification
 
 Used official Linux x86-64 binaries, CPython 3.14.10, and the public PyPI index in a scratch directory. The new report's fixture was tested with static metadata for `psutil==7.2.2` (no dependencies without extras) so no `psutil` build was needed. With no existing lockfile, `uv lock --python 3.14` resolved three packages on 0.12.13; fresh dry runs on 0.12.14, 0.12.15, 0.12.16, and 0.12.17 failed with the reported Android split and `sherpa-onnx-core` diagnostic. On 0.12.17, `uv lock --check --python 3.14` accepted the 0.12.13 lock. Fresh dry runs on 0.13.5 and 0.13.13 both resolved three packages. The original report's `certifi` fixture also failed on 0.12.14 and succeeded on 0.13.5 and 0.13.13 with builds disabled. These checks cover resolution, not installation on Android or the full downstream project.
+
+If the downstream failure is reported again, `uv lock --upgrade --dry-run --python 3.14` with uv 0.13.13 or newer can test a fresh solve without rewriting the committed lockfile.
 
 ## Search Scope
 
