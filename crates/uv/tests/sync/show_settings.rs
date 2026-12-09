@@ -19,6 +19,10 @@ fn add_shared_args(mut command: Command) -> Command {
         .env(EnvVars::UV_CONCURRENT_BUILDS, "16")
         .env(EnvVars::UV_CONCURRENT_INSTALLS, "8")
         .env(EnvVars::UV_CONCURRENT_CACHE_READS, "2")
+        // Settings output includes the contents of custom CA bundles. Avoid loading and
+        // formatting the host's certificates only to filter them out of the snapshots.
+        .env_remove(EnvVars::SSL_CERT_FILE)
+        .env_remove(EnvVars::SSL_CERT_DIR)
         .env_remove(EnvVars::UV_EXCLUDE_NEWER)
         .env_remove(EnvVars::UV_PYTHON_DOWNLOADS);
 
