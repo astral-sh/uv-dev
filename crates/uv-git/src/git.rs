@@ -631,25 +631,15 @@ fn fetch(repo: &GitRepository, remote_url: &SafeUrl, reference: &GitReference) -
     let result = match reference {
         GitReference::Branch(name) => fetch_branch(name),
         GitReference::Tag(name) => fetch_tag(name),
-        GitReference::BranchOrTag(name) => {
-            let Err(branch_error) = fetch_branch(name) else {
-                return Ok(());
-            };
-            debug!("Failed to fetch branch `{name}`: {branch_error}");
-
-            let Err(tag_error) = fetch_tag(name) else {
-                return Ok(());
-            };
-            debug!("Failed to fetch tag `{name}`: {tag_error}");
-
-            // A missing tag cannot rule out a branch we couldn't fetch.
-            // When both lookups fail in the same way, report the tag error.
-            if !branch_error.is_user_failure() && tag_error.is_user_failure() {
-                Err(branch_error)
-            } else {
-                Err(tag_error)
+        // Branches take precedence. A failed lookup could hide a branch pointing
+        // to a different commit than the tag.
+        GitReference::BranchOrTag(name) => match fetch_branch(name) {
+            Err(FetchError::MissingRef(_)) => {
+                debug!("Branch `{name}` not found, trying the tag");
+                fetch_tag(name)
             }
-        }
+            result => result,
+        },
         // Fetch all branches and tags so ambiguous references can resolve to either a named
         // reference or a short commit hash.
         GitReference::BranchOrTagOrCommit(_) => fetch_with_cli(

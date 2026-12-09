@@ -414,7 +414,8 @@ async fn find_links_mixed_error() {
     ");
 }
 
-/// If the branch fetch fails, a missing tag cannot rule out a matching branch.
+/// A transient branch fetch failure must not trigger a second request for a tag
+/// of the same name, which could point to a different commit.
 #[cfg(all(feature = "test-python", feature = "test-git"))]
 #[tokio::test]
 async fn git_fetch_unavailable_branch() {
@@ -425,13 +426,7 @@ async fn git_fetch_unavailable_branch() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .respond_with(ResponseTemplate::new(StatusCode::SERVICE_UNAVAILABLE))
-        .up_to_n_times(1)
         .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .respond_with(ResponseTemplate::new(StatusCode::OK))
-        .expect(1..)
         .mount(&server)
         .await;
 
