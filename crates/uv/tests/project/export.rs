@@ -3162,7 +3162,7 @@ fn requirements_txt_ssh_git_username() -> Result<()> {
     ));
     filters.push(("failed to clone into: .*", "failed to clone into: [PATH]"));
     uv_snapshot!(filters, context.export().env(EnvVars::GIT_SSH_COMMAND, failing_git_ssh_command), @r#"
-    exit_code: 1 (failure)
+    exit_code: 2 (failure)
     ----- stderr -----
     error: Failed to download and build `uv-private-pypackage @ git+ssh://git@github.com/astral-test/uv-private-pypackage.git@d780faf0ac91257d4d5a4f0c5a0e4509608c0071`
       cause: Git operation failed
