@@ -1184,7 +1184,7 @@ async fn retry_read_timeout_python_downloads_json() {
     ");
 }
 
-/// A timed-out response can surface as an invalid tar file during extraction.
+/// A timeout while reading the tar header should suggest increasing the HTTP timeout.
 #[cfg(feature = "test-python")]
 #[tokio::test]
 async fn source_archive_read_timeout() {
@@ -1200,12 +1200,49 @@ async fn source_archive_read_timeout() {
     ----- stderr -----
     error: Failed to download and build `demo @ http://[LOCALHOST]/source.tar.gz`
       cause: Failed to extract archive: demo @ http://[LOCALHOST]/source.tar.gz
-      cause: Invalid tar file
+      cause: The tar file download timed out
       cause: at byte 0: failed to read tar data
       cause: failed to read tar data
       cause: error decoding response body
       cause: request or response body error
       cause: operation timed out
+
+    hint: Try increasing `UV_HTTP_TIMEOUT`.
+    ");
+}
+
+/// Only the first byte of the gzip header arrives before the server closes the connection.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn source_archive_interrupted_download() {
+    let context = uv_test::test_context!("3.12");
+    let (server, _guard) = streaming_server(|_| {
+        hyper::Response::builder()
+            .header(CONTENT_LENGTH, "2")
+            .body(delayed_body(
+                Bytes::from_static(b"\x1f"),
+                Duration::from_millis(50),
+            ))
+    });
+
+    uv_snapshot!(context.filters(), context
+        .pip_install()
+        .arg(format!("demo @ {server}/source.tar.gz"))
+        .env_remove(EnvVars::UV_LEGACY_TAR_BACKEND)
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to download and build `demo @ http://[LOCALHOST]/source.tar.gz`
+      cause: Failed to extract archive: demo @ http://[LOCALHOST]/source.tar.gz
+      cause: The tar file download was interrupted
+      cause: at byte 0: failed to read tar data
+      cause: failed to read tar data
+      cause: error decoding response body
+      cause: request or response body error
+      cause: error reading a body from connection
+      cause: end of file before message length reached
+
+    hint: Check your network connection and try again.
     ");
 }
 

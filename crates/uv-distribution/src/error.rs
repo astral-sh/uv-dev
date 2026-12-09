@@ -281,6 +281,7 @@ impl uv_errors::Hinted for Error {
         match self {
             Self::Build(err) => err.hints(),
             Self::Client(err) => uv_errors::Hinted::hints(err),
+            Self::Extract(_, err) => err.hints(),
             Self::MetadataLowering(err) => err.hints(),
             _ => uv_errors::Hints::none(),
         }

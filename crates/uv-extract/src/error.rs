@@ -1,5 +1,6 @@
 use std::{ffi::OsString, path::PathBuf};
 
+use uv_errors::{Hinted, Hints};
 use uv_macros::DebugNoInline;
 
 use crate::validate_archive_member_name;
@@ -10,13 +11,13 @@ pub enum Error {
     Io(#[source] std::io::Error),
     #[error("Invalid zip file structure")]
     AsyncZip(#[source] async_zip::error::ZipError),
-    #[error("Invalid tar file")]
+    #[error("{}", tar_error_message(.0))]
     Tar(
         #[source]
         #[from]
         tokio_tar::TarError,
     ),
-    #[error("Invalid tar file")]
+    #[error("{}", tar_error_message(.0))]
     TarCodec(
         #[source]
         #[from]
@@ -187,23 +188,59 @@ impl Error {
     }
 }
 
+fn tar_error_message(error: &(dyn std::error::Error + 'static)) -> &'static str {
+    match transport_error(error) {
+        Some(TransportError::Timeout) => "The tar file download timed out",
+        Some(TransportError::Interrupted) => "The tar file download was interrupted",
+        None => "Invalid tar file",
+    }
+}
+
+impl Hinted for Error {
+    fn hints(&self) -> Hints<'_> {
+        let (Self::Tar(_) | Self::TarCodec(_)) = self else {
+            return Hints::none();
+        };
+        match transport_error(self) {
+            Some(TransportError::Timeout) => Hints::from("Try increasing `UV_HTTP_TIMEOUT`."),
+            Some(TransportError::Interrupted) => {
+                Hints::from("Check your network connection and try again.")
+            }
+            None => Hints::none(),
+        }
+    }
+}
+
+enum TransportError {
+    Timeout,
+    Interrupted,
+}
+
 /// Whether reading an archive failed because of an HTTP error or a timeout.
 ///
 /// A truncated ZIP can produce an upstream read error even when the entire
 /// response arrived. Check the underlying cause before attributing it to the transfer.
 pub fn is_transport_error(error: &(dyn std::error::Error + 'static)) -> bool {
-    if error.is::<reqwest::Error>() {
-        return true;
+    transport_error(error).is_some()
+}
+
+fn transport_error(error: &(dyn std::error::Error + 'static)) -> Option<TransportError> {
+    if let Some(error) = error.downcast_ref::<reqwest::Error>() {
+        return Some(if error.is_timeout() {
+            TransportError::Timeout
+        } else {
+            TransportError::Interrupted
+        });
     }
     if let Some(error) = error.downcast_ref::<std::io::Error>() {
         // Wheel downloads convert HTTP timeouts to I/O errors with a timeout hint.
         if error.kind() == std::io::ErrorKind::TimedOut {
-            return true;
+            return Some(TransportError::Timeout);
         }
         // `std::io::Error::source` skips the custom error itself.
         if let Some(inner) = error.get_ref() {
-            return is_transport_error(inner);
+            return transport_error(inner);
         }
     }
-    error.source().is_some_and(is_transport_error)
+    error.source().and_then(transport_error)
 }
