@@ -144,6 +144,7 @@ fn write_options(writer: &mut LockWriter, options: &ResolverOptions) -> Result<(
         || !options.prerelease.package.is_empty()
         || options.fork_strategy != ForkStrategy::default()
         || options.minimum_libc_version.is_some()
+        || options.index_strategy.is_some()
         || !options.exclude_newer.is_empty();
     if !has_options {
         return Ok(());
@@ -161,6 +162,9 @@ fn write_options(writer: &mut LockWriter, options: &ResolverOptions) -> Result<(
     }
     if let Some(version) = options.minimum_libc_version {
         writer.key_value("minimum-libc-version", serialize_value(&version)?)?;
+    }
+    if let Some(index_strategy) = options.index_strategy {
+        writer.key_value("index-strategy", index_strategy.to_string())?;
     }
 
     let exclude_newer = &options.exclude_newer;
