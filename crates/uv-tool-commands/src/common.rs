@@ -906,7 +906,7 @@ pub(super) fn finalize_tool_install(
     } else {
         Vec::new()
     };
-    let owned = owned_launchers(installed_tools, name, backup.as_deref(), candidates)?;
+    let owned = owned_launchers(installed_tools, name, backup.as_deref(), candidates, None)?;
     let entries =
         install_executables(commands, owned, &mut transaction, force, previous.is_some())?;
 

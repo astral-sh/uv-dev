@@ -12,7 +12,7 @@ use uv_tool::{InstalledTools, Tool, ToolEntrypoint};
 use uv_command_support::ExitStatus;
 use uv_command_support::Printer;
 
-use crate::ownership::owned_launchers;
+use crate::ownership::{Receipts, owned_launchers};
 
 /// Uninstall a tool.
 pub async fn uninstall(name: Vec<PackageName>, printer: Printer) -> Result<ExitStatus> {
@@ -56,14 +56,24 @@ async fn do_uninstall(
             writeln!(printer.stderr(), "Nothing to uninstall")?;
             return Ok(());
         }
-        for (name, receipt) in tools {
-            entrypoints
-                .extend(uninstall_tool(&name, receipt.ok(), installed_tools, printer).await?);
+        let mut remaining = tools.into_iter();
+        while let Some((name, receipt)) = remaining.next() {
+            entrypoints.extend(
+                uninstall_tool(
+                    &name,
+                    receipt.ok(),
+                    installed_tools,
+                    Some(remaining.as_slice()),
+                    printer,
+                )
+                .await?,
+            );
         }
     } else {
         for name in names {
             let receipt = installed_tools.get_tool_receipt(&name)?;
-            entrypoints.extend(uninstall_tool(&name, receipt, installed_tools, printer).await?);
+            entrypoints
+                .extend(uninstall_tool(&name, receipt, installed_tools, None, printer).await?);
         }
     }
     entrypoints.sort_unstable_by(|a, b| a.name.cmp(&b.name));
@@ -91,6 +101,7 @@ async fn uninstall_tool(
     name: &PackageName,
     receipt: Option<Tool>,
     tools: &InstalledTools,
+    remaining: Option<&Receipts>,
     printer: Printer,
 ) -> Result<Vec<ToolEntrypoint>> {
     let Some(receipt) = receipt else {
@@ -120,6 +131,7 @@ async fn uninstall_tool(
             .entrypoints()
             .iter()
             .map(|entry| entry.install_path.clone()),
+        remaining,
     )?;
     let entrypoints = receipt
         .entrypoints()

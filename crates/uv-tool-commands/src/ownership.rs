@@ -5,7 +5,9 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use uv_normalize::PackageName;
-use uv_tool::InstalledTools;
+use uv_tool::{InstalledTools, Tool};
+
+pub(super) type Receipts = [(PackageName, Result<Tool, uv_tool::Error>)];
 
 /// Return the launchers that still belong to this environment. A receipt can outlive
 /// a launcher, e.g., when another tool takes over the command with `--force`.
@@ -14,6 +16,7 @@ pub(super) fn owned_launchers(
     name: &PackageName,
     previous: Option<&Path>,
     paths: impl IntoIterator<Item = PathBuf>,
+    remaining: Option<&Receipts>,
 ) -> anyhow::Result<BTreeSet<PathBuf>> {
     let environment = tools.tool_dir(name);
     // Unix links refer to the final installation path. Windows copies need
@@ -30,23 +33,27 @@ pub(super) fn owned_launchers(
         }
     }
 
-    #[cfg(windows)]
-    if !owned.is_empty() {
-        exclude_shared_launchers(tools, name, &mut owned)?;
+    if cfg!(windows) && !owned.is_empty() {
+        let receipts = if let Some(remaining) = remaining {
+            remaining
+        } else {
+            &tools.tools()?
+        };
+        exclude_shared_launchers(tools, name, receipts, &mut owned)?;
     }
     Ok(owned)
 }
 
 /// Two tools can ship identical Windows binaries. Don't unlink a command
 /// if another installed tool can still claim it.
-#[cfg(windows)]
 fn exclude_shared_launchers(
     tools: &InstalledTools,
     name: &PackageName,
+    receipts: &Receipts,
     owned: &mut BTreeSet<PathBuf>,
 ) -> anyhow::Result<()> {
-    for (other, receipt) in tools.tools()? {
-        if other == *name {
+    for (other, receipt) in receipts {
+        if other == name {
             continue;
         }
         let Ok(receipt) = receipt else { continue };
@@ -54,7 +61,7 @@ fn exclude_shared_launchers(
             let shared = owned.iter().any(|path| {
                 uv_fs::is_same_file_allow_missing(path, &entry.install_path) == Some(true)
             });
-            if !shared || !belongs_to(&tools.tool_dir(&other), &entry.install_path)? {
+            if !shared || !belongs_to(&tools.tool_dir(other), &entry.install_path)? {
                 continue;
             }
 
@@ -79,7 +86,6 @@ fn exclude_shared_launchers(
 }
 
 /// File identity alone cannot distinguish two links to the same file.
-#[cfg(windows)]
 fn same_directory_entry(left: &Path, right: &Path) -> bool {
     if left == right {
         return true;
