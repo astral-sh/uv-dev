@@ -357,38 +357,34 @@ fn tool_uninstall_linked_copy() -> Result<()> {
     Ok(())
 }
 
-/// Resolve aliases of the environment even when the script itself is missing.
+/// Resolve aliases of the environment even when the script's subdirectory is gone.
 #[cfg(unix)]
 #[test]
 fn tool_uninstall_dangling_launcher() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let (filename, wheel) = WheelBuilder::new(&"app".parse()?, &"1.0".parse()?)
+        .files(&[("app-1.0.data/data/bin/nested/fmt", "script")])
+        .build();
+    context.temp_dir.child(&filename).write_binary(&wheel)?;
     fs_err::create_dir(context.temp_dir.join("work"))?;
     context
         .tool_install()
         .arg("--offline")
-        .arg(
-            context
-                .workspace_root
-                .join("test/links/simple_launcher-0.1.0-py3-none-any.whl"),
-        )
+        .arg(context.temp_dir.join(filename))
         .env(EnvVars::UV_TOOL_DIR, context.temp_dir.join("work/../tools"))
         .assert()
         .success();
-    fs_err::remove_file(
-        context
-            .temp_dir
-            .join("tools/simple-launcher/bin/simple_launcher"),
-    )?;
+    fs_err::remove_dir_all(context.temp_dir.join("tools/app/bin/nested"))?;
     let alias = context.temp_dir.join("alias");
     fs_err::os::unix::fs::symlink(context.temp_dir.join("tools"), &alias)?;
 
     uv_snapshot!(context.filters(), context.tool_uninstall()
-        .arg("simple-launcher")
+        .arg("app")
         .env(EnvVars::UV_TOOL_DIR, alias), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Uninstalled 1 executable: simple_launcher
+    Uninstalled 1 executable: fmt
     ");
-    assert!(!context.temp_dir.join("bin/simple_launcher").is_symlink());
+    assert!(!context.temp_dir.join("bin/fmt").is_symlink());
     Ok(())
 }

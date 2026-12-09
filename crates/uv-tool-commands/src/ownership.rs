@@ -71,19 +71,27 @@ fn belongs_to(environment: &Path, launcher: &Path) -> io::Result<bool> {
         if !source.is_absolute() || source.file_name() != Some(filename) {
             return Ok(false);
         }
-        let Some(parent) = source.parent() else {
-            return Ok(false);
-        };
         let scripts = environment.join("bin");
-        if parent == scripts {
-            return Ok(true);
+        // Wheel data can live in a subdirectory of `bin`. Resolve its nearest
+        // existing parent in case the directory is gone. Don't follow the script
+        // itself, which may point into the cache.
+        for parent in source.ancestors().skip(1) {
+            if parent == scripts {
+                return Ok(true);
+            }
+            match fs_err::canonicalize(parent) {
+                Ok(parent) => {
+                    return Ok(fs_err::canonicalize(&scripts)
+                        .is_ok_and(|scripts| parent.starts_with(scripts)));
+                }
+                Err(err)
+                    if err.kind() == io::ErrorKind::NotFound
+                        && parent.file_name().is_some()
+                        && !parent.is_symlink() => {}
+                Err(_) => break,
+            }
         }
-        // Resolve aliases of the tool directory, but don't follow the script itself:
-        // it can be missing or linked into the cache. Wheel data can reside below bin.
-        let Ok(parent) = fs_err::canonicalize(parent) else {
-            return Ok(false);
-        };
-        Ok(fs_err::canonicalize(scripts).is_ok_and(|scripts| parent.starts_with(scripts)))
+        Ok(false)
     }
 
     #[cfg(windows)]
