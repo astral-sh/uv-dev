@@ -1578,9 +1578,6 @@ fn tool_install_suggest_other_packages_with_executable() {
     uv_snapshot!(context.filters(), context.tool_install()
         .arg("fastapi==0.111.0"), @"
     exit_code: 2 (failure)
-    ----- stdout -----
-    No executables are provided by package `fastapi`; removing tool
-
     ----- stderr -----
     Resolved 35 packages in [TIME]
     Prepared 35 packages in [TIME]
@@ -1619,7 +1616,7 @@ fn tool_install_suggest_other_packages_with_executable() {
      + uvicorn==0.29.0
      + watchfiles==0.21.0
      + websockets==12.0
-    error: Failed to install entrypoints for `fastapi`
+    error: No executables are provided by package `fastapi`
 
     hint: An executable with the name `fastapi` is available via dependency `fastapi-cli`.
           Did you mean `uv tool install fastapi-cli`?
@@ -2238,9 +2235,6 @@ fn tool_install_keep_existing_on_empty() -> Result<()> {
         .arg(black.path())
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
     exit_code: 2 (failure)
-    ----- stdout -----
-    No executables are provided by package `black`
-
     ----- stderr -----
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
@@ -2253,7 +2247,7 @@ fn tool_install_keep_existing_on_empty() -> Result<()> {
      - packaging==24.0
      - pathspec==0.12.1
      - platformdirs==4.2.0
-    error: Failed to install entrypoints for `black`
+    error: No executables are provided by package `black`
     ");
 
     assert_eq!(context.read("tools/black/uv-receipt.toml"), receipt);
@@ -2952,15 +2946,12 @@ fn tool_install_no_entrypoints() {
         .arg("iniconfig")
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
     exit_code: 2 (failure)
-    ----- stdout -----
-    No executables are provided by package `iniconfig`; removing tool
-
     ----- stderr -----
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
      + iniconfig==2.0.0
-    error: Failed to install entrypoints for `iniconfig`
+    error: No executables are provided by package `iniconfig`
     ");
 
     // Ensure the tool environment is not created.
@@ -2993,9 +2984,6 @@ fn tool_install_failure_removes_additional_entrypoints() -> Result<()> {
         .arg("iniconfig")
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
     exit_code: 2 (failure)
-    ----- stdout -----
-    No executables are provided by package `iniconfig`; removing tool
-
     ----- stderr -----
     Resolved 7 packages in [TIME]
     Prepared 7 packages in [TIME]
@@ -3007,7 +2995,7 @@ fn tool_install_failure_removes_additional_entrypoints() -> Result<()> {
      + packaging==24.0
      + pathspec==0.12.1
      + platformdirs==4.2.0
-    error: Failed to install entrypoints for `iniconfig`
+    error: No executables are provided by package `iniconfig`
     ");
 
     tool_dir

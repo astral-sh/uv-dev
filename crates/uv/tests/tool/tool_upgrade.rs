@@ -2593,11 +2593,10 @@ fn tool_upgrade_interpreter_executable_conflict() -> Result<()> {
     Ok(())
 }
 
-/// A user-created link to a tool command resolves to the same file, but is a
-/// separate directory entry on a case-sensitive filesystem.
-#[cfg(unix)]
+/// A case-only rename can reuse the original directory entry. On a
+/// case-sensitive filesystem, a separate link to that command is a conflict.
 #[test]
-fn tool_upgrade_case_alias_conflict() -> Result<()> {
+fn tool_upgrade_case_only_rename() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_tool_dirs();
     let wheels = context.temp_dir.child("wheels");
     let (filename, wheel) = WheelBuilder::new(&"app".parse()?, &"1.0".parse()?)
@@ -2609,23 +2608,69 @@ fn tool_upgrade_case_alias_conflict() -> Result<()> {
         .args(["--no-index", "--find-links", "wheels", "app"])
         .assert()
         .success();
-    let alias = context.temp_dir.join("bin/RUN");
-    if alias.exists() {
-        return Ok(());
-    }
-    fs_err::os::unix::fs::symlink("run", &alias)?;
     let (filename, wheel) = WheelBuilder::new(&"app".parse()?, &"2.0".parse()?)
         .files(&[("app-2.0.data/scripts/RUN", "replacement")])
         .build();
     wheels.child(filename).write_binary(&wheel)?;
 
-    uv_snapshot!(context.filters(), context.tool_upgrade().arg("app"), @"
+    let upper = context.temp_dir.child("bin/RUN");
+    #[cfg(unix)]
+    if !upper.exists() {
+        fs_err::os::unix::fs::symlink("run", upper.path())?;
+        uv_snapshot!(context.filters(), context.tool_upgrade().arg("app"), @"
+        exit_code: 2 (failure)
+        ----- stderr -----
+        error: Failed to upgrade app
+          cause: Executable already exists: RUN (use `uv tool install --force` to overwrite)
+        ");
+        assert_eq!(fs_err::read_link(&upper)?, std::path::Path::new("run"));
+        upper.assert("original");
+        fs_err::remove_file(&upper)?;
+    }
+    context.tool_upgrade().arg("app").assert().success();
+    upper.assert("replacement");
+    Ok(())
+}
+
+/// Suggest the new provider of the command without removing the old one.
+#[test]
+fn tool_upgrade_executable_moved_to_dependency() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheels = context.temp_dir.child("wheels");
+    let (filename, wheel) = WheelBuilder::new(&"formatter".parse()?, &"1.0".parse()?)
+        .entry_points(&["formatter".to_string()])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    context
+        .tool_install()
+        .args(["--no-index", "--find-links", "wheels", "formatter"])
+        .assert()
+        .success();
+    let (filename, wheel) = WheelBuilder::new(&"formatter".parse()?, &"2.0".parse()?)
+        .requires(&["formatter-cli".parse()?])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"formatter-cli".parse()?, &"1.0".parse()?)
+        .entry_points(&["formatter".to_string()])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+
+    uv_snapshot!(context.filters(), context.tool_upgrade().arg("formatter"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Failed to upgrade app
-      cause: Executable already exists: RUN (use `uv tool install --force` to overwrite)
+    error: Failed to upgrade formatter
+      cause: No executables are provided by package `formatter`
+
+    hint: An executable with the name `formatter` is available via dependency `formatter-cli`.
+          Did you mean `uv tool install formatter-cli`?
     ");
-    assert_eq!(fs_err::read_link(&alias)?, std::path::Path::new("run"));
-    assert_eq!(context.read("bin/RUN"), "original");
+    let command = context
+        .temp_dir
+        .child(format!("bin/formatter{}", std::env::consts::EXE_SUFFIX));
+    uv_snapshot!(context.filters(), Command::new(command.path()), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from formatter!
+    ");
     Ok(())
 }

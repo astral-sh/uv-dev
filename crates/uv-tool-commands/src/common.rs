@@ -61,7 +61,7 @@ pub enum NoExecutablesError {
     #[error("No executables are provided by package `{package}`")]
     Dependency { package: PackageName },
     /// The root package cannot be installed as a tool.
-    #[error("Failed to install entrypoints for `{package}`")]
+    #[error("No executables are provided by package `{package}`")]
     Root {
         package: PackageName,
         /// Executables found in dependencies of the package that match the package name.
@@ -365,7 +365,7 @@ impl ToolLock {
     }
 
     /// Write or remove the lock for a tool.
-    pub(super) fn write(directory: &Path, lock: Option<&Self>) -> anyhow::Result<()> {
+    fn write(directory: &Path, lock: Option<&Self>) -> anyhow::Result<()> {
         let path = directory.join("uv.lock");
         if let Some(lock) = lock {
             uv_fs::write_atomic_sync(&path, lock.lock.to_toml()?)?;
@@ -755,7 +755,6 @@ fn tool_executables<'a>(
     directory: &Path,
     name: &PackageName,
     dependencies: &BTreeSet<PackageName>,
-    existing: bool,
     printer: Printer,
 ) -> anyhow::Result<Vec<Executable<'a>>> {
     let mut commands = Vec::new();
@@ -769,12 +768,6 @@ fn tool_executables<'a>(
         };
         if executables.is_empty() {
             if package == name {
-                let suffix = if existing { "" } else { "; removing tool" };
-                writeln!(
-                    printer.stdout(),
-                    "No executables are provided by package `{}`{suffix}",
-                    name.cyan()
-                )?;
                 return Err(NoExecutablesError::Root {
                     package: name.clone(),
                     matching_dependency_packages: matching_packages(name.as_ref(), site_packages)
@@ -882,14 +875,7 @@ pub(super) fn finalize_tool_install(
     fs_err::create_dir_all(&directory).context("Failed to create executable directory")?;
     let site_packages = SitePackages::from_environment(environment)?;
     let backup = transaction.previous_environment();
-    let commands = tool_executables(
-        &site_packages,
-        &directory,
-        name,
-        dependencies,
-        previous.is_some() || backup.is_some(),
-        printer,
-    )?;
+    let commands = tool_executables(&site_packages, &directory, name, dependencies, printer)?;
 
     let candidates: Vec<_> = if let Some(previous) = previous {
         previous
