@@ -319,27 +319,35 @@ fn tool_uninstall_replaced_launcher() -> Result<()> {
     Ok(())
 }
 
-/// An older Windows installation may have copied a launcher through a symlink.
-/// Uninstall must remove just the link.
+/// An older Windows installation may have copied a launcher through a symlink
+/// to an identical command in another directory. Uninstall must remove just the link.
 #[cfg(windows)]
 #[test]
 fn tool_uninstall_linked_copy() -> Result<()> {
-    let context = uv_test::test_context!("3.12")
-        .with_filtered_exe_suffix()
-        .with_tool_dirs();
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheels = context.temp_dir.child("wheels");
+    let (filename, wheel) = WheelBuilder::new(&"first".parse()?, &"1.0".parse()?)
+        .files(&[("first-1.0.data/scripts/fmt", "shared script")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"second".parse()?, &"1.0".parse()?)
+        .files(&[("second-1.0.data/scripts/fmt", "shared script")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
     context
         .tool_install()
-        .arg("--offline")
-        .arg(
-            context
-                .workspace_root
-                .join("test/links/simple_launcher-0.1.0-py3-none-any.whl"),
-        )
+        .args(["--no-index", "--find-links", "wheels", "first"])
         .assert()
         .success();
-    let launcher = context.temp_dir.join("bin/simple_launcher.exe");
-    let copy = context.temp_dir.join("copy.exe");
-    fs_err::rename(&launcher, &copy)?;
+    context
+        .tool_install()
+        .args(["--no-index", "--find-links", "wheels", "second"])
+        .env(EnvVars::UV_TOOL_BIN_DIR, context.temp_dir.join("alternate"))
+        .assert()
+        .success();
+    let copy = context.temp_dir.join("bin/fmt");
+    let launcher = context.temp_dir.join("alternate/fmt");
+    fs_err::remove_file(&launcher)?;
     if let Err(error) = fs_err::os::windows::fs::symlink_file(&copy, &launcher) {
         // Creating symlinks can require privileges unavailable to the test runner.
         if error.raw_os_error() == Some(1314) {
@@ -347,13 +355,15 @@ fn tool_uninstall_linked_copy() -> Result<()> {
         }
         return Err(error.into());
     }
-    uv_snapshot!(context.filters(), context.tool_uninstall().arg("simple-launcher"), @"
+    uv_snapshot!(context.filters(), context.tool_uninstall().arg("second"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Uninstalled 1 executable: simple_launcher
+    Uninstalled 1 executable: fmt
     ");
     assert!(!launcher.is_symlink());
-    assert!(copy.is_file());
+    assert_eq!(fs_err::read_to_string(&copy)?, "shared script");
+    context.tool_uninstall().arg("first").assert().success();
+    assert!(!copy.exists());
     Ok(())
 }
 
