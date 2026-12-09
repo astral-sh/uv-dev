@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 2497,
+        "title": "Preserve explicit boolean environment values during settings resolution",
+        "url": "https://github.com/astral-sh/uv-dev/pull/2497",
+        "state": "open",
+        "reason": "This pre-existing PR covers the exact `UV_NO_SOURCES=false` and `no-sources = true` conflict in `uv sync`. It also covers CLI and package-specific precedence and tests an explicit boolean environment override of saved options in `uv tool upgrade`."
+      },
+      {
+        "kind": "issue",
+        "number": 14720,
+        "title": "Move environment variable parsing to `EnvironmentOptions`",
+        "url": "https://github.com/astral-sh/uv/issues/14720",
+        "state": "open",
+        "reason": "This maintainer tracking issue explains why some variables need parsing outside Clap. It does not track the `UV_NO_SOURCES=false` failure or environment precedence over saved tool options."
+      },
+      {
+        "kind": "issue",
+        "number": 22468,
+        "title": "Bug: `uv tool upgrade` doesn't respect changes to the global `exclude-newer` setting",
+        "url": "https://github.com/astral-sh/uv/issues/22468",
+        "state": "open",
+        "reason": "It concerns the same tool-receipt layer, but asks current file configuration to replace stored options. A maintainer confirmed that retaining install-time settings is intentional, which is distinct from honoring an explicit environment override."
+      },
+      {
+        "kind": "pull_request",
+        "number": 14910,
+        "title": "Add `--no-sources-package`",
+        "url": "https://github.com/astral-sh/uv/pull/14910",
+        "state": "merged",
+        "reason": "It introduced the package-specific source selection that the proposed fix needs to retain. It did not address explicit `false` being lost during configuration merging."
+      }
+    ],
+    "search_scope": "Searched open and closed astral-sh/uv issues and open, closed, and merged pull requests with authenticated `gh`. Literal searches covered `UV_NO_SOURCES`, `UV_NO_SOURCES=false`, `no-sources` with `uv sync`, and package-specific source flags. Separate conceptual and fix-oriented searches covered environment/config precedence, explicit `false` versus unset, boolean CLI flags, `EnvironmentOptions`, and tool receipts. Direct PR listings, comments, reviews, and linked timelines supplemented search results. Ruled out astral-sh/uv#11632 because it requests replacing source definitions; astral-sh/uv#15190 and astral-sh/uv#15234 because they concern reuse of an editable installation after the CLI flag was applied; and astral-sh/uv#21807 and astral-sh/uv#21805 because they concern precedence between two TLS environment variables, not between environment and configuration."
+  },
+  "type": "duplicate",
+  "type_reason": "The checkout confirms a bug: settings resolution maps explicit `false` to the same value as an unset variable, letting the file setting win against documented precedence. The public PR astral-sh/uv-dev#2497 opened on October 8, 2026, before this issue opened on December 9, 2026. It remains open and independently tracks both the exact failure and the broader precedence rules. No earlier fix for this failure was found.",
+  "summary": "astral-sh/uv-dev#2497 is the exact match: it covers the confirmed `uv sync` bug and the requested precedence for CLI flags, package-specific selections, and saved tool options. The other related items cover parts of that behavior, not the same bug.",
+  "draft_response": "You're right: `UV_NO_SOURCES=false` should override `no-sources = true` in `uv.toml`. uv currently treats that `false` as if the variable were unset, so the file setting still wins. Please follow astral-sh/uv-dev#2497 for the proposed fix. In the meantime, set `no-sources = false` in the active configuration to have `uv sync` use your sources."
+}
