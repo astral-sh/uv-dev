@@ -1893,8 +1893,16 @@ impl<'lock> ExpectedPackageDependencies<'lock> {
             return None;
         }
 
+        // An extra or group can select an index without participating in a conflict.
+        // Filter here because lowering must retain the selector for resolution. For example,
+        // if workspace projects `a` and `b` conflict, the resolver uses the `a[docs]` selector
+        // to exclude its private index when resolving `b`, even if no conflict mentions `docs`.
         let source_conflict = match &requirement.source {
-            RequirementSource::Registry { conflict, .. } => conflict.as_ref(),
+            RequirementSource::Registry { conflict, .. } => conflict.as_ref().filter(|item| {
+                self.lock
+                    .conflicts
+                    .contains(item.package(), item.kind().as_ref())
+            }),
             _ => None,
         };
         let requested_conflicts = requirement

@@ -24493,6 +24493,86 @@ fn lock_writes_without_package_metadata() -> Result<()> {
     Ok(())
 }
 
+/// Unrelated conflicts must not add markers to dependencies with extra- or group-specific indexes.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_without_metadata_non_conflicting_index_selectors() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("extras/lock-without-metadata.toml");
+
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.8"
+
+        [project.optional-dependencies]
+        cpu = []
+        cuda = []
+        docs = ["idna ; python_version >= '3.12'"]
+
+        [dependency-groups]
+        demos = ["six"]
+
+        [tool.uv]
+        conflicts = [[{{ extra = "cpu" }}, {{ extra = "cuda" }}]]
+
+        [tool.uv.dependency-groups]
+        demos = {{ requires-python = ">=3.12" }}
+
+        [tool.uv.sources]
+        idna = {{ index = "custom", extra = "docs" }}
+        six = {{ index = "custom", group = "demos" }}
+
+        [[tool.uv.index]]
+        name = "custom"
+        url = "{}"
+        explicit = true
+    "#, server.index_url()})?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--preview-features")
+        .arg("lock-without-metadata"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--preview-features")
+        .arg("lock-without-metadata")
+        .arg("--check")
+        .arg("--offline")
+        .arg("--no-cache"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    // Changing the selected index must invalidate the lock even if it serves the same versions.
+    let replacement = PackseServer::new("extras/lock-without-metadata.toml");
+    pyproject_toml.write_str(
+        &context
+            .read("pyproject.toml")
+            .replace(&server.index_url(), &replacement.index_url()),
+    )?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--preview-features")
+        .arg("lock-without-metadata")
+        .arg("--check"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Resolved dependencies for `project==0.1.0` differ; removed: idna==1.0.0
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+
+    Ok(())
+}
+
 /// Reuse a metadata-free lock when a conflicting group contains a package with and without an extra.
 #[cfg(feature = "test-universal")]
 #[test]
