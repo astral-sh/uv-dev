@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        partition: [1, 2, 3]
+        partition: [1]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,7 +95,7 @@ jobs:
           export SEED="$UV_PYTHON_CACHE_DIR"
           count=0
           errors=0
-          for arm in nextest split split nextest nextest split; do
+          for arm in nextest split12 later single12 single12 later split12 nextest; do
             count=$((count + 1))
             export UV_PYTHON_CACHE_DIR="${SEED}-$count"
             # Start each run with only the archives provided by interpreter setup.
