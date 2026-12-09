@@ -1,0 +1,35 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 23660,
+        "title": "Allow trailing whitespace after wildcard version patterns",
+        "url": "https://github.com/astral-sh/uv/pull/23660",
+        "state": "open",
+        "reason": "Opened in response to this report. It changes the wildcard parser to accept trailing ASCII whitespace while still rejecting trailing non-whitespace, and adds parser tests."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23454,
+        "title": "Preserve environment markers when fixing invalid requirements",
+        "url": "https://github.com/astral-sh/uv/pull/23454",
+        "state": "merged",
+        "reason": "Shipped in uv 0.13.13 and prevents repairs to malformed package version specifiers from rewriting the accompanying marker. In this report, the marker reaches the parser unchanged and is dropped after the wildcard parse fails."
+      },
+      {
+        "kind": "issue",
+        "number": 21310,
+        "title": "uv-pep508 evaluates python_version in a,b,c as always true",
+        "url": "https://github.com/astral-sh/uv/issues/21310",
+        "state": "closed",
+        "reason": "A discarded version marker likewise evaluated as true, but that report concerns comma-separated values with the unsupported version containment operator `in`, not wildcard equality."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged PRs for the quoted wildcard and trailing space, `python_version`, `uv pip compile --python-version`, and `wildcards in versions must be at the end`. Searched separately for ignored or always-true markers and missing warnings, then for fixes to PEP 440 wildcard parsing and lenient specifier repair. Followed maintainer comments and linked fixes. Ruled out astral-sh/uv#6169 and astral-sh/uv#6171 because they concern prerelease marker evaluation, and astral-sh/uv#23406 and astral-sh/uv#23447 because they repair a missing dot in the package specifier itself."
+  },
+  "type": "bug",
+  "type_reason": "The trailing space makes the wildcard parser reject the version, and the requirement parser treats the missing marker as true. This silently turns a Python 2-only dependency into an unconditional one on both uv 0.13.12 and 0.13.13. No earlier item tracks this parser failure; astral-sh/uv#23660 was opened in response to the report.",
+  "summary": "Confirmed that uv includes `requests` and its transitive dependencies when compiling for Python 3.11 with `python_version == \"2.* \"`, but emits no package pins with `\"2.*\"` or `\"2.7 \"`. The open fix is astral-sh/uv#23660; the earlier marker and wildcard fixes address different causes.",
+  "draft_response": "Thanks for the clear reproduction. I confirmed that uv 0.13.13 rejects the space after `.*` and drops the marker, so it includes `requests` when compiling for Python 3.11. astral-sh/uv#23660 proposes accepting trailing whitespace in wildcard versions. In the meantime, use `requests; python_version == \"2.*\"` to keep the dependency excluded on Python 3.11."
+}
