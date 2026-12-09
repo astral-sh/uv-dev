@@ -2481,13 +2481,40 @@ fn tool_upgrade_dependency_executable_conflict() -> Result<()> {
     Ok(())
 }
 
-/// Both installation phases rename commands. A late metadata error must undo
-/// these changes together, including any new launchers that would block a retry.
+/// A shared build changes the environment during resolution and both installation
+/// phases rename commands. A late metadata error must undo all three changes.
 #[test]
 fn tool_upgrade_shared_build_metadata_failure() -> Result<()> {
-    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let context = uv_test::test_context!("3.12")
+        .with_tool_dirs()
+        .with_filter((
+            r"(Is a directory|Operation not permitted|Access is denied\.?) \(os error \d+\)",
+            "[OS ERROR]",
+        ));
     let wheels = context.temp_dir.child("wheels");
     let bin = context.temp_dir.child("bin");
+    let project = context.temp_dir.child("project");
+    project.child("pyproject.toml").write_str(indoc! {r#"
+        [build-system]
+        requires = []
+        build-backend = "backend"
+        backend-path = ["."]
+    "#})?;
+    // With no static metadata, resolution must build the wheel.
+    project.child("backend.py").write_str(indoc! {r#"
+        import shutil
+        import sys
+        from pathlib import Path
+
+        def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
+            project = Path(__file__).parent
+            wheel = max((project.parent / "wheels").glob("formatter-*.whl"))
+            if Path(sys.prefix, "uv-receipt.toml").is_file():
+                Path(sys.prefix, "modified-by-build").touch()
+                (project / "hook-ran").touch()
+            shutil.copyfile(wheel, Path(wheel_directory) / wheel.name)
+            return wheel.name
+    "#})?;
     let (filename, wheel) = WheelBuilder::new(&"formatter".parse()?, &"1.0".parse()?)
         .files(&[
             ("formatter/old.py", "def main(): print('v1')\n"),
@@ -2510,7 +2537,7 @@ fn tool_upgrade_shared_build_metadata_failure() -> Result<()> {
             "wheels",
             "--with-executables-from",
             "extra",
-            "formatter",
+            "formatter @ ./project",
         ])
         .assert()
         .success();
@@ -2528,11 +2555,23 @@ fn tool_upgrade_shared_build_metadata_failure() -> Result<()> {
     // A directory at that path makes the removal fail even as root.
     let lock = context.temp_dir.child("tools/formatter/uv.lock");
     lock.create_dir_all()?;
+    let upgrade = [
+        "--no-cache",
+        "--no-build-isolation-package",
+        "formatter",
+        "formatter",
+    ];
+    uv_snapshot!(context.filters(), context.tool_upgrade().args(upgrade), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to upgrade formatter
+      cause: failed to remove file `[TEMP_DIR]/tools/formatter/uv.lock`: [OS ERROR]
+    ");
+    project.child("hook-ran").assert(predicate::path::exists());
     context
-        .tool_upgrade()
-        .args(["--no-build-isolation-package", "extra", "formatter"])
-        .assert()
-        .failure();
+        .temp_dir
+        .child("tools/formatter/modified-by-build")
+        .assert(predicate::path::missing());
     assert!(
         fs_err::symlink_metadata(bin.child("new"))
             .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
@@ -2549,7 +2588,7 @@ fn tool_upgrade_shared_build_metadata_failure() -> Result<()> {
     v1
     ");
     fs_err::remove_dir(&lock)?;
-    context.tool_upgrade().arg("formatter").assert().success();
+    context.tool_upgrade().args(upgrade).assert().success();
     bin.child("new").assert("new script");
     bin.child("fmt").assert("renamed script");
     Ok(())

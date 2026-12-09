@@ -373,6 +373,10 @@ async fn upgrade_tool(
     let target_interpreter =
         requested_interpreter.unwrap_or_else(|| environment.environment().interpreter());
     let installed = SitePackages::from_environment(environment.environment())?;
+    let mut transaction = ToolTransaction::default();
+    if requested_interpreter.is_none() {
+        transaction.backup_for_shared_builds(&tool_dir, &settings.resolver.build_isolation)?;
+    }
     let (spec, scope) = if tool_locks {
         (
             tool_environment_spec(spec, None, Some(&installed)),
@@ -426,9 +430,8 @@ async fn upgrade_tool(
         (resolution.into(), None, HashStrategy::default())
     };
 
-    let mut transaction = None;
     let (environment, installed) = if let Some(interpreter) = requested_interpreter {
-        transaction = Some(ToolTransaction::replace(&tool_dir)?);
+        transaction = ToolTransaction::replace(&tool_dir)?;
         let environment = installed_tools.create_environment(name, interpreter.clone())?;
         let installed = SitePackages::from_environment(&environment)?;
         (environment, installed)
@@ -454,15 +457,15 @@ async fn upgrade_tool(
         UpgradeOutcome::UpgradeDependencies
     };
     let dependencies = executable_dependencies(name, &existing_tool_receipt);
-    let needs_backup = match outcome {
-        UpgradeOutcome::UpgradeTool => true,
+    let refresh_launchers = match outcome {
+        UpgradeOutcome::UpgradeTool | UpgradeOutcome::UpgradeEnvironment => true,
         UpgradeOutcome::UpgradeDependencies => plan
             .changed_packages()
             .any(|package| dependencies.contains(package)),
-        UpgradeOutcome::UpgradeEnvironment | UpgradeOutcome::NoOp => false,
+        UpgradeOutcome::NoOp => false,
     };
-    if needs_backup {
-        transaction = Some(ToolTransaction::update(&tool_dir)?);
+    if refresh_launchers {
+        transaction.backup_environment(&tool_dir)?;
     }
     let changelog = if !plan.is_empty() || settings.compile_bytecode {
         Some(
@@ -491,7 +494,7 @@ async fn upgrade_tool(
 
     let options = ToolOptions::from_options(options, &settings.resolver.index_locations);
     let tool = existing_tool_receipt.clone().with_options(options);
-    let installed = if let Some(transaction) = transaction {
+    let installed = if refresh_launchers {
         Some(finalize_tool_install(
             transaction,
             &environment,
@@ -506,16 +509,11 @@ async fn upgrade_tool(
         )?)
     } else {
         if tool_locks {
-            commit_tool(
-                ToolTransaction::default(),
-                installed_tools,
-                name,
-                tool,
-                tool_lock.as_ref(),
-            )?;
+            commit_tool(transaction, installed_tools, name, tool, tool_lock.as_ref())?;
         } else {
             // Rewriting the receipt also discards ignored settings, such as saved proxy indexes.
             installed_tools.add_tool_receipt(name, tool)?;
+            transaction.commit();
         }
         None
     };

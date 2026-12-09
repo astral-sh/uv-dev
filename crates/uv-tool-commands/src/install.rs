@@ -522,56 +522,6 @@ pub async fn install(
             })
     };
 
-    let validation_interpreter = existing_environment
-        .as_ref()
-        .map_or(&interpreter, |environment| {
-            environment.environment().interpreter()
-        });
-    let mut existing_tool_lock = if tool_locks && existing_tool_receipt.is_some() {
-        if let Some(lock) = ToolLock::read(&tool_dir).map_err(UvError::user)? {
-            match Box::pin(lock.validate(
-                &requirements,
-                &receipt_constraints,
-                &lock_overrides,
-                &receipt_excludes,
-                &build_constraints,
-                &refresh,
-                validation_interpreter,
-                &settings.resolver,
-                &client_builder,
-                &state,
-                &concurrency,
-                &cache,
-                workspace_cache,
-                printer,
-                preview,
-            ))
-            .await
-            {
-                Ok(lock) => Some(lock),
-                Err(ToolLockError::Validation(LockValidationError::Lock(err)))
-                    if err.is_resolution()
-                        || err.is_no_build()
-                        || err.is_dynamic_version_scope() =>
-                {
-                    return Err(err.into());
-                }
-                Err(err) => {
-                    warn_user_with_chain!(
-                        anyhow::Error::from(err)
-                            .context("Failed to validate existing tool lock")
-                            .as_ref()
-                    );
-                    None
-                }
-            }
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
     let dependencies = entrypoints
         .iter()
         .filter(|package| *package != package_name)
@@ -708,6 +658,55 @@ pub async fn install(
         .map_or(interpreter, |environment| {
             environment.environment().interpreter().clone()
         });
+    let mut transaction = ToolTransaction::default();
+    if existing {
+        transaction.backup_for_shared_builds(&tool_dir, &settings.resolver.build_isolation)?;
+    }
+    let mut existing_tool_lock = if tool_locks && existing_tool_receipt.is_some() {
+        if let Some(lock) = ToolLock::read(&tool_dir).map_err(UvError::user)? {
+            match Box::pin(lock.validate(
+                &requirements,
+                &receipt_constraints,
+                &lock_overrides,
+                &receipt_excludes,
+                &build_constraints,
+                &refresh,
+                &interpreter,
+                &settings.resolver,
+                &client_builder,
+                &state,
+                &concurrency,
+                &cache,
+                workspace_cache,
+                printer,
+                preview,
+            ))
+            .await
+            {
+                Ok(lock) => Some(lock),
+                Err(ToolLockError::Validation(LockValidationError::Lock(err)))
+                    if err.is_resolution()
+                        || err.is_no_build()
+                        || err.is_dynamic_version_scope() =>
+                {
+                    return Err(err.into());
+                }
+                Err(err) => {
+                    warn_user_with_chain!(
+                        anyhow::Error::from(err)
+                            .context("Failed to validate existing tool lock")
+                            .as_ref()
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     let resolution_scope = if tool_locks {
         EnvironmentResolution::Universal
     } else if let Some(installed) = &installed {
@@ -824,7 +823,6 @@ pub async fn install(
     } else {
         HashStrategy::default()
     };
-    let mut transaction = ToolTransaction::default();
     let environment = if let Some(environment) = existing_environment {
         environment.into_environment()
     } else {
@@ -886,7 +884,7 @@ pub async fn install(
     }
 
     if existing && !plan.is_empty() {
-        transaction = ToolTransaction::update(&tool_dir)?;
+        transaction.backup_environment(&tool_dir)?;
     }
     if !tool_locks || !plan.is_empty() || settings.compile_bytecode {
         sync_environment(

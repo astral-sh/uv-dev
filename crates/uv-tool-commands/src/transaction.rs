@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use tempfile::TempDir;
 
+use uv_configuration::BuildIsolation;
 use uv_fs::Simplified;
 use uv_warnings::warn_user;
 
@@ -40,18 +41,33 @@ impl ToolTransaction {
         })
     }
 
+    /// Non-isolated metadata hooks can modify the tool during resolution,
+    /// before we know which packages the installer will change.
+    pub(super) fn backup_for_shared_builds(
+        &mut self,
+        path: &Path,
+        isolation: &BuildIsolation,
+    ) -> Result<()> {
+        match isolation {
+            BuildIsolation::Isolate => Ok(()),
+            BuildIsolation::Shared | BuildIsolation::SharedPackage(_) => {
+                self.backup_environment(path)
+            }
+        }
+    }
+
     /// Save the environment before updating it in place. Shared builds may
     /// write to installed files, so hard links cannot serve as a backup.
-    pub(super) fn update(path: &Path) -> Result<Self> {
+    pub(super) fn backup_environment(&mut self, path: &Path) -> Result<()> {
+        if self.environment.is_some() {
+            return Ok(());
+        }
         let path = fs_err::canonicalize(path)?;
         let previous = Backup::new(&path)?;
         copy_environment(&path, &previous.saved()).context("Failed to back up tool environment")?;
-        Ok(Self {
-            environment: Some(path),
-            previous: Some(previous),
-            displaced: Vec::new(),
-            installed: Vec::new(),
-        })
+        self.environment = Some(path);
+        self.previous = Some(previous);
+        Ok(())
     }
 
     pub(super) fn previous_environment(&self) -> Option<PathBuf> {
