@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 21822,
+        "title": "Add preview support for consuming PEP 832 redirect files",
+        "url": "https://github.com/astral-sh/uv/pull/21822",
+        "state": "merged",
+        "reason": "Introduced consumption of PEP 832 `.venv` redirect files in preview, shipped in uv 0.13.9 on November 17, 2026. It establishes the behavior to stabilize, not a decision to remove the warning."
+      },
+      {
+        "kind": "issue",
+        "number": 23386,
+        "title": "read_venv_redirect errors unconditionally on empty/invalid .venv when preview features are disabled",
+        "url": "https://github.com/astral-sh/uv/issues/23386",
+        "state": "open",
+        "reason": "Tracks redirect-specific failures for empty or invalid `.venv` files during project environment resolution without preview flags. A maintainer identified the empty-file error as a bug, and it was split out from astral-sh/uv#23340. It concerns invalid inputs, not stabilization of valid redirects."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23542,
+        "title": "Ignore invalid .venv redirect errors when venv-redirect-files preview is disabled",
+        "url": "https://github.com/astral-sh/uv/pull/23542",
+        "state": "open",
+        "reason": "Proposes fallback handling for invalid redirects in project environment resolution and Python discovery when the preview flag is off. It explicitly targets astral-sh/uv#23386 and does not remove the warning or graduate the feature."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23538,
+        "title": "Fix handling of symlinks to PEP 832 redirect files which contain relative paths",
+        "url": "https://github.com/astral-sh/uv/pull/23538",
+        "state": "merged",
+        "reason": "Fixed an incorrect path base for symlinked redirect files: relative targets now resolve from the physical redirect file's parent directory. The fix shipped under Preview features in uv 0.13.13 on December 4, 2026; it did not stabilize redirect files."
+      }
+    ],
+    "search_scope": "Searched open and closed astral-sh/uv issues and open, closed, and merged PRs with authenticated gh, supplementing keyword search with text filtering over all-state listings. Searched the literal flag name, PEP number, warning and invalid-file error fragments, and read_venv_redirect. Separately looked for stabilization, default support, and warning removal using virtual environment discovery and preview terminology, then checked fix history for invalid files and symlink-relative paths and followed maintainer references. Ruled out astral-sh/uv#23340 because its main discussion concerns replacing incompatible external environments, astral-sh/uv#23546 because it only clarified a code comment, and astral-sh/uv#22901 because it concerns centralized environment cache lookup. The closed astral-sh/uv#23387 and astral-sh/uv#23416 were unmerged attempts to address the separate invalid-file issue."
+  },
+  "type": "enhancement",
+  "type_reason": "The issue asks to graduate existing, warning-by-default support after PEP 832 acceptance. The warning is intentional at the current preview stage, and the report does not establish incorrect behavior or a regression. The invalid-file failure and the shipped symlink-relative path fix are separate correctness issues; neither tracks stabilization.",
+  "summary": "Preview support shipped in uv 0.13.9 via astral-sh/uv#21822, and astral-sh/uv#23538 fixed symlink-relative paths in 0.13.13. The invalid-file report and proposed fix, astral-sh/uv#23386 and astral-sh/uv#23542, do not track stabilization. No earlier item was found that tracks removing the preview warning for valid redirects.",
+  "draft_response": "uv already follows valid `.venv` redirect files without `--preview-features venv-redirect-files`; that flag suppresses the experimental warning. The Python Packaging Council accepted PEP 832 on December 2, 2026 (python/packaging-council#19). The next step is to remove the warning from both project environment resolution and Python discovery, and review how invalid `.venv` files should be handled once the preview option is retired. That case is tracked separately in astral-sh/uv#23386."
+}
