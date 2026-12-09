@@ -6,15 +6,26 @@ Classification: bug
 
 ## Summary
 
-With `requests; python_version == "2.* "` in `requirements.in`, `uv pip compile --python-version 3.11 requirements.in` includes `requests` and its transitive dependencies without a marker diagnostic. The trailing space is inside the quotes. The marker should exclude the dependency on Python 3.11, as it does without the trailing space, rather than silently making it unconditional. astral-sh/uv#23660 proposes a fix and is open.
-
-## Draft response
-
-Thanks for the clear reproduction. I confirmed that uv 0.13.13 rejects the space after `.*` and drops the marker, so it includes `requests` when compiling for Python 3.11. astral-sh/uv#23660 proposes accepting trailing whitespace in wildcard versions. In the meantime, use `requests; python_version == "2.*"` to keep the dependency excluded on Python 3.11.
+`uv pip compile` treats `requests; python_version == "2.* "` as unconditional when targeting Python 3.11. The trailing space is inside the quotes. Removing it makes the marker exclude `requests` as intended and is a workaround. astral-sh/uv#23660 proposes accepting the trailing whitespace.
 
 ## Classification
 
-This is a correctness bug: a space after `.*` changes a Python 2-only requirement into an unconditional one without a diagnostic. No earlier item tracks this exact parser failure. astral-sh/uv#23660 was opened in response to this issue, not before it. The same behavior reproduces on uv 0.13.12 and 0.13.13, and the nearby fixes address different mechanisms.
+This is a correctness bug: a space after `.*` changes a Python 2-only requirement into an unconditional one without a diagnostic. The dependency should be excluded on Python 3.11 if the marker is accepted, or uv should report the parse failure if it is rejected. The behavior is present in both uv 0.13.12 and 0.13.13, so it was not introduced by 0.13.13. No earlier item was found tracking this exact parser failure; astral-sh/uv#23660 was opened in response to this report.
+
+## Reproduction
+
+**Outcome: reproducible.** Tested on Ubuntu 24.04.5 LTS (Linux x86-64), with CPython 3.11.18 and a Python 3.11 compile target. Used uv 0.13.12 from `PATH` and the published uv 0.13.13 Linux binary from PyPI. The fixture, interpreter, cache, and second uv version were all isolated in a temporary directory.
+
+From the temporary directory, with `python311` set to the path of the CPython 3.11 interpreter:
+
+```sh
+printf '%s\n' 'requests; python_version == "2.* "' > requirements.in
+uv --no-config pip compile --python "$python311" --python-version 3.11 --only-binary :all: requirements.in
+```
+
+Both versions exited successfully and emitted an unmarked `requests` pin plus four transitive pins (`certifi`, `charset-normalizer`, `idna`, and `urllib3`). Neither printed a warning or error; a `-v` run on 0.13.13 also showed no marker diagnostic. On 0.13.13, replacing the marker value with either `"2.*"` (no space) or `"2.7 "` (exact version with a space) emitted only the generated header, with no package pins. Independently, `packaging` 26.4 evaluated the original marker to false for Python 3.11 and true for Python 2.7.
+
+The closest checked tests do not exercise this input: `test_marker_version_star` in `crates/uv-pep508/src/marker/tree.rs:3129` checks a matching wildcard without trailing whitespace, and `no_strip_markers` in `crates/uv/tests/pip_compile/pip_compile.rs:8805` compiles a matching `python_version > '3.11'` marker without a wildcard. No integration coverage for whitespace after a wildcard inside a quoted marker was found in the checkout.
 
 ## Related
 
@@ -22,10 +33,9 @@ This is a correctness bug: a space after `.*` changes a Python 2-only requiremen
 - astral-sh/uv#23454 (merged PR), Preserve environment markers when fixing invalid requirements. Shipped in 0.13.13; it prevents lenient dependency specifier repairs from rewriting marker text after `;`. Here the marker text reaches the PEP 440 parser unchanged and the whitespace causes that parser to reject it.
 - astral-sh/uv#21310 (closed issue), uv-pep508 evaluates python_version in a,b,c as always true. The same kind of unconditional result came from dropping a comma-separated `python_version in` comparison. That discussion concerns version containment, not the supported `==` comparison or whitespace after a wildcard.
 
-## Supporting evidence
+## Implementation notes
 
-- Reproduced with the published Linux uv 0.13.13 binary and CPython 3.11.18: the reported input resolves five packages without a marker diagnostic; both `"2.*"` and `"2.7 "` produce no package pins. The reported input also resolves five packages on uv 0.13.12. Independently, `packaging` 26.4 evaluates `python_version == "2.* "` to false for Python 3.11.
-- `crates/uv-pep440/src/version.rs:1999` consumes trailing whitespace for non-wildcard versions, but `parse_wildcard` at `crates/uv-pep440/src/version.rs:2141` requires end of input immediately after `.*`. `parse_version_expr` at `crates/uv-pep508/src/marker/parse.rs:551` reports the parse failure to its reporter and returns no expression. The requirement defaults a missing marker to true at `crates/uv-pep508/src/lib.rs:1049` and `crates/uv-pep508/src/marker/tree.rs:775`. The released CLI did not surface a diagnostic in the reproduction, including with `-v`.
+In the checkout, the version parser consumes trailing whitespace for non-wildcard versions (`crates/uv-pep440/src/version.rs:1999`), but `parse_wildcard` requires end of input immediately after `.*` (`crates/uv-pep440/src/version.rs:2141`). This is consistent with the two controls. On a version parse failure, `parse_version_expr` calls its reporter and returns no expression (`crates/uv-pep508/src/marker/parse.rs:551`). A requirement with no remaining marker defaults to true (`crates/uv-pep508/src/lib.rs:1049`, `crates/uv-pep508/src/marker/tree.rs:775`).
 
 ## Search scope
 

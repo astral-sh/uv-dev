@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "On Ubuntu 24.04.5 LTS (x86-64) with CPython 3.11.18, I put `requests; python_version == \"2.* \"` in `requirements.in` and ran `uv --no-config pip compile --python \"$python311\" --python-version 3.11 --only-binary :all: requirements.in`, where `python311` points to that interpreter. Both uv 0.13.13 (the reported release) and uv 0.13.12 (installed on PATH) exited successfully and pinned `requests` and four transitive dependencies without a marker warning or error. On 0.13.13, replacing the marker value with either `\"2.*\"` or `\"2.7 \"` produced no package pins. Independently, `packaging` 26.4 evaluated the original marker to false for Python 3.11. Updated `$RUNNER_TEMP/issue-context/README.md` with the findings."
+}
