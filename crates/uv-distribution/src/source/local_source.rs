@@ -1,13 +1,13 @@
 //! Local inputs to the source distribution builder.
 
-use std::fs::Metadata;
-use std::io::ErrorKind;
 use std::path::Path;
 
 use uv_cache::{Cache, CacheBucket, CacheShard, WheelCache};
 use uv_cache_info::{CacheInfo, Timestamp};
 use uv_distribution_filename::SourceDistExtension;
-use uv_distribution_types::{BuildableSource, DirectorySourceUrl, ExpectedHashes};
+use uv_distribution_types::{
+    BuildableSource, DirectorySourceUrl, ExpectedHashes, local_distribution_metadata,
+};
 use uv_redacted::SafeUrl;
 
 use crate::error::Error;
@@ -27,8 +27,8 @@ impl<'a> LocalSourceTree<'a> {
         if !hashes.is_empty() {
             return Err(Error::HashesNotSupportedSourceTree(source.to_string()));
         }
-        if !source_metadata(resource.install_path, resource.url)?.is_dir() {
-            return Err(Error::NotFound(resource.url.clone()));
+        if !local_distribution_metadata(resource.install_path, resource.url)?.is_dir() {
+            return Err(uv_distribution_types::Error::NotFound(resource.url.clone()).into());
         }
         Ok(Self { source, resource })
     }
@@ -68,9 +68,9 @@ impl<'a> LocalSourceArchive<'a> {
         url: &SafeUrl,
         ext: SourceDistExtension,
     ) -> Result<Self, Error> {
-        let metadata = source_metadata(path, url)?;
+        let metadata = local_distribution_metadata(path, url)?;
         if !metadata.is_file() {
-            return Err(Error::NotFound(url.clone()));
+            return Err(uv_distribution_types::Error::NotFound(url.clone()).into());
         }
         Ok(Self {
             path,
@@ -90,11 +90,4 @@ impl<'a> LocalSourceArchive<'a> {
     pub(super) fn cache_info(&self) -> CacheInfo {
         CacheInfo::from_timestamp(self.timestamp)
     }
-}
-
-fn source_metadata(path: &Path, url: &SafeUrl) -> Result<Metadata, Error> {
-    fs_err::metadata(path).map_err(|err| match err.kind() {
-        ErrorKind::NotFound | ErrorKind::NotADirectory => Error::NotFound(url.clone()),
-        _ => Error::SourceRead(err),
-    })
 }

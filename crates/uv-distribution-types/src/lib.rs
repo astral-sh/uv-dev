@@ -42,6 +42,7 @@
 use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fmt::Display;
+use std::io::ErrorKind;
 use std::path;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -415,6 +416,21 @@ pub struct DirectorySourceDist {
     pub url: VerbatimUrl,
 }
 
+/// Read filesystem metadata for a local distribution, following symlinks.
+pub fn local_distribution_metadata(path: &Path, url: &SafeUrl) -> Result<std::fs::Metadata, Error> {
+    fs_err::metadata(path).map_err(|err| match err.kind() {
+        ErrorKind::NotFound | ErrorKind::NotADirectory => Error::NotFound(url.clone()),
+        _ => Error::SourceRead(err),
+    })
+}
+
+/// Resolve the installation path of an existing local distribution.
+fn local_install_path(path: &Path, url: &SafeUrl) -> Result<PathBuf, Error> {
+    let path = normalize_absolute_path(&path::absolute(path)?)?;
+    local_distribution_metadata(&path, url)?;
+    Ok(path)
+}
+
 impl Dist {
     /// A remote built distribution (`.whl`) or source distribution from a `http://` or `https://`
     /// URL.
@@ -467,16 +483,7 @@ impl Dist {
         install_path: &Path,
         ext: DistExtension,
     ) -> Result<Self, Error> {
-        // Convert to an absolute path.
-        let install_path = path::absolute(install_path)?;
-
-        // Normalize the path.
-        let install_path = normalize_absolute_path(&install_path)?;
-
-        // Validate that the path exists.
-        if !install_path.exists() {
-            return Err(Error::NotFound(url.to_url()));
-        }
+        let install_path = local_install_path(install_path, &url)?;
 
         // Determine whether the path represents a built or source distribution.
         match ext {
@@ -533,18 +540,8 @@ impl Dist {
         editable: Option<bool>,
         r#virtual: Option<bool>,
     ) -> Result<Self, Error> {
-        // Convert to an absolute path.
-        let install_path = path::absolute(install_path)?;
+        let install_path = local_install_path(install_path, &url)?;
 
-        // Normalize the path.
-        let install_path = normalize_absolute_path(&install_path)?;
-
-        // Validate that the path exists.
-        if !install_path.exists() {
-            return Err(Error::NotFound(url.to_url()));
-        }
-
-        // Determine whether the path represents an archive or a directory.
         Ok(Self::Source(SourceDist::Directory(DirectorySourceDist {
             name,
             install_path: install_path.into_boxed_path(),
