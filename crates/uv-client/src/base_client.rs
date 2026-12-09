@@ -1,5 +1,5 @@
 use std::env;
-use std::fmt::{Debug, Write};
+use std::fmt::Debug;
 use std::num::ParseIntError;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTimeError};
@@ -22,6 +22,7 @@ use uv_auth::{
     AuthMiddleware, Credentials, CredentialsCache, CredentialsFromUrlError, CredentialsPrompt,
     Indexes, RealmRef,
 };
+use uv_cache::Cache;
 use uv_configuration::ProxyUrlKind;
 use uv_configuration::{Concurrency, KeyringProviderType, ProxyUrl, TrustedHost};
 use uv_distribution_types::IndexCredentialsError;
@@ -34,10 +35,9 @@ use uv_redacted::SafeUrlError;
 use uv_redacted::policy::SerializationPolicy;
 use uv_static::EnvVars;
 use uv_threads::min_stack_size;
-use uv_version::version;
 use uv_warnings::warn_user_once_with_chain;
 
-use crate::linehaul::LineHaul;
+use crate::linehaul::{LineHaul, LineHaulMiddleware, RustcVersion};
 use crate::middleware::{AzureStorageMiddleware, OfflineMiddleware, StatusCodeMiddleware};
 use crate::tls::{Certificates, read_identity};
 use crate::{Connectivity, MetadataRangeRequest, RetriableError, RetryState, UvRetryMiddleware};
@@ -142,6 +142,8 @@ pub struct BaseClientBuilder<'a> {
     client_name: Option<&'static str>,
     /// Whether to disable retry delays (for testing).
     no_retry_delay: bool,
+    /// Share compiler discovery across registry clients for this invocation.
+    rustc_version: Arc<RustcVersion>,
     /// A shared, dedicated blocking pool for short-lived cache reads.
     cache_read_runtime: Arc<CacheReadRuntime>,
 }
@@ -247,6 +249,7 @@ impl Default for BaseClientBuilder<'_> {
             subcommand: None,
             client_name: None,
             no_retry_delay: env::var_os(EnvVars::UV_INTERNAL__TEST_NO_HTTP_RETRY_DELAY).is_some(),
+            rustc_version: Arc::default(),
             cache_read_runtime: Arc::new(CacheReadRuntime::new(Concurrency::DEFAULT_CACHE_READS)),
         }
     }
@@ -482,6 +485,13 @@ impl<'a> BaseClientBuilder<'a> {
     }
 
     pub fn build(&self) -> Result<BaseClient, ClientBuildError> {
+        self.build_with_cache(None)
+    }
+
+    pub(crate) fn build_with_cache(
+        &self,
+        cache: Option<&Cache>,
+    ) -> Result<BaseClient, ClientBuildError> {
         if let Some(name) = self.client_name {
             debug!(
                 "Using request connect timeout of {}s and read timeout of {}s for {} client",
@@ -497,22 +507,31 @@ impl<'a> BaseClientBuilder<'a> {
             );
         }
 
-        // Use the custom client if provided, otherwise create a new one
-        let (raw_client, raw_dangerous_client, certificate_source) = match &self.custom_client {
-            Some(client) => (client.clone(), client.clone(), CertificateSource::Unknown),
-            None => {
-                self.create_secure_and_insecure_clients(self.read_timeout, self.connect_timeout)?
-            }
-        };
+        let mut linehaul = None;
+        let (raw_client, raw_dangerous_client, certificate_source) =
+            if let Some(client) = &self.custom_client {
+                (client.clone(), client.clone(), CertificateSource::Unknown)
+            } else {
+                let metadata = LineHaul::new(self.markers, self.platform, self.subcommand.clone());
+                let user_agent = metadata.user_agent(None);
+                linehaul = cache.map(|cache| {
+                    Arc::new(LineHaulMiddleware::new(
+                        metadata,
+                        self.rustc_version.clone(),
+                        cache.clone(),
+                    ))
+                });
+                self.create_secure_and_insecure_clients(&user_agent)?
+            };
 
         // Wrap in any relevant middleware and handle connectivity.
         let client = RedirectClientWithMiddleware {
-            client: self.apply_middleware(raw_client.clone()),
+            client: self.apply_middleware(raw_client.clone(), linehaul.clone()),
             redirect_policy: self.redirect_policy,
             cross_origin_credentials_policy: self.cross_origin_credential_policy,
         };
         let dangerous_client = RedirectClientWithMiddleware {
-            client: self.apply_middleware(raw_dangerous_client.clone()),
+            client: self.apply_middleware(raw_dangerous_client.clone(), linehaul),
             redirect_policy: self.redirect_policy,
             cross_origin_credentials_policy: self.cross_origin_credential_policy,
         };
@@ -538,12 +557,12 @@ impl<'a> BaseClientBuilder<'a> {
     pub(crate) fn wrap_existing(&self, existing: &BaseClient) -> BaseClient {
         // Wrap in any relevant middleware and handle connectivity.
         let client = RedirectClientWithMiddleware {
-            client: self.apply_middleware(existing.raw_client.clone()),
+            client: self.apply_middleware(existing.raw_client.clone(), None),
             redirect_policy: self.redirect_policy,
             cross_origin_credentials_policy: self.cross_origin_credential_policy,
         };
         let dangerous_client = RedirectClientWithMiddleware {
-            client: self.apply_middleware(existing.raw_dangerous_client.clone()),
+            client: self.apply_middleware(existing.raw_dangerous_client.clone(), None),
             redirect_policy: self.redirect_policy,
             cross_origin_credentials_policy: self.cross_origin_credential_policy,
         };
@@ -567,18 +586,8 @@ impl<'a> BaseClientBuilder<'a> {
 
     fn create_secure_and_insecure_clients(
         &self,
-        read_timeout: Duration,
-        connect_timeout: Duration,
+        user_agent: &str,
     ) -> Result<(Client, Client, CertificateSource), ClientBuildError> {
-        // Create user agent.
-        let mut user_agent_string = format!("uv/{}", version());
-
-        // Add linehaul metadata.
-        let linehaul = LineHaul::new(self.markers, self.platform, self.subcommand.clone());
-        if let Ok(output) = serde_json::to_string(&linehaul) {
-            let _ = write!(user_agent_string, " {output}");
-        }
-
         let custom_certs = self
             .custom_certificates
             .as_ref()
@@ -593,9 +602,9 @@ impl<'a> BaseClientBuilder<'a> {
 
         // Create a secure client that validates certificates.
         let raw_client = self.create_client(
-            &user_agent_string,
-            read_timeout,
-            connect_timeout,
+            user_agent,
+            self.read_timeout,
+            self.connect_timeout,
             custom_certs.clone(),
             Security::Secure,
             self.redirect_policy,
@@ -603,9 +612,9 @@ impl<'a> BaseClientBuilder<'a> {
 
         // Create an insecure client that accepts invalid certificates.
         let raw_dangerous_client = self.create_client(
-            &user_agent_string,
-            read_timeout,
-            connect_timeout,
+            user_agent,
+            self.read_timeout,
+            self.connect_timeout,
             custom_certs,
             Security::Insecure,
             self.redirect_policy,
@@ -705,7 +714,11 @@ impl<'a> BaseClientBuilder<'a> {
         client_builder.build().map_err(Into::into)
     }
 
-    fn apply_middleware(&self, client: Client) -> ClientWithMiddleware {
+    fn apply_middleware(
+        &self,
+        client: Client,
+        linehaul: Option<Arc<LineHaulMiddleware>>,
+    ) -> ClientWithMiddleware {
         match self.connectivity {
             Connectivity::Online => {
                 let mut client = reqwest_middleware::ClientBuilder::new(client);
@@ -750,6 +763,10 @@ impl<'a> BaseClientBuilder<'a> {
                     AuthIntegration::NoAuthMiddleware => {
                         // The downstream code uses custom auth logic.
                     }
+                }
+
+                if let Some(linehaul) = linehaul {
+                    client = client.with_arc(linehaul);
                 }
 
                 // Check responses before the auth middleware caches credentials.

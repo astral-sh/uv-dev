@@ -1258,6 +1258,11 @@ impl EnvVars {
     #[attr_added_in("0.1.11")]
     pub const TARGET: &'static str = "TARGET";
 
+    /// Set to `0` to prevent rustup from installing a compiler for PyPI statistics.
+    #[attr_hidden]
+    #[attr_added_in("next release")]
+    pub const RUSTUP_AUTO_INSTALL: &'static str = "RUSTUP_AUTO_INSTALL";
+
     /// If set, uv will use this value as the log level for its `--verbose` output. Accepts
     /// any filter compatible with the `tracing_subscriber` crate.
     ///

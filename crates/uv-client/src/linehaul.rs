@@ -1,12 +1,21 @@
 use std::env;
+use std::sync::{Arc, OnceLock};
 
+use http::header::USER_AGENT;
+use http::{Extensions, HeaderValue};
+use reqwest::{Request, Response};
+use reqwest_middleware::{Middleware, Next};
 use serde::Serialize;
 use tracing::instrument;
 
+use uv_cache::Cache;
 use uv_pep508::MarkerEnvironment;
 use uv_platform_tags::{Os, Platform};
 use uv_static::EnvVars;
 use uv_version::version;
+
+mod rustc;
+pub(crate) use rustc::RustcVersion;
 
 #[derive(Serialize)]
 struct Installer {
@@ -54,7 +63,6 @@ pub(crate) struct LineHaul {
     cpu: Option<String>,
     openssl_version: Option<String>,
     setuptools_version: Option<String>,
-    rustc_version: Option<String>,
     ci: Option<bool>,
 }
 
@@ -145,9 +153,75 @@ impl LineHaul {
             openssl_version: None,
             // Should probably always be None in uv.
             setuptools_version: None,
-            // Calling rustc --version is likely too slow.
-            rustc_version: None,
             ci: looks_like_ci,
         }
+    }
+
+    pub(crate) fn user_agent(&self, rustc_version: Option<&str>) -> String {
+        #[derive(Serialize)]
+        struct Metadata<'a> {
+            #[serde(flatten)]
+            linehaul: &'a LineHaul,
+            rustc_version: Option<&'a str>,
+        }
+
+        let metadata = Metadata {
+            linehaul: self,
+            rustc_version,
+        };
+        match serde_json::to_string(&metadata) {
+            Ok(output) => format!("uv/{} {output}", version()),
+            Err(_) => format!("uv/{}", version()),
+        }
+    }
+}
+
+/// Add the local Rust version to PyPI requests once discovery has finished.
+pub(crate) struct LineHaulMiddleware {
+    linehaul: LineHaul,
+    rustc_version: Arc<RustcVersion>,
+    cache: Cache,
+    user_agent: OnceLock<Option<HeaderValue>>,
+}
+
+impl LineHaulMiddleware {
+    pub(crate) fn new(linehaul: LineHaul, rustc_version: Arc<RustcVersion>, cache: Cache) -> Self {
+        Self {
+            linehaul,
+            rustc_version,
+            cache,
+            user_agent: OnceLock::new(),
+        }
+    }
+
+    fn apply(&self, request: &mut Request) {
+        // Start discovery on the index request so the version can be ready for downloads.
+        if request.url().scheme() == "https"
+            && request.url().port().is_none()
+            && matches!(
+                request.url().host_str(),
+                Some("pypi.org" | "files.pythonhosted.org")
+            )
+            && !request.headers().contains_key(USER_AGENT)
+            && let Some(version) = self.rustc_version.get(&self.cache)
+            && let Some(header) = self.user_agent.get_or_init(|| {
+                HeaderValue::from_str(&self.linehaul.user_agent(Some(version))).ok()
+            })
+        {
+            request.headers_mut().insert(USER_AGENT, header.clone());
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl Middleware for LineHaulMiddleware {
+    async fn handle(
+        &self,
+        mut request: Request,
+        extensions: &mut Extensions,
+        next: Next<'_>,
+    ) -> reqwest_middleware::Result<Response> {
+        self.apply(&mut request);
+        next.run(request, extensions).await
     }
 }
