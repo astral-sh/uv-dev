@@ -252,6 +252,29 @@ where
     (server, shutdown_tx)
 }
 
+/// An empty `SSL_CERT_FILE` allows system CA discovery.
+#[cfg(target_os = "linux")]
+#[test]
+fn empty_ssl_cert_file_uses_system_roots() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("requirements.in").write_str("")?;
+
+    uv_snapshot!(context.filters(), context
+        .pip_compile()
+        .arg("--system-certs")
+        .arg("--offline")
+        .arg("--no-header")
+        .arg("requirements.in")
+        .env(EnvVars::SSL_CERT_FILE, "")
+        .env_remove(EnvVars::SSL_CERT_DIR), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    warning: Requirements file `requirements.in` does not contain any dependencies
+    Resolved in [TIME]
+    ");
+    Ok(())
+}
+
 /// Invalid explicit certificate files disable the default trust roots rather than being ignored.
 #[tokio::test]
 async fn invalid_ssl_cert_file_warns_default_roots_are_disabled() {
