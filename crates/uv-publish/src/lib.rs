@@ -40,7 +40,7 @@ use uv_distribution_filename::{DistFilename, SourceDistExtension, SourceDistFile
 use uv_distribution_types::{IndexCapabilities, IndexUrl};
 use uv_extract::hash::Hasher;
 use uv_fs::{ProgressReader, Simplified};
-use uv_metadata::read_archive_metadata;
+use uv_metadata::{is_archive_validation_failure, read_archive_metadata};
 use uv_pypi_types::{HashAlgorithm, HashDigest, Metadata23, MetadataError};
 use uv_redacted::{SafeUrl, SafeUrlError};
 use uv_static::TarBackend;
@@ -139,38 +139,6 @@ impl PublishPrepareError {
             Self::Io(err) => err.kind() == io::ErrorKind::InvalidData,
             Self::InvalidHeaderValue(_) => false,
         }
-    }
-}
-
-/// Archive decoders can wrap both malformed input and failures reading from disk.
-fn is_archive_validation_failure(mut error: &(dyn std::error::Error + 'static)) -> bool {
-    loop {
-        if let Some(err) = error.downcast_ref::<io::Error>() {
-            // `Take::seek` returns a bare `InvalidInput` for out-of-bounds offsets.
-            // A seek error from `fs_err::File` carries the underlying filesystem error.
-            if err.kind() == io::ErrorKind::InvalidInput {
-                return err.raw_os_error().is_none() && err.get_ref().is_none();
-            }
-            // The tar and DEFLATE decoders also use `Other` for malformed data.
-            if err.raw_os_error().is_some()
-                || !matches!(
-                    err.kind(),
-                    io::ErrorKind::InvalidData
-                        | io::ErrorKind::UnexpectedEof
-                        | io::ErrorKind::Other
-                )
-            {
-                return false;
-            }
-            if let Some(inner) = err.get_ref() {
-                error = inner;
-                continue;
-            }
-        }
-        let Some(source) = error.source() else {
-            return true;
-        };
-        error = source;
     }
 }
 
@@ -1211,10 +1179,7 @@ async fn metadata(
             let wheel = wheel.clone();
             return tokio::task::spawn_blocking(move || {
                 let file = fs_err::File::open(file)?;
-                let size = file.metadata()?.len();
-                // Reject invalid ZIP offsets before seeking on the underlying file.
-                let reader = io::BufReader::new(file).take(size);
-                let contents = read_archive_metadata(&wheel, reader)?;
+                let contents = read_archive_metadata(&wheel, file)?;
                 Ok(Metadata23::parse(&contents)?)
             })
             .await
@@ -1557,8 +1522,9 @@ mod tests {
         file.as_file().set_len(64)?;
         let write_only = fs_err::OpenOptions::new().write(true).open(file.path())?;
         let filename = "example-1.0-py3-none-any.whl".parse()?;
-        let err = read_archive_metadata(&filename, io::BufReader::new(write_only))
+        let err = read_archive_metadata(&filename, write_only)
             .expect_err("reading a write-only file should fail");
+        assert_matches!(err, uv_metadata::Error::Io(_));
         assert!(!PublishPrepareError::from(err).is_validation_failure());
         Ok(())
     }
@@ -1580,6 +1546,10 @@ mod tests {
         let err = super::metadata(file.path(), &filename, TarBackend::default())
             .await
             .expect_err("the ZIP64 offset is outside the archive");
+        assert_matches!(
+            err,
+            PublishPrepareError::Metadata(uv_metadata::Error::AsyncZip(_))
+        );
         assert!(err.is_validation_failure(), "{err:?}");
         Ok(())
     }

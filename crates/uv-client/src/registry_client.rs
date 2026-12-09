@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Debug, Formatter};
-use std::io::BufReader;
 use std::path::Path;
 use std::sync::Arc;
 use std::thread;
@@ -1169,8 +1168,10 @@ impl RegistryClient {
         let built_dist = built_dist.to_string();
         tokio::task::spawn_blocking(move || {
             let file = fs_err::File::open(path).map_err(ErrorKind::Io)?;
-            let contents = read_archive_metadata(&filename, BufReader::new(file))
-                .map_err(|err| ErrorKind::Metadata(metadata_path, err))?;
+            let contents = read_archive_metadata(&filename, file).map_err(|err| match err {
+                uv_metadata::Error::Io(error) => ErrorKind::Io(error),
+                error => ErrorKind::Metadata(metadata_path, error),
+            })?;
             ResolutionMetadata::parse_metadata(&contents).map_err(|err| {
                 ErrorKind::MetadataParseError(filename, built_dist, Box::new(err)).into()
             })

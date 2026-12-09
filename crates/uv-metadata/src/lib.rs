@@ -3,7 +3,7 @@
 //! This module reads all fields exhaustively. The fields are defined in the [Core metadata
 //! specification](https://packaging.python.org/en/latest/specifications/core-metadata/).
 
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 
 use async_zip::base::read::seek::ZipFileReader;
@@ -136,11 +136,47 @@ fn dist_info_entry<'a>(
     DistInfoStem::new(dist_info_stem, &filename.name).map(Some)
 }
 
-/// Given an archive, read the `METADATA` from the `.dist-info` directory.
+/// Whether a decoder error indicates a malformed archive. I/O errors can also
+/// originate from the file backing the archive.
+pub fn is_archive_validation_failure(mut error: &(dyn std::error::Error + 'static)) -> bool {
+    loop {
+        if let Some(err) = error.downcast_ref::<io::Error>() {
+            // `Take::seek` returns a bare `InvalidInput` for out-of-bounds offsets.
+            // A seek error from `fs_err::File` carries the underlying filesystem error.
+            if err.kind() == io::ErrorKind::InvalidInput {
+                return err.raw_os_error().is_none() && err.get_ref().is_none();
+            }
+            // The tar and DEFLATE decoders also use `Other` for malformed data.
+            if err.raw_os_error().is_some()
+                || !matches!(
+                    err.kind(),
+                    io::ErrorKind::InvalidData
+                        | io::ErrorKind::UnexpectedEof
+                        | io::ErrorKind::Other
+                )
+            {
+                return false;
+            }
+            if let Some(inner) = err.get_ref() {
+                error = inner;
+                continue;
+            }
+        }
+        let Some(source) = error.source() else {
+            return true;
+        };
+        error = source;
+    }
+}
+
+/// Read `METADATA` from a wheel on disk, reporting filesystem failures as [`Error::Io`].
 pub fn read_archive_metadata(
     filename: &WheelFilename,
-    reader: impl std::io::BufRead + std::io::Seek + Unpin,
+    file: fs_err::File,
 ) -> Result<Vec<u8>, Error> {
+    // Bound seeks to the file so invalid ZIP offsets are distinguishable from I/O failures.
+    let size = file.metadata().map_err(Error::Io)?.len();
+    let reader = io::BufReader::new(file).take(size);
     block_on(async {
         let mut zip_reader = ZipFileReader::new(AllowStdIo::new(reader)).await?;
 
@@ -166,6 +202,15 @@ pub fn read_archive_metadata(
             .await?;
 
         Ok(buffer)
+    })
+    .map_err(|error| match error {
+        // ZIP readers report both malformed data and filesystem failures as upstream errors.
+        Error::AsyncZip(async_zip::error::ZipError::UpstreamReadError(error))
+            if !is_archive_validation_failure(&error) =>
+        {
+            Error::Io(error)
+        }
+        error => error,
     })
 }
 
