@@ -319,8 +319,8 @@ fn tool_uninstall_replaced_launcher() -> Result<()> {
     Ok(())
 }
 
-/// Older Windows installations can copy through symlinks. Uninstalling one
-/// link must leave the shared file and the other link in its directory intact.
+/// Older Windows installations can copy through symlinks. Each link can be
+/// removed independently, but the shared file must survive while a link needs it.
 #[cfg(windows)]
 #[test]
 fn tool_uninstall_linked_copy() -> Result<()> {
@@ -368,6 +368,12 @@ fn tool_uninstall_linked_copy() -> Result<()> {
     let other = context.temp_dir.join("alternate/format");
     fs_err::remove_file(&other)?;
     fs_err::os::windows::fs::symlink_file(&copy, &other)?;
+    uv_snapshot!(context.filters(), context.tool_uninstall().arg("first"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Removed environment for `first`
+    ");
+    assert_eq!(fs_err::read_to_string(&launcher)?, "shared script");
     uv_snapshot!(context.filters(), context.tool_uninstall().arg("second"), @"
     exit_code: 0 (success)
     ----- stderr -----
@@ -377,9 +383,8 @@ fn tool_uninstall_linked_copy() -> Result<()> {
     assert_eq!(fs_err::read_to_string(&other)?, "shared script");
     context.tool_uninstall().arg("third").assert().success();
     assert!(!other.is_symlink());
+    // The remaining receipts only authorized unlinking their own directory entries.
     assert_eq!(fs_err::read_to_string(&copy)?, "shared script");
-    context.tool_uninstall().arg("first").assert().success();
-    assert!(!copy.exists());
     Ok(())
 }
 
