@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 22805,
+        "title": "packages with android wheels but no sdist fail to resolve",
+        "url": "https://github.com/astral-sh/uv/issues/22805",
+        "state": "closed",
+        "reason": "The canonical report covers both an explicitly Android-only environment and the same Android split induced within a Python-version-only environment. Its second reproduction uses the same sherpa-onnx-core version, produces the same wheel-coverage error, and identifies the same 0.12.13-to-0.12.14 boundary. Only the dependency that creates the split differs."
+      },
+      {
+        "kind": "pull_request",
+        "number": 22806,
+        "title": "Infer platform markers from Android wheel tags",
+        "url": "https://github.com/astral-sh/uv/pull/22806",
+        "state": "merged",
+        "reason": "Added Android OS and architecture marker inference to the resolver and closed astral-sh/uv#22805. The added integration test targets an explicitly Android environment, but the PR addresses both original reproductions. The fix shipped in uv 0.13.5, which also resolves the newly reported split."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21672,
+        "title": "Scope required-environment checks to the current fork",
+        "url": "https://github.com/astral-sh/uv/pull/21672",
+        "state": "merged",
+        "reason": "First shipped in uv 0.12.14. It changed wheel coverage checks to evaluate each resolver fork separately, exposing the missing Android wheel-to-marker mapping in the split."
+      },
+      {
+        "kind": "pull_request",
+        "number": 14977,
+        "title": "Extend wheel filtering to Android tags",
+        "url": "https://github.com/astral-sh/uv/pull/14977",
+        "state": "merged",
+        "reason": "Added Android handling to lockfile wheel filtering, not the resolver-side marker inference needed for a fresh solve."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged PRs for the exact Android marker and wheel tag, package name, split and unknown-platform diagnostics, lock-check behavior, and version boundary. Also searched separately for universal wheel coverage, existing-lock validation, per-fork required environments, platform-marker inference, and impossible-fork pruning. Followed issue timelines, PR discussions and diffs, and release notes. No open tracker for a recurrence after the fix was found. Ruled out astral-sh/uv#14574 (native Termux binaries), astral-sh/uv#23142 and astral-sh/uv#23481 (an impossible macOS architecture fork), astral-sh/uv#17109 (FreeBSD wheels on a split index), and astral-sh/uv#23271 (the general interaction between environments and required-environments)."
+  },
+  "type": "duplicate",
+  "type_reason": "The original issue already documents the same induced Android split, not just the single-environment case. The reported 0.12.14–0.12.17 failures predate the fix, and fresh resolution succeeded on both 0.13.5 and 0.13.13 in the checked fixtures. The passing lock check is consistent with checking an existing lockfile for freshness rather than solving from scratch.",
+  "summary": "astral-sh/uv#22805 already tracks the same Android split. astral-sh/uv#22806 fixed it in uv 0.13.5, and the split still resolves in uv 0.13.13.",
+  "draft_response": "This is the same Android split reported in astral-sh/uv#22805, not just the Android-only `environments` case. The fix in astral-sh/uv#22806 first shipped in uv 0.13.5. I verified that the split fails on 0.12.14 through 0.12.17 and resolves on 0.13.5 and 0.13.13, using static `psutil` metadata to avoid building it. `uv lock --check` can pass on the older lock because it checks whether that lock is up to date, not whether a fresh solve would succeed.\n\nPlease retry with uv 0.13.13 using `uv lock --upgrade --dry-run --python 3.14`. That forces a new solve without rewriting your lockfile. If it still fails on your project, please share the new split and error output."
+}
