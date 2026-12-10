@@ -10775,6 +10775,57 @@ fn transitive_dev() -> Result<()> {
 
 /// Avoid installing dev dependencies of transitive dependencies.
 #[test]
+fn sync_editable_backend_runtime_dependency() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2026-11-01T00:00:00Z");
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "peight"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [build-system]
+        requires = ["hatchling==1.33.0"]
+        build-backend = "hatchling.build"
+
+        [tool.hatch.build]
+        dev-mode-exact = true
+    "#})?;
+    context.temp_dir.child("src/peight/__init__.py").touch()?;
+
+    context.lock().assert().success();
+
+    // The lockfile omits the editable wheel's `editables` dependency, so a frozen sync
+    // installs a project that cannot be imported (astral-sh/uv#23629).
+    assert_snapshot!(context.read("uv.lock"), @r#"
+    version = 1
+    revision = 5
+    requires-python = ">=3.12"
+
+    [options]
+    exclude-newer = "2026-11-01T00:00:00Z"
+
+    [[package]]
+    name = "peight"
+    version = "0.1.0"
+    source = { editable = "." }
+    "#);
+
+    uv_snapshot!(context.filters(), context.sync().arg("--frozen"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + peight==0.1.0 (from file://[TEMP_DIR]/)
+    ");
+
+    Ok(())
+}
+
+#[test]
 fn sync_no_editable() -> Result<()> {
     let context = uv_test::test_context!("3.12");
 
