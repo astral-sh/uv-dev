@@ -948,7 +948,10 @@ pub(super) fn finalize_tool_install(
         let installed = site_packages.get_packages(package);
         let Some(dist) = installed.first() else {
             if package != name {
-                bail!("Expected package `{package}` to be installed");
+                // Resolution has already applied markers, overrides, and exclusions.
+                // Keep the requested provider in the receipt even when this environment
+                // doesn't include it.
+                continue;
             }
 
             writeln!(
@@ -1006,11 +1009,6 @@ pub(super) fn finalize_tool_install(
             };
 
             if package != name {
-                // The receipt only names a provider through its commands. Dropping
-                // the last one on upgrade would lose the user's selection.
-                if executables.action == ToolAction::Upgrade {
-                    return Err(err.into());
-                }
                 // Non-root package: display the error with hints and continue.
                 writeln!(
                     printer.stdout(),
@@ -1140,6 +1138,7 @@ pub(super) fn finalize_tool_install(
         excludes,
         build_constraints,
         python,
+        executables.packages.to_vec(),
         installed_entrypoints,
         options.clone(),
     );

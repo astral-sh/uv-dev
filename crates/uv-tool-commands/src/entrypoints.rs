@@ -226,14 +226,6 @@ impl CheckInstall for ToolExecutables<'_> {
         };
         for package in self.packages.iter().chain([self.name]).unique() {
             let paths = paths_for(package)?;
-            // The receipt identifies providers by their commands. Reject an upgrade
-            // that would erase the last one before uninstalling the old package.
-            if package != self.name && paths.is_empty() && self.action == ToolAction::Upgrade {
-                return Err(NoExecutablesError::Dependency {
-                    package: package.clone(),
-                }
-                .into());
-            }
             if package == self.name && paths.is_empty() {
                 let executable = format!("{package}{}", std::env::consts::EXE_SUFFIX);
                 let matching_dependency_packages = installs

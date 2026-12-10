@@ -571,12 +571,22 @@ pub async fn install(
         None
     };
 
+    // `--with` and `--with-executables-from` can give identical package requirements.
+    // A change in command selection still needs to update the launchers and receipt.
+    let mut entrypoints = entrypoints.to_vec();
+    entrypoints.retain(|package| package != package_name);
+    entrypoints.sort_unstable();
+    entrypoints.dedup();
+    let receipt_with_same_providers = existing_tool_receipt
+        .as_ref()
+        .filter(|receipt| receipt.executable_packages() == entrypoints);
+
     // If the requested and receipt requirements are the same...
     if let Some(environment) = existing_environment.as_ref().filter(|_| {
         // And the user didn't request a reinstall or upgrade...
         !request.is_latest() && settings.reinstall.is_none() && settings.resolver.upgrade.is_none()
     }) {
-        if let Some(tool_receipt) = existing_tool_receipt.as_ref() {
+        if let Some(tool_receipt) = receipt_with_same_providers {
             if !tool_locks
                 && requirements == tool_receipt.requirements()
                 && receipt_constraints == tool_receipt.constraints()
@@ -694,7 +704,7 @@ pub async fn install(
 
     let mut executables = ToolExecutables::new(
         package_name,
-        entrypoints,
+        &entrypoints,
         &installed_tools,
         existing_tool_receipt.as_ref(),
         if force {
@@ -708,6 +718,16 @@ pub async fn install(
     }
     executables.backup = backup;
 
+    // Refreshing the commands of a reused environment does not change its Python request.
+    let receipt_python = if explicit_python_request {
+        python_request.clone()
+    } else if existing_environment.is_some() {
+        existing_tool_receipt
+            .as_ref()
+            .and_then(|receipt| receipt.python().clone())
+    } else {
+        None
+    };
     let (environment, tool_lock) = if let Some(environment) = existing_environment {
         let environment = environment.into_environment();
         let (environment, tool_lock) = if tool_locks {
@@ -808,15 +828,8 @@ pub async fn install(
                 && !request.is_latest()
                 && settings.reinstall.is_none()
                 && settings.resolver.upgrade.is_none()
+                && let Some(existing_tool_receipt) = receipt_with_same_providers
             {
-                let Some(existing_tool_receipt) = existing_tool_receipt.as_ref() else {
-                    bail!("Expected an existing tool receipt");
-                };
-                let python = if explicit_python_request {
-                    python_request.clone()
-                } else {
-                    existing_tool_receipt.python().clone()
-                };
                 ToolLock::write(&tool_dir, Some(&tool_lock))?;
                 installed_tools.add_tool_receipt(
                     package_name,
@@ -826,7 +839,8 @@ pub async fn install(
                         receipt_overrides.clone(),
                         receipt_excludes.clone(),
                         receipt_build_constraints.clone(),
-                        python,
+                        receipt_python,
+                        existing_tool_receipt.executable_packages().to_vec(),
                         existing_tool_receipt.entrypoints().iter().cloned(),
                         options.clone(),
                     ),
@@ -1068,12 +1082,7 @@ pub async fn install(
         &executables,
         &installed_tools,
         &options,
-        // Only persist the Python request if it was explicitly provided
-        if explicit_python_request {
-            python_request
-        } else {
-            None
-        },
+        receipt_python,
         requirements,
         receipt_constraints,
         receipt_overrides,
