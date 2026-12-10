@@ -7513,6 +7513,27 @@ fn dry_run_install() -> std::result::Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
+fn dry_run_install_reversed_compatible_release_markers() {
+    let context = uv_test::test_context!("3.12");
+
+    // Swapping the operands selects `six` and skips `iniconfig`; Python 3.12.15's
+    // compatible-release range should exclude 3.9 and include 3.12.99 (astral-sh/uv#23603).
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("six==1.16.0; '3.9' ~= python_full_version")
+        .arg("iniconfig==2.0.0; '3.12.99' ~= python_full_version")
+        .arg("--python-version")
+        .arg("3.12.15")
+        .arg("--dry-run"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Would download 1 package
+    Would install 1 package
+     + six==1.16.0
+    ");
+}
+
+#[test]
 fn check_install() {
     let context = uv_test::test_context!("3.12");
 
