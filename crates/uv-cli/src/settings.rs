@@ -1,12 +1,9 @@
 //! Resolve command settings from CLI arguments, environment variables, and configuration files.
 
-use std::env::VarError;
 use std::ffi::OsString;
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::process;
-use std::str::FromStr;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
@@ -151,7 +148,7 @@ impl GlobalSettings {
                 "python-downloads",
             )?
             .map(PythonDownloads::from)
-            .combine(env(env::UV_PYTHON_DOWNLOADS))
+            .combine(python_downloads_from_env()?)
             .combine(workspace.and_then(|workspace| workspace.globals.python_downloads))
             .unwrap_or_default(),
             // Disable the progress bar with `RUST_LOG` to avoid progress fragments interleaving
@@ -5104,43 +5101,23 @@ impl AuthLoginSettings {
     }
 }
 
-// Environment variables that are not exposed as CLI arguments.
-mod env {
-    use uv_static::EnvVars;
-    pub(super) const UV_PYTHON_DOWNLOADS: (&str, &str) = (
-        EnvVars::UV_PYTHON_DOWNLOADS,
-        "one of 'auto', 'true', 'manual', 'never', or 'false'",
-    );
-}
-
-/// Attempt to load and parse an environment variable with the given name.
-///
-/// Exits the program and prints an error message containing the expected type if
-/// parsing values.
-fn env<T>((name, expected): (&str, &str)) -> Option<T>
-where
-    T: FromStr,
-{
-    let val = match std::env::var(name) {
-        Ok(val) => val,
-        Err(VarError::NotPresent) => return None,
-        Err(VarError::NotUnicode(_)) => parse_failure(name, expected),
+fn python_downloads_from_env() -> Result<Option<PythonDownloads>> {
+    let Some(value) = std::env::var_os(EnvVars::UV_PYTHON_DOWNLOADS) else {
+        return Ok(None);
     };
-    Some(
-        val.parse()
-            .unwrap_or_else(|_| parse_failure(name, expected)),
-    )
-}
-
-/// Prints a parse error and exits the process.
-#[expect(clippy::exit, clippy::print_stderr)]
-fn parse_failure(name: &str, expected: &str) -> ! {
-    eprintln!("error: invalid value for {name}, expected {expected}");
-    process::exit(1)
+    match value.to_str().and_then(|value| value.parse().ok()) {
+        Some(downloads) => Ok(Some(downloads)),
+        None => bail!(
+            "invalid value for {}, expected one of 'auto', 'true', 'manual', 'never', or 'false'",
+            EnvVars::UV_PYTHON_DOWNLOADS
+        ),
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::str::FromStr;
+
     use crate::{IndexArgs, RegistryClientArgs};
 
     use super::*;

@@ -1426,6 +1426,16 @@ fn seed_keeps_distutils_patch_on_py39() {
 }
 
 #[test]
+fn create_venv_with_invalid_python_downloads() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.venv().env(EnvVars::UV_PYTHON_DOWNLOADS, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: invalid value for UV_PYTHON_DOWNLOADS, expected one of 'auto', 'true', 'manual', 'never', or 'false'
+    ");
+}
+
+#[test]
 fn create_venv_with_invalid_http_timeout() {
     let context = uv_test::test_context_with_versions!(&["3.12"]).with_http_timeout("not_a_number");
     uv_snapshot!(context.filters(), context.venv()
