@@ -15,6 +15,7 @@ pub mod list;
 mod ownership;
 mod requirements;
 pub mod run;
+mod transaction;
 pub mod uninstall;
 pub mod update_shell;
 pub mod upgrade;

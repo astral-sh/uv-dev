@@ -10,9 +10,9 @@ use anyhow::{Context, bail};
 use itertools::Itertools;
 use owo_colors::OwoColorize;
 use thiserror::Error;
-use tracing::{debug, warn};
+use tracing::debug;
 use uv_cache::{Cache, Refresh};
-use uv_client::{BaseClientBuilder, RegistryClientBuilder};
+use uv_client::{BaseClientBuilder, RegistryClient};
 use uv_configuration::{
     BuildOptions, Concurrency, Constraints, DependencyGroupsWithDefaults, ExcludeDependency,
     ExtrasSpecification, GitLfsSetting, InstallOptions, Override, TargetTriple,
@@ -26,8 +26,6 @@ use uv_distribution_types::{
     NameRequirementSpecification, Requirement, RequiresPython, Resolution, UnresolvedRequirement,
 };
 use uv_errors::{ErrorWithHints, Hinted, Hints};
-#[cfg(unix)]
-use uv_fs::replace_symlink;
 use uv_fs::{CWD, Simplified};
 use uv_git::GitResolver;
 use uv_installer::SitePackages;
@@ -47,7 +45,7 @@ use uv_python_types::{
 };
 use uv_requirements::RequirementsSpecification;
 use uv_resolver::{FlatIndex, OptionsBuilder, Preference, ResolverOutput};
-use uv_settings::{PythonInstallMirrors, ToolOptions};
+use uv_settings::PythonInstallMirrors;
 use uv_shell::Shell;
 use uv_tool::{InstalledTools, Tool, ToolEntrypoint, entrypoint_paths};
 use uv_types::{BuildIsolation, HashStrategy, SourceTreeEditablePolicy};
@@ -63,7 +61,7 @@ pub enum NoExecutablesError {
     #[error("No executables are provided by package `{package}`")]
     Dependency { package: PackageName },
     /// The root package cannot be installed as a tool.
-    #[error("Failed to install entrypoints for `{package}`")]
+    #[error("No executables are provided by package `{package}`")]
     Root {
         package: PackageName,
         /// Executables found in dependencies of the package that match the package name.
@@ -77,7 +75,7 @@ impl Hinted for NoExecutablesError {
         let (package, matching_dependency_packages) = match self {
             Self::Dependency { package } => {
                 hints.push(format!(
-                    "Use `--with {}` to include `{}` as a dependency without installing its executables",
+                    "Use `--with {}` when installing the tool to include `{}` without exporting its executables",
                     package.cyan(),
                     package.cyan(),
                 ));
@@ -122,6 +120,8 @@ use uv_python_discovery::PythonRequestSource;
 use uv_settings::ResolverSettings;
 
 use crate::error::ToolLockError;
+use crate::ownership::owned_launchers;
+use crate::transaction::ToolTransaction;
 
 /// Return all packages which contain an executable with the given name.
 pub(super) fn matching_packages(name: &str, site_packages: &SitePackages) -> Vec<InstalledDist> {
@@ -143,28 +143,6 @@ pub(super) fn matching_packages(name: &str, site_packages: &SitePackages) -> Vec
                 })
         })
         .collect()
-}
-
-/// Remove any entrypoints attached to the [`Tool`].
-pub(super) fn remove_entrypoints(tool: &Tool) {
-    remove_entrypoint_paths(
-        tool.entrypoints()
-            .iter()
-            .map(|entrypoint| entrypoint.install_path.as_path()),
-    );
-}
-
-/// Remove the entrypoints at the given paths.
-fn remove_entrypoint_paths<'a>(entrypoints: impl IntoIterator<Item = &'a Path>) {
-    for executable in entrypoints {
-        debug!("Removing executable: {}", executable.simplified_display());
-        if let Err(err) = fs_err::remove_file(executable) {
-            warn!(
-                "Failed to remove executable `{}`: {err}",
-                executable.simplified_display()
-            );
-        }
-    }
 }
 
 /// The resolved Python request for a tool invocation.
@@ -387,7 +365,7 @@ impl ToolLock {
     }
 
     /// Write or remove the lock for a tool.
-    pub(super) fn write(directory: &Path, lock: Option<&Self>) -> anyhow::Result<()> {
+    fn write(directory: &Path, lock: Option<&Self>) -> anyhow::Result<()> {
         let path = directory.join("uv.lock");
         if let Some(lock) = lock {
             uv_fs::write_atomic_sync(&path, lock.lock.to_toml()?)?;
@@ -413,7 +391,7 @@ impl ToolLock {
         refresh: &Refresh,
         interpreter: &Interpreter,
         settings: &ResolverSettings,
-        client_builder: &BaseClientBuilder<'_>,
+        client: &RegistryClient,
         state: &PlatformState,
         concurrency: &Concurrency,
         cache: &Cache,
@@ -424,7 +402,7 @@ impl ToolLock {
         let ResolverSettings {
             index_locations,
             index_strategy,
-            keyring_provider,
+            keyring_provider: _,
             resolution,
             prerelease,
             fork_strategy,
@@ -444,16 +422,6 @@ impl ToolLock {
             cuda_driver_version: _,
             amd_gpu_architecture: _,
         } = settings;
-
-        let client = RegistryClientBuilder::new(
-            client_builder.clone().keyring(*keyring_provider),
-            cache.clone(),
-        )
-        .index_locations(index_locations.clone())
-        .index_strategy(*index_strategy)
-        .markers(interpreter.markers())
-        .platform(interpreter.platform())
-        .build()?;
 
         let environment;
         let build_isolation = match build_isolation {
@@ -483,13 +451,13 @@ impl ToolLock {
             *build_hash_checking,
         )?;
 
-        let flat_index = FlatIndex::load(&client, cache, index_locations).await?;
+        let flat_index = FlatIndex::load(client, cache, index_locations).await?;
 
         let extra_build_requires =
             LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone())
                 .into_inner();
         let build_dispatch = BuildDispatch::new(
-            &client,
+            client,
             cache,
             build_constraints,
             interpreter,
@@ -514,7 +482,7 @@ impl ToolLock {
             preview,
         );
         let database = DistributionDatabase::new(
-            &client,
+            client,
             &build_dispatch,
             concurrency.downloads_semaphore.clone(),
         );
@@ -740,6 +708,15 @@ struct Executable<'a> {
     target: PathBuf,
 }
 
+/// Dependencies whose executables are exported alongside the root tool.
+pub(super) fn executable_dependencies(name: &PackageName, tool: &Tool) -> BTreeSet<PackageName> {
+    tool.entrypoints()
+        .iter()
+        .filter_map(|entry| entry.from.as_deref()?.parse().ok())
+        .filter(|package| package != name)
+        .collect()
+}
+
 /// Collect the commands listed in the installed distribution's `RECORD`.
 fn package_executables<'a>(
     site_packages: &SitePackages,
@@ -762,229 +739,221 @@ fn package_executables<'a>(
         .collect())
 }
 
-/// Install launchers in the tool executable directory and return their receipt entries.
-fn install_executables(
-    executables: BTreeSet<Executable<'_>>,
-) -> anyhow::Result<Vec<ToolEntrypoint>> {
-    #[cfg(windows)]
-    let itself = std::env::current_exe().ok();
-
-    let mut installed = Vec::with_capacity(executables.len());
-    for Executable {
-        package,
-        name,
-        source,
-        target,
-    } in executables
-    {
-        debug!("Installing executable: {name}");
-
-        #[cfg(unix)]
-        replace_symlink(source, &target).context("Failed to install executable")?;
-
-        #[cfg(windows)]
-        if itself.as_ref().is_some_and(|itself| {
-            std::path::absolute(&target).is_ok_and(|target| *itself == target)
-        }) {
-            self_replace::self_replace(source).context("Failed to install entrypoint")?;
-        } else {
-            fs_err::copy(source, &target).context("Failed to install entrypoint")?;
+/// Collect every proposed command before changing the executable directory.
+fn tool_executables<'a>(
+    site_packages: &'a SitePackages,
+    directory: &Path,
+    name: &PackageName,
+    dependencies: &BTreeSet<PackageName>,
+    previous: Option<&Tool>,
+    printer: Printer,
+) -> anyhow::Result<Vec<Executable<'a>>> {
+    let mut commands = Vec::new();
+    let mut targets = BTreeMap::new();
+    for package in dependencies.iter().chain(std::iter::once(name)) {
+        let installed = site_packages.get_packages(package);
+        let executables = match installed.first() {
+            Some(dist) => package_executables(site_packages, dist, directory)?,
+            None if package == name => BTreeSet::new(),
+            None => bail!("Expected package `{package}` to be installed"),
+        };
+        if executables.is_empty() {
+            if package == name {
+                return Err(NoExecutablesError::Root {
+                    package: name.clone(),
+                    matching_dependency_packages: matching_packages(name.as_ref(), site_packages)
+                        .into_iter()
+                        .map(|dist| dist.name().clone())
+                        .collect(),
+                }
+                .into());
+            }
+            let err = NoExecutablesError::Dependency {
+                package: package.clone(),
+            };
+            // The receipt records `--with-executables-from` on each entrypoint.
+            // Dropping the last one would also forget the selection for future upgrades.
+            if previous.is_some_and(|tool| executable_dependencies(name, tool).contains(package)) {
+                return Err(err.into());
+            }
+            writeln!(
+                printer.stdout(),
+                "{}",
+                ErrorWithHints::new(&err, err.hints())
+            )?;
         }
-
-        installed.push(ToolEntrypoint::new(&name, target, package.to_string()));
+        for command in executables {
+            if let Some(other) = targets.insert(command.target.clone(), package) {
+                bail!(
+                    "Executable `{}` is provided by both `{other}` and `{package}`",
+                    command.name
+                );
+            }
+            commands.push(command);
+        }
     }
-    Ok(installed)
+    Ok(commands)
 }
 
-/// Finalizes a tool installation, after creation of an environment.
-///
-/// Installs tool executables for a given package, handling any conflicts.
-///
-/// Adds a receipt for the tool.
-pub(super) fn finalize_tool_install(
-    environment: &PythonEnvironment,
-    name: &PackageName,
-    entrypoints: &[PackageName],
-    installed_tools: &InstalledTools,
-    options: &ToolOptions,
+/// Move owned launchers aside first. Checking the remaining directory entries
+/// lets the filesystem resolve directory aliases and case-only renames.
+fn install_executables(
+    commands: Vec<Executable<'_>>,
+    owned: BTreeSet<PathBuf>,
+    transaction: &mut ToolTransaction,
     force: bool,
-    python: Option<PythonRequest>,
-    requirements: Vec<Requirement>,
-    constraints: Vec<Requirement>,
-    overrides: Vec<Requirement>,
-    excludes: Vec<ExcludeDependency>,
-    build_constraints: Vec<NameRequirementSpecification>,
-    lock: Option<&ToolLock>,
-    printer: Printer,
-) -> anyhow::Result<()> {
-    let executable_directory = uv_tool::tool_executable_dir()?;
-    fs_err::create_dir_all(&executable_directory)
-        .context("Failed to create executable directory")?;
-    debug!(
-        "Installing tool executables into: {}",
-        executable_directory.user_display()
-    );
-
-    let mut installed_entrypoints: Vec<ToolEntrypoint> = Vec::new();
-    let site_packages = SitePackages::from_environment(environment)?;
-    let ordered_packages = entrypoints
-        // Install dependencies first
-        .iter()
-        .filter(|pkg| *pkg != name)
-        .collect::<BTreeSet<_>>()
-        // Then install the root package last
-        .into_iter()
-        .chain(std::iter::once(name));
-
-    for package in ordered_packages {
-        if package == name {
-            debug!("Installing entrypoints for tool `{package}`");
-        } else {
-            debug!("Installing entrypoints for `{package}` as part of tool `{name}`");
-        }
-
-        let installed = site_packages.get_packages(package);
-        let Some(dist) = installed.first() else {
-            if package != name {
-                bail!("Expected package `{package}` to be installed");
-            }
-
-            writeln!(
-                printer.stdout(),
-                "No executables are provided by package `{}`; removing tool",
-                package.cyan()
-            )?;
-            remove_entrypoint_paths(
-                installed_entrypoints
-                    .iter()
-                    .map(|entrypoint| entrypoint.install_path.as_path()),
-            );
-            installed_tools.remove_environment(name)?;
-
-            return Err(NoExecutablesError::Root {
-                package: package.clone(),
-                matching_dependency_packages: Vec::new(),
-            }
-            .into());
-        };
-        let executables = package_executables(&site_packages, dist, &executable_directory)?;
-
-        if executables.is_empty() {
-            let err = if package != name {
-                NoExecutablesError::Dependency {
-                    package: package.clone(),
-                }
-            } else {
-                NoExecutablesError::Root {
-                    package: package.clone(),
-                    matching_dependency_packages: matching_packages(
-                        package.as_ref(),
-                        &site_packages,
-                    )
-                    .into_iter()
-                    .map(|dist| dist.name().clone())
-                    .collect(),
-                }
-            };
-
-            if package != name {
-                // Non-root package: display the error with hints and continue.
-                writeln!(
-                    printer.stdout(),
-                    "{}",
-                    ErrorWithHints::new(&err, err.hints())
-                )?;
-                continue;
-            }
-
-            // For the root package, this is a fatal error.
-            writeln!(
-                printer.stdout(),
-                "No executables are provided by package `{}`; removing tool",
-                package.cyan()
-            )?;
-
-            // Clean up the environment we just created.
-            remove_entrypoint_paths(
-                installed_entrypoints
-                    .iter()
-                    .map(|entrypoint| entrypoint.install_path.as_path()),
-            );
-            installed_tools.remove_environment(name)?;
-
-            return Err(err.into());
-        }
-
-        // Error if we're overwriting an existing entrypoint, unless the user passed `--force`.
-        if !force {
-            let mut existing_entrypoints = executables
-                .iter()
-                .filter(|executable| executable.target.exists())
-                .peekable();
-            if existing_entrypoints.peek().is_some() {
-                // Clean up the environment we just created
-                remove_entrypoint_paths(
-                    installed_entrypoints
-                        .iter()
-                        .map(|entrypoint| entrypoint.install_path.as_path()),
-                );
-                installed_tools.remove_environment(name)?;
-
-                let existing_entrypoints = existing_entrypoints
-                    .map(|executable| &executable.name)
-                    .collect::<Vec<_>>();
-                let (s, exists) = if existing_entrypoints.len() == 1 {
-                    ("", "exists")
-                } else {
-                    ("s", "exist")
-                };
-                bail!(
-                    "Executable{s} already {exists}: {} (use `--force` to overwrite)",
-                    existing_entrypoints
-                        .iter()
-                        .map(|name| name.bold())
-                        .join(", ")
-                )
-            }
-        }
-
-        let installed = install_executables(executables)?;
-        let names = installed
-            .iter()
-            .map(|entrypoint| &entrypoint.name)
-            .collect::<BTreeSet<_>>();
-        let s = if names.len() == 1 { "" } else { "s" };
-        let from_pkg = if name == package {
-            String::new()
-        } else {
-            format!(" from `{package}`")
-        };
-        writeln!(
-            printer.stderr(),
-            "Installed {} executable{s}{from_pkg}: {}",
-            names.len(),
-            names.iter().map(|name| name.bold()).join(", ")
-        )?;
-        installed_entrypoints.extend(installed);
+    existing: bool,
+) -> anyhow::Result<Vec<ToolEntrypoint>> {
+    for path in owned {
+        transaction.displace(&path)?;
     }
 
-    debug!("Adding receipt for tool `{name}`");
-    let tool = Tool::new(
-        requirements,
-        constraints,
-        overrides,
-        excludes,
-        build_constraints,
-        python,
-        installed_entrypoints,
-        options.clone(),
-    );
-    ToolLock::write(&installed_tools.tool_dir(name), lock)?;
+    let mut conflicts = BTreeSet::new();
+    for command in &commands {
+        if force {
+            transaction.displace(&command.target)?;
+        } else {
+            match fs_err::symlink_metadata(&command.target) {
+                Ok(_) => {
+                    conflicts.insert(&command.name);
+                }
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+    }
+    if !conflicts.is_empty() {
+        let (plural, verb) = if conflicts.len() == 1 {
+            ("", "exists")
+        } else {
+            ("s", "exist")
+        };
+        let overwrite = if existing {
+            "uv tool install --force"
+        } else {
+            "--force"
+        };
+        bail!(
+            "Executable{plural} already {verb}: {} (use `{overwrite}` to overwrite)",
+            conflicts.iter().map(|name| name.bold()).join(", ")
+        );
+    }
+
+    let mut entries = Vec::with_capacity(commands.len());
+    for command in commands {
+        debug!("Installing executable: {}", command.name);
+        transaction
+            .publish(&command.source, &command.target)
+            .with_context(|| format!("Failed to install executable `{}`", command.name))?;
+        entries.push(ToolEntrypoint::new(
+            &command.name,
+            command.target,
+            command.package.to_string(),
+        ));
+    }
+    Ok(entries)
+}
+
+/// Publish the launchers and metadata together with the environment.
+pub(super) fn finalize_tool_install(
+    mut transaction: ToolTransaction,
+    environment: &PythonEnvironment,
+    name: &PackageName,
+    dependencies: &BTreeSet<PackageName>,
+    installed_tools: &InstalledTools,
+    previous: Option<&Tool>,
+    tool: Tool,
+    force: bool,
+    lock: Option<&ToolLock>,
+    printer: Printer,
+) -> anyhow::Result<InstalledExecutables> {
+    let directory = uv_tool::tool_executable_dir()?;
+    fs_err::create_dir_all(&directory).context("Failed to create executable directory")?;
+    let site_packages = SitePackages::from_environment(environment)?;
+    let backup = transaction.previous_environment();
+    let commands = tool_executables(
+        &site_packages,
+        &directory,
+        name,
+        dependencies,
+        previous,
+        printer,
+    )?;
+
+    let candidates: Vec<_> = if let Some(previous) = previous {
+        previous
+            .entrypoints()
+            .iter()
+            .map(|entry| entry.install_path.clone())
+            .collect()
+    } else if backup.is_some() {
+        // A missing or invalid receipt cannot authorize overwrites. Check the
+        // new destinations against the old environment to recover its launchers.
+        commands
+            .iter()
+            .map(|command| command.target.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let owned = owned_launchers(installed_tools, name, backup.as_deref(), candidates, None)?;
+    let entries =
+        install_executables(commands, owned, &mut transaction, force, previous.is_some())?;
+
+    commit_tool(
+        transaction,
+        installed_tools,
+        name,
+        tool.with_entrypoints(entries.clone()),
+        lock,
+    )?;
+    Ok(InstalledExecutables { directory, entries })
+}
+
+/// The lock and receipt must describe the same installation.
+pub(super) fn commit_tool(
+    mut transaction: ToolTransaction,
+    installed_tools: &InstalledTools,
+    name: &PackageName,
+    tool: Tool,
+    lock: Option<&ToolLock>,
+) -> anyhow::Result<()> {
+    let directory = installed_tools.tool_dir(name);
+    transaction.save_metadata(&directory)?;
+    ToolLock::write(&directory, lock)?;
     installed_tools.add_tool_receipt(name, tool)?;
-
-    warn_out_of_path(&executable_directory);
-
+    transaction.commit();
     Ok(())
+}
+
+/// Confirm the installation only once the tool and its launchers are committed.
+pub(super) struct InstalledExecutables {
+    directory: PathBuf,
+    entries: Vec<ToolEntrypoint>,
+}
+
+impl InstalledExecutables {
+    pub(super) fn report(&self, name: &PackageName, printer: Printer) -> anyhow::Result<()> {
+        for entries in self.entries.chunk_by(|left, right| left.from == right.from) {
+            let names = entries
+                .iter()
+                .map(|entry| &entry.name)
+                .collect::<BTreeSet<_>>();
+            let plural = if names.len() == 1 { "" } else { "s" };
+            let provider = match entries[0].from.as_deref() {
+                Some(package) if package != name.as_ref() => format!(" from `{package}`"),
+                _ => String::new(),
+            };
+            writeln!(
+                printer.stderr(),
+                "Installed {} executable{plural}{provider}: {}",
+                names.len(),
+                names.iter().map(|name| name.bold()).join(", ")
+            )?;
+        }
+        warn_out_of_path(&self.directory);
+        Ok(())
+    }
 }
 
 fn warn_out_of_path(executable_directory: &Path) {

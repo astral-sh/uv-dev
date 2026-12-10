@@ -191,18 +191,6 @@ impl Changelog {
     pub fn from_installed(installed: Vec<CachedDist>) -> Self {
         Self::from_local(installed, Vec::new())
     }
-
-    /// Returns `true` if the changelog includes a distribution with the given name, either via
-    /// an installation or uninstallation.
-    pub fn includes(&self, name: &PackageName) -> bool {
-        self.installed.iter().any(|dist| dist.name() == name)
-            || self.uninstalled.iter().any(|dist| dist.name() == name)
-    }
-
-    /// Returns `true` if the changelog is empty.
-    pub fn is_empty(&self) -> bool {
-        self.installed.is_empty() && self.uninstalled.is_empty()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,6 +248,17 @@ impl InstallationPlan {
             plan,
             elapsed: start.elapsed(),
         })
+    }
+
+    /// Packages that an exact sync will install, replace, or remove.
+    pub fn changed_packages(&self) -> impl Iterator<Item = &PackageName> {
+        self.plan
+            .cached
+            .iter()
+            .map(Name::name)
+            .chain(self.plan.remote.iter().map(|dist| dist.name()))
+            .chain(self.plan.reinstalls.iter().map(Name::name))
+            .chain(self.plan.extraneous.iter().map(Name::name))
     }
 
     /// Returns `true` if executing the plan would not modify the environment.

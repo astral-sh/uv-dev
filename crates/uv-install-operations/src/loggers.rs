@@ -300,20 +300,11 @@ impl InstallLogger for SummaryInstallLogger {
     }
 }
 
-/// A logger that shows special output for the modification of the given target.
-#[derive(Debug, Clone)]
-pub struct UpgradeInstallLogger {
-    target: PackageName,
-}
+/// Defer reporting the installation until the caller has committed the changes.
+#[derive(Debug, Clone, Copy)]
+pub struct SilentInstallLogger;
 
-impl UpgradeInstallLogger {
-    /// Create a new logger for the given target.
-    pub fn new(target: PackageName) -> Self {
-        Self { target }
-    }
-}
-
-impl InstallLogger for UpgradeInstallLogger {
+impl InstallLogger for SilentInstallLogger {
     fn on_check(
         &self,
         _count: usize,
@@ -357,15 +348,21 @@ impl InstallLogger for UpgradeInstallLogger {
 
     fn on_complete(
         &self,
-        changelog: &Changelog,
-        printer: Printer,
-        // TODO(tk): Adjust format for dry_run
+        _changelog: &Changelog,
+        _printer: Printer,
         _dry_run: DryRun,
     ) -> fmt::Result {
+        Ok(())
+    }
+}
+
+impl Changelog {
+    /// Summarize the changes to the target package and its dependencies.
+    pub fn report_upgrade(&self, target: &PackageName, printer: Printer) -> fmt::Result {
         // Index the removals by package name.
         let removals: FxHashMap<&PackageName, BTreeSet<ShortSpecifier>> =
-            changelog.uninstalled.iter().fold(
-                FxHashMap::with_capacity_and_hasher(changelog.uninstalled.len(), FxBuildHasher),
+            self.uninstalled.iter().fold(
+                FxHashMap::with_capacity_and_hasher(self.uninstalled.len(), FxBuildHasher),
                 |mut acc, distribution| {
                     acc.entry(distribution.name())
                         .or_default()
@@ -376,8 +373,8 @@ impl InstallLogger for UpgradeInstallLogger {
 
         // Index the additions by package name.
         let additions: FxHashMap<&PackageName, BTreeSet<ShortSpecifier>> =
-            changelog.installed.iter().fold(
-                FxHashMap::with_capacity_and_hasher(changelog.installed.len(), FxBuildHasher),
+            self.installed.iter().fold(
+                FxHashMap::with_capacity_and_hasher(self.installed.len(), FxBuildHasher),
                 |mut acc, distribution| {
                     acc.entry(distribution.name())
                         .or_default()
@@ -387,7 +384,7 @@ impl InstallLogger for UpgradeInstallLogger {
             );
 
         // Summarize the change for the target.
-        match (removals.get(&self.target), additions.get(&self.target)) {
+        match (removals.get(target), additions.get(target)) {
             (Some(removals), Some(additions)) => {
                 if removals == additions {
                     let reinstalls = additions
@@ -399,7 +396,7 @@ impl InstallLogger for UpgradeInstallLogger {
                         printer.stderr(),
                         "{} {} {}",
                         "Reinstalled".yellow().bold(),
-                        self.target,
+                        target,
                         reinstalls
                     )?;
                 } else {
@@ -417,7 +414,7 @@ impl InstallLogger for UpgradeInstallLogger {
                         printer.stderr(),
                         "{} {} {} -> {}",
                         "Updated".green().bold(),
-                        self.target,
+                        target,
                         removals,
                         additions
                     )?;
@@ -433,7 +430,7 @@ impl InstallLogger for UpgradeInstallLogger {
                     printer.stderr(),
                     "{} {} {}",
                     "Removed".red().bold(),
-                    self.target,
+                    target,
                     removals
                 )?;
             }
@@ -447,7 +444,7 @@ impl InstallLogger for UpgradeInstallLogger {
                     printer.stderr(),
                     "{} {} {}",
                     "Added".green().bold(),
-                    self.target,
+                    target,
                     additions
                 )?;
             }
@@ -456,14 +453,14 @@ impl InstallLogger for UpgradeInstallLogger {
                     printer.stderr(),
                     "{} {} {}",
                     "Modified".dimmed(),
-                    self.target.dimmed().bold(),
+                    target.dimmed().bold(),
                     "environment".dimmed()
                 )?;
             }
         }
 
         // Follow-up with a detailed summary of all changes.
-        DefaultInstallLogger.on_complete(changelog, printer, _dry_run)?;
+        DefaultInstallLogger.on_complete(self, printer, DryRun::Disabled)?;
 
         Ok(())
     }

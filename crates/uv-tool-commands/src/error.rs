@@ -12,8 +12,6 @@ pub(crate) enum ToolError {
     #[error(transparent)]
     HashStrategy(#[from] uv_types::HashStrategyError),
     #[error(transparent)]
-    Plan(#[from] uv_installer::PlanError),
-    #[error(transparent)]
     Environment(#[from] EnvironmentError),
     #[error(transparent)]
     Tool(Box<uv_tool::Error>),
@@ -68,7 +66,6 @@ impl From<ToolError> for UvError {
             ToolError::Anyhow(error) => Self::unexpected(error),
             error @ (ToolError::Tool(_)
             | ToolError::IndexSettings(_)
-            | ToolError::Plan(_)
             | ToolError::ClientBuild(_)
             | ToolError::Tags(_)
             | ToolError::Io(_)) => Self::unexpected(error.into()),
@@ -81,8 +78,6 @@ impl From<ToolError> for UvError {
 pub(crate) enum ToolLockError {
     #[error(transparent)]
     Validation(#[from] uv_lock_operations::LockValidationError),
-    #[error(transparent)]
-    ClientBuild(#[from] uv_client::ClientBuildError),
     #[error(transparent)]
     FlatIndex(Box<uv_client::FlatIndexError>),
     #[error(transparent)]

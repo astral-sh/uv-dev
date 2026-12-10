@@ -1,5 +1,6 @@
 //! Shared project, script, and tool environment workflows.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::io;
@@ -10,7 +11,7 @@ use owo_colors::OwoColorize;
 use tracing::{debug, warn};
 use uv_cache::{Cache, CacheBucket};
 use uv_cache_key::{cache_digest, cache_name};
-use uv_client::{BaseClientBuilder, RegistryClientBuilder};
+use uv_client::{BaseClientBuilder, RegistryClient, RegistryClientBuilder};
 use uv_configuration::{
     ActiveEnvironment, Concurrency, Constraints, DependencyGroupsWithDefaults, DryRun,
     ExtrasSpecification, Modifications, Reinstall, TargetTriple, Upgrade,
@@ -25,6 +26,7 @@ use uv_git::ResolvedRepositoryReference;
 use uv_installer::{InstallationStrategy, SatisfiesResult, SitePackages};
 use uv_lock::{Installable, Lock};
 use uv_normalize::PackageName;
+use uv_platform_tags::Tags;
 use uv_preview::{Preview, PreviewFeature};
 use uv_pypi_types::{ConflictItem, ConflictKind, ConflictSet, Conflicts};
 use uv_python_discovery::ConfigDiscovery;
@@ -49,8 +51,8 @@ use uv_workspace::{ProjectEnvironmentSelection, Workspace, WorkspaceCache};
 
 use crate::install_target::{InstallTarget, PackageSelection};
 use uv_command_support::{Printer, conjunction};
-use uv_install_operations::Changelog;
 use uv_install_operations::loggers::InstallLogger;
+use uv_install_operations::{Changelog, InstallationPlan};
 use uv_python_discovery::CompatibleProjectPython;
 use uv_python_discovery::EnvironmentIncompatibilityError;
 use uv_python_discovery::EnvironmentKind;
@@ -1484,21 +1486,68 @@ impl<'lock> EnvironmentSpecification<'lock> {
 }
 
 #[derive(Clone, Copy)]
-pub enum EnvironmentResolution {
+pub enum EnvironmentResolution<'a> {
     Specific,
+    /// Resolve for this interpreter with the installed packages available to the resolver.
+    Update {
+        installed: &'a SitePackages,
+        reinstall: &'a Reinstall,
+    },
     Universal,
+}
+
+impl EnvironmentResolution<'_> {
+    /// Configure the client shared by resolution and installation. In particular,
+    /// both phases can resolve build dependencies from a PyTorch backend.
+    pub fn registry_client(
+        self,
+        interpreter: &Interpreter,
+        python_platform: Option<&TargetTriple>,
+        settings: &ResolverSettings,
+        client_builder: &BaseClientBuilder<'_>,
+        cache: &Cache,
+    ) -> Result<RegistryClient, EnvironmentError> {
+        let python_platform = match self {
+            Self::Specific | Self::Update { .. } => python_platform,
+            Self::Universal => None,
+        };
+        let torch_backend = settings
+            .torch_backend
+            .map(|mode| {
+                TorchStrategy::from_mode(
+                    mode,
+                    python_platform
+                        .map(|target| target.platform())
+                        .as_ref()
+                        .unwrap_or(interpreter.platform())
+                        .os(),
+                    settings.cuda_driver_version.clone(),
+                    settings.amd_gpu_architecture,
+                )
+            })
+            .transpose()?;
+
+        let client_builder = client_builder.clone().keyring(settings.keyring_provider);
+        Ok(RegistryClientBuilder::new(client_builder, cache.clone())
+            .index_locations(settings.index_locations.clone())
+            .index_strategy(settings.index_strategy)
+            .torch_backend(torch_backend)
+            .markers(interpreter.markers())
+            .platform(interpreter.platform())
+            .build()?)
+    }
 }
 
 /// Run dependency resolution for an interpreter, returning the [`ResolverOutput`].
 pub async fn resolve_environment(
     spec: EnvironmentSpecification<'_>,
-    resolution_scope: EnvironmentResolution,
+    resolution_scope: EnvironmentResolution<'_>,
     interpreter: &Interpreter,
     python_platform: Option<&TargetTriple>,
     source_tree_editable_policy: SourceTreeEditablePolicy,
     build_constraints: Constraints,
     settings: &ResolverSettings,
-    client_builder: &BaseClientBuilder<'_>,
+    client: &RegistryClient,
     state: &PlatformState,
     logger: Box<dyn ResolveLogger>,
     concurrency: &Concurrency,
@@ -1512,7 +1561,7 @@ pub async fn resolve_environment(
     let ResolverSettings {
         index_locations,
         index_strategy,
-        keyring_provider,
+        keyring_provider: _,
         resolution,
         prerelease,
         fork_strategy,
@@ -1528,9 +1577,9 @@ pub async fn resolve_environment(
         upgrade,
         build_options,
         sources,
-        torch_backend,
-        cuda_driver_version,
-        amd_gpu_architecture,
+        torch_backend: _,
+        cuda_driver_version: _,
+        amd_gpu_architecture: _,
     } = settings;
 
     // Respect all requirements from the provided sources.
@@ -1545,11 +1594,9 @@ pub async fn resolve_environment(
         ..
     } = spec.requirements;
 
-    let client_builder = client_builder.clone().keyring(*keyring_provider);
-
     // Determine the tags and marker environment to use for resolution.
     let (tags, resolver_environment) = match resolution_scope {
-        EnvironmentResolution::Specific => {
+        EnvironmentResolution::Specific | EnvironmentResolution::Update { .. } => {
             let tags = uv_resolve_operations::resolution_tags(None, python_platform, interpreter)?;
             let marker_environment =
                 uv_resolve_operations::resolution_markers(None, python_platform, interpreter);
@@ -1561,42 +1608,14 @@ pub async fn resolve_environment(
         EnvironmentResolution::Universal => (None, ResolverEnvironment::universal(Vec::new())),
     };
     let python_requirement = match resolution_scope {
-        EnvironmentResolution::Specific => PythonRequirement::from_interpreter(interpreter),
+        EnvironmentResolution::Specific | EnvironmentResolution::Update { .. } => {
+            PythonRequirement::from_interpreter(interpreter)
+        }
         EnvironmentResolution::Universal => PythonRequirement::from_requires_python(
             interpreter,
             RequiresPython::greater_than_equal_version(&interpreter.python_minor_version()),
         ),
     };
-
-    let python_platform = match resolution_scope {
-        EnvironmentResolution::Specific => python_platform,
-        EnvironmentResolution::Universal => None,
-    };
-
-    // Determine the PyTorch backend.
-    let torch_backend = torch_backend
-        .map(|mode| {
-            TorchStrategy::from_mode(
-                mode,
-                python_platform
-                    .map(|t| t.platform())
-                    .as_ref()
-                    .unwrap_or(interpreter.platform())
-                    .os(),
-                cuda_driver_version.clone(),
-                *amd_gpu_architecture,
-            )
-        })
-        .transpose()?;
-
-    // Initialize the registry client.
-    let client = RegistryClientBuilder::new(client_builder, cache.clone())
-        .index_locations(index_locations.clone())
-        .index_strategy(*index_strategy)
-        .torch_backend(torch_backend.clone())
-        .markers(interpreter.markers())
-        .platform(interpreter.platform())
-        .build()?;
 
     // Determine whether to enable build isolation.
     let environment;
@@ -1626,7 +1645,9 @@ pub async fn resolve_environment(
     let extras = ExtrasSpecification::default();
     let groups = BTreeMap::new();
     let hasher = match resolution_scope {
-        EnvironmentResolution::Specific => HashStrategy::default(),
+        EnvironmentResolution::Specific | EnvironmentResolution::Update { .. } => {
+            HashStrategy::default()
+        }
         EnvironmentResolution::Universal => HashStrategy::collect(HashOutput::Direct),
     };
     let build_hasher = HashStrategy::from_constraints(
@@ -1635,13 +1656,13 @@ pub async fn resolve_environment(
         *build_hash_checking,
     )?;
 
-    // When resolving from an interpreter, we assume an empty environment, so reinstalls aren't
-    // relevant. Upgrades are only relevant for universal resolutions that use an existing lock as
-    // a preference source.
-    let reinstall = Reinstall::default();
-    let upgrade = match resolution_scope {
-        EnvironmentResolution::Specific => Upgrade::default(),
-        EnvironmentResolution::Universal => upgrade.clone(),
+    let (installed, reinstall, upgrade) = match resolution_scope {
+        EnvironmentResolution::Specific => (None, Reinstall::default(), Upgrade::default()),
+        EnvironmentResolution::Update {
+            installed,
+            reinstall,
+        } => (Some(installed.clone()), reinstall.clone(), upgrade.clone()),
+        EnvironmentResolution::Universal => (None, Reinstall::default(), upgrade.clone()),
     };
 
     // If an existing lockfile exists, build up a set of preferences.
@@ -1675,7 +1696,7 @@ pub async fn resolve_environment(
     };
 
     // Resolve the flat indexes from `--find-links`.
-    let flat_index = FlatIndex::load(&client, cache, index_locations).await?;
+    let flat_index = FlatIndex::load(client, cache, index_locations).await?;
 
     // Lower the extra build dependencies, if any.
     let extra_build_requires =
@@ -1684,7 +1705,7 @@ pub async fn resolve_environment(
 
     // Create a build dispatch.
     let resolve_dispatch = BuildDispatch::new(
-        &client,
+        client,
         cache,
         &build_constraints,
         interpreter,
@@ -1722,7 +1743,7 @@ pub async fn resolve_environment(
         &extras,
         &groups,
         preferences,
-        None,
+        installed,
         &hasher,
         &reinstall,
         &upgrade,
@@ -1731,7 +1752,7 @@ pub async fn resolve_environment(
         python_requirement,
         interpreter.markers(),
         Conflicts::empty(),
-        &client,
+        client,
         &flat_index,
         state.index(),
         &resolve_dispatch,
@@ -1745,15 +1766,80 @@ pub async fn resolve_environment(
     .0)
 }
 
-/// Sync a [`PythonEnvironment`] with a set of resolved requirements.
-pub async fn sync_environment(
-    venv: PythonEnvironment,
-    resolution: &Resolution,
+/// An exact sync, planned against the environment that will receive the changes.
+pub struct EnvironmentPlan<'a> {
+    venv: &'a PythonEnvironment,
+    resolution: &'a Resolution,
     hasher: HashStrategy,
-    modifications: Modifications,
+    settings: InstallerSettingsRef<'a>,
+    extra_build_requires: ExtraBuildRequires,
+    tags: Cow<'a, Tags>,
+    plan: InstallationPlan,
+}
+
+impl<'a> EnvironmentPlan<'a> {
+    /// Determine which packages will change before modifying the environment.
+    pub fn new(
+        venv: &'a PythonEnvironment,
+        resolution: &'a Resolution,
+        hasher: HashStrategy,
+        settings: InstallerSettingsRef<'a>,
+        python_platform: Option<&TargetTriple>,
+        cache: &Cache,
+    ) -> Result<Self, EnvironmentError> {
+        let tags =
+            uv_resolve_operations::resolution_tags(None, python_platform, venv.interpreter())?;
+        let extra_build_requires = LoweredExtraBuildDependencies::from_non_lowered(
+            settings.extra_build_dependencies.clone(),
+        )
+        .into_inner();
+        // Shared metadata hooks can change the environment during resolution.
+        let site_packages = SitePackages::from_environment(venv)?;
+        let plan = InstallationPlan::build(
+            resolution,
+            site_packages,
+            InstallationStrategy::Permissive,
+            settings.reinstall,
+            settings.build_options,
+            &hasher,
+            settings.index_locations,
+            settings.config_setting,
+            settings.config_settings_package,
+            &extra_build_requires,
+            settings.extra_build_variables,
+            cache,
+            venv,
+            &tags,
+        )?;
+        Ok(Self {
+            venv,
+            resolution,
+            hasher,
+            settings,
+            extra_build_requires,
+            tags,
+            plan,
+        })
+    }
+
+    /// Packages that will be installed, replaced, or removed.
+    pub fn changed_packages(&self) -> impl Iterator<Item = &PackageName> {
+        self.plan.changed_packages()
+    }
+
+    /// Return whether the environment already satisfies the resolution.
+    pub fn is_empty(&self) -> bool {
+        self.plan
+            .is_noop(Modifications::Exact, None, DryRun::Disabled)
+    }
+}
+
+/// Sync the environment with the changes computed by [`EnvironmentPlan::new`].
+pub async fn sync_environment(
+    plan: EnvironmentPlan<'_>,
+    source_tree_editable_policy: SourceTreeEditablePolicy,
     build_constraints: Constraints,
-    settings: InstallerSettingsRef<'_>,
-    client_builder: &BaseClientBuilder<'_>,
+    client: &RegistryClient,
     state: &PlatformState,
     logger: Box<dyn InstallLogger>,
     installer_metadata: bool,
@@ -1761,48 +1847,43 @@ pub async fn sync_environment(
     cache: &Cache,
     printer: Printer,
     preview: Preview,
-) -> Result<PythonEnvironment, EnvironmentError> {
+) -> Result<Changelog, EnvironmentError> {
+    let EnvironmentPlan {
+        venv,
+        resolution,
+        hasher,
+        settings,
+        extra_build_requires,
+        tags,
+        plan,
+    } = plan;
     let InstallerSettingsRef {
         index_locations,
         index_strategy,
-        keyring_provider,
+        keyring_provider: _,
         dependency_metadata,
         config_setting,
         config_settings_package,
         build_isolation,
         build_hash_checking,
-        extra_build_dependencies,
+        extra_build_dependencies: _,
         extra_build_variables,
         exclude_newer,
         link_mode,
         compile_bytecode,
-        reinstall,
+        reinstall: _,
         build_options,
         sources,
     } = settings;
 
-    let client_builder = client_builder.clone().keyring(keyring_provider);
-
-    let site_packages = SitePackages::from_environment(&venv)?;
-
-    // Determine the markers tags to use for resolution.
     let interpreter = venv.interpreter();
-    let tags = venv.interpreter().tags()?;
-
-    // Initialize the registry client.
-    let client = RegistryClientBuilder::new(client_builder, cache.clone())
-        .index_locations(index_locations.clone())
-        .index_strategy(index_strategy)
-        .markers(interpreter.markers())
-        .platform(interpreter.platform())
-        .build()?;
 
     // Determine whether to enable build isolation.
     let build_isolation = match build_isolation {
         uv_configuration::BuildIsolation::Isolate => BuildIsolation::Isolated,
-        uv_configuration::BuildIsolation::Shared => BuildIsolation::Shared(&venv),
+        uv_configuration::BuildIsolation::Shared => BuildIsolation::Shared(venv),
         uv_configuration::BuildIsolation::SharedPackage(packages) => {
-            BuildIsolation::SharedPackage(&venv, packages)
+            BuildIsolation::SharedPackage(venv, packages)
         }
     };
 
@@ -1817,16 +1898,11 @@ pub async fn sync_environment(
     let workspace_cache = WorkspaceCache::default();
 
     // Resolve the flat indexes from `--find-links`.
-    let flat_index = FlatIndex::load(&client, cache, index_locations).await?;
-
-    // Lower the extra build dependencies, if any.
-    let extra_build_requires =
-        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone())
-            .into_inner();
+    let flat_index = FlatIndex::load(client, cache, index_locations).await?;
 
     // Create a build dispatch.
     let build_dispatch = BuildDispatch::new(
-        &client,
+        client,
         cache,
         &build_constraints,
         interpreter,
@@ -1845,42 +1921,40 @@ pub async fn sync_environment(
         &build_hasher,
         exclude_newer.clone(),
         sources,
-        SourceTreeEditablePolicy::Project,
+        source_tree_editable_policy,
         workspace_cache,
         concurrency.clone(),
         preview,
     );
 
     // Sync the environment.
-    uv_install_operations::install(
-        resolution,
-        site_packages,
-        InstallationStrategy::Permissive,
-        modifications,
-        reinstall,
-        build_options,
-        link_mode,
-        compile_bytecode.then_some(uv_install_operations::BytecodeCompilation::All),
-        &hasher,
-        tags,
-        &client,
-        state.in_flight(),
-        concurrency,
-        &build_dispatch,
-        cache,
-        &venv,
-        logger,
-        installer_metadata,
-        dry_run,
-        printer,
-        preview,
-    )
-    .await?;
+    let changelog = plan
+        .execute(
+            resolution,
+            Modifications::Exact,
+            build_options,
+            link_mode,
+            compile_bytecode.then_some(uv_install_operations::BytecodeCompilation::All),
+            &hasher,
+            &tags,
+            client,
+            state.in_flight(),
+            concurrency,
+            &build_dispatch,
+            cache,
+            venv,
+            logger,
+            installer_metadata,
+            dry_run,
+            printer,
+            preview,
+        )
+        .await?;
 
     // Notify the user of any resolution diagnostics.
     uv_resolve_operations::diagnose_resolution(resolution.diagnostics(), printer)?;
 
-    Ok(venv)
+    Ok(changelog)
 }
 
 /// The result of updating a [`PythonEnvironment`] to satisfy a [`RequirementsSpecification`].
@@ -1927,7 +2001,7 @@ pub async fn update_environment(
                 fork_strategy,
                 index_locations,
                 index_strategy,
-                keyring_provider,
+                keyring_provider: _,
                 link_mode,
                 build_isolation,
                 build_hash_checking,
@@ -1936,16 +2010,14 @@ pub async fn update_environment(
                 prerelease,
                 resolution,
                 sources,
-                torch_backend,
-                cuda_driver_version,
-                amd_gpu_architecture,
+                torch_backend: _,
+                cuda_driver_version: _,
+                amd_gpu_architecture: _,
                 upgrade,
             },
         compile_bytecode,
         reinstall,
     } = settings;
-
-    let client_builder = client_builder.clone().keyring(*keyring_provider);
 
     // Respect all requirements from the provided sources.
     let RequirementsSpecification {
@@ -2014,30 +2086,13 @@ pub async fn update_environment(
         }
     }
 
-    // Determine the PyTorch backend.
-    let torch_backend = torch_backend
-        .map(|mode| {
-            TorchStrategy::from_mode(
-                mode,
-                python_platform
-                    .map(|t| t.platform())
-                    .as_ref()
-                    .unwrap_or(interpreter.platform())
-                    .os(),
-                cuda_driver_version.clone(),
-                *amd_gpu_architecture,
-            )
-        })
-        .transpose()?;
-
-    // Initialize the registry client.
-    let client = RegistryClientBuilder::new(client_builder, cache.clone())
-        .index_locations(index_locations.clone())
-        .index_strategy(*index_strategy)
-        .torch_backend(torch_backend.clone())
-        .markers(interpreter.markers())
-        .platform(interpreter.platform())
-        .build()?;
+    let client = EnvironmentResolution::Specific.registry_client(
+        interpreter,
+        python_platform,
+        &settings.resolver,
+        client_builder,
+        cache,
+    )?;
 
     // Determine whether to enable build isolation.
     let build_isolation = match build_isolation {

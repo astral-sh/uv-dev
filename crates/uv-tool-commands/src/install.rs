@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::str::FromStr;
 use uv_dispatch::PlatformState;
@@ -10,17 +11,17 @@ use tracing::{debug, trace};
 
 use uv_cache::{Cache, Refresh};
 use uv_cache_info::Timestamp;
-use uv_client::{BaseClientBuilder, RegistryClientBuilder};
+use uv_client::{BaseClientBuilder, RegistryClient, RegistryClientBuilder};
 use uv_configuration::{
-    Concurrency, Constraints, DependencyMode, DependencyModifiers, DryRun, Excludes, GitLfsSetting,
-    HashCheckingMode, Modifications, Override, Overrides, Reinstall, TargetTriple, Upgrade,
+    Concurrency, Constraints, DependencyMode, DependencyModifiers, Excludes, GitLfsSetting,
+    HashCheckingMode, Override, Overrides, Reinstall, TargetTriple, Upgrade,
 };
 use uv_distribution::LoweredExtraBuildDependencies;
 use uv_distribution_types::{
-    ExtraBuildRequires, IndexCapabilities, NameRequirementSpecification, Requirement,
-    RequirementSource, UnresolvedRequirementSpecification,
+    IndexCapabilities, NameRequirementSpecification, Requirement, RequirementSource,
+    UnresolvedRequirementSpecification,
 };
-use uv_installer::{BuildSettings, InstallationStrategy, Planner, SatisfiesResult, SitePackages};
+use uv_installer::{BuildSettings, InstallationStrategy, SatisfiesResult, SitePackages};
 use uv_normalize::PackageName;
 use uv_pep440::{VersionSpecifier, VersionSpecifiers};
 use uv_pep508::MarkerTree;
@@ -41,16 +42,17 @@ use uv_workspace::WorkspaceCache;
 use uv_lock_operations::LockValidationError;
 
 use crate::common::{
-    ToolLock, ToolPython, finalize_tool_install, refine_interpreter, remove_entrypoints,
-    tool_environment_spec,
+    ToolLock, ToolPython, ValidatedToolLock, commit_tool, executable_dependencies,
+    finalize_tool_install, refine_interpreter, tool_environment_spec,
 };
 use crate::error::ToolLockError;
 use crate::requirements::resolve_names;
+use crate::transaction::ToolTransaction;
 use crate::{Target, ToolRequest};
 use uv_command_support::{ExitStatus, Printer, UvError};
 use uv_environment_operations::{
-    EnvironmentError, EnvironmentResolution, EnvironmentSpecification, resolve_environment,
-    sync_environment, update_environment,
+    EnvironmentError, EnvironmentPlan, EnvironmentResolution, EnvironmentSpecification,
+    resolve_environment, sync_environment,
 };
 use uv_install_operations::loggers::DefaultInstallLogger;
 use uv_resolve_operations as operations;
@@ -485,40 +487,24 @@ pub async fn install(
     let _lock = installed_tools.lock().await?;
     let tool_dir = installed_tools.tool_dir(package_name);
 
-    // Find the existing receipt, if it exists. If the receipt is present but malformed, we'll
-    // remove the environment and continue with the install.
-    //
-    // Later on, we want to replace entrypoints if the tool already exists, regardless of whether
-    // the receipt was valid.
-    //
-    // (If we find existing entrypoints later on, and the tool _doesn't_ exist, we'll avoid removing
-    // the external tool's entrypoints (without `--force`).)
-    let (existing_tool_receipt, invalid_tool_receipt) =
-        match installed_tools.get_tool_receipt(package_name) {
-            Ok(None) => (None, false),
-            Ok(Some(receipt)) => (Some(receipt), false),
-            Err(_) => {
-                // If the tool is not installed properly, remove the environment and continue.
-                match installed_tools.remove_environment(package_name) {
-                    Ok(()) => {
-                        warn_user!(
-                            "Removed existing `{}` with invalid receipt",
-                            package_name.cyan()
-                        );
-                    }
-                    Err(err)
-                        if err
-                            .as_io_error()
-                            .is_some_and(|err| err.kind() == std::io::ErrorKind::NotFound) => {}
-                    Err(err) => {
-                        return Err(err.into());
-                    }
-                }
-                (None, true)
-            }
-        };
+    let existing_tool_receipt = match installed_tools.get_tool_receipt(package_name) {
+        Ok(receipt) => receipt,
+        Err(err)
+            if matches!(err, uv_tool::Error::ReceiptRead(..))
+                || err
+                    .as_io_error()
+                    .is_some_and(|err| err.kind() == std::io::ErrorKind::InvalidData) =>
+        {
+            warn_user!(
+                "Replacing existing `{}` with invalid receipt",
+                package_name.cyan()
+            );
+            None
+        }
+        Err(err) => return Err(err.into()),
+    };
 
-    let existing_environment = if force {
+    let existing_environment = if force || existing_tool_receipt.is_none() {
         None
     } else {
         installed_tools
@@ -536,60 +522,21 @@ pub async fn install(
             })
     };
 
-    let validation_interpreter = existing_environment
+    let dependencies = entrypoints
+        .iter()
+        .filter(|package| *package != package_name)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    // Switching between `--with` and `--with-executables-from` can change
+    // which commands to publish without changing any requirements.
+    let same_exports = existing_tool_receipt
         .as_ref()
-        .map_or(&interpreter, |environment| {
-            environment.environment().interpreter()
-        });
-    let mut existing_tool_lock = if tool_locks {
-        if let Some(lock) = ToolLock::read(&tool_dir).map_err(UvError::user)? {
-            match Box::pin(lock.validate(
-                &requirements,
-                &receipt_constraints,
-                &lock_overrides,
-                &receipt_excludes,
-                &build_constraints,
-                &refresh,
-                validation_interpreter,
-                &settings.resolver,
-                &client_builder,
-                &state,
-                &concurrency,
-                &cache,
-                workspace_cache,
-                printer,
-                preview,
-            ))
-            .await
-            {
-                Ok(lock) => Some(lock),
-                Err(ToolLockError::Validation(LockValidationError::Lock(err)))
-                    if err.is_resolution()
-                        || err.is_no_build()
-                        || err.is_dynamic_version_scope() =>
-                {
-                    return Err(err.into());
-                }
-                Err(err) => {
-                    warn_user_with_chain!(
-                        anyhow::Error::from(err)
-                            .context("Failed to validate existing tool lock")
-                            .as_ref()
-                    );
-                    None
-                }
-            }
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
-    // If the requested and receipt requirements are the same...
+        .is_some_and(|receipt| executable_dependencies(package_name, receipt) == dependencies);
     if let Some(environment) = existing_environment.as_ref().filter(|_| {
-        // And the user didn't request a reinstall or upgrade...
-        !request.is_latest() && settings.reinstall.is_none() && settings.resolver.upgrade.is_none()
+        same_exports
+            && !request.is_latest()
+            && settings.reinstall.is_none()
+            && settings.resolver.upgrade.is_none()
     }) {
         if let Some(tool_receipt) = existing_tool_receipt.as_ref() {
             if !tool_locks
@@ -701,214 +648,181 @@ pub async fn install(
         ..spec
     };
 
+    let existing = existing_environment.is_some();
+    let installed = existing_environment
+        .as_ref()
+        .map(|environment| SitePackages::from_environment(environment.environment()))
+        .transpose()?;
+    let interpreter = existing_environment
+        .as_ref()
+        .map_or(interpreter, |environment| {
+            environment.environment().interpreter().clone()
+        });
     let resolution_scope = if tool_locks {
         EnvironmentResolution::Universal
+    } else if let Some(installed) = &installed {
+        EnvironmentResolution::Update {
+            installed,
+            reinstall: &settings.reinstall,
+        }
     } else {
         EnvironmentResolution::Specific
     };
+    let registry_client = |interpreter: &Interpreter| {
+        resolution_scope.registry_client(
+            interpreter,
+            python_platform.as_ref(),
+            &settings.resolver,
+            &client_builder,
+            &cache,
+        )
+    };
+    let mut client = registry_client(&interpreter).map_err(UvError::from)?;
 
-    // TODO(zanieb): Build the environment in the cache directory then copy into the tool directory.
-    // This lets us confirm the environment is valid before removing an existing install. However,
-    // entrypoints always contain an absolute path to the relevant Python interpreter, which would
-    // be invalidated by moving the environment.
-    let (environment, tool_lock) = if let Some(environment) = existing_environment {
-        let environment = environment.into_environment();
-        let (environment, tool_lock) = if tool_locks {
-            let site_packages = SitePackages::from_environment(&environment)?;
-            let satisfied_tool_lock = match existing_tool_lock.take() {
-                Some(lock) if lock.is_satisfied() => Some(lock.into_lock()),
-                lock => {
-                    existing_tool_lock = lock;
-                    None
-                }
-            };
-            let (resolution, tool_lock) = if let Some(tool_lock) = satisfied_tool_lock {
-                let resolution = tool_lock.to_resolution(
-                    Some(package_name),
-                    environment.interpreter(),
-                    python_platform.as_ref(),
-                    &settings.resolver.build_options,
-                )?;
-                (resolution, tool_lock)
-            } else {
-                let resolution = match resolve_environment(
-                    tool_environment_spec(
-                        spec.clone(),
-                        existing_tool_lock
-                            .as_ref()
-                            .and_then(|lock| lock.preference()),
-                        Some(&site_packages),
-                    ),
-                    resolution_scope,
-                    environment.interpreter(),
-                    python_platform.as_ref(),
-                    SourceTreeEditablePolicy::Tool,
-                    build_constraints.clone(),
-                    &settings.resolver,
-                    &client_builder,
-                    &state,
-                    Box::new(SummaryResolveLogger),
-                    &concurrency,
-                    &cache,
-                    workspace_cache,
-                    printer,
-                    preview,
-                )
-                .await
-                {
-                    Ok(resolution) => resolution,
-                    Err(err) => return Err(UvError::from(err).into()),
-                };
-                let tool_lock = ToolLock::from_resolution(
-                    &tool_dir,
-                    &resolution,
-                    &lock_manifest,
-                    &settings.resolver.index_locations,
-                )?;
-                let resolution = tool_lock.to_resolution(
-                    Some(package_name),
-                    environment.interpreter(),
-                    python_platform.as_ref(),
-                    &settings.resolver.build_options,
-                )?;
-                (resolution, tool_lock)
-            };
-
-            let ResolverInstallerSettings {
-                resolver:
-                    ResolverSettings {
-                        config_setting,
-                        config_settings_package,
-                        extra_build_dependencies,
-                        extra_build_variables,
-                        ..
-                    },
-                ..
-            } = &settings;
-            let extra_build_requires =
-                LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone())
-                    .into_inner();
-            let tags = resolution_tags(None, python_platform.as_ref(), environment.interpreter())?;
-            let hash_strategy =
-                HashStrategy::from_resolution(&resolution, HashCheckingMode::Verify)?;
-            let plan = Planner::new(&resolution).build(
-                site_packages,
-                InstallationStrategy::Permissive,
-                &settings.reinstall,
-                &settings.resolver.build_options,
-                &hash_strategy,
-                &settings.resolver.index_locations,
-                config_setting,
-                config_settings_package,
-                &extra_build_requires,
-                extra_build_variables,
-                &cache,
-                &environment,
-                &tags,
-            )?;
-            if plan.is_empty()
-                && !settings.compile_bytecode
-                && !request.is_latest()
-                && settings.reinstall.is_none()
-                && settings.resolver.upgrade.is_none()
-            {
-                let Some(existing_tool_receipt) = existing_tool_receipt.as_ref() else {
-                    bail!("Expected an existing tool receipt");
-                };
-                let python = if explicit_python_request {
-                    python_request.clone()
-                } else {
-                    existing_tool_receipt.python().clone()
-                };
-                ToolLock::write(&tool_dir, Some(&tool_lock))?;
-                installed_tools.add_tool_receipt(
-                    package_name,
-                    Tool::new(
-                        requirements.clone(),
-                        receipt_constraints.clone(),
-                        receipt_overrides.clone(),
-                        receipt_excludes.clone(),
-                        receipt_build_constraints.clone(),
-                        python,
-                        existing_tool_receipt.entrypoints().iter().cloned(),
-                        options.clone(),
-                    ),
-                )?;
-                writeln!(
-                    printer.stderr(),
-                    "`{}` is already installed",
-                    requirement.cyan()
-                )?;
-                return Ok(ExitStatus::Success);
-            }
-            let environment = if plan.is_empty() && !settings.compile_bytecode {
-                environment
-            } else {
-                sync_environment(
-                    environment,
-                    &resolution,
-                    hash_strategy,
-                    Modifications::Exact,
-                    build_constraints.clone(),
-                    (&settings).into(),
-                    &client_builder,
-                    &state,
-                    Box::new(DefaultInstallLogger),
-                    installer_metadata,
-                    &concurrency,
-                    &cache,
-                    printer,
-                    preview,
-                )
-                .await?
-            };
-            (environment, Some(tool_lock))
-        } else {
-            let update = match update_environment(
-                environment,
-                spec,
-                Modifications::Exact,
-                python_platform.as_ref(),
-                SourceTreeEditablePolicy::Tool,
-                build_constraints.clone(),
-                ExtraBuildRequires::default(),
-                &settings,
-                &client_builder,
+    let mut transaction = ToolTransaction::default();
+    if let Some(environment) = &existing_environment {
+        transaction.prepare_shared_builds(
+            environment.environment(),
+            &settings.resolver.build_isolation,
+        )?;
+    }
+    let mut existing_tool_lock = if tool_locks && existing_tool_receipt.is_some() {
+        if let Some(lock) = ToolLock::read(&tool_dir).map_err(UvError::user)? {
+            match Box::pin(lock.validate(
+                &requirements,
+                &receipt_constraints,
+                &lock_overrides,
+                &receipt_excludes,
+                &build_constraints,
+                &refresh,
+                &interpreter,
+                &settings.resolver,
+                &client,
                 &state,
-                Box::new(DefaultResolveLogger),
-                Box::new(DefaultInstallLogger),
-                installer_metadata,
                 &concurrency,
                 &cache,
                 workspace_cache,
-                DryRun::Disabled,
+                printer,
+                preview,
+            ))
+            .await
+            {
+                Ok(lock) => Some(lock),
+                Err(ToolLockError::Validation(LockValidationError::Lock(err)))
+                    if err.is_resolution()
+                        || err.is_no_build()
+                        || err.is_dynamic_version_scope() =>
+                {
+                    return Err(err.into());
+                }
+                Err(err) => {
+                    warn_user_with_chain!(
+                        anyhow::Error::from(err)
+                            .context("Failed to validate existing tool lock")
+                            .as_ref()
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let satisfied_tool_lock = existing_tool_lock
+        .take_if(|lock| lock.is_satisfied())
+        .map(ValidatedToolLock::into_lock);
+    let (resolution, interpreter, tool_lock) = if let Some(tool_lock) = satisfied_tool_lock {
+        let resolution = tool_lock.to_resolution(
+            Some(package_name),
+            &interpreter,
+            python_platform.as_ref(),
+            &settings.resolver.build_options,
+        )?;
+        (resolution, interpreter, Some(tool_lock))
+    } else {
+        let spec = if tool_locks {
+            tool_environment_spec(
+                spec,
+                existing_tool_lock
+                    .as_ref()
+                    .and_then(|lock| lock.preference()),
+                installed.as_ref(),
+            )
+        } else {
+            EnvironmentSpecification::from(spec)
+        };
+
+        let resolve = async |interpreter: &Interpreter, client: &RegistryClient| {
+            resolve_environment(
+                spec.clone(),
+                resolution_scope,
+                interpreter,
+                python_platform.as_ref(),
+                SourceTreeEditablePolicy::Tool,
+                build_constraints.clone(),
+                &settings.resolver,
+                client,
+                &state,
+                if tool_locks && existing {
+                    Box::new(SummaryResolveLogger)
+                } else {
+                    Box::new(DefaultResolveLogger)
+                },
+                &concurrency,
+                &cache,
+                workspace_cache,
                 printer,
                 preview,
             )
             .await
-            {
-                Ok(update) => update,
-                Err(err) => return Err(UvError::from(err).into()),
-            };
-            (update.environment, None)
         };
 
-        // At this point, we updated the existing environment, so we should remove any of its
-        // existing executables.
-        if let Some(existing_receipt) = existing_tool_receipt.as_ref() {
-            remove_entrypoints(existing_receipt);
-        }
-
-        (environment, tool_lock)
-    } else {
-        let satisfied_tool_lock = match existing_tool_lock.take() {
-            Some(lock) if lock.is_satisfied() => Some(lock.into_lock()),
-            lock => {
-                existing_tool_lock = lock;
-                None
+        let (resolution, interpreter) = match resolve(&interpreter, &client).await {
+            Ok(resolution) => (resolution, interpreter),
+            // For a new environment, try another interpreter that satisfies
+            // the tool's `requires-python` constraint.
+            Err(EnvironmentError::Resolve(err)) if !existing => {
+                let Some(interpreter) = refine_interpreter(
+                    &interpreter,
+                    python_request.as_ref(),
+                    &err,
+                    &client_builder,
+                    &reporter,
+                    &install_mirrors,
+                    python_preference,
+                    python_arch,
+                    python_downloads,
+                    &cache,
+                )
+                .await
+                .ok()
+                .flatten() else {
+                    return Err(UvError::from(*err).into());
+                };
+                debug!(
+                    "Re-resolving with Python {} (`{}`)",
+                    interpreter.python_version(),
+                    interpreter.sys_executable().display()
+                );
+                client = registry_client(&interpreter).map_err(UvError::from)?;
+                let resolution = resolve(&interpreter, &client)
+                    .await
+                    .map_err(UvError::from)?;
+                (resolution, interpreter)
             }
+            Err(err) => return Err(UvError::from(err).into()),
         };
-        let (resolution, interpreter, tool_lock) = if let Some(tool_lock) = satisfied_tool_lock {
+
+        if tool_locks {
+            let tool_lock = ToolLock::from_resolution(
+                &tool_dir,
+                &resolution,
+                &lock_manifest,
+                &settings.resolver.index_locations,
+            )?;
             let resolution = tool_lock.to_resolution(
                 Some(package_name),
                 &interpreter,
@@ -917,142 +831,79 @@ pub async fn install(
             )?;
             (resolution, interpreter, Some(tool_lock))
         } else {
-            let spec = if tool_locks {
-                tool_environment_spec(
-                    spec,
-                    existing_tool_lock
-                        .as_ref()
-                        .and_then(|lock| lock.preference()),
-                    None,
-                )
-            } else {
-                EnvironmentSpecification::from(spec)
-            };
-
-            // If we're creating a new environment, ensure that we can resolve the requirements prior
-            // to removing any existing tools.
-            let resolution = resolve_environment(
-                spec.clone(),
-                resolution_scope,
-                &interpreter,
-                python_platform.as_ref(),
-                SourceTreeEditablePolicy::Tool,
-                build_constraints.clone(),
-                &settings.resolver,
-                &client_builder,
-                &state,
-                Box::new(DefaultResolveLogger),
-                &concurrency,
-                &cache,
-                workspace_cache,
-                printer,
-                preview,
-            )
-            .await;
-
-            // If the resolution failed, retry with the inferred `requires-python` constraint.
-            let (resolution, interpreter) = match resolution {
-                Ok(resolution) => (resolution, interpreter),
-                Err(err) => match err {
-                    EnvironmentError::Resolve(err) => {
-                        let err = *err;
-                        // If the resolution failed due to the discovered interpreter not satisfying the
-                        // `requires-python` constraint, we can try to refine the interpreter.
-                        //
-                        // For example, if we discovered a Python 3.8 interpreter on the user's machine,
-                        // but the tool requires Python 3.10 or later, we can try to download a
-                        // Python 3.10 interpreter and re-resolve.
-                        let Some(interpreter) = refine_interpreter(
-                            &interpreter,
-                            python_request.as_ref(),
-                            &err,
-                            &client_builder,
-                            &reporter,
-                            &install_mirrors,
-                            python_preference,
-                            python_arch,
-                            python_downloads,
-                            &cache,
-                        )
-                        .await
-                        .ok()
-                        .flatten() else {
-                            return Err(UvError::from(err).into());
-                        };
-
-                        debug!(
-                            "Re-resolving with Python {} (`{}`)",
-                            interpreter.python_version(),
-                            interpreter.sys_executable().display()
-                        );
-
-                        match resolve_environment(
-                            spec.clone(),
-                            resolution_scope,
-                            &interpreter,
-                            python_platform.as_ref(),
-                            SourceTreeEditablePolicy::Tool,
-                            build_constraints.clone(),
-                            &settings.resolver,
-                            &client_builder,
-                            &state,
-                            Box::new(DefaultResolveLogger),
-                            &concurrency,
-                            &cache,
-                            workspace_cache,
-                            printer,
-                            preview,
-                        )
-                        .await
-                        {
-                            Ok(resolution) => (resolution, interpreter),
-                            Err(err) => return Err(UvError::from(err).into()),
-                        }
-                    }
-                    err => return Err(err.into()),
-                },
-            };
-
-            if tool_locks {
-                let tool_lock = ToolLock::from_resolution(
-                    &tool_dir,
-                    &resolution,
-                    &lock_manifest,
-                    &settings.resolver.index_locations,
-                )?;
-                let resolution = tool_lock.to_resolution(
-                    Some(package_name),
-                    &interpreter,
-                    python_platform.as_ref(),
-                    &settings.resolver.build_options,
-                )?;
-                (resolution, interpreter, Some(tool_lock))
-            } else {
-                (resolution.into(), interpreter, None)
-            }
-        };
-        let hash_strategy = if tool_lock.is_some() {
-            HashStrategy::from_resolution(&resolution, HashCheckingMode::Verify)?
-        } else {
-            HashStrategy::default()
-        };
-        let environment = installed_tools.create_environment(package_name, interpreter)?;
-
-        // At this point, we removed any existing environment, so we should remove any of its
-        // executables.
-        if let Some(existing_receipt) = existing_tool_receipt {
-            remove_entrypoints(&existing_receipt);
+            (resolution.into(), interpreter, None)
         }
+    };
 
-        // Sync the environment with the resolved requirements.
-        match sync_environment(
-            environment,
-            &resolution,
-            hash_strategy,
-            Modifications::Exact,
-            build_constraints.clone(),
-            (&settings).into(),
-            &client_builder,
+    let hash_strategy = if tool_lock.is_some() {
+        HashStrategy::from_resolution(&resolution, HashCheckingMode::Verify)?
+    } else {
+        HashStrategy::default()
+    };
+    let environment = if let Some(environment) = existing_environment {
+        environment.into_environment()
+    } else {
+        transaction = ToolTransaction::replace(&tool_dir)?;
+        installed_tools.create_environment(package_name, interpreter)?
+    };
+    let plan = EnvironmentPlan::new(
+        &environment,
+        &resolution,
+        hash_strategy,
+        transaction.installer_settings(&settings),
+        python_platform.as_ref(),
+        &cache,
+    )?;
+    // Reusing an environment also retains its explicit Python request. Without
+    // it, a later reinstall can switch to a different default interpreter.
+    let reused_receipt = existing_tool_receipt.as_ref().filter(|_| existing);
+    let tool = Tool::new(
+        requirements,
+        receipt_constraints,
+        receipt_overrides,
+        receipt_excludes,
+        receipt_build_constraints,
+        if explicit_python_request {
+            python_request
+        } else {
+            reused_receipt.and_then(|receipt| receipt.python().clone())
+        },
+        [],
+        options,
+    );
+    if let Some(receipt) = reused_receipt
+        && tool_locks
+        && same_exports
+        && plan.is_empty()
+        && !settings.compile_bytecode
+        && !request.is_latest()
+        && settings.reinstall.is_none()
+        && settings.resolver.upgrade.is_none()
+    {
+        commit_tool(
+            transaction,
+            &installed_tools,
+            package_name,
+            tool.with_entrypoints(receipt.entrypoints().to_vec()),
+            tool_lock.as_ref(),
+        )?;
+        writeln!(
+            printer.stderr(),
+            "`{}` is already installed",
+            requirement.cyan()
+        )?;
+        return Ok(ExitStatus::Success);
+    }
+
+    if existing && !plan.is_empty() {
+        transaction.backup_environment(&tool_dir)?;
+    }
+    if !tool_locks || !plan.is_empty() || settings.compile_bytecode {
+        sync_environment(
+            plan,
+            SourceTreeEditablePolicy::Tool,
+            build_constraints,
+            &client,
             &state,
             Box::new(DefaultInstallLogger),
             installer_metadata,
@@ -1062,37 +913,22 @@ pub async fn install(
             preview,
         )
         .await
-        .inspect_err(|_| {
-            // If we failed to sync, remove the newly created environment.
-            debug!("Failed to sync environment; removing `{}`", package_name);
-            let _ = installed_tools.remove_environment(package_name);
-        }) {
-            Ok(environment) => (environment, tool_lock),
-            Err(err) => return Err(UvError::from(err).into()),
-        }
-    };
+        .map_err(UvError::from)?;
+    }
 
-    finalize_tool_install(
+    let installed = finalize_tool_install(
+        transaction,
         &environment,
         package_name,
-        entrypoints,
+        &dependencies,
         &installed_tools,
-        &options,
-        force || invalid_tool_receipt,
-        // Only persist the Python request if it was explicitly provided
-        if explicit_python_request {
-            python_request
-        } else {
-            None
-        },
-        requirements,
-        receipt_constraints,
-        receipt_overrides,
-        receipt_excludes,
-        receipt_build_constraints,
+        existing_tool_receipt.as_ref(),
+        tool,
+        force,
         tool_lock.as_ref(),
         printer,
     )?;
+    installed.report(package_name, printer)?;
 
     Ok(ExitStatus::Success)
 }

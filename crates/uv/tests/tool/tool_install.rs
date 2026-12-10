@@ -49,6 +49,112 @@ fn tool_install_git_path(bin_dir: &ChildPath) -> OsString {
     std::env::join_paths(paths).unwrap()
 }
 
+/// Reinstalling a wheel before a non-isolated build must not reconnect the
+/// working environment to the same cached files as the original tool.
+#[cfg(unix)]
+#[test]
+fn tool_install_shared_build_after_reinstall() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let (name, wheel) = WheelBuilder::new(&"app".parse()?, &"1.0".parse()?)
+        .entry_points(&["app".to_string()])
+        .build();
+    context.temp_dir.child(name).write_binary(&wheel)?;
+    let args = [
+        "--no-index",
+        "--link-mode=symlink",
+        "./app-1.0-py3-none-any.whl",
+    ];
+    context.tool_install().args(args).assert().success();
+    let module = uv_test::site_packages_path(&context.temp_dir.join("tools/app"), "python3.12")
+        .join("app/__init__.py");
+    assert!(module.is_symlink());
+    let original = fs_err::read(&module)?;
+
+    let project = context.temp_dir.child("project");
+    project.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "extra"
+        version = "1.0"
+        [build-system]
+        requires = []
+        build-backend = "backend"
+        backend-path = ["."]
+    "#})?;
+    project.child("backend.py").write_str(indoc! {r#"
+        import sysconfig
+        from pathlib import Path
+
+        def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
+            Path(sysconfig.get_path("purelib"), "app", "__init__.py").write_text("overwritten")
+            Path(__file__).with_name("hook-ran").touch()
+            raise RuntimeError("build failed")
+    "#})?;
+    context
+        .tool_install()
+        .args(args)
+        .args([
+            "--reinstall-package",
+            "app",
+            "--no-build-isolation-package",
+            "extra",
+            "--with",
+            "extra @ ./project",
+        ])
+        .assert()
+        .failure();
+    project.child("hook-ran").assert(predicate::path::exists());
+    assert_eq!(fs_err::read(&module)?, original);
+    Ok(())
+}
+
+/// Static metadata defers the build until installation. The build requirement
+/// must use PyTorch's CPU index even when the default index has a matching wheel.
+#[test]
+fn tool_install_upgrade_torch_build_dependency() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let (name, wheel) = WheelBuilder::new(&"app".parse()?, &"1.0".parse()?)
+        .entry_points(&["app".to_string()])
+        .build();
+    context.temp_dir.child(&name).write_binary(&wheel)?;
+    context.tool_install().arg(name).assert().success();
+
+    let index = context.temp_dir.child("index/torch");
+    let (name, wheel) = WheelBuilder::new(&"torch".parse()?, &"1.0".parse()?).build();
+    index.child(&name).write_binary(&wheel)?;
+    index
+        .child("index.html")
+        .write_str(&format!(r#"<a href="{name}">{name}</a>"#))?;
+    let project = context.temp_dir.child("project");
+    project.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "app"
+        version = "2.0"
+        [build-system]
+        requires = ["torch==1.0"]
+        build-backend = "torch"
+    "#})?;
+    uv_snapshot!(context.filters(), context.tool_install()
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .args([
+            "--quiet",
+            "--offline",
+            "--upgrade",
+            "--default-index=./index",
+            "--torch-backend=cpu",
+            "app @ ./project",
+        ]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `app @ file://[TEMP_DIR]/project`
+      cause: Failed to resolve requirements from `build-system.requires`
+      cause: No solution found when resolving: `torch==1.0`
+      cause: Because torch was not found in the cache and you require torch==1.0, we can conclude that your requirements are unsatisfiable.
+
+    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+    ");
+    Ok(())
+}
+
 /// A symlink loop produces a lookup error even when the tests run as root.
 #[cfg(unix)]
 #[test]
@@ -1578,9 +1684,6 @@ fn tool_install_suggest_other_packages_with_executable() {
     uv_snapshot!(context.filters(), context.tool_install()
         .arg("fastapi==0.111.0"), @"
     exit_code: 2 (failure)
-    ----- stdout -----
-    No executables are provided by package `fastapi`; removing tool
-
     ----- stderr -----
     Resolved 35 packages in [TIME]
     Prepared 35 packages in [TIME]
@@ -1619,7 +1722,7 @@ fn tool_install_suggest_other_packages_with_executable() {
      + uvicorn==0.29.0
      + watchfiles==0.21.0
      + websockets==12.0
-    error: Failed to install entrypoints for `fastapi`
+    error: No executables are provided by package `fastapi`
 
     hint: An executable with the name `fastapi` is available via dependency `fastapi-cli`.
           Did you mean `uv tool install fastapi-cli`?
@@ -2180,15 +2283,14 @@ fn tool_install_rebuilds_explicit_local_with_requirement() -> Result<()> {
     Ok(())
 }
 
-/// Ensure that we remove any existing entrypoints upon error.
+/// An editable replacement with no commands must leave the installed tool usable.
 #[test]
-fn tool_install_remove_on_empty() -> Result<()> {
+fn tool_install_keep_existing_on_empty() -> Result<()> {
     let context = uv_test::test_context!("3.12")
         .with_filtered_exe_suffix()
         .with_tool_dirs();
     let bin_dir = context.temp_dir.child("bin");
 
-    // Request `black`. It should reinstall from the registry.
     uv_snapshot!(context.filters(), context.tool_install()
         .arg("black")
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
@@ -2206,22 +2308,7 @@ fn tool_install_remove_on_empty() -> Result<()> {
     Installed 2 executables: black, blackd
     ");
 
-    insta::with_settings!({
-        filters => context.filters(),
-    }, {
-        // We should have a tool receipt
-        assert_snapshot!(context.read("tools/black/uv-receipt.toml"), @r#"
-        [tool]
-        requirements = [{ name = "black" }]
-        entrypoints = [
-            { name = "black", install-path = "[TEMP_DIR]/bin/black", from = "black" },
-            { name = "blackd", install-path = "[TEMP_DIR]/bin/blackd", from = "black" },
-        ]
-
-        [tool.options]
-        exclude-newer = "2024-03-25T00:00:00Z"
-        "#);
-    });
+    let receipt = context.read("tools/black/uv-receipt.toml");
 
     // Install `black` as an editable package, but without any entrypoints.
     let black = context.temp_dir.child("black");
@@ -2254,9 +2341,6 @@ fn tool_install_remove_on_empty() -> Result<()> {
         .arg(black.path())
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
     exit_code: 2 (failure)
-    ----- stdout -----
-    No executables are provided by package `black`; removing tool
-
     ----- stderr -----
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
@@ -2269,42 +2353,18 @@ fn tool_install_remove_on_empty() -> Result<()> {
      - packaging==24.0
      - pathspec==0.12.1
      - platformdirs==4.2.0
-    error: Failed to install entrypoints for `black`
+    error: No executables are provided by package `black`
     ");
 
-    // Re-request `black`. It should reinstall, without requiring `--force`.
-    uv_snapshot!(context.filters(), context.tool_install()
-        .arg("black")
-        .env(EnvVars::PATH, bin_dir.as_os_str()), @"
-    exit_code: 0 (success)
-    ----- stderr -----
-    Resolved 6 packages in [TIME]
-    Installed 6 packages in [TIME]
-     + black==24.3.0
-     + click==8.1.7
-     + mypy-extensions==1.0.0
-     + packaging==24.0
-     + pathspec==0.12.1
-     + platformdirs==4.2.0
-    Installed 2 executables: black, blackd
-    ");
-
-    insta::with_settings!({
-        filters => context.filters(),
-    }, {
-        // We should have a tool receipt
-        assert_snapshot!(context.read("tools/black/uv-receipt.toml"), @r#"
-        [tool]
-        requirements = [{ name = "black" }]
-        entrypoints = [
-            { name = "black", install-path = "[TEMP_DIR]/bin/black", from = "black" },
-            { name = "blackd", install-path = "[TEMP_DIR]/bin/blackd", from = "black" },
-        ]
-
-        [tool.options]
-        exclude-newer = "2024-03-25T00:00:00Z"
-        "#);
-    });
+    assert_eq!(context.read("tools/black/uv-receipt.toml"), receipt);
+    Command::new(
+        bin_dir
+            .child(format!("black{}", std::env::consts::EXE_SUFFIX))
+            .path(),
+    )
+    .arg("--version")
+    .assert()
+    .success();
 
     Ok(())
 }
@@ -2992,15 +3052,12 @@ fn tool_install_no_entrypoints() {
         .arg("iniconfig")
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
     exit_code: 2 (failure)
-    ----- stdout -----
-    No executables are provided by package `iniconfig`; removing tool
-
     ----- stderr -----
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
      + iniconfig==2.0.0
-    error: Failed to install entrypoints for `iniconfig`
+    error: No executables are provided by package `iniconfig`
     ");
 
     // Ensure the tool environment is not created.
@@ -3033,9 +3090,6 @@ fn tool_install_failure_removes_additional_entrypoints() -> Result<()> {
         .arg("iniconfig")
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
     exit_code: 2 (failure)
-    ----- stdout -----
-    No executables are provided by package `iniconfig`; removing tool
-
     ----- stderr -----
     Resolved 7 packages in [TIME]
     Prepared 7 packages in [TIME]
@@ -3047,8 +3101,7 @@ fn tool_install_failure_removes_additional_entrypoints() -> Result<()> {
      + packaging==24.0
      + pathspec==0.12.1
      + platformdirs==4.2.0
-    Installed 2 executables from `black`: black, blackd
-    error: Failed to install entrypoints for `iniconfig`
+    error: No executables are provided by package `iniconfig`
     ");
 
     tool_dir
@@ -4501,7 +4554,7 @@ fn tool_install_bad_receipt() -> Result<()> {
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: Removed existing `black` with invalid receipt
+    warning: Replacing existing `black` with invalid receipt
     Resolved [N] packages in [TIME]
     Installed [N] packages in [TIME]
      + black==24.3.0
@@ -5623,7 +5676,7 @@ fn tool_install_with_executables_from_no_entrypoints() {
     ----- stdout -----
     No executables are provided by package `requests`
 
-    hint: Use `--with requests` to include `requests` as a dependency without installing its executables
+    hint: Use `--with requests` when installing the tool to include `requests` without exporting its executables
 
     ----- stderr -----
     Resolved [N] packages in [TIME]
@@ -6637,7 +6690,7 @@ fn tool_install_with_build_hashes() -> Result<()> {
             ----- stderr -----
             Modified hash-tool environment
              ~ hash-tool==1.0.0 (from file://[TEMP_DIR]/project)
-            Nothing to upgrade
+            Installed 1 executable: hash-tool
             ");
         } else {
             upgrade.assert().success();
@@ -6687,5 +6740,161 @@ fn tool_install_with_build_hashes() -> Result<()> {
             .child("backend-executed")
             .assert(predicate::path::exists());
     }
+    Ok(())
+}
+
+/// Selecting an existing dependency's executables doesn't change the packages
+/// in the environment, but its commands still need to be installed.
+#[test]
+fn tool_install_export_existing_dependency() -> Result<()> {
+    let index = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.app.versions."1.0"]
+        entry_points = ["app"]
+
+        [packages.extra.versions."1.0"]
+        entry_points = ["extra"]
+    "#})?;
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_exe_suffix()
+        .with_tool_dirs();
+    let bin = context.temp_dir.child("bin");
+    context
+        .tool_install()
+        .args(["--python", "3.12", "--with", "extra", "app", "--index-url"])
+        .arg(index.index_url())
+        .assert()
+        .success();
+    uv_snapshot!(context.filters(), context.tool_install()
+        .args(["--with-executables-from", "extra", "app", "--index-url"])
+        .arg(index.index_url())
+        .env(EnvVars::PATH, bin.as_os_str()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Checked 2 packages in [TIME]
+    Installed 1 executable from `extra`: extra
+    Installed 1 executable: app
+    ");
+    let receipt: toml::Value = toml::from_str(&context.read("tools/app/uv-receipt.toml"))?;
+    assert_eq!(receipt["tool"]["python"].as_str(), Some("3.12"));
+    uv_snapshot!(context.filters(), Command::new(bin.join("extra")), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from extra!
+    ");
+    Ok(())
+}
+
+/// Two packages exporting the same command share a single script in the
+/// environment. The receipt cannot identify which package supplied it.
+#[test]
+fn tool_install_duplicate_command() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheels = context.temp_dir.child("wheels");
+    let (filename, wheel) = WheelBuilder::new(&"app".parse()?, &"1.0".parse()?)
+        .files(&[("app-1.0.data/scripts/fmt", "app")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"1.0".parse()?)
+        .files(&[("extra-1.0.data/scripts/fmt", "extra")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+
+    uv_snapshot!(context.filters(), context.tool_install().args([
+        "--no-index", "--find-links", "wheels", "--with-executables-from", "extra", "app"
+    ]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Prepared 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     + app==1.0
+     + extra==1.0
+    error: Executable `fmt` is provided by both `extra` and `app`
+    ");
+    context
+        .temp_dir
+        .child("tools/app")
+        .assert(predicate::path::missing());
+    assert!(
+        fs_err::symlink_metadata(context.temp_dir.join("bin/fmt"))
+            .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+    );
+    Ok(())
+}
+
+/// Recovering a malformed receipt cannot authorize replacing a personal file.
+#[test]
+fn tool_install_invalid_receipt_conflict() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_exe_suffix()
+        .with_tool_dirs();
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .arg("--offline")
+        .arg(&wheel)
+        .assert()
+        .success();
+    let receipt = context
+        .temp_dir
+        .child("tools/simple-launcher/uv-receipt.toml");
+    receipt.write_str("[invalid")?;
+    let command = context
+        .temp_dir
+        .child("bin")
+        .child(format!("simple_launcher{}", std::env::consts::EXE_SUFFIX));
+    fs_err::remove_file(&command)?;
+    command.write_str("my script")?;
+
+    uv_snapshot!(context.filters(), context.tool_install().arg("--offline").arg(&wheel), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    warning: Replacing existing `simple-launcher` with invalid receipt
+    Resolved 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + simple-launcher==0.1.0 (from file://[WORKSPACE]/test/links/simple_launcher-0.1.0-py3-none-any.whl)
+    error: Executable already exists: simple_launcher (use `--force` to overwrite)
+    ");
+    command.assert("my script");
+    receipt.assert("[invalid");
+    Ok(())
+}
+
+/// Aliases for the bin and tool directories refer to the same installed launcher.
+#[test]
+#[cfg(unix)]
+fn tool_install_bin_directory_alias() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context.temp_dir.child("work").create_dir_all()?;
+    context
+        .tool_install()
+        .arg("--offline")
+        .arg(&wheel)
+        .env(EnvVars::UV_TOOL_DIR, context.temp_dir.join("work/../tools"))
+        .assert()
+        .success();
+    let alias = context.temp_dir.child("alias");
+    fs_err::os::unix::fs::symlink(context.temp_dir.join("bin"), alias.path())?;
+    let tools = context.temp_dir.child("tools-alias");
+    fs_err::os::unix::fs::symlink(context.temp_dir.join("tools"), tools.path())?;
+    context
+        .tool_install()
+        .args(["--offline", "--reinstall"])
+        .arg(&wheel)
+        .env(EnvVars::UV_TOOL_DIR, tools.as_os_str())
+        .env(EnvVars::UV_TOOL_BIN_DIR, alias.as_os_str())
+        .assert()
+        .success();
+    uv_snapshot!(context.filters(), Command::new(alias.child("simple_launcher").path()), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
     Ok(())
 }

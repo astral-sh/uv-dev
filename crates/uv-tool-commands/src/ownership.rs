@@ -14,13 +14,21 @@ pub(super) type Receipts = [(PackageName, Result<Tool, uv_tool::Error>)];
 pub(super) fn owned_launchers(
     tools: &InstalledTools,
     name: &PackageName,
+    previous: Option<&Path>,
     paths: impl IntoIterator<Item = PathBuf>,
     remaining: Option<&Receipts>,
 ) -> anyhow::Result<BTreeSet<PathBuf>> {
     let environment = tools.tool_dir(name);
+    // Unix links refer to the final installation path. Windows copies need
+    // to be compared with the scripts from before the update.
+    let source = if cfg!(windows) {
+        previous.unwrap_or(&environment)
+    } else {
+        &environment
+    };
     let mut owned = BTreeSet::new();
     for path in paths {
-        if belongs_to(&environment, &path)? {
+        if belongs_to(source, &path)? {
             owned.insert(path);
         }
     }
