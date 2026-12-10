@@ -6760,7 +6760,7 @@ fn tool_install_export_existing_dependency() -> Result<()> {
     let bin = context.temp_dir.child("bin");
     context
         .tool_install()
-        .args(["--with", "extra", "app", "--index-url"])
+        .args(["--python", "3.12", "--with", "extra", "app", "--index-url"])
         .arg(index.index_url())
         .assert()
         .success();
@@ -6775,6 +6775,8 @@ fn tool_install_export_existing_dependency() -> Result<()> {
     Installed 1 executable from `extra`: extra
     Installed 1 executable: app
     ");
+    let receipt: toml::Value = toml::from_str(&context.read("tools/app/uv-receipt.toml"))?;
+    assert_eq!(receipt["tool"]["python"].as_str(), Some("3.12"));
     uv_snapshot!(context.filters(), Command::new(bin.join("extra")), @"
     exit_code: 0 (success)
     ----- stdout -----

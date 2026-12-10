@@ -854,7 +854,24 @@ pub async fn install(
         python_platform.as_ref(),
         &cache,
     )?;
-    if existing
+    // Reusing an environment also retains its explicit Python request. Without
+    // it, a later reinstall can switch to a different default interpreter.
+    let reused_receipt = existing_tool_receipt.as_ref().filter(|_| existing);
+    let tool = Tool::new(
+        requirements,
+        receipt_constraints,
+        receipt_overrides,
+        receipt_excludes,
+        receipt_build_constraints,
+        if explicit_python_request {
+            python_request
+        } else {
+            reused_receipt.and_then(|receipt| receipt.python().clone())
+        },
+        [],
+        options,
+    );
+    if let Some(receipt) = reused_receipt
         && tool_locks
         && same_exports
         && plan.is_empty()
@@ -863,28 +880,11 @@ pub async fn install(
         && settings.reinstall.is_none()
         && settings.resolver.upgrade.is_none()
     {
-        let Some(existing_tool_receipt) = existing_tool_receipt.as_ref() else {
-            bail!("Expected an existing tool receipt");
-        };
-        let python = if explicit_python_request {
-            python_request.clone()
-        } else {
-            existing_tool_receipt.python().clone()
-        };
         commit_tool(
             transaction,
             &installed_tools,
             package_name,
-            Tool::new(
-                requirements.clone(),
-                receipt_constraints.clone(),
-                receipt_overrides.clone(),
-                receipt_excludes.clone(),
-                receipt_build_constraints.clone(),
-                python,
-                existing_tool_receipt.entrypoints().iter().cloned(),
-                options.clone(),
-            ),
+            tool.with_entrypoints(receipt.entrypoints().to_vec()),
             tool_lock.as_ref(),
         )?;
         writeln!(
@@ -916,20 +916,6 @@ pub async fn install(
         .map_err(UvError::from)?;
     }
 
-    let tool = Tool::new(
-        requirements,
-        receipt_constraints,
-        receipt_overrides,
-        receipt_excludes,
-        receipt_build_constraints,
-        if explicit_python_request {
-            python_request
-        } else {
-            None
-        },
-        [],
-        options,
-    );
     let installed = finalize_tool_install(
         transaction,
         &environment,
