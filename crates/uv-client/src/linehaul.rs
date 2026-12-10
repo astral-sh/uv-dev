@@ -52,7 +52,6 @@ struct System {
 
 /// Linehaul structs were derived from
 /// <https://github.com/pypi/linehaul-cloud-function/blob/1.0.1/linehaul/ua/datastructures.py>.
-/// For the sake of parity, the nullability of all the values was kept intact.
 #[derive(Serialize)]
 pub(crate) struct LineHaul {
     installer: Option<Installer>,
@@ -162,6 +161,7 @@ impl LineHaul {
         struct Metadata<'a> {
             #[serde(flatten)]
             linehaul: &'a LineHaul,
+            #[serde(skip_serializing_if = "Option::is_none")]
             rustc_version: Option<&'a str>,
         }
 
@@ -176,7 +176,8 @@ impl LineHaul {
     }
 }
 
-/// Add the local Rust version to PyPI requests once discovery has finished.
+/// Add the local Rust version to PyPI requests without changing the default
+/// User-Agent sent to other hosts, including cross-origin redirects.
 pub(crate) struct LineHaulMiddleware {
     linehaul: LineHaul,
     rustc_version: Arc<RustcVersion>,
@@ -194,22 +195,14 @@ impl LineHaulMiddleware {
         }
     }
 
-    fn apply(&self, request: &mut Request) {
-        // Start discovery on the index request so the version can be ready for downloads.
-        if request.url().scheme() == "https"
-            && request.url().port().is_none()
-            && matches!(
-                request.url().host_str(),
-                Some("pypi.org" | "files.pythonhosted.org")
-            )
-            && !request.headers().contains_key(USER_AGENT)
-            && let Some(version) = self.rustc_version.get(&self.cache)
-            && let Some(header) = self.user_agent.get_or_init(|| {
-                HeaderValue::from_str(&self.linehaul.user_agent(Some(version))).ok()
-            })
-        {
-            request.headers_mut().insert(USER_AGENT, header.clone());
+    async fn user_agent(&self) -> Option<&HeaderValue> {
+        if let Some(header) = self.user_agent.get() {
+            return header.as_ref();
         }
+        let version = self.rustc_version.get(&self.cache).await?;
+        self.user_agent
+            .get_or_init(|| HeaderValue::from_str(&self.linehaul.user_agent(Some(&version))).ok())
+            .as_ref()
     }
 }
 
@@ -221,7 +214,17 @@ impl Middleware for LineHaulMiddleware {
         extensions: &mut Extensions,
         next: Next<'_>,
     ) -> reqwest_middleware::Result<Response> {
-        self.apply(&mut request);
+        if request.url().scheme() == "https"
+            && request.url().port().is_none()
+            && matches!(
+                request.url().host_str(),
+                Some("pypi.org" | "files.pythonhosted.org")
+            )
+            && !request.headers().contains_key(USER_AGENT)
+            && let Some(header) = self.user_agent().await
+        {
+            request.headers_mut().insert(USER_AGENT, header.clone());
+        }
         next.run(request, extensions).await
     }
 }

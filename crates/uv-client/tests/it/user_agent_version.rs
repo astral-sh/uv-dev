@@ -235,7 +235,6 @@ async fn test_user_agent_has_linehaul() -> Result<()> {
           },
           "openssl_version": null,
           "python": "3.12.2",
-          "rustc_version": null,
           "setuptools_version": null,
           "system": {
             "name": "Linux",
@@ -293,4 +292,100 @@ async fn test_user_agent_has_linehaul() -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(unix)]
+mod rustc {
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Arc;
+
+    use anyhow::Result;
+    use http::Extensions;
+    use http::header::USER_AGENT;
+    use insta::assert_json_snapshot;
+    use reqwest::{Request, Response};
+    use reqwest_middleware::{Middleware, Next};
+    use temp_env::async_with_vars;
+
+    use uv_cache::Cache;
+    use uv_client::{BaseClientBuilder, ExtraMiddleware, RegistryClientBuilder};
+    use uv_redacted::SafeUrl;
+    use uv_static::EnvVars;
+
+    /// Capture the header for a real PyPI URL without sending the request over the network.
+    struct EchoUserAgent;
+
+    #[async_trait::async_trait]
+    impl Middleware for EchoUserAgent {
+        async fn handle(
+            &self,
+            request: Request,
+            _extensions: &mut Extensions,
+            _next: Next<'_>,
+        ) -> reqwest_middleware::Result<Response> {
+            let mut response = http::Response::new("");
+            if let Some(header) = request.headers().get(USER_AGENT) {
+                response.headers_mut().insert(USER_AGENT, header.clone());
+            }
+            Ok(response.into())
+        }
+    }
+
+    /// A locked install can start with a download and never request the Simple API.
+    #[tokio::test]
+    async fn first_download_includes_rustc_version() -> Result<()> {
+        let bin = tempfile::tempdir()?;
+        let rustc = bin.path().join("rustc");
+        fs_err::write(
+            &rustc,
+            r#"#!/bin/sh
+[ "$1" = "--version" ] && [ "$RUSTUP_AUTO_INSTALL" = "0" ] || exit 1
+echo called >> calls
+echo 'rustc 1.88.0 (6b00bc388 2025-06-23)'
+"#,
+        )?;
+        fs_err::set_permissions(&rustc, Permissions::from_mode(0o755))?;
+        let cache = Cache::temp()?.init().await?;
+        let client = RegistryClientBuilder::new(BaseClientBuilder::default(), cache)
+            .extra_middleware(ExtraMiddleware(vec![Arc::new(EchoUserAgent)]))
+            .build()?;
+        async_with_vars([(EnvVars::PATH, Some(bin.path()))], async {
+            let mirror = SafeUrl::parse("https://example.org/simple/foo/")?;
+            let response = client
+                .uncached_client(&mirror)
+                .get(mirror.clone())
+                .send()
+                .await?;
+            assert!(!response.headers().contains_key(USER_AGENT));
+            assert!(!bin.path().join("calls").exists());
+
+            let url = SafeUrl::parse("https://files.pythonhosted.org/packages/foo.tar.gz")?;
+            let download = client.uncached_client(&url).get(url).send().await?;
+            let user_agent = download.headers()[USER_AGENT].to_str()?;
+            let (_, metadata) = user_agent.split_once(' ').expect("Linehaul metadata");
+            let linehaul: serde_json::Value = serde_json::from_str(metadata)?;
+            assert_json_snapshot!(linehaul["rustc_version"], @r#""1.88.0""#);
+
+            let url = SafeUrl::parse("https://pypi.org/simple/foo/")?;
+            let index = client.uncached_client(&url).get(url.clone()).send().await?;
+            assert_eq!(index.headers()[USER_AGENT], user_agent);
+
+            let custom = client
+                .uncached_client(&url)
+                .get(url)
+                .header(USER_AGENT, "custom")
+                .send()
+                .await?;
+            assert_eq!(custom.headers()[USER_AGENT], "custom");
+            let response = client.uncached_client(&mirror).get(mirror).send().await?;
+            assert!(!response.headers().contains_key(USER_AGENT));
+            assert_eq!(
+                fs_err::read_to_string(bin.path().join("calls"))?,
+                "called\n"
+            );
+            Ok(())
+        })
+        .await
+    }
 }

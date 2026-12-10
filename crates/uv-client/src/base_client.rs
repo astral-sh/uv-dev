@@ -728,6 +728,10 @@ impl<'a> BaseClientBuilder<'a> {
                     client = client.with(UvRetryMiddleware(self.retry_policy()));
                 }
 
+                if let Some(linehaul) = linehaul {
+                    client = client.with_arc(linehaul);
+                }
+
                 // When supplied, add the extra middleware.
                 if let Some(extra_middleware) = &self.extra_middleware {
                     for middleware in &extra_middleware.0 {
@@ -763,10 +767,6 @@ impl<'a> BaseClientBuilder<'a> {
                     AuthIntegration::NoAuthMiddleware => {
                         // The downstream code uses custom auth logic.
                     }
-                }
-
-                if let Some(linehaul) = linehaul {
-                    client = client.with_arc(linehaul);
                 }
 
                 // Check responses before the auth middleware caches credentials.
