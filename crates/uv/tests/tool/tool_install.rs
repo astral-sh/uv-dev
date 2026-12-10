@@ -5590,7 +5590,9 @@ fn tool_install_sdist_entry_point() -> Result<()> {
 /// commands even when all the same packages are installed.
 #[test]
 fn tool_install_switch_executable_provider() -> Result<()> {
-    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let context = uv_test::test_context!("3.12")
+        .with_tool_dirs()
+        .with_filtered_exe_suffix();
     let wheels = context.temp_dir.child("wheels");
     let bin = context.temp_dir.child("bin");
     let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"1.0".parse()?).build();
@@ -5608,11 +5610,25 @@ fn tool_install_switch_executable_provider() -> Result<()> {
         ])
         .assert()
         .success();
-    assert!(
-        context
-            .read("tools/simple-launcher/uv-receipt.toml")
-            .contains(r#"python = "3.12""#)
-    );
+    insta::with_settings!({ filters => context.filters() }, {
+        assert_snapshot!(context.read("tools/simple-launcher/uv-receipt.toml"), @r#"
+        [tool]
+        requirements = [
+            { name = "simple-launcher" },
+            { name = "extra" },
+        ]
+        python = "3.12"
+        executable-packages = ["extra"]
+        entrypoints = [
+            { name = "simple_launcher", install-path = "[TEMP_DIR]/bin/simple_launcher", from = "simple-launcher" },
+        ]
+
+        [tool.options]
+        no-index = true
+        find-links = ["file://[TEMP_DIR]/wheels", "file://[WORKSPACE]/test/links"]
+        exclude-newer = "2024-03-25T00:00:00Z"
+        "#);
+    });
     context
         .tool_install()
         .args(["--no-index", "--find-links", "wheels", "--find-links"])
