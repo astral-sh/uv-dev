@@ -4402,12 +4402,11 @@ fn remove_scoped_source_inherited_by_member() -> Result<()> {
     Ok(())
 }
 
-/// A workspace without a root project can supply sources for a member's extras and groups.
-#[test_case("extra", "project.optional-dependencies"; "extra")]
-#[test_case("group", "dependency-groups"; "group")]
-fn remove_source_inherited_by_member_scope(scope: &str, section: &str) -> Result<()> {
+/// A workspace without a root project can supply a source scoped to a member's extra.
+#[test]
+fn remove_source_inherited_by_member_extra() -> Result<()> {
     let context = uv_test::test_context!("3.12");
-    let root = formatdoc! {r#"
+    let root = indoc! {r#"
         [dependency-groups]
         dev = ["ok"]
         qa = ["ok"]
@@ -4416,19 +4415,19 @@ fn remove_source_inherited_by_member_scope(scope: &str, section: &str) -> Result
         members = ["member"]
 
         [tool.uv.sources]
-        ok = {{ path = "ok-1.0.0-py3-none-any.whl", {scope} = "cli" }}
+        ok = { path = "ok-1.0.0-py3-none-any.whl", extra = "cli" }
     "#};
-    context.temp_dir.child("pyproject.toml").write_str(&root)?;
+    context.temp_dir.child("pyproject.toml").write_str(root)?;
     context
         .temp_dir
         .child("member/pyproject.toml")
-        .write_str(&formatdoc! {r#"
+        .write_str(indoc! {r#"
         [project]
         name = "member"
         version = "0.1.0"
         requires-python = ">=3.12"
 
-        [{section}]
+        [project.optional-dependencies]
         cli = ["ok"]
     "#})?;
     fs_err::copy(
@@ -4437,20 +4436,83 @@ fn remove_source_inherited_by_member_scope(scope: &str, section: &str) -> Result
             .join("test/links/ok-1.0.0-py3-none-any.whl"),
         context.temp_dir.child("ok-1.0.0-py3-none-any.whl"),
     )?;
-    context
-        .remove()
-        .args(["--offline", "--no-sync", "--dev", "--find-links", ".", "ok"])
-        .assert()
-        .success();
-    assert!(
-        context
-            .read("uv.lock")
-            .contains("path = \"ok-1.0.0-py3-none-any.whl\"")
-    );
+    uv_snapshot!(context.filters(), context.remove()
+        .args(["--offline", "--no-sync", "--dev", "ok", "--find-links"])
+        .arg(context.workspace_root.join("test/links")), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
     assert_eq!(
         context.read("pyproject.toml"),
         root.replace("dev = [\"ok\"]", "dev = []")
     );
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--locked", "--offline", "--all-packages", "--all-groups", "--all-extras", "--find-links"])
+        .arg(context.workspace_root.join("test/links")), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Installed 1 package in [TIME]
+     + ok==1.0.0 (from file://[TEMP_DIR]/ok-1.0.0-py3-none-any.whl)
+    ");
+    Ok(())
+}
+
+/// Removing a root requirement leaves the member's own group source in place.
+#[test]
+fn remove_source_inherited_by_member_group() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let root = indoc! {r#"
+        [dependency-groups]
+        dev = ["ok"]
+        qa = ["ok"]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        ok = { path = "ok-1.0.0-py3-none-any.whl", group = "cli" }
+    "#};
+    context.temp_dir.child("pyproject.toml").write_str(root)?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [dependency-groups]
+        cli = ["ok"]
+    "#})?;
+    fs_err::copy(
+        context
+            .workspace_root
+            .join("test/links/ok-1.0.0-py3-none-any.whl"),
+        context.temp_dir.child("ok-1.0.0-py3-none-any.whl"),
+    )?;
+    uv_snapshot!(context.filters(), context.remove()
+        .args(["--offline", "--no-sync", "--dev", "ok", "--find-links"])
+        .arg(context.workspace_root.join("test/links")), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+    assert_eq!(
+        context.read("pyproject.toml"),
+        root.replace("dev = [\"ok\"]", "dev = []")
+    );
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--locked", "--offline", "--all-packages", "--all-groups", "--all-extras", "--find-links"])
+        .arg(context.workspace_root.join("test/links")), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Installed 1 package in [TIME]
+     + ok==1.0.0 (from file://[TEMP_DIR]/ok-1.0.0-py3-none-any.whl)
+    ");
     Ok(())
 }
 
