@@ -132,24 +132,93 @@ fn python_install() {
 
 #[cfg(unix)]
 #[test]
+fn python_uninstall_no_matches() {
+    let context = uv_test::test_context_with_versions!(&[]).with_managed_python_dirs();
+
+    uv_snapshot!(context.filters(), context.python_uninstall().arg("3.12"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Searching for Python versions matching: Python 3.12
+    No existing installations found for: Python 3.12
+    No Python installations found matching the requests
+    ");
+    uv_snapshot!(context.filters(), context.python_uninstall().arg("--all"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Searching for Python installations
+    No Python installations found
+    ");
+}
+
+/// Report both failed removals in quiet mode and remove the writable installation.
+#[cfg(unix)]
+#[test]
 fn python_uninstall_removal_failure() -> anyhow::Result<()> {
     let context = uv_test::test_context_with_versions!(&[])
         .with_filtered_python_keys()
         .with_managed_python_dirs();
-    let installation = context
-        .temp_dir
-        .child("managed")
-        .child(format!("cpython-3.12.9-{}", platform_key_from_env()?));
-    installation.create_dir_all()?;
-    installation.child("python").touch()?;
-    let _guard = ReadOnlyDirectoryGuard::new(installation.path())?;
+    let platform_key = platform_key_from_env()?;
+    let managed = context.temp_dir.child("managed");
 
-    uv_snapshot!(context.filters(), context.python_uninstall().arg("3.12"), @"
+    let python_3_11 = managed.child(format!("cpython-3.11.1-{platform_key}"));
+    python_3_11.child("blocked").write_str("installed data")?;
+    let _python_3_11_guard = ReadOnlyDirectoryGuard::new(python_3_11.path())?;
+
+    let python_3_12 = managed.child(format!("cpython-3.12.1-{platform_key}"));
+    python_3_12.child("blocked").write_str("installed data")?;
+    let _python_3_12_guard = ReadOnlyDirectoryGuard::new(python_3_12.path())?;
+
+    let python_3_13 = managed.child(format!("cpython-3.13.1-{platform_key}"));
+    python_3_13.child("installed").write_str("installed data")?;
+
+    uv_snapshot!(context.filters(), context.python_uninstall().arg("--all").arg("-q"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    Searching for Python versions matching: Python 3.12
-    Failed to uninstall cpython-3.12.9-[PLATFORM]: failed to remove directory `[TEMP_DIR]/managed/cpython-3.12.9-[PLATFORM]`: Permission denied (os error 13)
+    error: Failed to uninstall cpython-3.11.1-[PLATFORM]
+      cause: failed to remove directory `[TEMP_DIR]/managed/cpython-3.11.1-[PLATFORM]`: Permission denied (os error 13)
+    error: Failed to uninstall cpython-3.12.1-[PLATFORM]
+      cause: failed to remove directory `[TEMP_DIR]/managed/cpython-3.12.1-[PLATFORM]`: Permission denied (os error 13)
     ");
+
+    python_3_11.child("blocked").assert("installed data");
+    python_3_12.child("blocked").assert("installed data");
+    assert_path_missing(&python_3_13);
+    Ok(())
+}
+
+/// A failed minor version link repair must report the earlier failed removal too.
+#[cfg(unix)]
+#[test]
+fn python_uninstall_removal_and_link_failure() -> anyhow::Result<()> {
+    let context = uv_test::test_context_with_versions!(&[])
+        .with_filtered_python_keys()
+        .with_managed_python_dirs()
+        .with_filter((r"/managed/\.tmp\w+", "/managed/[TMP]"));
+    let platform = platform_key_from_env()?;
+    let managed = context.temp_dir.child("managed");
+    let blocked = managed.child(format!("cpython-3.12.8-{platform}"));
+    blocked.child("python").write_str("installed data")?;
+    let _guard = ReadOnlyDirectoryGuard::new(blocked.path())?;
+    let removable = managed.child(format!("cpython-3.12.9-{platform}"));
+    removable.create_dir_all()?;
+
+    // With 3.12.9 gone, uv redirects the minor version link to 3.12.8.
+    // A directory at that path prevents uv from replacing it with a symlink.
+    managed
+        .child(format!("cpython-3.12-{platform}"))
+        .create_dir_all()?;
+
+    uv_snapshot!(context.filters(), context.python_uninstall().args(["3.12.8", "3.12.9"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Searching for Python versions matching: Python 3.12.8
+    Searching for Python versions matching: Python 3.12.9
+    error: Failed to uninstall cpython-3.12.8-[PLATFORM]
+      cause: failed to remove directory `[TEMP_DIR]/managed/cpython-3.12.8-[PLATFORM]`: Permission denied (os error 13)
+    error: Failed to create Python minor version link directory
+      cause: failed to rename file from [TEMP_DIR]/managed/[TMP] to [TEMP_DIR]/managed/cpython-3.12-[PLATFORM]: Is a directory (os error 21)
+    ");
+    assert_path_missing(&removable);
     Ok(())
 }
 
