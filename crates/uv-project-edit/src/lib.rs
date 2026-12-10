@@ -1106,18 +1106,7 @@ impl PyProjectTomlMut {
         if names.is_empty() {
             return Ok(());
         }
-        let inspect_groups = names.iter().any(|name| {
-            sources.inner()[name]
-                .iter()
-                .any(|source| source.extra().is_none())
-        });
-        let mut root = SourceUses::new(
-            self.doc.clone(),
-            &root,
-            workspace.install_path(),
-            inspect_groups,
-            false,
-        )?;
+        let mut root = SourceUses::new(self.doc.clone(), &root, workspace.install_path(), false);
         // Count workspace constraints, overrides, and extra build dependencies at the root.
         // uv resolves them against the root sources even for members with their own sources.
         root.additional.extend(
@@ -1145,7 +1134,7 @@ impl PyProjectTomlMut {
             let used: Vec<_> = sources
                 .iter()
                 .map(|source| root.uses(&name, source, None))
-                .collect();
+                .collect::<Result<_, _>>()?;
             if used.contains(&false) {
                 candidates.push((name, sources, used));
             }
@@ -1173,20 +1162,13 @@ impl PyProjectTomlMut {
             if inherited.is_empty() {
                 continue;
             }
-            let inspect_groups = inherited.iter().any(|(_, sources, used)| {
-                sources
-                    .iter()
-                    .zip(used)
-                    .any(|(source, used)| !used && source.extra().is_none())
-            });
             let builds =
                 pyproject.is_package(!workspace.required_members().contains_key(member_name));
             let document = pyproject.raw.parse().map_err(Box::new)?;
-            let member =
-                SourceUses::new(document, pyproject, member.root(), inspect_groups, builds)?;
+            let mut member = SourceUses::new(document, pyproject, member.root(), builds);
             for (name, sources, used) in inherited {
                 for (source, used) in sources.iter().zip(used) {
-                    if *used || !member.uses(name, source, Some(source.marker())) {
+                    if *used || !member.uses(name, source, Some(source.marker()))? {
                         continue;
                     }
                     // A scoped source must refer to a dependency in the declaring project's
@@ -1799,32 +1781,23 @@ fn same_requirement_declaration(left: &Requirement, right: &Requirement) -> bool
 }
 
 /// The requirements that can select a workspace source.
-struct SourceUses {
+struct SourceUses<'a> {
+    root: &'a Path,
+    pyproject: &'a PyProjectToml,
     requirements: Option<Box<[Requirement<VerbatimParsedUrl>]>>,
     dynamic_dependencies: bool,
     dynamic_build_dependencies: bool,
-    groups: BTreeMap<GroupName, FlatDependencyGroup>,
+    groups: Option<BTreeMap<GroupName, FlatDependencyGroup>>,
     additional: Vec<Requirement<VerbatimParsedUrl>>,
 }
 
-impl SourceUses {
+impl<'a> SourceUses<'a> {
     fn new(
         document: DocumentMut,
-        pyproject: &PyProjectToml,
-        root: &Path,
-        inspect_groups: bool,
+        pyproject: &'a PyProjectToml,
+        root: &'a Path,
         builds: bool,
-    ) -> Result<Self, Error> {
-        // Extra-scoped sources cannot match a dependency group. Don't require
-        // unrelated groups to resolve just to edit an extra with `--frozen`.
-        let groups = if inspect_groups {
-            FlatDependencyGroups::from_pyproject_toml(root, pyproject)
-                .map_err(Box::new)?
-                .into_iter()
-                .collect()
-        } else {
-            BTreeMap::new()
-        };
+    ) -> Self {
         let build_system = document.get("build-system");
         // An external backend can request additional dependencies via PEP 517 hooks.
         // Don't invoke a member's backend to decide whether to drop an inherited source.
@@ -1871,43 +1844,67 @@ impl SourceUses {
                 })
                 .map(|metadata| metadata.requires_dist)
         };
-        Ok(Self {
+        Self {
+            root,
+            pyproject,
             requirements,
             dynamic_dependencies,
             dynamic_build_dependencies,
-            groups,
+            groups: None,
             additional,
-        })
+        }
     }
 
     /// At the root, scope validation requires a matching declaration regardless of markers.
     /// For members, consider only requirements whose markers overlap the source marker.
-    fn uses(&self, name: &PackageName, source: &Source, marker: Option<MarkerTree>) -> bool {
+    fn uses(
+        &mut self,
+        name: &PackageName,
+        source: &Source,
+        marker: Option<MarkerTree>,
+    ) -> Result<bool, Error> {
         if marker.is_some_and(MarkerTree::is_false) {
-            return false;
+            return Ok(false);
         }
         let applies = |req: &Requirement<VerbatimParsedUrl>| {
             &req.name == name && marker.is_none_or(|marker| !marker.is_disjoint(req.marker))
         };
-        let in_group = |group: &FlatDependencyGroup| group.requirements.iter().any(applies);
-        if let Some(group) = source.group() {
-            return self.groups.get(group).is_some_and(in_group);
-        }
-        if source.extra().is_none()
-            && (self.dynamic_dependencies
+        if source.group().is_none() {
+            let required = self.requirements.as_ref().is_none_or(|requirements| {
+                requirements.iter().any(|req| {
+                    applies(req)
+                        && source.extra().is_none_or(|extra| {
+                            req.marker.top_level_extra_name().as_deref() == Some(extra)
+                        })
+                })
+            });
+            if required || source.extra().is_some() {
+                return Ok(required);
+            }
+            if self.dynamic_dependencies
                 || self.dynamic_build_dependencies
                 || self.additional.iter().any(applies)
-                || self.groups.values().any(in_group))
-        {
-            return true;
+            {
+                return Ok(true);
+            }
         }
-        self.requirements.as_ref().is_none_or(|requirements| {
-            requirements.iter().any(|req| {
-                applies(req)
-                    && source.extra().is_none_or(|extra| {
-                        req.marker.top_level_extra_name().as_deref() == Some(extra)
-                    })
-            })
+
+        // Only resolve groups when they could decide whether to keep this source.
+        // A frozen edit need not validate unrelated groups.
+        let groups = if let Some(groups) = &self.groups {
+            groups
+        } else {
+            self.groups.insert(
+                FlatDependencyGroups::from_pyproject_toml(self.root, self.pyproject)
+                    .map_err(Box::new)?
+                    .into_iter()
+                    .collect(),
+            )
+        };
+        let in_group = |group: &FlatDependencyGroup| group.requirements.iter().any(applies);
+        Ok(match source.group() {
+            Some(group) => groups.get(group).is_some_and(in_group),
+            None => groups.values().any(in_group),
         })
     }
 }

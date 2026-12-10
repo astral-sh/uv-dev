@@ -4402,6 +4402,35 @@ fn remove_scoped_source_inherited_by_member() -> Result<()> {
     Ok(())
 }
 
+/// A surviving root dependency keeps its source even if an unrelated group is invalid.
+#[test]
+fn remove_frozen_source_used_by_root() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let root = indoc! {r#"
+        [project]
+        name = "root"
+        version = "0.1.0"
+        dependencies = ["ok"]
+
+        [dependency-groups]
+        dev = ["ok"]
+        broken = [{ include-group = "missing" }]
+
+        [tool.uv.workspace]
+        members = []
+
+        [tool.uv.sources]
+        ok = { path = "local" }
+    "#};
+    context.temp_dir.child("pyproject.toml").write_str(root)?;
+    uv_snapshot!(context.filters(), context.remove().args(["--dev", "--frozen", "ok"]), @"exit_code: 0 (success)");
+    assert_eq!(
+        context.read("pyproject.toml"),
+        root.replace("dev = [\"ok\"]", "dev = []")
+    );
+    Ok(())
+}
+
 /// A frozen edit need not resolve groups in a member that overrides the root source.
 #[test]
 fn remove_frozen_source_overridden_by_member() -> Result<()> {
