@@ -1,11 +1,12 @@
 use std::env;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use http::header::USER_AGENT;
 use http::{Extensions, HeaderValue};
 use reqwest::{Request, Response};
 use reqwest_middleware::{Middleware, Next};
 use serde::Serialize;
+use tokio::sync::OnceCell;
 use tracing::instrument;
 
 use uv_cache::Cache;
@@ -182,7 +183,7 @@ pub(crate) struct LineHaulMiddleware {
     linehaul: LineHaul,
     rustc_version: Arc<RustcVersion>,
     cache: Cache,
-    user_agent: OnceLock<Option<HeaderValue>>,
+    user_agent: OnceCell<Option<HeaderValue>>,
 }
 
 impl LineHaulMiddleware {
@@ -191,17 +192,17 @@ impl LineHaulMiddleware {
             linehaul,
             rustc_version,
             cache,
-            user_agent: OnceLock::new(),
+            user_agent: OnceCell::new(),
         }
     }
 
     async fn user_agent(&self) -> Option<&HeaderValue> {
-        if let Some(header) = self.user_agent.get() {
-            return header.as_ref();
-        }
-        let version = self.rustc_version.get(&self.cache).await?;
         self.user_agent
-            .get_or_init(|| HeaderValue::from_str(&self.linehaul.user_agent(Some(&version))).ok())
+            .get_or_init(|| async {
+                let version = self.rustc_version.get(&self.cache).await?;
+                HeaderValue::from_str(&self.linehaul.user_agent(Some(version))).ok()
+            })
+            .await
             .as_ref()
     }
 }

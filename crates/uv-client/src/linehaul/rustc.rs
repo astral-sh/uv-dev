@@ -1,14 +1,11 @@
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, OnceLock};
 use std::time::{Duration, UNIX_EPOCH};
 
-use futures::FutureExt;
-use futures::future::Shared;
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
-use tokio::sync::oneshot;
+use tokio::sync::OnceCell;
 use tokio::time::{Instant, timeout_at};
 
 use uv_cache::{Cache, CacheBucket, CacheEntry};
@@ -16,80 +13,90 @@ use uv_cache_key::cache_digest;
 use uv_fs::which::is_executable;
 use uv_static::EnvVars;
 
-/// A locked install may only make one request. Give even a cold lookup time to
-/// finish, but don't wait for a slow compiler on every request or retry.
-const REQUEST_BUDGET: Duration = Duration::from_millis(100);
-/// Allow a slow result to populate the cache for later requests, up to pip's limit.
+/// PATH entries can be on network mounts. Limit the wait for a cache hit or
+/// a running compiler, even on systems without Rust.
+const LOOKUP_TIMEOUT: Duration = Duration::from_millis(100);
+/// Match pip's 500 ms limit, including the time already spent on lookup.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
+const TIMEOUT_MARKER: &str = "timeout";
 
 /// Registry clients built from the same base client builder share one lookup.
 #[derive(Debug, Default)]
-pub(crate) struct RustcVersion(OnceLock<Lookup>);
-
-#[derive(Debug)]
-struct Lookup {
-    deadline: Instant,
-    result: Shared<oneshot::Receiver<Arc<str>>>,
-}
+pub(crate) struct RustcVersion(OnceCell<Option<String>>);
 
 impl RustcVersion {
-    pub(super) async fn get(&self, cache: &Cache) -> Option<Arc<str>> {
-        self.0
-            .get_or_init(|| Lookup::start(cache.clone()))
-            .get()
-            .await
+    pub(super) async fn get(&self, cache: &Cache) -> Option<&str> {
+        self.0.get_or_init(|| discover(cache)).await.as_deref()
     }
 }
 
-impl Lookup {
-    async fn get(&self) -> Option<Arc<str>> {
-        if let Some(result) = self.result.peek() {
-            return result.clone().ok();
-        }
-        if Instant::now() >= self.deadline {
-            return self.result.clone().now_or_never()?.ok();
-        }
-        timeout_at(self.deadline, self.result.clone())
-            .await
-            .ok()?
-            .ok()
-    }
+enum Lookup {
+    Cached(String),
+    TimedOut,
+    Started(Child, Option<CacheEntry>),
+}
 
-    fn start(cache: Cache) -> Self {
-        let start = Instant::now();
-        let (sender, receiver) = oneshot::channel();
-        // PATH entries may be network mounts. Keep both lookup and process
-        // creation off the single-threaded executor.
-        tokio::task::spawn_blocking(move || {
-            let _ = discover(cache, sender, start + PROBE_TIMEOUT);
+async fn discover(cache: &Cache) -> Option<String> {
+    let start = Instant::now();
+    let deadline = start + LOOKUP_TIMEOUT;
+    let worker = tokio::task::spawn_blocking({
+        let cache = cache.clone();
+        move || lookup(&cache, deadline)
+    });
+    let Ok(Ok(Some(lookup))) = timeout_at(deadline, worker).await else {
+        return None;
+    };
+    let (mut child, entry) = match lookup {
+        Lookup::Cached(version) => return Some(version),
+        Lookup::TimedOut => return None,
+        Lookup::Started(child, entry) => (child, entry),
+    };
+
+    let result = timeout_at(start + PROBE_TIMEOUT, query(&mut child)).await;
+    if let Ok(None) | Err(_) = &result {
+        // Reaping a stuck child can outlive the request deadline.
+        tokio::spawn(async move {
+            let _ = child.kill().await;
         });
-        Self {
-            deadline: start + REQUEST_BUDGET,
-            result: receiver.shared(),
-        }
     }
+    let version = match result {
+        Ok(Some(version)) => Some(version),
+        Ok(None) => return None,
+        Err(_) => None,
+    };
+    if let Some(entry) = entry {
+        let cache = cache.clone();
+        let contents = version.clone().unwrap_or_else(|| TIMEOUT_MARKER.to_owned());
+        tokio::task::spawn_blocking(move || {
+            // Hold the shared cache lock until the atomic write completes.
+            let _cache = cache;
+            if fs_err::create_dir_all(entry.dir()).is_ok() {
+                let _ = uv_fs::write_atomic_sync(entry.path(), contents);
+            }
+        });
+    }
+    version
 }
 
-fn discover(cache: Cache, sender: oneshot::Sender<Arc<str>>, deadline: Instant) -> Option<()> {
+fn lookup(cache: &Cache, deadline: Instant) -> Option<Lookup> {
     let executable = format!("rustc{}", env::consts::EXE_SUFFIX);
     let rustc = env::split_paths(&env::var_os(EnvVars::PATH)?)
         .filter(|dir| dir.is_absolute())
         .map(|dir| dir.join(&executable))
         .find(|path| is_executable(path))?;
-    let entry = cache_entry(&cache, &rustc);
+    let entry = cache_entry(cache, &rustc);
     if let Some(entry) = &entry
-        && let Some(version) = cached_version(entry.path())
+        && let Some(cached) = cached_version(entry.path())
     {
-        return sender.send(version.into()).ok();
+        return Some(cached);
     }
-
     if Instant::now() >= deadline {
         return None;
     }
 
     // Run from the compiler's directory to avoid selecting a project-local toolchain.
     // Disable auto-installation even for the default toolchain.
-    let mut child = Command::new(&rustc)
+    let child = Command::new(&rustc)
         .arg("--version")
         .current_dir(rustc.parent()?)
         .env(EnvVars::RUSTUP_AUTO_INSTALL, "0")
@@ -99,31 +106,13 @@ fn discover(cache: Cache, sender: oneshot::Sender<Arc<str>>, deadline: Instant) 
         .kill_on_drop(true)
         .spawn()
         .ok()?;
-
-    tokio::spawn(async move {
-        let Ok(Some(version)) = timeout_at(deadline, query(&mut child)).await else {
-            // A timeout or oversized output can leave the child running. Reap it
-            // here, with kill_on_drop as a fallback on runtime shutdown.
-            let _ = child.kill().await;
-            return;
-        };
-        let _ = sender.send(Arc::from(version.as_str()));
-        if let Some(entry) = entry
-            && !cache.is_temporary()
-        {
-            tokio::task::spawn_blocking(move || {
-                // Hold the shared cache lock until the atomic write completes.
-                let _cache = cache;
-                if fs_err::create_dir_all(entry.dir()).is_ok() {
-                    let _ = uv_fs::write_atomic_sync(entry.path(), version);
-                }
-            });
-        }
-    });
-    Some(())
+    Some(Lookup::Started(child, entry))
 }
 
 fn cache_entry(cache: &Cache, rustc: &Path) -> Option<CacheEntry> {
+    if cache.is_temporary() {
+        return None;
+    }
     let modified = fs_err::metadata(rustc).ok()?.modified().ok()?;
     let key = cache_digest(&(
         rustc,
@@ -134,18 +123,19 @@ fn cache_entry(cache: &Cache, rustc: &Path) -> Option<CacheEntry> {
     Some(cache.entry(CacheBucket::Linehaul, "rustc", key))
 }
 
-fn cached_version(path: &Path) -> Option<String> {
+fn cached_version(path: &Path) -> Option<Lookup> {
     let metadata = fs_err::metadata(path).ok()?;
-    let modified = metadata.modified().ok()?;
+    let age = metadata.modified().ok()?.elapsed().ok()?;
     // A shim like rustup can change the selected compiler without changing itself.
-    if modified.elapsed().ok()? >= Duration::from_hours(24)
-        || !metadata.is_file()
-        || metadata.len() > 64
-    {
+    if age >= Duration::from_hours(24) || !metadata.is_file() || metadata.len() > 64 {
         return None;
     }
     let version = fs_err::read_to_string(path).ok()?;
-    is_version(&version).then_some(version)
+    // A hung wrapper should not delay every command while it is broken.
+    if version == TIMEOUT_MARKER && age < Duration::from_secs(60) {
+        return Some(Lookup::TimedOut);
+    }
+    is_version(&version).then_some(Lookup::Cached(version))
 }
 
 async fn query(child: &mut Child) -> Option<String> {
@@ -186,30 +176,27 @@ fn is_version(version: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
     use std::time::{Duration, SystemTime};
 
     use anyhow::Result;
-    use futures::FutureExt;
-    use tokio::sync::oneshot;
-    use tokio::time::Instant;
 
     use uv_cache::Cache;
     use uv_static::EnvVars;
 
-    use super::{Lookup, cache_entry, cached_version, parse_version};
+    use super::{Lookup, TIMEOUT_MARKER, cache_entry, cached_version, parse_version};
 
-    #[tokio::test]
-    async fn late_result_is_available_without_waiting_again() {
-        let (sender, receiver) = oneshot::channel();
-        let lookup = Lookup {
-            deadline: Instant::now(),
-            result: receiver.shared(),
-        };
-        assert_eq!(lookup.get().now_or_never(), Some(None));
-
-        sender.send(Arc::from("1.88.0")).expect("receiver is live");
-        assert_eq!(lookup.get().await.as_deref(), Some("1.88.0"));
+    #[test]
+    fn retry_timed_out_compiler_after_one_minute() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("rustc");
+        fs_err::write(&path, TIMEOUT_MARKER)?;
+        let file = fs_err::OpenOptions::new().write(true).open(&path)?;
+        let now = SystemTime::now();
+        file.set_modified(now - Duration::from_secs(10))?;
+        assert!(matches!(cached_version(&path), Some(Lookup::TimedOut)));
+        file.set_modified(now - Duration::from_secs(61))?;
+        assert!(cached_version(&path).is_none());
+        Ok(())
     }
 
     #[test]
@@ -230,7 +217,8 @@ mod tests {
 
     #[test]
     fn rustc_cache_freshness() -> Result<()> {
-        let cache = Cache::temp()?;
+        let root = tempfile::tempdir()?;
+        let cache = Cache::from_path(root.path());
         let rustc = cache.root().join("rustc");
         let now = SystemTime::now();
         let compiler = fs_err::File::create(&rustc)?;
@@ -240,7 +228,9 @@ mod tests {
         fs_err::write(&entry, "1.88.0")?;
         let cached = fs_err::OpenOptions::new().write(true).open(entry.path())?;
         cached.set_modified(now - Duration::from_hours(1))?;
-        assert_eq!(cached_version(entry.path()).as_deref(), Some("1.88.0"));
+        assert!(
+            matches!(cached_version(entry.path()), Some(Lookup::Cached(version)) if version == "1.88.0")
+        );
 
         let stable = temp_env::with_var(EnvVars::RUSTUP_TOOLCHAIN, Some("stable"), || {
             cache_entry(&cache, &rustc).expect("compiler has a timestamp")
@@ -256,7 +246,7 @@ mod tests {
         assert_ne!(replaced.path(), entry.path());
 
         cached.set_modified(now - Duration::from_hours(25))?;
-        assert_eq!(cached_version(entry.path()), None);
+        assert!(cached_version(entry.path()).is_none());
         Ok(())
     }
 }
