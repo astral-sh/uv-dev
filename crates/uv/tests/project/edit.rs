@@ -4459,7 +4459,7 @@ fn remove_source_inherited_by_member_extra() -> Result<()> {
     Ok(())
 }
 
-/// Removing a root requirement leaves the member's own group source in place.
+/// Removing `ok` from the root's `dev` group keeps the source inherited by the member's `cli` group.
 #[test]
 fn remove_source_inherited_by_member_group() -> Result<()> {
     let context = uv_test::test_context!("3.12");
