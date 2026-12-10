@@ -1,0 +1,43 @@
+name: Test release artifacts
+
+on:
+  workflow_call:
+    inputs:
+      sdists-tested:
+        description: Whether the source distributions already passed their smoke tests.
+        type: boolean
+        default: false
+      assembled-artifacts:
+        description: JSON outputs from release assembly. Omit to test build artifacts.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  ACTIONS_CACHE_MODE: none
+  PACKAGE_NAME: uv
+  MODULE_NAME: uv
+  PYTHON_VERSION: "3.11"
+  UV_LOCKED: 1
+
+jobs:
+  # Releases check source distributions after assembly. CI can check the
+  # same archives while the platform builds are still running.
+  sdist:
+    if: ${{ !inputs.sdists-tested }}
+    uses: $/.github/workflows/test-sdists.yml
+
+  check:
+    if: always()
+    needs: sdist
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify the early result and ensure no duplicate test ran
+        env:
+          TESTED: ${{ inputs.sdists-tested }}
+          LATE: ${{ needs.sdist.result }}
+        run: |
+          test "$TESTED" = true
+          test "$LATE" = skipped

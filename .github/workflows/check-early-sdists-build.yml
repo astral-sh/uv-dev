@@ -1,0 +1,114 @@
+name: Build and test source distributions
+
+on:
+  workflow_call:
+    outputs:
+      sdist-test-result:
+        description: Result of testing source distributions during the build.
+        value: ${{ jobs.test-sdists.result }}
+    inputs:
+      test-sdists:
+        description: Test source distributions as soon as both archives are available.
+        type: boolean
+        default: false
+      plan:
+        required: false
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ACTIONS_CACHE_MODE: none
+  # Build the AWS-LC version pinned in Cargo.lock, not a system installation.
+  AWS_LC_SYS_USE_SYSTEM: "0"
+  PACKAGE_NAME: uv
+  MODULE_NAME: uv
+  PYTHON_VERSION: "3.11"
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+  CARGO_TERM_COLOR: always
+  RUSTUP_MAX_RETRIES: 10
+  UV_LOCKED: 1
+
+permissions:
+  contents: read
+
+jobs:
+  sdist-uv:
+    name: "uv sdist"
+    runs-on: depot-ubuntu-24.04-4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          cache: ""
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: "Prep README.md"
+        run: python scripts/transform_readme.py --target pypi
+      - name: "Check Cargo.lock"
+        # `maturin sdist` resolves the workspace without --locked.
+        run: cargo metadata --locked --format-version 1 > /dev/null
+      - name: "Build sdist"
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          sccache: false
+          maturin-version: v1.16.0
+          command: sdist
+          args: --out dist
+      - name: "Fix Cargo.lock in sdist"
+        run: |
+          # Ensure maturin did not update the workspace Cargo.lock.
+          git diff --exit-code -- Cargo.lock
+          python scripts/repair-sdist-cargo-lock.py dist/${PACKAGE_NAME}-*.tar.gz
+      - name: "Upload sdist"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-sdist-uv
+          path: dist
+
+  sdist-uv-build:
+    name: "uv-build sdist"
+    runs-on: depot-ubuntu-24.04-4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          cache: ""
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: "Prep README.md"
+        run: python scripts/transform_readme.py --target pypi
+      - name: "Check Cargo.lock"
+        # `maturin sdist` resolves the workspace without --locked.
+        run: cargo metadata --locked --format-version 1 > /dev/null
+      - name: "Build sdist"
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          sccache: false
+          maturin-version: v1.16.0
+          command: sdist
+          args: --out crates/uv-build/dist -m crates/uv-build/Cargo.toml
+      - name: "Fix Cargo.lock in sdist"
+        run: |
+          # Ensure maturin did not update the workspace Cargo.lock.
+          git diff --exit-code -- Cargo.lock
+          python scripts/repair-sdist-cargo-lock.py crates/uv-build/dist/${PACKAGE_NAME}_build-*.tar.gz
+      - name: "Upload sdist"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-sdist-uv_build
+          path: crates/uv-build/dist
+
+  test-sdists:
+    if: ${{ inputs.test-sdists }}
+    needs: [sdist-uv, sdist-uv-build]
+    uses: $/.github/workflows/test-sdists.yml

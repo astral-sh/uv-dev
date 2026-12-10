@@ -1,0 +1,22 @@
+name: Check early source distribution tests
+
+on:
+  push:
+    branches: [zaniebot/test-speed-sdists-20261209]
+
+permissions:
+  contents: read
+
+jobs:
+  build-release-artifacts:
+    if: ${{ github.repository == 'astral-sh/uv-dev' }}
+    cache-mode: none
+    uses: $/.github/workflows/check-early-sdists-build.yml
+    with:
+      test-sdists: true
+
+  test-release-artifacts:
+    needs: build-release-artifacts
+    uses: $/.github/workflows/check-early-sdists-result.yml
+    with:
+      sdists-tested: ${{ needs.build-release-artifacts.outputs.sdist-test-result == 'success' }}
