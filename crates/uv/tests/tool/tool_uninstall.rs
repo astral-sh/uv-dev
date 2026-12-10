@@ -283,6 +283,7 @@ fn tool_uninstall_windows_bin_layout() -> Result<()> {
     let tool = context.temp_dir.child("tools/original");
     fs_err::rename(tool.join("Scripts"), tool.join("bin"))?;
     fs_err::remove_file(tool.join("bin/python.exe"))?;
+    fs_err::create_dir(tool.join("Scripts"))?;
     uv_snapshot!(context.filters(), context.tool_uninstall().arg("original"), @"
     exit_code: 0 (success)
     ----- stderr -----

@@ -6,20 +6,18 @@ use uv_tool::{Error, InstalledTools};
 
 use crate::launcher::owns_executable;
 
-/// Some Windows interpreters create virtual environments with a POSIX layout.
-pub(super) fn scripts_directory(tool_dir: &Path) -> PathBuf {
-    #[cfg(windows)]
-    {
-        let scripts = tool_dir.join("Scripts");
-        // A partially removed environment can retain its scripts without an interpreter.
-        if scripts.is_dir()
-            && !uv_python_interpreter::virtualenv_python_executable(tool_dir)
-                .ends_with("bin/python.exe")
-        {
-            return scripts;
-        }
+/// If the interpreter is missing, the directory names alone cannot distinguish
+/// a Windows virtual environment from one with a POSIX layout.
+#[cfg(windows)]
+pub(super) fn scripts_directories(tool_dir: &Path) -> Vec<PathBuf> {
+    let python = uv_python_interpreter::virtualenv_python_executable(tool_dir);
+    if python.ends_with("bin/python.exe") {
+        vec![tool_dir.join("bin")]
+    } else if python.is_file() {
+        vec![tool_dir.join("Scripts")]
+    } else {
+        vec![tool_dir.join("bin"), tool_dir.join("Scripts")]
     }
-    tool_dir.join("bin")
 }
 
 /// Compare directory entries, without equating distinct symlinks to the same script.

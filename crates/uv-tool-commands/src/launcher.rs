@@ -5,7 +5,6 @@ use std::path::Path;
 
 #[cfg(unix)]
 use crate::ownership::same_destination;
-use crate::ownership::scripts_directory;
 
 /// Return whether the launcher matches an installed script in this environment.
 /// On Windows, callers must also rule out a claim from another tool's receipt.
@@ -30,7 +29,7 @@ pub(super) fn owns_executable(tool_dir: &Path, path: &Path) -> io::Result<bool> 
         // The script can be missing after an upgrade. Compare environment directories
         // to recognize aliases and `..` in `UV_TOOL_DIR`, but never walk past a `..` that
         // could have taken the script outside the tool's `bin` directory.
-        let bin = scripts_directory(tool_dir);
+        let bin = tool_dir.join("bin");
         Ok(source
             .ancestors()
             .skip(1)
@@ -43,13 +42,13 @@ pub(super) fn owns_executable(tool_dir: &Path, path: &Path) -> io::Result<bool> 
         if !metadata.is_file() {
             return Ok(false);
         }
-        let mut directories = vec![scripts_directory(tool_dir)];
+        let mut directories = crate::ownership::scripts_directories(tool_dir);
         while let Some(directory) = directories.pop() {
             let source = directory.join(filename);
             if source.is_file() && files_match(&source, path, metadata.len())? {
                 return Ok(true);
             }
-            // A data file may be installed in a subdirectory of `Scripts`.
+            // A data file may be installed below `Scripts` or `bin`.
             if directory.is_dir() {
                 for entry in fs_err::read_dir(directory)? {
                     let entry = entry?;
