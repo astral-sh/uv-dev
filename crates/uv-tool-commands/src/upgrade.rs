@@ -4,7 +4,6 @@ use anyhow::{Context, Result};
 use owo_colors::OwoColorize;
 use std::collections::BTreeMap;
 use std::fmt::Write;
-use std::str::FromStr;
 use tracing::debug;
 
 use uv_cache::Cache;
@@ -375,15 +374,9 @@ async fn upgrade_tool(
     let requested_interpreter =
         interpreter.filter(|interpreter| !environment.environment().uses(interpreter));
     let tool_dir = installed_tools.tool_dir(name);
-    let entrypoints: Vec<_> = existing_tool_receipt
-        .entrypoints()
-        .iter()
-        .filter_map(|entry| PackageName::from_str(entry.from.as_ref()?).ok())
-        .collect();
-
     let mut executables = ToolExecutables::new(
         name,
-        &entrypoints,
+        existing_tool_receipt.executable_packages(),
         installed_tools,
         Some(&existing_tool_receipt),
         ToolAction::Upgrade,

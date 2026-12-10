@@ -2691,6 +2691,13 @@ fn tool_upgrade_dependency_executables() -> Result<()> {
         .assert()
         .success();
 
+    // Older receipts recorded providers only on their individual entrypoints.
+    let receipt = context.read("tools/simple-launcher/uv-receipt.toml");
+    context
+        .temp_dir
+        .child("tools/simple-launcher/uv-receipt.toml")
+        .write_str(&receipt.replace("executable-packages = [\"extra\"]\n", ""))?;
+
     let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"2.0".parse()?)
         .files(&[("extra-2.0.data/scripts/new", "new script")])
         .build();
@@ -2755,7 +2762,65 @@ fn tool_upgrade_dependency_executables_reinstalled() -> Result<()> {
     Ok(())
 }
 
-/// A release without commands would erase the provider from the receipt.
+/// A provider's marker, including one from an override, can stop matching
+/// when the tool changes interpreters.
+#[test]
+fn tool_upgrade_dependency_executables_marker() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&["3.12", "3.13"])
+        .with_filtered_exe_suffix()
+        .with_tool_dirs();
+    let wheels = context.temp_dir.child("wheels");
+    let bin = context.temp_dir.child("bin");
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"1.0".parse()?)
+        .files(&[("extra-1.0.data/scripts/fmt", "extra command")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"plugin".parse()?, &"1.0".parse()?).build();
+    wheels.child(filename).write_binary(&wheel)?;
+    context
+        .temp_dir
+        .child("overrides.txt")
+        .write_str("plugin; python_version < '3.13'\n")?;
+    context
+        .tool_install()
+        .args(["--no-index", "--find-links", "wheels", "--find-links"])
+        .arg(context.workspace_root.join("test/links"))
+        .args([
+            "--with-executables-from",
+            "extra; python_version < '3.13'",
+            "--with-executables-from",
+            "plugin",
+            "--overrides",
+            "overrides.txt",
+            "--python",
+            "3.12",
+            "simple-launcher",
+        ])
+        .assert()
+        .success();
+    bin.child("fmt").assert("extra command");
+
+    uv_snapshot!(context.filters(), context.tool_upgrade()
+        .args(["simple-launcher", "--python", "3.13"]).env(EnvVars::PATH, bin.as_os_str()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + simple-launcher==0.1.0
+    Installed 1 executable: simple_launcher
+    Upgraded tool environment for `simple-launcher` to Python 3.13
+    ");
+    uv_test::assert_path_missing(bin.child("fmt"));
+    context
+        .tool_upgrade()
+        .args(["simple-launcher", "--python", "3.12"])
+        .assert()
+        .success();
+    bin.child("fmt").assert("extra command");
+    Ok(())
+}
+
+/// Keep the requested provider even when an intermediate release has no commands.
 #[test]
 fn tool_upgrade_dependency_executables_restored() -> Result<()> {
     let context = uv_test::test_context!("3.12")
@@ -2783,15 +2848,8 @@ fn tool_upgrade_dependency_executables_restored() -> Result<()> {
         .env(EnvVars::PATH, bin.as_os_str());
     let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"2.0".parse()?).build();
     wheels.child(filename).write_binary(&wheel)?;
-    uv_snapshot!(context.filters(), &mut upgrade, @"
-    exit_code: 2 (failure)
-    ----- stderr -----
-    error: Failed to upgrade simple-launcher
-      cause: No executables are provided by package `extra`
-
-    hint: Use `--with extra` to include `extra` as a dependency without installing its executables
-    ");
-    bin.child("fmt").assert("old script");
+    upgrade.assert().success();
+    uv_test::assert_path_missing(bin.child("fmt"));
 
     let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"3.0".parse()?)
         .files(&[("extra-3.0.data/scripts/fmt", "new script")])
@@ -2801,7 +2859,7 @@ fn tool_upgrade_dependency_executables_restored() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Modified simple-launcher environment
-     - extra==1.0
+     - extra==2.0
      + extra==3.0
     Installed 1 executable from `extra`: fmt
     Installed 1 executable: simple_launcher

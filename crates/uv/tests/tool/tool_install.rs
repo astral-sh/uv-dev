@@ -5528,6 +5528,7 @@ fn tool_install_with_executables_from() -> Result<()> {
             { name = "dependency-tool" },
             { name = "extra-tool" },
         ]
+        executable-packages = ["dependency-tool", "extra-tool"]
         entrypoints = [
             { name = "dep-one", install-path = "[TEMP_DIR]/bin/dep-one", from = "dependency-tool" },
             { name = "dep-two", install-path = "[TEMP_DIR]/bin/dep-two", from = "dependency-tool" },
@@ -5582,6 +5583,76 @@ fn tool_install_sdist_entry_point() -> Result<()> {
     Hello from scenario-tool!
     ");
 
+    Ok(())
+}
+
+/// Switching between `--with` and `--with-executables-from` changes the requested
+/// commands even when all the same packages are installed.
+#[test]
+fn tool_install_switch_executable_provider() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheels = context.temp_dir.child("wheels");
+    let bin = context.temp_dir.child("bin");
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"1.0".parse()?).build();
+    wheels.child(filename).write_binary(&wheel)?;
+    context
+        .tool_install()
+        .args(["--no-index", "--find-links", "wheels", "--find-links"])
+        .arg(context.workspace_root.join("test/links"))
+        .args([
+            "--python",
+            "3.12",
+            "--with-executables-from",
+            "extra",
+            "simple-launcher",
+        ])
+        .assert()
+        .success();
+    assert!(
+        context
+            .read("tools/simple-launcher/uv-receipt.toml")
+            .contains(r#"python = "3.12""#)
+    );
+    context
+        .tool_install()
+        .args(["--no-index", "--find-links", "wheels", "--find-links"])
+        .arg(context.workspace_root.join("test/links"))
+        .args(["--with", "extra", "simple-launcher"])
+        .assert()
+        .success();
+    assert!(
+        context
+            .read("tools/simple-launcher/uv-receipt.toml")
+            .contains(r#"python = "3.12""#)
+    );
+
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"2.0".parse()?)
+        .files(&[("extra-2.0.data/scripts/fmt", "new command")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    uv_snapshot!(context.filters(), context.tool_upgrade().arg("simple-launcher"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Modified simple-launcher environment
+     - extra==1.0
+     + extra==2.0
+    ");
+    uv_test::assert_path_missing(bin.child("fmt"));
+
+    context
+        .tool_install()
+        .args(["--no-index", "--find-links", "wheels", "--find-links"])
+        .arg(context.workspace_root.join("test/links"))
+        .args(["--with-executables-from", "extra", "simple-launcher"])
+        .env(EnvVars::UV_PREVIEW_FEATURES, "tool-install-locks")
+        .assert()
+        .success();
+    assert!(
+        context
+            .read("tools/simple-launcher/uv-receipt.toml")
+            .contains(r#"python = "3.12""#)
+    );
+    bin.child("fmt").assert("new command");
     Ok(())
 }
 

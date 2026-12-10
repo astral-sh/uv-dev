@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fmt::{self, Display, Formatter};
 use std::path::PathBuf;
 
@@ -8,6 +9,7 @@ use uv_configuration::ExcludeDependency;
 use uv_distribution_types::{NameRequirementSpecification, Requirement};
 use uv_fs::{PortablePath, Simplified};
 use uv_macros::DeserializeUntagged;
+use uv_normalize::PackageName;
 use uv_pypi_types::VerbatimParsedUrl;
 use uv_python_types::PythonRequest;
 use uv_settings::{ToolOptions, ToolOptionsWire};
@@ -31,6 +33,8 @@ pub struct Tool {
     build_constraints: Vec<NameRequirementSpecification>,
     /// The Python requested by the user during installation.
     python: Option<PythonRequest>,
+    /// Dependencies whose commands the user requested via `--with-executables-from`.
+    executable_packages: Vec<PackageName>,
     /// A mapping of entry point names to their metadata.
     entrypoints: Vec<ToolEntrypoint>,
     /// The [`ToolOptions`] used to install this tool.
@@ -51,6 +55,7 @@ struct ToolWire {
     #[serde(default)]
     build_constraint_dependencies: Vec<NameRequirementSpecification>,
     python: Option<PythonRequest>,
+    executable_packages: Option<Vec<PackageName>>,
     entrypoints: Vec<ToolEntrypoint>,
     #[serde(default)]
     options: ToolOptionsWire,
@@ -80,6 +85,7 @@ impl From<Tool> for ToolWire {
             excludes: tool.excludes,
             build_constraint_dependencies: tool.build_constraints,
             python: tool.python,
+            executable_packages: Some(tool.executable_packages),
             entrypoints: tool.entrypoints,
             options: tool.options.into(),
         }
@@ -90,20 +96,33 @@ impl TryFrom<ToolWire> for Tool {
     type Error = serde::de::value::Error;
 
     fn try_from(tool: ToolWire) -> Result<Self, Self::Error> {
-        Ok(Self {
-            requirements: tool
-                .requirements
+        let requirements: Vec<_> = tool
+            .requirements
+            .into_iter()
+            .map(|req| match req {
+                RequirementWire::Requirement(requirements) => requirements,
+                RequirementWire::Deprecated(requirement) => Requirement::from(requirement),
+            })
+            .collect();
+        // Older receipts identify the providers only on individual entrypoints.
+        let executable_packages = tool.executable_packages.unwrap_or_else(|| {
+            let root = requirements.first().map(|req| &req.name);
+            tool.entrypoints
+                .iter()
+                .filter_map(|entry| entry.from.as_ref()?.parse::<PackageName>().ok())
+                .filter(|name| Some(name) != root)
+                .collect::<BTreeSet<_>>()
                 .into_iter()
-                .map(|req| match req {
-                    RequirementWire::Requirement(requirements) => requirements,
-                    RequirementWire::Deprecated(requirement) => Requirement::from(requirement),
-                })
-                .collect(),
+                .collect()
+        });
+        Ok(Self {
+            requirements,
             constraints: tool.constraints,
             overrides: tool.overrides,
             excludes: tool.excludes,
             build_constraints: tool.build_constraint_dependencies,
             python: tool.python,
+            executable_packages,
             entrypoints: tool.entrypoints,
             options: tool.options.into(),
         })
@@ -180,6 +199,7 @@ impl Tool {
         excludes: Vec<ExcludeDependency>,
         build_constraints: Vec<NameRequirementSpecification>,
         python: Option<PythonRequest>,
+        executable_packages: Vec<PackageName>,
         entrypoints: impl IntoIterator<Item = ToolEntrypoint>,
         options: ToolOptions,
     ) -> Self {
@@ -192,6 +212,7 @@ impl Tool {
             excludes,
             build_constraints,
             python,
+            executable_packages,
             entrypoints,
             options,
         }
@@ -327,6 +348,15 @@ impl Tool {
             );
         }
 
+        if !self.executable_packages.is_empty() {
+            table.insert(
+                "executable-packages",
+                value(Array::from_iter(
+                    self.executable_packages.iter().map(PackageName::as_str),
+                )),
+            );
+        }
+
         table.insert("entrypoints", {
             let entrypoints = each_element_on_its_line_array(
                 self.entrypoints
@@ -355,6 +385,10 @@ impl Tool {
 
     pub fn entrypoints(&self) -> &[ToolEntrypoint] {
         &self.entrypoints
+    }
+
+    pub fn executable_packages(&self) -> &[PackageName] {
+        &self.executable_packages
     }
 
     pub fn requirements(&self) -> &[Requirement] {
