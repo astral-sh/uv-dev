@@ -5,7 +5,6 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
-use tokio::sync::OnceCell;
 use tokio::time::{Instant, timeout_at};
 
 use uv_cache::{Cache, CacheBucket, CacheEntry};
@@ -20,23 +19,13 @@ const LOOKUP_TIMEOUT: Duration = Duration::from_millis(100);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 const TIMEOUT_MARKER: &str = "timeout";
 
-/// Registry clients built from the same base client builder share one lookup.
-#[derive(Debug, Default)]
-pub(crate) struct RustcVersion(OnceCell<Option<String>>);
-
-impl RustcVersion {
-    pub(super) async fn get(&self, cache: &Cache) -> Option<&str> {
-        self.0.get_or_init(|| discover(cache)).await.as_deref()
-    }
-}
-
 enum Lookup {
     Cached(String),
     TimedOut,
     Started(Box<Child>, Option<CacheEntry>),
 }
 
-async fn discover(cache: &Cache) -> Option<String> {
+pub(super) async fn version(cache: &Cache) -> Option<String> {
     let start = Instant::now();
     let deadline = start + LOOKUP_TIMEOUT;
     let worker = tokio::task::spawn_blocking({
@@ -46,20 +35,14 @@ async fn discover(cache: &Cache) -> Option<String> {
     let Ok(Ok(Some(lookup))) = timeout_at(deadline, worker).await else {
         return None;
     };
-    let (mut child, entry) = match lookup {
+    let (child, entry) = match lookup {
         Lookup::Cached(version) => return Some(version),
         Lookup::TimedOut => return None,
         Lookup::Started(child, entry) => (child, entry),
     };
 
-    let result = timeout_at(start + PROBE_TIMEOUT, query(&mut child)).await;
-    if let Ok(None) | Err(_) = &result {
-        // Reaping a stuck child can outlive the request deadline.
-        tokio::spawn(async move {
-            let _ = child.kill().await;
-        });
-    }
-    let version = match result {
+    // The child is killed on drop if we time out or reject its output.
+    let version = match timeout_at(start + PROBE_TIMEOUT, query(*child)).await {
         Ok(Some(version)) => Some(version),
         Ok(None) => return None,
         Err(_) => None,
@@ -138,7 +121,7 @@ fn cached_version(path: &Path) -> Option<Lookup> {
     is_version(&version).then_some(Lookup::Cached(version))
 }
 
-async fn query(child: &mut Child) -> Option<String> {
+async fn query(mut child: Child) -> Option<String> {
     // A shim can print arbitrarily much data. Reject truncated output.
     const MAX_OUTPUT: usize = 256;
     let mut output = String::new();
@@ -186,16 +169,25 @@ mod tests {
     use super::{Lookup, TIMEOUT_MARKER, cache_entry, cached_version, parse_version};
 
     #[test]
-    fn retry_timed_out_compiler_after_one_minute() -> Result<()> {
-        let root = tempfile::tempdir()?;
-        let path = root.path().join("rustc");
-        fs_err::write(&path, TIMEOUT_MARKER)?;
-        let file = fs_err::OpenOptions::new().write(true).open(&path)?;
+    fn cache_expiration() -> Result<()> {
+        let file = tempfile::NamedTempFile::new()?;
+        let path = file.path();
         let now = SystemTime::now();
-        file.set_modified(now - Duration::from_secs(10))?;
-        assert!(matches!(cached_version(&path), Some(Lookup::TimedOut)));
-        file.set_modified(now - Duration::from_secs(61))?;
-        assert!(cached_version(&path).is_none());
+        let set_age = |age| file.as_file().set_modified(now - age);
+
+        fs_err::write(path, "1.88.0")?;
+        set_age(Duration::from_hours(1))?;
+        assert!(
+            matches!(cached_version(path), Some(Lookup::Cached(version)) if version == "1.88.0")
+        );
+        set_age(Duration::from_hours(25))?;
+        assert!(cached_version(path).is_none());
+
+        fs_err::write(path, TIMEOUT_MARKER)?;
+        set_age(Duration::from_secs(10))?;
+        assert!(matches!(cached_version(path), Some(Lookup::TimedOut)));
+        set_age(Duration::from_secs(61))?;
+        assert!(cached_version(path).is_none());
         Ok(())
     }
 
@@ -216,37 +208,20 @@ mod tests {
     }
 
     #[test]
-    fn rustc_cache_freshness() -> Result<()> {
+    fn cache_key_tracks_compiler_and_toolchain() -> Result<()> {
         let root = tempfile::tempdir()?;
         let cache = Cache::from_path(root.path());
         let rustc = cache.root().join("rustc");
-        let now = SystemTime::now();
         let compiler = fs_err::File::create(&rustc)?;
-        compiler.set_modified(now - Duration::from_hours(48))?;
-        let entry = cache_entry(&cache, &rustc).expect("compiler has a timestamp");
-        fs_err::create_dir_all(entry.dir())?;
-        fs_err::write(&entry, "1.88.0")?;
-        let cached = fs_err::OpenOptions::new().write(true).open(entry.path())?;
-        cached.set_modified(now - Duration::from_hours(1))?;
-        assert!(
-            matches!(cached_version(entry.path()), Some(Lookup::Cached(version)) if version == "1.88.0")
-        );
-
-        let stable = temp_env::with_var(EnvVars::RUSTUP_TOOLCHAIN, Some("stable"), || {
-            cache_entry(&cache, &rustc).expect("compiler has a timestamp")
-        });
-        let nightly = temp_env::with_var(EnvVars::RUSTUP_TOOLCHAIN, Some("nightly"), || {
-            cache_entry(&cache, &rustc).expect("compiler has a timestamp")
-        });
+        let entry = || cache_entry(&cache, &rustc).expect("compiler has a timestamp");
+        let stable = temp_env::with_var(EnvVars::RUSTUP_TOOLCHAIN, Some("stable"), entry);
+        let nightly = temp_env::with_var(EnvVars::RUSTUP_TOOLCHAIN, Some("nightly"), entry);
         assert_ne!(stable.path(), nightly.path());
 
         // Replacing the compiler with an older binary must also invalidate the entry.
-        compiler.set_modified(now - Duration::from_hours(72))?;
-        let replaced = cache_entry(&cache, &rustc).expect("compiler has a timestamp");
-        assert_ne!(replaced.path(), entry.path());
-
-        cached.set_modified(now - Duration::from_hours(25))?;
-        assert!(cached_version(entry.path()).is_none());
+        let original = entry();
+        compiler.set_modified(SystemTime::now() - Duration::from_hours(72))?;
+        assert_ne!(original.path(), entry().path());
         Ok(())
     }
 }

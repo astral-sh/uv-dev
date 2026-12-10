@@ -300,24 +300,22 @@ mod rustc {
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
 
-    use anyhow::Result;
     use http::Extensions;
     use http::header::USER_AGENT;
-    use insta::assert_json_snapshot;
     use reqwest::{Request, Response};
     use reqwest_middleware::{Middleware, Next};
     use temp_env::async_with_vars;
 
-    use uv_cache::Cache;
-    use uv_client::{BaseClientBuilder, ExtraMiddleware, RegistryClientBuilder};
-    use uv_redacted::SafeUrl;
+    use uv_client::ExtraMiddleware;
     use uv_static::EnvVars;
 
-    /// Capture the header for a real PyPI URL without sending the request over the network.
-    struct EchoUserAgent;
+    use super::*;
+
+    /// Capture requests to the real PyPI hosts without sending them over the network.
+    struct EchoHeaders;
 
     #[async_trait::async_trait]
-    impl Middleware for EchoUserAgent {
+    impl Middleware for EchoHeaders {
         async fn handle(
             &self,
             request: Request,
@@ -325,9 +323,7 @@ mod rustc {
             _next: Next<'_>,
         ) -> reqwest_middleware::Result<Response> {
             let mut response = http::Response::new("");
-            if let Some(header) = request.headers().get(USER_AGENT) {
-                response.headers_mut().insert(USER_AGENT, header.clone());
-            }
+            response.headers_mut().clone_from(request.headers());
             Ok(response.into())
         }
     }
@@ -348,27 +344,26 @@ echo 'rustc 1.88.0 (6b00bc388 2025-06-23)'
         fs_err::set_permissions(&rustc, Permissions::from_mode(0o755))?;
         let cache = Cache::temp()?.init().await?;
         let builder = BaseClientBuilder::default()
-            .extra_middleware(ExtraMiddleware(vec![Arc::new(EchoUserAgent)]));
-        let client = RegistryClientBuilder::new(builder, cache).build()?;
+            .extra_middleware(ExtraMiddleware(vec![Arc::new(EchoHeaders)]));
+        let builder = RegistryClientBuilder::new(builder, cache);
+        let client = builder.clone().build()?;
+        let index_client = builder.build()?;
         async_with_vars([(EnvVars::PATH, Some(bin.path()))], async {
             let mirror = SafeUrl::parse("https://example.org/simple/foo/")?;
-            let response = client
-                .uncached_client(&mirror)
-                .get(mirror.clone())
-                .send()
-                .await?;
+            let mirror_client = client.uncached_client(&mirror);
+            let response = mirror_client.get(mirror.clone()).send().await?;
             assert!(!response.headers().contains_key(USER_AGENT));
             assert!(!bin.path().join("calls").exists());
 
-            let url = SafeUrl::parse("https://files.pythonhosted.org/packages/foo.tar.gz")?;
-            let download = client.uncached_client(&url).get(url).send().await?;
+            let file = SafeUrl::parse("https://files.pythonhosted.org/packages/foo.tar.gz")?;
+            let url = SafeUrl::parse("https://pypi.org/simple/foo/")?;
+            let download = client.uncached_client(&file).get(file);
+            let index = index_client.uncached_client(&url).get(url.clone());
+            let (download, index) = tokio::try_join!(download.send(), index.send())?;
             let user_agent = download.headers()[USER_AGENT].to_str()?;
             let (_, metadata) = user_agent.split_once(' ').expect("Linehaul metadata");
             let linehaul: serde_json::Value = serde_json::from_str(metadata)?;
             assert_json_snapshot!(linehaul["rustc_version"], @r#""1.88.0""#);
-
-            let url = SafeUrl::parse("https://pypi.org/simple/foo/")?;
-            let index = client.uncached_client(&url).get(url.clone()).send().await?;
             assert_eq!(index.headers()[USER_AGENT], user_agent);
 
             let custom = client
@@ -378,7 +373,7 @@ echo 'rustc 1.88.0 (6b00bc388 2025-06-23)'
                 .send()
                 .await?;
             assert_eq!(custom.headers()[USER_AGENT], "custom");
-            let response = client.uncached_client(&mirror).get(mirror).send().await?;
+            let response = mirror_client.get(mirror).send().await?;
             assert!(!response.headers().contains_key(USER_AGENT));
             assert_eq!(
                 fs_err::read_to_string(bin.path().join("calls"))?,

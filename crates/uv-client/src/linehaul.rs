@@ -16,7 +16,6 @@ use uv_static::EnvVars;
 use uv_version::version;
 
 mod rustc;
-pub(crate) use rustc::RustcVersion;
 
 #[derive(Serialize)]
 struct Installer {
@@ -180,30 +179,19 @@ impl LineHaul {
 /// Add the local Rust version to PyPI requests without changing the default
 /// User-Agent sent to other hosts, including cross-origin redirects.
 pub(crate) struct LineHaulMiddleware {
-    linehaul: LineHaul,
-    rustc_version: Arc<RustcVersion>,
-    cache: Cache,
-    user_agent: OnceCell<Option<HeaderValue>>,
+    pub(crate) linehaul: LineHaul,
+    pub(crate) rustc_version: Arc<OnceCell<Option<String>>>,
+    pub(crate) cache: Cache,
 }
 
 impl LineHaulMiddleware {
-    pub(crate) fn new(linehaul: LineHaul, rustc_version: Arc<RustcVersion>, cache: Cache) -> Self {
-        Self {
-            linehaul,
-            rustc_version,
-            cache,
-            user_agent: OnceCell::new(),
-        }
-    }
-
-    async fn user_agent(&self) -> Option<&HeaderValue> {
-        self.user_agent
-            .get_or_init(|| async {
-                let version = self.rustc_version.get(&self.cache).await?;
-                HeaderValue::from_str(&self.linehaul.user_agent(Some(version))).ok()
-            })
+    async fn user_agent(&self) -> Option<HeaderValue> {
+        let version = self
+            .rustc_version
+            .get_or_init(|| rustc::version(&self.cache))
             .await
-            .as_ref()
+            .as_deref()?;
+        self.linehaul.user_agent(Some(version)).parse().ok()
     }
 }
 
@@ -215,16 +203,14 @@ impl Middleware for LineHaulMiddleware {
         extensions: &mut Extensions,
         next: Next<'_>,
     ) -> reqwest_middleware::Result<Response> {
-        if request.url().scheme() == "https"
-            && request.url().port().is_none()
-            && matches!(
-                request.url().host_str(),
-                Some("pypi.org" | "files.pythonhosted.org")
-            )
+        let url = request.url();
+        if url.scheme() == "https"
+            && url.port().is_none()
+            && matches!(url.host_str(), Some("pypi.org" | "files.pythonhosted.org"))
             && !request.headers().contains_key(USER_AGENT)
             && let Some(header) = self.user_agent().await
         {
-            request.headers_mut().insert(USER_AGENT, header.clone());
+            request.headers_mut().insert(USER_AGENT, header);
         }
         next.run(request, extensions).await
     }
