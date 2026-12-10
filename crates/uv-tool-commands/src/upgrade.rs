@@ -594,7 +594,7 @@ async fn upgrade_tool(
 
         let outcome = if changelog.includes(name) {
             UpgradeOutcome::UpgradeTool
-        } else if changelog.is_empty() {
+        } else if changelog.is_empty() && !executables.providers_changed {
             UpgradeOutcome::NoOp
         } else {
             UpgradeOutcome::UpgradeDependencies
@@ -604,11 +604,12 @@ async fn upgrade_tool(
     };
 
     let options = ToolOptions::from_options(options, &settings.resolver.index_locations);
-    if matches!(
-        outcome,
-        UpgradeOutcome::UpgradeEnvironment | UpgradeOutcome::UpgradeTool
-    ) {
-        // If we modified the target tool, reinstall the entrypoints.
+    if executables.providers_changed
+        || matches!(
+            outcome,
+            UpgradeOutcome::UpgradeEnvironment | UpgradeOutcome::UpgradeTool
+        )
+    {
         finalize_tool_install(
             &environment,
             &executables,

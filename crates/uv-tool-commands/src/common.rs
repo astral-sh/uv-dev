@@ -999,6 +999,11 @@ pub(super) fn finalize_tool_install(
             };
 
             if package != name {
+                // The receipt only names a provider through its commands. Dropping
+                // the last one on upgrade would lose the user's selection.
+                if executables.action == ToolAction::Upgrade {
+                    return Err(err.into());
+                }
                 // Non-root package: display the error with hints and continue.
                 writeln!(
                     printer.stdout(),

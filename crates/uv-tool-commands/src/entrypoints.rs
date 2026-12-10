@@ -16,7 +16,7 @@ use uv_python_interpreter::PythonEnvironment;
 use uv_tool::{InstalledTools, Tool, entrypoint_paths, installed_script_paths};
 
 use crate::common::{NoExecutablesError, ToolEnvironmentBackup};
-use crate::ownership::{owned_executables, same_destination, scripts_directory};
+use crate::ownership::{owned_executables, same_destination};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ToolAction {
@@ -35,6 +35,7 @@ pub(super) struct ToolExecutables<'a> {
     pub(super) packages: &'a [PackageName],
     pub(super) owned: BTreeSet<PathBuf>,
     pub(super) existing: bool,
+    pub(super) providers_changed: bool,
 }
 
 impl<'a> ToolExecutables<'a> {
@@ -66,6 +67,7 @@ impl<'a> ToolExecutables<'a> {
             packages,
             owned,
             existing: receipt.is_some(),
+            providers_changed: false,
         })
     }
 
@@ -181,19 +183,26 @@ impl CheckInstall for ToolExecutables<'_> {
         uninstalls: &[InstalledDist],
         pending: &[Arc<Dist>],
     ) -> anyhow::Result<()> {
+        let pending_exports = pending.iter().any(|dist| self.exports(dist.name()));
+        if self.action == ToolAction::Upgrade {
+            let changed = installs
+                .iter()
+                .map(Name::name)
+                .chain(uninstalls.iter().map(Name::name))
+                .any(|name| self.exports(name));
+            if !pending_exports && !changed {
+                return Ok(());
+            }
+            // Replacing a package can change its scripts even at the same version.
+            // Refresh the exported copies so they still match on Windows.
+            self.providers_changed |= changed;
+        }
         // Shared builds may discover new commands only after this phase changes the
         // environment. Update a copy and check all exports together in the next phase.
-        if pending.iter().any(|dist| self.exports(dist.name())) {
+        if pending_exports {
             self.backup = Some(ToolEnvironmentBackup::for_shared_builds(
                 self.tools, self.name,
             )?);
-            return Ok(());
-        }
-        // Upgrading a dependency that supplies no launchers leaves the exports alone.
-        if self.action == ToolAction::Upgrade
-            && !installs.iter().any(|dist| self.exports(dist.name()))
-            && !uninstalls.iter().any(|dist| self.exports(dist.name()))
-        {
             return Ok(());
         }
         let mut targets = Vec::new();
@@ -215,6 +224,14 @@ impl CheckInstall for ToolExecutables<'_> {
         };
         for package in self.packages.iter().chain([self.name]).unique() {
             let paths = paths_for(package)?;
+            // The receipt identifies providers by their commands. Reject an upgrade
+            // that would erase the last one before uninstalling the old package.
+            if package != self.name && paths.is_empty() && self.action == ToolAction::Upgrade {
+                return Err(NoExecutablesError::Dependency {
+                    package: package.clone(),
+                }
+                .into());
+            }
             if package == self.name && paths.is_empty() {
                 let executable = format!("{package}{}", std::env::consts::EXE_SUFFIX);
                 let matching_dependency_packages = installs
@@ -254,13 +271,13 @@ pub(super) fn recover_executables(
     name: &PackageName,
 ) -> Result<BTreeSet<PathBuf>, uv_tool::Error> {
     let directory = uv_tool::tool_executable_dir()?;
-    let scripts = scripts_directory(&tools.tool_dir(name));
-    if !scripts.is_dir() {
-        return Ok(BTreeSet::new());
-    }
+    #[cfg(unix)]
+    let mut directories = vec![tools.tool_dir(name).join("bin")];
+    #[cfg(windows)]
+    let mut directories = crate::ownership::scripts_directories(&tools.tool_dir(name));
+    directories.retain(|path| path.is_dir());
     // A wheel's data files may be nested below the scripts directory. uv exports
     // each one under its basename. Do not follow directory symlinks.
-    let mut directories = vec![scripts];
     let mut targets = BTreeSet::new();
     while let Some(parent) = directories.pop() {
         for entry in fs_err::read_dir(parent)? {

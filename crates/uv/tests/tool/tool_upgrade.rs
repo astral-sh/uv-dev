@@ -2671,6 +2671,147 @@ fn tool_upgrade_case_collision() -> Result<()> {
     Ok(())
 }
 
+/// Refresh executables exported by a dependency even if the tool itself did not change.
+#[test]
+fn tool_upgrade_dependency_executables() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_exe_suffix()
+        .with_tool_dirs();
+    let bin = context.temp_dir.child("bin");
+    let wheels = context.temp_dir.child("wheels");
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"1.0".parse()?)
+        .files(&[("extra-1.0.data/scripts/old", "old script")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    context
+        .tool_install()
+        .args(["--no-index", "--find-links", "wheels", "--find-links"])
+        .arg(context.workspace_root.join("test/links"))
+        .args(["--with-executables-from", "extra", "simple-launcher==0.1.0"])
+        .assert()
+        .success();
+
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"2.0".parse()?)
+        .files(&[("extra-2.0.data/scripts/new", "new script")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    let new = bin.child("new");
+    uv_snapshot!(context.filters(), context.tool_upgrade()
+        .arg("simple-launcher").env(EnvVars::PATH, bin.as_os_str()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Modified simple-launcher environment
+     - extra==1.0
+     + extra==2.0
+    Installed 1 executable from `extra`: new
+    Installed 1 executable: simple_launcher
+
+    hint: `simple-launcher` is pinned to `0.1.0` (installed with an exact version pin); reinstall with `uv tool install simple-launcher@latest` to upgrade to a new version.
+    ");
+    new.assert("new script");
+    uv_test::assert_path_missing(bin.child("old"));
+    Ok(())
+}
+
+/// A rebuilt wheel can rename a command without changing the dependency's version.
+#[test]
+fn tool_upgrade_dependency_executables_reinstalled() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_exe_suffix()
+        .with_tool_dirs();
+    let bin = context.temp_dir.child("bin");
+    let wheels = context.temp_dir.child("wheels");
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"1.0".parse()?)
+        .files(&[("extra-1.0.data/scripts/old", "old command")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    context
+        .tool_install()
+        .args(["--no-index", "--find-links", "wheels", "--find-links"])
+        .arg(context.workspace_root.join("test/links"))
+        .args(["--with-executables-from", "extra", "simple-launcher"])
+        .assert()
+        .success();
+    bin.child("old").assert("old command");
+
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"1.0".parse()?)
+        .files(&[("extra-1.0.data/scripts/new", "replacement command")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    // Reinstall `extra` in the first phase and the tool itself in the shared-build phase.
+    uv_snapshot!(context.filters(), context.tool_upgrade()
+        .args(["simple-launcher", "--no-cache", "--reinstall", "--no-build-isolation-package", "simple-launcher"])
+        .env(EnvVars::PATH, bin.as_os_str()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Modified simple-launcher environment
+     ~ extra==1.0
+     ~ simple-launcher==0.1.0
+    Installed 1 executable from `extra`: new
+    Installed 1 executable: simple_launcher
+    ");
+    bin.child("new").assert("replacement command");
+    uv_test::assert_path_missing(bin.child("old"));
+    Ok(())
+}
+
+/// A release without commands would erase the provider from the receipt.
+#[test]
+fn tool_upgrade_dependency_executables_restored() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_exe_suffix()
+        .with_tool_dirs();
+    let bin = context.temp_dir.child("bin");
+    let wheels = context.temp_dir.child("wheels");
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"1.0".parse()?)
+        .files(&[("extra-1.0.data/scripts/fmt", "old script")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    context
+        .tool_install()
+        .args(["--no-index", "--find-links", "wheels", "--find-links"])
+        .arg(context.workspace_root.join("test/links"))
+        .args(["--with-executables-from", "extra", "simple-launcher==0.1.0"])
+        .assert()
+        .success();
+    bin.child("fmt").assert("old script");
+
+    let mut upgrade = context.tool_upgrade();
+    upgrade
+        .arg("simple-launcher")
+        .env(EnvVars::UV_PREVIEW_FEATURES, "tool-install-locks")
+        .env(EnvVars::PATH, bin.as_os_str());
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"2.0".parse()?).build();
+    wheels.child(filename).write_binary(&wheel)?;
+    uv_snapshot!(context.filters(), &mut upgrade, @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to upgrade simple-launcher
+      cause: No executables are provided by package `extra`
+
+    hint: Use `--with extra` to include `extra` as a dependency without installing its executables
+    ");
+    bin.child("fmt").assert("old script");
+
+    let (filename, wheel) = WheelBuilder::new(&"extra".parse()?, &"3.0".parse()?)
+        .files(&[("extra-3.0.data/scripts/fmt", "new script")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    uv_snapshot!(context.filters(), upgrade, @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Modified simple-launcher environment
+     - extra==1.0
+     + extra==3.0
+    Installed 1 executable from `extra`: fmt
+    Installed 1 executable: simple_launcher
+
+    hint: `simple-launcher` is pinned to `0.1.0` (installed with an exact version pin); reinstall with `uv tool install simple-launcher@latest` to upgrade to a new version.
+    ");
+    bin.child("fmt").assert("new script");
+    Ok(())
+}
+
 /// A dependency's new script must not displace an unrelated executable.
 #[test]
 fn tool_upgrade_dependency_executable_conflict() -> Result<()> {
