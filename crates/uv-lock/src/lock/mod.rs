@@ -2260,9 +2260,11 @@ impl<'lock> ExpectedPackageDependencies<'lock> {
                 let selected = ConflictItem::from((package.clone(), extra.clone()));
                 forbidden_conflict.or(self.conflicting_alternatives(&selected));
 
-                // A group edge activates its own extra independently of sibling edges.
-                // Outside the declared environment, keep the original marker so that
-                // assuming the extra cannot hide a stale edge guarded by its negation.
+                // A group requesting `foo[a,b]` can have separate edges for `foo[a]`
+                // and `foo[b]`. Where the group requests `foo[a]`, it activates `a`,
+                // so the generated and locked markers need only agree when `a` is
+                // active. Elsewhere, keep the original marker so we can detect a
+                // stale `foo[a]` edge that applies only when `a` is inactive.
                 if let DependencyContext::Group(group) = context
                     && let Some(requirements) = self.dependency_groups.get(group)
                 {
