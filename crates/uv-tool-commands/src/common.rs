@@ -1,3 +1,5 @@
+#[cfg(windows)]
+use std::os::windows::fs::FileTypeExt;
 use std::{
     collections::{BTreeMap, BTreeSet, Bound},
     ffi::OsString,
@@ -56,6 +58,169 @@ use uv_workspace::WorkspaceCache;
 
 use uv_resolve_operations::{Error as ResolveError, resolution_markers, resolution_tags};
 
+use crate::entrypoints::{ToolAction, ToolExecutables, matching_destination};
+#[cfg(unix)]
+use crate::launcher::owns_executable;
+use crate::ownership::same_destination;
+
+/// Keep an old environment available until the replacement is installed. Launchers embed
+/// the final environment path, so the old directory moves aside while the new one is built.
+pub(super) struct ToolEnvironmentBackup {
+    target: PathBuf,
+    backup: Option<tempfile::TempDir>,
+}
+
+impl ToolEnvironmentBackup {
+    pub(super) fn new(tools: &InstalledTools, name: &PackageName) -> io::Result<Self> {
+        let target = tools.tool_dir(name);
+        let backup = tempfile::tempdir_in(tools.root())?;
+        fs_err::rename(&target, backup.path().join("environment"))?;
+        Ok(Self {
+            target,
+            backup: Some(backup),
+        })
+    }
+
+    /// Shared builds may need previously installed dependencies. Seed the replacement
+    /// from the old environment, keeping the original directory intact for rollback.
+    pub(super) fn for_shared_builds(
+        tools: &InstalledTools,
+        name: &PackageName,
+    ) -> io::Result<Self> {
+        let staging = tempfile::tempdir_in(tools.root())?;
+        let replacement = staging.path().join("environment");
+        copy_environment(&tools.tool_dir(name), &replacement)?;
+        let backup = Self::new(tools, name)?;
+        fs_err::rename(replacement, &backup.target)?;
+        Ok(backup)
+    }
+
+    pub(super) fn commit(mut self) {
+        self.backup = None;
+    }
+}
+
+/// Copy links as links, including the interpreter and the virtual environment's `lib64` alias.
+fn copy_environment(source: &Path, target: &Path) -> io::Result<()> {
+    fs_err::create_dir(target)?;
+    for entry in fs_err::read_dir(source)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let destination = target.join(entry.file_name());
+        if kind.is_symlink() {
+            let link = fs_err::read_link(entry.path())?;
+            #[cfg(unix)]
+            fs_err::os::unix::fs::symlink(link, destination)?;
+            #[cfg(windows)]
+            {
+                if kind.is_symlink_dir() {
+                    fs_err::os::windows::fs::symlink_dir(link, destination)?;
+                } else {
+                    fs_err::os::windows::fs::symlink_file(link, destination)?;
+                }
+            }
+        } else if kind.is_dir() {
+            copy_environment(&entry.path(), &destination)?;
+        } else if kind.is_file() {
+            fs_err::copy(entry.path(), destination)?;
+        } else {
+            return Err(io::Error::other(format!(
+                "Cannot copy special file `{}` in tool environment",
+                entry.path().user_display()
+            )));
+        }
+    }
+    fs_err::set_permissions(target, fs_err::metadata(source)?.permissions())
+}
+
+impl Drop for ToolEnvironmentBackup {
+    fn drop(&mut self) {
+        let Some(backup) = self.backup.take() else {
+            return;
+        };
+        let previous = backup.path().join("environment");
+        let restored = match uv_fs::remove_virtualenv(&self.target) {
+            Ok(()) => fs_err::rename(&previous, &self.target),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                fs_err::rename(&previous, &self.target)
+            }
+            Err(err) => Err(err),
+        };
+        if let Err(err) = restored {
+            // Never delete the only copy of the old environment if the restore fails.
+            let _ = backup.keep();
+            warn_user_once!(
+                "Could not restore the tool environment from `{}`: {err}",
+                previous.user_display()
+            );
+        }
+    }
+}
+
+/// The previous directory entry at a launcher's destination.
+enum PreviousLauncher {
+    Missing,
+    Link(PathBuf),
+    File(uv_fs::NamedTempFile),
+}
+
+impl PreviousLauncher {
+    fn snapshot(target: &Path, directory: &Path) -> io::Result<Self> {
+        match fs_err::symlink_metadata(target) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Self::Missing),
+            Err(err) => Err(err),
+            Ok(metadata) if metadata.is_symlink() => Ok(Self::Link(fs_err::read_link(target)?)),
+            Ok(metadata) if metadata.is_file() => {
+                let copy = uv_fs::tempfile_in(directory)?;
+                fs_err::copy(target, copy.as_ref())?;
+                Ok(Self::File(copy))
+            }
+            Ok(_) => Err(io::Error::other(format!(
+                "Cannot replace executable at `{}`",
+                target.user_display()
+            ))),
+        }
+    }
+
+    fn restore(self, target: &Path) -> io::Result<()> {
+        match self {
+            Self::Missing => fs_err::remove_file(target),
+            #[cfg(unix)]
+            Self::Link(source) => replace_symlink(source, target),
+            #[cfg(windows)]
+            Self::Link(source) => {
+                fs_err::remove_file(target)?;
+                fs_err::os::windows::fs::symlink_file(source, target)
+            }
+            Self::File(copy) => {
+                #[cfg(windows)]
+                if std::env::current_exe().is_ok_and(|itself| itself == target) {
+                    return self_replace::self_replace(copy.as_ref());
+                }
+                copy.persist(target).map_err(|err| err.error)?;
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Undo partial publication if the tool environment is also being rolled back.
+#[derive(Default)]
+struct LauncherBackups(Vec<(PathBuf, PreviousLauncher)>);
+
+impl Drop for LauncherBackups {
+    fn drop(&mut self) {
+        for (target, previous) in self.0.drain(..).rev() {
+            if let Err(err) = previous.restore(&target) {
+                warn_user_once!(
+                    "Could not restore executable `{}`: {err}",
+                    target.user_display()
+                );
+            }
+        }
+    }
+}
+
 /// An error raised when a tool package provides no executables.
 #[derive(Debug, Error)]
 pub enum NoExecutablesError {
@@ -67,6 +232,12 @@ pub enum NoExecutablesError {
     Root {
         package: PackageName,
         /// Executables found in dependencies of the package that match the package name.
+        matching_dependency_packages: Vec<PackageName>,
+    },
+    /// The candidate for an installed tool provides no executables.
+    #[error("No executables are provided by package `{package}`")]
+    Replacement {
+        package: PackageName,
         matching_dependency_packages: Vec<PackageName>,
     },
 }
@@ -84,6 +255,10 @@ impl Hinted for NoExecutablesError {
                 return hints;
             }
             Self::Root {
+                package,
+                matching_dependency_packages,
+            }
+            | Self::Replacement {
                 package,
                 matching_dependency_packages,
             } => (package, matching_dependency_packages),
@@ -143,15 +318,6 @@ pub(super) fn matching_packages(name: &str, site_packages: &SitePackages) -> Vec
                 })
         })
         .collect()
-}
-
-/// Remove any entrypoints attached to the [`Tool`].
-pub(super) fn remove_entrypoints(tool: &Tool) {
-    remove_entrypoint_paths(
-        tool.entrypoints()
-            .iter()
-            .map(|entrypoint| entrypoint.install_path.as_path()),
-    );
 }
 
 /// Remove the entrypoints at the given paths.
@@ -738,11 +904,9 @@ pub(super) async fn refine_interpreter(
 /// Adds a receipt for the tool.
 pub(super) fn finalize_tool_install(
     environment: &PythonEnvironment,
-    name: &PackageName,
-    entrypoints: &[PackageName],
+    executables: &ToolExecutables<'_>,
     installed_tools: &InstalledTools,
     options: &ToolOptions,
-    force: bool,
     python: Option<PythonRequest>,
     requirements: Vec<Requirement>,
     constraints: Vec<Requirement>,
@@ -752,8 +916,9 @@ pub(super) fn finalize_tool_install(
     lock: Option<&ToolLock>,
     printer: Printer,
 ) -> anyhow::Result<()> {
-    let executable_directory = uv_tool::tool_executable_dir()?;
-    fs_err::create_dir_all(&executable_directory)
+    let name = executables.name;
+    let executable_directory = &executables.directory;
+    fs_err::create_dir_all(executable_directory)
         .context("Failed to create executable directory")?;
     debug!(
         "Installing tool executables into: {}",
@@ -762,7 +927,8 @@ pub(super) fn finalize_tool_install(
 
     let mut installed_entrypoints: Vec<ToolEntrypoint> = Vec::new();
     let site_packages = SitePackages::from_environment(environment)?;
-    let ordered_packages = entrypoints
+    let ordered_packages = executables
+        .packages
         // Install dependencies first
         .iter()
         .filter(|pkg| *pkg != name)
@@ -771,6 +937,7 @@ pub(super) fn finalize_tool_install(
         .into_iter()
         .chain(std::iter::once(name));
 
+    let mut exports = Vec::new();
     for package in ordered_packages {
         if package == name {
             debug!("Installing entrypoints for tool `{package}`");
@@ -789,11 +956,6 @@ pub(super) fn finalize_tool_install(
                 "No executables are provided by package `{}`; removing tool",
                 package.cyan()
             )?;
-            remove_entrypoint_paths(
-                installed_entrypoints
-                    .iter()
-                    .map(|entrypoint| entrypoint.install_path.as_path()),
-            );
             installed_tools.remove_environment(name)?;
 
             return Err(NoExecutablesError::Root {
@@ -854,50 +1016,31 @@ pub(super) fn finalize_tool_install(
             )?;
 
             // Clean up the environment we just created.
-            remove_entrypoint_paths(
-                installed_entrypoints
-                    .iter()
-                    .map(|entrypoint| entrypoint.install_path.as_path()),
-            );
             installed_tools.remove_environment(name)?;
 
             return Err(err.into());
         }
 
-        // Error if we're overwriting an existing entrypoint, unless the user passed `--force`.
-        if !force {
-            let mut existing_entrypoints = target_entrypoints
-                .iter()
-                .filter(|(_, _, target_path)| target_path.exists())
-                .peekable();
-            if existing_entrypoints.peek().is_some() {
-                // Clean up the environment we just created
-                remove_entrypoint_paths(
-                    installed_entrypoints
-                        .iter()
-                        .map(|entrypoint| entrypoint.install_path.as_path()),
-                );
-                installed_tools.remove_environment(name)?;
+        exports.push((package, target_entrypoints));
+    }
 
-                let existing_entrypoints = existing_entrypoints
-                    // SAFETY: We know the target has a filename because we just constructed it above
-                    .map(|(_, _, target)| target.file_name().unwrap().to_string_lossy())
-                    .collect::<Vec<_>>();
-                let (s, exists) = if existing_entrypoints.len() == 1 {
-                    ("", "exists")
-                } else {
-                    ("s", "exist")
-                };
-                bail!(
-                    "Executable{s} already {exists}: {} (use `--force` to overwrite)",
-                    existing_entrypoints
-                        .iter()
-                        .map(|name| name.bold())
-                        .join(", ")
-                )
-            }
+    // Check the complete set before exposing any commands or removing old ones.
+    if let Err(err) = executables.check_targets(
+        exports
+            .iter()
+            .flat_map(|(package, paths)| paths.iter().map(|(_, _, path)| (*package, path))),
+    ) {
+        if !executables.existing {
+            installed_tools.remove_environment(name)?;
         }
+        return Err(err);
+    }
 
+    let tool_dir = installed_tools.tool_dir(name);
+    let force = executables.action == ToolAction::ForceInstall;
+    let mut exported = BTreeSet::new();
+    let mut backups = LauncherBackups::default();
+    for (package, target_entrypoints) in exports {
         #[cfg(windows)]
         let itself = std::env::current_exe().ok();
 
@@ -905,18 +1048,59 @@ pub(super) fn finalize_tool_install(
         for (name, src, target) in target_entrypoints {
             debug!("Installing executable: {name}");
 
+            let original = executables
+                .backup
+                .as_ref()
+                .map(|_| PreviousLauncher::snapshot(&target, executable_directory))
+                .transpose()?;
+            let published = matching_destination(&exported, &target);
+            let previous = published.or_else(|| matching_destination(&executables.owned, &target));
             #[cfg(unix)]
-            replace_symlink(src, &target).context("Failed to install executable")?;
-
-            #[cfg(windows)]
-            if itself.as_ref().is_some_and(|itself| {
-                std::path::absolute(&target).is_ok_and(|target| *itself == target)
-            }) {
-                self_replace::self_replace(src).context("Failed to install entrypoint")?;
+            let owned = if let Some(path) = previous {
+                owns_executable(&tool_dir, path)?
             } else {
-                fs_err::copy(src, &target).context("Failed to install entrypoint")?;
+                false
+            };
+            #[cfg(unix)]
+            if force || owned {
+                replace_symlink(&src, &target).context("Failed to install executable")?;
+            } else {
+                fs_err::os::unix::fs::symlink(&src, &target)
+                    .context("Failed to install executable")?;
             }
 
+            #[cfg(windows)]
+            let owned = previous.is_some();
+            #[cfg(windows)]
+            if (force || owned)
+                && itself
+                    .as_ref()
+                    .is_some_and(|itself| same_destination(&target, itself))
+            {
+                self_replace::self_replace(src).context("Failed to install entrypoint")?;
+            } else {
+                let copy = uv_fs::tempfile_in(executable_directory)?;
+                fs_err::copy(src, copy.as_ref()).context("Failed to copy executable")?;
+                if force || owned {
+                    copy.persist(&target)
+                } else {
+                    copy.persist_noclobber(&target)
+                }
+                .with_context(|| {
+                    format!(
+                        "Failed to install executable at `{}`",
+                        target.user_display()
+                    )
+                })?;
+            }
+
+            if let Some(original) = original {
+                backups.0.push((target.clone(), original));
+            }
+            if let Some(alias) = published.filter(|path| *path != target).map(Path::to_owned) {
+                exported.remove(&alias);
+            }
+            exported.insert(target.clone());
             let tool_entry = ToolEntrypoint::new(&name, target, package.to_string());
             names.insert(tool_entry.name.clone());
             installed_entrypoints.push(tool_entry);
@@ -947,10 +1131,21 @@ pub(super) fn finalize_tool_install(
         installed_entrypoints,
         options.clone(),
     );
-    ToolLock::write(&installed_tools.tool_dir(name), lock)?;
+    ToolLock::write(&tool_dir, lock)?;
     installed_tools.add_tool_receipt(name, tool)?;
+    backups.0.clear();
 
-    warn_out_of_path(&executable_directory);
+    if executables.existing {
+        let obsolete = executables
+            .owned
+            .difference(&exported)
+            .filter(|path| !exported.iter().any(|new| same_destination(path, new)));
+        #[cfg(unix)]
+        let obsolete = obsolete.filter(|path| owns_executable(&tool_dir, path).unwrap_or(false));
+        remove_entrypoint_paths(obsolete.map(PathBuf::as_path));
+    }
+
+    warn_out_of_path(executable_directory);
 
     Ok(())
 }

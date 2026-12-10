@@ -2180,15 +2180,14 @@ fn tool_install_rebuilds_explicit_local_with_requirement() -> Result<()> {
     Ok(())
 }
 
-/// Ensure that we remove any existing entrypoints upon error.
+/// An editable replacement with no commands must leave the installed tool usable.
 #[test]
-fn tool_install_remove_on_empty() -> Result<()> {
+fn tool_install_keep_existing_on_empty() -> Result<()> {
     let context = uv_test::test_context!("3.12")
         .with_filtered_exe_suffix()
         .with_tool_dirs();
     let bin_dir = context.temp_dir.child("bin");
 
-    // Request `black`. It should reinstall from the registry.
     uv_snapshot!(context.filters(), context.tool_install()
         .arg("black")
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
@@ -2206,22 +2205,7 @@ fn tool_install_remove_on_empty() -> Result<()> {
     Installed 2 executables: black, blackd
     ");
 
-    insta::with_settings!({
-        filters => context.filters(),
-    }, {
-        // We should have a tool receipt
-        assert_snapshot!(context.read("tools/black/uv-receipt.toml"), @r#"
-        [tool]
-        requirements = [{ name = "black" }]
-        entrypoints = [
-            { name = "black", install-path = "[TEMP_DIR]/bin/black", from = "black" },
-            { name = "blackd", install-path = "[TEMP_DIR]/bin/blackd", from = "black" },
-        ]
-
-        [tool.options]
-        exclude-newer = "2024-03-25T00:00:00Z"
-        "#);
-    });
+    let receipt = context.read("tools/black/uv-receipt.toml");
 
     // Install `black` as an editable package, but without any entrypoints.
     let black = context.temp_dir.child("black");
@@ -2254,57 +2238,21 @@ fn tool_install_remove_on_empty() -> Result<()> {
         .arg(black.path())
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
     exit_code: 2 (failure)
-    ----- stdout -----
-    No executables are provided by package `black`; removing tool
-
     ----- stderr -----
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
-    Uninstalled 6 packages in [TIME]
-    Installed 1 package in [TIME]
-     - black==24.3.0
-     + black==0.1.0 (from file://[TEMP_DIR]/black)
-     - click==8.1.7
-     - mypy-extensions==1.0.0
-     - packaging==24.0
-     - pathspec==0.12.1
-     - platformdirs==4.2.0
-    error: Failed to install entrypoints for `black`
+    error: No executables are provided by package `black`
     ");
 
-    // Re-request `black`. It should reinstall, without requiring `--force`.
-    uv_snapshot!(context.filters(), context.tool_install()
-        .arg("black")
-        .env(EnvVars::PATH, bin_dir.as_os_str()), @"
-    exit_code: 0 (success)
-    ----- stderr -----
-    Resolved 6 packages in [TIME]
-    Installed 6 packages in [TIME]
-     + black==24.3.0
-     + click==8.1.7
-     + mypy-extensions==1.0.0
-     + packaging==24.0
-     + pathspec==0.12.1
-     + platformdirs==4.2.0
-    Installed 2 executables: black, blackd
-    ");
-
-    insta::with_settings!({
-        filters => context.filters(),
-    }, {
-        // We should have a tool receipt
-        assert_snapshot!(context.read("tools/black/uv-receipt.toml"), @r#"
-        [tool]
-        requirements = [{ name = "black" }]
-        entrypoints = [
-            { name = "black", install-path = "[TEMP_DIR]/bin/black", from = "black" },
-            { name = "blackd", install-path = "[TEMP_DIR]/bin/blackd", from = "black" },
-        ]
-
-        [tool.options]
-        exclude-newer = "2024-03-25T00:00:00Z"
-        "#);
-    });
+    assert_eq!(context.read("tools/black/uv-receipt.toml"), receipt);
+    Command::new(
+        bin_dir
+            .child(format!("black{}", std::env::consts::EXE_SUFFIX))
+            .path(),
+    )
+    .arg("--version")
+    .assert()
+    .success();
 
     Ok(())
 }
@@ -3047,7 +2995,6 @@ fn tool_install_failure_removes_additional_entrypoints() -> Result<()> {
      + packaging==24.0
      + pathspec==0.12.1
      + platformdirs==4.2.0
-    Installed 2 executables from `black`: black, blackd
     error: Failed to install entrypoints for `iniconfig`
     ");
 
@@ -4456,6 +4403,40 @@ fn tool_install_warn_path() {
     "#);
 }
 
+/// An unreadable receipt can be repaired when a script is nested under the scripts directory.
+#[test]
+fn tool_install_recovers_nested_launcher() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheels = context.temp_dir.child("wheels");
+    let scripts = if cfg!(windows) { "Scripts" } else { "bin" };
+    let path = format!("formatter-1.0.data/data/{scripts}/nested/fmt");
+    let (filename, wheel) = WheelBuilder::new(&"formatter".parse()?, &"1.0".parse()?)
+        .files(&[(&path, "formatter")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+
+    let mut install = context.tool_install();
+    install.args(["--no-index", "--find-links", "wheels", "formatter"]);
+    install.assert().success();
+    context.temp_dir.child("bin/fmt").assert("formatter");
+
+    context
+        .temp_dir
+        .child("tools/formatter/uv-receipt.toml")
+        .write_binary(&[0xff])?;
+    uv_snapshot!(context.filters(), install.env(EnvVars::PATH, context.temp_dir.child("bin").as_os_str()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    warning: Replacing existing `formatter` with invalid receipt
+    Resolved 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + formatter==1.0
+    Installed 1 executable: fmt
+    ");
+    context.temp_dir.child("bin/fmt").assert("formatter");
+    Ok(())
+}
+
 /// Test installing and reinstalling with an invalid receipt.
 #[test]
 fn tool_install_bad_receipt() -> Result<()> {
@@ -4493,7 +4474,7 @@ fn tool_install_bad_receipt() -> Result<()> {
     tool_dir
         .child("black")
         .child("uv-receipt.toml")
-        .write_str("invalid")?;
+        .write_binary(&[0xff])?;
 
     // Reinstall `black`, which should remove the invalid receipt.
     uv_snapshot!(context.filters(), context.tool_install()
@@ -4501,7 +4482,7 @@ fn tool_install_bad_receipt() -> Result<()> {
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: Removed existing `black` with invalid receipt
+    warning: Replacing existing `black` with invalid receipt
     Resolved [N] packages in [TIME]
     Installed [N] packages in [TIME]
      + black==24.3.0
@@ -6687,5 +6668,41 @@ fn tool_install_with_build_hashes() -> Result<()> {
             .child("backend-executed")
             .assert(predicate::path::exists());
     }
+    Ok(())
+}
+
+/// Aliases for the bin and tool directories refer to the same installed launcher.
+#[test]
+#[cfg(unix)]
+fn tool_install_bin_directory_alias() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context.temp_dir.child("work").create_dir_all()?;
+    context
+        .tool_install()
+        .arg("--offline")
+        .arg(&wheel)
+        .env(EnvVars::UV_TOOL_DIR, context.temp_dir.join("work/../tools"))
+        .assert()
+        .success();
+    let alias = context.temp_dir.child("alias");
+    fs_err::os::unix::fs::symlink(context.temp_dir.join("bin"), alias.path())?;
+    let tools = context.temp_dir.child("tools-alias");
+    fs_err::os::unix::fs::symlink(context.temp_dir.join("tools"), tools.path())?;
+    context
+        .tool_install()
+        .args(["--offline", "--reinstall"])
+        .arg(&wheel)
+        .env(EnvVars::UV_TOOL_DIR, tools.as_os_str())
+        .env(EnvVars::UV_TOOL_BIN_DIR, alias.as_os_str())
+        .assert()
+        .success();
+    uv_snapshot!(context.filters(), Command::new(alias.child("simple_launcher").path()), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
     Ok(())
 }

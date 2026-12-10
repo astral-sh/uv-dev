@@ -41,9 +41,10 @@ use uv_workspace::WorkspaceCache;
 use uv_lock_operations::LockValidationError;
 
 use crate::common::{
-    ToolLock, ToolPython, finalize_tool_install, refine_interpreter, remove_entrypoints,
+    ToolEnvironmentBackup, ToolLock, ToolPython, finalize_tool_install, refine_interpreter,
     tool_environment_spec,
 };
+use crate::entrypoints::{ToolAction, ToolExecutables, recover_executables};
 use crate::error::ToolLockError;
 use crate::requirements::resolve_names;
 use crate::{Target, ToolRequest};
@@ -485,37 +486,21 @@ pub async fn install(
     let _lock = installed_tools.lock().await?;
     let tool_dir = installed_tools.tool_dir(package_name);
 
-    // Find the existing receipt, if it exists. If the receipt is present but malformed, we'll
-    // remove the environment and continue with the install.
-    //
-    // Later on, we want to replace entrypoints if the tool already exists, regardless of whether
-    // the receipt was valid.
-    //
-    // (If we find existing entrypoints later on, and the tool _doesn't_ exist, we'll avoid removing
-    // the external tool's entrypoints (without `--force`).)
-    let (existing_tool_receipt, invalid_tool_receipt) =
-        match installed_tools.get_tool_receipt(package_name) {
-            Ok(None) => (None, false),
-            Ok(Some(receipt)) => (Some(receipt), false),
-            Err(_) => {
-                // If the tool is not installed properly, remove the environment and continue.
-                match installed_tools.remove_environment(package_name) {
-                    Ok(()) => {
-                        warn_user!(
-                            "Removed existing `{}` with invalid receipt",
-                            package_name.cyan()
-                        );
-                    }
-                    Err(err)
-                        if err
-                            .as_io_error()
-                            .is_some_and(|err| err.kind() == std::io::ErrorKind::NotFound) => {}
-                    Err(err) => {
-                        return Err(err.into());
-                    }
-                }
-                (None, true)
+    let mut backup = None;
+    // An invalid receipt cannot authorize replacing an unrelated executable.
+    let (existing_tool_receipt, recovered) =
+        if let Ok(receipt) = installed_tools.get_tool_receipt(package_name) {
+            (receipt, None)
+        } else {
+            let owned = recover_executables(&installed_tools, package_name)?;
+            if tool_dir.try_exists()? {
+                backup = Some(ToolEnvironmentBackup::new(&installed_tools, package_name)?);
+                warn_user!(
+                    "Replacing existing `{}` with invalid receipt",
+                    package_name.cyan()
+                );
             }
+            (None, Some(owned))
         };
 
     let existing_environment = if force {
@@ -707,10 +692,22 @@ pub async fn install(
         EnvironmentResolution::Specific
     };
 
-    // TODO(zanieb): Build the environment in the cache directory then copy into the tool directory.
-    // This lets us confirm the environment is valid before removing an existing install. However,
-    // entrypoints always contain an absolute path to the relevant Python interpreter, which would
-    // be invalidated by moving the environment.
+    let mut executables = ToolExecutables::new(
+        package_name,
+        entrypoints,
+        &installed_tools,
+        existing_tool_receipt.as_ref(),
+        if force {
+            ToolAction::ForceInstall
+        } else {
+            ToolAction::Install
+        },
+    )?;
+    if let Some(owned) = recovered {
+        executables.owned = owned;
+    }
+    executables.backup = backup;
+
     let (environment, tool_lock) = if let Some(environment) = existing_environment {
         let environment = environment.into_environment();
         let (environment, tool_lock) = if tool_locks {
@@ -854,6 +851,7 @@ pub async fn install(
                     &client_builder,
                     &state,
                     Box::new(DefaultInstallLogger),
+                    Some(&mut executables),
                     installer_metadata,
                     &concurrency,
                     &cache,
@@ -877,6 +875,7 @@ pub async fn install(
                 &state,
                 Box::new(DefaultResolveLogger),
                 Box::new(DefaultInstallLogger),
+                Some(&mut executables),
                 installer_metadata,
                 &concurrency,
                 &cache,
@@ -892,12 +891,6 @@ pub async fn install(
             };
             (update.environment, None)
         };
-
-        // At this point, we updated the existing environment, so we should remove any of its
-        // existing executables.
-        if let Some(existing_receipt) = existing_tool_receipt.as_ref() {
-            remove_entrypoints(existing_receipt);
-        }
 
         (environment, tool_lock)
     } else {
@@ -1036,13 +1029,10 @@ pub async fn install(
         } else {
             HashStrategy::default()
         };
-        let environment = installed_tools.create_environment(package_name, interpreter)?;
-
-        // At this point, we removed any existing environment, so we should remove any of its
-        // executables.
-        if let Some(existing_receipt) = existing_tool_receipt {
-            remove_entrypoints(&existing_receipt);
+        if executables.existing && tool_dir.try_exists()? {
+            executables.backup = Some(ToolEnvironmentBackup::new(&installed_tools, package_name)?);
         }
+        let environment = installed_tools.create_environment(package_name, interpreter)?;
 
         // Sync the environment with the resolved requirements.
         match sync_environment(
@@ -1055,6 +1045,7 @@ pub async fn install(
             &client_builder,
             &state,
             Box::new(DefaultInstallLogger),
+            None,
             installer_metadata,
             &concurrency,
             &cache,
@@ -1074,11 +1065,9 @@ pub async fn install(
 
     finalize_tool_install(
         &environment,
-        package_name,
-        entrypoints,
+        &executables,
         &installed_tools,
         &options,
-        force || invalid_tool_receipt,
         // Only persist the Python request if it was explicitly provided
         if explicit_python_request {
             python_request
@@ -1093,6 +1082,10 @@ pub async fn install(
         tool_lock.as_ref(),
         printer,
     )?;
+
+    if let Some(backup) = executables.backup {
+        backup.commit();
+    }
 
     Ok(ExitStatus::Success)
 }

@@ -33,7 +33,8 @@ use uv_tool::{InstalledTools, Tool};
 use uv_types::{HashStrategy, SourceTreeEditablePolicy};
 use uv_workspace::WorkspaceCache;
 
-use crate::common::{ToolLock, remove_entrypoints, tool_environment_spec};
+use crate::common::{ToolEnvironmentBackup, ToolLock, tool_environment_spec};
+use crate::entrypoints::{ToolAction, ToolExecutables};
 use uv_command_support::{ExitStatus, Printer, UvError, conjunction};
 use uv_environment_operations::{
     EnvironmentResolution, EnvironmentUpdate, resolve_environment, sync_environment,
@@ -374,8 +375,19 @@ async fn upgrade_tool(
     let requested_interpreter =
         interpreter.filter(|interpreter| !environment.environment().uses(interpreter));
     let tool_dir = installed_tools.tool_dir(name);
-    // TODO(zanieb): When updating an existing environment, build it in the cache directory then
-    // copy it into the tool directory.
+    let entrypoints: Vec<_> = existing_tool_receipt
+        .entrypoints()
+        .iter()
+        .filter_map(|entry| PackageName::from_str(entry.from.as_ref()?).ok())
+        .collect();
+
+    let mut executables = ToolExecutables::new(
+        name,
+        &entrypoints,
+        installed_tools,
+        Some(&existing_tool_receipt),
+        ToolAction::Upgrade,
+    )?;
     let (environment, outcome, tool_lock) = if tool_locks {
         let target_interpreter =
             requested_interpreter.unwrap_or_else(|| environment.environment().interpreter());
@@ -413,6 +425,7 @@ async fn upgrade_tool(
         let hash_strategy = HashStrategy::from_resolution(&resolution, HashCheckingMode::Verify)?;
 
         if requested_interpreter.is_some() {
+            executables.backup = Some(ToolEnvironmentBackup::new(installed_tools, name)?);
             let environment =
                 installed_tools.create_environment(name, target_interpreter.clone())?;
             let environment = sync_environment(
@@ -425,6 +438,7 @@ async fn upgrade_tool(
                 client_builder,
                 &state,
                 Box::new(DefaultInstallLogger),
+                None,
                 installer_metadata,
                 concurrency,
                 cache,
@@ -498,6 +512,7 @@ async fn upgrade_tool(
                     client_builder,
                     &state,
                     Box::new(UpgradeInstallLogger::new(name.clone())),
+                    Some(&mut executables),
                     installer_metadata,
                     concurrency,
                     cache,
@@ -527,6 +542,7 @@ async fn upgrade_tool(
             preview,
         )
         .await?;
+        executables.backup = Some(ToolEnvironmentBackup::new(installed_tools, name)?);
         let environment = installed_tools.create_environment(name, interpreter.clone())?;
         let environment = sync_environment(
             environment,
@@ -538,6 +554,7 @@ async fn upgrade_tool(
             client_builder,
             &state,
             Box::new(DefaultInstallLogger),
+            None,
             installer_metadata,
             concurrency,
             cache,
@@ -564,6 +581,7 @@ async fn upgrade_tool(
             &state,
             Box::new(SummaryResolveLogger),
             Box::new(UpgradeInstallLogger::new(name.clone())),
+            Some(&mut executables),
             installer_metadata,
             concurrency,
             cache,
@@ -590,24 +608,12 @@ async fn upgrade_tool(
         outcome,
         UpgradeOutcome::UpgradeEnvironment | UpgradeOutcome::UpgradeTool
     ) {
-        // At this point, we updated the existing environment, so we should remove any of its
-        // existing executables.
-        remove_entrypoints(&existing_tool_receipt);
-
-        let entrypoints: Vec<_> = existing_tool_receipt
-            .entrypoints()
-            .iter()
-            .filter_map(|entry| PackageName::from_str(entry.from.as_ref()?).ok())
-            .collect();
-
         // If we modified the target tool, reinstall the entrypoints.
         finalize_tool_install(
             &environment,
-            name,
-            &entrypoints,
+            &executables,
             installed_tools,
             &options,
-            true,
             existing_tool_receipt.python().to_owned(),
             existing_tool_receipt.requirements().to_vec(),
             existing_tool_receipt.constraints().to_vec(),
@@ -623,6 +629,10 @@ async fn upgrade_tool(
         }
         installed_tools
             .add_tool_receipt(name, existing_tool_receipt.clone().with_options(options))?;
+    }
+
+    if let Some(backup) = executables.backup {
+        backup.commit();
     }
 
     let constraint = match &outcome {

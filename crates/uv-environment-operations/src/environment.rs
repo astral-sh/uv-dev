@@ -277,6 +277,7 @@ impl CachedEnvironment {
             client_builder,
             state,
             install,
+            None,
             installer_metadata,
             concurrency,
             cache,
