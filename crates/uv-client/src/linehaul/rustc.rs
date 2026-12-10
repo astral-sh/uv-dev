@@ -33,7 +33,7 @@ impl RustcVersion {
 enum Lookup {
     Cached(String),
     TimedOut,
-    Started(Child, Option<CacheEntry>),
+    Started(Box<Child>, Option<CacheEntry>),
 }
 
 async fn discover(cache: &Cache) -> Option<String> {
@@ -106,7 +106,7 @@ fn lookup(cache: &Cache, deadline: Instant) -> Option<Lookup> {
         .kill_on_drop(true)
         .spawn()
         .ok()?;
-    Some(Lookup::Started(child, entry))
+    Some(Lookup::Started(Box::new(child), entry))
 }
 
 fn cache_entry(cache: &Cache, rustc: &Path) -> Option<CacheEntry> {
