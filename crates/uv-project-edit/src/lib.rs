@@ -1140,6 +1140,7 @@ impl PyProjectTomlMut {
             }
         }
 
+        let mut original_groups = None;
         for (member_name, member) in workspace.packages() {
             if candidates.is_empty() {
                 break;
@@ -1171,11 +1172,30 @@ impl PyProjectTomlMut {
                     if *used || !member.uses(name, source, Some(source.marker()))? {
                         continue;
                     }
-                    // Groups belong to the declaring manifest. A root without `[project]`
-                    // has no extras of its own, but members can inherit an extra's source.
-                    if source.group().is_some()
-                        || (source.extra().is_some() && root.pyproject.project.is_some())
-                    {
+                    // A projectless root can supply scoped sources for members alone.
+                    // Reject the edit if it removed a requirement from the source's own
+                    // root group, including via an included group.
+                    let invalidated = if root.pyproject.project.is_some() {
+                        source.group().is_some() || source.extra().is_some()
+                    } else if let Some(group) = source.group() {
+                        let groups = if let Some(groups) = &original_groups {
+                            groups
+                        } else {
+                            original_groups.insert(
+                                FlatDependencyGroups::from_pyproject_toml(
+                                    workspace.install_path(),
+                                    workspace.pyproject_toml(),
+                                )
+                                .map_err(Box::new)?,
+                            )
+                        };
+                        groups.get(group).is_some_and(|group| {
+                            group.requirements.iter().any(|req| req.name == *name)
+                        })
+                    } else {
+                        false
+                    };
+                    if invalidated {
                         return Err(Error::InheritedScopedSource {
                             name: name.clone(),
                             member: member_name.clone(),

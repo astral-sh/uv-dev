@@ -4402,11 +4402,12 @@ fn remove_scoped_source_inherited_by_member() -> Result<()> {
     Ok(())
 }
 
-/// A workspace without a root project can supply a source scoped to a member's extra.
-#[test]
-fn remove_source_inherited_by_member_extra() -> Result<()> {
+/// A workspace without a root project can supply sources for a member's extras and groups.
+#[test_case("extra", "project.optional-dependencies"; "extra")]
+#[test_case("group", "dependency-groups"; "group")]
+fn remove_source_inherited_by_member_scope(scope: &str, section: &str) -> Result<()> {
     let context = uv_test::test_context!("3.12");
-    let root = indoc! {r#"
+    let root = formatdoc! {r#"
         [dependency-groups]
         dev = ["ok"]
         qa = ["ok"]
@@ -4415,7 +4416,58 @@ fn remove_source_inherited_by_member_extra() -> Result<()> {
         members = ["member"]
 
         [tool.uv.sources]
-        ok = { path = "ok-1.0.0-py3-none-any.whl", extra = "cli" }
+        ok = {{ path = "ok-1.0.0-py3-none-any.whl", {scope} = "cli" }}
+    "#};
+    context.temp_dir.child("pyproject.toml").write_str(&root)?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [{section}]
+        cli = ["ok"]
+    "#})?;
+    fs_err::copy(
+        context
+            .workspace_root
+            .join("test/links/ok-1.0.0-py3-none-any.whl"),
+        context.temp_dir.child("ok-1.0.0-py3-none-any.whl"),
+    )?;
+    context
+        .remove()
+        .args(["--offline", "--no-sync", "--dev", "--find-links", ".", "ok"])
+        .assert()
+        .success();
+    assert!(
+        context
+            .read("uv.lock")
+            .contains("path = \"ok-1.0.0-py3-none-any.whl\"")
+    );
+    assert_eq!(
+        context.read("pyproject.toml"),
+        root.replace("dev = [\"ok\"]", "dev = []")
+    );
+    Ok(())
+}
+
+/// The root group loses its last requirement via an include, invalidating the source.
+#[test]
+fn remove_scoped_source_inherited_by_member_group() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let root = indoc! {r#"
+        [dependency-groups]
+        dev = ["ok"]
+        cli = [{ include-group = "dev" }]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        ok = { path = "local", group = "cli" }
     "#};
     context.temp_dir.child("pyproject.toml").write_str(root)?;
     context
@@ -4425,27 +4477,16 @@ fn remove_source_inherited_by_member_extra() -> Result<()> {
         [project]
         name = "member"
         version = "0.1.0"
-        requires-python = ">=3.12"
 
-        [project.optional-dependencies]
+        [dependency-groups]
         cli = ["ok"]
     "#})?;
-    fs_err::copy(
-        context
-            .workspace_root
-            .join("test/links/ok-1.0.0-py3-none-any.whl"),
-        context.temp_dir.child("ok-1.0.0-py3-none-any.whl"),
-    )?;
-    uv_snapshot!(context.filters(), context.remove()
-        .args(["--offline", "--no-sync", "--dev", "--find-links", ".", "ok"]), @"
-    exit_code: 0 (success)
+    uv_snapshot!(context.filters(), context.remove().args(["--frozen", "--dev", "ok"]), @"
+    exit_code: 2 (failure)
     ----- stderr -----
-    Resolved 2 packages in [TIME]
+    error: Workspace member `member` still uses the scoped source for `ok`. Move the source to the member's `tool.uv.sources` before removing the root dependency.
     ");
-    assert_eq!(
-        context.read("pyproject.toml"),
-        root.replace("dev = [\"ok\"]", "dev = []")
-    );
+    assert_eq!(context.read("pyproject.toml"), root);
     Ok(())
 }
 
