@@ -24493,6 +24493,62 @@ fn lock_writes_without_package_metadata() -> Result<()> {
     Ok(())
 }
 
+/// A group can request two compatible self-extras that each conflict with a third.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_without_metadata_group_requests_compatible_extras() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("extras/lock-without-metadata.toml");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [project.optional-dependencies]
+        dask = ["six"]
+        cudf = ["sniffio"]
+        pandas = ["idna"]
+
+        [dependency-groups]
+        typing = ["project[dask,pandas]"]
+
+        [tool.uv]
+        conflicts = [
+            [{ extra = "cudf" }, { extra = "pandas" }],
+            [{ extra = "cudf" }, { extra = "dask" }],
+        ]
+        "#})?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--preview-features")
+        .arg("lock-without-metadata")
+        .arg("--index-url")
+        .arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--preview-features")
+        .arg("lock-without-metadata")
+        .arg("--check")
+        .arg("--offline")
+        .arg("--no-cache")
+        .arg("--index-url")
+        .arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    Ok(())
+}
+
 /// Reuse a metadata-free lock when a conflicting group contains a package with and without an extra.
 #[cfg(feature = "test-universal")]
 #[test]
