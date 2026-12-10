@@ -12,7 +12,7 @@ use owo_colors::OwoColorize;
 use thiserror::Error;
 use tracing::debug;
 use uv_cache::{Cache, Refresh};
-use uv_client::{BaseClientBuilder, RegistryClientBuilder};
+use uv_client::{BaseClientBuilder, RegistryClient};
 use uv_configuration::{
     BuildOptions, Concurrency, Constraints, DependencyGroupsWithDefaults, ExcludeDependency,
     ExtrasSpecification, GitLfsSetting, InstallOptions, Override, TargetTriple,
@@ -391,7 +391,7 @@ impl ToolLock {
         refresh: &Refresh,
         interpreter: &Interpreter,
         settings: &ResolverSettings,
-        client_builder: &BaseClientBuilder<'_>,
+        client: &RegistryClient,
         state: &PlatformState,
         concurrency: &Concurrency,
         cache: &Cache,
@@ -402,7 +402,7 @@ impl ToolLock {
         let ResolverSettings {
             index_locations,
             index_strategy,
-            keyring_provider,
+            keyring_provider: _,
             resolution,
             prerelease,
             fork_strategy,
@@ -422,16 +422,6 @@ impl ToolLock {
             cuda_driver_version: _,
             amd_gpu_architecture: _,
         } = settings;
-
-        let client = RegistryClientBuilder::new(
-            client_builder.clone().keyring(*keyring_provider),
-            cache.clone(),
-        )
-        .index_locations(index_locations.clone())
-        .index_strategy(*index_strategy)
-        .markers(interpreter.markers())
-        .platform(interpreter.platform())
-        .build()?;
 
         let environment;
         let build_isolation = match build_isolation {
@@ -461,13 +451,13 @@ impl ToolLock {
             *build_hash_checking,
         )?;
 
-        let flat_index = FlatIndex::load(&client, cache, index_locations).await?;
+        let flat_index = FlatIndex::load(client, cache, index_locations).await?;
 
         let extra_build_requires =
             LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone())
                 .into_inner();
         let build_dispatch = BuildDispatch::new(
-            &client,
+            client,
             cache,
             build_constraints,
             interpreter,
@@ -492,7 +482,7 @@ impl ToolLock {
             preview,
         );
         let database = DistributionDatabase::new(
-            &client,
+            client,
             &build_dispatch,
             concurrency.downloads_semaphore.clone(),
         );

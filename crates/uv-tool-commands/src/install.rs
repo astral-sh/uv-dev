@@ -658,6 +658,27 @@ pub async fn install(
         .map_or(interpreter, |environment| {
             environment.environment().interpreter().clone()
         });
+    let resolution_scope = if tool_locks {
+        EnvironmentResolution::Universal
+    } else if let Some(installed) = &installed {
+        EnvironmentResolution::Update {
+            installed,
+            reinstall: &settings.reinstall,
+        }
+    } else {
+        EnvironmentResolution::Specific
+    };
+    let registry_client = |interpreter: &Interpreter| {
+        resolution_scope.registry_client(
+            interpreter,
+            python_platform.as_ref(),
+            &settings.resolver,
+            &client_builder,
+            &cache,
+        )
+    };
+    let mut client = registry_client(&interpreter).map_err(UvError::from)?;
+
     let mut transaction = ToolTransaction::default();
     if let Some(environment) = &existing_environment {
         transaction.prepare_shared_builds(
@@ -676,7 +697,7 @@ pub async fn install(
                 &refresh,
                 &interpreter,
                 &settings.resolver,
-                &client_builder,
+                &client,
                 &state,
                 &concurrency,
                 &cache,
@@ -710,29 +731,9 @@ pub async fn install(
         None
     };
 
-    let resolution_scope = if tool_locks {
-        EnvironmentResolution::Universal
-    } else if let Some(installed) = &installed {
-        EnvironmentResolution::Update {
-            installed,
-            reinstall: &settings.reinstall,
-        }
-    } else {
-        EnvironmentResolution::Specific
-    };
     let satisfied_tool_lock = existing_tool_lock
         .take_if(|lock| lock.is_satisfied())
         .map(ValidatedToolLock::into_lock);
-    let registry_client = |interpreter: &Interpreter| {
-        resolution_scope.registry_client(
-            interpreter,
-            python_platform.as_ref(),
-            &settings.resolver,
-            &client_builder,
-            &cache,
-        )
-    };
-    let mut client = registry_client(&interpreter).map_err(UvError::from)?;
     let (resolution, interpreter, tool_lock) = if let Some(tool_lock) = satisfied_tool_lock {
         let resolution = tool_lock.to_resolution(
             Some(package_name),

@@ -79,8 +79,6 @@ pub(crate) enum ToolLockError {
     #[error(transparent)]
     Validation(#[from] uv_lock_operations::LockValidationError),
     #[error(transparent)]
-    ClientBuild(#[from] uv_client::ClientBuildError),
-    #[error(transparent)]
     FlatIndex(Box<uv_client::FlatIndexError>),
     #[error(transparent)]
     HashStrategy(#[from] uv_types::HashStrategyError),
