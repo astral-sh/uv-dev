@@ -2542,8 +2542,8 @@ fn tool_upgrade_dependency_loses_executable() -> Result<()> {
     Ok(())
 }
 
-/// A shared build removes a runtime dependency during resolution. Both a
-/// rollback after publishing launchers and a successful retry must restore it.
+/// A shared build overwrites a module and removes a runtime dependency.
+/// Both rollback after publishing launchers and a retry must leave a working command.
 #[test]
 fn tool_upgrade_shared_build_metadata_failure() -> Result<()> {
     let context = uv_test::test_context!("3.12")
@@ -2573,6 +2573,8 @@ fn tool_upgrade_shared_build_metadata_failure() -> Result<()> {
             wheel = max((project.parent / "wheels").glob("formatter-*.whl"))
             if Path(sys.prefix, "uv-receipt.toml").is_file():
                 site = Path(sysconfig.get_path("purelib"))
+                (site / "formatter" / "old.py").write_text("raise RuntimeError('overwritten')")
+                (Path(sysconfig.get_path("scripts")) / "old").write_text("overwritten")
                 shutil.rmtree(site / "runtime")
                 shutil.rmtree(site / "runtime-1.0.dist-info")
                 (project / "hook-ran").touch()
@@ -2607,6 +2609,9 @@ fn tool_upgrade_shared_build_metadata_failure() -> Result<()> {
             "wheels",
             "--with-executables-from",
             "extra",
+            // A write through a package symlink would also corrupt the cached wheel.
+            #[cfg(unix)]
+            "--link-mode=symlink",
             // Resolve from the wheel even after the hook removes the installed metadata.
             "--with",
             "./wheels/runtime-1.0-py3-none-any.whl",
@@ -2640,6 +2645,7 @@ fn tool_upgrade_shared_build_metadata_failure() -> Result<()> {
     lock.create_dir_all()?;
     let upgrade = [
         "--no-cache",
+        "--link-mode=copy",
         "--no-build-isolation-package",
         "formatter",
         "formatter",
@@ -2651,6 +2657,12 @@ fn tool_upgrade_shared_build_metadata_failure() -> Result<()> {
       cause: failed to remove file `[TEMP_DIR]/tools/formatter/uv.lock`: [OS ERROR]
     ");
     project.child("hook-ran").assert(predicate::path::exists());
+    #[cfg(unix)]
+    assert!(
+        uv_test::site_packages_path(&context.temp_dir.join("tools/formatter"), "python3.12")
+            .join("formatter/old.py")
+            .is_symlink()
+    );
     let renamed = bin.child(format!("fmt{}", std::env::consts::EXE_SUFFIX));
     assert!(
         fs_err::symlink_metadata(bin.child("new"))

@@ -8,6 +8,7 @@ use tempfile::TempDir;
 
 use uv_configuration::BuildIsolation;
 use uv_fs::Simplified;
+use uv_python_interpreter::PythonEnvironment;
 use uv_warnings::warn_user;
 
 /// Changes to a tool and its exported launchers. Dropping an uncommitted
@@ -41,30 +42,42 @@ impl ToolTransaction {
         })
     }
 
-    /// Non-isolated metadata hooks can modify the tool during resolution,
-    /// before we know which packages the installer will change.
-    pub(super) fn backup_for_shared_builds(
+    /// Run non-isolated metadata hooks in a private copy at the tool's final
+    /// path. A hook can write through package links into the shared cache.
+    pub(super) fn prepare_shared_builds(
         &mut self,
-        path: &Path,
+        environment: &PythonEnvironment,
         isolation: &BuildIsolation,
     ) -> Result<()> {
         match isolation {
-            BuildIsolation::Isolate => Ok(()),
-            BuildIsolation::Shared | BuildIsolation::SharedPackage(_) => {
-                self.backup_environment(path)
-            }
+            BuildIsolation::Isolate => return Ok(()),
+            BuildIsolation::Shared | BuildIsolation::SharedPackage(_) => {}
         }
+
+        let path = fs_err::canonicalize(environment.root())?;
+        let python = fs_err::canonicalize(environment.python_executable())?;
+        let previous = Backup::new(&path)?;
+        let working = previous.directory.path().join("working");
+        copy_environment(&path, &working, Some(&python))
+            .context("Failed to copy tool environment for shared builds")?;
+
+        fs_err::rename(&path, previous.saved())?;
+        self.environment = Some(path.clone());
+        self.previous = Some(previous);
+        fs_err::rename(working, path)?;
+        Ok(())
     }
 
-    /// Save the environment before updating it in place. Shared builds may
-    /// write to installed files, so hard links cannot serve as a backup.
+    /// Save the environment before updating it in place. A replacement or
+    /// shared build already has the original environment set aside.
     pub(super) fn backup_environment(&mut self, path: &Path) -> Result<()> {
         if self.environment.is_some() {
             return Ok(());
         }
         let path = fs_err::canonicalize(path)?;
         let previous = Backup::new(&path)?;
-        copy_environment(&path, &previous.saved()).context("Failed to back up tool environment")?;
+        copy_environment(&path, &previous.saved(), None)
+            .context("Failed to back up tool environment")?;
         self.environment = Some(path);
         self.previous = Some(previous);
         Ok(())
@@ -216,7 +229,7 @@ impl Backup {
     }
 }
 
-fn copy_environment(source: &Path, target: &Path) -> io::Result<()> {
+fn copy_environment(source: &Path, target: &Path, python: Option<&Path>) -> io::Result<()> {
     fs_err::create_dir(target)?;
     for entry in fs_err::read_dir(source)? {
         let entry = entry?;
@@ -224,6 +237,17 @@ fn copy_environment(source: &Path, target: &Path) -> io::Result<()> {
         let destination = target.join(entry.file_name());
         if kind.is_symlink() {
             let link = fs_err::read_link(entry.path())?;
+            // Package files can be absolute links into the cache, even outside
+            // site-packages (e.g., wheel scripts). Make them private to the
+            // build but keep the interpreter and relative venv links intact.
+            if let Some(python) = python
+                && link.is_absolute()
+                && link.is_file()
+                && fs_err::canonicalize(&link)? != python
+            {
+                fs_err::copy(entry.path(), destination)?;
+                continue;
+            }
             #[cfg(unix)]
             fs_err::os::unix::fs::symlink(link, destination)?;
             #[cfg(windows)]
@@ -235,7 +259,7 @@ fn copy_environment(source: &Path, target: &Path) -> io::Result<()> {
                 }
             }
         } else if kind.is_dir() {
-            copy_environment(&entry.path(), &destination)?;
+            copy_environment(&entry.path(), &destination, python)?;
         } else if kind.is_file() {
             fs_err::copy(entry.path(), destination)?;
         } else {

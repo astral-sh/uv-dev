@@ -659,8 +659,11 @@ pub async fn install(
             environment.environment().interpreter().clone()
         });
     let mut transaction = ToolTransaction::default();
-    if existing {
-        transaction.backup_for_shared_builds(&tool_dir, &settings.resolver.build_isolation)?;
+    if let Some(environment) = &existing_environment {
+        transaction.prepare_shared_builds(
+            environment.environment(),
+            &settings.resolver.build_isolation,
+        )?;
     }
     let mut existing_tool_lock = if tool_locks && existing_tool_receipt.is_some() {
         if let Some(lock) = ToolLock::read(&tool_dir).map_err(UvError::user)? {

@@ -375,7 +375,10 @@ async fn upgrade_tool(
     let installed = SitePackages::from_environment(environment.environment())?;
     let mut transaction = ToolTransaction::default();
     if requested_interpreter.is_none() {
-        transaction.backup_for_shared_builds(&tool_dir, &settings.resolver.build_isolation)?;
+        transaction.prepare_shared_builds(
+            environment.environment(),
+            &settings.resolver.build_isolation,
+        )?;
     }
     let (spec, scope) = if tool_locks {
         (
