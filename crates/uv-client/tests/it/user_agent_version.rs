@@ -347,9 +347,9 @@ echo 'rustc 1.88.0 (6b00bc388 2025-06-23)'
         )?;
         fs_err::set_permissions(&rustc, Permissions::from_mode(0o755))?;
         let cache = Cache::temp()?.init().await?;
-        let client = RegistryClientBuilder::new(BaseClientBuilder::default(), cache)
-            .extra_middleware(ExtraMiddleware(vec![Arc::new(EchoUserAgent)]))
-            .build()?;
+        let builder = BaseClientBuilder::default()
+            .extra_middleware(ExtraMiddleware(vec![Arc::new(EchoUserAgent)]));
+        let client = RegistryClientBuilder::new(builder, cache).build()?;
         async_with_vars([(EnvVars::PATH, Some(bin.path()))], async {
             let mirror = SafeUrl::parse("https://example.org/simple/foo/")?;
             let response = client
