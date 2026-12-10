@@ -1,0 +1,59 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 23490,
+        "title": "Allow a proxy URL as the default index",
+        "url": "https://github.com/astral-sh/uv/pull/23490",
+        "state": "merged",
+        "reason": "The closest setup match. Shipped in 0.13.13, it lets UV_DEFAULT_INDEX_IS_PROXY=1 reinterpret a bare mirror default as a proxy while keeping upstream URLs in uv.lock. It does not convert an ordinary extra index."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23449,
+        "title": "Allow `proxy-for` to select an upstream index by URL",
+        "url": "https://github.com/astral-sh/uv/pull/23449",
+        "state": "merged",
+        "reason": "Lets a local proxy target implicit PyPI directly, without an extra PyPI declaration. A replacement default can leave PyPI unavailable as a target."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23463,
+        "title": "Allow configuring proxy indexes with environment variables",
+        "url": "https://github.com/astral-sh/uv/pull/23463",
+        "state": "merged",
+        "reason": "Provides the proxy-only environment settings for company developers. The named private-upstream example configures two distinct endpoints; it does not convert an existing ordinary mirror."
+      },
+      {
+        "kind": "issue",
+        "number": 23275,
+        "title": "proxy-index: path-independent artifact mapping (Artifactory layout), follow-up to astral-sh/uv#20790",
+        "url": "https://github.com/astral-sh/uv/issues/23275",
+        "state": "open",
+        "reason": "Tracks the confirmed limitation when Artifactory and PyPI use different artifact path suffixes. It can affect lockfile portability after configuration succeeds, but does not cause the same-URL validation error."
+      },
+      {
+        "kind": "pull_request",
+        "number": 20790,
+        "title": "Support proxy indexes through reversible artifact URLs",
+        "url": "https://github.com/astral-sh/uv/pull/20790",
+        "state": "merged",
+        "reason": "Introduced the separation between ordinary indexes and proxy routes so developers using a mirror can share a lockfile containing upstream URLs with developers who use the upstream directly."
+      },
+      {
+        "kind": "issue",
+        "number": 6349,
+        "title": "Request for `uv.lock` to support different index urls across different developer machines and CI environments",
+        "url": "https://github.com/astral-sh/uv/issues/6349",
+        "state": "closed",
+        "reason": "Contains the reporter's earlier public-lockfile use case. Maintainers closed it after proxy support landed and moved non-reversible artifact paths to astral-sh/uv#23275. It does not track the current configuration error."
+      }
+    ],
+    "search_scope": "Used authenticated gh to search open and closed issues and open, closed, and merged PRs for the exact same-URL diagnostic, proxy-index, proxy-for, UV_PROXY_INDEX, and UV_DEFAULT_INDEX_IS_PROXY. Searched separately for default and user index precedence, mirrors and portable lockfiles, and Artifactory artifact paths. Followed candidate discussions and cross-references and checked merged PR metadata against the 0.13.13 release notes. Ruled out astral-sh/uv#15741 (ignoring user indexes when locking), astral-sh/uv#14796 (ordinary default precedence and uv add rewriting project settings), astral-sh/uv#19625 (ordinary mirror overrides during frozen sync), and astral-sh/uv#23412 (resolving on one index while downloading from another) as matches for the collision."
+  },
+  "type": "question",
+  "type_reason": "uv intentionally rejects the same endpoint in both roles. Setting a project default does not remove other ordinary index declarations, and 0.13.13 already provides local proxy settings and an opt-in migration for a bare default URL. The source of the reporter's ordinary Artifactory entry is unknown, so it is not clear whether the migration applies. The separate artifact-path limitation does not explain this configuration error. No incorrect behavior, regression, or existing issue tracking the same setup question was established.",
+  "summary": "uv 0.13.13 supports a locally scoped PyPI proxy for public repos and an opt-in migration for a bare mirror default. Internal repos can keep Artifactory as an ordinary default in a separate profile. Artifactory artifact path mapping is a separate open limitation.",
+  "draft_response": "That error means uv still sees the Artifactory URL as an ordinary index as well as a proxy. Adding a PyPI default doesn't remove a separate ordinary index declaration, and environment settings take precedence over project config. A one-off `uvx --index` doesn't set a global default for `uv lock`; check your user/system `uv.toml` and shell settings such as `UV_INDEX` and `UV_DEFAULT_INDEX`.\n\nFor public repos, leave PyPI as the default and keep the proxy out of the shared project config. Remove the ordinary Artifactory entry from the configuration used for those repos, then set these in your company shell or CI job for public repos:\n\n```sh\nexport UV_PROXY_INDEX=mirror=https://proxy.example.com/simple/\nexport UV_PROXY_INDEX_MIRROR_PROXY_FOR=https://pypi.org/simple/\nexport UV_PROXY_INDEX_MIRROR_ARTIFACT_BASE_URL=https://proxy.example.com/files/\n```\n\nReplace the example URLs with your mirror's endpoints. You don't need a `UV_INDEX` entry or an explicit PyPI artifact base; the docs' `private` example is for proxying a separate, non-PyPI upstream. If your existing `UV_DEFAULT_INDEX` is just the mirror URL, 0.13.13 lets you keep it in the public setup with `UV_DEFAULT_INDEX_IS_PROXY=1` (astral-sh/uv#23490). That doesn't convert an extra index from `UV_INDEX`.\n\nFor internal repos, keep Artifactory as an ordinary default (`[[tool.uv.index]]` with `default = true`, or `UV_DEFAULT_INDEX` in a shared internal shell or CI profile), without the public PyPI proxy settings. A shared internal profile means you don't have to edit each repo.\n\nOne caveat: the proxy must preserve the artifact path after the base URL. If your Artifactory serves files under package/version paths instead of PyPI's hashed paths, changing the base URL won't make the lockfile portable; that case is tracked in astral-sh/uv#23275. Before committing a lock generated through the proxy, verify `uv sync --frozen` without the proxy in a fresh environment with an empty cache."
+}
