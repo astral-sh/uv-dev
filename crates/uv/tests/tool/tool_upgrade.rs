@@ -2645,7 +2645,6 @@ fn tool_upgrade_shared_build_metadata_failure() -> Result<()> {
     lock.create_dir_all()?;
     let upgrade = [
         "--no-cache",
-        "--link-mode=copy",
         "--no-build-isolation-package",
         "formatter",
         "formatter",

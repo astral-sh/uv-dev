@@ -8,7 +8,9 @@ use tempfile::TempDir;
 
 use uv_configuration::BuildIsolation;
 use uv_fs::Simplified;
+use uv_fs::link::LinkMode;
 use uv_python_interpreter::PythonEnvironment;
+use uv_settings::{InstallerSettingsRef, ResolverInstallerSettings};
 use uv_warnings::warn_user;
 
 /// Changes to a tool and its exported launchers. Dropping an uncommitted
@@ -66,6 +68,24 @@ impl ToolTransaction {
         self.previous = Some(previous);
         fs_err::rename(working, path)?;
         Ok(())
+    }
+
+    /// Wheels installed before a shared build must also be private. Linking
+    /// them from the cache can reconnect the build to the saved environment.
+    pub(super) fn installer_settings<'a>(
+        &self,
+        settings: &'a ResolverInstallerSettings,
+    ) -> InstallerSettingsRef<'a> {
+        let mut installer = InstallerSettingsRef::from(settings);
+        if self.previous.is_some() {
+            match installer.build_isolation {
+                BuildIsolation::Isolate => {}
+                BuildIsolation::Shared | BuildIsolation::SharedPackage(_) => {
+                    installer.link_mode = LinkMode::Copy;
+                }
+            }
+        }
+        installer
     }
 
     /// Save the environment before updating it in place. A replacement or

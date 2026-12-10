@@ -443,7 +443,7 @@ async fn upgrade_tool(
         &environment,
         &resolution,
         hash_strategy,
-        (&settings).into(),
+        transaction.installer_settings(&settings),
         python_platform,
         cache,
     )?;

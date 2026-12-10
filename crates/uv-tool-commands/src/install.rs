@@ -836,7 +836,7 @@ pub async fn install(
         &environment,
         &resolution,
         hash_strategy,
-        (&settings).into(),
+        transaction.installer_settings(&settings),
         python_platform.as_ref(),
         &cache,
     )?;

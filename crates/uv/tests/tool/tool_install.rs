@@ -49,6 +49,64 @@ fn tool_install_git_path(bin_dir: &ChildPath) -> OsString {
     std::env::join_paths(paths).unwrap()
 }
 
+/// Reinstalling a wheel before a non-isolated build must not reconnect the
+/// working environment to the same cached files as the original tool.
+#[cfg(unix)]
+#[test]
+fn tool_install_shared_build_after_reinstall() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let (name, wheel) = WheelBuilder::new(&"app".parse()?, &"1.0".parse()?)
+        .entry_points(&["app".to_string()])
+        .build();
+    context.temp_dir.child(name).write_binary(&wheel)?;
+    let args = [
+        "--no-index",
+        "--link-mode=symlink",
+        "./app-1.0-py3-none-any.whl",
+    ];
+    context.tool_install().args(args).assert().success();
+    let module = uv_test::site_packages_path(&context.temp_dir.join("tools/app"), "python3.12")
+        .join("app/__init__.py");
+    assert!(module.is_symlink());
+    let original = fs_err::read(&module)?;
+
+    let project = context.temp_dir.child("project");
+    project.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "extra"
+        version = "1.0"
+        [build-system]
+        requires = []
+        build-backend = "backend"
+        backend-path = ["."]
+    "#})?;
+    project.child("backend.py").write_str(indoc! {r#"
+        import sysconfig
+        from pathlib import Path
+
+        def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
+            Path(sysconfig.get_path("purelib"), "app", "__init__.py").write_text("overwritten")
+            Path(__file__).with_name("hook-ran").touch()
+            raise RuntimeError("build failed")
+    "#})?;
+    context
+        .tool_install()
+        .args(args)
+        .args([
+            "--reinstall-package",
+            "app",
+            "--no-build-isolation-package",
+            "extra",
+            "--with",
+            "extra @ ./project",
+        ])
+        .assert()
+        .failure();
+    project.child("hook-ran").assert(predicate::path::exists());
+    assert_eq!(fs_err::read(&module)?, original);
+    Ok(())
+}
+
 /// A symlink loop produces a lookup error even when the tests run as root.
 #[cfg(unix)]
 #[test]
