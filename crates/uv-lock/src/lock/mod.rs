@@ -957,6 +957,12 @@ impl<'a> LockedDependencyBuilder<'a> {
                     source_marker = source_context.pep508();
                 }
 
+                if let Source::Registry(_) = dependency.id.source
+                    && let RequirementSource::Registry { index: None, .. } = requirement.source
+                {
+                    source_marker = source_marker
+                        .and(expected.source_requirements.indexes.marker(&dependency.id));
+                }
                 if selected_conflict.is_none()
                     && matches!(dependency.id.source, Source::Registry(..))
                     && let Some(package_marker) = expected
@@ -1676,7 +1682,77 @@ struct DependencySourceChanges<'lock> {
 #[derive(Default)]
 struct DependencySources<'lock> {
     requirements: Constraints,
+    indexes: DependencyIndexes,
     package_markers: PackageMarkers<'lock>,
+}
+
+/// Index selections from current declarations, shared across dependency sections.
+#[derive(Default)]
+struct DependencyIndexes {
+    /// With no configured sources, uv permits reuse of previously locked registries.
+    implicit: Option<FxHashSet<Source>>,
+    pins: FxHashMap<PackageName, FxHashMap<Source, MarkerTree>>,
+}
+
+impl DependencyIndexes {
+    fn from_requirements<'a>(
+        locations: Option<&IndexLocations>,
+        requirements: impl IntoIterator<Item = &'a Requirement>,
+        root: &Path,
+    ) -> Result<Self, LockError> {
+        let implicit = locations
+            .map(|locations| {
+                locations
+                    .indexes()
+                    .chain(locations.flat_indexes())
+                    .map(|index| Source::from_index_url(index.url(), root))
+                    .collect::<Result<_, _>>()
+            })
+            .transpose()?;
+
+        let mut pins = FxHashMap::<_, FxHashMap<_, _>>::default();
+        for requirement in requirements {
+            let RequirementSource::Registry {
+                index: Some(index), ..
+            } = &requirement.source
+            else {
+                continue;
+            };
+            let source = Source::from_index_url(&index.url, root)?;
+            let sources = pins.entry(requirement.name.clone()).or_default();
+            let marker = sources.entry(source).or_insert(MarkerTree::FALSE);
+            *marker = marker.or(requirement.marker);
+        }
+        Ok(Self { implicit, pins })
+    }
+
+    /// Return the marker under which the lockfile may use this index for this package.
+    ///
+    /// Wherever an index pin applies, the lockfile must use the pinned index for every
+    /// requirement on the same package, including those that omit the index. Exclude
+    /// environments where a pin selects a different index. Where no pin applies, only
+    /// implicit indexes are eligible.
+    fn marker(&self, package: &PackageId) -> MarkerTree {
+        let mut selected = MarkerTree::FALSE;
+        let mut competing = MarkerTree::FALSE;
+        for (source, marker) in self.pins.get(&package.name).into_iter().flatten() {
+            if *source == package.source {
+                selected = *marker;
+            } else {
+                competing = competing.or(*marker);
+            }
+        }
+
+        if self
+            .implicit
+            .as_ref()
+            .is_none_or(|indexes| indexes.contains(&package.source))
+        {
+            competing.negate()
+        } else {
+            selected.and(competing.negate())
+        }
+    }
 }
 
 /// Marker environments compared for each locked dependency identity.
@@ -4716,6 +4792,7 @@ impl Lock {
             Box::pin(self.collect_dependency_sources(
                 normalized_constraints,
                 &root_requirements,
+                indexes,
                 dependency_metadata,
                 &dependency_modifiers,
                 root,
@@ -5373,10 +5450,18 @@ impl Lock {
                 requirement_marker
             };
 
-            // Registry requirements do not select a reusable direct source.
-            if requirement_marker.is_false()
-                || matches!(requirement.source, RequirementSource::Registry { .. })
-            {
+            if requirement_marker.is_false() {
+                continue;
+            }
+            if let RequirementSource::Registry { index, .. } = &requirement.source {
+                // A pin can select an index for another section, but only within
+                // the platform and Python bounds of the declaring requirement.
+                if index.is_some() {
+                    source_requirements.insert(Requirement {
+                        marker: requirement_marker,
+                        ..requirement
+                    });
+                }
                 continue;
             }
 
@@ -5718,6 +5803,7 @@ impl Lock {
         &self,
         mut source_requirements: BTreeSet<Requirement>,
         root_requirements: &[Cow<'_, Requirement>],
+        locations: Option<&IndexLocations>,
         dependency_metadata: &DependencyMetadata,
         dependency_modifiers: &DependencyModifiers,
         root: &Path,
@@ -6095,7 +6181,17 @@ impl Lock {
             source_candidates.extend(pending_sources[pending_sources_start..].iter().cloned());
         }
 
+        let indexes = DependencyIndexes::from_requirements(
+            locations,
+            source_requirements
+                .iter()
+                .chain(dependency_modifiers.global_overrides())
+                .chain(root_requirements.iter().map(Cow::as_ref)),
+            root,
+        )?;
+
         Ok(DependencySources {
+            indexes,
             requirements: Constraints::from_requirements(source_requirements.into_iter()),
             package_markers: reachability.package_markers,
         })

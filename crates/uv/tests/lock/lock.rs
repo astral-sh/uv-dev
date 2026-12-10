@@ -35745,6 +35745,72 @@ fn lock_multiple_index_with_absent_group() -> Result<()> {
     Ok(())
 }
 
+/// The CPU index only applies on Linux with the CPU extra. The conflicting extra
+/// still gets the default index on every platform.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_metadata_free_conditional_extra_index() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    let default = PackseServer::from_inline_toml(r#"[packages.torch.versions."1.0.0"]"#)?;
+    let cpu = PackseServer::from_inline_toml(r#"[packages.torch.versions."1.0.0+cpu"]"#)?;
+
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    let project = formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.13"
+
+        [project.optional-dependencies]
+        torch = ["torch"]
+        torch-cpu = ["torch"]
+
+        [tool.uv]
+        conflicts = [[{{ extra = "torch" }}, {{ extra = "torch-cpu" }}]]
+        preview-features = ["lock-without-metadata"]
+
+        [tool.uv.sources]
+        torch = {{ index = "cpu", extra = "torch-cpu", marker = "sys_platform == 'linux'" }}
+
+        [[tool.uv.index]]
+        name = "cpu"
+        url = "{}"
+        explicit = true
+        "#, cpu.index_url()};
+    pyproject_toml.write_str(&project)?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(default.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--index-url")
+        .arg(default.index_url())
+        .args(["--check", "--offline", "--no-cache"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    pyproject_toml.write_str(&project.replace("linux", "win32"))?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--index-url")
+        .arg(default.index_url())
+        .arg("--check"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Resolved dependencies for `project==0.1.0` differ; removed: `torch==1.0.0+cpu`; changed: torch==1.0.0
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+
+    Ok(())
+}
+
 /// A group index that only applies outside `requires-python` must not pin the base dependency.
 #[cfg(feature = "test-universal")]
 #[test]
