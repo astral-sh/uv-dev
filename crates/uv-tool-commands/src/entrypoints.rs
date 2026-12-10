@@ -263,7 +263,15 @@ impl CheckInstall for ToolExecutables<'_> {
                 }
             }
         }
-        self.check_targets(targets.iter().map(|(package, path)| (*package, path)))
+        self.check_targets(targets.iter().map(|(package, path)| (*package, path)))?;
+        // A launcher or the receipt can still fail to install after the old scripts are gone.
+        if self.existing
+            && self.backup.is_none()
+            && (!installs.is_empty() || !uninstalls.is_empty())
+        {
+            self.backup = Some(ToolEnvironmentBackup::snapshot(self.tools, self.name)?);
+        }
+        Ok(())
     }
 }
 

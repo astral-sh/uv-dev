@@ -63,18 +63,29 @@ use crate::entrypoints::{ToolAction, ToolExecutables, matching_destination};
 use crate::launcher::owns_executable;
 use crate::ownership::same_destination;
 
-/// Keep an old environment available until the replacement is installed. Launchers embed
-/// the final environment path, so the old directory moves aside while the new one is built.
+/// Retain the old tool until the new launchers and receipt are in place.
 pub(super) struct ToolEnvironmentBackup {
     target: PathBuf,
     backup: Option<tempfile::TempDir>,
 }
 
 impl ToolEnvironmentBackup {
+    /// Launchers embed the final environment path. Make room to build a replacement there.
     pub(super) fn new(tools: &InstalledTools, name: &PackageName) -> io::Result<Self> {
         let target = tools.tool_dir(name);
         let backup = tempfile::tempdir_in(tools.root())?;
         fs_err::rename(&target, backup.path().join("environment"))?;
+        Ok(Self {
+            target,
+            backup: Some(backup),
+        })
+    }
+
+    /// Save the existing environment before updating its command providers in place.
+    pub(super) fn snapshot(tools: &InstalledTools, name: &PackageName) -> io::Result<Self> {
+        let target = tools.tool_dir(name);
+        let backup = tempfile::tempdir_in(tools.root())?;
+        copy_environment(&target, &backup.path().join("environment"))?;
         Ok(Self {
             target,
             backup: Some(backup),
@@ -139,7 +150,8 @@ impl Drop for ToolEnvironmentBackup {
             return;
         };
         let previous = backup.path().join("environment");
-        let restored = match uv_fs::remove_virtualenv(&self.target) {
+        // A file that cannot be removed need not prevent restoring the original directory.
+        let restored = match fs_err::rename(&self.target, backup.path().join("partial")) {
             Ok(()) => fs_err::rename(&previous, &self.target),
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 fs_err::rename(&previous, &self.target)
@@ -204,7 +216,7 @@ impl PreviousLauncher {
     }
 }
 
-/// Undo partial publication if the tool environment is also being rolled back.
+/// Restore replaced launchers and remove new ones if writing the tool receipt fails.
 #[derive(Default)]
 struct LauncherBackups(Vec<(PathBuf, PreviousLauncher)>);
 
@@ -1060,11 +1072,7 @@ pub(super) fn finalize_tool_install(
         for (name, src, target) in target_entrypoints {
             debug!("Installing executable: {name}");
 
-            let original = executables
-                .backup
-                .as_ref()
-                .map(|_| PreviousLauncher::snapshot(&target, executable_directory))
-                .transpose()?;
+            let original = PreviousLauncher::snapshot(&target, executable_directory)?;
             let published = matching_destination(&exported, &target);
             let previous = published.or_else(|| matching_destination(&executables.owned, &target));
             #[cfg(unix)]
@@ -1106,9 +1114,7 @@ pub(super) fn finalize_tool_install(
                 })?;
             }
 
-            if let Some(original) = original {
-                backups.0.push((target.clone(), original));
-            }
+            backups.0.push((target.clone(), original));
             if let Some(alias) = published.filter(|path| *path != target).map(Path::to_owned) {
                 exported.remove(&alias);
             }
