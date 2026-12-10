@@ -1681,10 +1681,19 @@ fn tool_run_with_editable() -> anyhow::Result<()> {
         .with_tool_dirs();
 
     let anyio_local = context.temp_dir.child("src").child("anyio_local");
-    copy_dir_ignore(
-        context.workspace_root.join("test/packages/anyio_local"),
-        &anyio_local,
-    )?;
+    anyio_local.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "anyio"
+        version = "4.3.0+foo"
+        requires-python = ">=3.7"
+
+        [build-system]
+        requires = ["uv_build>=0.8.0,<0.14"]
+        build-backend = "uv_build"
+    "#})?;
+    anyio_local
+        .child("src/anyio/__init__.py")
+        .write_str("LOCAL_ANYIO_MARKER = True\n")?;
 
     let black_editable = context.temp_dir.child("src").child("black_editable");
     copy_dir_ignore(
@@ -1699,14 +1708,16 @@ fn tool_run_with_editable() -> anyhow::Result<()> {
         version = "1.0.0"
         requires-python = ">=3.8"
         dependencies = ["anyio", "sniffio==1.3.1"]
+
+        [build-system]
+        requires = ["uv_build>=0.8.0,<0.14"]
+        build-backend = "uv_build"
         "#
     })?;
-
-    let test_script = context.temp_dir.child("main.py");
-    test_script.write_str(indoc! { r"
-        import sniffio
-       "
-    })?;
+    context
+        .temp_dir
+        .child("src/foo/__init__.py")
+        .write_str("import sniffio\n")?;
 
     uv_snapshot!(context.filters(), context.tool_run()
         .arg("--with-editable")
