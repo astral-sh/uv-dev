@@ -4110,7 +4110,10 @@ fn remove_source_overridden_by_member() -> Result<()> {
         members = ["member"]
 
         [tool.uv.sources]
-        inherited = [{ path = "a" }, { path = "dev", group = "dev" }]
+        inherited = [
+            { path = "a" }, # Used by the member
+            { path = "dev", group = "dev" },
+        ]
         overridden = { path = "b" }
     "#})?;
     context
@@ -4138,7 +4141,9 @@ fn remove_source_overridden_by_member() -> Result<()> {
     members = ["member"]
 
     [tool.uv.sources]
-    inherited = [{ path = "a" }]
+    inherited = [
+        { path = "a" }, # Used by the member
+    ]
     "#);
     Ok(())
 }
@@ -4248,6 +4253,63 @@ fn remove_source_inherited_by_dynamic_backend() -> Result<()> {
     members = ["member"]
 
     [tool.uv.sources]
+    plugin = { path = "plugin" }
+    "#);
+    Ok(())
+}
+
+/// A required workspace member can use the default build backend without a build system.
+#[test]
+fn remove_source_inherited_by_legacy_backend() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "root"
+        version = "0.1.0"
+        dependencies = ["member", "plugin"]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        member = { workspace = true }
+        plugin = { path = "plugin" }
+    "#})?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+        dependencies = []
+    "#})?;
+    context
+        .temp_dir
+        .child("member/setup.py")
+        .write_str(indoc! {r#"
+        from setuptools import setup
+        setup(setup_requires=["plugin"])
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.remove()
+        .args(["--frozen", "plugin"]), @"exit_code: 0 (success)");
+    assert_snapshot!(context.read("pyproject.toml"), @r#"
+    [project]
+    name = "root"
+    version = "0.1.0"
+    dependencies = [
+        "member",
+    ]
+
+    [tool.uv.workspace]
+    members = ["member"]
+
+    [tool.uv.sources]
+    member = { workspace = true }
     plugin = { path = "plugin" }
     "#);
     Ok(())

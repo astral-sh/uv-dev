@@ -1088,7 +1088,7 @@ impl PyProjectTomlMut {
             return Ok(());
         };
 
-        if names.is_empty() || workspace.sources().is_empty() {
+        if names.is_empty() {
             return Ok(());
         }
         let root: PyProjectToml = toml::from_str(&self.to_string()).map_err(Box::new)?;
@@ -1106,7 +1106,18 @@ impl PyProjectTomlMut {
         if names.is_empty() {
             return Ok(());
         }
-        let mut root = SourceUses::new(self.doc.clone(), &root, workspace.install_path())?;
+        let inspect_groups = names.iter().any(|name| {
+            sources.inner()[name]
+                .iter()
+                .any(|source| source.extra().is_none())
+        });
+        let mut root = SourceUses::new(
+            self.doc.clone(),
+            &root,
+            workspace.install_path(),
+            inspect_groups,
+            false,
+        )?;
         // Count workspace constraints, overrides, and extra build dependencies at the root.
         // uv resolves them against the root sources even for members with their own sources.
         root.additional.extend(
@@ -1153,17 +1164,26 @@ impl PyProjectTomlMut {
                 .as_ref()
                 .and_then(|tool| tool.uv.as_ref())
                 .and_then(|uv| uv.sources.as_ref());
-            let mut inherited = candidates
+            let inherited: Vec<_> = candidates
                 .iter_mut()
                 .filter(|(name, _, _)| {
                     !overrides.is_some_and(|sources| sources.inner().contains_key(name))
                 })
-                .peekable();
-            if inherited.peek().is_none() {
+                .collect();
+            if inherited.is_empty() {
                 continue;
             }
+            let inspect_groups = inherited.iter().any(|(_, sources, used)| {
+                sources
+                    .iter()
+                    .zip(used)
+                    .any(|(source, used)| !used && source.extra().is_none())
+            });
+            let builds =
+                pyproject.is_package(!workspace.required_members().contains_key(member_name));
             let document = pyproject.raw.parse().map_err(Box::new)?;
-            let member = SourceUses::new(document, pyproject, member.root())?;
+            let member =
+                SourceUses::new(document, pyproject, member.root(), inspect_groups, builds)?;
             for (name, sources, used) in inherited {
                 for (source, used) in sources.iter().zip(used) {
                     if *used || !member.uses(name, source, Some(source.marker())) {
@@ -1211,7 +1231,7 @@ impl PyProjectTomlMut {
                     for (index, used) in used.iter().enumerate().rev() {
                         if !used {
                             if let Some(entries) = entries.as_array_mut() {
-                                entries.remove(index);
+                                remove_array_entry(index, entries);
                             } else if let Some(entries) = entries.as_array_of_tables_mut() {
                                 entries.remove(index);
                             } else {
@@ -1717,34 +1737,38 @@ fn remove_dependency(name: &PackageName, deps: &mut Array) -> Vec<Requirement> {
 }
 
 fn remove_dependency_at(index: usize, deps: &mut Array) -> Option<Requirement> {
-    if let Some(prefix) = deps
-        .get(index)
-        .and_then(|item| item.decor().prefix().and_then(|s| s.as_str()))
-        .filter(|s| !s.is_empty())
-    {
-        let prefix = prefix.to_string();
-        if let Some(next) = deps.get(index + 1)
-            && let Some(existing) = next.decor().prefix().and_then(|s| s.as_str())
-        {
-            // Transfer removed item's prefix to the next item's prefix.
-            let existing = existing.to_string();
-            if let Some(next) = deps.get_mut(index + 1) {
-                next.decor_mut().set_prefix(format!("{prefix}{existing}"));
-            }
-        } else if let Some(next) = deps.get_mut(index + 1) {
-            // Next item exists but has no prefix; use ours directly.
-            next.decor_mut().set_prefix(&prefix);
-        } else if let Some(existing) = deps.trailing().as_str() {
-            // No next item; move comments to the array trailing.
-            deps.set_trailing(format!("{prefix}{existing}"));
-        } else {
-            deps.set_trailing(&prefix);
-        }
-    }
-
-    deps.remove(index)
+    remove_array_entry(index, deps)
         .as_str()
         .and_then(|req| Requirement::from_str(req).ok())
+}
+
+/// In TOML arrays a comment after a comma belongs to the next entry's prefix.
+fn remove_array_entry(index: usize, entries: &mut Array) -> Value {
+    let removed = entries.remove(index);
+    if let Some(prefix) = removed.decor().prefix().and_then(RawString::as_str)
+        && !prefix.is_empty()
+    {
+        let attach = |existing: Option<&str>| {
+            let existing = existing.unwrap_or_default();
+            if !prefix.contains('#') && !existing.contains('#') {
+                return existing.to_string();
+            }
+            // The following entry or closing bracket may already supply a newline.
+            let prefix = if existing.starts_with(['\r', '\n']) {
+                prefix.trim_end()
+            } else {
+                prefix
+            };
+            format!("{prefix}{existing}")
+        };
+        if let Some(next) = entries.get_mut(index) {
+            let prefix = attach(next.decor().prefix().and_then(RawString::as_str));
+            next.decor_mut().set_prefix(prefix);
+        } else {
+            entries.set_trailing(attach(entries.trailing().as_str()));
+        }
+    }
+    removed
 }
 
 /// Returns a `Vec` containing the all dependencies with the given name, along with their positions
@@ -1784,15 +1808,27 @@ struct SourceUses {
 }
 
 impl SourceUses {
-    fn new(document: DocumentMut, pyproject: &PyProjectToml, root: &Path) -> Result<Self, Error> {
-        let groups = FlatDependencyGroups::from_pyproject_toml(root, pyproject)
-            .map_err(Box::new)?
-            .into_iter()
-            .collect();
+    fn new(
+        document: DocumentMut,
+        pyproject: &PyProjectToml,
+        root: &Path,
+        inspect_groups: bool,
+        builds: bool,
+    ) -> Result<Self, Error> {
+        // Extra-scoped sources cannot match a dependency group. Don't require
+        // unrelated groups to resolve just to edit an extra with `--frozen`.
+        let groups = if inspect_groups {
+            FlatDependencyGroups::from_pyproject_toml(root, pyproject)
+                .map_err(Box::new)?
+                .into_iter()
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
         let build_system = document.get("build-system");
         // An external backend can request additional dependencies via PEP 517 hooks.
         // Don't invoke a member's backend to decide whether to drop an inherited source.
-        let dynamic_build_dependencies = pyproject.is_package(true)
+        let dynamic_build_dependencies = builds
             && build_system.is_none_or(|section| {
                 section.get("build-backend").and_then(Item::as_str) != Some("uv_build")
                     || section.get("backend-path").is_some()
@@ -1859,7 +1895,7 @@ impl SourceUses {
         }
         if source.extra().is_none()
             && (self.dynamic_dependencies
-                || (marker.is_some() && self.dynamic_build_dependencies)
+                || self.dynamic_build_dependencies
                 || self.additional.iter().any(applies)
                 || self.groups.values().any(in_group))
         {
