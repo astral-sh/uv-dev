@@ -1088,11 +1088,24 @@ impl PyProjectTomlMut {
             return Ok(());
         };
 
-        names.retain(|name| workspace.sources().contains_key(name));
-        if names.is_empty() {
+        if names.is_empty() || workspace.sources().is_empty() {
             return Ok(());
         }
         let root: PyProjectToml = toml::from_str(&self.to_string()).map_err(Box::new)?;
+        // Cleanup removes array entries by position. Use the same source list as
+        // the edited document, even when it differs from the workspace snapshot.
+        let Some(sources) = root
+            .tool
+            .as_ref()
+            .and_then(|tool| tool.uv.as_ref())
+            .and_then(|uv| uv.sources.as_ref())
+        else {
+            return Ok(());
+        };
+        names.retain(|name| sources.inner().contains_key(name));
+        if names.is_empty() {
+            return Ok(());
+        }
         let mut root = SourceUses::new(self.doc.clone(), &root, workspace.install_path())?;
         // Count workspace constraints, overrides, and extra build dependencies at the root.
         // uv resolves them against the root sources even for members with their own sources.
@@ -1116,8 +1129,8 @@ impl PyProjectTomlMut {
             }
         }
         let mut candidates = Vec::new();
-        for name in names {
-            let sources = &workspace.sources()[&name];
+        for name in names.into_iter().unique() {
+            let sources = &sources.inner()[&name];
             let used: Vec<_> = sources
                 .iter()
                 .map(|source| root.uses(&name, source, None))
@@ -1765,6 +1778,7 @@ fn same_requirement_declaration(left: &Requirement, right: &Requirement) -> bool
 struct SourceUses {
     requirements: Option<Box<[Requirement<VerbatimParsedUrl>]>>,
     dynamic_dependencies: bool,
+    dynamic_build_dependencies: bool,
     groups: BTreeMap<GroupName, FlatDependencyGroup>,
     additional: Vec<Requirement<VerbatimParsedUrl>>,
 }
@@ -1775,8 +1789,15 @@ impl SourceUses {
             .map_err(Box::new)?
             .into_iter()
             .collect();
-        let additional = document
-            .get("build-system")
+        let build_system = document.get("build-system");
+        // An external backend can request additional dependencies via PEP 517 hooks.
+        // Don't invoke a member's backend to decide whether to drop an inherited source.
+        let dynamic_build_dependencies = pyproject.is_package(true)
+            && build_system.is_none_or(|section| {
+                section.get("build-backend").and_then(Item::as_str) != Some("uv_build")
+                    || section.get("backend-path").is_some()
+            });
+        let additional = build_system
             .and_then(|section| section.get("requires"))
             .and_then(Item::as_array)
             .into_iter()
@@ -1817,6 +1838,7 @@ impl SourceUses {
         Ok(Self {
             requirements,
             dynamic_dependencies,
+            dynamic_build_dependencies,
             groups,
             additional,
         })
@@ -1837,6 +1859,7 @@ impl SourceUses {
         }
         if source.extra().is_none()
             && (self.dynamic_dependencies
+                || (marker.is_some() && self.dynamic_build_dependencies)
                 || self.additional.iter().any(applies)
                 || self.groups.values().any(in_group))
         {

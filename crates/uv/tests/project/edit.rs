@@ -4095,28 +4095,23 @@ fn remove_source_inherited_by_member() -> Result<()> {
     Ok(())
 }
 
-/// The member needs `unused` at runtime and in `dev` on Linux. Neither requirement
-/// selects the Windows-only `dev` source.
+/// A member can inherit one source and override another.
 #[test]
 fn remove_source_overridden_by_member() -> Result<()> {
     let context = uv_test::test_context!("3.12");
-    let pyproject = context.temp_dir.child("pyproject.toml");
-    pyproject.write_str(indoc! {r#"
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
         [dependency-groups]
-        dev = ["inherited", "backend", "plugin", "overridden", "unused"]
+        dev = ["inherited", "overridden"]
 
         [tool.uv.workspace]
         members = ["member"]
 
-        [tool.uv.extra-build-dependencies]
-        member = ["plugin"]
-
         [tool.uv.sources]
         inherited = [{ path = "a" }, { path = "dev", group = "dev" }]
-        backend = { path = "build" }
-        plugin = { path = "plugin" }
         overridden = { path = "b" }
-        unused = { path = "c", group = "dev", marker = "sys_platform == 'win32'" }
     "#})?;
     context
         .temp_dir
@@ -4125,14 +4120,8 @@ fn remove_source_overridden_by_member() -> Result<()> {
         [project]
         name = "member"
         version = "0.1.0"
-        dependencies = ["unused"]
-
-        [build-system]
-        requires = ["backend"]
-        build-backend = "backend"
 
         [dependency-groups]
-        dev = ["unused; sys_platform == 'linux'"]
         test = ["inherited", "overridden"]
 
         [tool.uv.sources]
@@ -4140,8 +4129,57 @@ fn remove_source_overridden_by_member() -> Result<()> {
     "#})?;
 
     uv_snapshot!(context.filters(), context.remove()
-        .args(["--dev", "--frozen", "inherited", "backend", "plugin", "overridden", "unused"]), @"exit_code: 0 (success)");
+        .args(["--dev", "--frozen", "inherited", "overridden"]), @"exit_code: 0 (success)");
+    assert_snapshot!(context.read("pyproject.toml"), @r#"
+    [dependency-groups]
+    dev = []
 
+    [tool.uv.workspace]
+    members = ["member"]
+
+    [tool.uv.sources]
+    inherited = [{ path = "a" }]
+    "#);
+    Ok(())
+}
+
+/// A member's build requirements and configured extra build dependencies use root sources.
+#[test]
+fn remove_source_inherited_for_member_build() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [dependency-groups]
+        dev = ["uv-build", "plugin", "unused"]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.extra-build-dependencies]
+        member = ["plugin"]
+
+        [tool.uv.sources]
+        uv-build = { path = "backend" }
+        plugin = { path = "plugin" }
+        unused = { path = "unused" }
+    "#})?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+
+        [build-system]
+        requires = ["uv_build"]
+        build-backend = "uv_build"
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.remove()
+        .args(["--dev", "--frozen", "uv-build", "plugin", "unused"]), @"exit_code: 0 (success)");
     assert_snapshot!(context.read("pyproject.toml"), @r#"
     [dependency-groups]
     dev = []
@@ -4153,9 +4191,106 @@ fn remove_source_overridden_by_member() -> Result<()> {
     member = ["plugin"]
 
     [tool.uv.sources]
-    inherited = [{ path = "a" }]
-    backend = { path = "build" }
+    uv-build = { path = "backend" }
     plugin = { path = "plugin" }
+    "#);
+    Ok(())
+}
+
+/// An external backend may request an inherited build dependency dynamically.
+#[test]
+fn remove_source_inherited_by_dynamic_backend() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [dependency-groups]
+        dev = ["plugin"]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        plugin = { path = "plugin" }
+    "#})?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+
+        [build-system]
+        requires = []
+        build-backend = "backend"
+        backend-path = ["."]
+    "#})?;
+    context
+        .temp_dir
+        .child("member/backend.py")
+        .write_str(indoc! {r#"
+        from pathlib import Path
+        Path(__file__).with_name("ran").touch()
+
+        def get_requires_for_build_wheel(config_settings=None):
+            return ["plugin"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.remove()
+        .args(["--dev", "--frozen", "plugin"]), @"exit_code: 0 (success)");
+    assert!(!context.temp_dir.child("member/ran").exists());
+    assert_snapshot!(context.read("pyproject.toml"), @r#"
+    [dependency-groups]
+    dev = []
+
+    [tool.uv.workspace]
+    members = ["member"]
+
+    [tool.uv.sources]
+    plugin = { path = "plugin" }
+    "#);
+    Ok(())
+}
+
+/// Neither a runtime dependency nor a Linux-only group entry selects a Windows group source.
+#[test]
+fn remove_source_disjoint_from_member_requirements() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [dependency-groups]
+        dev = ["unused"]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        unused = { path = "c", group = "dev", marker = "sys_platform == 'win32'" }
+    "#})?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+        dependencies = ["unused"]
+
+        [dependency-groups]
+        dev = ["unused; sys_platform == 'linux'"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.remove()
+        .args(["--dev", "--frozen", "unused"]), @"exit_code: 0 (success)");
+    assert_snapshot!(context.read("pyproject.toml"), @r#"
+    [dependency-groups]
+    dev = []
+
+    [tool.uv.workspace]
+    members = ["member"]
     "#);
     Ok(())
 }
