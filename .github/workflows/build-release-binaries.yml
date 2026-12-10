@@ -10,7 +10,15 @@ name: "Build release binaries"
 
 on:
   workflow_call:
+    outputs:
+      sdist-test-result:
+        description: Result of testing source distributions during the build.
+        value: ${{ jobs.test-sdists.result }}
     inputs:
+      test-sdists:
+        description: Test source distributions as soon as both archives are available.
+        type: boolean
+        default: false
       plan:
         required: false
         type: string
@@ -107,6 +115,11 @@ jobs:
         with:
           name: build-sdist-uv_build
           path: crates/uv-build/dist
+
+  test-sdists:
+    if: ${{ inputs.test-sdists }}
+    needs: [sdist-uv, sdist-uv-build]
+    uses: $/.github/workflows/test-sdists.yml
 
   macos-x86_64-uv:
     name: "uv on x86_64-apple-darwin"

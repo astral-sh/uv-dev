@@ -251,11 +251,15 @@ jobs:
     if: ${{ needs.plan.outputs.build-release-binaries == 'true' }}
     cache-mode: none
     uses: $/.github/workflows/build-release-binaries.yml
+    with:
+      test-sdists: true
     secrets: inherit
 
   test-release-artifacts:
     needs: build-release-artifacts
     uses: $/.github/workflows/test-release-artifacts.yml
+    with:
+      sdists-tested: ${{ needs.build-release-artifacts.outputs.sdist-test-result == 'success' }}
 
   build-docker:
     needs: plan
