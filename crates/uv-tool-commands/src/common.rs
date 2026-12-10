@@ -63,18 +63,29 @@ use crate::entrypoints::{ToolAction, ToolExecutables, matching_destination};
 use crate::launcher::owns_executable;
 use crate::ownership::same_destination;
 
-/// Keep an old environment available until the replacement is installed. Launchers embed
-/// the final environment path, so the old directory moves aside while the new one is built.
+/// Retain the old tool until the new launchers and receipt are in place.
 pub(super) struct ToolEnvironmentBackup {
     target: PathBuf,
     backup: Option<tempfile::TempDir>,
 }
 
 impl ToolEnvironmentBackup {
+    /// Launchers embed the final environment path. Make room to build a replacement there.
     pub(super) fn new(tools: &InstalledTools, name: &PackageName) -> io::Result<Self> {
         let target = tools.tool_dir(name);
         let backup = tempfile::tempdir_in(tools.root())?;
         fs_err::rename(&target, backup.path().join("environment"))?;
+        Ok(Self {
+            target,
+            backup: Some(backup),
+        })
+    }
+
+    /// Save the existing environment before updating its command providers in place.
+    pub(super) fn snapshot(tools: &InstalledTools, name: &PackageName) -> io::Result<Self> {
+        let target = tools.tool_dir(name);
+        let backup = tempfile::tempdir_in(tools.root())?;
+        copy_environment(&target, &backup.path().join("environment"))?;
         Ok(Self {
             target,
             backup: Some(backup),
@@ -139,7 +150,8 @@ impl Drop for ToolEnvironmentBackup {
             return;
         };
         let previous = backup.path().join("environment");
-        let restored = match uv_fs::remove_virtualenv(&self.target) {
+        // A file that cannot be removed need not prevent restoring the original directory.
+        let restored = match fs_err::rename(&self.target, backup.path().join("partial")) {
             Ok(()) => fs_err::rename(&previous, &self.target),
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 fs_err::rename(&previous, &self.target)
@@ -157,14 +169,14 @@ impl Drop for ToolEnvironmentBackup {
     }
 }
 
-/// The previous directory entry at a launcher's destination.
-enum PreviousLauncher {
+/// The directory entry to restore if publishing the tool fails.
+enum PreviousFile {
     Missing,
     Link(PathBuf),
     File(uv_fs::NamedTempFile),
 }
 
-impl PreviousLauncher {
+impl PreviousFile {
     fn snapshot(target: &Path, directory: &Path) -> io::Result<Self> {
         match fs_err::symlink_metadata(target) {
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Self::Missing),
@@ -176,7 +188,7 @@ impl PreviousLauncher {
                 Ok(Self::File(copy))
             }
             Ok(_) => Err(io::Error::other(format!(
-                "Cannot replace executable at `{}`",
+                "Cannot replace file at `{}`",
                 target.user_display()
             ))),
         }
@@ -204,18 +216,15 @@ impl PreviousLauncher {
     }
 }
 
-/// Undo partial publication if the tool environment is also being rolled back.
+/// Undo file replacements in reverse order until the receipt has been committed.
 #[derive(Default)]
-struct LauncherBackups(Vec<(PathBuf, PreviousLauncher)>);
+struct FileBackups(Vec<(PathBuf, PreviousFile)>);
 
-impl Drop for LauncherBackups {
+impl Drop for FileBackups {
     fn drop(&mut self) {
         for (target, previous) in self.0.drain(..).rev() {
             if let Err(err) = previous.restore(&target) {
-                warn_user_once!(
-                    "Could not restore executable `{}`: {err}",
-                    target.user_display()
-                );
+                warn_user_once!("Could not restore file `{}`: {err}", target.user_display());
             }
         }
     }
@@ -1051,7 +1060,7 @@ pub(super) fn finalize_tool_install(
     let tool_dir = installed_tools.tool_dir(name);
     let force = executables.action == ToolAction::ForceInstall;
     let mut exported = BTreeSet::new();
-    let mut backups = LauncherBackups::default();
+    let mut backups = FileBackups::default();
     for (package, target_entrypoints) in exports {
         #[cfg(windows)]
         let itself = std::env::current_exe().ok();
@@ -1060,11 +1069,7 @@ pub(super) fn finalize_tool_install(
         for (name, src, target) in target_entrypoints {
             debug!("Installing executable: {name}");
 
-            let original = executables
-                .backup
-                .as_ref()
-                .map(|_| PreviousLauncher::snapshot(&target, executable_directory))
-                .transpose()?;
+            let original = PreviousFile::snapshot(&target, executable_directory)?;
             let published = matching_destination(&exported, &target);
             let previous = published.or_else(|| matching_destination(&executables.owned, &target));
             #[cfg(unix)]
@@ -1106,9 +1111,7 @@ pub(super) fn finalize_tool_install(
                 })?;
             }
 
-            if let Some(original) = original {
-                backups.0.push((target.clone(), original));
-            }
+            backups.0.push((target.clone(), original));
             if let Some(alias) = published.filter(|path| *path != target).map(Path::to_owned) {
                 exported.remove(&alias);
             }
@@ -1143,7 +1146,20 @@ pub(super) fn finalize_tool_install(
         installed_entrypoints,
         options.clone(),
     );
+    // Changing which commands are exported need not replace a package. Without
+    // an environment backup, save the lock until the receipt is replaced.
+    let lock_path = tool_dir.join("uv.lock");
+    let previous_lock = if executables.existing && executables.backup.is_none() {
+        Some(PreviousFile::snapshot(&lock_path, &tool_dir)?)
+    } else {
+        None
+    };
     ToolLock::write(&tool_dir, lock)?;
+    if let Some(previous) = previous_lock
+        && (lock.is_some() || !matches!(previous, PreviousFile::Missing))
+    {
+        backups.0.push((lock_path, previous));
+    }
     installed_tools.add_tool_receipt(name, tool)?;
     backups.0.clear();
 

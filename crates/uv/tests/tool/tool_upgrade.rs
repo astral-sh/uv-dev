@@ -2623,6 +2623,52 @@ fn tool_upgrade_executable_conflict() -> Result<()> {
     Ok(())
 }
 
+/// If updating the lock fails after a command rename, the old tool must still work.
+#[test]
+fn tool_upgrade_rolls_back_command_rename() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_tool_dirs()
+        .with_filter((r"uv\.lock`: .* \(os error \d+\)", "uv.lock`: [OS ERROR]"));
+    let wheels = context.temp_dir.child("wheels");
+    let (filename, wheel) = WheelBuilder::new(&"formatter".parse()?, &"1.0".parse()?)
+        .files(&[("formatter-1.0.data/scripts/old", "original")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    context
+        .tool_install()
+        .args(["--no-index", "--find-links", "wheels", "formatter"])
+        .assert()
+        .success();
+    let receipt = context.read("tools/formatter/uv-receipt.toml");
+
+    let (filename, wheel) = WheelBuilder::new(&"formatter".parse()?, &"2.0".parse()?)
+        .files(&[("formatter-2.0.data/scripts/new", "replacement")])
+        .build();
+    wheels.child(filename).write_binary(&wheel)?;
+    // A directory cannot be removed as a stale lockfile.
+    let lock = context.temp_dir.child("tools/formatter/uv.lock");
+    lock.create_dir_all()?;
+    uv_snapshot!(context.filters(), context.tool_upgrade().arg("formatter"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Updated formatter v1.0 -> v2.0
+     - formatter==1.0
+     + formatter==2.0
+    Installed 1 executable: new
+    error: Failed to upgrade formatter
+      cause: failed to remove file `[TEMP_DIR]/tools/formatter/uv.lock`: [OS ERROR]
+    ");
+    context.temp_dir.child("bin/old").assert("original");
+    uv_test::assert_path_missing(context.temp_dir.child("bin/new"));
+    assert_eq!(context.read("tools/formatter/uv-receipt.toml"), receipt);
+
+    fs_err::remove_dir(lock)?;
+    context.tool_upgrade().arg("formatter").assert().success();
+    uv_test::assert_path_missing(context.temp_dir.child("bin/old"));
+    context.temp_dir.child("bin/new").assert("replacement");
+    Ok(())
+}
+
 /// Two new command names can collide even when neither existed before the upgrade.
 #[test]
 fn tool_upgrade_case_collision() -> Result<()> {
@@ -3042,7 +3088,7 @@ fn tool_upgrade_interpreter_partial_publication() -> Result<()> {
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
      + formatter==2.0
-    error: Cannot replace executable at `bin/c`
+    error: Cannot replace file at `bin/c`
     ");
 
     context.temp_dir.child("bin/a").assert("original");
