@@ -4033,7 +4033,7 @@ fn add_update_git_reference_script() -> Result<()> {
     Ok(())
 }
 
-/// Source cleanup must recognize the same missing-comma specifier the resolver accepts.
+/// The resolver accepts `ok>=1.0<3` without a comma, so source cleanup must recognize it too.
 #[test]
 fn remove_source_inherited_by_member() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -4080,7 +4080,7 @@ fn remove_source_inherited_by_member() -> Result<()> {
         package = false
     "#})?;
 
-    // The fallback also offers ok 2.0.0.
+    // Without the inherited index, `--find-links` supplies `ok==2.0.0`.
     uv_snapshot!(context.filters(), context.remove()
         .args(["ok", "--offline", "--find-links"])
         .arg(context.workspace_root.join("test/links")), @"
