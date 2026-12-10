@@ -1,0 +1,67 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 6584,
+        "title": "Group Policy Blocks UV Tool from Accessing Python Interpreter",
+        "url": "https://github.com/astral-sh/uv/issues/6584",
+        "state": "open",
+        "reason": "Corporate Windows policy blocked the same venv interpreter path. That report has group-policy error 1260 and describes location-based restrictions, not a comparison between launcher binaries or a request to select one."
+      },
+      {
+        "kind": "issue",
+        "number": 20792,
+        "title": "Windows antivirus/EDR issues",
+        "url": "https://github.com/astral-sh/uv/issues/20792",
+        "state": "open",
+        "reason": "Maintainer guidance for Windows endpoint protection interference and vendor tickets. It directs new failure modes to separate issues and does not track a launcher-selection option."
+      },
+      {
+        "kind": "issue",
+        "number": 20955,
+        "title": "uv tries to open recently written trampoline executable for exclusive access, flagged by AV",
+        "url": "https://github.com/astral-sh/uv/issues/20955",
+        "state": "closed",
+        "reason": "Bitdefender interfered when uv reopened a temporary trampoline to update its PE resources. That failure occurred during generation; the new report says creation succeeds and the finished executable cannot be read or run."
+      },
+      {
+        "kind": "pull_request",
+        "number": 18713,
+        "title": "Use `editpe` for trampoline resource edits",
+        "url": "https://github.com/astral-sh/uv/pull/18713",
+        "state": "merged",
+        "reason": "Fixed astral-sh/uv#20955 by editing PE resources in memory. The fix shipped in uv 0.12.13 on September 10, 2026, not 0.12.3, and is present in the reported 0.13.14 release. It changes how uv builds the trampoline, not which launcher it installs."
+      },
+      {
+        "kind": "issue",
+        "number": 20567,
+        "title": "uv venv: Windows PE resource error due to Bitdefender Incident Sensor",
+        "url": "https://github.com/astral-sh/uv/issues/20567",
+        "state": "closed",
+        "reason": "Used the same command under endpoint protection, but Bitdefender aborted venv creation during a temporary PE resource update. It was closed in favor of astral-sh/uv#20792."
+      },
+      {
+        "kind": "issue",
+        "number": 7324,
+        "title": "Crowdstrike quarantines executable GUI entrypoints upon installation on Windows",
+        "url": "https://github.com/astral-sh/uv/issues/7324",
+        "state": "open",
+        "reason": "CrowdStrike quarantined uv-generated executables after installation, but they were GUI package entry points, not the venv interpreter. The new reporter says uv's pip.exe still runs."
+      },
+      {
+        "kind": "pull_request",
+        "number": 13954,
+        "title": "Support transparent Python patch version upgrades",
+        "url": "https://github.com/astral-sh/uv/pull/13954",
+        "state": "merged",
+        "reason": "Introduced transparent patch upgrades using Windows junctions and uv trampolines. It explains why uv generates these launchers on the junction path and why an exact patch pin takes a different path; it does not add launcher selection."
+      }
+    ],
+    "search_scope": "Used authenticated gh to search open and closed issues and check open, closed, and merged pull requests through search, direct PR listings, linked PRs, and launcher file history. Literal searches covered venvlauncher.exe, venvwlauncher.exe, UV_VENV_LAUNCHER, --copies, Scripts\\python.exe, Access is denied, 0x80070005, and uv 0.13.14. Separate searches covered project-wide settings, interpreter copying, redirectors and trampolines, junctions, AV/EDR, group policy, quarantine, signing, and PE resource fixes. Ruled out astral-sh/uv#2103 and astral-sh/uv#6782, which seek interpreter copying or hardlinking for portability; astral-sh/uv#19226 and astral-sh/uv#19235, which concern the GUI subsystem of pythonw.exe; and astral-sh/uv#10336, which concerns signing published executables."
+  },
+  "type": "enhancement",
+  "type_reason": "This requests a new setting to select CPython's bundled launchers. The release source confirms that uv intentionally generates its own launchers when using the managed Python minor-version junction for transparent patch upgrades. The reporter observes a denial after successful creation, but the endpoint rule is unknown, and the evidence does not establish an incorrect executable or a regression of the earlier PE resource-editing failure. No existing item tracks the same launcher choice.",
+  "summary": "The closest reports cover Windows security products or policies blocking executables, but none tracks opting into CPython's bundled launchers for an otherwise patch-upgradeable uv environment.",
+  "draft_response": "With `--python 3.13`, uv uses its own Windows launchers when it can follow the managed Python minor-version junction for automatic patch upgrades. There isn't a setting to select CPython's launchers while keeping that behavior. For a fresh environment, try `uv venv .venv --python 3.13.18`: pinning the patch version takes the path that copies CPython's bundled launchers when available, but the environment won't follow future patch upgrades automatically.\n\nPlease work with your security team to identify what blocked the file. If you can share the endpoint product, the detection or rule ID, and any vendor ticket number, that would help distinguish this from the earlier reports in astral-sh/uv#20792."
+}
