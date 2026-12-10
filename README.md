@@ -18,6 +18,10 @@ Your benchmark highlights two separate startup paths. In uv 0.13.13, the ephemer
 
 The report asks to reduce latency on two successful offline cache-hit paths. The release source confirms that both wrappers do setup before reuse, but it does not establish incorrect output, a broken cache hit, or a regression. The closest earlier `uvx` report focused on private-index resolution and cache policy, not the already-offline overhead or `uv format`.
 
+## Maintainer feedback
+
+A maintainer questioned whether the reported millisecond-scale overhead warrants changes, but is open to reviewing straightforward ways to skip work without weakening security or correctness. No optimization was endorsed. For any candidate, measure the warm-cache savings and verify that it preserves the relevant cache validation and concurrent-install guarantees.
+
 ## Related
 
 - astral-sh/uv#17332 (closed issue), **Eliminate dependency resolution for frequent `uvx` calls**: The same environment can be reused after resolution on repeat `uvx` calls. The discussion focused on private-index latency and cache-control or offline-first policy; the reporter closed it after receiving guidance. The new benchmark is already offline and also covers `uv format`.
