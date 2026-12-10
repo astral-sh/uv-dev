@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 17332,
+        "title": "Eliminate dependency resolution for frequent `uvx` calls",
+        "url": "https://github.com/astral-sh/uv/issues/17332",
+        "state": "closed",
+        "reason": "This is the closest prior report of repeat `uvx` calls resolving requirements before reusing a cached environment. The discussion focused on private-index latency and cache-control or offline-first policy, and the reporter closed it after receiving guidance. The new benchmark is already offline and also covers `uv format`."
+      },
+      {
+        "kind": "pull_request",
+        "number": 4784,
+        "title": "Cache tool environments in `uv tool run`",
+        "url": "https://github.com/astral-sh/uv/pull/4784",
+        "state": "merged",
+        "reason": "Implemented the environment cache requested in astral-sh/uv#4752, keying reuse on the interpreter and resolved requirements. It explains why reuse follows resolution, but did not aim to skip that work on a warm run."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23123,
+        "title": "Avoid building duplicate cached tool environments",
+        "url": "https://github.com/astral-sh/uv/pull/23123",
+        "state": "merged",
+        "reason": "Fixed concurrent cold-cache builds from astral-sh/uv#23115 by locking after an environment miss and checking again. Environment hits skip that lock, but the change does not bypass interpreter discovery or resolution."
+      },
+      {
+        "kind": "pull_request",
+        "number": 15551,
+        "title": "Lock during installs in `uv format` to prevent races",
+        "url": "https://github.com/astral-sh/uv/pull/15551",
+        "state": "merged",
+        "reason": "Introduced the binary cache lock to fix concurrent Ruff installation failures in astral-sh/uv#15513. It explains why the current path takes a lock, but the fixed failure was an install race, not warm-cache latency."
+      },
+      {
+        "kind": "pull_request",
+        "number": 19821,
+        "title": "Add `TY` and `RUFF` env vars for providing paths of binaries used by `format` and `check`",
+        "url": "https://github.com/astral-sh/uv/pull/19821",
+        "state": "merged",
+        "reason": "Added the `RUFF` override used in the follow-up benchmark. Supplying an executable bypasses uv’s managed binary lookup and install path rather than speeding up that path."
+      }
+    ],
+    "search_scope": "Used authenticated `gh` to search open and closed issues for startup latency and overhead in each command, the reported versions and flags, and alternatives such as `uvx`, ephemeral environment reuse, and binary fast paths. Checked open, closed, and merged PRs and followed comments, changelog entries, and linked fixes for interpreter discovery, resolution, client setup, cache locks, and Ruff overrides. Ruled out astral-sh/uv#10380 (network fallback and cache policy), astral-sh/uv#9688 and astral-sh/uv#10136 (PEP 723 script lockfiles), astral-sh/uv#17371 (slow first execution after a fresh sync), astral-sh/uv#20359 (workspace discovery bypassed by `--no-project`), and astral-sh/uv#23389 (general cold executable startup via linker ordering)."
+  },
+  "type": "enhancement",
+  "type_reason": "The report asks to reduce latency on two successful offline cache-hit paths. The release source confirms that both wrappers do setup before reuse, but it does not establish incorrect output, a broken cache hit, or a regression. The closest earlier `uvx` report focused on private-index resolution and cache policy, not the already-offline overhead or `uv format`.",
+  "summary": "astral-sh/uv#17332 is the closest prior `uvx` discussion, but focused on avoiding private-index work. The related PRs explain the tool-environment cache, the distinction between hits and concurrent misses, the formatter’s install lock, and the `RUFF` override. None was found to track this warm-cache optimization.",
+  "draft_response": "Your benchmark highlights two separate startup paths. In uv 0.13.13, the ephemeral `uv tool run` path discovers Python and resolves requirements before looking up the cached environment. With an exact version, `uv format` skips the version manifest, but it still builds an HTTP client and takes the binary cache lock before checking for the executable. That confirms the work happens, not how much time each step takes. The next useful step is to profile the two warm-cache paths separately before changing cache validation or install locking. For now, you can run the Ruff executable directly for linting and set `RUFF` to that executable if you want to keep using `uv format` without its binary lookup and install path."
+}
