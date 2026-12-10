@@ -20,6 +20,10 @@ Please work with your security team to identify what blocked the file. If you ca
 
 The request is for a new launcher-selection setting. uv intentionally generates its launchers when using the Windows minor-version junction for transparent patch upgrades. The reported denial affects the finished file after successful creation; the endpoint product and rule are not confirmed, and there is no evidence that uv generated an incorrect executable or that the earlier PE resource-editing failure regressed. The existing AV/EDR umbrella is relevant support guidance, not a tracker for this capability.
 
+## Maintainer Assessment
+
+A maintainer noted that uv uses the same techniques for its console-script launchers, which the reporter says still run, and assessed the block as an endpoint security false positive. The vendor and detection rule remain unconfirmed. The maintainer said a uv-side workaround is unlikely unless the issue turns out to be widespread, because supporting another launcher path would add complexity.
+
 ## Related
 
 - astral-sh/uv#6584 (open issue): The same venv interpreter path is blocked on corporate Windows, but that report has group-policy error 1260 and describes location-based restrictions, not a comparison of launcher binaries or a request to select one.
