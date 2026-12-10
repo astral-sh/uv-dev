@@ -6,7 +6,52 @@ Classification: question
 
 ## Summary
 
-On uv 0.13.13, `uv lock` rejects an Artifactory Simple API URL configured both as an ordinary index and as a proxy. The reporter wants company developers to use Artifactory for public projects without putting company URLs in shared lockfiles, while still requiring Artifactory for internal projects. The release supports a locally scoped PyPI proxy and an opt-in migration for a bare default URL. Artifactory's artifact path layout is a separate portability concern.
+The reporter wants company developers to use Artifactory for public projects without putting company URLs in shared lockfiles, while continuing to use Artifactory for internal projects. Their `uv lock` reports that the same Artifactory Simple API URL is configured as both an ordinary index and a proxy. The diagnostic reproduces on uv 0.13.13 with a placeholder URL. The source of the reporter's ordinary index is unknown; Artifactory artifact path compatibility is a separate question.
+
+## Reproduction
+
+**Outcome: reproducible.** Reported on macOS 27 with Homebrew uv 0.13.13 on `aarch64-apple-darwin`; the reporter did not specify Python. Tested on Ubuntu 24.04 LTS, Linux x86_64, with CPython 3.12.3, first with the installed uv 0.13.12 and then with the official uv 0.13.13 Linux binary. All locks ran offline using temporary project, configuration, and cache directories.
+
+Use this `pyproject.toml` in a clean directory:
+
+```toml
+[project]
+name = "proxy-repro"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[[tool.uv.index]]
+name = "pypi-simple"
+url = "https://pypi.org/simple/"
+default = true
+
+[[tool.uv.proxy-index]]
+name = "mirror"
+url = "https://mirror.example.invalid/simple/"
+artifact-base-url = "https://mirror.example.invalid/files/"
+proxy-for = "pypi-simple"
+```
+
+```sh
+UV_DEFAULT_INDEX=https://mirror.example.invalid/simple/ uv lock --offline --no-managed-python --python /usr/bin/python3 --preview-features proxy-index
+```
+
+Both releases exit 2:
+
+```text
+error: Proxy index `https://mirror.example.invalid/simple/` cannot use the same URL as ordinary index `https://mirror.example.invalid/simple/`
+```
+
+The same diagnostic occurs with `UV_INDEX=ordinary-mirror=https://mirror.example.invalid/simple/` instead of `UV_DEFAULT_INDEX`, or with a user `uv.toml` containing an ordinary `[[index]]` named `ordinary-mirror` with the same URL and `default = true`. With none of those declarations, the same project locks successfully. The project-level PyPI default doesn't eliminate the collision in these setups.
+
+On 0.13.13, with only `[project]` left in the fixture, the proxy-only environment in the draft below locks successfully. Adding a bare `UV_DEFAULT_INDEX` pointing to the mirror makes the PyPI URL target unavailable; setting `UV_DEFAULT_INDEX_IS_PROXY=1` restores successful locking. The flag does not resolve a same-URL collision with an ordinary extra index supplied via `UV_INDEX`. A bare `UV_DEFAULT_INDEX` without proxy settings also locks successfully. These checks validate configuration only; they do not test Artifactory downloads or lockfile portability.
+
+Existing integration coverage in `crates/uv/tests/it/proxy_index.rs`:
+
+- `proxy_index_rejects_url_shared_with_ordinary_index` asserts the same offline `uv lock` diagnostic for a shared endpoint declared in both roles, even with a trailing slash on only one URL.
+- `proxy_index_url_target_rejects_replaced_default` asserts that a replacement default can make the PyPI URL target unavailable.
+- `proxy_index_migrates_managed_default` verifies that migration rewrites the registry and wheel URLs to PyPI and `files.pythonhosted.org` and that frozen sync succeeds through a mock mirror.
 
 ## Draft response
 
@@ -20,7 +65,7 @@ export UV_PROXY_INDEX_MIRROR_PROXY_FOR=https://pypi.org/simple/
 export UV_PROXY_INDEX_MIRROR_ARTIFACT_BASE_URL=https://proxy.example.com/files/
 ```
 
-Replace the example URLs with your mirror's endpoints. You don't need a `UV_INDEX` entry or an explicit PyPI artifact base; the docs' `private` example is for proxying a separate, non-PyPI upstream. If your existing `UV_DEFAULT_INDEX` is just the mirror URL, 0.13.13 lets you keep it in the public setup with `UV_DEFAULT_INDEX_IS_PROXY=1` (astral-sh/uv#23490). That doesn't convert an extra index from `UV_INDEX`.
+Replace the example URLs with your mirror's endpoints. You don't need a `UV_INDEX` entry or an explicit PyPI artifact base; the docs' `private` example is for proxying a separate, non-PyPI upstream. If your existing `UV_DEFAULT_INDEX` is just the mirror URL, 0.13.13 lets you keep it in the public setup with `UV_DEFAULT_INDEX_IS_PROXY=1` (astral-sh/uv#23490). That doesn't convert an extra index from `UV_INDEX` or fix a separate ordinary declaration of the mirror.
 
 For internal repos, keep Artifactory as an ordinary default (`[[tool.uv.index]]` with `default = true`, or `UV_DEFAULT_INDEX` in a shared internal shell or CI profile), without the public PyPI proxy settings. A shared internal profile means you don't have to edit each repo.
 
@@ -28,7 +73,7 @@ One caveat: the proxy must preserve the artifact path after the base URL. If you
 
 ## Classification
 
-The report asks how to scope an existing feature. uv deliberately rejects a URL declared in both roles, and the reported version already provides both local PyPI proxy configuration and the opt-in conversion for bare defaults. A project default changes index selection; it does not remove ordinary declarations from the merged index list. The reporter hasn't identified where the old declaration comes from, so it isn't known whether the bare-default migration applies. The separate Artifactory path limitation may affect the recommended setup, but the reported failure occurs during configuration validation, not artifact mapping. No incorrect behavior, regression, or duplicate of the setup question was established.
+Setup question, not a demonstrated bug or regression. The same-URL error is intentional configuration validation. The reported version supports both a locally scoped PyPI proxy and opt-in conversion of a bare default URL. Because the reporter hasn't identified the source of the ordinary index declaration, it isn't known whether migration applies to their setup. The separate Artifactory path limitation affects portability after validation succeeds; it does not explain the observed diagnostic. No duplicate of the setup question was established.
 
 ## Related
 
@@ -42,8 +87,8 @@ The report asks how to scope an existing feature. uv deliberately rejects a URL 
 ## Supporting Evidence
 
 - `CHANGELOG.md:3` and the GitHub release record place the URL target, environment configuration, and bare-default migration in 0.13.13, released December 4, 2026, before this report.
-- `crates/uv-distribution-types/src/proxy_index.rs:505` checks ordinary declarations for the proxy URL; `crates/uv-distribution-types/src/index_url.rs:619` searches the ordinary index list, not just the selected default. `crates/uv/tests/it/proxy_index.rs:338` asserts the reported diagnostic.
-- `docs/concepts/configuration-files.md:55` describes configuration merging and environment precedence. `docs/concepts/indexes.md:55` documents the PyPI proxy, built-in artifact base, and matching path suffix requirement. The compatibility procedure is at `docs/concepts/indexes.md:169`; `crates/uv/tests/it/proxy_index.rs:1180` covers migrating a managed default while retaining upstream URLs.
+- `crates/uv-distribution-types/src/proxy_index.rs:505` checks whether the proxy URL is already in the ordinary index list or is the ordinary default.
+- `docs/concepts/configuration-files.md:55` describes configuration merging and environment precedence. `docs/concepts/indexes.md:55` documents proxy configuration and the PyPI artifact base; `docs/concepts/indexes.md:152` explains the matching path suffix requirement, and `docs/concepts/indexes.md:169` describes the default-index migration.
 
 ## Search Scope
 
