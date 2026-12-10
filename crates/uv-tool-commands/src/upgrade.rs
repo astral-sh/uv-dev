@@ -396,6 +396,13 @@ async fn upgrade_tool(
             },
         )
     };
+    let client = scope.registry_client(
+        target_interpreter,
+        python_platform,
+        &settings.resolver,
+        client_builder,
+        cache,
+    )?;
     let resolution = resolve_environment(
         spec,
         scope,
@@ -404,7 +411,7 @@ async fn upgrade_tool(
         SourceTreeEditablePolicy::Tool,
         build_constraints.clone(),
         &settings.resolver,
-        client_builder,
+        &client,
         &state,
         Box::new(SummaryResolveLogger),
         concurrency,
@@ -473,7 +480,7 @@ async fn upgrade_tool(
                 plan,
                 SourceTreeEditablePolicy::Tool,
                 build_constraints,
-                client_builder,
+                &client,
                 &state,
                 if requested_interpreter.is_some() {
                     Box::new(DefaultInstallLogger)

@@ -107,6 +107,54 @@ fn tool_install_shared_build_after_reinstall() -> Result<()> {
     Ok(())
 }
 
+/// Static metadata defers the build until installation. The build requirement
+/// must use PyTorch's CPU index even when the default index has a matching wheel.
+#[test]
+fn tool_install_upgrade_torch_build_dependency() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let (name, wheel) = WheelBuilder::new(&"app".parse()?, &"1.0".parse()?)
+        .entry_points(&["app".to_string()])
+        .build();
+    context.temp_dir.child(&name).write_binary(&wheel)?;
+    context.tool_install().arg(name).assert().success();
+
+    let index = context.temp_dir.child("index/torch");
+    let (name, wheel) = WheelBuilder::new(&"torch".parse()?, &"1.0".parse()?).build();
+    index.child(&name).write_binary(&wheel)?;
+    index
+        .child("index.html")
+        .write_str(&format!(r#"<a href="{name}">{name}</a>"#))?;
+    let project = context.temp_dir.child("project");
+    project.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "app"
+        version = "2.0"
+        [build-system]
+        requires = ["torch==1.0"]
+        build-backend = "torch"
+    "#})?;
+    uv_snapshot!(context.filters(), context.tool_install()
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .args([
+            "--quiet",
+            "--offline",
+            "--upgrade",
+            "--default-index=./index",
+            "--torch-backend=cpu",
+            "app @ ./project",
+        ]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `app @ file://[TEMP_DIR]/project`
+      cause: Failed to resolve requirements from `build-system.requires`
+      cause: No solution found when resolving: `torch==1.0`
+      cause: Because torch was not found in the cache and you require torch==1.0, we can conclude that your requirements are unsatisfiable.
+
+    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+    ");
+    Ok(())
+}
+
 /// A symlink loop produces a lookup error even when the tests run as root.
 #[cfg(unix)]
 #[test]

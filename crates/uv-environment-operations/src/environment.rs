@@ -15,7 +15,7 @@ use uv_virtualenv::UpgradePolicy;
 use uv_cache::{Cache, CacheBucket};
 use uv_cache_info::CacheInfo;
 use uv_cache_key::{cache_digest, hash_digest};
-use uv_client::BaseClientBuilder;
+use uv_client::{BaseClientBuilder, RegistryClient};
 use uv_distribution_types::{
     BuiltDist, Dist, Identifier, Node, Resolution, ResolvedDist, SourceDist,
 };
@@ -77,6 +77,13 @@ impl CachedEnvironment {
         preview: Preview,
     ) -> Result<Self, EnvironmentError> {
         let interpreter = Self::base_interpreter(interpreter, cache)?;
+        let client = EnvironmentResolution::Specific.registry_client(
+            &interpreter,
+            python_platform,
+            &settings.resolver,
+            client_builder,
+            cache,
+        )?;
 
         // Resolve the requirements with the interpreter.
         let resolution = Resolution::from(
@@ -88,7 +95,7 @@ impl CachedEnvironment {
                 SourceTreeEditablePolicy::Project,
                 build_constraints.clone(),
                 &settings.resolver,
-                client_builder,
+                &client,
                 state,
                 resolve,
                 concurrency,
@@ -106,7 +113,7 @@ impl CachedEnvironment {
             build_constraints,
             &interpreter,
             settings,
-            client_builder,
+            || Ok(client),
             state,
             install,
             installer_metadata,
@@ -162,7 +169,15 @@ impl CachedEnvironment {
             build_constraints,
             interpreter,
             settings,
-            client_builder,
+            || {
+                EnvironmentResolution::Universal.registry_client(
+                    interpreter,
+                    None,
+                    &settings.resolver,
+                    client_builder,
+                    cache,
+                )
+            },
             state,
             install,
             installer_metadata,
@@ -180,7 +195,7 @@ impl CachedEnvironment {
         build_constraints: Constraints,
         interpreter: &Interpreter,
         settings: &ResolverInstallerSettings,
-        client_builder: &BaseClientBuilder<'_>,
+        registry_client: impl FnOnce() -> Result<RegistryClient, EnvironmentError>,
         state: &PlatformState,
         install: Box<dyn InstallLogger>,
         installer_metadata: bool,
@@ -267,6 +282,8 @@ impl CachedEnvironment {
             UpgradePolicy::Fixed,
         )?;
 
+        // A cached lock-backed environment doesn't require a registry client.
+        let client = registry_client()?;
         let plan = EnvironmentPlan::new(
             &venv,
             resolution,
@@ -279,7 +296,7 @@ impl CachedEnvironment {
             plan,
             SourceTreeEditablePolicy::Project,
             build_constraints,
-            client_builder,
+            &client,
             state,
             install,
             installer_metadata,

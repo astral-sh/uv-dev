@@ -11,7 +11,7 @@ use tracing::{debug, trace};
 
 use uv_cache::{Cache, Refresh};
 use uv_cache_info::Timestamp;
-use uv_client::{BaseClientBuilder, RegistryClientBuilder};
+use uv_client::{BaseClientBuilder, RegistryClient, RegistryClientBuilder};
 use uv_configuration::{
     Concurrency, Constraints, DependencyMode, DependencyModifiers, Excludes, GitLfsSetting,
     HashCheckingMode, Override, Overrides, Reinstall, TargetTriple, Upgrade,
@@ -723,6 +723,16 @@ pub async fn install(
     let satisfied_tool_lock = existing_tool_lock
         .take_if(|lock| lock.is_satisfied())
         .map(ValidatedToolLock::into_lock);
+    let registry_client = |interpreter: &Interpreter| {
+        resolution_scope.registry_client(
+            interpreter,
+            python_platform.as_ref(),
+            &settings.resolver,
+            &client_builder,
+            &cache,
+        )
+    };
+    let mut client = registry_client(&interpreter).map_err(UvError::from)?;
     let (resolution, interpreter, tool_lock) = if let Some(tool_lock) = satisfied_tool_lock {
         let resolution = tool_lock.to_resolution(
             Some(package_name),
@@ -744,7 +754,7 @@ pub async fn install(
             EnvironmentSpecification::from(spec)
         };
 
-        let resolve = async |interpreter: &Interpreter| {
+        let resolve = async |interpreter: &Interpreter, client: &RegistryClient| {
             resolve_environment(
                 spec.clone(),
                 resolution_scope,
@@ -753,7 +763,7 @@ pub async fn install(
                 SourceTreeEditablePolicy::Tool,
                 build_constraints.clone(),
                 &settings.resolver,
-                &client_builder,
+                client,
                 &state,
                 if tool_locks && existing {
                     Box::new(SummaryResolveLogger)
@@ -769,7 +779,7 @@ pub async fn install(
             .await
         };
 
-        let (resolution, interpreter) = match resolve(&interpreter).await {
+        let (resolution, interpreter) = match resolve(&interpreter, &client).await {
             Ok(resolution) => (resolution, interpreter),
             // For a new environment, try another interpreter that satisfies
             // the tool's `requires-python` constraint.
@@ -796,7 +806,10 @@ pub async fn install(
                     interpreter.python_version(),
                     interpreter.sys_executable().display()
                 );
-                let resolution = resolve(&interpreter).await.map_err(UvError::from)?;
+                client = registry_client(&interpreter).map_err(UvError::from)?;
+                let resolution = resolve(&interpreter, &client)
+                    .await
+                    .map_err(UvError::from)?;
                 (resolution, interpreter)
             }
             Err(err) => return Err(UvError::from(err).into()),
@@ -889,7 +902,7 @@ pub async fn install(
             plan,
             SourceTreeEditablePolicy::Tool,
             build_constraints,
-            &client_builder,
+            &client,
             &state,
             Box::new(DefaultInstallLogger),
             installer_metadata,

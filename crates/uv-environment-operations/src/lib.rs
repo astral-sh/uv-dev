@@ -11,7 +11,7 @@ use owo_colors::OwoColorize;
 use tracing::{debug, warn};
 use uv_cache::{Cache, CacheBucket};
 use uv_cache_key::{cache_digest, cache_name};
-use uv_client::{BaseClientBuilder, RegistryClientBuilder};
+use uv_client::{BaseClientBuilder, RegistryClient, RegistryClientBuilder};
 use uv_configuration::{
     ActiveEnvironment, Concurrency, Constraints, DependencyGroupsWithDefaults, DryRun,
     ExtrasSpecification, Modifications, Reinstall, TargetTriple, Upgrade,
@@ -1496,6 +1496,48 @@ pub enum EnvironmentResolution<'a> {
     Universal,
 }
 
+impl EnvironmentResolution<'_> {
+    /// Configure the client shared by resolution and installation. In particular,
+    /// both phases can resolve build dependencies from a PyTorch backend.
+    pub fn registry_client(
+        self,
+        interpreter: &Interpreter,
+        python_platform: Option<&TargetTriple>,
+        settings: &ResolverSettings,
+        client_builder: &BaseClientBuilder<'_>,
+        cache: &Cache,
+    ) -> Result<RegistryClient, EnvironmentError> {
+        let python_platform = match self {
+            Self::Specific | Self::Update { .. } => python_platform,
+            Self::Universal => None,
+        };
+        let torch_backend = settings
+            .torch_backend
+            .map(|mode| {
+                TorchStrategy::from_mode(
+                    mode,
+                    python_platform
+                        .map(|target| target.platform())
+                        .as_ref()
+                        .unwrap_or(interpreter.platform())
+                        .os(),
+                    settings.cuda_driver_version.clone(),
+                    settings.amd_gpu_architecture,
+                )
+            })
+            .transpose()?;
+
+        let client_builder = client_builder.clone().keyring(settings.keyring_provider);
+        Ok(RegistryClientBuilder::new(client_builder, cache.clone())
+            .index_locations(settings.index_locations.clone())
+            .index_strategy(settings.index_strategy)
+            .torch_backend(torch_backend)
+            .markers(interpreter.markers())
+            .platform(interpreter.platform())
+            .build()?)
+    }
+}
+
 /// Run dependency resolution for an interpreter, returning the [`ResolverOutput`].
 pub async fn resolve_environment(
     spec: EnvironmentSpecification<'_>,
@@ -1505,7 +1547,7 @@ pub async fn resolve_environment(
     source_tree_editable_policy: SourceTreeEditablePolicy,
     build_constraints: Constraints,
     settings: &ResolverSettings,
-    client_builder: &BaseClientBuilder<'_>,
+    client: &RegistryClient,
     state: &PlatformState,
     logger: Box<dyn ResolveLogger>,
     concurrency: &Concurrency,
@@ -1519,7 +1561,7 @@ pub async fn resolve_environment(
     let ResolverSettings {
         index_locations,
         index_strategy,
-        keyring_provider,
+        keyring_provider: _,
         resolution,
         prerelease,
         fork_strategy,
@@ -1535,9 +1577,9 @@ pub async fn resolve_environment(
         upgrade,
         build_options,
         sources,
-        torch_backend,
-        cuda_driver_version,
-        amd_gpu_architecture,
+        torch_backend: _,
+        cuda_driver_version: _,
+        amd_gpu_architecture: _,
     } = settings;
 
     // Respect all requirements from the provided sources.
@@ -1551,8 +1593,6 @@ pub async fn resolve_environment(
         source_trees,
         ..
     } = spec.requirements;
-
-    let client_builder = client_builder.clone().keyring(*keyring_provider);
 
     // Determine the tags and marker environment to use for resolution.
     let (tags, resolver_environment) = match resolution_scope {
@@ -1576,36 +1616,6 @@ pub async fn resolve_environment(
             RequiresPython::greater_than_equal_version(&interpreter.python_minor_version()),
         ),
     };
-
-    let python_platform = match resolution_scope {
-        EnvironmentResolution::Specific | EnvironmentResolution::Update { .. } => python_platform,
-        EnvironmentResolution::Universal => None,
-    };
-
-    // Determine the PyTorch backend.
-    let torch_backend = torch_backend
-        .map(|mode| {
-            TorchStrategy::from_mode(
-                mode,
-                python_platform
-                    .map(|t| t.platform())
-                    .as_ref()
-                    .unwrap_or(interpreter.platform())
-                    .os(),
-                cuda_driver_version.clone(),
-                *amd_gpu_architecture,
-            )
-        })
-        .transpose()?;
-
-    // Initialize the registry client.
-    let client = RegistryClientBuilder::new(client_builder, cache.clone())
-        .index_locations(index_locations.clone())
-        .index_strategy(*index_strategy)
-        .torch_backend(torch_backend.clone())
-        .markers(interpreter.markers())
-        .platform(interpreter.platform())
-        .build()?;
 
     // Determine whether to enable build isolation.
     let environment;
@@ -1686,7 +1696,7 @@ pub async fn resolve_environment(
     };
 
     // Resolve the flat indexes from `--find-links`.
-    let flat_index = FlatIndex::load(&client, cache, index_locations).await?;
+    let flat_index = FlatIndex::load(client, cache, index_locations).await?;
 
     // Lower the extra build dependencies, if any.
     let extra_build_requires =
@@ -1695,7 +1705,7 @@ pub async fn resolve_environment(
 
     // Create a build dispatch.
     let resolve_dispatch = BuildDispatch::new(
-        &client,
+        client,
         cache,
         &build_constraints,
         interpreter,
@@ -1742,7 +1752,7 @@ pub async fn resolve_environment(
         python_requirement,
         interpreter.markers(),
         Conflicts::empty(),
-        &client,
+        client,
         &flat_index,
         state.index(),
         &resolve_dispatch,
@@ -1829,7 +1839,7 @@ pub async fn sync_environment(
     plan: EnvironmentPlan<'_>,
     source_tree_editable_policy: SourceTreeEditablePolicy,
     build_constraints: Constraints,
-    client_builder: &BaseClientBuilder<'_>,
+    client: &RegistryClient,
     state: &PlatformState,
     logger: Box<dyn InstallLogger>,
     installer_metadata: bool,
@@ -1850,7 +1860,7 @@ pub async fn sync_environment(
     let InstallerSettingsRef {
         index_locations,
         index_strategy,
-        keyring_provider,
+        keyring_provider: _,
         dependency_metadata,
         config_setting,
         config_settings_package,
@@ -1866,17 +1876,7 @@ pub async fn sync_environment(
         sources,
     } = settings;
 
-    let client_builder = client_builder.clone().keyring(keyring_provider);
-
     let interpreter = venv.interpreter();
-
-    // Initialize the registry client.
-    let client = RegistryClientBuilder::new(client_builder, cache.clone())
-        .index_locations(index_locations.clone())
-        .index_strategy(index_strategy)
-        .markers(interpreter.markers())
-        .platform(interpreter.platform())
-        .build()?;
 
     // Determine whether to enable build isolation.
     let build_isolation = match build_isolation {
@@ -1898,11 +1898,11 @@ pub async fn sync_environment(
     let workspace_cache = WorkspaceCache::default();
 
     // Resolve the flat indexes from `--find-links`.
-    let flat_index = FlatIndex::load(&client, cache, index_locations).await?;
+    let flat_index = FlatIndex::load(client, cache, index_locations).await?;
 
     // Create a build dispatch.
     let build_dispatch = BuildDispatch::new(
-        &client,
+        client,
         cache,
         &build_constraints,
         interpreter,
@@ -1937,7 +1937,7 @@ pub async fn sync_environment(
             compile_bytecode.then_some(uv_install_operations::BytecodeCompilation::All),
             &hasher,
             &tags,
-            &client,
+            client,
             state.in_flight(),
             concurrency,
             &build_dispatch,
@@ -2001,7 +2001,7 @@ pub async fn update_environment(
                 fork_strategy,
                 index_locations,
                 index_strategy,
-                keyring_provider,
+                keyring_provider: _,
                 link_mode,
                 build_isolation,
                 build_hash_checking,
@@ -2010,16 +2010,14 @@ pub async fn update_environment(
                 prerelease,
                 resolution,
                 sources,
-                torch_backend,
-                cuda_driver_version,
-                amd_gpu_architecture,
+                torch_backend: _,
+                cuda_driver_version: _,
+                amd_gpu_architecture: _,
                 upgrade,
             },
         compile_bytecode,
         reinstall,
     } = settings;
-
-    let client_builder = client_builder.clone().keyring(*keyring_provider);
 
     // Respect all requirements from the provided sources.
     let RequirementsSpecification {
@@ -2088,30 +2086,13 @@ pub async fn update_environment(
         }
     }
 
-    // Determine the PyTorch backend.
-    let torch_backend = torch_backend
-        .map(|mode| {
-            TorchStrategy::from_mode(
-                mode,
-                python_platform
-                    .map(|t| t.platform())
-                    .as_ref()
-                    .unwrap_or(interpreter.platform())
-                    .os(),
-                cuda_driver_version.clone(),
-                *amd_gpu_architecture,
-            )
-        })
-        .transpose()?;
-
-    // Initialize the registry client.
-    let client = RegistryClientBuilder::new(client_builder, cache.clone())
-        .index_locations(index_locations.clone())
-        .index_strategy(*index_strategy)
-        .torch_backend(torch_backend.clone())
-        .markers(interpreter.markers())
-        .platform(interpreter.platform())
-        .build()?;
+    let client = EnvironmentResolution::Specific.registry_client(
+        interpreter,
+        python_platform,
+        &settings.resolver,
+        client_builder,
+        cache,
+    )?;
 
     // Determine whether to enable build isolation.
     let build_isolation = match build_isolation {
