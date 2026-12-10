@@ -3088,7 +3088,7 @@ fn tool_upgrade_interpreter_partial_publication() -> Result<()> {
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
      + formatter==2.0
-    error: Cannot replace executable at `bin/c`
+    error: Cannot replace file at `bin/c`
     ");
 
     context.temp_dir.child("bin/a").assert("original");

@@ -236,7 +236,7 @@ impl InstalledTools {
             .map_err(|err| Error::ReceiptWrite(path.clone(), Box::new(err)))?;
 
         // Save the modified `uv-receipt.toml`.
-        fs_err::write(&path, doc)?;
+        uv_fs::write_atomic_sync(&path, doc)?;
 
         Ok(())
     }

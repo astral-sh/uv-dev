@@ -169,14 +169,14 @@ impl Drop for ToolEnvironmentBackup {
     }
 }
 
-/// The previous directory entry at a launcher's destination.
-enum PreviousLauncher {
+/// The directory entry to restore if publishing the tool fails.
+enum PreviousFile {
     Missing,
     Link(PathBuf),
     File(uv_fs::NamedTempFile),
 }
 
-impl PreviousLauncher {
+impl PreviousFile {
     fn snapshot(target: &Path, directory: &Path) -> io::Result<Self> {
         match fs_err::symlink_metadata(target) {
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Self::Missing),
@@ -188,7 +188,7 @@ impl PreviousLauncher {
                 Ok(Self::File(copy))
             }
             Ok(_) => Err(io::Error::other(format!(
-                "Cannot replace executable at `{}`",
+                "Cannot replace file at `{}`",
                 target.user_display()
             ))),
         }
@@ -216,18 +216,15 @@ impl PreviousLauncher {
     }
 }
 
-/// Restore replaced launchers and remove new ones if writing the tool receipt fails.
+/// Undo file replacements in reverse order until the receipt has been committed.
 #[derive(Default)]
-struct LauncherBackups(Vec<(PathBuf, PreviousLauncher)>);
+struct FileBackups(Vec<(PathBuf, PreviousFile)>);
 
-impl Drop for LauncherBackups {
+impl Drop for FileBackups {
     fn drop(&mut self) {
         for (target, previous) in self.0.drain(..).rev() {
             if let Err(err) = previous.restore(&target) {
-                warn_user_once!(
-                    "Could not restore executable `{}`: {err}",
-                    target.user_display()
-                );
+                warn_user_once!("Could not restore file `{}`: {err}", target.user_display());
             }
         }
     }
@@ -1063,7 +1060,7 @@ pub(super) fn finalize_tool_install(
     let tool_dir = installed_tools.tool_dir(name);
     let force = executables.action == ToolAction::ForceInstall;
     let mut exported = BTreeSet::new();
-    let mut backups = LauncherBackups::default();
+    let mut backups = FileBackups::default();
     for (package, target_entrypoints) in exports {
         #[cfg(windows)]
         let itself = std::env::current_exe().ok();
@@ -1072,7 +1069,7 @@ pub(super) fn finalize_tool_install(
         for (name, src, target) in target_entrypoints {
             debug!("Installing executable: {name}");
 
-            let original = PreviousLauncher::snapshot(&target, executable_directory)?;
+            let original = PreviousFile::snapshot(&target, executable_directory)?;
             let published = matching_destination(&exported, &target);
             let previous = published.or_else(|| matching_destination(&executables.owned, &target));
             #[cfg(unix)]
@@ -1149,7 +1146,20 @@ pub(super) fn finalize_tool_install(
         installed_entrypoints,
         options.clone(),
     );
+    // Changing which commands are exported need not replace a package. Without
+    // an environment backup, save the lock until the receipt is replaced.
+    let lock_path = tool_dir.join("uv.lock");
+    let previous_lock = if executables.existing && executables.backup.is_none() {
+        Some(PreviousFile::snapshot(&lock_path, &tool_dir)?)
+    } else {
+        None
+    };
     ToolLock::write(&tool_dir, lock)?;
+    if let Some(previous) = previous_lock
+        && (lock.is_some() || !matches!(previous, PreviousFile::Missing))
+    {
+        backups.0.push((lock_path, previous));
+    }
     installed_tools.add_tool_receipt(name, tool)?;
     backups.0.clear();
 
