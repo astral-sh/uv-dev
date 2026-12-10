@@ -2913,6 +2913,56 @@ fn tool_upgrade_shared_build_executable_conflict() -> Result<()> {
     Ok(())
 }
 
+/// The shared phase can uninstall a script that changed owners in the isolated phase.
+#[test]
+fn tool_upgrade_shared_build_transfers_command() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheels = context.temp_dir.child("wheels");
+    let wheel = |name: &str, version: &str, command: &str| -> Result<()> {
+        let script = format!("{name}-{version}.data/scripts/{command}");
+        let (filename, wheel) = WheelBuilder::new(&name.parse()?, &version.parse()?)
+            .files(&[(&script, name)])
+            .build();
+        wheels.child(filename).write_binary(&wheel)?;
+        Ok(())
+    };
+    wheel("formatter", "1.0", "format")?;
+    wheel("extra", "1.0", "fmt")?;
+    context
+        .tool_install()
+        .args([
+            "--no-index",
+            "--find-links",
+            "wheels",
+            "--with-executables-from",
+            "extra",
+            "formatter",
+        ])
+        .assert()
+        .success();
+    let receipt = context.read("tools/formatter/uv-receipt.toml");
+
+    wheel("formatter", "2.0", "fmt")?;
+    wheel("extra", "2.0", "next")?;
+    uv_snapshot!(context.filters(), context.tool_upgrade()
+        .args(["--no-build-isolation-package", "extra", "formatter"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Updated formatter v1.0 -> v2.0
+     - extra==1.0
+     + extra==2.0
+     - formatter==1.0
+     + formatter==2.0
+    error: Failed to upgrade formatter
+      cause: Missing installed executable `fmt` for package `formatter`
+    ");
+    assert_eq!(context.read("tools/formatter/uv-receipt.toml"), receipt);
+    context.temp_dir.child("bin/format").assert("formatter");
+    context.temp_dir.child("bin/fmt").assert("extra");
+    uv_test::assert_path_missing(context.temp_dir.child("bin/next"));
+    Ok(())
+}
+
 /// A new Python interpreter requires replacing the entire tool environment.
 #[test]
 fn tool_upgrade_interpreter_executable_conflict() -> Result<()> {

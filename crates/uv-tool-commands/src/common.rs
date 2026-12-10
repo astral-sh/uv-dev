@@ -965,6 +965,13 @@ pub(super) fn finalize_tool_install(
             .into());
         };
         let dist_entrypoints = entrypoint_paths(&site_packages, dist.name(), dist.version())?;
+        // An uninstall in a later build phase can remove a script that another
+        // package has just installed. A Unix symlink would silently dangle.
+        for (command, path) in &dist_entrypoints {
+            if !path.is_file() {
+                bail!("Missing installed executable `{command}` for package `{package}`");
+            }
+        }
 
         // Determine the entry points targets. Use a sorted collection for deterministic output.
         let target_entrypoints = dist_entrypoints

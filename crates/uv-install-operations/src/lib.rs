@@ -213,15 +213,15 @@ pub enum BytecodeCompilation {
     Installed,
 }
 
-/// Inspect prepared distributions before removing any installed packages. Distributions in
-/// `pending` will be prepared in a second phase against the updated environment.
+/// Inspect prepared distributions before removing any installed packages. A shared
+/// build can defer both installs and removals to a second phase.
 pub trait CheckInstall: Send + Sync {
     fn check_install(
         &mut self,
         environment: &PythonEnvironment,
         installs: &[CachedDist],
         uninstalls: &[InstalledDist],
-        pending: &[Arc<Dist>],
+        pending: Option<&Plan>,
     ) -> anyhow::Result<()>;
 }
 
@@ -490,7 +490,7 @@ impl InstallationPlan {
                 venv,
                 logger.as_ref(),
                 &mut check,
-                &shared_phase.remote,
+                has_shared_phase.then_some(&shared_phase),
                 installer_metadata,
                 printer,
                 preview,
@@ -521,7 +521,7 @@ impl InstallationPlan {
                 venv,
                 logger.as_ref(),
                 &mut check,
-                &[],
+                None,
                 installer_metadata,
                 printer,
                 preview,
@@ -704,7 +704,7 @@ async fn execute_plan(
     venv: &PythonEnvironment,
     logger: &dyn InstallLogger,
     check: &mut Option<&mut dyn CheckInstall>,
-    pending: &[Arc<Dist>],
+    pending: Option<&Plan>,
     installer_metadata: bool,
     printer: Printer,
     preview: Preview,

@@ -2,15 +2,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use anyhow::bail;
 use itertools::Itertools;
 use owo_colors::OwoColorize;
 
-use uv_distribution_types::{CachedDist, Dist, InstalledDist, Name};
+use uv_distribution_types::{CachedDist, InstalledDist, Name};
 use uv_install_operations::CheckInstall;
-use uv_installer::SitePackages;
+use uv_installer::{Plan, SitePackages};
 use uv_normalize::PackageName;
 use uv_python_interpreter::PythonEnvironment;
 use uv_tool::{InstalledTools, Tool, entrypoint_paths, installed_script_paths};
@@ -181,9 +180,12 @@ impl CheckInstall for ToolExecutables<'_> {
         environment: &PythonEnvironment,
         installs: &[CachedDist],
         uninstalls: &[InstalledDist],
-        pending: &[Arc<Dist>],
+        pending: Option<&Plan>,
     ) -> anyhow::Result<()> {
-        let pending_exports = pending.iter().any(|dist| self.exports(dist.name()));
+        let pending_exports = pending.is_some_and(|plan| {
+            plan.remote.iter().any(|dist| self.exports(dist.name()))
+                || plan.extraneous.iter().any(|dist| self.exports(dist.name()))
+        });
         if self.action == ToolAction::Upgrade {
             let changed = installs
                 .iter()
