@@ -4402,6 +4402,53 @@ fn remove_scoped_source_inherited_by_member() -> Result<()> {
     Ok(())
 }
 
+/// A workspace without a root project can supply a source scoped to a member's extra.
+#[test]
+fn remove_source_inherited_by_member_extra() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let root = indoc! {r#"
+        [dependency-groups]
+        dev = ["ok"]
+        qa = ["ok"]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv.sources]
+        ok = { path = "ok-1.0.0-py3-none-any.whl", extra = "cli" }
+    "#};
+    context.temp_dir.child("pyproject.toml").write_str(root)?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [project.optional-dependencies]
+        cli = ["ok"]
+    "#})?;
+    fs_err::copy(
+        context
+            .workspace_root
+            .join("test/links/ok-1.0.0-py3-none-any.whl"),
+        context.temp_dir.child("ok-1.0.0-py3-none-any.whl"),
+    )?;
+    uv_snapshot!(context.filters(), context.remove()
+        .args(["--offline", "--no-sync", "--dev", "--find-links", ".", "ok"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+    assert_eq!(
+        context.read("pyproject.toml"),
+        root.replace("dev = [\"ok\"]", "dev = []")
+    );
+    Ok(())
+}
+
 /// A surviving root dependency keeps its source even if an unrelated group is invalid.
 #[test]
 fn remove_frozen_source_used_by_root() -> Result<()> {

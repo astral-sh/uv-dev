@@ -1171,9 +1171,11 @@ impl PyProjectTomlMut {
                     if *used || !member.uses(name, source, Some(source.marker()))? {
                         continue;
                     }
-                    // A scoped source must refer to a dependency in the declaring project's
-                    // extra or group. Refuse the edit if removing it would redirect a member.
-                    if source.extra().is_some() || source.group().is_some() {
+                    // Groups belong to the declaring manifest. A root without `[project]`
+                    // has no extras of its own, but members can inherit an extra's source.
+                    if source.group().is_some()
+                        || (source.extra().is_some() && root.pyproject.project.is_some())
+                    {
                         return Err(Error::InheritedScopedSource {
                             name: name.clone(),
                             member: member_name.clone(),
