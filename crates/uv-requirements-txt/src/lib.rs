@@ -410,8 +410,7 @@ impl RequirementsTxt {
                         });
                     }
 
-                    // Add each to the correct category.
-                    data.update_from(sub_requirements);
+                    data = data.update_from(sub_requirements);
                 }
                 RequirementsTxtStatement::Constraint {
                     filename,
@@ -554,32 +553,26 @@ impl RequirementsTxt {
         Ok(data)
     }
 
-    /// Merge the data from a nested `requirements` file (`other`) into this one.
-    fn update_from(&mut self, other: Self) {
-        let Self {
-            requirements,
-            constraints,
-            editables,
-            index_url,
-            extra_index_urls,
-            find_links,
-            no_index,
-            require_hashes,
-            no_binary,
-            only_binary,
-        } = other;
-        self.requirements.extend(requirements);
-        self.constraints.extend(constraints);
-        self.editables.extend(editables);
-        if self.index_url.is_none() {
-            self.index_url = index_url;
+    /// Merge the contents of a file included with `-r` into the requirements parsed so far.
+    #[must_use]
+    fn update_from(self, nested: Self) -> Self {
+        fn extend<T>(mut parent: Vec<T>, nested: Vec<T>) -> Vec<T> {
+            parent.extend(nested);
+            parent
         }
-        self.extra_index_urls.extend(extra_index_urls);
-        self.find_links.extend(find_links);
-        self.no_index = self.no_index || no_index;
-        self.require_hashes = self.require_hashes || require_hashes;
-        self.no_binary.extend(no_binary);
-        self.only_binary.extend(only_binary);
+
+        Self {
+            requirements: extend(self.requirements, nested.requirements),
+            constraints: extend(self.constraints, nested.constraints),
+            editables: extend(self.editables, nested.editables),
+            index_url: self.index_url.or(nested.index_url),
+            extra_index_urls: extend(self.extra_index_urls, nested.extra_index_urls),
+            find_links: extend(self.find_links, nested.find_links),
+            no_index: self.no_index || nested.no_index,
+            require_hashes: self.require_hashes || nested.require_hashes,
+            no_binary: self.no_binary.combine(nested.no_binary),
+            only_binary: self.only_binary.combine(nested.only_binary),
+        }
     }
 }
 
