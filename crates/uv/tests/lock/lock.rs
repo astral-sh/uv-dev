@@ -35805,8 +35805,8 @@ fn lock_multiple_index_with_absent_group() -> Result<()> {
     Ok(())
 }
 
-/// Check that a metadata-free lock is reusable when a Linux-only requirement in
-/// a path dependency pins the index for `demo` across an unsplit resolution.
+/// Check that a metadata-free lock can reuse the child's index outside Linux,
+/// then becomes stale when a Linux-only root source adds a fallback.
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_metadata_free_unforked_index() -> Result<()> {
@@ -35825,7 +35825,7 @@ fn lock_metadata_free_unforked_index() -> Result<()> {
         name = "project"
         version = "0.1.0"
         requires-python = ">=3.13"
-        dependencies = ["child", "demo"]
+        dependencies = ["child", "demo; sys_platform != 'darwin'"]
 
         [tool.uv]
         preview-features = ["lock-without-metadata"]
@@ -35865,7 +35865,7 @@ fn lock_metadata_free_unforked_index() -> Result<()> {
     Resolved 3 packages in [TIME]
     ");
 
-    // The root now has a fallback to the default index outside Linux.
+    // Outside Linux and macOS the root now falls back to the default index.
     pyproject_toml.write_str(&formatdoc! {r#"
         {project}
         demo = {{ index = "custom", marker = "sys_platform == 'linux'" }}

@@ -524,6 +524,26 @@ impl DependencyContext<'_> {
         marker.for_dependency_extra(extra)
     }
 
+    /// Return whether requirements for the same package in this section would split a locked fork.
+    fn splits_fork(self, fork: MarkerTree, requirements: &[Requirement]) -> bool {
+        let mut siblings = FxHashMap::default();
+        for requirement in requirements {
+            let marker = self.requirement_marker(requirement.marker);
+            if fork.is_disjoint(marker) {
+                continue;
+            }
+            // The resolver compares the original markers, even when they select
+            // the same subset of a fork. A split needs at least one partial match.
+            if let Some(other) = siblings.insert(&requirement.name, marker)
+                && other != marker
+                && (!fork.is_disjoint(marker.negate()) || !fork.is_disjoint(other.negate()))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Return the conflict item selected by this extra or dependency-group node, if any.
     fn selected_conflict(
         self,
@@ -960,12 +980,12 @@ impl<'a> LockedDependencyBuilder<'a> {
                 if let Source::Registry(_) = dependency.id.source
                     && let RequirementSource::Registry { index: None, .. } = requirement.source
                 {
-                    let indexes = &expected.source_requirements.indexes;
-                    source_marker = source_marker.and(indexes.marker(
-                        &dependency.id,
-                        requirement_marker,
-                        expected.workspace_root,
-                    )?);
+                    source_marker = source_marker.and(
+                        expected
+                            .source_requirements
+                            .indexes
+                            .marker(&dependency.id, expected.workspace_root)?,
+                    );
                 }
                 if selected_conflict.is_none()
                     && matches!(dependency.id.source, Source::Registry(..))
@@ -1695,17 +1715,12 @@ struct DependencySources<'lock> {
 struct DependencyIndexes {
     /// With no configured sources, uv permits reuse of previously locked registries.
     implicit: Option<FxHashSet<Source>>,
-    pins: FxHashMap<PackageName, FxHashMap<IndexUrl, IndexPin>>,
-}
-
-struct IndexPin {
-    marker: MarkerTree,
-    forks: MarkerTree,
+    pins: FxHashMap<PackageName, FxHashMap<IndexUrl, MarkerTree>>,
 }
 
 impl DependencyIndexes {
     fn from_requirements<'a>(
-        forks: &[UniversalMarker],
+        forks: &[MarkerTree],
         locations: Option<&IndexLocations>,
         requirements: impl IntoIterator<Item = &'a Requirement>,
         root: &Path,
@@ -1730,24 +1745,22 @@ impl DependencyIndexes {
             else {
                 continue;
             };
-            let sources = pins.entry(requirement.name.clone()).or_default();
-            let pin = sources.entry(index.url.clone()).or_insert(IndexPin {
-                marker: MarkerTree::FALSE,
-                forks: MarkerTree::FALSE,
-            });
-            pin.marker = pin.marker.or(requirement.marker);
-            // An unconditional dependency inherits an unscoped pin throughout each
-            // overlapping fork. Intersect first, then drop the platform and Python
-            // bounds so we keep the conflict conditions that apply in this fork.
+            // Without an extra or group selector, a pin applies throughout each
+            // overlapping fork that would stay intact. Intersect before dropping
+            // platform and Python bounds to keep the active conflict conditions.
             let marker = if conflict.is_some() || requirement.marker.is_true() {
                 requirement.marker
             } else {
-                forks.iter().fold(MarkerTree::FALSE, |marker, fork| {
-                    let active = requirement.marker.and(fork.combined()).only_extras();
-                    marker.or(fork.combined().and(active))
+                forks.iter().fold(requirement.marker, |marker, &fork| {
+                    let active = requirement.marker.and(fork).only_extras();
+                    marker.or(fork.and(active))
                 })
             };
-            pin.forks = pin.forks.or(marker);
+            let sources = pins.entry(requirement.name.clone()).or_default();
+            let selected = sources
+                .entry(index.url.clone())
+                .or_insert(MarkerTree::FALSE);
+            *selected = selected.or(marker);
         }
         Ok(Self { implicit, pins })
     }
@@ -1758,26 +1771,14 @@ impl DependencyIndexes {
     /// requirement on the same package, including those that omit the index. Exclude
     /// environments where a pin selects a different index. Where no pin applies, only
     /// implicit indexes are eligible.
-    fn marker(
-        &self,
-        package: &PackageId,
-        requirement: MarkerTree,
-        root: &Path,
-    ) -> Result<MarkerTree, LockError> {
+    fn marker(&self, package: &PackageId, root: &Path) -> Result<MarkerTree, LockError> {
         let mut selected = MarkerTree::FALSE;
         let mut competing = MarkerTree::FALSE;
-        for (index, pin) in self.pins.get(&package.name).into_iter().flatten() {
-            // A conditional requirement can be the fallback for a newly narrowed
-            // index pin. The old lock may not yet split those environments.
-            let marker = if requirement.is_true() {
-                pin.forks
-            } else {
-                pin.marker
-            };
+        for (index, marker) in self.pins.get(&package.name).into_iter().flatten() {
             if package.source.matches_index(index, root)? {
-                selected = selected.or(marker);
+                selected = selected.or(*marker);
             } else {
-                competing = competing.or(marker);
+                competing = competing.or(*marker);
             }
         }
 
@@ -5444,23 +5445,51 @@ impl Lock {
         root: &Path,
         source_requirements: &mut BTreeSet<Requirement>,
         pending_sources: &mut Vec<Requirement>,
+        index_forks: &mut Vec<MarkerTree>,
     ) -> Result<(), LockError> {
         let Some(package_marker) = package_markers.get(&package.id) else {
             return Ok(());
         };
-        // A reachable provider shares its sources across environments. Only its conflict
-        // selections constrain where those sources can apply.
-        let package_marker = package_marker.only_extras();
+        let context = group
+            .map(DependencyContext::Group)
+            .unwrap_or(DependencyContext::Production);
         let requirements = Self::preprocess_requirements(
             &package.id.name,
             package_version,
             requirements,
-            group
-                .map(DependencyContext::Group)
-                .unwrap_or(DependencyContext::Production),
+            context,
             dependency_modifiers,
         );
 
+        // A split on any package can change which index another dependency inherits.
+        // Check before normalization merges siblings. Exclude forks that would
+        // split from pin expansion so a new fallback cannot inherit the pin.
+        if !requirements
+            .iter()
+            .map(|requirement| &requirement.name)
+            .all_unique()
+        {
+            let mut check_section = |context: DependencyContext<'_>, selected: MarkerTree| {
+                index_forks.retain(|&fork| {
+                    fork.is_disjoint(selected) || !context.splits_fork(fork, &requirements)
+                });
+            };
+            check_section(
+                context,
+                package_marker.and(context.conflict_marker(&package.id.name, &self.conflicts)),
+            );
+            if group.is_none() {
+                for extra in package.optional_dependencies.keys() {
+                    if let Some(marker) = package_markers.get_extra(&package.id, extra) {
+                        check_section(DependencyContext::Extra(extra), marker);
+                    }
+                }
+            }
+        }
+
+        // A reachable provider shares its sources across environments. Only its conflict
+        // selections constrain where those sources can apply.
+        let package_marker = package_marker.only_extras();
         for requirement in requirements {
             let requirement_marker = if let Some(group) = group {
                 let context = DependencyContext::Group(group);
@@ -5883,6 +5912,15 @@ impl Lock {
         // Locked edge markers are parent-relative. Compute standalone package and extra
         // reachability before deciding which declarations may authorize a direct source.
         let root_marker = self.fork_markers_union();
+        // A lock without fork markers has one resolution for the entire root environment.
+        let mut index_forks = if self.fork_markers.is_empty() {
+            vec![root_marker]
+        } else {
+            self.fork_markers
+                .iter()
+                .map(|fork| fork.combined())
+                .collect()
+        };
         let mut reachability = DependencySourceReachability::default();
         for package in &self.packages {
             if self.is_workspace_package(package) {
@@ -6200,6 +6238,7 @@ impl Lock {
                 root,
                 &mut source_requirements,
                 &mut pending_sources,
+                &mut index_forks,
             )?;
             for (group, requirements) in dependency_groups.into_iter().filter(|(group, _)| {
                 self.is_workspace_package(package) || package.dependency_groups.contains_key(group)
@@ -6214,19 +6253,14 @@ impl Lock {
                     root,
                     &mut source_requirements,
                     &mut pending_sources,
+                    &mut index_forks,
                 )?;
             }
             source_candidates.extend(pending_sources[pending_sources_start..].iter().cloned());
         }
 
-        // A single unconditional resolution omits fork markers from the lockfile.
-        let default_fork = [UniversalMarker::from_combined(root_marker)];
         let indexes = DependencyIndexes::from_requirements(
-            if self.fork_markers.is_empty() {
-                &default_fork
-            } else {
-                &self.fork_markers
-            },
+            &index_forks,
             locations,
             source_requirements
                 .iter()
