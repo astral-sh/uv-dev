@@ -63,7 +63,7 @@ use uv_pypi_types::{
 use uv_redacted::{SafeUrl, SafeUrlError};
 use uv_resolver_types::{
     AnnotatedDist, ConflictMarker, DistributionMetadataIndex, MetadataResponse, PackageRole,
-    ResolutionGraphNode, ResolverOutput, UniversalMarker,
+    ResolutionGraphNode, ResolverOutput, UniversalMarker, marker,
 };
 use uv_small_str::SmallString;
 use uv_types::{BuildContext, HashStrategy};
@@ -515,19 +515,32 @@ impl DependencyContext<'_> {
         })
     }
 
-    /// Return whether requirements for the same package in this section would split a locked fork.
-    fn splits_fork(self, fork: MarkerTree, requirements: &[Requirement]) -> bool {
+    /// Return whether this section's requirements would split a locked fork.
+    fn splits_fork<'a>(
+        self,
+        fork: MarkerTree,
+        requirements: impl Iterator<Item = (&'a PackageName, MarkerTree)>,
+    ) -> bool {
+        let python = marker::requires_python(fork).unwrap_or_default();
         let mut siblings = FxHashMap::default();
-        for requirement in requirements {
-            let marker = self.requirement_marker(requirement.marker);
+        for (name, marker) in requirements {
+            let marker = self.requirement_marker(marker);
             if fork.is_disjoint(marker) {
                 continue;
             }
-            // The resolver compares the original markers, even when they select
-            // the same subset of a fork. A split needs at least one partial match.
-            if let Some(other) = siblings.insert(&requirement.name, marker)
+            // Even a single requirement can split the fork by raising its Python minimum.
+            let partial = !fork.is_disjoint(marker.negate());
+            if partial
+                && marker::requires_python(marker)
+                    .is_some_and(|range| range.lower() > python.lower())
+            {
+                return true;
+            }
+            // Compare the section's markers before intersecting them with the fork.
+            // Distinct markers can select the same partial subset of a fork.
+            if let Some((other, other_partial)) = siblings.insert(name, (marker, partial))
                 && other != marker
-                && (!fork.is_disjoint(marker.negate()) || !fork.is_disjoint(other.negate()))
+                && (partial || other_partial)
             {
                 return true;
             }
@@ -4212,6 +4225,7 @@ impl Lock {
                     &requires_dist,
                     DependencyContext::Production,
                     modifiers,
+                    None,
                 )
             } else {
                 FlatRequiresDist::from_requirements(requires_dist.clone(), &package.id.name)
@@ -5416,6 +5430,7 @@ impl Lock {
         requirements: &[Requirement],
         context: DependencyContext<'_>,
         modifiers: &DependencyModifiers,
+        self_markers: Option<&mut Vec<MarkerTree>>,
     ) -> Vec<Requirement> {
         let scope = context.modifier_scope(package_name, package_version);
         let requirements = modifiers
@@ -5426,9 +5441,13 @@ impl Lock {
         match context {
             DependencyContext::Group(_) => requirements.into_vec(),
             DependencyContext::Production | DependencyContext::Extra(_) => {
-                FlatRequiresDist::from_requirements(requirements, package_name)
-                    .into_iter()
-                    .collect()
+                FlatRequiresDist::from_requirements_with_self_markers(
+                    requirements,
+                    package_name,
+                    self_markers,
+                )
+                .into_iter()
+                .collect()
             }
         }
     }
@@ -5453,25 +5472,37 @@ impl Lock {
         let context = group
             .map(DependencyContext::Group)
             .unwrap_or(DependencyContext::Production);
+        // A self-requirement can split the resolution without adding an edge.
+        // Use its marker for fork detection only, never as a source declaration.
+        let mut self_markers = Vec::new();
         let requirements = Self::preprocess_requirements(
             &package.id.name,
             package_version,
             requirements,
             context,
             dependency_modifiers,
+            Some(&mut self_markers),
         );
 
         // A split on any package can change which index another dependency inherits.
         // Check before normalization merges siblings. Exclude forks that would
         // split from pin expansion so a new fallback cannot inherit the pin.
-        if !requirements
+        let fork_requirements = requirements
             .iter()
-            .map(|requirement| &requirement.name)
-            .all_unique()
+            .map(|req| (&req.name, req.marker))
+            .chain(
+                self_markers
+                    .iter()
+                    .map(|&marker| (&package.id.name, marker)),
+            );
+        if fork_requirements
+            .clone()
+            .any(|(_, marker)| !marker.is_true())
         {
             let mut check_section = |context: DependencyContext<'_>, selected: MarkerTree| {
                 index_forks.retain(|&fork| {
-                    fork.is_disjoint(selected) || !context.splits_fork(fork, &requirements)
+                    fork.is_disjoint(selected)
+                        || !context.splits_fork(fork, fork_requirements.clone())
                 });
             };
             check_section(
@@ -5692,6 +5723,7 @@ impl Lock {
                         &requirements,
                         requirement_context,
                         dependency_modifiers,
+                        None,
                     );
                     for requirement in requirements {
                         let requirement_marker =

@@ -35888,6 +35888,103 @@ fn lock_metadata_free_unforked_index() -> Result<()> {
     Ok(())
 }
 
+/// After the root drops its index pin, a self-requirement splits the resolution
+/// at Python 3.13 without adding an edge. Check that uv rejects the old lock
+/// and accepts the new one with the child's pin only below 3.13.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_metadata_free_python_index_fork() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    let default = PackseServer::from_inline_toml(r#"[packages.demo.versions."2.0.0"]"#)?;
+    let custom = PackseServer::from_inline_toml(r#"[packages.demo.versions."1.0.0"]"#)?;
+
+    let index = formatdoc! {r#"
+        [[tool.uv.index]]
+        name = "custom"
+        url = "{}"
+        explicit = true
+    "#, custom.index_url()};
+    let project = formatdoc! {r#"
+        {index}
+        [tool.uv]
+        preview-features = ["lock-without-metadata"]
+
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+    "#};
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(&formatdoc! {r#"
+        {project}
+        dependencies = ["child", "demo"]
+
+        [tool.uv.sources]
+        child = {{ path = "child" }}
+        demo = {{ index = "custom" }}
+    "#})?;
+
+    let child = context.temp_dir.child("child/pyproject.toml");
+    child.write_str(&formatdoc! {r#"
+        [project]
+        name = "child"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["demo; python_version < '3.13'"]
+
+        [tool.uv.sources]
+        demo = {{ index = "custom" }}
+
+        {index}
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(default.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    // The child's pin only applies below the split. Python 3.13 and newer
+    // now resolve `demo` from the default index.
+    pyproject_toml.write_str(&formatdoc! {r#"
+        {project}
+        dependencies = ["child", "demo", "project; python_version >= '3.13'"]
+
+        [tool.uv.sources]
+        child = {{ path = "child" }}
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--index-url")
+        .arg(default.index_url())
+        .arg("--check"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Resolved dependencies for `project==0.1.0` differ; changed: demo==1.0.0
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(default.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    Updated demo v1.0.0 -> v1.0.0, v2.0.0
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--index-url")
+        .arg(default.index_url())
+        .args(["--check", "--offline", "--no-cache"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    Ok(())
+}
+
 /// The CPU index only applies on Linux with the CPU extra. The conflicting extra
 /// still gets the default index on every platform.
 #[cfg(feature = "test-universal")]

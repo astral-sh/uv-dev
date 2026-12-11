@@ -356,6 +356,16 @@ pub struct FlatRequiresDist(Box<[Requirement]>);
 impl FlatRequiresDist {
     /// Flatten a set of requirements, resolving any self-references.
     pub fn from_requirements(requirements: Box<[Requirement]>, name: &PackageName) -> Self {
+        Self::from_requirements_with_self_markers(requirements, name, None)
+    }
+
+    /// Flatten recursive extras and optionally collect the markers of bare
+    /// self-requirements, including conditions inherited from those extras.
+    pub fn from_requirements_with_self_markers(
+        requirements: Box<[Requirement]>,
+        name: &PackageName,
+        mut self_markers: Option<&mut Vec<MarkerTree>>,
+    ) -> Self {
         // If there are no self-references, we can return early.
         if requirements.iter().all(|req| req.name != *name) {
             return Self(requirements);
@@ -417,7 +427,10 @@ impl FlatRequiresDist {
         // transitively expanding `project[bar]`.
         let mut self_constraints = vec![];
         for req in &flattened {
-            if req.name == *name && !req.source.is_empty() {
+            if req.name != *name {
+                continue;
+            }
+            if !req.source.is_empty() {
                 self_constraints.push(Requirement {
                     name: req.name.clone(),
                     extras: Box::new([]),
@@ -427,6 +440,10 @@ impl FlatRequiresDist {
                     origin: req.origin.clone(),
                     marker: req.marker,
                 });
+            } else if req.extras.is_empty()
+                && let Some(markers) = &mut self_markers
+            {
+                markers.push(req.marker);
             }
         }
 

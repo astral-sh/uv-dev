@@ -263,6 +263,7 @@ impl<'lock, 'settings> VersionChecker<'lock, 'settings> {
                 requirements,
                 context,
                 self.modifiers,
+                None,
             )
         };
         let section_requirements;
