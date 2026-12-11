@@ -3084,13 +3084,30 @@ impl Lock {
         self
     }
 
-    /// Omit package metadata except for remote URL and Git dependencies.
+    /// Omit package metadata when we can check the lock without it.
     ///
     /// Local declarations can be reread from disk. Remote URL and Git declarations remain in the
     /// lockfile so freshness checks can determine offline whether a source is requested or stale.
     #[must_use]
     fn without_package_metadata(mut self) -> Self {
         let workspace_root = self.root().map(|package| package.id.clone());
+        let lock_marker = self.fork_markers_union();
+        let dynamic_members = self
+            .workspace_packages()
+            .filter(|package| package.is_dynamic())
+            .map(|package| package.name().clone())
+            .collect::<FxHashSet<_>>();
+        // Expanding recursive extras can hide which extra supplied a dependency.
+        // Avoid relying on retained declarations when overrides, exclusions or
+        // extra-specific constraints can change the result. A constraint on a
+        // dynamic member can also add a bound absent from the declarations.
+        let can_check_bounds = !dynamic_members.is_empty()
+            && self.manifest.overrides.is_empty()
+            && self.manifest.excludes.is_empty()
+            && !self.manifest.constraints.iter().any(|constraint| {
+                dynamic_members.contains(&constraint.name)
+                    || constraint.marker.without_extras() != constraint.marker
+            });
         let mut omitted_metadata = false;
         for package in &mut self.packages {
             if matches!(package.id.source, Source::Direct(..) | Source::Git(..)) {
@@ -3102,12 +3119,38 @@ impl Lock {
                     .entry(extra.clone())
                     .or_default();
             }
-            if self.manifest.members.contains(&package.id.name)
-                || workspace_root.as_ref().is_some_and(|id| id == &package.id)
-            {
+            let is_member = self.manifest.members.contains(package.name());
+            if is_member || workspace_root.as_ref().is_some_and(|id| id == &package.id) {
                 for group in package.metadata.dependency_groups.keys() {
                     package.dependency_groups.entry(group.clone()).or_default();
                 }
+            }
+            // With `--no-sources`, a workspace dependency can retain a version bound.
+            // The lock omits dynamic versions, so keep the consumer's declarations
+            // to check for changed bounds without rebuilding the member.
+            if can_check_bounds
+                && is_member
+                && package
+                    .metadata
+                    .requires_dist
+                    .iter()
+                    .chain(package.metadata.dependency_groups.values().flatten())
+                    .any(|requirement| {
+                        matches!(
+                            &requirement.source,
+                            RequirementSource::Registry { index: None, specifier, .. }
+                                if !specifier.is_empty()
+                        ) && dynamic_members.contains(&requirement.name)
+                            && !marker_is_unreachable(
+                                &self.requires_python,
+                                requirement.marker.and(lock_marker),
+                            )
+                            && package
+                                .all_dependencies()
+                                .any(|dependency| dependency.package_name() == &requirement.name)
+                    })
+            {
+                continue;
             }
             omitted_metadata |= package.has_metadata();
             package.metadata = PackageMetadata::default();
@@ -4317,6 +4360,16 @@ impl Lock {
         missing_metadata: bool,
         expected: &ExpectedPackageDependencies<'_>,
     ) -> Result<LockSatisfaction, LockError> {
+        // The lock can retain the consumer's bound but omit the member's index
+        // pin on a dependency. Recheck the edge to the member when an ambiguous
+        // index choice requires resolution. Full locks record the pin.
+        let check_edges = missing_metadata
+            || (!expected.source_requirements.can_match_workspace_members
+                && self.members().contains(package.name())
+                && self
+                    .requires_preview_features
+                    .contains(&PreviewFeature::LockWithoutMetadata.to_string()));
+
         if missing_metadata && self.is_workspace_package(package) {
             let expected_extras = expected.provides_extra.iter().collect::<BTreeSet<_>>();
             if !expected_extras
@@ -4405,7 +4458,7 @@ impl Lock {
             let complete =
                 builder.add_requirements(&mut generated, expected, context, activated_extras)?;
             generated.sort();
-            if !missing_metadata {
+            if !check_edges {
                 continue;
             }
             let actual = context.dependencies(package);
