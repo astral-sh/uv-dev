@@ -38,9 +38,9 @@ use uv_distribution_types::{
     ExcludeNewerValue, ExpectedHashes, FirstParty, GitDirectorySourceDist, GitPathBuiltDist,
     GitPathSourceDist, Identifier, IndexLocations, IndexMetadata, IndexUrl, MinimumLibcVersion,
     Name, NameRequirementSpecification, PYPI_URL, PathBuiltDist, PathSourceDist, RegistryBuiltDist,
-    RegistryBuiltWheel, RegistrySourceDist, RemoteSource, Requirement, RequirementSource,
-    RequiresPython, ResolvedDist, SimplifiedMarkerTree, StaticMetadata, ToUrlError, UrlString,
-    VersionId,
+    RegistryBuiltWheel, RegistrySourceDist, RemoteSource, Requirement, RequirementScope,
+    RequirementSource, RequiresPython, ResolvedDist, SimplifiedMarkerTree, StaticMetadata,
+    ToUrlError, UrlString, VersionId,
 };
 use uv_errors::{Hinted, Hints};
 use uv_fs::{PortablePath, PortablePathBuf, Simplified, normalize_path, try_relative_to_if};
@@ -4427,6 +4427,7 @@ impl Lock {
         packages: &BTreeMap<PackageName, WorkspaceMember>,
         members: &[PackageName],
         required_members: &BTreeMap<PackageName, Editability>,
+        workspace_requirements: impl IntoIterator<Item = Requirement>,
         requirements: &[Requirement],
         constraints: &[Requirement],
         overrides: &[Override<Requirement>],
@@ -4623,13 +4624,14 @@ impl Lock {
                 .collect()
         };
 
+        // Normalizing overrides for lock comparison merges extras from separate
+        // requests. Keep the original overrides for index lookahead.
+        let overrides = overrides
+            .iter()
+            .filter(|entry| filter.includes_override(entry))
+            .cloned();
         let normalized_overrides = {
-            let expected = normalizer.overrides(
-                overrides
-                    .iter()
-                    .filter(|entry| filter.includes_override(entry))
-                    .cloned(),
-            )?;
+            let expected = normalizer.overrides(overrides.clone())?;
             let actual = normalizer.overrides(self.manifest.overrides.iter().cloned())?;
             if expected != actual {
                 return Ok(LockSatisfaction::Mismatch(
@@ -4754,9 +4756,15 @@ impl Lock {
             }
         }
 
-        let modifiers = Overrides::from_entries(normalized_overrides).map(|overrides| {
-            DependencyModifiers::new(overrides, Excludes::from_entries(excludes.iter().cloned()))
-        });
+        let make_modifiers = |overrides| {
+            Overrides::from_entries(overrides)
+                .map(|overrides| {
+                    let excludes = Excludes::from_entries(excludes.iter().cloned());
+                    DependencyModifiers::new(overrides, excludes)
+                })
+                .map_err(LockErrorKind::InvalidScopedOverride)
+        };
+        let modifiers = make_modifiers(normalized_overrides);
         // Skip the version check if a package-scoped override uses an unsupported source, such as
         // a direct URL or a named index. Standard validation can still compare the package's
         // current requirements with those saved in the lockfile. The `lock-without-metadata`
@@ -4774,24 +4782,26 @@ impl Lock {
         }
 
         let dependency_modifiers = if allow_missing_package_metadata {
-            modifiers.map_err(LockErrorKind::InvalidScopedOverride)?
+            modifiers?
         } else {
             DependencyModifiers::default()
         };
         // Projectless workspace groups and scripts are root declarations, so apply only
         // global overrides and exclusions before using them for sources or validation.
+        let root_declarations = requirements
+            .iter()
+            .chain(dependency_groups.values().flatten());
         let root_requirements = dependency_modifiers
-            .apply(
-                DependencyModifierScope::Global,
-                requirements
-                    .iter()
-                    .chain(dependency_groups.values().flatten()),
-            )
+            .apply(DependencyModifierScope::Global, root_declarations.clone())
             .collect::<Vec<_>>();
         let dependency_sources = if allow_missing_package_metadata {
             Box::pin(self.collect_dependency_sources(
                 normalized_constraints,
                 &root_requirements,
+                workspace_requirements.into_iter().collect(),
+                root_declarations,
+                &make_modifiers(overrides.collect())?,
+                constraints,
                 indexes,
                 dependency_metadata,
                 &dependency_modifiers,
@@ -5423,37 +5433,20 @@ impl Lock {
             dependency_modifiers,
         );
 
-        // The workspace requests all of a member's extras together unless an override
-        // replaces that request. Other requests can select fewer extras, so a pin that
-        // doesn't match the full set may still apply to an individual section.
-        let workspace_extras: Option<Vec<_>> = if group.is_none()
-            && self.is_workspace_package(package)
-            && !dependency_modifiers
-                .global_overrides()
-                .any(|requirement| requirement.name == package.id.name)
-        {
-            Some(package.optional_dependencies.keys().cloned().collect())
-        } else {
-            None
-        };
-
         for requirement in requirements {
+            // Collect unscoped local index pins separately. In a single request, one
+            // extra can require a dependency while another selects its index.
+            if group.is_none()
+                && package.id.source.is_source_tree()
+                && let RequirementSource::Registry { conflict: None, .. } = &requirement.source
+            {
+                continue;
+            }
             let requirement_marker = if let Some(group) = group {
                 let context = DependencyContext::Group(group);
                 package_marker
                     .and(context.conflict_marker(&package.id.name, &self.conflicts))
                     .and(context.requirement_marker(requirement.marker))
-            } else if let RequirementSource::Registry {
-                index: Some(_),
-                conflict: None,
-                ..
-            } = &requirement.source
-                && let Some(extras) = &workspace_extras
-                && requirement.evaluate_markers(None, extras)
-            {
-                // Without an explicit source selector, the pin applies in every
-                // matching environment, even in forks that exclude this member.
-                requirement.marker.without_extras()
             } else {
                 let production_marker =
                     DependencyContext::Production.requirement_marker(requirement.marker);
@@ -5824,10 +5817,15 @@ impl Lock {
     }
 
     /// Collect reachable direct sources without trusting stale locked edges.
-    async fn collect_dependency_sources<Context: BuildContext>(
+    /// Follow the original requests through those sources to select local index pins.
+    async fn collect_dependency_sources<'a, Context: BuildContext>(
         &self,
         mut source_requirements: BTreeSet<Requirement>,
         root_requirements: &[Cow<'_, Requirement>],
+        mut workspace_requirements: Vec<Requirement>,
+        root_declarations: impl Iterator<Item = &'a Requirement>,
+        index_modifiers: &DependencyModifiers,
+        constraints: &[Requirement],
         locations: Option<&IndexLocations>,
         dependency_metadata: &DependencyMetadata,
         dependency_modifiers: &DependencyModifiers,
@@ -5984,6 +5982,15 @@ impl Lock {
 
         source_candidates.extend(source_requirements.iter().cloned());
 
+        // The resolver expands member requests to all provided extras. The separate
+        // requests for dependency groups use no extras.
+        let mut member_extras = workspace_requirements
+            .iter_mut()
+            .filter(|request| request.groups.is_empty())
+            .map(|request| (&request.name, &mut request.extras))
+            .collect::<FxHashMap<_, _>>();
+        let mut index_requirements = FxHashMap::default();
+
         // Inspect archives or invoke local backends only after an active declaration selects
         // their exact reachable path. URL and Git providers use only retained lock metadata.
         // Registry packages stay out of this phase: their metadata cannot introduce direct
@@ -5993,7 +6000,6 @@ impl Lock {
             .iter()
             .filter(|package| self.is_workspace_package(package))
             .collect::<Vec<_>>();
-        let mut visited_packages = FxHashSet::default();
 
         loop {
             let Some(package) = pending_packages.pop() else {
@@ -6070,7 +6076,7 @@ impl Lock {
                     continue;
                 }
                 for package_id in changes.reachable.iter().copied() {
-                    if visited_packages.remove(package_id) {
+                    if index_requirements.remove(package_id).is_some() {
                         // A newly active base or extra can expose more source declarations.
                         pending_packages.push(self.package(self.by_id[package_id]));
                     }
@@ -6105,10 +6111,10 @@ impl Lock {
                 continue;
             };
 
-            if !visited_packages.insert(&package.id) {
+            if index_requirements.contains_key(&package.id) {
                 continue;
             }
-            let (package_version, direct_requirements, dependency_groups) = if let Some(metadata) =
+            let (version, requires_dist, mut groups, provides_extra) = if let Some(metadata) =
                 dependency_metadata.get(&package.id.name, package.id.version.as_ref())
             {
                 (
@@ -6117,6 +6123,7 @@ impl Lock {
                         .map(Requirement::from)
                         .collect(),
                     BTreeMap::new(),
+                    metadata.provides_extra,
                 )
             } else if matches!(package.id.source, Source::Direct(..) | Source::Git(..)) {
                 // Remote artifacts and Git checkouts may be unavailable during an offline,
@@ -6133,6 +6140,7 @@ impl Lock {
                             (group.clone(), requirements.iter().cloned().collect())
                         })
                         .collect(),
+                    package.metadata.provides_extra.clone(),
                 )
             } else if let Some(source_tree) = package.id.source.as_source_tree()
                 && let Some(SourceTreeRequiresDist {
@@ -6150,6 +6158,7 @@ impl Lock {
                     version.or_else(|| package.id.version.clone()),
                     metadata.requires_dist,
                     metadata.dependency_groups,
+                    metadata.provides_extra,
                 )
             } else if matches!(package.id.source, Source::Path(..))
                 || package.id.source.is_source_tree()
@@ -6171,6 +6180,7 @@ impl Lock {
                     Some(metadata.version),
                     metadata.requires_dist,
                     metadata.dependency_groups,
+                    metadata.provides_extra,
                 )
             } else {
                 continue;
@@ -6179,8 +6189,8 @@ impl Lock {
             let pending_sources_start = pending_sources.len();
             self.add_source_requirements(
                 package,
-                package_version.as_ref(),
-                &direct_requirements,
+                version.as_ref(),
+                &requires_dist,
                 None,
                 &reachability.package_markers,
                 dependency_modifiers,
@@ -6188,29 +6198,137 @@ impl Lock {
                 &mut source_requirements,
                 &mut pending_sources,
             )?;
-            for (group, requirements) in dependency_groups.into_iter().filter(|(group, _)| {
-                self.is_workspace_package(package) || package.dependency_groups.contains_key(group)
+            for (group, requirements) in groups.iter_mut().filter(|(group, _)| {
+                self.is_workspace_package(package) || package.dependency_groups.contains_key(*group)
             }) {
                 self.add_source_requirements(
                     package,
-                    package_version.as_ref(),
-                    &requirements,
-                    Some(&group),
+                    version.as_ref(),
+                    requirements,
+                    Some(group),
                     &reachability.package_markers,
                     dependency_modifiers,
                     root,
                     &mut source_requirements,
                     &mut pending_sources,
                 )?;
+                // Follow direct sources from requested groups, but mark their requirements
+                // so we don't collect the groups' index pins twice.
+                for requirement in requirements {
+                    requirement.scope = RequirementScope::Group {
+                        package: package.id.name.clone(),
+                        group: group.clone(),
+                    };
+                }
             }
             source_candidates.extend(pending_sources[pending_sources_start..].iter().cloned());
+            if let Some(extras) = member_extras.remove(&package.id.name) {
+                *extras = provides_extra;
+            }
+            index_requirements.insert(&package.id, (version, requires_dist, groups));
         }
 
+        // Only direct-source constraints can add lookahead requests. Use their
+        // original markers, before simplifying platform and Python conditions.
+        let index_constraints = Constraints::from_requirements(
+            constraints
+                .iter()
+                .filter(|constraint| {
+                    !matches!(constraint.source, RequirementSource::Registry { .. })
+                })
+                .cloned(),
+        );
+
+        // Lookahead can select different indexes for `child[a,b]` and two separate
+        // requests for `child[a]` and `child[b]`. Follow each request through the
+        // unflattened declarations we already read from the reachable sources.
+        workspace_requirements.extend(root_declarations.cloned());
+        let mut requests = index_constraints
+            .apply(index_modifiers.apply(DependencyModifierScope::Global, &workspace_requirements))
+            .filter(|request| {
+                !matches!(request.source, RequirementSource::Registry { .. })
+                    && request.evaluate_markers(None, &[])
+            })
+            .map(Cow::into_owned)
+            .collect::<Vec<_>>();
+        let mut seen = FxHashSet::default();
+        while let Some(request) = requests.pop() {
+            if !seen.insert(request.clone()) {
+                continue;
+            }
+            for package in self.packages_for_name(&request.name) {
+                let Some((version, requirements, groups)) = index_requirements.get_mut(&package.id)
+                else {
+                    continue;
+                };
+                if !Self::package_satisfies_requirement(package, &request, root)? {
+                    continue;
+                }
+                let scope =
+                    DependencyContext::Production.modifier_scope(&request.name, version.as_ref());
+                let requested_groups = groups
+                    .iter_mut()
+                    .filter(|(group, _)| request.groups.contains(group))
+                    .flat_map(|(_, requirements)| requirements);
+                let dependencies =
+                    requirements
+                        .iter_mut()
+                        .chain(requested_groups)
+                        .map(|dependency| {
+                            // A recursive extra requests the same source unless an override replaces it.
+                            if dependency.name == request.name {
+                                dependency.source = request.source.clone();
+                            }
+                            &*dependency
+                        });
+                for dependency in
+                    index_constraints.apply(index_modifiers.apply(scope, dependencies))
+                {
+                    if !dependency.evaluate_markers(None, &request.extras) {
+                        continue;
+                    }
+                    if let RequirementSource::Registry {
+                        index, conflict, ..
+                    } = &dependency.source
+                    {
+                        if index.is_some()
+                            && conflict.is_none()
+                            && dependency.scope == RequirementScope::Global
+                            && package.id.source.is_source_tree()
+                        {
+                            // Once the request matches, strip extras from the original marker.
+                            source_requirements.insert(Requirement {
+                                marker: dependency.marker.without_extras(),
+                                ..dependency.into_owned()
+                            });
+                        }
+                    } else {
+                        requests.push(dependency.into_owned());
+                    }
+                }
+            }
+        }
+
+        // The resolver also considers global overrides on their own, with no extras.
+        // A pin guarded by `extra != 'cpu'` can apply even if the member requests `cpu`.
+        let override_pins = index_modifiers
+            .global_overrides()
+            .filter(|requirement| {
+                matches!(
+                    requirement.source,
+                    RequirementSource::Registry { index: Some(_), .. }
+                ) && requirement.evaluate_markers(None, &[])
+            })
+            .map(|requirement| Requirement {
+                marker: requirement.marker.resolve_variants_off().without_extras(),
+                ..requirement.clone()
+            })
+            .collect::<Vec<_>>();
         let indexes = DependencyIndexes::from_requirements(
             locations,
             source_requirements
                 .iter()
-                .chain(dependency_modifiers.global_overrides())
+                .chain(&override_pins)
                 .chain(root_requirements.iter().map(Cow::as_ref)),
             root,
         )?;

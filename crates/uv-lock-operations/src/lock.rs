@@ -834,6 +834,9 @@ async fn do_lock(
             packages,
             &members,
             required_members,
+            target
+                .members_requirements()
+                .chain(target.group_requirements()),
             &requirements,
             &dependency_groups,
             &workspace_group_metadata,
