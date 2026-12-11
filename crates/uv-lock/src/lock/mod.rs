@@ -4757,12 +4757,10 @@ impl Lock {
         }
 
         let make_modifiers = |overrides| {
-            Overrides::from_entries(overrides)
-                .map(|overrides| {
-                    let excludes = Excludes::from_entries(excludes.iter().cloned());
-                    DependencyModifiers::new(overrides, excludes)
-                })
-                .map_err(LockErrorKind::InvalidScopedOverride)
+            Overrides::from_entries(overrides).map(|overrides| {
+                let excludes = Excludes::from_entries(excludes.iter().cloned());
+                DependencyModifiers::new(overrides, excludes)
+            })
         };
         let modifiers = make_modifiers(normalized_overrides);
         // Skip the version check if a package-scoped override uses an unsupported source, such as
