@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet, Bound},
-    ffi::OsString,
+    ffi::OsStr,
     fmt::Write,
     io,
     path::{Path, PathBuf},
@@ -731,6 +731,71 @@ pub(super) async fn refine_interpreter(
     Ok(Some(interpreter))
 }
 
+/// A command to expose from an installed distribution.
+#[derive(Eq, Ord, PartialEq, PartialOrd)]
+struct Executable<'a> {
+    package: &'a PackageName,
+    name: String,
+    source: PathBuf,
+    target: PathBuf,
+}
+
+/// Collect the commands listed in the installed distribution's `RECORD`.
+fn package_executables<'a>(
+    site_packages: &SitePackages,
+    dist: &'a InstalledDist,
+    directory: &Path,
+) -> Result<BTreeSet<Executable<'a>>, uv_tool::Error> {
+    let package = dist.name();
+    let paths = entrypoint_paths(site_packages, package, dist.version())?;
+    Ok(paths
+        .into_iter()
+        .map(|(name, source)| {
+            let target = directory.join(source.file_name().unwrap_or_else(|| OsStr::new(&name)));
+            Executable {
+                package,
+                name,
+                source,
+                target,
+            }
+        })
+        .collect())
+}
+
+/// Install launchers in the tool executable directory and return their receipt entries.
+fn install_executables(
+    executables: BTreeSet<Executable<'_>>,
+) -> anyhow::Result<Vec<ToolEntrypoint>> {
+    #[cfg(windows)]
+    let itself = std::env::current_exe().ok();
+
+    let mut installed = Vec::with_capacity(executables.len());
+    for Executable {
+        package,
+        name,
+        source,
+        target,
+    } in executables
+    {
+        debug!("Installing executable: {name}");
+
+        #[cfg(unix)]
+        replace_symlink(source, &target).context("Failed to install executable")?;
+
+        #[cfg(windows)]
+        if itself.as_ref().is_some_and(|itself| {
+            std::path::absolute(&target).is_ok_and(|target| *itself == target)
+        }) {
+            self_replace::self_replace(source).context("Failed to install entrypoint")?;
+        } else {
+            fs_err::copy(source, &target).context("Failed to install entrypoint")?;
+        }
+
+        installed.push(ToolEntrypoint::new(&name, target, package.to_string()));
+    }
+    Ok(installed)
+}
+
 /// Finalizes a tool installation, after creation of an environment.
 ///
 /// Installs tool executables for a given package, handling any conflicts.
@@ -802,23 +867,9 @@ pub(super) fn finalize_tool_install(
             }
             .into());
         };
-        let dist_entrypoints = entrypoint_paths(&site_packages, dist.name(), dist.version())?;
+        let executables = package_executables(&site_packages, dist, &executable_directory)?;
 
-        // Determine the entry points targets. Use a sorted collection for deterministic output.
-        let target_entrypoints = dist_entrypoints
-            .into_iter()
-            .map(|(name, source_path)| {
-                let target_path = executable_directory.join(
-                    source_path
-                        .file_name()
-                        .map(std::borrow::ToOwned::to_owned)
-                        .unwrap_or_else(|| OsString::from(name.clone())),
-                );
-                (name, source_path, target_path)
-            })
-            .collect::<BTreeSet<_>>();
-
-        if target_entrypoints.is_empty() {
+        if executables.is_empty() {
             let err = if package != name {
                 NoExecutablesError::Dependency {
                     package: package.clone(),
@@ -866,9 +917,9 @@ pub(super) fn finalize_tool_install(
 
         // Error if we're overwriting an existing entrypoint, unless the user passed `--force`.
         if !force {
-            let mut existing_entrypoints = target_entrypoints
+            let mut existing_entrypoints = executables
                 .iter()
-                .filter(|(_, _, target_path)| target_path.exists())
+                .filter(|executable| executable.target.exists())
                 .peekable();
             if existing_entrypoints.peek().is_some() {
                 // Clean up the environment we just created
@@ -880,8 +931,7 @@ pub(super) fn finalize_tool_install(
                 installed_tools.remove_environment(name)?;
 
                 let existing_entrypoints = existing_entrypoints
-                    // SAFETY: We know the target has a filename because we just constructed it above
-                    .map(|(_, _, target)| target.file_name().unwrap().to_string_lossy())
+                    .map(|executable| &executable.name)
                     .collect::<Vec<_>>();
                 let (s, exists) = if existing_entrypoints.len() == 1 {
                     ("", "exists")
@@ -898,30 +948,11 @@ pub(super) fn finalize_tool_install(
             }
         }
 
-        #[cfg(windows)]
-        let itself = std::env::current_exe().ok();
-
-        let mut names = BTreeSet::new();
-        for (name, src, target) in target_entrypoints {
-            debug!("Installing executable: {name}");
-
-            #[cfg(unix)]
-            replace_symlink(src, &target).context("Failed to install executable")?;
-
-            #[cfg(windows)]
-            if itself.as_ref().is_some_and(|itself| {
-                std::path::absolute(&target).is_ok_and(|target| *itself == target)
-            }) {
-                self_replace::self_replace(src).context("Failed to install entrypoint")?;
-            } else {
-                fs_err::copy(src, &target).context("Failed to install entrypoint")?;
-            }
-
-            let tool_entry = ToolEntrypoint::new(&name, target, package.to_string());
-            names.insert(tool_entry.name.clone());
-            installed_entrypoints.push(tool_entry);
-        }
-
+        let installed = install_executables(executables)?;
+        let names = installed
+            .iter()
+            .map(|entrypoint| &entrypoint.name)
+            .collect::<BTreeSet<_>>();
         let s = if names.len() == 1 { "" } else { "s" };
         let from_pkg = if name == package {
             String::new()
@@ -934,6 +965,7 @@ pub(super) fn finalize_tool_install(
             names.len(),
             names.iter().map(|name| name.bold()).join(", ")
         )?;
+        installed_entrypoints.extend(installed);
     }
 
     debug!("Adding receipt for tool `{name}`");
