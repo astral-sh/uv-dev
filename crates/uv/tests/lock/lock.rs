@@ -27677,6 +27677,69 @@ fn lock_metadata_free_shared_script_direct_source() -> Result<()> {
     Ok(())
 }
 
+/// A script and a local package both require `demo`. The script has no active extras,
+/// so the index pin guarded by `extra == 'cpu'` leaves `demo` on the default index.
+/// The resulting metadata-free lock must pass `--check` offline without a cache.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_metadata_free_script_index_marker() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    let default = PackseServer::from_inline_toml(r#"[packages.demo.versions."2.0.0"]"#)?;
+    let cpu = PackseServer::from_inline_toml(r#"[packages.demo.versions."1.0.0"]"#)?;
+
+    context
+        .temp_dir
+        .child("script.py")
+        .write_str(&formatdoc! {r#"
+        # /// script
+        # requires-python = ">=3.13"
+        # dependencies = ["child", "demo"]
+        #
+        # [tool.uv.sources]
+        # child = {{ path = "child" }}
+        # demo = {{ index = "cpu", marker = "extra == 'cpu'" }}
+        #
+        # [[tool.uv.index]]
+        # name = "cpu"
+        # url = "{}"
+        # explicit = true
+        # ///
+        "#, cpu.index_url()})?;
+    context
+        .temp_dir
+        .child("child/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "child"
+        version = "1.0.0"
+        requires-python = ">=3.13"
+        dependencies = ["demo"]
+        "#})?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--script", "script.py"])
+        .args(["--preview-features", "lock-without-metadata"])
+        .arg("--index-url")
+        .arg(default.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--script", "script.py"])
+        .args(["--preview-features", "lock-without-metadata"])
+        .args(["--check", "--offline", "--no-cache"])
+        .arg("--index-url")
+        .arg(default.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+
+    Ok(())
+}
+
 /// Requested target extras must cover the same marker environments as their declarations.
 #[cfg(feature = "test-universal")]
 #[test]

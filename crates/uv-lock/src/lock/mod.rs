@@ -6298,10 +6298,12 @@ impl Lock {
             }
         }
 
-        // The resolver also considers global overrides on their own, with no extras.
-        // A pin guarded by `extra != 'cpu'` can apply even if the member requests `cpu`.
-        let override_pins = index_modifiers
+        // The resolver evaluates root requirements and global overrides with no active
+        // extras. Strip `extra` from matching pins so the checker doesn't interpret it
+        // as a conflict marker on a dependency that inherits the index.
+        let root_pins = index_modifiers
             .global_overrides()
+            .chain(root_requirements.iter().map(Cow::as_ref))
             .filter(|requirement| {
                 matches!(
                     requirement.source,
@@ -6315,10 +6317,7 @@ impl Lock {
             .collect::<Vec<_>>();
         let indexes = DependencyIndexes::from_requirements(
             locations,
-            source_requirements
-                .iter()
-                .chain(&override_pins)
-                .chain(root_requirements.iter().map(Cow::as_ref)),
+            source_requirements.iter().chain(&root_pins),
             root,
         )?;
 
