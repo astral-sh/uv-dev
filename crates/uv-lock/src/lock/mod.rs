@@ -957,11 +957,17 @@ impl<'a> LockedDependencyBuilder<'a> {
                     source_marker = source_context.pep508();
                 }
 
-                if let Source::Registry(_) = dependency.id.source
+                if has_source_forks
+                    && let Source::Registry(_) = dependency.id.source
                     && let RequirementSource::Registry { index: None, .. } = requirement.source
                 {
-                    source_marker = source_marker
-                        .and(expected.source_requirements.indexes.marker(&dependency.id));
+                    let indexes = &expected.source_requirements.indexes;
+                    let inherited = selected_conflict.is_none()
+                        && matches!(context, DependencyContext::Extra(_))
+                        && indexes.inherits_group_pin(&dependency.id);
+                    if !inherited {
+                        source_marker = source_marker.and(indexes.marker(&dependency.id));
+                    }
                 }
                 if selected_conflict.is_none()
                     && matches!(dependency.id.source, Source::Registry(..))
@@ -1686,63 +1692,49 @@ struct DependencySources<'lock> {
     package_markers: PackageMarkers<'lock>,
 }
 
-/// Index selections from current declarations, shared across dependency sections.
+/// Index declarations shared across dependency sections.
 #[derive(Default)]
 struct DependencyIndexes {
-    /// With no configured sources, uv permits reuse of previously locked registries.
     implicit: Option<FxHashSet<Source>>,
-    pins: FxHashMap<PackageName, FxHashMap<Source, MarkerTree>>,
+    pins: FxHashMap<PackageName, Vec<ScopedIndexPin>>,
+    unpinned_conflicts: FxHashSet<PackageName>,
+}
+
+struct ScopedIndexPin {
+    /// The matching locked registry, if the lock still contains it.
+    source: Option<Source>,
+    marker: MarkerTree,
+    selector: ConflictItem,
 }
 
 impl DependencyIndexes {
-    fn from_requirements<'a>(
-        locations: Option<&IndexLocations>,
-        requirements: impl IntoIterator<Item = &'a Requirement>,
-        root: &Path,
-    ) -> Result<Self, LockError> {
-        let implicit = locations
-            .map(|locations| {
-                locations
-                    .indexes()
-                    .chain(locations.flat_indexes())
-                    .map(|index| Source::from_index_url(index.url(), root))
-                    .collect::<Result<_, _>>()
+    /// A group can select its index before the resolver forks by platform. An extra
+    /// outside the conflict can inherit that index on every platform when only
+    /// groups pin the package and no conflicting section requests it unpinned.
+    fn inherits_group_pin(&self, package: &PackageId) -> bool {
+        !self.unpinned_conflicts.contains(&package.name)
+            && self.pins.get(&package.name).is_some_and(|pins| {
+                pins.iter()
+                    .any(|pin| pin.source.as_ref() == Some(&package.source))
+                    && pins.iter().all(|pin| pin.selector.group().is_some())
             })
-            .transpose()?;
-
-        let mut pins = FxHashMap::<_, FxHashMap<_, _>>::default();
-        for requirement in requirements {
-            let RequirementSource::Registry {
-                index: Some(index), ..
-            } = &requirement.source
-            else {
-                continue;
-            };
-            let source = Source::from_index_url(&index.url, root)?;
-            let sources = pins.entry(requirement.name.clone()).or_default();
-            let marker = sources.entry(source).or_insert(MarkerTree::FALSE);
-            *marker = marker.or(requirement.marker);
-        }
-        Ok(Self { implicit, pins })
     }
 
-    /// Return the marker under which the lockfile may use this index for this package.
-    ///
-    /// Wherever an index pin applies, the lockfile must use the pinned index for every
-    /// requirement on the same package, including those that omit the index. Exclude
-    /// environments where a pin selects a different index. Where no pin applies, only
-    /// implicit indexes are eligible.
+    /// Return where an unpinned requirement can use this package's registry.
     fn marker(&self, package: &PackageId) -> MarkerTree {
+        let Some(pins) = self.pins.get(&package.name) else {
+            return MarkerTree::TRUE;
+        };
+
         let mut selected = MarkerTree::FALSE;
         let mut competing = MarkerTree::FALSE;
-        for (source, marker) in self.pins.get(&package.name).into_iter().flatten() {
-            if *source == package.source {
-                selected = *marker;
+        for pin in pins {
+            if pin.source.as_ref() == Some(&package.source) {
+                selected = selected.or(pin.marker);
             } else {
-                competing = competing.or(*marker);
+                competing = competing.or(pin.marker);
             }
         }
-
         if self
             .implicit
             .as_ref()
@@ -5405,6 +5397,7 @@ impl Lock {
         dependency_modifiers: &DependencyModifiers,
         root: &Path,
         source_requirements: &mut BTreeSet<Requirement>,
+        indexes: &mut DependencyIndexes,
         pending_sources: &mut Vec<Requirement>,
     ) -> Result<(), LockError> {
         let Some(package_marker) = package_markers.get(&package.id) else {
@@ -5450,18 +5443,45 @@ impl Lock {
                 requirement_marker
             };
 
-            if requirement_marker.is_false() {
+            if let RequirementSource::Registry {
+                index, conflict, ..
+            } = &requirement.source
+            {
+                let requirement_marker = self.requires_python.simplify_markers(requirement_marker);
+                if index.is_none() {
+                    if !requirement_marker.is_false() && !requirement_marker.only_extras().is_true()
+                    {
+                        indexes.unpinned_conflicts.insert(requirement.name);
+                    }
+                    continue;
+                }
+                if let Some(item) = conflict
+                    && self
+                        .conflicts
+                        .contains(item.package(), item.kind().as_ref())
+                    && !requirement_marker.is_false()
+                {
+                    let mut source = None;
+                    for candidate in self.packages_for_name(&requirement.name) {
+                        if candidate
+                            .id
+                            .source
+                            .satisfies_requirement_source(&requirement.source, root)?
+                        {
+                            source = Some(candidate.id.source.clone());
+                            break;
+                        }
+                    }
+                    let pin = ScopedIndexPin {
+                        source,
+                        marker: requirement_marker,
+                        selector: item.clone(),
+                    };
+                    indexes.pins.entry(requirement.name).or_default().push(pin);
+                }
                 continue;
             }
-            if let RequirementSource::Registry { index, .. } = &requirement.source {
-                // A pin can select an index for another section, but only within
-                // the platform and Python bounds of the declaring requirement.
-                if index.is_some() {
-                    source_requirements.insert(Requirement {
-                        marker: requirement_marker,
-                        ..requirement
-                    });
-                }
+            if requirement_marker.is_false() {
                 continue;
             }
 
@@ -5815,6 +5835,19 @@ impl Lock {
         database: &DistributionDatabase<'_, Context>,
         source_tree_metadata: &mut FxHashMap<PackageId, Option<SourceTreeRequiresDist>>,
     ) -> Result<DependencySources<'_>, LockError> {
+        let mut indexes = DependencyIndexes {
+            implicit: locations
+                .map(|locations| {
+                    locations
+                        .indexes()
+                        .chain(locations.flat_indexes())
+                        .map(|index| Source::from_index_url(index.url(), root))
+                        .collect::<Result<_, _>>()
+                })
+                .transpose()?,
+            ..DependencyIndexes::default()
+        };
+
         // Global URL overrides authorize sources and replace competing URL constraints.
         // Scoped overrides cannot grant this privilege, and excluded packages stay inactive.
         let global_source_overrides = dependency_modifiers
@@ -6161,6 +6194,7 @@ impl Lock {
                 dependency_modifiers,
                 root,
                 &mut source_requirements,
+                &mut indexes,
                 &mut pending_sources,
             )?;
             for (group, requirements) in dependency_groups.into_iter().filter(|(group, _)| {
@@ -6175,20 +6209,12 @@ impl Lock {
                     dependency_modifiers,
                     root,
                     &mut source_requirements,
+                    &mut indexes,
                     &mut pending_sources,
                 )?;
             }
             source_candidates.extend(pending_sources[pending_sources_start..].iter().cloned());
         }
-
-        let indexes = DependencyIndexes::from_requirements(
-            locations,
-            source_requirements
-                .iter()
-                .chain(dependency_modifiers.global_overrides())
-                .chain(root_requirements.iter().map(Cow::as_ref)),
-            root,
-        )?;
 
         Ok(DependencySources {
             indexes,
