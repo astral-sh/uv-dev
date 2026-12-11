@@ -24667,7 +24667,7 @@ fn lock_without_metadata_conflicting_group_with_extra_and_different_specifiers()
 }
 
 /// Reuse a metadata-free lock when a group requests two compatible self-extras
-/// that each conflict with a third, unless the group narrows one of the requests.
+/// that each conflict with a third. Reject it if the group narrows or broadens one request.
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_without_metadata_group_requests_compatible_extras() -> Result<()> {
@@ -24681,7 +24681,7 @@ fn lock_without_metadata_group_requests_compatible_extras() -> Result<()> {
         requires-python = ">=3.12"
 
         [project.optional-dependencies]
-        dask = ["six"]
+        dask = ["six ; sys_platform == 'linux'"]
         cudf = ["sniffio"]
         pandas = ["idna"]
 
@@ -24723,6 +24723,34 @@ fn lock_without_metadata_group_requests_compatible_extras() -> Result<()> {
         r#""project[dask,pandas]""#,
         r#""project[dask] ; sys_platform == 'linux'", "project[pandas]""#,
     ))?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--preview-features")
+        .arg("lock-without-metadata")
+        .arg("--check")
+        .arg("--index-url")
+        .arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Resolved dependencies for `project==0.1.0` differ; changed: `project[dask]==0.1.0`, `project[pandas]==0.1.0`
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--preview-features")
+        .arg("lock-without-metadata")
+        .arg("--index-url")
+        .arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    // The group already requests `project[pandas]` everywhere and `six` is still
+    // Linux-only, so only the request for `project[dask]` broadens.
+    pyproject_toml.write_str(original_pyproject)?;
     uv_snapshot!(context.filters(), context.lock()
         .arg("--preview-features")
         .arg("lock-without-metadata")
