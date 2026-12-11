@@ -38,9 +38,9 @@ use uv_distribution_types::{
     ExcludeNewerValue, ExpectedHashes, FirstParty, GitDirectorySourceDist, GitPathBuiltDist,
     GitPathSourceDist, Identifier, IndexLocations, IndexMetadata, IndexUrl, MinimumLibcVersion,
     Name, NameRequirementSpecification, PYPI_URL, PathBuiltDist, PathSourceDist, RegistryBuiltDist,
-    RegistryBuiltWheel, RegistrySourceDist, RemoteSource, Requirement, RequirementScope,
-    RequirementSource, RequiresPython, ResolvedDist, SimplifiedMarkerTree, StaticMetadata,
-    ToUrlError, UrlString, VersionId,
+    RegistryBuiltWheel, RegistrySourceDist, RemoteSource, Requirement, RequirementSource,
+    RequiresPython, ResolvedDist, SimplifiedMarkerTree, StaticMetadata, ToUrlError, UrlString,
+    VersionId,
 };
 use uv_errors::{Hinted, Hints};
 use uv_fs::{PortablePath, PortablePathBuf, Simplified, normalize_path, try_relative_to_if};
@@ -5434,10 +5434,10 @@ impl Lock {
         );
 
         for requirement in requirements {
-            // Collect unscoped local index pins separately. In a single request, one
-            // extra can require a dependency while another selects its index.
-            if group.is_none()
-                && package.id.source.is_source_tree()
+            // Collect unscoped local index pins from the original requests. One extra
+            // can select the index for another, and a group can supply a pin even
+            // in forks that exclude that group.
+            if package.id.source.is_source_tree()
                 && let RequirementSource::Registry { conflict: None, .. } = &requirement.source
             {
                 continue;
@@ -6114,7 +6114,7 @@ impl Lock {
             if index_requirements.contains_key(&package.id) {
                 continue;
             }
-            let (version, requires_dist, mut groups, provides_extra) = if let Some(metadata) =
+            let (version, requires_dist, groups, provides_extra) = if let Some(metadata) =
                 dependency_metadata.get(&package.id.name, package.id.version.as_ref())
             {
                 (
@@ -6198,7 +6198,7 @@ impl Lock {
                 &mut source_requirements,
                 &mut pending_sources,
             )?;
-            for (group, requirements) in groups.iter_mut().filter(|(group, _)| {
+            for (group, requirements) in groups.iter().filter(|(group, _)| {
                 self.is_workspace_package(package) || package.dependency_groups.contains_key(*group)
             }) {
                 self.add_source_requirements(
@@ -6212,14 +6212,6 @@ impl Lock {
                     &mut source_requirements,
                     &mut pending_sources,
                 )?;
-                // Follow direct sources from requested groups, but mark their requirements
-                // so we don't collect the groups' index pins twice.
-                for requirement in requirements {
-                    requirement.scope = RequirementScope::Group {
-                        package: package.id.name.clone(),
-                        group: group.clone(),
-                    };
-                }
             }
             source_candidates.extend(pending_sources[pending_sources_start..].iter().cloned());
             if let Some(extras) = member_extras.remove(&package.id.name) {
@@ -6293,7 +6285,6 @@ impl Lock {
                     {
                         if index.is_some()
                             && conflict.is_none()
-                            && dependency.scope == RequirementScope::Global
                             && package.id.source.is_source_tree()
                         {
                             // Once the request matches, strip extras from the original marker.

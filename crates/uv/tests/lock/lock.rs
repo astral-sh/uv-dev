@@ -35704,6 +35704,85 @@ fn lock_multiple_index_with_missing_group() -> Result<()> {
     Ok(())
 }
 
+/// A metadata-free lock must pass `--check` when only the `gpu` group declares `demo`
+/// in the project but a local child always requires it. The project's index pin for
+/// `demo` applies even when `cpu` excludes `gpu`. Adding `group = "gpu"` makes the lock stale.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_metadata_free_group_index_without_selector() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    let default = PackseServer::from_inline_toml(r#"[packages.demo.versions."2.0.0"]"#)?;
+    let custom = PackseServer::from_inline_toml(r#"[packages.demo.versions."1.0.0"]"#)?;
+
+    context
+        .temp_dir
+        .child("child/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "child"
+        version = "1.0.0"
+        requires-python = ">=3.13"
+        dependencies = ["demo"]
+        "#})?;
+
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    let project = formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "1.0.0"
+        requires-python = ">=3.13"
+        dependencies = ["child"]
+
+        [dependency-groups]
+        gpu = ["demo"]
+        cpu = []
+
+        [tool.uv]
+        conflicts = [[{{ group = "gpu" }}, {{ group = "cpu" }}]]
+        preview-features = ["lock-without-metadata"]
+
+        [tool.uv.sources]
+        child = {{ path = "child" }}
+        demo = {{ index = "custom" }}
+
+        [[tool.uv.index]]
+        name = "custom"
+        url = "{}"
+        explicit = true
+
+        [[tool.uv.index]]
+        url = "{}"
+        default = true
+        "#, custom.index_url(), default.index_url()};
+    pyproject_toml.write_str(&project)?;
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock().args(["--check", "--offline", "--no-cache"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    pyproject_toml
+        .write_str(&project.replace(r#"index = "custom""#, r#"index = "custom", group = "gpu""#))?;
+    uv_snapshot!(context.filters(), context.lock().arg("--check"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Resolved dependencies for `child==1.0.0` differ; changed: demo==1.0.0
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+
+    Ok(())
+}
+
 /// Sources will be ignored when a `group` is applied, but the dependency isn't in a dependency
 /// group.
 #[cfg(feature = "test-universal")]
