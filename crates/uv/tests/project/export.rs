@@ -3593,6 +3593,66 @@ fn requirements_txt_non_project_fork() -> Result<()> {
     Ok(())
 }
 
+/// Relative file URLs protect syntax and control characters in both output destinations.
+#[test]
+fn requirements_txt_escapes_local_path() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let filename = "simple_launcher-0.1.0-py3-none-any.whl";
+    let vendor = context.temp_dir.child("vendor\u{7f} #1");
+    vendor.create_dir_all()?;
+    fs_err::copy(
+        context.workspace_root.join("test/links").join(filename),
+        vendor.join(filename),
+    )?;
+    context
+        .temp_dir
+        .child("vendor[local/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "other"
+        version = "1.0"
+    "#})?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "example"
+        version = "1.0"
+        requires-python = ">=3.12"
+        dependencies = ["simple-launcher", "other; sys_platform == 'linux'"]
+
+        [tool.uv.sources]
+        other = { path = "vendor[local" }
+        simple-launcher = { path = "vendor\u007f #1/simple_launcher-0.1.0-py3-none-any.whl" }
+    "#})?;
+
+    let output = context
+        .export()
+        .args([
+            "--no-header",
+            "--no-annotate",
+            "--no-hashes",
+            "-o",
+            "requirements.txt",
+        ])
+        .assert()
+        .success();
+    let requirements = context.read("requirements.txt");
+    assert_snapshot!(requirements, @"
+    file:./vendor%5Blocal ; sys_platform == 'linux'
+    file:./vendor%7F%20%231/simple_launcher-0.1.0-py3-none-any.whl
+    ");
+    assert_eq!(output.get_output().stdout, requirements.as_bytes());
+
+    context
+        .pip_compile()
+        .args(["--no-index", "requirements.txt"])
+        .assert()
+        .success();
+    Ok(())
+}
+
 #[test]
 fn requirements_txt_relative_path() -> Result<()> {
     let context = uv_test::test_context!("3.12");

@@ -343,6 +343,11 @@ impl<P: SerializationPolicy> VerbatimUrl<P> {
         self.force_relative
     }
 
+    /// Whether environment variable references were expanded when parsing the URL.
+    pub fn has_expanded_vars(&self) -> bool {
+        self.expanded
+    }
+
     /// Return the original string as given by the user, if available.
     pub fn given(&self) -> Option<&str> {
         self.given.as_deref()
