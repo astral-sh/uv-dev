@@ -37,7 +37,7 @@ use uv_test::package_server::PackageServer;
 #[cfg(feature = "test-universal")]
 use uv_test::packse::{PackseServer, WheelBuilder};
 #[cfg(all(feature = "test-universal", feature = "test-git"))]
-use uv_test::{READ_ONLY_GITHUB_TOKEN, decode_token};
+use uv_test::{READ_ONLY_GITHUB_TOKEN, TestContext, decode_token};
 use uv_test::{diff_snapshot, uv_snapshot};
 #[cfg(feature = "test-universal")]
 use uv_test::{download_to_disk, venv_bin_path};
@@ -36036,23 +36036,8 @@ fn lock_metadata_free_disabled_explicit_index_pin() -> Result<()> {
     Ok(())
 }
 
-/// The offline check must accept the pin that lookahead found for torch even
-/// when a Python marker excludes its Git provider from the lock. When both
-/// projects pin torch, `--no-sources-package torch` must invalidate both pins.
 #[cfg(all(feature = "test-universal", feature = "test-git"))]
-#[test]
-fn lock_metadata_free_git_index_provider() -> Result<()> {
-    let default = PackseServer::empty();
-    let context =
-        uv_test::test_context!("3.13").with_env(EnvVars::UV_DEFAULT_INDEX, default.index_url());
-    let cpu = PackseServer::from_inline_toml(r#"[packages.torch.versions."1.0.0+cpu"]"#)?;
-    let index = formatdoc! {r#"
-        [[tool.uv.index]]
-        name = "cpu"
-        url = "{}"
-        explicit = true
-    "#, cpu.index_url()};
-
+fn git_index_provider(context: &TestContext, index: &str) -> Result<SafeUrl> {
     let repository = context.temp_dir.child("provider");
     repository
         .child("pyproject.toml")
@@ -36089,10 +36074,31 @@ fn lock_metadata_free_git_index_provider() -> Result<()> {
         .assert()
         .success();
 
-    let repository_url = SafeUrl::from_directory_path(repository.path())
-        .map_err(|()| anyhow!("failed to convert repository path to file URL"))?;
-    let pyproject_toml = context.temp_dir.child("pyproject.toml");
-    let project = formatdoc! {r#"
+    SafeUrl::from_directory_path(repository.path())
+        .map_err(|()| anyhow!("failed to convert repository path to file URL"))
+}
+
+/// The offline check must accept the pin that lookahead found for torch even
+/// when a Python marker excludes its Git provider from the lock.
+#[cfg(all(feature = "test-universal", feature = "test-git"))]
+#[test]
+fn lock_metadata_free_git_index_provider() -> Result<()> {
+    let default = PackseServer::empty();
+    let context =
+        uv_test::test_context!("3.13").with_env(EnvVars::UV_DEFAULT_INDEX, default.index_url());
+    let cpu = PackseServer::from_inline_toml(r#"[packages.torch.versions."1.0.0+cpu"]"#)?;
+    let index = formatdoc! {r#"
+        [[tool.uv.index]]
+        name = "cpu"
+        url = "{}"
+        explicit = true
+    "#, cpu.index_url()};
+    let repository_url = git_index_provider(&context, &index)?;
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
         [project]
         name = "project"
         version = "0.1.0"
@@ -36106,8 +36112,7 @@ fn lock_metadata_free_git_index_provider() -> Result<()> {
         provider = {{ git = "{repository_url}" }}
 
         {index}
-    "#};
-    pyproject_toml.write_str(&project)?;
+    "#})?;
 
     uv_snapshot!(context.filters(), context.lock(), @"
     exit_code: 0 (success)
@@ -36121,16 +36126,51 @@ fn lock_metadata_free_git_index_provider() -> Result<()> {
     Resolved 2 packages in [TIME]
     ");
 
-    // Include the Git project in the lock so its retained pin can mask a disabled root pin.
-    let public = PackseServer::from_inline_toml(r#"[packages.torch.versions."1.0.0"]"#)?;
-    let context = context.with_env(EnvVars::UV_DEFAULT_INDEX, public.index_url());
-    let project = project.replace(" ; python_version < '3.13'", "");
-    pyproject_toml.write_str(&formatdoc! {r#"
-        {project}
-        [tool.uv.sources.torch]
-        index = "cpu"
+    Ok(())
+}
+
+/// When the root and a Git dependency both pin torch to the CPU index,
+/// `--no-sources-package torch` must also disable the pin retained from Git.
+#[cfg(all(feature = "test-universal", feature = "test-git"))]
+#[test]
+fn lock_metadata_free_disabled_git_index_pin() -> Result<()> {
+    let default = PackseServer::from_inline_toml(r#"[packages.torch.versions."1.0.0"]"#)?;
+    let context =
+        uv_test::test_context!("3.13").with_env(EnvVars::UV_DEFAULT_INDEX, default.index_url());
+    let cpu = PackseServer::from_inline_toml(r#"[packages.torch.versions."1.0.0+cpu"]"#)?;
+    let index = formatdoc! {r#"
+        [[tool.uv.index]]
+        name = "cpu"
+        url = "{}"
+        explicit = true
+    "#, cpu.index_url()};
+    let repository_url = git_index_provider(&context, &index)?;
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.13"
+        dependencies = ["torch", "provider"]
+
+        [tool.uv]
+        preview-features = ["lock-without-metadata"]
+
+        [tool.uv.sources]
+        provider = {{ git = "{repository_url}" }}
+        torch = {{ index = "cpu" }}
+
+        {index}
     "#})?;
-    context.lock().assert().success();
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
 
     uv_snapshot!(context.filters(), context.lock()
         .args(["--no-sources-package", "torch", "--check"]), @"
