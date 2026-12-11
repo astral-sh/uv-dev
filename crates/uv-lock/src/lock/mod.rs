@@ -938,9 +938,9 @@ impl<'a> LockedDependencyBuilder<'a> {
                     requirement.source,
                     RequirementSource::Registry { index: None, .. }
                 );
-            // Outside a conflict, a conditional request can inherit a group's index
+            // Outside a conflict, a conditional request can inherit an index
             // unless this section supplies its own pin for the package.
-            let inherit_group = selected_conflict.is_none()
+            let inherit_index = selected_conflict.is_none()
                 && check_indexes
                 && (requirement_marker.is_true()
                     || !requirements.iter().any(|other| {
@@ -978,7 +978,7 @@ impl<'a> LockedDependencyBuilder<'a> {
                 if check_indexes && let Source::Registry(_) = dependency.id.source {
                     let indexes = &expected.source_requirements.indexes;
                     source_marker =
-                        source_marker.and(indexes.marker(&dependency.id, inherit_group));
+                        source_marker.and(indexes.marker(&dependency.id, inherit_index));
                 }
                 if selected_conflict.is_none()
                     && matches!(dependency.id.source, Source::Registry(..))
@@ -1720,7 +1720,7 @@ struct ScopedIndexPin {
 
 impl DependencyIndexes {
     /// Return where an unpinned requirement can use this package's registry.
-    fn marker(&self, package: &PackageId, inherit_group: bool) -> MarkerTree {
+    fn marker(&self, package: &PackageId, inherit_index: bool) -> MarkerTree {
         let Some(pins) = self.pins.get(&package.name) else {
             return MarkerTree::TRUE;
         };
@@ -1731,11 +1731,15 @@ impl DependencyIndexes {
         for pin in pins {
             has_conflict |= pin.in_conflict;
             if pin.source.as_ref() == Some(&package.source) {
-                // The resolver can select a group's index before it forks by platform
-                // or by group. An unpinned request can inherit the index across
-                // platforms in that group or across groups on those platforms.
-                selected = selected.or(if inherit_group && pin.is_group {
-                    pin.marker.only_extras().or(pin.marker.without_extras())
+                // A group can select its index before the resolver forks by group,
+                // so other groups can inherit it on the platforms where it applies.
+                if inherit_index && pin.is_group {
+                    selected = selected.or(pin.marker.without_extras());
+                }
+                // Both extras and groups can select an index before a platform
+                // fork. Keep the selector so an extra's pin still requires that extra.
+                selected = selected.or(if inherit_index && pin.in_conflict {
+                    pin.marker.only_extras()
                 } else {
                     pin.marker
                 });
