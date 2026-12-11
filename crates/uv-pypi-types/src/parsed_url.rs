@@ -67,6 +67,18 @@ impl CacheKey for VerbatimParsedUrl {
 }
 
 impl VerbatimParsedUrl {
+    /// Classify an unnamed local requirement by its installation path, including directories ending in `.git`.
+    fn from_local_url(
+        verbatim: VerbatimUrl,
+        given_path: Option<&Path>,
+    ) -> Result<Self, ParsedUrlError> {
+        let path = verbatim.as_path()?;
+        Ok(Self {
+            parsed_url: ParsedUrl::from_local_path(verbatim.to_url(), path, given_path)?,
+            verbatim,
+        })
+    }
+
     /// Returns `true` if the URL is editable.
     pub fn is_editable(&self) -> bool {
         self.parsed_url.is_editable()
@@ -99,71 +111,22 @@ impl Pep508Url for VerbatimParsedUrl {
 }
 
 impl UnnamedRequirementUrl for VerbatimParsedUrl {
+    fn parse_file_url(url: &str, working_dir: Option<&Path>) -> Result<Self, Self::Err> {
+        let verbatim = <VerbatimUrl as Pep508Url>::parse_url(url, working_dir)?;
+        Self::from_local_url(verbatim, None)
+    }
+
     fn parse_path(
         path: impl AsRef<Path>,
         working_dir: impl AsRef<Path>,
     ) -> Result<Self, Self::Err> {
-        let verbatim = <VerbatimUrl as UnnamedRequirementUrl>::parse_path(&path, &working_dir)?;
-        let verbatim_path = verbatim.as_path()?;
-        let is_dir = if let Ok(metadata) = verbatim_path.metadata() {
-            metadata.is_dir()
-        } else {
-            verbatim_path.extension().is_none()
-        };
-        let url = verbatim.to_url();
-        let install_path = verbatim.as_path()?.into_boxed_path();
-        let parsed_url = if is_dir {
-            ParsedUrl::Directory(ParsedDirectoryUrl {
-                url,
-                install_path,
-                editable: None,
-                r#virtual: None,
-            })
-        } else {
-            ParsedUrl::Path(ParsedPathUrl {
-                url,
-                install_path,
-                ext: DistExtension::from_path(&path).map_err(|err| {
-                    ParsedUrlError::MissingExtensionPath(path.as_ref().to_path_buf(), err)
-                })?,
-            })
-        };
-        Ok(Self {
-            parsed_url,
-            verbatim,
-        })
+        let verbatim = <VerbatimUrl as UnnamedRequirementUrl>::parse_path(&path, working_dir)?;
+        Self::from_local_url(verbatim, Some(path.as_ref()))
     }
 
     fn parse_absolute_path(path: impl AsRef<Path>) -> Result<Self, Self::Err> {
         let verbatim = <VerbatimUrl as UnnamedRequirementUrl>::parse_absolute_path(&path)?;
-        let verbatim_path = verbatim.as_path()?;
-        let is_dir = if let Ok(metadata) = verbatim_path.metadata() {
-            metadata.is_dir()
-        } else {
-            verbatim_path.extension().is_none()
-        };
-        let url = verbatim.to_url();
-        let install_path = verbatim.as_path()?.into_boxed_path();
-        let parsed_url = if is_dir {
-            ParsedUrl::Directory(ParsedDirectoryUrl {
-                url,
-                install_path,
-                editable: None,
-                r#virtual: None,
-            })
-        } else {
-            ParsedUrl::Path(ParsedPathUrl {
-                url,
-                install_path,
-                ext: DistExtension::from_path(&path).map_err(|err| {
-                    ParsedUrlError::MissingExtensionPath(path.as_ref().to_path_buf(), err)
-                })?,
-            })
-        };
-        Ok(Self {
-            parsed_url,
-            verbatim,
-        })
+        Self::from_local_url(verbatim, Some(path.as_ref()))
     }
 
     fn parse_unnamed_url(url: impl AsRef<str>) -> Result<Self, Self::Err> {
@@ -482,6 +445,39 @@ fn get_install_path(url: &SafeUrl) -> Option<PathBuf> {
     Some(PathBuf::from(install_path))
 }
 
+impl ParsedUrl {
+    fn from_local_path(
+        url: SafeUrl,
+        path: PathBuf,
+        given_path: Option<&Path>,
+    ) -> Result<Self, ParsedUrlError> {
+        let is_dir = if let Ok(metadata) = path.metadata() {
+            metadata.is_dir()
+        } else {
+            path.extension().is_none()
+        };
+        if is_dir {
+            Ok(Self::Directory(ParsedDirectoryUrl {
+                url,
+                install_path: path.into_boxed_path(),
+                editable: None,
+                r#virtual: None,
+            }))
+        } else {
+            Ok(Self::Path(ParsedPathUrl {
+                url,
+                ext: DistExtension::from_path(&path).map_err(|err| {
+                    ParsedUrlError::MissingExtensionPath(
+                        given_path.unwrap_or(&path).to_path_buf(),
+                        err,
+                    )
+                })?,
+                install_path: path.into_boxed_path(),
+            }))
+        }
+    }
+}
+
 impl TryFrom<SafeUrl> for ParsedUrl {
     type Error = ParsedUrlError;
 
@@ -525,26 +521,7 @@ impl TryFrom<SafeUrl> for ParsedUrl {
             let path = url
                 .to_file_path()
                 .map_err(|()| ParsedUrlError::InvalidFileUrl(url.to_string()))?;
-            let is_dir = if let Ok(metadata) = path.metadata() {
-                metadata.is_dir()
-            } else {
-                path.extension().is_none()
-            };
-            if is_dir {
-                Ok(Self::Directory(ParsedDirectoryUrl {
-                    url,
-                    install_path: path.into_boxed_path(),
-                    editable: None,
-                    r#virtual: None,
-                }))
-            } else {
-                Ok(Self::Path(ParsedPathUrl {
-                    url,
-                    ext: DistExtension::from_path(&path)
-                        .map_err(|err| ParsedUrlError::MissingExtensionPath(path.clone(), err))?,
-                    install_path: path.into_boxed_path(),
-                }))
-            }
+            Self::from_local_path(url, path, None)
         } else {
             Ok(Self::Archive(ParsedArchiveUrl::try_from(url)?))
         }

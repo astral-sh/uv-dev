@@ -2261,6 +2261,89 @@ fn compile_sdist_url_dependency() -> Result<()> {
     Ok(())
 }
 
+/// A directory named with a `.git` suffix can be an ordinary editable project.
+#[test]
+fn compile_editable_file_url_with_escaped_hash() -> Result<()> {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION);
+    context
+        .temp_dir
+        .child("project#local.git/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "example"
+        version = "1.0"
+    "#})?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("-e file:./project%23local.git")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .args(["--no-header", "--no-annotate", "requirements.in"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    -e file:./project%23local.git
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn compile_wheel_path_with_hash_fragment() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let filename = "ok-1.0.0-py3-none-any.whl";
+    fs_err::copy(
+        context.workspace_root.join("test/links").join(filename),
+        context.temp_dir.child(filename),
+    )?;
+    context.temp_dir.child("requirements.in").write_str(
+        "ok-1.0.0-py3-none-any.whl#sha256=79f0b33e6ce1e09eaa1784c8eee275dfe84d215d9c65c652f07c18e85fdaac5f",
+    )?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .args(["--no-header", "--no-annotate", "requirements.in"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    ok-1.0.0-py3-none-any.whl#sha256=79f0b33e6ce1e09eaa1784c8eee275dfe84d215d9c65c652f07c18e85fdaac5f
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// A fragment ending in `.whl` must still allow metadata discovery in the unnamed source archive.
+#[test]
+fn compile_source_path_with_wheel_fragment() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    fs_err::copy(
+        context
+            .workspace_root
+            .join("test/links/source_package-1.0.0.zip"),
+        context.temp_dir.child("source.zip"),
+    )?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("./source.zip#asset.whl")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .args(["--no-header", "--no-annotate", "requirements.in"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    ./source.zip#asset.whl
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
 /// Resolve a specific source distribution via a Git HTTPS dependency.
 #[test]
 #[cfg(feature = "test-git")]
