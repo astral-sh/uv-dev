@@ -651,6 +651,7 @@ pub async fn pip_install(
         &cache,
         &environment,
         Box::new(DefaultInstallLogger),
+        None,
         installer_metadata,
         dry_run,
         printer,

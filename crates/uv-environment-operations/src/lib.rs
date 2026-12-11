@@ -49,8 +49,8 @@ use uv_workspace::{ProjectEnvironmentSelection, Workspace, WorkspaceCache};
 
 use crate::install_target::{InstallTarget, PackageSelection};
 use uv_command_support::{Printer, conjunction};
-use uv_install_operations::Changelog;
 use uv_install_operations::loggers::InstallLogger;
+use uv_install_operations::{Changelog, CheckInstall};
 use uv_python_discovery::CompatibleProjectPython;
 use uv_python_discovery::EnvironmentIncompatibilityError;
 use uv_python_discovery::EnvironmentKind;
@@ -1756,6 +1756,7 @@ pub async fn sync_environment(
     client_builder: &BaseClientBuilder<'_>,
     state: &PlatformState,
     logger: Box<dyn InstallLogger>,
+    check: Option<&mut dyn CheckInstall>,
     installer_metadata: bool,
     concurrency: &Concurrency,
     cache: &Cache,
@@ -1870,6 +1871,7 @@ pub async fn sync_environment(
         cache,
         &venv,
         logger,
+        check,
         installer_metadata,
         dry_run,
         printer,
@@ -1906,6 +1908,7 @@ pub async fn update_environment(
     state: &SharedState,
     resolve: Box<dyn ResolveLogger>,
     install: Box<dyn InstallLogger>,
+    check: Option<&mut dyn CheckInstall>,
     installer_metadata: bool,
     concurrency: &Concurrency,
     cache: &Cache,
@@ -2158,6 +2161,7 @@ pub async fn update_environment(
         cache,
         &venv,
         install,
+        check,
         installer_metadata,
         dry_run,
         printer,

@@ -213,6 +213,18 @@ pub enum BytecodeCompilation {
     Installed,
 }
 
+/// Inspect prepared distributions before removing any installed packages. A shared
+/// build can defer both installs and removals to a second phase.
+pub trait CheckInstall: Send + Sync {
+    fn check_install(
+        &mut self,
+        environment: &PythonEnvironment,
+        installs: &[CachedDist],
+        uninstalls: &[InstalledDist],
+        pending: Option<&Plan>,
+    ) -> anyhow::Result<()>;
+}
+
 /// An installation plan and the time required to create it.
 pub struct InstallationPlan {
     plan: Plan,
@@ -334,6 +346,7 @@ pub async fn install(
     cache: &Cache,
     venv: &PythonEnvironment,
     logger: Box<dyn InstallLogger>,
+    check: Option<&mut dyn CheckInstall>,
     installer_metadata: bool,
     dry_run: DryRun,
     printer: Printer,
@@ -371,6 +384,7 @@ pub async fn install(
         cache,
         venv,
         logger,
+        check,
         installer_metadata,
         dry_run,
         printer,
@@ -397,6 +411,7 @@ impl InstallationPlan {
         cache: &Cache,
         venv: &PythonEnvironment,
         logger: Box<dyn InstallLogger>,
+        mut check: Option<&mut dyn CheckInstall>,
         installer_metadata: bool,
         dry_run: DryRun,
         printer: Printer,
@@ -474,6 +489,8 @@ impl InstallationPlan {
                 cache,
                 venv,
                 logger.as_ref(),
+                &mut check,
+                has_shared_phase.then_some(&shared_phase),
                 installer_metadata,
                 printer,
                 preview,
@@ -503,6 +520,8 @@ impl InstallationPlan {
                 cache,
                 venv,
                 logger.as_ref(),
+                &mut check,
+                None,
                 installer_metadata,
                 printer,
                 preview,
@@ -684,6 +703,8 @@ async fn execute_plan(
     cache: &Cache,
     venv: &PythonEnvironment,
     logger: &dyn InstallLogger,
+    check: &mut Option<&mut dyn CheckInstall>,
+    pending: Option<&Plan>,
     installer_metadata: bool,
     printer: Printer,
     preview: Preview,
@@ -729,8 +750,13 @@ async fn execute_plan(
         wheels
     };
 
-    // Remove any upgraded or extraneous installations.
+    let mut installs = wheels.into_iter().chain(cached).collect::<Vec<_>>();
     let uninstalls = extraneous.into_iter().chain(reinstalls).collect::<Vec<_>>();
+    if let Some(check) = check {
+        check.check_install(venv, &installs, &uninstalls, pending)?;
+    }
+
+    // Remove any upgraded or extraneous installations.
     if !uninstalls.is_empty() {
         let start = std::time::Instant::now();
 
@@ -771,7 +797,6 @@ async fn execute_plan(
     }
 
     // Install the resolved distributions.
-    let mut installs = wheels.into_iter().chain(cached).collect::<Vec<_>>();
     if !installs.is_empty() {
         let start = std::time::Instant::now();
         installs = uv_installer::Installer::new(venv, preview)
