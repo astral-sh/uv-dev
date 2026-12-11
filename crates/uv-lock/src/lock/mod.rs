@@ -61,6 +61,7 @@ use uv_pypi_types::{
     ParsedArchiveUrl, ParsedGitDirectoryUrl, ParsedGitPathUrl, PyProjectToml,
 };
 use uv_redacted::{SafeUrl, SafeUrlError};
+use uv_resolver_types::universal_marker::encode_conflict_item;
 use uv_resolver_types::{
     AnnotatedDist, ConflictMarker, DistributionMetadataIndex, MetadataResponse, PackageRole,
     ResolutionGraphNode, ResolverOutput, UniversalMarker,
@@ -5384,6 +5385,38 @@ impl Lock {
         }
     }
 
+    /// Return where a scoped index pin applies to other requirements on the same package.
+    fn index_pin_marker(&self, marker: MarkerTree, item: &ConflictItem) -> MarkerTree {
+        let selector = [encode_conflict_item(item)];
+        // An extra can supply a pin without explicit selection only if the fork allows
+        // its project. Groups can supply pins even when the project is excluded.
+        let project = item.extra().map_or(UniversalMarker::TRUE, |_| {
+            UniversalMarker::new(
+                MarkerTree::TRUE,
+                ConflictMarker::from_conflict_item(&ConflictItem::from(item.package().clone())),
+            )
+        });
+
+        // Overlapping conflicts can leave an item available without requiring it.
+        // In that case, assuming the item is selected leaves the fork unchanged.
+        let mut unconstrained = MarkerTree::FALSE;
+        let mut excluded = MarkerTree::FALSE;
+        for fork in &self.fork_markers {
+            let selected = fork.combined().simplify_extras(&selector);
+            if selected.is_false() {
+                // Drop conflict choices to match the same Python version and platform across forks.
+                excluded = excluded.or(fork.pep508());
+            } else if selected == fork.combined() && !fork.is_disjoint(project) {
+                unconstrained = unconstrained.or(fork.combined());
+            }
+        }
+
+        // A selector absent from the resolution markers may be new. Only relax it where
+        // another fork explicitly excludes it, keeping the unconstrained fork's other choices.
+        let pin = marker.simplify_extras(&selector);
+        marker.or(pin.and(unconstrained).and(excluded))
+    }
+
     /// Collect direct declarations from reachable source-bearing packages.
     fn add_source_requirements(
         &self,
@@ -5453,6 +5486,7 @@ impl Lock {
                         .contains(item.package(), item.kind().as_ref())
                     && !requirement_marker.is_false()
                 {
+                    let requirement_marker = self.index_pin_marker(requirement_marker, item);
                     let mut source = None;
                     for candidate in self.packages_for_name(&requirement.name) {
                         if candidate

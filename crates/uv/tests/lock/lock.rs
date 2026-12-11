@@ -35538,6 +35538,77 @@ fn lock_multiple_sources_extra() -> Result<()> {
     Ok(())
 }
 
+/// Accept the `gpu` group's index for the base `torch` dependency in the fork that excludes
+/// both the `cpu` and `gpu` extras. Excluding `cpu` already satisfies its conflict with the group.
+/// The Python split in the `cpu` extra makes uv retain the conflict markers in the lock.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_metadata_free_overlapping_index_conflicts() -> Result<()> {
+    let default = PackseServer::from_inline_toml(r#"[packages.torch.versions."1.0.0"]"#)?;
+    let gpu = PackseServer::from_inline_toml(r#"[packages.torch.versions."1.0.0+gpu"]"#)?;
+    let context =
+        uv_test::test_context!("3.13").with_env(EnvVars::UV_DEFAULT_INDEX, default.index_url());
+
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    let project = formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.13"
+        dependencies = ["torch"]
+
+        [project.optional-dependencies]
+        cpu = ["torch; python_version >= '3.14'"]
+        gpu = ["torch"]
+
+        [dependency-groups]
+        gpu = ["torch"]
+
+        [tool.uv]
+        conflicts = [
+            [{{ extra = "cpu" }}, {{ extra = "gpu" }}],
+            [{{ extra = "cpu" }}, {{ group = "gpu" }}],
+        ]
+        preview-features = ["lock-without-metadata"]
+
+        [tool.uv.sources]
+        torch = {{ index = "gpu", group = "gpu" }}
+
+        [[tool.uv.index]]
+        name = "gpu"
+        url = "{}"
+        explicit = true
+        "#, gpu.index_url()};
+    pyproject_toml.write_str(&project)?;
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--check", "--offline", "--no-cache"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    // The `gpu` extra's pin cannot apply in the fork that excludes both extras.
+    pyproject_toml.write_str(&project.replace(", group =", ", extra ="))?;
+    uv_snapshot!(context.filters(), context.lock().arg("--check"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Resolved dependencies for `project==0.1.0` differ; changed: `torch==1.0.0`, `torch==1.0.0+gpu`
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+
+    Ok(())
+}
+
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_multiple_sources_index_overlapping_extras() -> Result<()> {
