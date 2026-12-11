@@ -3597,8 +3597,9 @@ fn read_wheel_metadata(
     wheel: &Path,
 ) -> Result<ResolutionMetadata, Error> {
     let file = fs_err::File::open(wheel).map_err(Error::CacheRead)?;
-    let reader = std::io::BufReader::new(file);
-    let dist_info = read_archive_metadata(filename, reader)
-        .map_err(|err| Error::WheelMetadata(wheel.to_path_buf(), Box::new(err)))?;
+    let dist_info = read_archive_metadata(filename, file).map_err(|err| match err {
+        uv_metadata::Error::Io(error) => Error::CacheRead(error),
+        error => Error::WheelMetadata(wheel.to_path_buf(), Box::new(error)),
+    })?;
     Ok(ResolutionMetadata::parse_metadata(&dist_info)?)
 }
