@@ -35747,7 +35747,7 @@ fn lock_multiple_index_with_absent_group() -> Result<()> {
 
 /// The project and its extra request torch on every platform. Both inherit the
 /// rocm group's index even though the group only requires torch on Linux.
-/// The cpu pin covers every supported Python version.
+/// The competing cpu extra pins a different index and the plain group has no pin.
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_metadata_free_inherited_group_index() -> Result<()> {
@@ -35766,18 +35766,19 @@ fn lock_metadata_free_inherited_group_index() -> Result<()> {
 
         [project.optional-dependencies]
         torch = ["torch"]
+        cpu = ["torch"]
 
         [dependency-groups]
-        cpu = ["torch"]
+        plain = ["torch"]
         rocm = ["torch; sys_platform == 'linux'"]
 
         [tool.uv]
-        conflicts = [[{{ group = "cpu" }}, {{ group = "rocm" }}]]
+        conflicts = [[{{ extra = "cpu" }}, {{ group = "rocm" }}, {{ group = "plain" }}]]
         preview-features = ["lock-without-metadata"]
 
         [tool.uv.sources]
         torch = [
-            {{ index = "cpu", group = "cpu", marker = "python_version >= '3.13'" }},
+            {{ index = "cpu", extra = "cpu", marker = "python_version >= '3.13'" }},
             {{ index = "rocm", group = "rocm", marker = "sys_platform == 'linux'" }},
         ]
 

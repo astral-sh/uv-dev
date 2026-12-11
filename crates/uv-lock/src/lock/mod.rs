@@ -962,7 +962,10 @@ impl<'a> LockedDependencyBuilder<'a> {
                     && let RequirementSource::Registry { index: None, .. } = requirement.source
                 {
                     let indexes = &expected.source_requirements.indexes;
-                    if selected_conflict.is_some() || !indexes.inherits_group_pin(&dependency.id) {
+                    if selected_conflict.is_some()
+                        || !requirement_marker.is_true()
+                        || !indexes.has_group_pin(&dependency.id)
+                    {
                         source_marker = source_marker.and(indexes.marker(&dependency.id));
                     }
                 }
@@ -1694,7 +1697,6 @@ struct DependencySources<'lock> {
 struct DependencyIndexes {
     implicit: Option<FxHashSet<Source>>,
     pins: FxHashMap<PackageName, Vec<ScopedIndexPin>>,
-    unpinned_conflicts: FxHashSet<PackageName>,
 }
 
 struct ScopedIndexPin {
@@ -1705,16 +1707,15 @@ struct ScopedIndexPin {
 }
 
 impl DependencyIndexes {
-    /// A group can select its index before the resolver forks by platform. A
-    /// requirement outside the conflict can inherit that index on every platform
-    /// when only groups pin the package and no conflicting section requests it unpinned.
-    fn inherits_group_pin(&self, package: &PackageId) -> bool {
-        !self.unpinned_conflicts.contains(&package.name)
-            && self.pins.get(&package.name).is_some_and(|pins| {
-                pins.iter()
-                    .any(|pin| pin.source.as_ref() == Some(&package.source))
-                    && pins.iter().all(|pin| pin.selector.group().is_some())
+    /// A group can select its index before the resolver forks by platform.
+    /// An unconditional requirement outside the conflict can then inherit the
+    /// index on every platform, regardless of which other sections pin it.
+    fn has_group_pin(&self, package: &PackageId) -> bool {
+        self.pins.get(&package.name).is_some_and(|pins| {
+            pins.iter().any(|pin| {
+                pin.source.as_ref() == Some(&package.source) && pin.selector.group().is_some()
             })
+        })
     }
 
     /// Return where an unpinned requirement can use this package's registry.
@@ -5445,14 +5446,8 @@ impl Lock {
             } = &requirement.source
             {
                 let requirement_marker = self.requires_python.simplify_markers(requirement_marker);
-                if index.is_none() {
-                    if !requirement_marker.is_false() && !requirement_marker.only_extras().is_true()
-                    {
-                        indexes.unpinned_conflicts.insert(requirement.name);
-                    }
-                    continue;
-                }
-                if let Some(item) = conflict
+                if index.is_some()
+                    && let Some(item) = conflict
                     && self
                         .conflicts
                         .contains(item.package(), item.kind().as_ref())
