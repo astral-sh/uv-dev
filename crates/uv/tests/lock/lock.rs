@@ -35895,6 +35895,88 @@ fn lock_metadata_free_conditional_extra_index() -> Result<()> {
     Ok(())
 }
 
+/// The project requires torch on every platform, but only the Linux extra and
+/// Windows group pin the CPU index. The direct extra selects a local wheel, so
+/// there's no competing registry. The offline check must accept the inherited
+/// CPU build on other platforms too.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_metadata_free_registry_and_path() -> Result<()> {
+    let default = PackseServer::from_inline_toml(r#"[packages.torch.versions."1.0.0"]"#)?;
+    let cpu = PackseServer::from_inline_toml(r#"[packages.torch.versions."1.0.0+cpu"]"#)?;
+    let context =
+        uv_test::test_context!("3.13").with_env(EnvVars::UV_DEFAULT_INDEX, default.index_url());
+    let (filename, wheel) = WheelBuilder::new(&"torch".parse()?, &"1.0.0+direct".parse()?).build();
+    context.temp_dir.child(&filename).write_binary(&wheel)?;
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "1.0.0"
+        requires-python = ">=3.12"
+        dependencies = ["torch"]
+
+        [project.optional-dependencies]
+        cpu = ["torch; sys_platform == 'linux'"]
+        direct = ["torch"]
+
+        [tool.uv.workspace]
+        members = ["member"]
+
+        [tool.uv]
+        conflicts = [[
+            {{ extra = "cpu" }},
+            {{ extra = "direct" }},
+            {{ package = "member", group = "cpu" }},
+        ]]
+        preview-features = ["lock-without-metadata"]
+
+        [tool.uv.sources]
+        torch = [
+            {{ index = "cpu", extra = "cpu" }},
+            {{ path = "{filename}", extra = "direct" }},
+        ]
+
+        [[tool.uv.index]]
+        name = "cpu"
+        url = "{}"
+        explicit = true
+    "#, cpu.index_url()})?;
+    context
+        .temp_dir
+        .child("member/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "1.0.0"
+        requires-python = ">=3.12"
+
+        [dependency-groups]
+        cpu = ["torch; sys_platform == 'win32'"]
+
+        [tool.uv.sources]
+        torch = { index = "cpu" }
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--check", "--offline", "--no-cache"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    Ok(())
+}
+
 /// A group index that only applies outside `requires-python` must not pin the base dependency.
 #[cfg(feature = "test-universal")]
 #[test]

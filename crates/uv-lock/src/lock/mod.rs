@@ -5456,14 +5456,25 @@ impl Lock {
                 index, conflict, ..
             } = &requirement.source
             {
+                if index.is_none() {
+                    continue;
+                }
                 let requirement_marker = self.requires_python.simplify_markers(requirement_marker);
-                if index.is_some() && !self.conflicts.is_empty() && !requirement_marker.is_false() {
+                let candidates = self.packages_for_name(&requirement.name);
+                if !self.conflicts.is_empty()
+                    && !requirement_marker.is_false()
+                    && !candidates
+                        .iter()
+                        .map(|candidate| &candidate.id.source)
+                        .filter(|source| matches!(source, Source::Registry(_)))
+                        .all_equal()
+                {
                     let conflict = conflict.as_ref().filter(|item| {
                         self.conflicts
                             .contains(item.package(), item.kind().as_ref())
                     });
                     let mut source = None;
-                    for candidate in self.packages_for_name(&requirement.name) {
+                    for candidate in candidates {
                         if candidate
                             .id
                             .source
