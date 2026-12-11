@@ -1,6 +1,7 @@
 use std::fmt::{Display, Formatter};
 use std::ops::Deref;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_http_range_reader::AsyncHttpRangeReaderError;
@@ -196,21 +197,11 @@ impl Error {
             | ErrorKind::InvalidContentTypeHeader(..)
             | ErrorKind::UnsupportedMediaType(..)
             | ErrorKind::Offline(_) => true,
-            ErrorKind::Metadata(
-                _,
-                uv_metadata::Error::Io(error)
-                | uv_metadata::Error::AsyncZip(ZipError::UpstreamReadError(error)),
-            )
-            | ErrorKind::Zip(_, ZipError::UpstreamReadError(error)) => {
-                // The range reader shares the I/O error across reads, so `source()`
-                // skips the middleware error that carries the HTTP status.
-                if let Some(AsyncHttpRangeReaderError::IoError(io)) = range_reader_error(error) {
-                    io.get_ref()
-                        .and_then(|source| source.downcast_ref::<reqwest_middleware::Error>())
-                        .is_some_and(request_is_user_failure)
-                } else {
-                    !uv_extract::is_transport_error(error)
-                }
+            ErrorKind::WheelRangeRequest(_, error) => {
+                error.request().is_some_and(request_is_user_failure)
+            }
+            ErrorKind::Metadata(_, uv_metadata::Error::Io(error)) => {
+                !uv_extract::is_transport_error(error)
             }
             kind @ (ErrorKind::Metadata(..) | ErrorKind::Zip(..)) => {
                 !uv_extract::is_transport_error(kind)
@@ -546,6 +537,9 @@ pub enum ErrorKind {
     #[error("Received some unexpected HTML from `{}`", url)]
     BadHtml { source: html::Error, url: SafeUrl },
 
+    #[error("Failed to fetch wheel metadata: {0}")]
+    WheelRangeRequest(SafeUrl, #[source] WheelRangeRequestError),
+
     #[error("Failed to read zip with range requests: {0}")]
     AsyncHttpRangeReader(SafeUrl, #[source] AsyncHttpRangeReaderError),
 
@@ -601,6 +595,21 @@ pub enum ErrorKind {
 }
 
 impl ErrorKind {
+    /// Recover failed range requests from both the ZIP and wheel metadata readers.
+    pub(crate) fn for_wheel_range(self, url: &SafeUrl) -> Self {
+        if let Self::Metadata(
+            _,
+            uv_metadata::Error::Io(error)
+            | uv_metadata::Error::AsyncZip(ZipError::UpstreamReadError(error)),
+        )
+        | Self::Zip(_, ZipError::UpstreamReadError(error)) = &self
+            && let Some(AsyncHttpRangeReaderError::IoError(io)) = range_reader_error(error)
+        {
+            return Self::WheelRangeRequest(url.clone(), WheelRangeRequestError(Arc::clone(io)));
+        }
+        self
+    }
+
     /// Create an [`ErrorKind`] from a [`reqwest::Error`].
     pub(crate) fn from_reqwest(
         url: SafeUrl,
@@ -623,6 +632,51 @@ impl ErrorKind {
             url,
             WrappedReqwestError::with_problem_details(error.into(), problem_details),
         )
+    }
+}
+
+/// The range reader shares its I/O error, so we can't remove the URL from the
+/// underlying request error. Avoid displaying it through the I/O and ZIP wrappers.
+pub struct WheelRangeRequestError(Arc<std::io::Error>);
+
+impl WheelRangeRequestError {
+    fn request(&self) -> Option<&reqwest_middleware::Error> {
+        self.0.get_ref()?.downcast_ref()
+    }
+
+    fn inner(&self) -> Option<&reqwest::Error> {
+        WrappedReqwestError::reqwest_error(self.request()?)
+    }
+}
+
+impl Display for WheelRangeRequestError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        if let Some(error) = self.inner() {
+            if let Some(status) = error.status() {
+                return write!(f, "HTTP status {status}");
+            }
+            if let Some(url) = error.url() {
+                return f.write_str(&SafeUrl::ref_cast(url).redact_in(&error.to_string()));
+            }
+            return Display::fmt(error, f);
+        }
+        Display::fmt(&self.0, f)
+    }
+}
+
+impl std::fmt::Debug for WheelRangeRequestError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        Display::fmt(self, f)
+    }
+}
+
+impl std::error::Error for WheelRangeRequestError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        if let Some(error) = self.inner() {
+            error.source()
+        } else {
+            self.0.source()
+        }
     }
 }
 
@@ -842,6 +896,37 @@ mod tests {
     use test_case::test_case;
 
     use super::*;
+
+    /// Reading `variant.json` can wrap a failed range request in a metadata error.
+    #[test]
+    fn variant_metadata_range_error() {
+        use reqwest::ResponseBuilderExt;
+
+        let url: SafeUrl = "https://example.org/demo.whl?sig=secret".parse().unwrap();
+        let response = http::Response::builder()
+            .status(reqwest::StatusCode::INTERNAL_SERVER_ERROR)
+            .url(url.clone().into_unsafe_url())
+            .body("")
+            .unwrap();
+        let request = reqwest::Response::from(response)
+            .error_for_status()
+            .unwrap_err();
+        let range = AsyncHttpRangeReaderError::from(std::io::Error::other(
+            reqwest_middleware::Error::from(request),
+        ));
+        for read in [
+            uv_metadata::Error::Io(std::io::Error::other(range.clone())),
+            uv_metadata::Error::AsyncZip(ZipError::UpstreamReadError(std::io::Error::other(range))),
+        ] {
+            let err = Error::from(ErrorKind::Metadata(url.to_string(), read).for_wheel_range(&url));
+            assert!(!err.is_user_failure());
+            assert!(!format!("{err:?}").contains("secret"));
+            assert_eq!(
+                format!("{:#}", anyhow::Error::from(err)),
+                "Failed to fetch wheel metadata: https://example.org/demo.whl?sig=****: HTTP status 500 Internal Server Error"
+            );
+        }
+    }
 
     #[test]
     fn test_problem_details_parsing() {

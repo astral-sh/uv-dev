@@ -59,11 +59,11 @@ pub(crate) async fn wheel_metadata_from_remote_zip(
         .prefetch(reader.len().saturating_sub(CENTRAL_DIRECTORY_SIZE)..reader.len())
         .await;
 
-    // Construct a zip reader to uses the stream.
+    let zip_error = |err| ErrorKind::Zip(filename.clone(), err).for_wheel_range(debug_name);
     let buf = BufReader::new(reader.compat());
     let mut reader = async_zip::base::read::seek::ZipFileReader::new(buf)
         .await
-        .map_err(|err| ErrorKind::Zip(filename.clone(), err))?;
+        .map_err(zip_error)?;
 
     let ((metadata_idx, metadata_entry), dist_info_stem) = find_archive_dist_info(
         filename,
@@ -106,17 +106,19 @@ pub(crate) async fn wheel_metadata_from_remote_zip(
     reader
         .reader_with_entry(metadata_idx)
         .await
-        .map_err(|err| ErrorKind::Zip(filename.clone(), err))?
+        .map_err(zip_error)?
         .read_to_end_checked(&mut core)
         .await
-        .map_err(|err| ErrorKind::Zip(filename.clone(), err))?;
+        .map_err(zip_error)?;
 
     // Check that `variant.json` describes the variant named in the filename, so the resolver
     // can mark the version unavailable if the wheel is malformed.
     let variant = if let Some((label, path)) = variant {
         let metadata = read_archive_variant_entry(&mut reader, &path, label)
             .await
-            .map_err(|err| ErrorKind::Metadata(debug_name.to_string(), err))?;
+            .map_err(|err| {
+                ErrorKind::Metadata(debug_name.to_string(), err).for_wheel_range(debug_name)
+            })?;
         Some(Box::new(metadata))
     } else {
         None
