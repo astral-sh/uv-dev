@@ -28,7 +28,7 @@ If you're running into caching issues, uv includes a few escape hatches:
   `ruff` package.
 - To force uv to revalidate cached data for all dependencies, pass `--refresh` to any command (e.g.,
   `uv sync --refresh` or `uv pip install --refresh ...`).
-- To force uv to revalidate cached data for a specific dependency pass `--refresh-package` to any
+- To force uv to revalidate cached data for a specific dependency, pass `--refresh-package` to any
   command (e.g., `uv sync --refresh-package ruff` or `uv pip install --refresh-package ruff ...`).
 - To force uv to ignore existing installed versions, pass `--reinstall` to any installation command
   (e.g., `uv sync --reinstall` or `uv pip install --reinstall ...`). (Consider running
