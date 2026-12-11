@@ -6292,7 +6292,9 @@ impl Lock {
                             });
                         }
                     } else {
-                        requests.push(dependency.into_owned());
+                        // Retained URL and Git metadata can name local dependencies
+                        // relative to the lockfile. Source matching uses absolute paths.
+                        requests.push(dependency.into_owned().into_absolute(root));
                     }
                 }
             }

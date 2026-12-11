@@ -36038,6 +36038,73 @@ fn lock_metadata_free_split_extra_requests() -> Result<()> {
     Ok(())
 }
 
+/// A metadata-free lock should pass `--check` offline without a cache when the
+/// project relies on a local child's index pin for `demo`. To find the pin, uv
+/// must follow the relative path to the child in the remote sdist's locked metadata.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_metadata_free_index_from_remote_sdist_child() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    let child = context.temp_dir.child("child");
+    let child_url =
+        SafeUrl::from_file_path(child.path()).map_err(|()| anyhow!("invalid child path"))?;
+    let server = PackseServer::from_inline_toml(&formatdoc! {r#"
+        [packages.provider.versions."1.0.0"]
+        requires = ["child @ {child_url}"]
+
+        [packages.demo.versions."1.0.0"]
+        "#})?;
+    let provider = server.file_url("provider-1.0.0.tar.gz");
+    let index = formatdoc! {r#"
+        [[tool.uv.index]]
+        name = "custom"
+        url = "{}"
+        explicit = true
+        "#, server.index_url()};
+
+    child.child("pyproject.toml").write_str(&formatdoc! {r#"
+        [project]
+        name = "child"
+        version = "1.0.0"
+        requires-python = ">=3.13"
+        dependencies = ["demo"]
+
+        [tool.uv.sources]
+        demo = {{ index = "custom" }}
+
+        {index}
+        "#})?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "1.0.0"
+        requires-python = ">=3.13"
+        dependencies = ["provider @ {provider}", "demo"]
+
+        [tool.uv]
+        preview-features = ["lock-without-metadata"]
+
+        {index}
+        "#})?;
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock().args(["--check", "--offline", "--no-cache"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    Ok(())
+}
+
 /// A group index that only applies outside `requires-python` must not pin the base dependency.
 #[cfg(feature = "test-universal")]
 #[test]
