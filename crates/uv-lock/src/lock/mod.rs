@@ -933,6 +933,24 @@ impl<'a> LockedDependencyBuilder<'a> {
                 context.conflict_item(&expected.package.id.name, &expected.lock.conflicts);
             let candidates = expected.lock.packages_for_name(&requirement.name);
             let has_source_forks = Lock::has_source_forks(candidates);
+            let check_indexes = has_source_forks
+                && matches!(
+                    requirement.source,
+                    RequirementSource::Registry { index: None, .. }
+                );
+            // Outside a conflict, a conditional request can inherit a group's index
+            // unless this section supplies its own pin for the package.
+            let inherit_group = selected_conflict.is_none()
+                && check_indexes
+                && (requirement_marker.is_true()
+                    || !requirements.iter().any(|other| {
+                        other.name == requirement.name
+                            && matches!(
+                                other.source,
+                                RequirementSource::Registry { index: Some(_), .. }
+                            )
+                            && !context.requirement_marker(other.marker).is_false()
+                    }));
             let mut covered_marker = MarkerTree::FALSE;
             for dependency in candidates {
                 let Some(mut source_marker) = expected.package_requirement_marker(
@@ -957,17 +975,10 @@ impl<'a> LockedDependencyBuilder<'a> {
                     source_marker = source_context.pep508();
                 }
 
-                if has_source_forks
-                    && let Source::Registry(_) = dependency.id.source
-                    && let RequirementSource::Registry { index: None, .. } = requirement.source
-                {
+                if check_indexes && let Source::Registry(_) = dependency.id.source {
                     let indexes = &expected.source_requirements.indexes;
-                    if selected_conflict.is_some()
-                        || !requirement_marker.is_true()
-                        || !indexes.has_group_pin(&dependency.id)
-                    {
-                        source_marker = source_marker.and(indexes.marker(&dependency.id));
-                    }
+                    source_marker =
+                        source_marker.and(indexes.marker(&dependency.id, inherit_group));
                 }
                 if selected_conflict.is_none()
                     && matches!(dependency.id.source, Source::Registry(..))
@@ -1703,35 +1714,39 @@ struct ScopedIndexPin {
     /// The matching locked registry, if the lock still contains it.
     source: Option<Source>,
     marker: MarkerTree,
-    selector: ConflictItem,
+    in_conflict: bool,
+    is_group: bool,
 }
 
 impl DependencyIndexes {
-    /// A group can select its index before the resolver forks by platform.
-    /// An unconditional requirement outside the conflict can then inherit the
-    /// index on every platform, regardless of which other sections pin it.
-    fn has_group_pin(&self, package: &PackageId) -> bool {
-        self.pins.get(&package.name).is_some_and(|pins| {
-            pins.iter().any(|pin| {
-                pin.source.as_ref() == Some(&package.source) && pin.selector.group().is_some()
-            })
-        })
-    }
-
     /// Return where an unpinned requirement can use this package's registry.
-    fn marker(&self, package: &PackageId) -> MarkerTree {
+    fn marker(&self, package: &PackageId, inherit_group: bool) -> MarkerTree {
         let Some(pins) = self.pins.get(&package.name) else {
             return MarkerTree::TRUE;
         };
 
         let mut selected = MarkerTree::FALSE;
         let mut competing = MarkerTree::FALSE;
+        let mut has_conflict = false;
         for pin in pins {
+            has_conflict |= pin.in_conflict;
             if pin.source.as_ref() == Some(&package.source) {
-                selected = selected.or(pin.marker);
+                // The resolver can select a group's index before it forks by platform
+                // or by group. An unpinned request can inherit the index across
+                // platforms in that group or across groups on those platforms.
+                selected = selected.or(if inherit_group && pin.is_group {
+                    pin.marker.only_extras().or(pin.marker.without_extras())
+                } else {
+                    pin.marker
+                });
             } else {
                 competing = competing.or(pin.marker);
             }
+        }
+        // Pins outside a conflict can cover other platforms for the same package.
+        // Without any conflicting selections, the package markers suffice.
+        if !has_conflict {
+            return MarkerTree::TRUE;
         }
         if self
             .implicit
@@ -5446,13 +5461,11 @@ impl Lock {
             } = &requirement.source
             {
                 let requirement_marker = self.requires_python.simplify_markers(requirement_marker);
-                if index.is_some()
-                    && let Some(item) = conflict
-                    && self
-                        .conflicts
-                        .contains(item.package(), item.kind().as_ref())
-                    && !requirement_marker.is_false()
-                {
+                if index.is_some() && !self.conflicts.is_empty() && !requirement_marker.is_false() {
+                    let conflict = conflict.as_ref().filter(|item| {
+                        self.conflicts
+                            .contains(item.package(), item.kind().as_ref())
+                    });
                     let mut source = None;
                     for candidate in self.packages_for_name(&requirement.name) {
                         if candidate
@@ -5467,7 +5480,8 @@ impl Lock {
                     let pin = ScopedIndexPin {
                         source,
                         marker: requirement_marker,
-                        selector: item.clone(),
+                        in_conflict: conflict.is_some(),
+                        is_group: conflict.is_some_and(|item| item.group().is_some()),
                     };
                     indexes.pins.entry(requirement.name).or_default().push(pin);
                 }
@@ -5828,15 +5842,13 @@ impl Lock {
         source_tree_metadata: &mut FxHashMap<PackageId, Option<SourceTreeRequiresDist>>,
     ) -> Result<DependencySources<'_>, LockError> {
         let mut indexes = DependencyIndexes {
-            implicit: locations
-                .map(|locations| {
-                    locations
-                        .indexes()
-                        .chain(locations.flat_indexes())
-                        .map(|index| Source::from_index_url(index.url(), root))
-                        .collect::<Result<_, _>>()
-                })
-                .transpose()?,
+            implicit: locations.map(|locations| {
+                locations
+                    .indexes()
+                    .chain(locations.flat_indexes())
+                    .filter_map(|index| Source::from_index_url(index.url(), root).ok())
+                    .collect()
+            }),
             ..DependencyIndexes::default()
         };
 
@@ -6206,6 +6218,22 @@ impl Lock {
                 )?;
             }
             source_candidates.extend(pending_sources[pending_sources_start..].iter().cloned());
+        }
+
+        // When a projectless group or constraint supplies a reachable index,
+        // package declarations alone can't tell us where it applies. Skip the
+        // additional restriction and rely on the manifest and package markers.
+        for requirement in source_requirements
+            .iter()
+            .chain(root_requirements.iter().map(Cow::as_ref))
+        {
+            if let RequirementSource::Registry { index: Some(_), .. } = &requirement.source
+                && let Some(pins) = indexes.pins.get_mut(&requirement.name)
+                && !requirement.marker.for_dependency_extra(None).is_false()
+                && self.source_is_reachable(requirement, &reachability.package_markers, root)?
+            {
+                pins.clear();
+            }
         }
 
         Ok(DependencySources {

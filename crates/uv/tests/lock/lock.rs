@@ -35745,9 +35745,10 @@ fn lock_multiple_index_with_absent_group() -> Result<()> {
     Ok(())
 }
 
-/// The project and its extra request torch on every platform. Both inherit the
-/// rocm group's index even though the group only requires torch on Linux.
-/// The competing cpu extra pins a different index and the plain group has no pin.
+/// The offline check must allow the project and its torch extra to inherit
+/// the selected rocm group's index outside Linux. The project requests torch
+/// below Python 3.15 and the extra requests it on all versions. The competing
+/// cpu extra pins a different index and the plain group has no pin.
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_metadata_free_inherited_group_index() -> Result<()> {
@@ -35762,7 +35763,7 @@ fn lock_metadata_free_inherited_group_index() -> Result<()> {
         name = "project"
         version = "0.1.0"
         requires-python = ">=3.13"
-        dependencies = ["torch"]
+        dependencies = ["torch; python_version < '3.15'"]
 
         [project.optional-dependencies]
         torch = ["torch"]
