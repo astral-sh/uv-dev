@@ -4789,8 +4789,31 @@ impl Lock {
             )
             .collect::<Vec<_>>();
         let dependency_sources = if allow_missing_package_metadata {
+            // The resolver selects global index constraints with no active extra before
+            // checking Python compatibility, so evaluate the original markers. Strip extra
+            // conditions from selected pins so the checker won't treat them as conflicts.
+            let mut source_requirements = normalized_constraints;
+            source_requirements.retain(|requirement| {
+                !matches!(
+                    requirement.source,
+                    RequirementSource::Registry { index: Some(_), .. }
+                )
+            });
+            for constraint in constraints {
+                if let RequirementSource::Registry { index: Some(_), .. } = constraint.source
+                    && !constraint.source.is_empty()
+                    && filter.includes_constraint(constraint)
+                    && constraint.evaluate_markers(None, &[])
+                {
+                    let mut pin =
+                        normalize_requirement(constraint.clone(), root, &self.requires_python)?;
+                    pin.marker = pin.marker.resolve_variants_off().without_extras();
+                    source_requirements.insert(pin);
+                }
+            }
+
             Box::pin(self.collect_dependency_sources(
-                normalized_constraints,
+                source_requirements,
                 &root_requirements,
                 indexes,
                 dependency_metadata,

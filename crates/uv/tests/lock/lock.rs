@@ -5137,6 +5137,70 @@ fn lock_constraint_with_negative_extra_marker() -> Result<()> {
     Ok(())
 }
 
+/// `uv lock --check` must accept the default index for `backend[cpu]`'s dependency on `torch`.
+/// The global index constraint only applies with `extra == 'gpu'`.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_metadata_free_extra_index_constraint() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    let default = PackseServer::from_inline_toml(r#"[packages.torch.versions."2.0.0"]"#)?;
+    let gpu = PackseServer::empty();
+
+    context
+        .temp_dir
+        .child("backend/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "backend"
+        version = "0.1.0"
+        requires-python = ">=3.13"
+
+        [project.optional-dependencies]
+        cpu = ["torch"]
+        gpu = ["torch"]
+        "#})?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.13"
+        dependencies = ["backend[cpu]"]
+
+        [tool.uv]
+        constraint-dependencies = ["torch>=2; extra == 'gpu'"]
+        preview-features = ["lock-without-metadata"]
+
+        [tool.uv.sources]
+        backend = {{ path = "backend" }}
+        torch = {{ index = "gpu" }}
+
+        [[tool.uv.index]]
+        name = "gpu"
+        url = "{}"
+        explicit = true
+        "#, gpu.index_url()})?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(default.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--index-url")
+        .arg(default.index_url())
+        .args(["--check", "--offline", "--no-cache"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    Ok(())
+}
+
 /// Lock a project with `uv.tool.constraint-dependencies` that reference `tool.uv.sources`.
 #[cfg(feature = "test-universal")]
 #[test]
