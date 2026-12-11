@@ -35745,10 +35745,10 @@ fn lock_multiple_index_with_absent_group() -> Result<()> {
     Ok(())
 }
 
-/// The offline check must allow the project and its torch extra to inherit
-/// the selected cpu extra's index outside macOS or the rocm group's index
-/// outside Linux. The project requests torch below Python 3.15 and the torch
-/// extra requests it on all versions. The plain group has no pin.
+/// The project and its torch extra pin the CPU index on Linux. Check that their
+/// fallback elsewhere can inherit the selected index. The cpu extra requests
+/// torch only on macOS and the rocm group only below Python 3.15, but the
+/// resolver can select either index before splitting by platform or Python.
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_metadata_free_inherited_group_index() -> Result<()> {
@@ -35763,7 +35763,7 @@ fn lock_metadata_free_inherited_group_index() -> Result<()> {
         name = "project"
         version = "0.1.0"
         requires-python = ">=3.13"
-        dependencies = ["torch; python_version < '3.15'"]
+        dependencies = ["torch"]
 
         [project.optional-dependencies]
         torch = ["torch"]
@@ -35771,7 +35771,7 @@ fn lock_metadata_free_inherited_group_index() -> Result<()> {
 
         [dependency-groups]
         plain = ["torch"]
-        rocm = ["torch; sys_platform == 'linux'"]
+        rocm = ["torch; sys_platform != 'linux' and python_version < '3.15'"]
 
         [tool.uv]
         conflicts = [[{{ extra = "cpu" }}, {{ group = "rocm" }}, {{ group = "plain" }}]]
@@ -35779,8 +35779,9 @@ fn lock_metadata_free_inherited_group_index() -> Result<()> {
 
         [tool.uv.sources]
         torch = [
-            {{ index = "cpu", extra = "cpu", marker = "python_version >= '3.13'" }},
-            {{ index = "rocm", group = "rocm", marker = "sys_platform == 'linux'" }},
+            {{ index = "cpu", marker = "sys_platform == 'linux'" }},
+            {{ index = "cpu", extra = "cpu", marker = "sys_platform != 'linux'" }},
+            {{ index = "rocm", group = "rocm", marker = "sys_platform != 'linux' and python_version < '3.15'" }},
         ]
 
         [[tool.uv.index]]
@@ -35808,9 +35809,9 @@ fn lock_metadata_free_inherited_group_index() -> Result<()> {
     Resolved 4 packages in [TIME]
     ");
 
-    // Moving the requirement and its pin changes the group's dependency marker
+    // Narrowing the requirement and its pin changes the group's dependency marker
     // even though the project and its extra still inherit the same index.
-    pyproject_toml.write_str(&project.replace("linux", "win32"))?;
+    pyproject_toml.write_str(&project.replace("3.15", "3.14"))?;
     uv_snapshot!(context.filters(), context.lock().arg("--check"), @"
     exit_code: 1 (failure)
     ----- stderr -----
@@ -35824,8 +35825,8 @@ fn lock_metadata_free_inherited_group_index() -> Result<()> {
     Ok(())
 }
 
-/// The CPU index only applies on Linux with the CPU extra. The conflicting extra
-/// still gets the default index on every platform.
+/// Both extras and the constraint use the CPU index on macOS. On Linux, only
+/// the CPU extra uses that index, so the other extra must get the default build.
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_metadata_free_conditional_extra_index() -> Result<()> {
@@ -35846,10 +35847,14 @@ fn lock_metadata_free_conditional_extra_index() -> Result<()> {
 
         [tool.uv]
         conflicts = [[{{ extra = "torch" }}, {{ extra = "torch-cpu" }}]]
+        constraint-dependencies = ["torch>=1"]
         preview-features = ["lock-without-metadata"]
 
         [tool.uv.sources]
-        torch = {{ index = "cpu", extra = "torch-cpu", marker = "sys_platform == 'linux'" }}
+        torch = [
+            {{ index = "cpu", extra = "torch-cpu", marker = "sys_platform == 'linux'" }},
+            {{ index = "cpu", marker = "sys_platform == 'darwin'" }},
+        ]
 
         [[tool.uv.index]]
         name = "cpu"
@@ -35882,7 +35887,7 @@ fn lock_metadata_free_conditional_extra_index() -> Result<()> {
     ----- stderr -----
     Resolved 3 packages in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
-      cause: Resolved dependencies for `project==0.1.0` differ; removed: `torch==1.0.0+cpu`; changed: torch==1.0.0
+      cause: Resolved dependencies for `project==0.1.0` differ; changed: `torch==1.0.0`, `torch==1.0.0+cpu`
 
     hint: To update the lockfile, run `uv lock`.
     ");

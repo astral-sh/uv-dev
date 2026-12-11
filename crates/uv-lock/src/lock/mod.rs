@@ -938,19 +938,6 @@ impl<'a> LockedDependencyBuilder<'a> {
                     requirement.source,
                     RequirementSource::Registry { index: None, .. }
                 );
-            // Outside a conflict, a conditional request can inherit an index
-            // unless this section supplies its own pin for the package.
-            let inherit_index = selected_conflict.is_none()
-                && check_indexes
-                && (requirement_marker.is_true()
-                    || !requirements.iter().any(|other| {
-                        other.name == requirement.name
-                            && matches!(
-                                other.source,
-                                RequirementSource::Registry { index: Some(_), .. }
-                            )
-                            && !context.requirement_marker(other.marker).is_false()
-                    }));
             let mut covered_marker = MarkerTree::FALSE;
             for dependency in candidates {
                 let Some(mut source_marker) = expected.package_requirement_marker(
@@ -975,19 +962,20 @@ impl<'a> LockedDependencyBuilder<'a> {
                     source_marker = source_context.pep508();
                 }
 
-                if check_indexes && let Source::Registry(_) = dependency.id.source {
-                    let indexes = &expected.source_requirements.indexes;
-                    source_marker =
-                        source_marker.and(indexes.marker(&dependency.id, inherit_index));
-                }
-                if selected_conflict.is_none()
-                    && matches!(dependency.id.source, Source::Registry(..))
-                    && let Some(package_marker) = expected
-                        .source_requirements
-                        .package_markers
-                        .get(&dependency.id)
-                {
-                    source_marker = source_marker.and(package_marker.only_extras());
+                if let Source::Registry(_) = dependency.id.source {
+                    let sources = expected.source_requirements;
+                    let inherited = if selected_conflict.is_none() {
+                        sources.package_markers.get(&dependency.id)
+                    } else {
+                        None
+                    };
+                    if check_indexes {
+                        source_marker =
+                            source_marker.and(sources.indexes.marker(&dependency.id, inherited));
+                    }
+                    if let Some(package_marker) = inherited {
+                        source_marker = source_marker.and(package_marker.only_extras());
+                    }
                 }
 
                 let mut marker = UniversalMarker::from_combined(required_marker);
@@ -1720,7 +1708,8 @@ struct ScopedIndexPin {
 
 impl DependencyIndexes {
     /// Return where an unpinned requirement can use this package's registry.
-    fn marker(&self, package: &PackageId, inherit_index: bool) -> MarkerTree {
+    /// Outside a conflict, `inherited` describes where the locked package is reachable.
+    fn marker(&self, package: &PackageId, inherited: Option<MarkerTree>) -> MarkerTree {
         let Some(pins) = self.pins.get(&package.name) else {
             return MarkerTree::TRUE;
         };
@@ -1731,14 +1720,17 @@ impl DependencyIndexes {
         for pin in pins {
             has_conflict |= pin.in_conflict;
             if pin.source.as_ref() == Some(&package.source) {
-                // A group can select its index before the resolver forks by group,
-                // so other groups can inherit it on the platforms where it applies.
-                if inherit_index && pin.is_group {
-                    selected = selected.or(pin.marker.without_extras());
+                // A group can select its index before the resolver forks by group.
+                // Also allow the index outside the group where the package is
+                // reachable and the pin's platform marker holds.
+                if pin.is_group
+                    && let Some(marker) = inherited
+                {
+                    selected = selected.or(pin.marker.without_extras().and(marker));
                 }
                 // Both extras and groups can select an index before a platform
                 // fork. Keep the selector so an extra's pin still requires that extra.
-                selected = selected.or(if inherit_index && pin.in_conflict {
+                selected = selected.or(if inherited.is_some() && pin.in_conflict {
                     pin.marker.only_extras()
                 } else {
                     pin.marker
@@ -6224,10 +6216,10 @@ impl Lock {
             source_candidates.extend(pending_sources[pending_sources_start..].iter().cloned());
         }
 
-        // When a projectless group or constraint supplies a reachable index,
-        // package declarations alone can't tell us where it applies. Skip the
-        // additional restriction and rely on the manifest and package markers.
-        for requirement in source_requirements
+        // A projectless group or constraint can supply an index that package
+        // declarations don't cover. In that case, rely on the manifest and
+        // package markers instead of restricting the index to the package pins.
+        'requirements: for requirement in source_requirements
             .iter()
             .chain(root_requirements.iter().map(Cow::as_ref))
         {
@@ -6236,6 +6228,19 @@ impl Lock {
                 && !requirement.marker.for_dependency_extra(None).is_false()
                 && self.source_is_reachable(requirement, &reachability.package_markers, root)?
             {
+                // If the group or constraint repeats a platform pin declared on
+                // an extra, that index applies even without the extra. Drop the
+                // extra restriction only for the matching index and marker.
+                for pin in pins.iter_mut() {
+                    if !pin.in_conflict
+                        && pin.marker.without_extras() == requirement.marker
+                        && let Some(source) = &pin.source
+                        && source.satisfies_requirement_source(&requirement.source, root)?
+                    {
+                        pin.marker = requirement.marker;
+                        continue 'requirements;
+                    }
+                }
                 pins.clear();
             }
         }
