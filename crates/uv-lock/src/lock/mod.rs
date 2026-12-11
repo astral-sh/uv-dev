@@ -21,7 +21,7 @@ use uv_cache_key::GitUpstreamUrl;
 use uv_configuration::{
     BuildOptions, Constraints, DependencyGroupsWithDefaults, DependencyModifierScope,
     DependencyModifiers, ExcludeDependency, ExcludeNewer, ExcludeNewerPackage, Excludes,
-    ExtrasSpecificationWithDefaults, ForkStrategy, InstallTarget, NormalizedConstraints,
+    ExtrasSpecificationWithDefaults, ForkStrategy, InstallTarget, NoSources, NormalizedConstraints,
     NormalizedExcludes, NormalizedOverrideEntries, NormalizedRequirements, Override, Overrides,
     PackageOverride, Prerelease, PrereleaseMode, PrereleasePackage, ResolutionMode,
     ScopedOverrideSourceError, Upgrade,
@@ -1694,12 +1694,13 @@ struct DependencySources<'lock> {
 #[derive(Default)]
 struct DependencyIndexes {
     implicit: Option<FxHashSet<Source>>,
+    no_sources: NoSources,
     /// An empty entry records a pin when we don't need conflict markers to
     /// distinguish locked registries.
     pins: FxHashMap<PackageName, Vec<ScopedIndexPin>>,
-    /// Lookahead can read pins through a local or Git project even when a Python
-    /// marker keeps the project or a requested extra out of the lock. Without
-    /// those declarations we can't rule out a pin for any package.
+    /// Lookahead can follow direct dependencies, including archives, to projects
+    /// that pin other packages. If a marker keeps a dependency or a requested
+    /// extra out of the lock, we can't rule out pins from that project.
     missing_provider: bool,
 }
 
@@ -1742,15 +1743,16 @@ impl DependencyIndexes {
             }
         }
         // Pins outside a conflict can cover other platforms for the same package.
-        // Without conflicting selections, package markers suffice if we found
-        // a pin or couldn't inspect every provider.
-        if !has_conflict && (pins.is_some() || self.missing_provider) {
+        if !has_conflict && pins.is_some() {
             return MarkerTree::TRUE;
         }
-        if self
-            .implicit
-            .as_ref()
-            .is_none_or(|indexes| indexes.contains(&package.source))
+        // A missing provider can supply a pin only if sources are enabled for
+        // this package. In that case, still exclude competing selections.
+        if (self.missing_provider && !self.no_sources.for_package(&package.name))
+            || self
+                .implicit
+                .as_ref()
+                .is_none_or(|indexes| indexes.contains(&package.source))
         {
             competing.negate()
         } else {
@@ -5506,6 +5508,21 @@ impl Lock {
                 continue;
             }
             if requirement_marker.is_false() {
+                // Lookahead evaluates the requested extras together, so it can reach
+                // a provider that no individual extra in the lock activates.
+                let marker = requirement.marker.simplify_not_extras_with(|extra| {
+                    package_markers.get_extra(&package.id, extra).is_none()
+                });
+                if !marker.is_false()
+                    && !self.source_is_reachable(
+                        &requirement,
+                        &requirement.extras,
+                        package_markers,
+                        root,
+                    )?
+                {
+                    indexes.missing_provider = true;
+                }
                 continue;
             }
 
@@ -5861,6 +5878,7 @@ impl Lock {
         source_tree_metadata: &mut FxHashMap<PackageId, Option<SourceTreeRequiresDist>>,
     ) -> Result<DependencySources<'_>, LockError> {
         let mut indexes = DependencyIndexes {
+            no_sources: database.sources().clone(),
             implicit: locations.map(|locations| {
                 locations
                     .indexes()
@@ -6243,8 +6261,8 @@ impl Lock {
         // A projectless group or constraint can supply an index that package
         // declarations don't cover. In that case, rely on the manifest and
         // package markers instead of restricting the index to the package pins.
-        // Check the original local and Git constraints too. Normalization can
-        // omit them after lookahead has read pins from those projects.
+        // Lookahead can follow a direct source constraint to an index pin even
+        // when normalization drops the constraint, so check the originals too.
         let markers = &reachability.package_markers;
         'requirements: for requirement in source_candidates
             .iter()
@@ -6254,12 +6272,15 @@ impl Lock {
                 !matches!(requirement.source, RequirementSource::Registry { .. })
             }))
         {
-            if let RequirementSource::Registry { index: Some(_), .. } = &requirement.source
-                && !marker_is_unreachable(
-                    &self.requires_python,
-                    requirement.marker.for_dependency_extra(None),
-                )
-            {
+            if let RequirementSource::Registry { index, .. } = &requirement.source {
+                if index.is_none()
+                    || marker_is_unreachable(
+                        &self.requires_python,
+                        requirement.marker.for_dependency_extra(None),
+                    )
+                {
+                    continue;
+                }
                 let pins = indexes.pins.entry(requirement.name.clone()).or_default();
                 if pins.is_empty() || !self.source_is_reachable(requirement, &[], markers, root)? {
                     continue;
@@ -6278,10 +6299,7 @@ impl Lock {
                     }
                 }
                 pins.clear();
-            } else if let RequirementSource::Directory { .. }
-            | RequirementSource::GitDirectory { .. } = requirement.source
-                && !self.source_is_reachable(requirement, &requirement.extras, markers, root)?
-            {
+            } else if !self.source_is_reachable(requirement, &requirement.extras, markers, root)? {
                 indexes.missing_provider = true;
             }
         }
