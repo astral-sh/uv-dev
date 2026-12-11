@@ -14,7 +14,9 @@ This is classified as a correctness bug: if the SIGINT handler receives `ESRCH` 
 
 ## Fix status
 
-EliteTK invited the reporter to submit the proposed patch and offered to review it. The patch would let `wait()` collect the child's exit status when `getpgid` returns `ESRCH`. EliteTK was open to this as an interim fix and raised broader reconsideration of the signal-handling code as a separate possibility, not a prerequisite. The invitation is not approval of the patch.
+The reporter submitted astral-sh/uv#23602, which is open and unmerged as of December 11, 2026. The diff skips SIGINT forwarding when `getpgid` returns `ESRCH` and continues the wait loop so `wait()` can collect the child's exit status. Other lookup errors still propagate. EliteTK offered to review the narrow interim fix and raised broader signal-handling changes as a separate possibility, not a prerequisite.
+
+The PR author reports that the standalone reproducer on Apple silicon returned 2 with the PID diagnostic in 10/10 trials on stock uv 0.13.7, and returned 130 with empty stderr in 10/10 trials with the patch on `main` (`5d50c01`). These are author-reported results, not independent verification. The PR does not add an automated regression test.
 
 ## Reproduction
 
@@ -31,10 +33,11 @@ EliteTK invited the reporter to submit the proposed patch and offered to review 
   The Python harness launched uv in a new session with stdin from `/dev/null` and captured stdout and stderr. After reading the child's readiness marker, it verified that the child shared uv's process group and sent `os.killpg(uv_pid, signal.SIGINT)`.
 - **Observed:** Exit 130 with empty stderr in 10/10 trials. In a second variant, the harness stopped uv before sending the group SIGINT, waited until the child had exited but was unreaped, then resumed uv. That also returned 130 with empty stderr in 10/10 trials. Before resuming uv, the harness could still look up the exited child's process group in all 10 trials on Linux. Neither variant emitted the PID diagnostic.
 - **Coverage:** No integration test was found covering a group SIGINT to `uv run` while its child exits, or the resulting `getpgid` error. `crates/uv/tests/project/edit.rs`, `edit_interrupt_reverts_project`, sends SIGINT from the build backend directly to its parent and asserts exit 130 and manifest/lockfile rollback for interrupted project edits. It does not exercise `uv run` or the process-group lookup.
-- **Next verification:** Run the no-project harness on macOS arm64 with stock uv 0.13.12 or 0.13.7. Record the macOS and Python versions, which the original report did not specify. The Linux results do not rule out the reported macOS behavior.
+- **Next verification:** Run the no-project harness on macOS arm64 with stock uv 0.13.12 or 0.13.7 and compare with a build of astral-sh/uv#23602. Record the macOS and Python versions, which the original report did not specify. The Linux results do not rule out the reported macOS behavior.
 
 ## Related
 
+- astral-sh/uv#23602 (open), Preserve child's exit status after SIGINT — The reporter's targeted fix for this issue; it lets uv collect the child's exit status on `ESRCH`.
 - astral-sh/uv#11009 (merged), Improve SIGINT handling in `uv run` — Introduced the fallible child `getpgid` call in the SIGINT branch. It fixed delivery to children that change process group, not failure of the lookup when a child exits.
 - astral-sh/uv#13351 (merged), Add more context to errors in high level crates. — Added the exact `Failed to get PID of child process` message to the existing early return; it did not change how the lookup error is handled.
 - astral-sh/uv#13925 (merged), Use TTY detection to determine if SIGINT forwarding is enabled — Changed the forwarding heuristic to fix missing or repeated SIGINT delivery in astral-sh/uv#12108 and astral-sh/uv#13919. Its diff leaves the failing `getpgid` call unchanged.
