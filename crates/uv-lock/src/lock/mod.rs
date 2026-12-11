@@ -5423,12 +5423,37 @@ impl Lock {
             dependency_modifiers,
         );
 
+        // The workspace requests all of a member's extras together unless an override
+        // replaces that request. Other requests can select fewer extras, so a pin that
+        // doesn't match the full set may still apply to an individual section.
+        let workspace_extras: Option<Vec<_>> = if group.is_none()
+            && self.is_workspace_package(package)
+            && !dependency_modifiers
+                .global_overrides()
+                .any(|requirement| requirement.name == package.id.name)
+        {
+            Some(package.optional_dependencies.keys().cloned().collect())
+        } else {
+            None
+        };
+
         for requirement in requirements {
             let requirement_marker = if let Some(group) = group {
                 let context = DependencyContext::Group(group);
                 package_marker
                     .and(context.conflict_marker(&package.id.name, &self.conflicts))
                     .and(context.requirement_marker(requirement.marker))
+            } else if let RequirementSource::Registry {
+                index: Some(_),
+                conflict: None,
+                ..
+            } = &requirement.source
+                && let Some(extras) = &workspace_extras
+                && requirement.evaluate_markers(None, extras)
+            {
+                // Without an explicit source selector, the pin applies in every
+                // matching environment, even in forks that exclude this member.
+                requirement.marker.without_extras()
             } else {
                 let production_marker =
                     DependencyContext::Production.requirement_marker(requirement.marker);
