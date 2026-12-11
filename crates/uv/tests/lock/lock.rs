@@ -24493,7 +24493,8 @@ fn lock_writes_without_package_metadata() -> Result<()> {
     Ok(())
 }
 
-/// Reuse a metadata-free lock when a group selects an index and unrelated extras conflict.
+/// Reuse a metadata-free lock when a group selects one index for different version
+/// ranges and unrelated extras conflict.
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_without_metadata_non_conflicting_group_index() -> Result<()> {
@@ -24513,7 +24514,10 @@ fn lock_without_metadata_non_conflicting_group_index() -> Result<()> {
         cuda = []
 
         [dependency-groups]
-        demos = ["six"]
+        demos = [
+            "six>=1; sys_platform == 'linux'",
+            "six<2; sys_platform != 'linux'",
+        ]
 
         [tool.uv]
         conflicts = [[{{ extra = "cpu" }}, {{ extra = "cuda" }}]]

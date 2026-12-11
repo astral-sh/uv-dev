@@ -1893,12 +1893,14 @@ impl<'lock> ExpectedPackageDependencies<'lock> {
             return None;
         }
 
-        // A non-conflicting group needs no conflict marker when the project always
-        // uses the same source for this dependency. Keep the marker if another
-        // requirement could use a different index, e.g., after narrowing a pin
-        // to one platform or group.
+        // A non-conflicting group needs no conflict marker if every requirement for
+        // this package uses the same index and selector, even with different version
+        // bounds. Keep the marker if narrowing the pin to one platform or group
+        // leaves another requirement on the default index.
         let source_conflict = match &requirement.source {
-            RequirementSource::Registry { conflict, .. } => conflict.as_ref().filter(|item| {
+            RequirementSource::Registry {
+                index, conflict, ..
+            } => conflict.as_ref().filter(|item| {
                 let Some(group) = item.group() else {
                     return true;
                 };
@@ -1908,8 +1910,14 @@ impl<'lock> ExpectedPackageDependencies<'lock> {
                 self.declarations
                     .iter()
                     .chain(self.dependency_groups.values().flatten())
-                    .any(|other| {
-                        other.name == requirement.name && other.source != requirement.source
+                    .filter(|other| other.name == requirement.name)
+                    .any(|other| match &other.source {
+                        RequirementSource::Registry {
+                            index: other_index,
+                            conflict: other_conflict,
+                            ..
+                        } => other_index != index || other_conflict != conflict,
+                        _ => true,
                     })
             }),
             _ => None,
