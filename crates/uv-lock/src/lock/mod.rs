@@ -960,12 +960,12 @@ impl<'a> LockedDependencyBuilder<'a> {
                 if let Source::Registry(_) = dependency.id.source
                     && let RequirementSource::Registry { index: None, .. } = requirement.source
                 {
-                    source_marker = source_marker.and(
-                        expected
-                            .source_requirements
-                            .indexes
-                            .marker(&dependency.id, expected.workspace_root)?,
-                    );
+                    let indexes = &expected.source_requirements.indexes;
+                    source_marker = source_marker.and(indexes.marker(
+                        &dependency.id,
+                        requirement_marker,
+                        expected.workspace_root,
+                    )?);
                 }
                 if selected_conflict.is_none()
                     && matches!(dependency.id.source, Source::Registry(..))
@@ -1695,11 +1695,17 @@ struct DependencySources<'lock> {
 struct DependencyIndexes {
     /// With no configured sources, uv permits reuse of previously locked registries.
     implicit: Option<FxHashSet<Source>>,
-    pins: FxHashMap<PackageName, FxHashMap<IndexUrl, MarkerTree>>,
+    pins: FxHashMap<PackageName, FxHashMap<IndexUrl, IndexPin>>,
+}
+
+struct IndexPin {
+    marker: MarkerTree,
+    forks: MarkerTree,
 }
 
 impl DependencyIndexes {
     fn from_requirements<'a>(
+        forks: &[UniversalMarker],
         locations: Option<&IndexLocations>,
         requirements: impl IntoIterator<Item = &'a Requirement>,
         root: &Path,
@@ -1717,16 +1723,31 @@ impl DependencyIndexes {
         let mut pins = FxHashMap::<_, FxHashMap<_, _>>::default();
         for requirement in requirements {
             let RequirementSource::Registry {
-                index: Some(index), ..
+                index: Some(index),
+                conflict,
+                ..
             } = &requirement.source
             else {
                 continue;
             };
             let sources = pins.entry(requirement.name.clone()).or_default();
-            let marker = sources
-                .entry(index.url.clone())
-                .or_insert(MarkerTree::FALSE);
-            *marker = marker.or(requirement.marker);
+            let pin = sources.entry(index.url.clone()).or_insert(IndexPin {
+                marker: MarkerTree::FALSE,
+                forks: MarkerTree::FALSE,
+            });
+            pin.marker = pin.marker.or(requirement.marker);
+            // An unconditional dependency inherits an unscoped pin throughout each
+            // overlapping fork. Intersect first, then drop the platform and Python
+            // bounds so we keep the conflict conditions that apply in this fork.
+            let marker = if conflict.is_some() || requirement.marker.is_true() {
+                requirement.marker
+            } else {
+                forks.iter().fold(MarkerTree::FALSE, |marker, fork| {
+                    let active = requirement.marker.and(fork.combined()).only_extras();
+                    marker.or(fork.combined().and(active))
+                })
+            };
+            pin.forks = pin.forks.or(marker);
         }
         Ok(Self { implicit, pins })
     }
@@ -1737,14 +1758,26 @@ impl DependencyIndexes {
     /// requirement on the same package, including those that omit the index. Exclude
     /// environments where a pin selects a different index. Where no pin applies, only
     /// implicit indexes are eligible.
-    fn marker(&self, package: &PackageId, root: &Path) -> Result<MarkerTree, LockError> {
+    fn marker(
+        &self,
+        package: &PackageId,
+        requirement: MarkerTree,
+        root: &Path,
+    ) -> Result<MarkerTree, LockError> {
         let mut selected = MarkerTree::FALSE;
         let mut competing = MarkerTree::FALSE;
-        for (index, marker) in self.pins.get(&package.name).into_iter().flatten() {
-            if package.source.matches_index(index, root)? {
-                selected = selected.or(*marker);
+        for (index, pin) in self.pins.get(&package.name).into_iter().flatten() {
+            // A conditional requirement can be the fallback for a newly narrowed
+            // index pin. The old lock may not yet split those environments.
+            let marker = if requirement.is_true() {
+                pin.forks
             } else {
-                competing = competing.or(*marker);
+                pin.marker
+            };
+            if package.source.matches_index(index, root)? {
+                selected = selected.or(marker);
+            } else {
+                competing = competing.or(marker);
             }
         }
 
@@ -6186,7 +6219,14 @@ impl Lock {
             source_candidates.extend(pending_sources[pending_sources_start..].iter().cloned());
         }
 
+        // A single unconditional resolution omits fork markers from the lockfile.
+        let default_fork = [UniversalMarker::from_combined(root_marker)];
         let indexes = DependencyIndexes::from_requirements(
+            if self.fork_markers.is_empty() {
+                &default_fork
+            } else {
+                &self.fork_markers
+            },
             locations,
             source_requirements
                 .iter()

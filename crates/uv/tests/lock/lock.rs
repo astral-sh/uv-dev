@@ -35805,6 +35805,89 @@ fn lock_multiple_index_with_absent_group() -> Result<()> {
     Ok(())
 }
 
+/// Check that a metadata-free lock is reusable when a Linux-only requirement in
+/// a path dependency pins the index for `demo` across an unsplit resolution.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_metadata_free_unforked_index() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    let default = PackseServer::from_inline_toml(r#"[packages.demo.versions."2.0.0"]"#)?;
+    let custom = PackseServer::from_inline_toml(r#"[packages.demo.versions."1.0.0"]"#)?;
+
+    let index = formatdoc! {r#"
+        [[tool.uv.index]]
+        name = "custom"
+        url = "{}"
+        explicit = true
+    "#, custom.index_url()};
+    let project = indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.13"
+        dependencies = ["child", "demo"]
+
+        [tool.uv]
+        preview-features = ["lock-without-metadata"]
+
+        [tool.uv.sources]
+        child = { path = "child" }
+    "#};
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(project)?;
+
+    let child = context.temp_dir.child("child/pyproject.toml");
+    child.write_str(&formatdoc! {r#"
+        [project]
+        name = "child"
+        version = "0.1.0"
+        requires-python = ">=3.13"
+        dependencies = ["demo; sys_platform == 'linux'"]
+
+        [tool.uv.sources]
+        demo = {{ index = "custom" }}
+
+        {index}
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--index-url").arg(default.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--index-url")
+        .arg(default.index_url())
+        .args(["--check", "--offline", "--no-cache"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    // The root now has a fallback to the default index outside Linux.
+    pyproject_toml.write_str(&formatdoc! {r#"
+        {project}
+        demo = {{ index = "custom", marker = "sys_platform == 'linux'" }}
+
+        {index}
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--index-url")
+        .arg(default.index_url())
+        .arg("--check"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Resolved dependencies for `project==0.1.0` differ; changed: demo==1.0.0
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+
+    Ok(())
+}
+
 /// The CPU index only applies on Linux with the CPU extra. The conflicting extra
 /// still gets the default index on every platform.
 #[cfg(feature = "test-universal")]
