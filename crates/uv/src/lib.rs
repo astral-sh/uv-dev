@@ -3084,6 +3084,19 @@ where
     #[cfg(windows)]
     uv_windows::install_unhandled_exception_handler();
 
+    // On Unix, rustls-native-certs treats an empty `SSL_CERT_FILE` as a path
+    // override and skips discovering the system CA store.
+    #[cfg(all(
+        unix,
+        not(target_os = "android"),
+        not(target_vendor = "apple"),
+        not(target_arch = "wasm32"),
+    ))]
+    if std::env::var_os(EnvVars::SSL_CERT_FILE).is_some_and(|path| path.is_empty()) {
+        // SAFETY: The caller guarantees that no other threads are running.
+        unsafe { std::env::remove_var(EnvVars::SSL_CERT_FILE) };
+    }
+
     // Set the `UV` variable to the current executable so it is implicitly propagated to all child
     // processes, e.g., in `uv run`.
     if let Ok(current_exe) = std::env::current_exe() {
