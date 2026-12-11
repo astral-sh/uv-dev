@@ -282,7 +282,7 @@ where
     } else {
         fs_err::File::create(path)
     }
-    .map_err(Error::Io)?;
+    .map_err(|error| Error::zip_create(error, path, enclosed_name.as_path()))?;
     let size = entry.uncompressed_size();
     let writer = buffered_file_writer(outfile, size);
 
