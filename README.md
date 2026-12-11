@@ -53,6 +53,12 @@ Existing integration coverage in `crates/uv/tests/it/proxy_index.rs`:
 - `proxy_index_url_target_rejects_replaced_default` asserts that a replacement default can make the PyPI URL target unavailable.
 - `proxy_index_migrates_managed_default` verifies that migration rewrites the registry and wheel URLs to PyPI and `files.pythonhosted.org` and that frozen sync succeeds through a mock mirror.
 
+## Maintainer Guidance
+
+The maintainer recommends keeping the proxy in the developer's user-level configuration (for example, `~/.config/uv/uv.toml`) so public repositories and their contributors need no configuration changes. Use a `[[proxy-index]]` entry with the mirror's Simple API and artifact base URLs and `proxy-for = "https://pypi.org/simple"`; no explicit PyPI index is needed. Remove the global ordinary index override if possible. If older uv clients still need a bare mirror default, `UV_DEFAULT_INDEX_IS_PROXY=1` is the migration option, not a way to convert an ordinary extra index.
+
+The internal setup depends on a distinction the maintainer asked the reporter to clarify: is Artifactory only mirroring PyPI, or is the same endpoint also the source for packages not published on PyPI? A PyPI proxy changes how uv reaches PyPI; it doesn't declare a separate source for private packages. If internal projects need that endpoint as an ordinary index, scope the public proxy configuration separately rather than loading both roles for the same URL. The reporter has not yet confirmed which case applies or whether the suggested setup works with their Artifactory instance.
+
 ## Draft response
 
 That error means uv still sees the Artifactory URL as an ordinary index as well as a proxy. Adding a PyPI default doesn't remove a separate ordinary index declaration, and environment settings take precedence over project config. A one-off `uvx --index` doesn't set a global default for `uv lock`; check your user/system `uv.toml` and shell settings such as `UV_INDEX` and `UV_DEFAULT_INDEX`.
