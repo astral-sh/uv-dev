@@ -898,6 +898,7 @@ impl<'a> LockedDependencyBuilder<'a> {
 
             let mut required_marker = base_marker;
             if project_conflict_marker.is_none()
+                && !requirement.extras.is_empty()
                 && let Some(conflict_marker) =
                     expected.requirement_conflict_marker(context, requirement, true)
             {
