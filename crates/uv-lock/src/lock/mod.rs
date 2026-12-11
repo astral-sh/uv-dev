@@ -515,15 +515,6 @@ impl DependencyContext<'_> {
         })
     }
 
-    /// Specialize a requirement to the dependency section that can activate it.
-    fn requirement_marker(self, marker: MarkerTree) -> MarkerTree {
-        let extra = match self {
-            Self::Production | Self::Group(_) => None,
-            Self::Extra(extra) => Some(extra),
-        };
-        marker.for_dependency_extra(extra)
-    }
-
     /// Return whether requirements for the same package in this section would split a locked fork.
     fn splits_fork(self, fork: MarkerTree, requirements: &[Requirement]) -> bool {
         let mut siblings = FxHashMap::default();
@@ -542,6 +533,15 @@ impl DependencyContext<'_> {
             }
         }
         false
+    }
+
+    /// Specialize a requirement to the dependency section that can activate it.
+    fn requirement_marker(self, marker: MarkerTree) -> MarkerTree {
+        let extra = match self {
+            Self::Production | Self::Group(_) => None,
+            Self::Extra(extra) => Some(extra),
+        };
+        marker.for_dependency_extra(extra)
     }
 
     /// Return the conflict item selected by this extra or dependency-group node, if any.
