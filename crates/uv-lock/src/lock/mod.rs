@@ -1878,7 +1878,26 @@ impl<'lock> ExpectedPackageDependencies<'lock> {
         requirement: &Requirement,
         requirement_environment: MarkerTree,
     ) -> Result<Option<MarkerTree>, LockError> {
-        let mut source_marker = if package
+        let sources = self.source_requirements;
+        // Another requested extra can enable or disable this extra's pin.
+        // Outside conflict sets, check the index selected for the whole request.
+        // Where no pin applies, `indexes.marker` allows any implicit index,
+        // so only use it here when there's a single possible fallback.
+        let mut source_marker = if let Source::Registry(..) = package.id.source
+            && let RequirementSource::Registry {
+                conflict: Some(selector),
+                ..
+            } = &requirement.source
+            && self.package.id.source.is_source_tree()
+            && let Some(implicit) = &sources.indexes.implicit
+            && implicit.len() == 1
+            && let Some(extra) = selector.extra()
+            && DependencyContext::Extra(extra)
+                .conflict_item(selector.package(), &self.lock.conflicts)
+                .is_none()
+        {
+            sources.indexes.marker(&package.id, self.workspace_root)?
+        } else if package
             .id
             .source
             .satisfies_requirement_source(&requirement.source, self.workspace_root)?
@@ -1893,7 +1912,6 @@ impl<'lock> ExpectedPackageDependencies<'lock> {
         // use the pins collected from the original requests. Flattening
         // recursive extras can activate a different index for an individual
         // extra, and even a matching URL may be stale on some platforms.
-        let sources = self.source_requirements;
         if let Source::Registry(..) = package.id.source
             && let RequirementSource::Registry {
                 index: Some(index),
@@ -5473,11 +5491,11 @@ impl Lock {
         );
 
         for requirement in requirements {
-            // Collect unscoped local index pins from the original requests. One extra
-            // can select the index for another, and a group can supply a pin even
-            // in forks that exclude that group.
+            // Lookahead checks registry sources against the extras in each request.
+            // Only group selectors need the declaring group's context here.
             if package.id.source.is_source_tree()
-                && let RequirementSource::Registry { conflict: None, .. } = &requirement.source
+                && let RequirementSource::Registry { conflict, .. } = &requirement.source
+                && conflict.as_ref().is_none_or(|item| item.extra().is_some())
             {
                 continue;
             }
@@ -6322,13 +6340,21 @@ impl Lock {
                         index, conflict, ..
                     } = &dependency.source
                     {
-                        if index.is_some()
-                            && conflict.is_none()
-                            && package.id.source.is_source_tree()
-                        {
-                            // Once the request matches, strip extras from the original marker.
+                        if index.is_some() && package.id.source.is_source_tree() {
+                            // The request satisfies the extra conditions, but a fork
+                            // can still exclude the selected extra or its project.
+                            let mut marker = dependency.marker.without_extras();
+                            if let Some(selector) = conflict {
+                                let Some(extra) = selector.extra() else {
+                                    continue;
+                                };
+                                marker = marker.and(
+                                    DependencyContext::Extra(extra)
+                                        .conflict_marker(selector.package(), &self.conflicts),
+                                );
+                            }
                             source_requirements.insert(Requirement {
-                                marker: dependency.marker.without_extras(),
+                                marker,
                                 ..dependency.into_owned()
                             });
                         }

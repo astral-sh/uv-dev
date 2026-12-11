@@ -36085,9 +36085,9 @@ fn lock_metadata_free_conditional_extra_index() -> Result<()> {
     Ok(())
 }
 
-/// A metadata-free lock should pass `--check` until the index marker excludes all
-/// supported Python versions. Lookahead requests `ax` and `cpu` together, so the
-/// empty `cpu` extra selects the index for `torch` in `ax`.
+/// Adding an `ax` selector to the `torch` source should leave the metadata-free lock
+/// valid because lookahead requests `ax` and `cpu` together. Restricting the original
+/// source to unsupported Python versions should invalidate the lock.
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_metadata_free_index_marker_with_requested_extras() -> Result<()> {
@@ -36125,6 +36125,17 @@ fn lock_metadata_free_index_marker_with_requested_extras() -> Result<()> {
     Resolved 2 packages in [TIME]
     ");
 
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--index-url")
+        .arg(default.index_url())
+        .args(["--check", "--offline", "--no-cache"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+
+    pyproject_toml
+        .write_str(&project.replace(r#"index = "cpu""#, r#"index = "cpu", extra = "ax""#))?;
     uv_snapshot!(context.filters(), context.lock()
         .arg("--index-url")
         .arg(default.index_url())
