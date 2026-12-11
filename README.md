@@ -6,21 +6,112 @@ Classification: bug
 
 ## Summary
 
-With `lock-without-metadata`, `uv lock --check` can reject an unchanged or freshly regenerated lock, or accept a stale lock after source declarations change. The lead example is a dependency locked to the second searchable index: that registry entry doesn't say whether a group pinned the package there or the first index didn't have it. If a removed pin changes which index a fresh resolution would select, accepting the old lock is incorrect. The report also covers conflicting extras, conditional and explicit index pins, and workspace lock reuse under `--no-sources`.
+With `lock-without-metadata`, uv 0.13.12 accepts a stale lock after a dependency-group pin to a later
+searchable index is removed. It also rejects a fresh, unchanged lock when a dependency group
+requests two compatible extras that both conflict with a third. Both behaviors were reproduced
+independently with local indexes; ordinary locks behaved as expected in the same fixtures.
 
-Nine open, stacked PRs address the cases individually. The issue collects their merge order and combined validation; astral-sh/uv#21163 is the merged preview implementation, not a fix for these cases.
-
-## Draft response
-
-With the preview enabled, `uv lock --check` should accept an unchanged lock and reject it when removing a pin would change the selected index. The later-searchable-index case is covered by astral-sh/uv#23712, separately from the explicit-index case in astral-sh/uv#23709. The nine fixes are still open. Let's use this issue to track merge order and combined validation, and keep implementation review on the individual PRs.
+This issue tracks the merge order and combined validation of nine follow-up PRs, which also cover
+conditional and explicit index pins and workspace lock reuse. astral-sh/uv#21163 is the merged
+preview implementation, not a fix for these follow-ups.
 
 ## Classification
 
-This is a correctness bug in preview lock freshness validation, not a request for new functionality. The PRs predate the issue and confirm individual cases, but none tracks the full set or the combined validation. The stack tip's own change is limited to dynamic workspace members. The closest earlier extra-validation fix covered a different declaration shape; the evidence does not show that fix regressed.
+This is a correctness bug in preview lock freshness validation: one check reuses a lock whose source
+no longer matches a clean resolution, and another attempts to re-resolve an unchanged lock. The
+ordinary-lock controls distinguish the two reproduced cases from ordinary lock behavior. This
+issue tracks the set of follow-ups, not a regression attributed to a specific release upgrade.
+
+## Reproduction
+
+**Outcome: reproducible.** Tested the installed uv 0.13.12 (`x86_64-unknown-linux-gnu`), on Linux
+x86_64 with CPython 3.12.3. Used separate temporary projects and caches, with synthetic pure-Python
+wheels served by a loopback HTTP server. No public packages, installed build backend, or GitHub
+changes were needed. The preview locks were confirmed to omit `package.metadata`.
+
+### Removed pin to a later searchable index
+
+Point `first` and `second` at local simple indexes on the same loopback server. Serve only
+`triage-demo==1.0` from `first` and only `triage-demo==2.0` from `second`. Use this manifest
+(`PORT` is the server's port):
+
+```toml
+[project]
+name = "triage-project"
+version = "0.1.0"
+requires-python = ">=3.12"
+
+[dependency-groups]
+dev = ["triage-demo"]
+
+[[tool.uv.index]]
+name = "first"
+url = "http://127.0.0.1:PORT/first/simple/"
+
+[[tool.uv.index]]
+name = "second"
+url = "http://127.0.0.1:PORT/second/simple/"
+default = true
+
+[tool.uv.sources]
+triage-demo = [{ index = "second", group = "dev" }]
+```
+
+1. Run `uv lock --preview-features lock-without-metadata`. The lock selects version 2.0 from
+   `second`. Run `uv lock --preview-features lock-without-metadata --check --offline --no-cache -v`;
+   the unchanged lock passes.
+2. Remove only `[tool.uv.sources]` and its entry, leaving the lock and both indexes in place.
+   Repeat the check. It unexpectedly exits 0, logs `Existing uv.lock satisfies workspace
+   requirements`, and leaves the lock unchanged.
+3. Remove `uv.lock` and run the initial lock command again, still without the source pin. The clean
+   resolution selects version 1.0 from `first`, and an offline, no-cache check of that new lock
+   passes. The original lock should not have been accepted as current.
+4. Generate an ordinary lock with the pin, then run the same check without the preview flag. It
+   passes before pin removal. After pin removal it exits 1: the verbose log reports that the `dev`
+   dependency group changed, and the ensuing resolution fails offline with an empty cache.
+
+### Unchanged lock with two compatible extras
+
+In a separate project with the same `[project]` fields, serve both `triage-demo` versions from a
+single loopback default index. Use these declarations instead of the source pin and index pair:
+
+```toml
+[project.optional-dependencies]
+first = ["triage-demo==1.0"]
+second = ["triage-demo==1.0"]
+third = ["triage-demo==2.0"]
+
+[dependency-groups]
+dev = ["triage-project[first,second]"]
+
+[tool.uv]
+conflicts = [
+    [{ extra = "first" }, { extra = "third" }],
+    [{ extra = "second" }, { extra = "third" }],
+]
+
+[[tool.uv.index]]
+name = "local"
+url = "http://127.0.0.1:PORT/simple/"
+default = true
+```
+
+1. Run `uv lock --preview-features lock-without-metadata`. It succeeds and resolves three packages.
+2. With no changes, run
+   `uv lock --preview-features lock-without-metadata --check --offline --no-cache -v`. It exits 1:
+   the verbose log reports that resolved dependencies differ for `triage-project[first]` and
+   `triage-project[second]`. It attempts a new resolution, which fails with no cached registry
+   packages. The check should reuse the unchanged lock without trying to resolve again.
+3. Remove the preview lock and repeat both commands without the preview flag. The ordinary lock
+   succeeds and the unchanged check exits 0, reusing the lock offline.
+
+These runs cover the reported cases tracked by astral-sh/uv#23712 and astral-sh/uv#23686. They do not
+verify the fixes on the stack or reproduce the other index and workspace cases.
 
 ## Related
 
-The open PRs are listed in dependency order, as confirmed by their base and head branches.
+The follow-up PRs are listed in the dependency order recorded by the report. Statuses are from the
+prior triage, not verified by the reproduction.
 
 - astral-sh/uv#23686 (open) — Checks two extras requested together by a group when they are compatible with each other but both conflict with a third extra; the old marker comparison can reject a valid lock.
 - astral-sh/uv#23635 (open) — Corrects fresh-lock rejection caused by a conflict marker on an index pin from a group that does not participate in the conflict, while retaining checks when sources differ.
@@ -33,14 +124,11 @@ The open PRs are listed in dependency order, as confirmed by their base and head
 - astral-sh/uv#23714 (open) — Retains declarations in eligible workspaces so an unchanged version bound on a dynamic member can be checked without an offline metadata build, while changes to the bound still trigger resolution.
 - astral-sh/uv#21163 (merged September 15, 2026) — Reimplemented locks that omit `package.metadata` and established offline, empty-cache freshness checking as a validation target. It explains the intended behavior but does not track this follow-up stack.
 
-## Supporting Evidence
+## Broader Validation (Reported)
 
-- The checkout's lock validator reconstructs requirements when declarations are missing. Its generic source matcher accepts a registry for an unpinned registry requirement; the selected registry alone cannot establish whether a group pin selected it. The stack changes lock validation and adds 29 named integration tests, including checks for `--no-sources`, `--no-sources-package`, narrowed pins, and workspace reuse.
 - The reporter counted 95 failures across 86 projects: 74 rejected unchanged locks, three rejected regenerated locks, and 18 accepted stale locks. They report that all 589 checks that passed in both lock modes on main continued to pass, that 80 additional passing runs covered 69 of the unchanged-lock cases, and that all 18 stale locks were detected. These are reported run results, not independently rerun here; the 35 runs that also exposed ordinary-lock problems are outside this preview-only tally.
 - The reporter also repeated historical-project, ecosystem, and forced-preview Rust-suite checks from astral-sh/uv#21163. They report that the stack did not lower the ecosystem lock or offline-check counts. One workspace-move test changed from an expected build error to a stale-lock diagnostic; the remaining Rust-suite failures were attributed to blocked downloads, failures on unmodified preview, or a test requiring preview off.
 
-## Search Scope
-
-Searched open and closed issues and open, closed, and merged PRs in astral-sh/uv. Literal searches covered `lock-without-metadata`, `lock --check`, `mismatched resolved dependencies`, compatible extras, conditional and explicit index pins, competing extra indexes, `--no-sources`, and dynamic workspace bounds. Broader searches covered offline re-resolution, conflict markers, registry precedence and fallbacks, lookahead, and dynamic metadata builds. Checked PR branches, regression diffs, comments, and historical fixes.
+## Earlier Reports and Fixes
 
 The earlier astral-sh/uv#22046 report and merged astral-sh/uv#21951 and astral-sh/uv#22055 address a conflicting group that lists the same requirement with and without an extra, not a group that activates multiple compatible extras or a removed index pin. The fixes in astral-sh/uv#23645 and astral-sh/uv#23637 concern index selection during fresh resolution, not reuse of an existing metadata-free lock. The cases in astral-sh/uv#23073 and astral-sh/uv#23109 concern internal specifier mismatches in locks with saved declarations. The other fresh-lock failures in astral-sh/uv#23561 and astral-sh/uv#23326 stem from conflict ordering and an omitted direct wheel, respectively. The report in astral-sh/uv#23298 concerns changes to an unrequested extra in ordinary locks and points users toward the preview; astral-sh/uv#23385 records the preview requirement without changing freshness validation.
