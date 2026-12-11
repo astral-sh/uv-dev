@@ -1893,15 +1893,24 @@ impl<'lock> ExpectedPackageDependencies<'lock> {
             return None;
         }
 
-        // An extra or group can select an index without participating in a conflict.
-        // Filter here because lowering must retain the selector for resolution. For example,
-        // if workspace projects `a` and `b` conflict, the resolver uses the `a[docs]` selector
-        // to exclude its private index when resolving `b`, even if no conflict mentions `docs`.
+        // A non-conflicting group needs no conflict marker when the project always
+        // uses the same source for this dependency. Keep the marker if another
+        // requirement could use a different index, e.g., after narrowing a pin
+        // to one platform or group.
         let source_conflict = match &requirement.source {
             RequirementSource::Registry { conflict, .. } => conflict.as_ref().filter(|item| {
-                self.lock
-                    .conflicts
-                    .contains(item.package(), item.kind().as_ref())
+                let Some(group) = item.group() else {
+                    return true;
+                };
+                if self.lock.conflicts.contains(item.package(), group) {
+                    return true;
+                }
+                self.declarations
+                    .iter()
+                    .chain(self.dependency_groups.values().flatten())
+                    .any(|other| {
+                        other.name == requirement.name && other.source != requirement.source
+                    })
             }),
             _ => None,
         };
