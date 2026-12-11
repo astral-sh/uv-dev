@@ -26,7 +26,7 @@ pub use uv_resolver_types::{Flexibility, Options, OptionsBuilder};
 pub use version_map::VersionMap;
 pub use yanks::AllowedYanks;
 
-use uv_resolver_types::{graph_ops, universal_marker};
+use uv_resolver_types::{graph_ops, marker, universal_marker};
 
 /// A custom `HashSet` using `hashbrown`.
 ///
@@ -46,7 +46,6 @@ mod fork_indexes;
 mod fork_urls;
 mod known_platform;
 mod manifest;
-mod marker;
 mod pins;
 mod preferences;
 mod prerelease;

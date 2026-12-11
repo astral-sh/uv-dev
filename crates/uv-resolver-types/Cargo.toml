@@ -31,7 +31,9 @@ indexmap = { workspace = true }
 petgraph = { workspace = true }
 reqwest = { workspace = true }
 rustc-hash = { workspace = true }
+smallvec = { workspace = true }
 thiserror = { workspace = true }
+version-ranges = { workspace = true }
 
 [dev-dependencies]
 test-case = { workspace = true }

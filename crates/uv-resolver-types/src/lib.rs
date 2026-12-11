@@ -2,6 +2,7 @@
 
 mod distribution;
 pub mod graph_ops;
+pub mod marker;
 mod metadata;
 mod options;
 mod output;

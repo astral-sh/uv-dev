@@ -7888,10 +7888,12 @@ dependencies = [
 name = "uv-resolver-types"
 version = "0.0.106"
 dependencies = [
+ "astral-version-ranges",
  "indexmap",
  "petgraph",
  "reqwest",
  "rustc-hash",
+ "smallvec",
  "test-case",
  "thiserror",
  "uv-configuration",
