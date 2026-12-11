@@ -35977,6 +35977,55 @@ fn lock_metadata_free_registry_and_path() -> Result<()> {
     Ok(())
 }
 
+/// `--no-sources` removes the pin that makes the explicit CPU index eligible
+/// for torch, so `uv lock --check` must reject the locked CPU build.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_metadata_free_disabled_explicit_index_pin() -> Result<()> {
+    let default = PackseServer::from_inline_toml(r#"[packages.torch.versions."1.0.0"]"#)?;
+    let cpu = PackseServer::from_inline_toml(r#"[packages.torch.versions."1.0.0+cpu"]"#)?;
+
+    let context =
+        uv_test::test_context!("3.13").with_env(EnvVars::UV_DEFAULT_INDEX, default.index_url());
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.13"
+        dependencies = ["torch"]
+
+        [tool.uv]
+        preview-features = ["lock-without-metadata"]
+
+        [tool.uv.sources]
+        torch = {{ index = "cpu" }}
+
+        [[tool.uv.index]]
+        name = "cpu"
+        url = "{}"
+        explicit = true
+    "#, cpu.index_url()})?;
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock().args(["--no-sources", "--check"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Resolved dependencies for `project==0.1.0` differ; removed: torch==1.0.0+cpu
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+
+    Ok(())
+}
+
 /// A group index that only applies outside `requires-python` must not pin the base dependency.
 #[cfg(feature = "test-universal")]
 #[test]
