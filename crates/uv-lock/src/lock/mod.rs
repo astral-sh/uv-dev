@@ -1695,8 +1695,8 @@ struct DependencySources<'lock> {
 struct DependencyIndexes {
     implicit: Option<FxHashSet<Source>>,
     no_sources: NoSources,
-    /// An empty entry records a pin when we don't need conflict markers to
-    /// distinguish locked registries.
+    /// An empty entry means a pin may apply but there are no conflict
+    /// markers to check for this package.
     pins: FxHashMap<PackageName, Vec<ScopedIndexPin>>,
     /// Lookahead can follow direct dependencies, including archives, to projects
     /// that pin other packages. If a marker keeps a dependency or a requested
@@ -5467,7 +5467,12 @@ impl Lock {
                 index, conflict, ..
             } = &requirement.source
             {
-                if index.is_none() {
+                // Git metadata retains the original index pin even if sources
+                // are now disabled for the dependency.
+                if index.is_none()
+                    || (matches!(package.id.source, Source::Git(..))
+                        && indexes.no_sources.for_package(&requirement.name))
+                {
                     continue;
                 }
                 let requirement_marker = self.requires_python.simplify_markers(requirement_marker);
@@ -6196,6 +6201,27 @@ impl Lock {
                 )
                 .await?
             {
+                // A backend can expand recursive extras before uv applies source
+                // markers, hiding a pin from the static requirements. Record a
+                // possible pin for each included dependency with sources enabled
+                // so the offline check can reuse its locked registry.
+                if metadata.dynamic {
+                    let included_extras = metadata
+                        .requires_dist
+                        .iter()
+                        .filter(|requirement| requirement.name == package.id.name)
+                        .flat_map(|requirement| &requirement.extras)
+                        .collect::<FxHashSet<_>>();
+                    for requirement in &metadata.requires_dist {
+                        if !included_extras.is_empty()
+                            && let Some(extra) = requirement.marker.top_level_extra_name()
+                            && included_extras.contains(extra.as_ref())
+                            && !indexes.no_sources.for_package(&requirement.name)
+                        {
+                            indexes.pins.entry(requirement.name.clone()).or_default();
+                        }
+                    }
+                }
                 (
                     version.or_else(|| package.id.version.clone()),
                     metadata.requires_dist,

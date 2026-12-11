@@ -36036,11 +36036,12 @@ fn lock_metadata_free_disabled_explicit_index_pin() -> Result<()> {
     Ok(())
 }
 
-/// `uv lock --check` must accept an index pin that lookahead found in a Git
-/// project even when the project's Python marker keeps it out of the lock.
+/// The offline check must accept the pin that lookahead found for torch even
+/// when a Python marker excludes its Git provider from the lock. When the lock
+/// includes the provider, `--no-sources-package torch` must invalidate the pin.
 #[cfg(all(feature = "test-universal", feature = "test-git"))]
 #[test]
-fn lock_metadata_free_git_index_outside_requires_python() -> Result<()> {
+fn lock_metadata_free_git_index_provider() -> Result<()> {
     let default = PackseServer::empty();
     let context =
         uv_test::test_context!("3.13").with_env(EnvVars::UV_DEFAULT_INDEX, default.index_url());
@@ -36090,10 +36091,8 @@ fn lock_metadata_free_git_index_outside_requires_python() -> Result<()> {
 
     let repository_url = SafeUrl::from_directory_path(repository.path())
         .map_err(|()| anyhow!("failed to convert repository path to file URL"))?;
-    context
-        .temp_dir
-        .child("pyproject.toml")
-        .write_str(&formatdoc! {r#"
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    let project = formatdoc! {r#"
         [project]
         name = "project"
         version = "0.1.0"
@@ -36107,7 +36106,8 @@ fn lock_metadata_free_git_index_outside_requires_python() -> Result<()> {
         provider = {{ git = "{repository_url}" }}
 
         {index}
-    "#})?;
+    "#};
+    pyproject_toml.write_str(&project)?;
 
     uv_snapshot!(context.filters(), context.lock(), @"
     exit_code: 0 (success)
@@ -36119,6 +36119,23 @@ fn lock_metadata_free_git_index_outside_requires_python() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 2 packages in [TIME]
+    ");
+
+    // Include the Git project in the lock so the check reads its retained metadata.
+    let public = PackseServer::from_inline_toml(r#"[packages.torch.versions."1.0.0"]"#)?;
+    let context = context.with_env(EnvVars::UV_DEFAULT_INDEX, public.index_url());
+    pyproject_toml.write_str(&project.replace(" ; python_version < '3.13'", ""))?;
+    context.lock().assert().success();
+
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--no-sources-package", "torch", "--check"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Resolved dependencies for `project==0.1.0` differ; removed: torch==1.0.0+cpu
+
+    hint: To update the lockfile, run `uv lock`.
     ");
 
     Ok(())
@@ -36418,6 +36435,80 @@ fn lock_metadata_free_index_from_excluded_extra_with_conflict() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 4 packages in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// Hatchling expands `all` to include six before uv applies the source marker.
+/// The pin applies to `all` even though the static declaration only lists
+/// six under `async`, so an offline check must accept the explicit index.
+/// Disabling sources for six must still invalidate the pin.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_metadata_free_index_from_recursive_extra() -> Result<()> {
+    let context = uv_test::test_context!("3.13").with_exclude_newer("2025-01-01T00:00:00Z");
+    let index = PackseServer::from_inline_toml(r#"[packages.six.versions."1.17.0"]"#)?;
+    context
+        .temp_dir
+        .child("src/project/__init__.py")
+        .write_str("__version__ = '1.0.0'")?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        dynamic = ["version"]
+        requires-python = ">=3.13"
+
+        [project.optional-dependencies]
+        all = ["project[async]"]
+        async = ["six"]
+
+        [dependency-groups]
+        dev = ["project[all]"]
+
+        [tool.uv]
+        preview-features = ["lock-without-metadata"]
+
+        [tool.uv.sources]
+        six = {{ index = "private", marker = "extra != 'async'" }}
+
+        [[tool.uv.index]]
+        name = "private"
+        url = "{}"
+        explicit = true
+
+        [build-system]
+        requires = ["hatchling"]
+        build-backend = "hatchling.build"
+
+        [tool.hatch.version]
+        path = "src/project/__init__.py"
+    "#, index.index_url()})?;
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock().args(["--check", "--offline", "--no-cache"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--no-sources-package", "six", "--check"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Resolved dependencies for `project` differ; removed: six==1.17.0
+
+    hint: To update the lockfile, run `uv lock`.
     ");
 
     Ok(())
