@@ -6202,9 +6202,9 @@ impl Lock {
                 .await?
             {
                 // A backend can expand recursive extras before uv applies source
-                // markers, hiding a pin from the static requirements. Record a
-                // possible pin for each included dependency with sources enabled
-                // so the offline check can reuse its locked registry.
+                // markers, hiding a pin from the static requirements. Record possible
+                // pins so the offline check can reuse the locked registry.
+                // `for_dependency_extra` excludes dependencies already active in production.
                 if metadata.dynamic {
                     let included_extras = metadata
                         .requires_dist
@@ -6213,10 +6213,11 @@ impl Lock {
                         .flat_map(|requirement| &requirement.extras)
                         .collect::<FxHashSet<_>>();
                     for requirement in &metadata.requires_dist {
-                        if !included_extras.is_empty()
-                            && let Some(extra) = requirement.marker.top_level_extra_name()
-                            && included_extras.contains(extra.as_ref())
-                            && !indexes.no_sources.for_package(&requirement.name)
+                        if !indexes.no_sources.for_package(&requirement.name)
+                            && included_extras.iter().any(|extra| {
+                                let marker = requirement.marker.for_dependency_extra(Some(extra));
+                                !marker.is_false()
+                            })
                         {
                             indexes.pins.entry(requirement.name.clone()).or_default();
                         }

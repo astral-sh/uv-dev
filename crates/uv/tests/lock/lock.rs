@@ -36037,8 +36037,8 @@ fn lock_metadata_free_disabled_explicit_index_pin() -> Result<()> {
 }
 
 /// The offline check must accept the pin that lookahead found for torch even
-/// when a Python marker excludes its Git provider from the lock. When the lock
-/// includes the provider, `--no-sources-package torch` must invalidate the pin.
+/// when a Python marker excludes its Git provider from the lock. When both
+/// projects pin torch, `--no-sources-package torch` must invalidate both pins.
 #[cfg(all(feature = "test-universal", feature = "test-git"))]
 #[test]
 fn lock_metadata_free_git_index_provider() -> Result<()> {
@@ -36121,10 +36121,15 @@ fn lock_metadata_free_git_index_provider() -> Result<()> {
     Resolved 2 packages in [TIME]
     ");
 
-    // Include the Git project in the lock so the check reads its retained metadata.
+    // Include the Git project in the lock so its retained pin can mask a disabled root pin.
     let public = PackseServer::from_inline_toml(r#"[packages.torch.versions."1.0.0"]"#)?;
     let context = context.with_env(EnvVars::UV_DEFAULT_INDEX, public.index_url());
-    pyproject_toml.write_str(&project.replace(" ; python_version < '3.13'", ""))?;
+    let project = project.replace(" ; python_version < '3.13'", "");
+    pyproject_toml.write_str(&formatdoc! {r#"
+        {project}
+        [tool.uv.sources.torch]
+        index = "cpu"
+    "#})?;
     context.lock().assert().success();
 
     uv_snapshot!(context.filters(), context.lock()
@@ -36441,9 +36446,9 @@ fn lock_metadata_free_index_from_excluded_extra_with_conflict() -> Result<()> {
 }
 
 /// Hatchling expands `all` to include six before uv applies the source marker.
-/// The pin applies to `all` even though the static declaration only lists
-/// six under `async`, so an offline check must accept the explicit index.
-/// Disabling sources for six must still invalidate the pin.
+/// On Linux, `async` includes six even though its dependency marker also mentions `a`.
+/// The offline check must accept the pin that applies to `all` but excludes
+/// `async`, unless sources are disabled for six.
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_metadata_free_index_from_recursive_extra() -> Result<()> {
@@ -36463,13 +36468,15 @@ fn lock_metadata_free_index_from_recursive_extra() -> Result<()> {
         requires-python = ">=3.13"
 
         [project.optional-dependencies]
+        a = []
         all = ["project[async]"]
-        async = ["six"]
+        async = ["six ; sys_platform == 'linux' or extra == 'a'"]
 
         [dependency-groups]
         dev = ["project[all]"]
 
         [tool.uv]
+        environments = ["sys_platform == 'linux'"]
         preview-features = ["lock-without-metadata"]
 
         [tool.uv.sources]
