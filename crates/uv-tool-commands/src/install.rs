@@ -499,6 +499,7 @@ pub async fn install(
             Ok(Some(receipt)) => (Some(receipt), false),
             Err(_) => {
                 // If the tool is not installed properly, remove the environment and continue.
+                uv_virtualenv::validate_venv(&tool_dir, None)?;
                 match installed_tools.remove_environment(package_name) {
                     Ok(()) => {
                         warn_user!(
