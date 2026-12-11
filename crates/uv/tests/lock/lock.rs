@@ -24494,15 +24494,14 @@ fn lock_writes_without_package_metadata() -> Result<()> {
 }
 
 /// A group can request two compatible self-extras that each conflict with a third.
+/// Widening another group's request for the third extra must invalidate the lock.
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_without_metadata_group_requests_compatible_extras() -> Result<()> {
     let context = uv_test::test_context!("3.12");
     let server = PackseServer::new("extras/lock-without-metadata.toml");
-    context
-        .temp_dir
-        .child("pyproject.toml")
-        .write_str(indoc! {r#"
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    let pyproject = indoc! {r#"
         [project]
         name = "project"
         version = "0.1.0"
@@ -24510,18 +24509,20 @@ fn lock_without_metadata_group_requests_compatible_extras() -> Result<()> {
 
         [project.optional-dependencies]
         dask = ["six"]
-        cudf = ["sniffio"]
+        cudf = ["sniffio ; sys_platform == 'linux'"]
         pandas = ["idna"]
 
         [dependency-groups]
         typing = ["project[dask,pandas]"]
+        gpu = ["project", "project[cudf] ; sys_platform == 'linux'"]
 
         [tool.uv]
         conflicts = [
             [{ extra = "cudf" }, { extra = "pandas" }],
             [{ extra = "cudf" }, { extra = "dask" }],
         ]
-        "#})?;
+        "#};
+    pyproject_toml.write_str(pyproject)?;
 
     uv_snapshot!(context.filters(), context.lock()
         .arg("--preview-features")
@@ -24544,6 +24545,25 @@ fn lock_without_metadata_group_requests_compatible_extras() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 4 packages in [TIME]
+    ");
+
+    // Outside Linux, `cudf` adds no dependencies but still conflicts with `dask` and `pandas`.
+    pyproject_toml.write_str(
+        &pyproject.replace("project[cudf] ; sys_platform == 'linux'", "project[cudf]"),
+    )?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--preview-features")
+        .arg("lock-without-metadata")
+        .arg("--check")
+        .arg("--index-url")
+        .arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Resolved dependencies for `project==0.1.0` differ; changed: project[cudf]==0.1.0
+
+    hint: To update the lockfile, run `uv lock`.
     ");
 
     Ok(())

@@ -2162,12 +2162,15 @@ impl<'lock> ExpectedPackageDependencies<'lock> {
     /// Return the worlds in which an incoming extra edge has an observable selection.
     fn selected_extra_payload_marker(
         &self,
+        context: DependencyContext<'_>,
         package_id: &PackageId,
         extras: &BTreeSet<ExtraName>,
         activation: UniversalMarker,
         environment: MarkerTree,
     ) -> MarkerTree {
-        if extras.is_empty() {
+        // A group can activate conflicting extras even on platforms where they add no
+        // dependencies, so compare the group's extra requests in every environment.
+        if extras.is_empty() || matches!(context, DependencyContext::Group(_)) {
             return MarkerTree::TRUE;
         }
 
@@ -2412,6 +2415,7 @@ impl<'lock> ExpectedPackageDependencies<'lock> {
             let has_source_forks =
                 Lock::has_source_forks(self.lock.packages_for_name(&generated_id.name));
             let payload_marker = self.selected_extra_payload_marker(
+                context,
                 generated_id,
                 generated_extras,
                 activation,
