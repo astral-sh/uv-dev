@@ -414,6 +414,42 @@ async fn find_links_mixed_error() {
     ");
 }
 
+/// If the branch fetch fails, a missing tag cannot rule out a matching branch.
+#[cfg(all(feature = "test-python", feature = "test-git"))]
+#[tokio::test]
+async fn git_fetch_unavailable_branch() {
+    let context = uv_test::test_context!("3.12")
+        .with_filter(("`.*/git(.exe)? fetch .*`", "`git fetch [...]`"))
+        .with_filter(("exit status", "exit code"))
+        .with_filter(("/db/[0-9a-f]+", "/db/[HASH]"));
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(StatusCode::SERVICE_UNAVAILABLE))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(StatusCode::OK))
+        .expect(1..)
+        .mount(&server)
+        .await;
+
+    uv_snapshot!(context.filters(), context
+        .pip_install()
+        .arg(format!("demo @ git+{}/demo.git@stable", server.uri())), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to download and build `demo @ git+http://[LOCALHOST]/demo.git@stable`
+      cause: Git operation failed
+      cause: failed to clone into: [CACHE_DIR]/git-[VERSION]/db/[HASH]
+      cause: failed to fetch branch or tag `stable`
+      cause: process didn't exit successfully: `git fetch [...]` (exit code: 128)
+             --- stderr
+             fatal: unable to access 'http://[LOCALHOST]/demo.git/': The requested URL returned error: 503
+    ");
+}
+
 /// Check that a missing direct package URL is classified as a user error.
 #[tokio::test]
 async fn direct_url_http_404() {

@@ -677,35 +677,22 @@ fn fetch(repo: &GitRepository, remote_url: &SafeUrl, reference: &GitReference) -
     let result = match refspec_strategy {
         RefspecStrategy::All => fetch_with_cli(repo, remote_url, refspecs.as_slice(), tags),
         RefspecStrategy::First => {
-            // Try each refspec
-            let mut errors = refspecs
-                .iter()
-                .map_while(|refspec| {
-                    let fetch_result =
-                        fetch_with_cli(repo, remote_url, std::slice::from_ref(refspec), tags);
-
-                    // Stop after the first success and log failures
-                    match fetch_result {
-                        Err(ref err) => {
-                            debug!("Failed to fetch refspec `{refspec}`: {err}");
-                            Some(fetch_result)
-                        }
-                        Ok(()) => None,
-                    }
-                })
-                .collect::<Vec<_>>();
-
-            if errors.len() == refspecs.len() {
-                if let Some(result) = errors.pop() {
-                    // Use the last error for the message
-                    result
-                } else {
-                    // Can only occur if there were no refspecs to fetch
-                    Ok(())
-                }
-            } else {
-                Ok(())
+            let mut errors = Vec::new();
+            for refspec in &refspecs {
+                let Err(error) =
+                    fetch_with_cli(repo, remote_url, std::slice::from_ref(refspec), tags)
+                else {
+                    return Ok(());
+                };
+                debug!("Failed to fetch refspec `{refspec}`: {error}");
+                errors.push(error);
             }
+
+            // A missing tag does not rule out a branch we couldn't fetch.
+            errors
+                .into_iter()
+                .max_by_key(anyhow::Error::is::<GitFetchFailure>)
+                .map_or(Ok(()), Err)
         }
     };
     match reference {
@@ -754,6 +741,8 @@ fn fetch_with_cli(
 ) -> Result<()> {
     let settings = repo.settings;
     let mut cmd = fetch_command(settings)?;
+    // Use the C locale so Git's diagnostics match the English text parsed below.
+    cmd.env(EnvVars::LC_ALL, "C");
     cmd.arg("fetch");
     if tags {
         cmd.arg("--tags");
@@ -768,14 +757,20 @@ fn fetch_with_cli(
     // The required `on...line` callbacks currently do nothing.
     // The output appears to be included in error messages by default.
     cmd.exec_with_output()
-        .map_err(|err| git_fetch_error(err, url, settings))?;
+        .map_err(|err| git_fetch_error(err, url, settings, refspecs))?;
     Ok(())
 }
+
+/// A fetch failure that Git did not identify as a user error.
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+pub(super) struct GitFetchFailure(anyhow::Error);
 
 fn git_fetch_error(
     error: anyhow::Error,
     url: &SafeUrl,
     settings: GitHttpSettings,
+    refspecs: &[String],
 ) -> anyhow::Error {
     if settings.offline {
         let message = error.to_string();
@@ -783,7 +778,61 @@ fn git_fetch_error(
             return GitError::TransportNotAllowed.into();
         }
     }
-    redact_git_error(error, url)
+    let error = redact_git_error(error, url);
+    if let Some(stderr) = fatal_stderr(&error)
+        && stderr
+            .lines()
+            .any(|line| is_rejected_fetch(line) || is_missing_ref(line, refspecs))
+    {
+        return error;
+    }
+    GitFetchFailure(error).into()
+}
+
+/// Git uses exit status 128 for both user errors and transport failures.
+fn fatal_stderr(error: &anyhow::Error) -> Option<&str> {
+    let process = error.downcast_ref::<ProcessError>()?;
+    if process.code != Some(128) {
+        return None;
+    }
+    str::from_utf8(process.stderr.as_deref()?).ok()
+}
+
+/// Recognize invalid refspecs and explicit authentication failures.
+fn is_rejected_fetch(line: &str) -> bool {
+    if line.starts_with("fatal: invalid refspec '")
+        || line == "fatal: Authentication failed"
+        || line.starts_with("fatal: Authentication failed for '")
+    {
+        return true;
+    }
+    if line.starts_with("fatal: could not read Username for '")
+        || line.starts_with("fatal: could not read Password for '")
+    {
+        return line.ends_with("': terminal prompts disabled");
+    }
+
+    // OpenSSH lists the rejected authentication methods. Git's subsequent
+    // "Could not read from remote repository" also occurs on connection failures.
+    let Some((remote, methods)) = line.split_once(": Permission denied (") else {
+        return false;
+    };
+    remote.contains('@') && !remote.contains(' ') && methods.ends_with(").")
+}
+
+/// Only recognize a missing ref when Git identifies the one we tried to fetch.
+fn is_missing_ref(line: &str, refspecs: &[String]) -> bool {
+    let Some(missing) = line
+        .strip_prefix("fatal: couldn't find remote ref ")
+        .or_else(|| line.strip_prefix("fatal: remote error: upload-pack: not our ref "))
+    else {
+        return false;
+    };
+    refspecs.iter().any(|spec| {
+        spec.strip_prefix('+')
+            .and_then(|spec| spec.split_once(':'))
+            .is_some_and(|(source, _)| source == missing)
+    })
 }
 
 /// A global cache of the `git lfs` command.
@@ -866,6 +915,8 @@ mod tests {
     use indoc::indoc;
     use test_case::test_case;
 
+    use crate::GitResolverError;
+
     use super::*;
 
     #[test]
@@ -889,6 +940,38 @@ mod tests {
             submodule_update_config(&url),
             vec!["remote.origin.url=ssh://git@example.com/org/repo.git".to_string()]
         );
+    }
+
+    #[test_case("fatal: couldn't find remote ref refs/heads/main", true; "requested ref")]
+    #[test_case("fatal: couldn't find remote ref refs/heads/other", false; "unrelated ref")]
+    #[test_case("remote: fatal: couldn't find remote ref refs/heads/main", false; "remote output")]
+    #[test_case("fatal: Authentication failed", true; "authentication")]
+    #[test_case("fatal: could not read Password for 'https://git@example.com': terminal prompts disabled", true; "missing password")]
+    #[test_case("git@example.com: Permission denied (publickey,password).", true; "ssh authentication")]
+    #[test_case("fatal: Could not read from remote repository.", false; "unspecified ssh failure")]
+    #[test_case("remote: git@example.com: Permission denied (publickey).", false; "remote ssh output")]
+    fn classify_git_fetch(stderr: &str, is_user_failure: bool) -> Result<()> {
+        let url = SafeUrl::parse("https://git:secret-token@example.com/org/repo.git")?;
+        let error = ProcessError::new_raw(
+            &format!("git fetch '{}'", url.as_str()),
+            Some(128),
+            "exit status: 128",
+            None,
+            Some(stderr.as_bytes()),
+        );
+        let error = git_fetch_error(
+            error.into(),
+            &url,
+            GitHttpSettings::default(),
+            &["+refs/heads/main:refs/remotes/origin/main".to_string()],
+        );
+
+        assert!(!error.to_string().contains("secret-token"));
+        assert_eq!(
+            GitResolverError::Git(error.context("fetch")).is_user_failure(),
+            is_user_failure
+        );
+        Ok(())
     }
 
     #[test]

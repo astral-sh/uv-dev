@@ -3649,6 +3649,28 @@ fn update_ref_git_public_https() {
     context.assert_installed("uv_public_pypackage", "0.1.0");
 }
 
+/// Git rejects the malformed refspec before contacting the remote.
+#[test]
+#[cfg(feature = "test-git")]
+fn install_git_invalid_refspec() {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION)
+        .with_filter(("`.*/git(.exe)? fetch .*`", "`git fetch [...]`"))
+        .with_filter(("exit status", "exit code"));
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("demo @ git+https://example.invalid/demo.git@refs/heads/bad..ref"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to download and build `demo @ git+https://example.invalid/demo.git@refs/heads/bad..ref`
+      cause: Git operation failed
+      cause: failed to clone into: [CACHE_DIR]/git-[VERSION]/db/3855e0410c066e26
+      cause: failed to fetch ref `refs/heads/bad..ref`
+      cause: process didn't exit successfully: `git fetch [...]` (exit code: 128)
+             --- stderr
+             fatal: invalid refspec '+refs/heads/bad..ref:refs/heads/bad..ref'
+    ");
+}
+
 /// Install a package from a public GitHub repository at a ref that does not exist
 #[test]
 #[cfg(feature = "test-git")]
