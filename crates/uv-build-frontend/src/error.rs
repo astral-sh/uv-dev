@@ -70,8 +70,8 @@ impl IsBuildBackendError for Error {
             | Self::MissingHeader(_)
             | Self::BuildScriptPath(_)
             | Self::CyclicBuildDependency(_)
-            | Self::UnmatchedRuntime(..)
-            | Self::Lowering(_) => true,
+            | Self::UnmatchedRuntime(..) => true,
+            Self::Lowering(error) => error.is_user_failure(),
             Self::RequirementsResolve(_, error) | Self::RequirementsInstall(_, error) => {
                 error.is_user_failure()
             }
@@ -465,12 +465,14 @@ impl Error {
 #[cfg(test)]
 mod test {
     use std::assert_matches;
+    use std::io;
 
     use crate::{Error, PythonRunnerOutput};
     use indoc::indoc;
     use std::process::ExitStatus;
     use std::str::FromStr;
     use uv_configuration::BuildOutput;
+    use uv_distribution_types::IsBuildBackendError;
     use uv_errors::{ErrorWithHints, Hinted};
     use uv_normalize::PackageName;
     use uv_pep440::Version;
@@ -673,5 +675,13 @@ mod test {
 
         hint: `distutils` was removed from the standard library in Python 3.12. Consider adding a constraint (like `pygraphviz >1.11`) to avoid building a version of `pygraphviz` that depends on `distutils`.
         ");
+    }
+
+    #[test]
+    fn build_requirement_workspace_io_error() {
+        let error = Error::Lowering(uv_distribution::MetadataError::Workspace(
+            io::Error::from(io::ErrorKind::PermissionDenied).into(),
+        ));
+        assert!(!error.is_user_failure());
     }
 }

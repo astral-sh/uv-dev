@@ -279,6 +279,37 @@ fn has_intermediate_pyproject(workspace_root: &Path, project_dir: &Path) -> bool
 #[derive(Debug, Clone)]
 pub struct WorkspaceError(Arc<WorkspaceErrorKind>);
 
+impl WorkspaceError {
+    /// Whether the workspace is missing or invalid.
+    pub fn is_user_failure(&self) -> bool {
+        match self.as_ref() {
+            WorkspaceErrorKind::MissingPyprojectToml
+            | WorkspaceErrorKind::MissingPyprojectTomlMember(..)
+            | WorkspaceErrorKind::PyprojectTomlIsDirectory(_)
+            | WorkspaceErrorKind::MissingProject(_)
+            | WorkspaceErrorKind::MissingWorkspace(_)
+            | WorkspaceErrorKind::NonWorkspace(_)
+            | WorkspaceErrorKind::NestedWorkspace(_)
+            | WorkspaceErrorKind::NoSuchMember(..)
+            | WorkspaceErrorKind::DuplicatePackage { .. }
+            | WorkspaceErrorKind::DynamicNotAllowed(_)
+            | WorkspaceErrorKind::EditableConflict(_)
+            | WorkspaceErrorKind::Pattern(..)
+            | WorkspaceErrorKind::Toml(..)
+            | WorkspaceErrorKind::Conflicts(_) => true,
+            // Reading a non-UTF-8 `pyproject.toml` yields `InvalidData`.
+            WorkspaceErrorKind::Io(error) => matches!(
+                error.kind(),
+                std::io::ErrorKind::InvalidData
+                    | std::io::ErrorKind::IsADirectory
+                    | std::io::ErrorKind::NotADirectory
+                    | std::io::ErrorKind::NotFound
+            ),
+            WorkspaceErrorKind::GlobWalk(..) | WorkspaceErrorKind::Normalize(_) => false,
+        }
+    }
+}
+
 impl AsRef<WorkspaceErrorKind> for WorkspaceError {
     fn as_ref(&self) -> &WorkspaceErrorKind {
         &self.0
@@ -324,6 +355,8 @@ pub enum WorkspaceErrorKind {
     MissingPyprojectToml,
     #[error("Workspace member `{}` is missing a `pyproject.toml` (matches: `{}`)", _0.simplified_display(), _1)]
     MissingPyprojectTomlMember(PathBuf, String),
+    #[error("Expected a file at `{}`, but found a directory", _0.simplified_display())]
+    PyprojectTomlIsDirectory(PathBuf),
     #[error("No `project` table found in: {}", _0.simplified_display())]
     MissingProject(PathBuf),
     #[error("No workspace found for: {}", _0.simplified_display())]
@@ -1406,6 +1439,14 @@ impl Workspace {
                                     member_glob.to_string(),
                                 ),
                             ));
+                        }
+
+                        // Windows can report `PermissionDenied` when reading a directory.
+                        if pyproject_path.is_dir() {
+                            return Err(WorkspaceErrorKind::PyprojectTomlIsDirectory(
+                                pyproject_path,
+                            )
+                            .into());
                         }
 
                         return Err(err.into());
