@@ -960,8 +960,12 @@ impl<'a> LockedDependencyBuilder<'a> {
                 if let Source::Registry(_) = dependency.id.source
                     && let RequirementSource::Registry { index: None, .. } = requirement.source
                 {
-                    source_marker = source_marker
-                        .and(expected.source_requirements.indexes.marker(&dependency.id));
+                    source_marker = source_marker.and(
+                        expected
+                            .source_requirements
+                            .indexes
+                            .marker(&dependency.id, expected.workspace_root)?,
+                    );
                 }
                 if selected_conflict.is_none()
                     && matches!(dependency.id.source, Source::Registry(..))
@@ -1691,7 +1695,7 @@ struct DependencySources<'lock> {
 struct DependencyIndexes {
     /// With no configured sources, uv permits reuse of previously locked registries.
     implicit: Option<FxHashSet<Source>>,
-    pins: FxHashMap<PackageName, FxHashMap<Source, MarkerTree>>,
+    pins: FxHashMap<PackageName, FxHashMap<IndexUrl, MarkerTree>>,
 }
 
 impl DependencyIndexes {
@@ -1718,9 +1722,10 @@ impl DependencyIndexes {
             else {
                 continue;
             };
-            let source = Source::from_index_url(&index.url, root)?;
             let sources = pins.entry(requirement.name.clone()).or_default();
-            let marker = sources.entry(source).or_insert(MarkerTree::FALSE);
+            let marker = sources
+                .entry(index.url.clone())
+                .or_insert(MarkerTree::FALSE);
             *marker = marker.or(requirement.marker);
         }
         Ok(Self { implicit, pins })
@@ -1732,12 +1737,12 @@ impl DependencyIndexes {
     /// requirement on the same package, including those that omit the index. Exclude
     /// environments where a pin selects a different index. Where no pin applies, only
     /// implicit indexes are eligible.
-    fn marker(&self, package: &PackageId) -> MarkerTree {
+    fn marker(&self, package: &PackageId, root: &Path) -> Result<MarkerTree, LockError> {
         let mut selected = MarkerTree::FALSE;
         let mut competing = MarkerTree::FALSE;
-        for (source, marker) in self.pins.get(&package.name).into_iter().flatten() {
-            if *source == package.source {
-                selected = *marker;
+        for (index, marker) in self.pins.get(&package.name).into_iter().flatten() {
+            if package.source.matches_index(index, root)? {
+                selected = selected.or(*marker);
             } else {
                 competing = competing.or(*marker);
             }
@@ -1748,9 +1753,9 @@ impl DependencyIndexes {
             .as_ref()
             .is_none_or(|indexes| indexes.contains(&package.source))
         {
-            competing.negate()
+            Ok(competing.negate())
         } else {
-            selected.and(competing.negate())
+            Ok(selected.and(competing.negate()))
         }
     }
 }
@@ -8600,6 +8605,20 @@ impl Source {
         )
     }
 
+    fn matches_index(&self, index: &IndexUrl, root: &Path) -> Result<bool, LockError> {
+        if let (Self::Registry(RegistrySource::Path(actual)), IndexUrl::Path(expected)) =
+            (self, index)
+        {
+            let expected = expected
+                .to_file_path()
+                .map_err(|()| LockErrorKind::UrlToPath {
+                    url: expected.to_url().into_url(),
+                })?;
+            return Ok(normalize_path(root.join(actual)) == normalize_path(expected));
+        }
+        Ok(Self::from_index_url(index, root)? == *self)
+    }
+
     /// Return whether this locked source exactly matches a refreshed declaration.
     fn satisfies_requirement_source(
         &self,
@@ -8609,29 +8628,11 @@ impl Source {
         let result = match (self, requirement) {
             (Self::Registry(_), RequirementSource::Registry { index: None, .. }) => true,
             (
-                Self::Registry(RegistrySource::Path(actual)),
-                RequirementSource::Registry {
-                    index:
-                        Some(IndexMetadata {
-                            url: IndexUrl::Path(expected),
-                            ..
-                        }),
-                    ..
-                },
-            ) => {
-                let expected = expected
-                    .to_file_path()
-                    .map_err(|()| LockErrorKind::UrlToPath {
-                        url: expected.to_url().into_url(),
-                    })?;
-                normalize_path(root.join(actual)).as_ref() == normalize_path(expected).as_ref()
-            }
-            (
                 Self::Registry(_),
                 RequirementSource::Registry {
                     index: Some(index), ..
                 },
-            ) => Self::from_index_url(&index.url, root)? == *self,
+            ) => self.matches_index(&index.url, root)?,
             (
                 Self::Direct(url, source),
                 RequirementSource::Url {

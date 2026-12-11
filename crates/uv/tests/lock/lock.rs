@@ -26288,6 +26288,66 @@ fn lock_regenerates_scoped_workspace_overrides() -> Result<()> {
     Ok(())
 }
 
+/// `uv lock --check` should accept a fresh metadata-free lock when a constraint pins
+/// a package to an absolute index path and a child requires it without specifying an index.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_metadata_free_absolute_index_constraint() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let links = context.workspace_root.join("test/links");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["child"]
+
+        [tool.uv]
+        preview-features = ["lock-without-metadata"]
+        constraint-dependencies = ["ok>=1"]
+
+        [tool.uv.sources]
+        child = {{ path = "child" }}
+        ok = {{ index = "local" }}
+
+        [[tool.uv.index]]
+        name = "local"
+        url = "{}"
+        format = "flat"
+        explicit = true
+        "#, links.portable_display()})?;
+    context
+        .temp_dir
+        .child("child/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "child"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["ok"]
+        "#})?;
+
+    uv_snapshot!(context.filters(), context.lock().arg("--offline"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--check", "--offline", "--no-cache"])
+        .env("RUST_LOG", "uv_lock_operations::validated_lock=debug"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    DEBUG Existing `uv.lock` satisfies workspace requirements
+    Resolved 3 packages in [TIME]
+    ");
+
+    Ok(())
+}
+
 /// A direct URL constraint must satisfy an unqualified workspace-member dependency.
 #[cfg(feature = "test-universal")]
 #[test]
