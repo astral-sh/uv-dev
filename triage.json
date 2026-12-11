@@ -1,0 +1,91 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 23686,
+        "title": "Check compatible extras requested by a group in metadata-free locks",
+        "url": "https://github.com/astral-sh/uv/pull/23686",
+        "state": "open",
+        "reason": "Covers false rejection when a group requests two extras that can coexist but both conflict with a third extra."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23635,
+        "title": "Fix `uv lock --check` for indexes selected by non-conflicting groups",
+        "url": "https://github.com/astral-sh/uv/pull/23635",
+        "state": "open",
+        "reason": "Covers fresh-lock rejection when validation adds a conflict marker to an index pin from a group that does not participate in the conflict."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23683,
+        "title": "Respect conditional index pins for metadata-free locks",
+        "url": "https://github.com/astral-sh/uv/pull/23683",
+        "state": "open",
+        "reason": "Checks conditional pins across dependency sections so an unpinned requirement is not matched to an index available only to a conflicting extra, while accounting for inherited pins."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23709,
+        "title": "Check for removed explicit index pins",
+        "url": "https://github.com/astral-sh/uv/pull/23709",
+        "state": "open",
+        "reason": "Covers stale locks that keep using an explicit index after the last applicable pin is removed or disabled. Unlike a searchable index, an explicit index is not eligible as an unpinned fallback."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23710,
+        "title": "Check the fallback for an extra’s conditional index",
+        "url": "https://github.com/astral-sh/uv/pull/23710",
+        "state": "open",
+        "reason": "Covers both stale-lock acceptance and regenerated-lock rejection after an extra's index pin is narrowed to one platform."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23711,
+        "title": "Keep lockfile metadata for competing extra indexes",
+        "url": "https://github.com/astral-sh/uv/pull/23711",
+        "state": "open",
+        "reason": "Retains declarations when checking extras individually would select a different index from resolving them together, avoiding false rejection of a fresh lock."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23712,
+        "title": "Detect removed group index pins in metadata-free locks",
+        "url": "https://github.com/astral-sh/uv/pull/23712",
+        "state": "open",
+        "reason": "Directly matches the lead example: a later searchable index in the lock can represent either a group pin or a genuine fallback. The change checks removed, disabled, or narrowed pins and retains declarations where needed to distinguish the two."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23713,
+        "title": "Reuse metadata-free workspace locks with `--no-sources`",
+        "url": "https://github.com/astral-sh/uv/pull/23713",
+        "state": "open",
+        "reason": "Covers unnecessary offline re-resolution when disabling sources makes a workspace requirement look like a registry requirement but resolution still selects the local member."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23714,
+        "title": "Check bounds on dynamic workspace members",
+        "url": "https://github.com/astral-sh/uv/pull/23714",
+        "state": "open",
+        "reason": "Covers unnecessary metadata builds when checking unchanged version bounds on dynamic workspace members with sources disabled. The stack tip's own change is limited to this workspace case."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21163,
+        "title": "Reimplement `package.metadata`-less lockfiles",
+        "url": "https://github.com/astral-sh/uv/pull/21163",
+        "state": "merged",
+        "reason": "Establishes offline, empty-cache freshness checking as a validation target for the preview. It is the original implementation, not a prior fix for the cases in this stack."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged PRs in astral-sh/uv. Literal searches covered `lock-without-metadata`, `lock --check`, `mismatched resolved dependencies`, compatible extras, conditional and explicit pins, competing indexes, `--no-sources`, and dynamic workspace bounds. Broader searches covered offline re-resolution, conflict markers, registry precedence and fallbacks, lookahead, and metadata builds. Checked comments, PR diffs, stack branches, and historical fixes. Ruled out astral-sh/uv#22046 and its fixes astral-sh/uv#21951 and astral-sh/uv#22055 because they address a package listed with and without an extra, not jointly requested compatible extras. The fixes in astral-sh/uv#23645 and astral-sh/uv#23637 concern fresh resolution; astral-sh/uv#23073 and astral-sh/uv#23109 concern internal specifier mismatches in locks with saved declarations. Other fresh-lock failures in astral-sh/uv#23561 and astral-sh/uv#23326 stem from conflict ordering and an omitted direct wheel, respectively."
+  },
+  "type": "bug",
+  "type_reason": "The preview can reject a valid lock or accept a stale one after source declarations change. The nine open PRs predate the issue and address individual cases, but none tracks the full set, merge order, and combined validation. The closest earlier fix addressed a different declaration shape; there is no evidence that it regressed.",
+  "summary": "Nine open PRs address metadata-free lock validation for extras, index pins, and workspaces. The lead later-index case is covered by astral-sh/uv#23712; astral-sh/uv#21163 establishes the preview's intended offline freshness behavior.",
+  "draft_response": "With the preview enabled, `uv lock --check` should accept an unchanged lock and reject it when removing a pin would change the selected index. The later-searchable-index case is covered by astral-sh/uv#23712, separately from the explicit-index case in astral-sh/uv#23709. The nine fixes are still open. Let's use this issue to track merge order and combined validation, and keep implementation review on the individual PRs."
+}
