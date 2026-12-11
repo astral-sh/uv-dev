@@ -1697,7 +1697,7 @@ struct DependencyIndexes {
     /// An empty entry records a pin when we don't need conflict markers to
     /// distinguish locked registries.
     pins: FxHashMap<PackageName, Vec<ScopedIndexPin>>,
-    /// Lookahead can read pins from a local project even when its Python
+    /// Lookahead can read pins from a local or Git project even when its Python
     /// marker keeps it out of the lock. Without its declarations we can't rule
     /// out a pin for any package.
     missing_provider: bool,
@@ -6237,7 +6237,7 @@ impl Lock {
         // A projectless group or constraint can supply an index that package
         // declarations don't cover. In that case, rely on the manifest and
         // package markers instead of restricting the index to the package pins.
-        // Check the original local constraints too. Normalization can
+        // Check the original local and Git constraints too. Normalization can
         // omit them after lookahead has read pins from those projects.
         let markers = &reachability.package_markers;
         'requirements: for requirement in source_candidates
@@ -6272,7 +6272,8 @@ impl Lock {
                     }
                 }
                 pins.clear();
-            } else if let RequirementSource::Directory { .. } = requirement.source
+            } else if let RequirementSource::Directory { .. }
+            | RequirementSource::GitDirectory { .. } = requirement.source
                 && !self.source_is_reachable(requirement, markers, root)?
             {
                 indexes.missing_provider = true;

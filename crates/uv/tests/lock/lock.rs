@@ -36026,6 +36026,94 @@ fn lock_metadata_free_disabled_explicit_index_pin() -> Result<()> {
     Ok(())
 }
 
+/// `uv lock --check` must accept an index pin that lookahead found in a Git
+/// project even when the project's Python marker keeps it out of the lock.
+#[cfg(all(feature = "test-universal", feature = "test-git"))]
+#[test]
+fn lock_metadata_free_git_index_outside_requires_python() -> Result<()> {
+    let default = PackseServer::empty();
+    let context =
+        uv_test::test_context!("3.13").with_env(EnvVars::UV_DEFAULT_INDEX, default.index_url());
+    let cpu = PackseServer::from_inline_toml(r#"[packages.torch.versions."1.0.0+cpu"]"#)?;
+    let index = formatdoc! {r#"
+        [[tool.uv.index]]
+        name = "cpu"
+        url = "{}"
+        explicit = true
+    "#, cpu.index_url()};
+
+    let repository = context.temp_dir.child("provider");
+    repository
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "provider"
+        version = "0.1.0"
+        requires-python = ">=3.13"
+        dependencies = ["torch"]
+
+        [tool.uv.sources]
+        torch = {{ index = "cpu" }}
+
+        {index}
+    "#})?;
+    context
+        .external_command("git")
+        .current_dir(repository.path())
+        .args(["init", "--template="])
+        .assert()
+        .success();
+    context
+        .external_command("git")
+        .current_dir(repository.path())
+        .args(["add", "pyproject.toml"])
+        .assert()
+        .success();
+    context
+        .external_command("git")
+        .current_dir(repository.path())
+        .args(["-c", "user.name=Example"])
+        .args(["-c", "user.email=example@example.com"])
+        .args(["commit", "--no-gpg-sign", "-m", "Initial commit"])
+        .assert()
+        .success();
+
+    let repository_url = SafeUrl::from_directory_path(repository.path())
+        .map_err(|()| anyhow!("failed to convert repository path to file URL"))?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.13"
+        dependencies = ["torch", "provider ; python_version < '3.13'"]
+
+        [tool.uv]
+        preview-features = ["lock-without-metadata"]
+
+        [tool.uv.sources]
+        provider = {{ git = "{repository_url}" }}
+
+        {index}
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock().args(["--check", "--offline", "--no-cache"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+
+    Ok(())
+}
+
 /// A group index that only applies outside `requires-python` must not pin the base dependency.
 #[cfg(feature = "test-universal")]
 #[test]
