@@ -35513,6 +35513,141 @@ fn lock_extra_marker_preserves_production_platform() -> Result<()> {
     Ok(())
 }
 
+/// `uv lock --check` should reuse a metadata-free lock without selecting an extra.
+/// Both extras require `torch`, but the CUDA marker excludes `cpu`. Lookahead
+/// requests both extras together, so only the CPU index applies.
+/// Reversing the markers to select the CUDA index must invalidate the lock.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_metadata_free_effective_extra_index() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    let cpu = PackseServer::from_inline_toml(r#"[packages.torch.versions."1.0.0+cpu"]"#)?;
+    let cuda = PackseServer::from_inline_toml(r#"[packages.torch.versions."1.0.0+cuda"]"#)?;
+
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    let project = formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.13"
+
+        [project.optional-dependencies]
+        cpu = ["torch"]
+        cuda = ["torch"]
+
+        [tool.uv]
+        preview-features = ["lock-without-metadata"]
+
+        [tool.uv.sources]
+        torch = [
+            {{ index = "cpu", marker = "extra == 'cpu'" }},
+            {{ index = "cuda", marker = "extra != 'cpu' and extra == 'cuda'" }},
+        ]
+
+        [[tool.uv.index]]
+        name = "cpu"
+        url = "{}"
+        explicit = true
+
+        [[tool.uv.index]]
+        name = "cuda"
+        url = "{}"
+        explicit = true
+        "#, cpu.index_url(), cuda.index_url()};
+    pyproject_toml.write_str(&project)?;
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock().args(["--check", "--offline", "--no-cache"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    ");
+
+    let project = project
+        .replace("extra == 'cpu'", "extra == 'cpu' and extra != 'cuda'")
+        .replace("extra != 'cpu' and extra == 'cuda'", "extra == 'cuda'");
+    pyproject_toml.write_str(&project)?;
+    uv_snapshot!(context.filters(), context.lock().arg("--check"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Resolved dependencies for `project==0.1.0` differ; removed: torch==1.0.0+cpu
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+
+    Ok(())
+}
+
+/// Deactivating the non-Linux pin must invalidate the lock even though its
+/// index is still searchable. When both extras are requested, the first
+/// index can also supply `demo` outside Linux.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_metadata_free_extra_index_fallback() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    let first = PackseServer::from_inline_toml(r#"[packages.demo.versions."1.0.0"]"#)?;
+    let second = PackseServer::from_inline_toml(r#"[packages.demo.versions."2.0.0"]"#)?;
+
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    let project = formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.13"
+
+        [project.optional-dependencies]
+        core = ["demo; sys_platform == 'linux'"]
+        full = ["demo"]
+
+        [tool.uv]
+        preview-features = ["lock-without-metadata"]
+        environments = ["sys_platform == 'linux'", "sys_platform != 'linux'"]
+
+        [tool.uv.sources]
+        demo = [
+            {{ index = "first", marker = "extra == 'core' and sys_platform == 'linux'" }},
+            {{ index = "second", marker = "extra == 'full' and sys_platform != 'linux'" }},
+        ]
+
+        [[tool.uv.index]]
+        name = "first"
+        url = "{}"
+
+        [[tool.uv.index]]
+        name = "second"
+        url = "{}"
+        default = true
+        "#, first.index_url(), second.index_url()};
+    pyproject_toml.write_str(&project)?;
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    pyproject_toml
+        .write_str(&project.replace("and sys_platform != 'linux'", "and extra != 'core'"))?;
+    uv_snapshot!(context.filters(), context.lock().arg("--check"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Resolved dependencies for `project==0.1.0` differ; removed: demo==1.0.0
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+
+    Ok(())
+}
+
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_multiple_sources_extra() -> Result<()> {

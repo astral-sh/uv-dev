@@ -1871,7 +1871,7 @@ impl<'lock> ExpectedPackageDependencies<'lock> {
         }
     }
 
-    /// Return the source environment if a locked package matches this exact declaration.
+    /// Return the environments where the locked package satisfies the requirement's source.
     fn package_requirement_marker(
         &self,
         package: &Package,
@@ -1887,6 +1887,42 @@ impl<'lock> ExpectedPackageDependencies<'lock> {
         } else {
             MarkerTree::FALSE
         };
+
+        // Lookahead requests all extras of a workspace member together and
+        // dependency groups without extras. If neither activates this index,
+        // use the pins collected from the original requests. Flattening
+        // recursive extras can activate a different index for an individual
+        // extra, and even a matching URL may be stale on some platforms.
+        let sources = self.source_requirements;
+        if let Source::Registry(..) = package.id.source
+            && let RequirementSource::Registry {
+                index: Some(index),
+                conflict: None,
+                ..
+            } = &requirement.source
+            && self.lock.is_workspace_package(self.package)
+            && !requirement.evaluate_markers(None, self.provides_extra)
+            && !requirement.evaluate_markers(None, &[])
+            && let Some(implicit) = &sources.indexes.implicit
+            && sources.requirements.specifications().any(|specification| {
+                let pin = &specification.requirement;
+                pin.name == requirement.name
+                    && matches!(
+                        &pin.source,
+                        RequirementSource::Registry {
+                            index: Some(other),
+                            conflict: None,
+                            ..
+                        } if other.url.without_credentials() != index.url.without_credentials()
+                    )
+                    // A partial pin can leave other platforms on an implicit index.
+                    // If several indexes are searchable, only resolution can pick one.
+                    && (requirement_environment.implies(pin.marker).is_true()
+                        || (implicit.len() <= 1 && !requirement_environment.is_disjoint(pin.marker)))
+            })
+        {
+            source_marker = sources.indexes.marker(&package.id, self.workspace_root)?;
+        }
 
         // An authorized declaration selects its direct source throughout the resolution.
         // Preserve its full environment when the consumer overlaps only part of the source
