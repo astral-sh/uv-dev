@@ -6,7 +6,7 @@ Classification: question
 
 ## Summary
 
-The reporter wants company developers to use Artifactory for public projects without putting company URLs in shared lockfiles, while continuing to use Artifactory for internal projects. Their `uv lock` reports that the same Artifactory Simple API URL is configured as both an ordinary index and a proxy. The diagnostic reproduces on uv 0.13.13 with a placeholder URL. The source of the reporter's ordinary index is unknown; Artifactory artifact path compatibility is a separate question.
+The reporter wants company developers to use Artifactory for public projects without putting company URLs in shared lockfiles. Their original `uv lock` failed because the same Artifactory Simple API URL was configured as both an ordinary index and a proxy; the diagnostic reproduces on uv 0.13.13 with a placeholder URL. The reporter now reports successful public-project locking and syncing after switching the existing user-level configuration to `[[proxy-index]]`. Internal projects also depend on Artifactory-only packages; their setup remains unverified.
 
 ## Reproduction
 
@@ -57,7 +57,11 @@ Existing integration coverage in `crates/uv/tests/it/proxy_index.rs`:
 
 The maintainer recommends keeping the proxy in the developer's user-level configuration (for example, `~/.config/uv/uv.toml`) so public repositories and their contributors need no configuration changes. Use a `[[proxy-index]]` entry with the mirror's Simple API and artifact base URLs and `proxy-for = "https://pypi.org/simple"`; no explicit PyPI index is needed. Remove the global ordinary index override if possible. If older uv clients still need a bare mirror default, `UV_DEFAULT_INDEX_IS_PROXY=1` is the migration option, not a way to convert an ordinary extra index.
 
-The internal setup depends on a distinction the maintainer asked the reporter to clarify: is Artifactory only mirroring PyPI, or is the same endpoint also the source for packages not published on PyPI? A PyPI proxy changes how uv reaches PyPI; it doesn't declare a separate source for private packages. If internal projects need that endpoint as an ordinary index, scope the public proxy configuration separately rather than loading both roles for the same URL. The reporter has not yet confirmed which case applies or whether the suggested setup works with their Artifactory instance.
+The reporter found the existing registry configuration in `~/.config/uv/uv.toml`, switched it to `[[proxy-index]]`, removed `publish-url`, and retained `authenticate = "always"`. They report that `uv lock` and `uv sync` appeared to work in the public project. This is a successful local check, not verification that a fresh install can use the lockfile directly from PyPI without the proxy. The original TOML was not supplied, so the exact ordinary declaration that caused the collision is still unverified.
+
+The reporter confirmed that internal projects fetch some packages from the same Artifactory endpoint that are not published on PyPI. A PyPI proxy changes how uv reaches PyPI; it doesn't declare an independent source for those packages. Scope the public proxy separately from the ordinary Artifactory index used by internal projects, rather than loading both roles for the same URL. No internal lock, sync, or publish test was reported after the change.
+
+The proxy table explicitly supports `authenticate = "always"` for requests to its Simple API, even though the reporter did not find it in the proxy guide. It does not accept `publish-url`. That setting belongs on an ordinary index for `uv publish --index <name>`; keep that publishing configuration separate if it uses the same endpoint.
 
 ## Draft response
 
@@ -79,7 +83,7 @@ One caveat: the proxy must preserve the artifact path after the base URL. If you
 
 ## Classification
 
-Setup question, not a demonstrated bug or regression. The same-URL error is intentional configuration validation. The reported version supports both a locally scoped PyPI proxy and opt-in conversion of a bare default URL. Because the reporter hasn't identified the source of the ordinary index declaration, it isn't known whether migration applies to their setup. The separate Artifactory path limitation affects portability after validation succeeds; it does not explain the observed diagnostic. No duplicate of the setup question was established.
+Setup question, not a demonstrated bug or regression. The same-URL error is intentional configuration validation. The reported version supports both a locally scoped PyPI proxy and opt-in conversion of a bare default URL. Switching to the user-level proxy worked for the reporter's public project; the exact old declaration is not known, so eligibility for the bare-default migration was not established. The separate Artifactory path limitation affects portability after validation succeeds; it does not explain the observed diagnostic. No duplicate of the setup question was established.
 
 ## Related
 
@@ -94,6 +98,7 @@ Setup question, not a demonstrated bug or regression. The same-URL error is inte
 
 - `CHANGELOG.md:3` and the GitHub release record place the URL target, environment configuration, and bare-default migration in 0.13.13, released December 4, 2026, before this report.
 - `crates/uv-distribution-types/src/proxy_index.rs:505` checks whether the proxy URL is already in the ordinary index list or is the ordinary default.
+- `crates/uv-distribution-types/src/index.rs:350` defines the proxy fields and rejects unknown ones; `crates/uv-distribution-types/src/proxy_index.rs:488` applies the configured authentication policy to the proxy. `docs/guides/package.md:153` documents `publish-url` on ordinary indexes.
 - `docs/concepts/configuration-files.md:55` describes configuration merging and environment precedence. `docs/concepts/indexes.md:55` documents proxy configuration and the PyPI artifact base; `docs/concepts/indexes.md:152` explains the matching path suffix requirement, and `docs/concepts/indexes.md:169` describes the default-index migration.
 
 ## Search Scope
