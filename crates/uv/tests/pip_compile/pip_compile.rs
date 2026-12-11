@@ -15064,7 +15064,7 @@ fn commit_git_repository(repository: &Path) {
             .assert()
             .success();
     };
-    git(&["init"]);
+    git(&["-c", "init.defaultBranch=main", "init"]);
     git(&["add", "."]);
     git(&[
         "-c",
@@ -15144,7 +15144,69 @@ fn compile_implicit_git_file_with_delimiter_in_variable() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     Resolved 1 package in [TIME]
-    error: Cannot pin the repository for `example` in `requirements.txt` with the supplied environment variables. Use an explicit Git URL and percent-encode delimiters in the repository path.
+    error: Cannot pin the repository for `example` in `requirements.txt`. Use an explicit Git URL with a percent-encoded repository path and a separate revision.
+    ");
+
+    Ok(())
+}
+
+/// Pinning a variable that supplies the leading `@` should keep a separate password variable.
+#[test]
+#[cfg(feature = "test-git")]
+fn compile_git_password_with_revision_variable() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_filter((r"@[0-9a-f]{40}", "@[COMMIT]"));
+    let repository = context.temp_dir.child("repository");
+    uv_test::make_project(repository.path(), "example", "")?;
+    commit_git_repository(repository.path());
+    let url = SafeUrl::from_file_path(repository.path()).expect("absolute repository path");
+
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("example @ git+https://user:${PASSWORD}@example.org/repo${REVISION}")?;
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .args(["requirements.in", "--no-header", "--no-annotate"])
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", format!("url.{url}.insteadOf"))
+        .env("GIT_CONFIG_VALUE_0", "https://user:secret@example.org/repo")
+        .env("PASSWORD", "secret").env("REVISION", "@main"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    example @ git+https://user:${PASSWORD}@example.org/repo@[COMMIT]
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// Splitting a credential and a revision supplied together would emit a masked password.
+#[test]
+#[cfg(feature = "test-git")]
+fn compile_git_password_and_revision_in_one_variable() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let repository = context.temp_dir.child("repository");
+    uv_test::make_project(repository.path(), "example", "")?;
+    commit_git_repository(repository.path());
+    let url = SafeUrl::from_file_path(repository.path()).expect("absolute repository path");
+
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("example @ ${REPOSITORY}")?;
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .args(["requirements.in", "--no-header", "--no-annotate"])
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", format!("url.{url}.insteadOf"))
+        .env("GIT_CONFIG_VALUE_0", "https://user:secret@example.org/repo")
+        .env("REPOSITORY", "git+https://user:secret@example.org/repo@main"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Cannot pin the repository for `example` in `requirements.txt`. Use an explicit Git URL with a percent-encoded repository path and a separate revision.
     ");
 
     Ok(())

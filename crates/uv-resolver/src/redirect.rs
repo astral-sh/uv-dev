@@ -78,33 +78,36 @@ fn apply_redirect(url: &VerbatimUrl, redirect: SafeUrl) -> VerbatimUrl {
         return redirect;
     }
 
-    let (base, fragment) = split_suffix(given, '#');
+    let (before_fragment, fragment) = split_suffix(given, '#');
     // File requirements can contain a literal question mark in the filename.
     // For Git URLs, the resolver discards the query before fetching the repository.
-    let (base, query) = if implicit_file {
-        (base, "")
+    let base = if implicit_file {
+        before_fragment
     } else {
-        split_suffix(base, '?')
+        split_suffix(before_fragment, '?').0
     };
     let repository = if let Some((_, reference)) = url.raw().path().rsplit_once('@') {
-        let Some((repository, requested)) = base.rsplit_once('@') else {
+        let (repository, requested) = split_suffix(base, '@');
+        let requested = expand_env_vars(requested);
+        let Some(requested) = requested.strip_prefix('@') else {
             return redirect;
         };
-        if reference != expand_env_vars(requested) {
+        if requested.split(['?', '#']).next() != Some(reference) {
             return redirect;
         }
         repository
     } else {
         base
     };
-    // A variable in the discarded query can supply part of the fragment.
+    // A variable in the requested revision or query can supply part of the fragment.
     // Making Git explicit can also change the meaning of selectors like #path.
-    let from_query = expand_env_vars(query).contains('#');
+    let removed = &before_fragment[repository.len()..];
+    let from_suffix = expand_env_vars(removed).contains('#');
     let fragment = match redirect.fragment() {
-        Some(value) if from_query || (implicit_git && !fragment.contains("${")) => {
+        Some(value) if from_suffix || (implicit_git && !fragment.contains("${")) => {
             Cow::Owned(format!("#{value}"))
         }
-        None if from_query || implicit_git => Cow::Borrowed(""),
+        None if from_suffix || implicit_git => Cow::Borrowed(""),
         _ => Cow::Borrowed(fragment),
     };
     let given = if implicit_file {
@@ -120,22 +123,28 @@ fn apply_redirect(url: &VerbatimUrl, redirect: SafeUrl) -> VerbatimUrl {
     redirect.with_given(given)
 }
 
-/// Locate the query or fragment in a verbatim URL. A variable can
-/// supply the whole suffix, including its leading delimiter.
+/// Split a suffix at a literal delimiter or a variable supplying that delimiter.
+/// A revision starts at the last `@`, after any username in the authority.
 fn split_suffix(given: &str, separator: char) -> (&str, &str) {
-    let end = given.find(separator).unwrap_or(given.len());
-    let path = &given[..end];
-    for (index, _) in path.match_indices("${") {
-        let rest = &path[index + 2..];
-        let Some(end) = rest.find(['{', '}']) else {
-            break;
-        };
-        let variable = &path[index..=index + 2 + end];
-        if variable.ends_with('}') && expand_env_vars(variable).starts_with(separator) {
-            return given.split_at(index);
-        }
-    }
-    given.split_at(end)
+    let mut indices = given
+        .match_indices([separator, '$'])
+        .filter_map(|(index, token)| {
+            if token != "$" {
+                return Some(index);
+            }
+            let rest = given[index..].strip_prefix("${")?;
+            let end = rest.find(['{', '}'])?;
+            let variable = &given[index..=index + 2 + end];
+            expand_env_vars(variable)
+                .starts_with(separator)
+                .then_some(index)
+        });
+    let index = if separator == '@' {
+        indices.next_back()
+    } else {
+        indices.next()
+    };
+    given.split_at(index.unwrap_or(given.len()))
 }
 
 /// Anchor a template to the resolved repository. A relative file requirement
