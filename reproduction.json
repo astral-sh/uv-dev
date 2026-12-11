@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "On Linux x86_64 with CPython 3.12.3 and the installed uv 0.13.12, I created three local packages: app depends on aaa and bbb, and aaa also depends on bbb. Both declare the same absolute editable source for bbb. Running `uv lock --offline --no-build` kept the app's source absolute but wrote `../libs/bbb` in aaa's locked requirements. `uv lock --check` passed in place. After copying only app and its lockfile to `moved/deeper/app`, the check exited 1 and reported changed requirements for aaa. Re-locking changed the path to `../../../libs/bbb`. The non-editable variant behaved the same way; when only aaa declared bbb, bbb's locked package source also became relative. The editable case passed after relocation on 0.12.15 and failed on 0.12.16, 0.13.10, and 0.13.14. On 0.13.14, both `uv sync` and `uv run` rewrote the relocated lockfile when given the original lock."
+}
