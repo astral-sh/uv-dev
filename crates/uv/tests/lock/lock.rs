@@ -35745,8 +35745,8 @@ fn lock_multiple_index_with_absent_group() -> Result<()> {
     Ok(())
 }
 
-/// The extra requests torch on every platform. With the rocm group enabled it
-/// inherits the group's index even though the group only requires torch on Linux.
+/// The project and its extra request torch on every platform. Both inherit the
+/// rocm group's index even though the group only requires torch on Linux.
 /// The cpu pin covers every supported Python version.
 #[cfg(feature = "test-universal")]
 #[test]
@@ -35762,6 +35762,7 @@ fn lock_metadata_free_inherited_group_index() -> Result<()> {
         name = "project"
         version = "0.1.0"
         requires-python = ">=3.13"
+        dependencies = ["torch"]
 
         [project.optional-dependencies]
         torch = ["torch"]
@@ -35805,8 +35806,8 @@ fn lock_metadata_free_inherited_group_index() -> Result<()> {
     Resolved 4 packages in [TIME]
     ");
 
-    // Move the group requirement and its pin together. The extra still inherits
-    // the same index, but the group's dependency marker has changed.
+    // Moving the requirement and its pin changes the group's dependency marker
+    // even though the project and its extra still inherit the same index.
     pyproject_toml.write_str(&project.replace("linux", "win32"))?;
     uv_snapshot!(context.filters(), context.lock().arg("--check"), @"
     exit_code: 1 (failure)

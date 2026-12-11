@@ -962,10 +962,7 @@ impl<'a> LockedDependencyBuilder<'a> {
                     && let RequirementSource::Registry { index: None, .. } = requirement.source
                 {
                     let indexes = &expected.source_requirements.indexes;
-                    let inherited = selected_conflict.is_none()
-                        && matches!(context, DependencyContext::Extra(_))
-                        && indexes.inherits_group_pin(&dependency.id);
-                    if !inherited {
+                    if selected_conflict.is_some() || !indexes.inherits_group_pin(&dependency.id) {
                         source_marker = source_marker.and(indexes.marker(&dependency.id));
                     }
                 }
@@ -1708,9 +1705,9 @@ struct ScopedIndexPin {
 }
 
 impl DependencyIndexes {
-    /// A group can select its index before the resolver forks by platform. An extra
-    /// outside the conflict can inherit that index on every platform when only
-    /// groups pin the package and no conflicting section requests it unpinned.
+    /// A group can select its index before the resolver forks by platform. A
+    /// requirement outside the conflict can inherit that index on every platform
+    /// when only groups pin the package and no conflicting section requests it unpinned.
     fn inherits_group_pin(&self, package: &PackageId) -> bool {
         !self.unpinned_conflicts.contains(&package.name)
             && self.pins.get(&package.name).is_some_and(|pins| {
