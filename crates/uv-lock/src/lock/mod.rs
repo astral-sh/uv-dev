@@ -1697,9 +1697,9 @@ struct DependencyIndexes {
     /// An empty entry records a pin when we don't need conflict markers to
     /// distinguish locked registries.
     pins: FxHashMap<PackageName, Vec<ScopedIndexPin>>,
-    /// Lookahead can read pins from a local or Git project even when its Python
-    /// marker keeps it out of the lock. Without its declarations we can't rule
-    /// out a pin for any package.
+    /// Lookahead can read pins through a local or Git project even when a Python
+    /// marker keeps the project or a requested extra out of the lock. Without
+    /// those declarations we can't rule out a pin for any package.
     missing_provider: bool,
 }
 
@@ -5330,10 +5330,12 @@ impl Lock {
         Ok(false)
     }
 
-    /// Return whether an exact locked source is reachable where its declaration applies.
+    /// Check whether a matching source is reachable in any environment covered
+    /// by the declaration and each given extra is active somewhere on that package.
     fn source_is_reachable(
         &self,
         requirement: &Requirement,
+        extras: &[ExtraName],
         package_markers: &PackageMarkers<'_>,
         root: &Path,
     ) -> Result<bool, LockError> {
@@ -5341,6 +5343,9 @@ impl Lock {
             if package_markers
                 .get(&package.id)
                 .is_some_and(|marker| !marker.and(requirement.marker).is_false())
+                && extras
+                    .iter()
+                    .all(|extra| package_markers.get_extra(&package.id, extra).is_some())
                 && package
                     .id
                     .source
@@ -5979,7 +5984,7 @@ impl Lock {
             .iter()
             .filter(|constraint| !matches!(constraint.source, RequirementSource::Registry { .. }))
         {
-            if self.source_is_reachable(constraint, &reachability.package_markers, root)? {
+            if self.source_is_reachable(constraint, &[], &reachability.package_markers, root)? {
                 pending_sources.push(constraint.clone());
             } else {
                 inactive_constraints.push(constraint.clone());
@@ -6000,7 +6005,7 @@ impl Lock {
                 root,
                 &self.requires_python,
             )?;
-            if !self.source_is_reachable(&requirement, &reachability.package_markers, root)? {
+            if !self.source_is_reachable(&requirement, &[], &reachability.package_markers, root)? {
                 continue;
             }
             requirement.marker = requirement.marker.only_extras();
@@ -6111,6 +6116,7 @@ impl Lock {
                         .any(|package| package.name == candidate.name)
                         && self.source_is_reachable(
                             candidate,
+                            &[],
                             &reachability.package_markers,
                             root,
                         )?
@@ -6255,7 +6261,7 @@ impl Lock {
                 )
             {
                 let pins = indexes.pins.entry(requirement.name.clone()).or_default();
-                if pins.is_empty() || !self.source_is_reachable(requirement, markers, root)? {
+                if pins.is_empty() || !self.source_is_reachable(requirement, &[], markers, root)? {
                     continue;
                 }
                 // If the group or constraint repeats a platform pin declared on
@@ -6274,7 +6280,7 @@ impl Lock {
                 pins.clear();
             } else if let RequirementSource::Directory { .. }
             | RequirementSource::GitDirectory { .. } = requirement.source
-                && !self.source_is_reachable(requirement, markers, root)?
+                && !self.source_is_reachable(requirement, &requirement.extras, markers, root)?
             {
                 indexes.missing_provider = true;
             }
