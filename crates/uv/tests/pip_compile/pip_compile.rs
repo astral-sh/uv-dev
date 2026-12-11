@@ -86,6 +86,43 @@ fn compile_requirements_in() -> Result<()> {
     Ok(())
 }
 
+/// A trailing space inside the quoted wildcard drops the Python 2 marker, so the dependency
+/// is incorrectly pinned for Python 3.11 (astral-sh/uv#23659).
+#[test]
+fn compile_requirements_in_wildcard_marker_trailing_space() -> Result<()> {
+    let context = uv_test::test_context!("3.11");
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str(r#"example; python_version == "2.* ""#)?;
+
+    let (filename, wheel) = WheelBuilder::new(&"example".parse()?, &"1.0.0".parse()?).build();
+    context
+        .temp_dir
+        .child("wheels")
+        .child(filename)
+        .write_binary(&wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("--no-config")
+        .arg("--python").arg("3.11")
+        .arg("--python-version").arg("3.11")
+        .arg("--no-index")
+        .arg("--find-links").arg("wheels")
+        .arg("--no-header")
+        .arg("requirements.in"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    example==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
 /// Resolve a specific version of `anyio` from a `requirements.in` file with a `--annotation-style=line` flag.
 #[test]
 fn compile_requirements_in_annotation_line() -> Result<()> {
