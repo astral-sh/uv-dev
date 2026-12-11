@@ -2227,9 +2227,15 @@ impl<'lock> ExpectedPackageDependencies<'lock> {
         &self,
         dependencies: &[Dependency],
         context: DependencyContext<'_>,
-        activation: UniversalMarker,
+        mut activation: UniversalMarker,
         conflicts: ConflictMarker,
     ) -> BTreeMap<(PackageId, BTreeSet<ExtraName>), DependencyMarkers> {
+        // Exclude invalid selections before assuming an extra is active. Otherwise,
+        // assuming `a` turns `a and b` into `b` even when `a` and `b` conflict.
+        if !conflicts.is_true() {
+            activation.and(UniversalMarker::new(MarkerTree::TRUE, conflicts));
+        }
+
         let mut comparable: BTreeMap<_, DependencyMarkers> = BTreeMap::new();
         for dependency in dependencies {
             let mut forbidden_conflict = UniversalMarker::FALSE;
@@ -2251,6 +2257,8 @@ impl<'lock> ExpectedPackageDependencies<'lock> {
                 forbidden_conflict.or(self.conflicting_alternatives(&selected));
             }
             let mut marker = dependency.complexified_marker;
+            marker.and(activation);
+
             let package = &dependency.package_id.name;
             for extra in dependency
                 .extra
@@ -2277,7 +2285,6 @@ impl<'lock> ExpectedPackageDependencies<'lock> {
                 }
             }
 
-            marker.and(activation);
             let target = self.lock.package(self.lock.by_id[&dependency.package_id]);
             for alternative in self
                 .lock
@@ -2308,9 +2315,6 @@ impl<'lock> ExpectedPackageDependencies<'lock> {
             marker.and(UniversalMarker::from_combined(
                 self.lock.requires_python.to_marker_tree(),
             ));
-            if !conflicts.is_true() {
-                marker.and(UniversalMarker::new(MarkerTree::TRUE, conflicts));
-            }
             if matches!(context, DependencyContext::Extra(_))
                 && (self
                     .lock

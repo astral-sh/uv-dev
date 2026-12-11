@@ -24493,62 +24493,6 @@ fn lock_writes_without_package_metadata() -> Result<()> {
     Ok(())
 }
 
-/// A group can request two compatible self-extras that each conflict with a third.
-#[cfg(feature = "test-universal")]
-#[test]
-fn lock_without_metadata_group_requests_compatible_extras() -> Result<()> {
-    let context = uv_test::test_context!("3.12");
-    let server = PackseServer::new("extras/lock-without-metadata.toml");
-    context
-        .temp_dir
-        .child("pyproject.toml")
-        .write_str(indoc! {r#"
-        [project]
-        name = "project"
-        version = "0.1.0"
-        requires-python = ">=3.12"
-
-        [project.optional-dependencies]
-        dask = ["six"]
-        cudf = ["sniffio"]
-        pandas = ["idna"]
-
-        [dependency-groups]
-        typing = ["project[dask,pandas]"]
-
-        [tool.uv]
-        conflicts = [
-            [{ extra = "cudf" }, { extra = "pandas" }],
-            [{ extra = "cudf" }, { extra = "dask" }],
-        ]
-        "#})?;
-
-    uv_snapshot!(context.filters(), context.lock()
-        .arg("--preview-features")
-        .arg("lock-without-metadata")
-        .arg("--index-url")
-        .arg(server.index_url()), @"
-    exit_code: 0 (success)
-    ----- stderr -----
-    Resolved 4 packages in [TIME]
-    ");
-
-    uv_snapshot!(context.filters(), context.lock()
-        .arg("--preview-features")
-        .arg("lock-without-metadata")
-        .arg("--check")
-        .arg("--offline")
-        .arg("--no-cache")
-        .arg("--index-url")
-        .arg(server.index_url()), @"
-    exit_code: 0 (success)
-    ----- stderr -----
-    Resolved 4 packages in [TIME]
-    ");
-
-    Ok(())
-}
-
 /// Reuse a metadata-free lock when a conflicting group contains a package with and without an extra.
 #[cfg(feature = "test-universal")]
 #[test]
@@ -24715,6 +24659,81 @@ fn lock_without_metadata_conflicting_group_with_extra_and_different_specifiers()
     Resolved 3 packages in [TIME]
     error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.
       cause: Resolved dependencies for `project==0.1.0` differ; added: `httpx==1.0.0`; changed: httpx[http2]==1.0.0
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+
+    Ok(())
+}
+
+/// Reuse a metadata-free lock when a group requests two compatible self-extras
+/// that each conflict with a third, unless the group narrows one of the requests.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_without_metadata_group_requests_compatible_extras() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("extras/lock-without-metadata.toml");
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    let original_pyproject = indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [project.optional-dependencies]
+        dask = ["six"]
+        cudf = ["sniffio"]
+        pandas = ["idna"]
+
+        [dependency-groups]
+        typing = ["project[dask,pandas]"]
+
+        [tool.uv]
+        conflicts = [
+            [{ extra = "cudf" }, { extra = "pandas" }],
+            [{ extra = "cudf" }, { extra = "dask" }],
+        ]
+        "#};
+    pyproject_toml.write_str(original_pyproject)?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--preview-features")
+        .arg("lock-without-metadata")
+        .arg("--index-url")
+        .arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--preview-features")
+        .arg("lock-without-metadata")
+        .arg("--check")
+        .arg("--offline")
+        .arg("--no-cache")
+        .arg("--index-url")
+        .arg(server.index_url()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+
+    pyproject_toml.write_str(&original_pyproject.replace(
+        r#""project[dask,pandas]""#,
+        r#""project[dask] ; sys_platform == 'linux'", "project[pandas]""#,
+    ))?;
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--preview-features")
+        .arg("lock-without-metadata")
+        .arg("--check")
+        .arg("--index-url")
+        .arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Resolved dependencies for `project==0.1.0` differ; changed: `project[dask]==0.1.0`, `project[pandas]==0.1.0`
 
     hint: To update the lockfile, run `uv lock`.
     ");
