@@ -916,15 +916,36 @@ impl Display for RequirementSource {
     }
 }
 
+/// A literal dot needs a marker to distinguish it from the portable encoding of an empty
+/// subdirectory. The spelling is part of the source URL and its cache key.
+pub fn needs_verbatim_subdirectory(path: Option<&Path>) -> bool {
+    path.is_some_and(|path| path.as_os_str() == ".")
+}
+
+/// Read a portable subdirectory, restoring a literal dot when the writer marked it.
+pub fn read_subdirectory(value: &str, verbatim: bool) -> PortablePathBuf {
+    if verbatim && value == "." {
+        PortablePathBuf::from(Path::new(value))
+    } else {
+        PortablePathBuf::from(value)
+    }
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, rename_all_fields = "kebab-case")]
 enum RequirementSourceWire {
     /// Ex) `source = { git = "<https://github.com/astral-test/uv-public-pypackage?rev=0.0.1#0dacfd662c64cb4ceb16e6cf65a157a8b715b979>" }`
-    Git { git: String },
+    Git {
+        git: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        subdirectory_verbatim: bool,
+    },
     /// Ex) `source = { url = "<https://example.org/foo-1.0.zip>" }`
     Direct {
         url: SafeUrl<Raw>,
-        subdirectory: Option<PortablePathBuf>,
+        subdirectory: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        subdirectory_verbatim: bool,
     },
     /// Ex) `source = { path = "/home/ferris/iniconfig-2.0.0-py3-none-any.whl" }`
     Path { path: PortablePathBuf },
@@ -965,7 +986,8 @@ impl From<RequirementSource> for RequirementSourceWire {
                 url: _,
             } => Self::Direct {
                 url: location,
-                subdirectory: subdirectory.map(PortablePathBuf::from),
+                subdirectory_verbatim: needs_verbatim_subdirectory(subdirectory.as_deref()),
+                subdirectory: subdirectory.map(|path| PortablePath::from(&path).to_string()),
             },
             RequirementSource::GitDirectory {
                 git,
@@ -1023,6 +1045,7 @@ impl From<RequirementSource> for RequirementSourceWire {
 
                 Self::Git {
                     git: url.to_string(),
+                    subdirectory_verbatim: needs_verbatim_subdirectory(subdirectory.as_deref()),
                 }
             }
             RequirementSource::GitPath {
@@ -1076,6 +1099,7 @@ impl From<RequirementSource> for RequirementSourceWire {
 
                 Self::Git {
                     git: url.to_string(),
+                    subdirectory_verbatim: false,
                 }
             }
             RequirementSource::Path {
@@ -1124,7 +1148,10 @@ impl TryFrom<RequirementSourceWire> for RequirementSource {
                     .map(|index| IndexMetadata::from(IndexUrl::from(VerbatimUrl::from_url(index)))),
                 conflict,
             }),
-            RequirementSourceWire::Git { git } => {
+            RequirementSourceWire::Git {
+                git,
+                subdirectory_verbatim,
+            } => {
                 let mut repository = SafeUrl::parse(&git)?;
 
                 let mut reference = GitReference::DefaultBranch;
@@ -1137,7 +1164,7 @@ impl TryFrom<RequirementSourceWire> for RequirementSource {
                         "branch" => reference = GitReference::Branch(val.into_owned()),
                         "rev" => reference = GitReference::from_rev(val.into_owned()),
                         "subdirectory" => {
-                            subdirectory = Some(PortablePathBuf::from(val.as_ref()));
+                            subdirectory = Some(read_subdirectory(&val, subdirectory_verbatim));
                         }
                         "lfs" => lfs = GitLfs::from(val.eq_ignore_ascii_case("true")),
                         "path" => {
@@ -1196,8 +1223,14 @@ impl TryFrom<RequirementSourceWire> for RequirementSource {
                     })
                 }
             }
-            RequirementSourceWire::Direct { url, subdirectory } => {
+            RequirementSourceWire::Direct {
+                url,
+                subdirectory,
+                subdirectory_verbatim,
+            } => {
                 let location = url.clone();
+                let subdirectory =
+                    subdirectory.map(|value| read_subdirectory(&value, subdirectory_verbatim));
 
                 // Create a PEP 508-compatible URL.
                 let mut url = url.into_url();

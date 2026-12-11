@@ -4,7 +4,7 @@ use rustc_hash::FxHashMap;
 use serde::Serialize;
 use toml_edit::Value;
 use toml_writer::{TomlWrite, WriteTomlValue};
-use uv_distribution_types::{RequiresPython, SimplifiedMarkerTree};
+use uv_distribution_types::{RequiresPython, SimplifiedMarkerTree, needs_verbatim_subdirectory};
 use uv_fs::PortablePath;
 use uv_normalize::PackageName;
 use uv_pep508::MarkerTree;
@@ -478,8 +478,11 @@ fn write_source_inline(writer: &mut LockWriter, source: &Source) -> Result<(), W
                 )?;
             }
         },
-        Source::Git(url, _) => {
+        Source::Git(url, source) => {
             writer.inline_value(&mut first, "git", url.as_ref())?;
+            if needs_verbatim_subdirectory(source.subdirectory.as_deref()) {
+                writer.inline_value(&mut first, "subdirectory-verbatim", true)?;
+            }
         }
         Source::Direct(url, DirectSource { subdirectory }) => {
             writer.inline_value(&mut first, "url", url.as_ref())?;
@@ -489,6 +492,9 @@ fn write_source_inline(writer: &mut LockWriter, source: &Source) -> Result<(), W
                     "subdirectory",
                     PortablePath::from(subdirectory).to_string(),
                 )?;
+            }
+            if needs_verbatim_subdirectory(subdirectory.as_deref()) {
+                writer.inline_value(&mut first, "subdirectory-verbatim", true)?;
             }
         }
         Source::Path(path) => {
