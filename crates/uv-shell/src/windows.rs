@@ -26,8 +26,7 @@ pub fn prepend_path(path: &Path) -> anyhow::Result<bool> {
     let windows_path = get_windows_path_var()?;
 
     // Add the new path to the existing `PATH` variable.
-    let windows_path =
-        windows_path.and_then(|windows_path| prepend_to_path(&windows_path, HSTRING::from(path)));
+    let windows_path = windows_path.and_then(|windows_path| prepend_to_path(&windows_path, path));
     // If the path didn't change, then we don't need to do anything.
     let Some(windows_path) = windows_path else {
         return Ok(false);
@@ -101,15 +100,29 @@ fn get_windows_path_var() -> anyhow::Result<Option<HSTRING>> {
 /// Prepend a path to the `PATH` variable in the Windows registry.
 ///
 /// Returns `Ok(None)` if the given path is already in `PATH`.
-fn prepend_to_path(existing_path: &HSTRING, path: HSTRING) -> Option<HSTRING> {
+fn prepend_to_path(existing_path: &HSTRING, path: &Path) -> Option<HSTRING> {
     if existing_path.is_empty() {
-        Some(path)
-    } else if existing_path.windows(path.len()).any(|p| *p == *path) {
+        Some(HSTRING::from(path))
+    } else if std::env::split_paths(&existing_path.to_os_string()).any(|entry| entry == path) {
         None
     } else {
-        let mut new_path = path.to_os_string();
+        let mut new_path = path.as_os_str().to_owned();
         new_path.push(";");
         new_path.push(existing_path.to_os_string());
         Some(HSTRING::from(new_path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prepend_path_with_matching_prefix() {
+        let dir = Path::new(r"C:\tools");
+        let existing = HSTRING::from(r"C:\tools-old;C:\tools\bin");
+        let new = prepend_to_path(&existing, dir).unwrap();
+        assert_eq!(new, HSTRING::from(r"C:\tools;C:\tools-old;C:\tools\bin"));
+        assert!(prepend_to_path(&new, dir).is_none());
     }
 }
