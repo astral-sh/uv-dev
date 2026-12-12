@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 6127,
+        "title": "Disjoint dependencies are not ignored in non-forked resolution",
+        "url": "https://github.com/astral-sh/uv/issues/6127",
+        "state": "open",
+        "reason": "Canonical discussion. A follow-up shows platform-disjoint requirements from separate parent branches being resolved together. Tightening the new report’s macOS requirement to an exact stable pin reproduces that false conflict, and the same explicit environment split fixes both cases."
+      },
+      {
+        "kind": "issue",
+        "number": 4579,
+        "title": "Allow different prerelease settings in forks",
+        "url": "https://github.com/astral-sh/uv/issues/4579",
+        "state": "closed",
+        "reason": "Tracks scoping prerelease selection to existing forks. The new report instead shows that a platform fork is not created when the requirements come from separate branches."
+      },
+      {
+        "kind": "pull_request",
+        "number": 5150,
+        "title": "Allow conflicting prerelease strategies when forking",
+        "url": "https://github.com/astral-sh/uv/pull/5150",
+        "state": "merged",
+        "reason": "Closed astral-sh/uv#4579 and added universal compile coverage for platform-marked requirements in the same dependency list. That control still selects stable on macOS, so the new report does not show a regression of that fix."
+      },
+      {
+        "kind": "pull_request",
+        "number": 6143,
+        "title": "fork every time we see a non-trivial marker (\"aggressive\" forking)",
+        "url": "https://github.com/astral-sh/uv/pull/6143",
+        "state": "closed",
+        "reason": "An unmerged experiment that resolved the original astral-sh/uv#6127 reproduction by creating forks earlier. It was not a released fix."
+      }
+    ],
+    "search_scope": "Used authenticated GitHub CLI searches for open and closed issues and checked open, closed, and merged PRs. Searched the exact prerelease policy, command flag, package, and version, then separately searched workspace, extra, and dependency-group variants. Broadened to stable preference, disjoint and transitive markers, and universal resolver forking; followed issue comments, timelines, fixes, and release history. Ruled out astral-sh/uv#19593 (global prerelease opt-in across different packages), astral-sh/uv#18123 (retention from an existing lock), astral-sh/uv#6176 (marker handling after a fork is created), and astral-sh/uv#13070 (index selection for an inactive extra)."
+  },
+  "type": "duplicate",
+  "type_reason": "This is another symptom of the missing platform split tracked in astral-sh/uv#6127. The broad requirement accepts the Windows prerelease, so resolution silently selects it instead of failing. Pinning the stable version exactly on macOS reproduces the canonical false conflict; explicitly splitting Windows and non-Windows fixes both. The same-list case fixed by astral-sh/uv#5150 still works, and the reported workspace behavior also reproduces on uv 0.11.26 and 0.12.0.",
+  "summary": "astral-sh/uv#6127 tracks the missing platform split that lets a Windows-only prerelease pin determine the macOS version in a shared lockfile. The workspace, extra, and dependency-group variants reproduce on uv 0.13.14; the older per-fork fix in astral-sh/uv#5150 still works when the resolver creates separate forks.",
+  "draft_response": "I reproduced this on uv 0.13.14 targeting macOS. The fresh lockfile contains only `2.0.0a1`, so sync is installing the version the workspace resolver selected. This is another case of astral-sh/uv#6127: requirements from separate branches are resolved together where they need separate platform forks. Let's track the workspace, extra, and group cases there.\n\nAs a workaround, set `environments = [\"sys_platform == 'win32'\", \"sys_platform != 'win32'\"]` under `[tool.uv]` and run `uv sync` again. In the reproduction, that locks the prerelease for Windows and installs `1.0.0` on macOS without dropping Windows support."
+}
