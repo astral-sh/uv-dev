@@ -1,0 +1,263 @@
+#!/bin/sh
+# Download a release archive, verify it, and let uv install its own distribution.
+
+set -eu
+
+version='@VERSION@'
+repository='@REPOSITORY@'
+download_url='@DOWNLOAD_URL@'
+
+fail() {
+    printf 'error: %s\n' "$*" >&2
+    exit 1
+}
+
+help() {
+    cat <<EOF
+Install uv $version into the user executable directory.
+
+Usage: sh uv-installer.sh [OPTIONS]
+  -h, --help                 Show this help
+  -q, --quiet                Suppress progress messages
+  -v, --verbose              Show download and installation details
+      --no-modify-path       Skip shell configuration
+      --print-target         Print the selected target and exit
+
+Set UV_INSTALL_DIR to choose a directory, UV_NO_MODIFY_PATH=1 to skip shell
+configuration, or UV_UNMANAGED_INSTALL to install into a directory without
+configuring the shell or enabling self-updates.
+EOF
+}
+
+# Pick a GNU build only when the host meets its glibc requirement. Most Linux
+# targets also have a statically linked musl build that runs on older systems.
+supports_gnu() {
+    case "$1" in
+@GLIBC_REQUIREMENTS@
+        *) return 1 ;;
+    esac
+    glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null) || glibc=
+    case "$glibc" in
+        'glibc '*) glibc=${glibc#glibc } ;;
+        *) glibc=$(LC_ALL=C ldd --version 2>/dev/null | awk 'NR == 1 { print $NF }') ;;
+    esac
+    major=${glibc%%.*}
+    minor=${glibc#*.}
+    minor=${minor%%.*}
+    case "$glibc" in *.*) ;; *) return 1 ;; esac
+    case "$major:$minor" in :*|*:|*[!0-9:]*) return 1 ;; esac
+    [ "$major" -gt "${minimum%%.*}" ] ||
+        { [ "$major" -eq "${minimum%%.*}" ] && [ "$minor" -ge "${minimum#*.}" ]; }
+}
+
+select_linux() {
+    # uname reports the kernel architecture, even with a 32-bit userspace.
+    bits=$(getconf LONG_BIT 2>/dev/null) || bits=
+    if [ -z "$bits" ] && [ -r /proc/self/exe ]; then
+        class=$(od -An -tu1 -j 4 -N 1 /proc/self/exe | tr -d ' ')
+        if [ "$class" = 1 ]; then bits=32; fi
+    fi
+    if [ "$bits" = 32 ]; then
+        case "$arch" in
+            x86_64)
+                if [ -r /proc/self/exe ] && [ "$(od -An -tu1 -j 18 -N 1 /proc/self/exe | tr -d ' ')" = 62 ]; then
+                    fail 'Linux x32 is unsupported'
+                fi
+                arch=i686 ;;
+            aarch64) arch=armv7 ;;
+            riscv64gc|powerpc64le|s390x) fail "no 32-bit distribution for $arch" ;;
+        esac
+    fi
+    # An ARMv7 host without NEON needs the ARMv6 build.
+    if [ "$arch" = armv7 ] && ! grep -Eq '^Features.*(neon|asimd)' /proc/cpuinfo 2>/dev/null; then
+        arch=arm
+    fi
+    abi=
+    case "$arch" in arm|armv7) abi=eabihf ;; esac
+    target=$arch-unknown-linux-gnu$abi
+    if ! supports_gnu "$target"; then
+        target=$arch-unknown-linux-musl$abi
+    fi
+}
+
+select_archive() {
+    os=$(uname -s)
+    machine=$(uname -m)
+    case "$os" in
+        CYGWIN*|MSYS*|MINGW*)
+            os=Windows
+            # Git Bash can run as an emulated x64 process on ARM64 Windows.
+            key='HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
+            native=$(MSYS2_ARG_CONV_EXCL='*' reg.exe query "$key" /v PROCESSOR_ARCHITECTURE 2>/dev/null |
+                awk 'toupper($1) == "PROCESSOR_ARCHITECTURE" { sub(/\r$/, "", $3); print tolower($3) }') || native=
+            machine=${native:-${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-$machine}}} ;;
+        Darwin)
+            if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+                machine=arm64
+            elif [ "$machine" = i386 ] && [ "$(sysctl -n hw.optional.x86_64 2>/dev/null)" = 1 ]; then
+                machine=x86_64
+            fi ;;
+    esac
+    case "$machine" in
+        x86_64|amd64|AMD64) arch=x86_64 ;;
+        i[3456]86|x86) arch=i686 ;;
+        aarch64|arm64|ARM64) arch=aarch64 ;;
+        armv7*|armv8l) arch=armv7 ;;
+        arm|armv6*) arch=arm ;;
+        ppc64le|powerpc64le) arch=powerpc64le ;;
+        riscv64|riscv64gc) arch=riscv64gc ;;
+        s390x) arch=s390x ;;
+        *) fail "unsupported architecture: $machine" ;;
+    esac
+    extension=tar.gz
+    case "$os" in
+        Darwin) target=$arch-apple-darwin ;;
+        Windows) target=$arch-pc-windows-msvc; extension=zip ;;
+        Linux) select_linux ;;
+        *) fail "unsupported operating system: $os" ;;
+    esac
+    filename=uv-$target.$extension
+    case "$target" in
+@CHECKSUMS@
+        *) fail "uv $version has no compatible archive for $target" ;;
+    esac
+}
+
+has_curl() {
+    # Snap curl has a private /tmp and cannot write to the shell's mktemp directory.
+    case "$(command -v curl)" in
+        ''|*/snap/*) return 1 ;;
+    esac
+}
+
+download() {
+    url=${1%/}/$filename
+    set --
+    if [ -n "${UV_GITHUB_TOKEN:-}" ]; then
+        case "$url" in
+            https://github.com/*) set -- --header "Authorization: Bearer $UV_GITHUB_TOKEN" ;;
+            https://*)
+                if [ -n "$github_base" ]; then
+                    case "$url" in
+                        "${github_base%/}"/*) set -- --header "Authorization: Bearer $UV_GITHUB_TOKEN" ;;
+                    esac
+                fi ;;
+        esac
+    fi
+    if has_curl; then
+        curl --disable --proto '=https,http,file' --proto-redir '=https' --retry 3 -fLsS "$@" -o "$archive" -- "$url"
+    elif command -v wget >/dev/null 2>&1; then
+        # Some wget implementations forward custom headers across redirect origins.
+        [ "$#" = 0 ] || fail 'curl is required for authenticated downloads'
+        wget -q -O "$archive" "$url"
+    else
+        fail 'curl or wget is required'
+    fi
+}
+
+verify() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual=$(sha256sum < "$archive")
+    elif command -v shasum >/dev/null 2>&1; then
+        actual=$(shasum -a 256 < "$archive")
+    elif command -v openssl >/dev/null 2>&1; then
+        actual=$(openssl dgst -sha256 < "$archive")
+        actual=${actual##* }
+    else
+        fail 'sha256sum, shasum, or openssl is required to verify the archive'
+    fi
+    [ "${actual%% *}" = "$expected" ] || fail "SHA-256 checksum mismatch for $filename"
+}
+
+main() {
+    quiet=${UV_PRINT_QUIET:-${INSTALLER_PRINT_QUIET:-0}}
+    verbose=${UV_PRINT_VERBOSE:-${INSTALLER_PRINT_VERBOSE:-0}}
+    print_target=0
+    for arg do
+        case "$arg" in
+            --help|-h) help; return ;;
+            --quiet|-q) quiet=1 ;;
+            --verbose|-v) verbose=1 ;;
+            --print-target) print_target=1 ;;
+            --no-modify-path) export UV_NO_MODIFY_PATH=1 ;;
+            *) fail "unknown installer option: $arg" ;;
+        esac
+    done
+    select_archive
+    if [ "$print_target" = 1 ]; then
+        printf '%s\n' "$target"
+        return
+    fi
+    canonical=https://github.com/$repository/releases/download/$version
+    github_base=${UV_INSTALLER_GHE_BASE_URL:-${UV_INSTALLER_GITHUB_BASE_URL:-}}
+    base=${UV_DOWNLOAD_URL:-${INSTALLER_DOWNLOAD_URL:-}}
+    fallback=
+    if [ -z "$base" ]; then
+        if [ -n "$github_base" ]; then
+            base=${github_base%/}/$repository/releases/download/$version
+        elif [ "$repository" = astral-sh/uv ] && [ -n "${UV_ASTRAL_MIRROR_URL:-}" ] && [ "${UV_ASTRAL_MIRROR_URL%/}" != https://releases.astral.sh ]; then
+            base=${UV_ASTRAL_MIRROR_URL%/}/github/uv/releases/download/$version
+        else
+            base=$download_url
+            if [ "$base" != "$canonical" ]; then fallback=$canonical; fi
+        fi
+    fi
+    # Keep the trap in effect through execution, including failed downloads and installs.
+    work=$(mktemp -d "${TMPDIR:-/tmp}/uv-install.XXXXXXXX")
+    trap 'rm -rf -- "$work"' EXIT
+    trap 'exit 1' HUP INT TERM
+    # Locked-down hosts can mount the temporary filesystem with noexec.
+    if [ "$os" = Linux ]; then
+        touch "$work/probe"
+        chmod +x "$work/probe"
+        if [ ! -x "$work/probe" ]; then
+            root=${UV_INSTALL_DIR:-${CARGO_DIST_FORCE_INSTALL_DIR:-${UV_UNMANAGED_INSTALL:-${XDG_BIN_HOME:-${XDG_DATA_HOME:-${HOME:?set TMPDIR to an executable filesystem}}}}}}
+            mkdir -p "$root"
+            rm -rf -- "$work"
+            work=$(mktemp -d "$root/.uv-install.XXXXXXXX")
+        fi
+    fi
+    archive=$work/$filename
+    if [ "$quiet" != 1 ]; then printf 'Downloading uv %s for %s\n' "$version" "$target" >&2; fi
+    if ! download "$base"; then
+        if [ -z "$fallback" ] || ! download "$fallback"; then
+            fail "could not download $filename"
+        fi
+    fi
+    verify
+    # Project configuration belongs to the caller. Pass the installer settings to uv.
+    for key in $(env | sed -n 's/^\(UV_[A-Za-z0-9_]*\)=.*/\1/p'); do
+        case "$key" in
+            @INSTALL_SETTINGS@) ;;
+            *) unset "$key" ;;
+        esac
+    done
+    if [ "$extension" = zip ]; then
+        unzip -q "$archive" -d "$work"
+        uv=$work/uv.exe
+        export UV_INTERNAL__INSTALLER_POSIX=1
+        # Native uv consumes Windows paths. Cygwin leaves custom variables in POSIX form.
+        if [ -z "${XDG_BIN_HOME:-}${XDG_DATA_HOME:-}" ] && [ -n "${HOME:-}" ]; then
+            export XDG_BIN_HOME="$HOME/.local/bin"
+        fi
+        for key in HOME UV_INSTALL_DIR UV_UNMANAGED_INSTALL CARGO_DIST_FORCE_INSTALL_DIR \
+            XDG_BIN_HOME XDG_DATA_HOME XDG_CONFIG_HOME CARGO_HOME ZDOTDIR GITHUB_PATH AXOUPDATER_CONFIG_PATH; do
+            value=$(printenv "$key") || continue
+            case "$value" in
+                /*)
+                    value=$(cygpath -w "$value")
+                    export "$key=$value" ;;
+            esac
+        done
+    else
+        # The build runner's UID may be unmapped in a rootless container.
+        tar -xozf "$archive" -C "$work"
+        uv=$work/uv-$target/uv
+    fi
+    set --
+    if [ "$quiet" = 1 ]; then set -- --quiet; elif [ "$verbose" = 1 ]; then set -- --verbose; fi
+    "$uv" --no-config --no-cache self install "$@"
+}
+
+# Evaluate only after the shell has received the entire installer.
+main "$@"
