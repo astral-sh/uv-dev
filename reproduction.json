@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "The platform-marker case in astral-sh/uv#23727 reproduced on Linux x86_64 with CPython 3.12.3 and uv 0.13.5, 0.13.12, and 0.13.14. A local Simple index offered non-yanked pkg-c 1.0.0 and yanked 2.0.0. With a fresh project declaring `pkg-c>=1.0.0; sys_platform == 'darwin'` and `pkg-c==2.0.0; sys_platform == 'win32'`, `uv sync --no-cache --no-install-project --no-python-downloads --python /usr/bin/python3.12 --python-platform aarch64-apple-darwin` warned that 2.0.0 was yanked, locked it for both platforms, and installed it for the Darwin target. Removing the Windows pin produced 1.0.0 without a warning. Changing the range marker to `linux` and omitting `--python-platform` reproduced the issue natively. No native macOS run was performed; the extra, group, and workspace variants remain unverified. Updated the issue-context README."
+}
