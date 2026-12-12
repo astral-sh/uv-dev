@@ -1260,6 +1260,8 @@ pub enum CacheBucket {
     ///
     /// [PEP 508]: https://peps.python.org/pep-0508/#environment-markers
     Interpreter,
+    /// Local tool versions for PyPI download statistics.
+    Linehaul,
     /// Index responses through the simple metadata API.
     ///
     /// Cache structure:
@@ -1298,6 +1300,7 @@ impl CacheBucket {
             Self::FlatIndex => "flat-index-v7",
             Self::Git => "git-v2",
             Self::Interpreter => "interpreter-v6",
+            Self::Linehaul => "linehaul-v0",
             Self::Simple => "simple-v28",
             Self::Wheels => "wheels-v8",
             // Note that when bumping this, you'll also need to bump
@@ -1430,6 +1433,7 @@ impl CacheBucket {
             }
             Self::Git
             | Self::Interpreter
+            | Self::Linehaul
             | Self::Archive
             | Self::Files
             | Self::Builds
@@ -1451,6 +1455,7 @@ impl CacheBucket {
             Self::FlatIndex,
             Self::Git,
             Self::Interpreter,
+            Self::Linehaul,
             Self::Simple,
             Self::Archive,
             Self::Files,

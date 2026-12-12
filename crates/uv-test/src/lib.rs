@@ -2115,6 +2115,10 @@ impl TestContext {
             EnvVars::PATH,
             // For debugging tests.
             EnvVars::RUST_BACKTRACE,
+            // Build backends such as maturin invoke Cargo through the host's rustup installation.
+            EnvVars::RUSTUP_HOME,
+            EnvVars::RUSTUP_TOOLCHAIN,
+            EnvVars::RUSTUP_AUTO_INSTALL,
             // Windows System configuration.
             EnvVars::SYSTEMDRIVE,
             // Work around small default stack sizes and large futures in debug builds.

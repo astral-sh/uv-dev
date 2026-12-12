@@ -235,7 +235,6 @@ async fn test_user_agent_has_linehaul() -> Result<()> {
           },
           "openssl_version": null,
           "python": "3.12.2",
-          "rustc_version": null,
           "setuptools_version": null,
           "system": {
             "name": "Linux",
@@ -293,4 +292,95 @@ async fn test_user_agent_has_linehaul() -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(unix)]
+mod rustc {
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Arc;
+
+    use http::Extensions;
+    use http::header::USER_AGENT;
+    use reqwest::{Request, Response};
+    use reqwest_middleware::{Middleware, Next};
+    use temp_env::async_with_vars;
+
+    use uv_client::ExtraMiddleware;
+    use uv_static::EnvVars;
+
+    use super::*;
+
+    /// Capture requests to the real PyPI hosts without sending them over the network.
+    struct EchoHeaders;
+
+    #[async_trait::async_trait]
+    impl Middleware for EchoHeaders {
+        async fn handle(
+            &self,
+            request: Request,
+            _extensions: &mut Extensions,
+            _next: Next<'_>,
+        ) -> reqwest_middleware::Result<Response> {
+            let mut response = http::Response::new("");
+            response.headers_mut().clone_from(request.headers());
+            Ok(response.into())
+        }
+    }
+
+    /// A locked install can start with a download and never request the Simple API.
+    #[tokio::test]
+    async fn first_download_includes_rustc_version() -> Result<()> {
+        let bin = tempfile::tempdir()?;
+        let rustc = bin.path().join("rustc");
+        fs_err::write(
+            &rustc,
+            r#"#!/bin/sh
+[ "$1" = "--version" ] && [ "$RUSTUP_AUTO_INSTALL" = "0" ] || exit 1
+echo called >> calls
+echo 'rustc 1.88.0 (6b00bc388 2025-06-23)'
+"#,
+        )?;
+        fs_err::set_permissions(&rustc, Permissions::from_mode(0o755))?;
+        let cache = Cache::temp()?.init().await?;
+        let builder = BaseClientBuilder::default()
+            .extra_middleware(ExtraMiddleware(vec![Arc::new(EchoHeaders)]));
+        let builder = RegistryClientBuilder::new(builder, cache);
+        let client = builder.clone().build()?;
+        let index_client = builder.build()?;
+        async_with_vars([(EnvVars::PATH, Some(bin.path()))], async {
+            let mirror = SafeUrl::parse("https://example.org/simple/foo/")?;
+            let mirror_client = client.uncached_client(&mirror);
+            let response = mirror_client.get(mirror.clone()).send().await?;
+            assert!(!response.headers().contains_key(USER_AGENT));
+            assert!(!bin.path().join("calls").exists());
+
+            let file = SafeUrl::parse("https://files.pythonhosted.org/packages/foo.tar.gz")?;
+            let url = SafeUrl::parse("https://pypi.org/simple/foo/")?;
+            let download = client.uncached_client(&file).get(file);
+            let index = index_client.uncached_client(&url).get(url.clone());
+            let (download, index) = tokio::try_join!(download.send(), index.send())?;
+            let user_agent = download.headers()[USER_AGENT].to_str()?;
+            let (_, metadata) = user_agent.split_once(' ').expect("Linehaul metadata");
+            let linehaul: serde_json::Value = serde_json::from_str(metadata)?;
+            assert_json_snapshot!(linehaul["rustc_version"], @r#""1.88.0""#);
+            assert_eq!(index.headers()[USER_AGENT], user_agent);
+
+            let custom = client
+                .uncached_client(&url)
+                .get(url)
+                .header(USER_AGENT, "custom")
+                .send()
+                .await?;
+            assert_eq!(custom.headers()[USER_AGENT], "custom");
+            let response = mirror_client.get(mirror).send().await?;
+            assert!(!response.headers().contains_key(USER_AGENT));
+            assert_eq!(
+                fs_err::read_to_string(bin.path().join("calls"))?,
+                "called\n"
+            );
+            Ok(())
+        })
+        .await
+    }
 }

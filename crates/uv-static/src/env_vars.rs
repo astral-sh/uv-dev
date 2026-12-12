@@ -1268,6 +1268,21 @@ impl EnvVars {
     #[attr_added_in("0.1.11")]
     pub const TARGET: &'static str = "TARGET";
 
+    /// Set to `0` to prevent rustup from installing a compiler for PyPI statistics.
+    #[attr_hidden]
+    #[attr_added_in("next release")]
+    pub const RUSTUP_AUTO_INSTALL: &'static str = "RUSTUP_AUTO_INSTALL";
+
+    /// The rustup installation whose compiler version is cached for PyPI statistics.
+    #[attr_hidden]
+    #[attr_added_in("next release")]
+    pub const RUSTUP_HOME: &'static str = "RUSTUP_HOME";
+
+    /// An explicit rustup toolchain can select a different compiler through the same shim.
+    #[attr_hidden]
+    #[attr_added_in("next release")]
+    pub const RUSTUP_TOOLCHAIN: &'static str = "RUSTUP_TOOLCHAIN";
+
     /// If set, uv will use this value as the log level for its `--verbose` output. Accepts
     /// any filter compatible with the `tracing_subscriber` crate.
     ///

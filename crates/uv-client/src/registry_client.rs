@@ -243,7 +243,7 @@ impl<'a> RegistryClientBuilder<'a> {
         let client = if let Some(existing) = existing {
             builder.wrap_existing(existing)
         } else {
-            builder.build()?
+            builder.build_registry(&self.cache)?
         };
 
         let read_timeout = client.read_timeout();
