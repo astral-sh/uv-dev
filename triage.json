@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 5333,
+        "title": "Add signal hander in `uv run`",
+        "url": "https://github.com/astral-sh/uv/pull/5333",
+        "state": "closed",
+        "reason": "Registered a Windows Ctrl+Break listener as part of a proposed shutdown and forwarding design. It was superseded by astral-sh/uv#5395 and never shipped the wait-and-return-child-status behavior requested here."
+      },
+      {
+        "kind": "pull_request",
+        "number": 5395,
+        "title": "Ignore Ctrl-C signals in `uv run` and `uv tool run`",
+        "url": "https://github.com/astral-sh/uv/pull/5395",
+        "state": "merged",
+        "reason": "Shipped the analogous behavior for Ctrl+C: the parent defers to the child and keeps waiting. It landed in uv 0.2.29 and registered a Ctrl+C listener only."
+      },
+      {
+        "kind": "issue",
+        "number": 5257,
+        "title": "Ctrl-C to to uv run is not handled by the child process",
+        "url": "https://github.com/astral-sh/uv/issues/5257",
+        "state": "closed",
+        "reason": "Reported the analogous symptom of uv exiting while its child was still handling an interrupt, but the trigger was Ctrl+C. It was closed by astral-sh/uv#5395."
+      },
+      {
+        "kind": "issue",
+        "number": 14721,
+        "title": "Check if `python -m uv run python` REPL works with Ctrl-C on Windows",
+        "url": "https://github.com/astral-sh/uv/issues/14721",
+        "state": "open",
+        "reason": "A comment mentions CTRL_BREAK_EVENT, but the issue tracks interactive Ctrl+C through the Python module launcher, not process-group Ctrl+Break delivered to native uv.exe."
+      },
+      {
+        "kind": "pull_request",
+        "number": 17500,
+        "title": "Ensure `uv.exe` exits when `uvw.exe` or `uvx.exe` is killed",
+        "url": "https://github.com/astral-sh/uv/pull/17500",
+        "state": "merged",
+        "reason": "Introduced the shared Windows wrapper and trampoline handler that consumes Ctrl+Break, but did not connect it to the native uv run wait path. Its job-object changes address forced termination, not graceful child cleanup."
+      }
+    ],
+    "search_scope": "Queried open and closed issues and open, closed, and merged pull requests with authenticated gh. Literal searches included Ctrl+Break, CTRL_BREAK_EVENT, CTRL_C_EVENT, SIGBREAK, GenerateConsoleCtrlEvent, and 0xC000013A. Conceptual searches covered early parent exit, child waiting and exit status, and graceful cancellation without limiting them to Windows or a Python version. Fix-oriented searches covered console handlers, process-group delivery, Ctrl+C/SIGINT forwarding, run_to_completion, and uv 0.13.15. Checked candidate comments, linked PRs and diffs, recent PR listings, and commit and release history. Ruled out astral-sh/uv#11817 (forced termination), astral-sh/uv#23519 and astral-sh/uv#23602 (Unix process-group lookup race after the child exits), and astral-sh/uv#22966 and astral-sh/uv#22977 (Windows trampoline handle cleanup)."
+  },
+  "type": "bug",
+  "type_reason": "The repro shows that the child receives Ctrl+Break and finishes cleanup, but native uv exits first and does not return the child's status. The Windows wait path registers a Ctrl+C listener but no Ctrl+Break listener. The older merged fix covered only Ctrl+C, and the proposal with a Ctrl+Break listener did not merge, so this is neither a duplicate nor an established regression.",
+  "summary": "The closest precedents are the merged Ctrl+C fix in astral-sh/uv#5395 and the unmerged Ctrl+Break proposal in astral-sh/uv#5333. Neither shipped a Ctrl+Break fix for native uv run, and no existing item was found that tracks the same failure.",
+  "draft_response": "Thanks for including the direct-Python comparison. The Windows `uv run` wait path handles Ctrl+C but does not register a Ctrl+Break listener. In your repro the child already receives Ctrl+Break, so uv should stay alive while the child cleans up and then return its exit status, rather than send another event. The next step is a Windows regression test that sends Ctrl+Break to the process group and verifies that `uv run` waits for cleanup and returns 42."
+}
