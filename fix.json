@@ -1,0 +1,16 @@
+{
+  "outcome": "fixed",
+  "summary": "Exact pins and saved preferences could make a yanked release eligible in unrelated resolver forks. The resolver now checks whether the pin applies to the current fork. The updated regressions verify that unpinned forks install the non-yanked release while pinned forks still use the yanked release, including when uv reuses a lockfile or compile output.",
+  "validation": [
+    "cargo test --locked -p uv --test sync sync_yanked_pin_in_",
+    "cargo test --locked -p uv --test sync multiple_group_conflicts",
+    "cargo test --locked -p uv --test pip_compile yanked",
+    "cargo test --locked -p uv --test pip_compile shadowed_scoped_override_candidate_policy",
+    "cargo test --locked -p uv --test lock lock_yanked_preference_in_disjoint_fork",
+    "cargo test --locked -p uv --test lock lock_preference",
+    "cargo test --locked -p uv --test lock lock_project_with_scoped_override_yank",
+    "cargo +stable fmt --all --check",
+    "git diff --check"
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3440"
+}
