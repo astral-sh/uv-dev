@@ -3,11 +3,6 @@ name: "Sign release binaries"
 
 on:
   workflow_call:
-    inputs:
-      plan:
-        description: "The cargo-dist release plan"
-        required: true
-        type: string
     outputs:
       macos:
         description: "JSON matrix of macOS targets and native verification runners"
@@ -292,7 +287,6 @@ jobs:
 
       - name: "Assemble complete release distributions"
         env:
-          RELEASE_PLAN: ${{ inputs.plan }}
           RELEASE_TARGETS: ${{ needs.prepare.outputs.targets }}
           MACOS_TARGETS: ${{ needs.prepare.outputs.macos }}
           WINDOWS_TARGETS: ${{ needs.prepare.outputs.windows }}
