@@ -1,5 +1,7 @@
+use std::ops::Range;
+
 use uv_distribution_types::{Requirement, Resolution};
-use uv_normalize::{ExtraName, PackageName};
+use uv_normalize::{ExtraName, GroupName, PackageName};
 use uv_pep440::Version;
 
 use crate::HashStrategy;
@@ -45,6 +47,8 @@ pub struct RequestedRequirements {
     extras: Box<[ExtraName]>,
     /// The set of requirements that were requested by the originating requirement.
     requirements: Box<[Requirement]>,
+    /// The dependency groups and their ranges within `requirements`.
+    groups: Vec<(GroupName, Range<usize>)>,
     /// Whether the dependencies were direct or transitive.
     direct: bool,
 }
@@ -56,13 +60,24 @@ impl RequestedRequirements {
         version: Version,
         extras: Box<[ExtraName]>,
         requirements: Box<[Requirement]>,
+        groups: impl IntoIterator<Item = (GroupName, Box<[Requirement]>)>,
         direct: bool,
     ) -> Self {
+        let mut requirements = requirements.into_vec();
+        let groups = groups
+            .into_iter()
+            .map(|(group, dependencies)| {
+                let start = requirements.len();
+                requirements.extend(dependencies);
+                (group, start..requirements.len())
+            })
+            .collect();
         Self {
             package,
             version,
             extras,
-            requirements,
+            requirements: requirements.into_boxed_slice(),
+            groups,
             direct,
         }
     }
@@ -85,6 +100,19 @@ impl RequestedRequirements {
     /// Return the requirements that were included on the originating requirement.
     pub fn requirements(&self) -> &[Requirement] {
         &self.requirements
+    }
+
+    /// Return the requirements by scope, starting with the project's non-group requirements.
+    pub fn requirement_groups(&self) -> impl Iterator<Item = (Option<&GroupName>, &[Requirement])> {
+        let base_end = self
+            .groups
+            .first()
+            .map_or(self.requirements.len(), |(_, range)| range.start);
+        std::iter::once((None, &self.requirements[..base_end])).chain(
+            self.groups
+                .iter()
+                .map(|(group, range)| (Some(group), &self.requirements[range.clone()])),
+        )
     }
 
     /// Return the requirements as a mutable slice.

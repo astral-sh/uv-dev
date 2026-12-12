@@ -212,7 +212,12 @@ impl<'a, Context: BuildContext, InstalledPackages: InstalledPackagesProvider>
             flat_index,
             tags,
             python_requirement.target(),
-            AllowedYanks::from_manifest(&manifest, &env, options.dependency_mode),
+            AllowedYanks::from_manifest(
+                &manifest,
+                &env,
+                options.dependency_mode,
+                python_requirement.to_marker_tree(),
+            ),
             hasher,
             options.exclude_newer.clone(),
             build_context.locations(),
@@ -1440,7 +1445,13 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             && uv_preview::is_enabled(PreviewFeature::WheelVariants)
             && let Some(prioritized) = candidate.prioritized()
         {
-            self.select_wheel_variant(candidate.version(), prioritized, version_maps, requests)?
+            self.select_wheel_variant(
+                candidate.version(),
+                prioritized,
+                version_maps,
+                env,
+                requests,
+            )?
         } else {
             WheelVariantSelection::default()
         };
@@ -1578,6 +1589,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         version: &Version,
         prioritized: &'a PrioritizedDist,
         version_maps: &'a [VersionMap],
+        env: &ResolverEnvironment,
         requests: &MetadataRequests,
     ) -> Result<WheelVariantSelection<'a>, ResolveError> {
         let Some(tags) = &self.tags else {
@@ -1587,7 +1599,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         // we passed over can become compatible once we know its variant properties. Revisit the
         // indexes in order, stopping as soon as one has a distribution we can use.
         let candidates = if self.selector.index_strategy() == &IndexStrategy::UnsafeBestMatch {
-            Either::Left(version_maps.iter().filter_map(|map| map.get(version)))
+            Either::Left(version_maps.iter().filter_map(|map| map.get(version, env)))
         } else {
             Either::Right(std::iter::once(prioritized))
         };
@@ -2750,7 +2762,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 else {
                                     return false;
                                 };
-                                let Some(prioritized_dist) = dists.prioritized_dist() else {
+                                let Some(prioritized_dist) = dists.prioritized_dist(version, &env)
+                                else {
                                     return true;
                                 };
                                 prioritized_dist.files().all(|file| {
@@ -2773,7 +2786,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 let Some(ref exclude_newer) = available_version_cutoff else {
                                     return false;
                                 };
-                                let Some(prioritized_dist) = dists.prioritized_dist() else {
+                                let Some(prioritized_dist) = dists.prioritized_dist(version, &env)
+                                else {
                                     return false;
                                 };
                                 prioritized_dist.files().all(|file| {

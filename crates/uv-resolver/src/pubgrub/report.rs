@@ -931,6 +931,7 @@ impl PubGrubReportFormatter<'_> {
                                     &version_hint_set,
                                     index,
                                     fork_indexes,
+                                    env,
                                 );
                                 output_hints.insert(PubGrubHint::ExcludeNewer {
                                     package: name.clone(),
@@ -1098,6 +1099,7 @@ impl PubGrubReportFormatter<'_> {
         set: &Range<Version>,
         index: &InMemoryIndex,
         fork_indexes: &ForkIndexes,
+        env: &ResolverEnvironment,
     ) -> Option<ExcludeNewerVersionDetail> {
         let version = self.available_versions.get(name).and_then(|versions| {
             versions
@@ -1119,7 +1121,7 @@ impl PubGrubReportFormatter<'_> {
         let publish_date = version_maps
             .iter()
             .filter_map(|version_map| {
-                version_map.get(&version).and_then(|prioritized| {
+                version_map.get(&version, env).and_then(|prioritized| {
                     prioritized
                         .files()
                         .filter_map(|file| file.upload_time_utc_ms)

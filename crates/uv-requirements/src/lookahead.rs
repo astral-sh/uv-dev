@@ -211,42 +211,22 @@ impl<'a, Context: BuildContext> LookaheadResolver<'a, Context> {
             }
         };
 
-        // Respect recursive extras by propagating the source extras to the dependencies.
-        let package = metadata.name.clone();
-        let version = metadata.version.clone();
-        let requires_dist = Box::into_iter(metadata.requires_dist)
-            .chain(
-                metadata
-                    .dependency_groups
-                    .into_iter()
-                    .filter_map(|(group, dependencies)| {
-                        if requirement.groups.contains(&group) {
-                            Some(dependencies)
-                        } else {
-                            None
-                        }
-                    })
-                    .flatten(),
-            )
-            .map(|dependency| {
-                if dependency.name == requirement.name {
-                    Requirement {
-                        source: requirement.source.clone(),
-                        ..dependency
-                    }
-                } else {
-                    dependency
-                }
-            })
-            .collect();
-
-        // Return the requirements from the metadata.
-        Ok(Some(RequestedRequirements::new(
-            package,
-            version,
+        let mut lookahead = RequestedRequirements::new(
+            metadata.name,
+            metadata.version,
             requirement.extras,
-            requires_dist,
+            metadata.requires_dist,
+            metadata
+                .dependency_groups
+                .into_iter()
+                .filter(|(group, _)| requirement.groups.contains(group)),
             direct,
-        )))
+        );
+        for dependency in lookahead.requirements_mut() {
+            if dependency.name == requirement.name {
+                dependency.source = requirement.source.clone();
+            }
+        }
+        Ok(Some(lookahead))
     }
 }
