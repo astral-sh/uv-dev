@@ -12520,6 +12520,49 @@ fn sync_multiple_sources_index_disjoint_extras() -> Result<()> {
     Ok(())
 }
 
+/// Conflicting extras can use different versions, so the `legacy` pin should not let
+/// `current` install a yanked release when a non-yanked one satisfies it (astral-sh/uv#23727).
+#[test]
+fn sync_yanked_pin_in_conflicting_extra() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("yanked/requires-package-yanked-and-unyanked-any.toml");
+
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [project.optional-dependencies]
+        current = ["a>=0.1.0"]
+        legacy = ["a==1.0.0"]
+
+        [tool.uv]
+        index-url = "{index_url}"
+        conflicts = [[{{ extra = "current" }}, {{ extra = "legacy" }}]]
+        "#,
+        index_url = server.index_url()
+    })?;
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    warning: `a==1.0.0` is yanked
+    ");
+
+    uv_snapshot!(context.filters(), context.sync().arg("--frozen").arg("--extra").arg("current"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + a==1.0.0
+    ");
+
+    Ok(())
+}
+
 #[test]
 fn sync_derivation_chain() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_filter((r"[/\\].*[/\\]src", "/[TMP]/src"));
@@ -16183,6 +16226,45 @@ fn sync_python_platform() -> Result<()> {
      + packaging==24.0
      + pathspec==0.12.1
      + platformdirs==4.2.0
+    ");
+
+    Ok(())
+}
+
+/// The Windows pin should not let the Darwin range select a yanked release when a
+/// non-yanked version satisfies it (astral-sh/uv#23727).
+#[test]
+fn sync_yanked_pin_in_platform_marker() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("yanked/requires-package-yanked-and-unyanked-any.toml");
+
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = [
+            "a>=0.1.0; sys_platform == 'darwin'",
+            "a==1.0.0; sys_platform == 'win32'",
+        ]
+
+        [tool.uv]
+        index-url = "{index_url}"
+        "#,
+        index_url = server.index_url()
+    })?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--no-install-project")
+        .arg("--python-platform").arg("aarch64-apple-darwin"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    warning: `a==1.0.0` is yanked
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + a==1.0.0
     ");
 
     Ok(())
