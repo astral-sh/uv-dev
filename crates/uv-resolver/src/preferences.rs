@@ -177,6 +177,8 @@ pub(crate) enum PreferenceSource {
 #[derive(Debug, Clone)]
 pub(crate) struct Entry {
     marker: UniversalMarker,
+    /// The original scope of the pin, even when it can be preferred in other forks.
+    yank_marker: UniversalMarker,
     index: PreferenceIndex,
     pin: Pin,
     source: PreferenceSource,
@@ -249,6 +251,7 @@ impl Preferences {
             if preference.fork_markers.is_empty() {
                 map.entry(preference.name).or_default().push(Entry {
                     marker: UniversalMarker::TRUE,
+                    yank_marker: UniversalMarker::from_combined(preference.marker.without_extras()),
                     index: preference.index,
                     pin: Pin {
                         version: preference.version,
@@ -260,6 +263,7 @@ impl Preferences {
                 for fork_marker in preference.fork_markers {
                     map.entry(preference.name.clone()).or_default().push(Entry {
                         marker: fork_marker,
+                        yank_marker: fork_marker,
                         index: preference.index.clone(),
                         pin: Pin {
                             version: preference.version.clone(),
@@ -285,28 +289,21 @@ impl Preferences {
     ) {
         self.0.entry(package_name).or_default().push(Entry {
             marker: markers,
+            yank_marker: markers,
             index: PreferenceIndex::from(index),
             pin: pin.into(),
             source,
         });
     }
 
-    /// Returns an iterator over the preferences.
-    pub(crate) fn iter(
+    /// Return the saved pins and the scope in which they can authorize a yanked version.
+    pub(crate) fn yank_pins(
         &self,
-    ) -> impl Iterator<
-        Item = (
-            &PackageName,
-            impl Iterator<Item = (&UniversalMarker, &PreferenceIndex, &Version)>,
-        ),
-    > {
-        self.0.iter().map(|(name, preferences)| {
-            (
-                name,
-                preferences
-                    .iter()
-                    .map(|entry| (&entry.marker, &entry.index, entry.pin.version())),
-            )
+    ) -> impl Iterator<Item = (&PackageName, &Version, UniversalMarker)> {
+        self.0.iter().flat_map(|(name, preferences)| {
+            preferences
+                .iter()
+                .map(move |entry| (name, entry.pin.version(), entry.yank_marker))
         })
     }
 

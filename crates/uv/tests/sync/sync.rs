@@ -12548,7 +12548,7 @@ fn sync_yanked_pin_in_conflicting_extra() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolved 2 packages in [TIME]
+    Resolved 3 packages in [TIME]
     warning: `a==1.0.0` is yanked
     ");
 
@@ -12557,6 +12557,16 @@ fn sync_yanked_pin_in_conflicting_extra() -> Result<()> {
     ----- stderr -----
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
+     + a==0.1.0
+    ");
+
+    uv_snapshot!(context.filters(), context.sync().arg("--frozen").arg("--extra").arg("legacy"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Uninstalled 1 package in [TIME]
+    Installed 1 package in [TIME]
+     - a==0.1.0
      + a==1.0.0
     ");
 
@@ -14957,6 +14967,55 @@ fn multiple_group_conflicts() -> Result<()> {
     Ok(())
 }
 
+/// Group requirements are collected separately from the project's production dependencies.
+#[test]
+fn sync_yanked_pin_in_conflicting_group() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("yanked/requires-package-yanked-and-unyanked-any.toml");
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [dependency-groups]
+        current = ["a>=0.1.0"]
+        legacy = ["a==1.0.0"]
+
+        [tool.uv]
+        index-url = "{index_url}"
+        conflicts = [[{{ group = "current" }}, {{ group = "legacy" }}]]
+        "#,
+            index_url = server.index_url()
+        })?;
+
+    uv_snapshot!(context.filters(), context.sync().arg("--group").arg("current"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    warning: `a==1.0.0` is yanked
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + a==0.1.0
+    ");
+
+    uv_snapshot!(context.filters(), context.sync().arg("--frozen").arg("--group").arg("legacy"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Uninstalled 1 package in [TIME]
+    Installed 1 package in [TIME]
+     - a==0.1.0
+     + a==1.0.0
+    ");
+
+    Ok(())
+}
+
 /// See: <https://github.com/astral-sh/uv/issues/11232>
 #[test]
 fn transitive_group_conflicts_shallow() -> Result<()> {
@@ -16260,10 +16319,23 @@ fn sync_yanked_pin_in_platform_marker() -> Result<()> {
         .arg("--python-platform").arg("aarch64-apple-darwin"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolved 2 packages in [TIME]
+    Resolved 3 packages in [TIME]
     warning: `a==1.0.0` is yanked
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
+     + a==0.1.0
+    ");
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--frozen")
+        .arg("--no-install-project")
+        .arg("--python-platform").arg("x86_64-pc-windows-msvc"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Uninstalled 1 package in [TIME]
+    Installed 1 package in [TIME]
+     - a==0.1.0
      + a==1.0.0
     ");
 
@@ -18653,6 +18725,68 @@ fn workspace_editable_conflict() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Workspace member `child1` was requested as both `editable = true` and `editable = false`
+    ");
+
+    Ok(())
+}
+
+/// The two projects are mutually exclusive, so the sibling pin need not constrain the root.
+#[test]
+fn sync_yanked_pin_in_conflicting_workspace_member() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("yanked/requires-package-yanked-and-unyanked-any.toml");
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["a>=0.1.0"]
+
+        [tool.uv]
+        index-url = "{index_url}"
+        conflicts = [[{{ package = "project" }}, {{ package = "legacy" }}]]
+
+        [tool.uv.workspace]
+        members = ["legacy"]
+        "#,
+            index_url = server.index_url()
+        })?;
+    context
+        .temp_dir
+        .child("legacy/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "legacy"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["a==1.0.0"]
+        "#})?;
+
+    uv_snapshot!(context.filters(), context.sync().arg("--preview-features").arg("package-conflicts"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    warning: `a==1.0.0` is yanked
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + a==0.1.0
+    ");
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--frozen")
+        .arg("--preview-features").arg("package-conflicts")
+        .arg("--package").arg("legacy"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Uninstalled 1 package in [TIME]
+    Installed 1 package in [TIME]
+     - a==0.1.0
+     + a==1.0.0
     ");
 
     Ok(())

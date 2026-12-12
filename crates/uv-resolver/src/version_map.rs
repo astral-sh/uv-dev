@@ -22,6 +22,7 @@ use uv_pypi_types::{HashDigest, ResolutionMetadata, Yanked};
 use uv_types::HashStrategy;
 use uv_warnings::warn_user_once;
 
+use crate::ResolverEnvironment;
 use crate::flat_index::FlatDistributions;
 use crate::prioritized_distribution::{
     HashComparison, IncompatibleSource, IncompatibleWheel, PrioritizedDist, RegistryVariantsJson,
@@ -88,6 +89,7 @@ impl VersionMap {
                     simple: Some(SimplePrioritizedDist {
                         datum_index,
                         dist: OnceLock::new(),
+                        dist_allowing_yanks: OnceLock::new(),
                     }),
                 },
             });
@@ -146,10 +148,14 @@ impl VersionMap {
     }
 
     /// Return the [`DistFile`] for the given version, if any.
-    pub(crate) fn get(&self, version: &Version) -> Option<&PrioritizedDist> {
+    pub(crate) fn get(
+        &self,
+        version: &Version,
+        env: &ResolverEnvironment,
+    ) -> Option<&PrioritizedDist> {
         match self.inner {
             VersionMapInner::Eager(ref eager) => eager.map.get(version),
-            VersionMapInner::Lazy(ref lazy) => lazy.get(version),
+            VersionMapInner::Lazy(ref lazy) => lazy.get(version, Some(env)),
         }
     }
 
@@ -298,7 +304,7 @@ impl VersionMap {
             VersionMapInner::Eager(ref eager) => {
                 eager.map.get(version).map(PrioritizedDist::hashes)
             }
-            VersionMapInner::Lazy(ref lazy) => lazy.get(version).map(PrioritizedDist::hashes),
+            VersionMapInner::Lazy(ref lazy) => lazy.get(version, None).map(PrioritizedDist::hashes),
         }
     }
 
@@ -370,10 +376,16 @@ impl<'a> VersionMapDistHandle<'a> {
     }
 
     /// Returns a prioritized distribution from this handle.
-    pub(crate) fn prioritized_dist(&self) -> Option<&'a PrioritizedDist> {
+    pub(crate) fn prioritized_dist(
+        &self,
+        version: &Version,
+        env: &ResolverEnvironment,
+    ) -> Option<&'a PrioritizedDist> {
         match self.inner {
             VersionMapDistHandleInner::Eager(dist) => Some(dist),
-            VersionMapDistHandleInner::Lazy { lazy, dist } => Some(lazy.get_lazy(dist)?),
+            VersionMapDistHandleInner::Lazy { lazy, dist } => {
+                lazy.get_lazy(dist, version, Some(env))
+            }
         }
     }
 }
@@ -572,8 +584,12 @@ impl VersionMapLazy {
     }
 
     /// Returns the distribution for the given version, if it exists.
-    fn get(&self, version: &Version) -> Option<&PrioritizedDist> {
-        self.get_lazy(&self.map.get(version)?.dist)
+    fn get(
+        &self,
+        version: &Version,
+        env: Option<&ResolverEnvironment>,
+    ) -> Option<&PrioritizedDist> {
+        self.get_lazy(&self.map.get(version)?.dist, version, env)
     }
 
     /// Returns an iterator over the versions with at least one file within the exclude-newer
@@ -650,11 +666,20 @@ impl VersionMapLazy {
     ///
     /// When both a flat and simple distribution are present internally, they
     /// are merged automatically.
-    fn get_lazy<'p>(&'p self, lazy_dist: &'p LazyPrioritizedDist) -> Option<&'p PrioritizedDist> {
+    fn get_lazy<'p>(
+        &'p self,
+        lazy_dist: &'p LazyPrioritizedDist,
+        version: &Version,
+        env: Option<&ResolverEnvironment>,
+    ) -> Option<&'p PrioritizedDist> {
         match (&lazy_dist.flat, &lazy_dist.simple) {
-            (Some(flat), Some(simple)) => self.get_simple(Some(flat), simple),
+            (flat, Some(simple)) => self.get_simple(
+                flat.as_ref(),
+                simple,
+                self.allowed_yanks
+                    .contains(&self.package_name, version, env),
+            ),
             (Some(flat), None) => Some(flat),
-            (None, Some(simple)) => self.get_simple(None, simple),
             (None, None) => None,
         }
     }
@@ -667,6 +692,7 @@ impl VersionMapLazy {
         &'p self,
         init: Option<&'p PrioritizedDist>,
         simple: &'p SimplePrioritizedDist,
+        allow_yanked: bool,
     ) -> Option<&'p PrioritizedDist> {
         let get_or_init = || {
             let files = rkyv::deserialize::<VersionFiles, rkyv::rancor::Error>(
@@ -742,10 +768,9 @@ impl VersionMapLazy {
                     DistFilename::WheelFilename(filename) => {
                         let compatibility = self.wheel_compatibility(
                             &filename,
-                            &filename.name,
-                            &filename.version,
                             hashes.as_slice(),
                             yanked,
+                            allow_yanked,
                             excluded,
                             upload_time,
                         );
@@ -756,6 +781,7 @@ impl VersionMapLazy {
                             &filename,
                             hashes.as_slice(),
                             yanked,
+                            allow_yanked,
                             excluded,
                             upload_time,
                         );
@@ -815,7 +841,12 @@ impl VersionMapLazy {
                 Some(priority_dist)
             }
         };
-        simple.dist.get_or_init(get_or_init).as_ref()
+        let dist = if allow_yanked {
+            &simple.dist_allowing_yanks
+        } else {
+            &simple.dist
+        };
+        dist.get_or_init(get_or_init).as_ref()
     }
 
     fn source_dist_compatibility(
@@ -823,6 +854,7 @@ impl VersionMapLazy {
         filename: &SourceDistFilename,
         hashes: &[HashDigest],
         yanked: Option<&Yanked>,
+        allow_yanked: bool,
         excluded: bool,
         upload_time: Option<i64>,
     ) -> SourceDistCompatibility {
@@ -839,12 +871,11 @@ impl VersionMapLazy {
         }
 
         // Check if yanked
-        if let Some(yanked) = yanked {
-            if yanked.is_yanked()
-                && !self
-                    .allowed_yanks
-                    .contains(&filename.name, &filename.version)
-            {
+        if let Some(yanked) = yanked
+            && yanked.is_yanked()
+        {
+            self.allowed_yanks.record(&filename.name);
+            if !allow_yanked {
                 return SourceDistCompatibility::Incompatible(IncompatibleSource::Yanked(
                     yanked.clone(),
                 ));
@@ -872,10 +903,9 @@ impl VersionMapLazy {
     fn wheel_compatibility(
         &self,
         filename: &WheelFilename,
-        name: &PackageName,
-        version: &Version,
         hashes: &[HashDigest],
         yanked: Option<&Yanked>,
+        allow_yanked: bool,
         excluded: bool,
         upload_time: Option<i64>,
     ) -> WheelCompatibility {
@@ -890,8 +920,11 @@ impl VersionMapLazy {
         }
 
         // Check if yanked
-        if let Some(yanked) = yanked {
-            if yanked.is_yanked() && !self.allowed_yanks.contains(name, version) {
+        if let Some(yanked) = yanked
+            && yanked.is_yanked()
+        {
+            self.allowed_yanks.record(&filename.name);
+            if !allow_yanked {
                 return WheelCompatibility::Incompatible(IncompatibleWheel::Yanked(yanked.clone()));
             }
         }
@@ -923,7 +956,7 @@ impl VersionMapLazy {
 
         let hash = HashComparison::compare(
             self.hasher
-                .hashes_for_package(name, version)
+                .hashes_for_package(&filename.name, &filename.version)
                 .filter(|hashes| !hashes.is_empty()),
             hashes,
         );
@@ -956,6 +989,8 @@ struct SimplePrioritizedDist {
     /// construct a distribution. (One easy way to effect this, at the time
     /// of writing, is to use `--exclude-newer 1900-01-01`.)
     dist: OnceLock<Option<PrioritizedDist>>,
+    /// A separate cache entry for forks in which a pin permits yanked files.
+    dist_allowing_yanks: OnceLock<Option<PrioritizedDist>>,
 }
 
 /// A range that can be used to iterate over a subset of a [`BTreeMap`].

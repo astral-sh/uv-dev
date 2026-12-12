@@ -8082,6 +8082,76 @@ fn lock_preference() -> Result<()> {
     Ok(())
 }
 
+/// After removing the exact pins, only the Windows fork can opt into the yank via the old lock.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_yanked_preference_in_disjoint_fork() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("yanked/requires-package-yanked-and-unyanked-any.toml");
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    pyproject.write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = [
+            "a==0.1.0; sys_platform == 'linux'",
+            "a==1.0.0; sys_platform == 'win32'",
+        ]
+
+        [tool.uv]
+        index-url = "{index_url}"
+        "#,
+        index_url = server.index_url()
+    })?;
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    warning: `a==1.0.0` is yanked
+    ");
+
+    pyproject.write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = [
+            "a; sys_platform == 'linux'",
+            "a; sys_platform == 'win32'",
+            "a; sys_platform == 'darwin'",
+        ]
+
+        [tool.uv]
+        index-url = "{index_url}"
+        "#,
+        index_url = server.index_url()
+    })?;
+
+    uv_snapshot!(context.filters(), context.sync().arg("--python-platform").arg("aarch64-apple-darwin"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    warning: `a==1.0.0` is yanked
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + a==0.1.0
+    ");
+
+    uv_snapshot!(context.filters(), context.sync().arg("--frozen").arg("--python-platform").arg("x86_64-pc-windows-msvc"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Prepared 1 package in [TIME]
+    Uninstalled 1 package in [TIME]
+    Installed 1 package in [TIME]
+     - a==0.1.0
+     + a==1.0.0
+    ");
+
+    Ok(())
+}
+
 /// If the user includes `git+` in a `tool.uv.sources` entry, we shouldn't fail.
 #[cfg(all(feature = "test-universal", feature = "test-git"))]
 #[test]
