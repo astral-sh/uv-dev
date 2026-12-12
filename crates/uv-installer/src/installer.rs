@@ -1,12 +1,14 @@
 use std::sync::Arc;
 
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
+use rustc_hash::FxHashSet;
 use tokio::sync::oneshot;
 use tracing::{instrument, warn};
 
 use uv_cache::Cache;
-use uv_distribution_types::CachedDist;
+use uv_distribution_types::{CachedDist, Name};
 use uv_install_wheel::{Layout, LinkMode};
+use uv_normalize::PackageName;
 use uv_preview::Preview;
 use uv_python_interpreter::PythonEnvironment;
 use uv_threads::initialize_rayon_once;
@@ -135,6 +137,7 @@ impl<'a> Installer<'a> {
         rayon::spawn(move || {
             let result = install(
                 wheels,
+                None,
                 &layout,
                 installer_name.as_deref(),
                 link_mode,
@@ -151,11 +154,12 @@ impl<'a> Installer<'a> {
         rx.await.map_err(|_| InstallError::WorkerPanicked)?
     }
 
-    /// Install a set of wheels into a Python virtual environment synchronously.
+    /// Install wheels synchronously, marking all wheels as requested if no set is supplied.
     #[instrument(skip_all, fields(num_wheels = %wheels.len()))]
     pub fn install_blocking(
         self,
         wheels: Vec<CachedDist>,
+        requested: Option<&FxHashSet<&PackageName>>,
     ) -> Result<Vec<CachedDist>, InstallError> {
         if self.cache.is_some_and(Cache::is_temporary) {
             if self.link_mode.is_symlink() {
@@ -165,6 +169,7 @@ impl<'a> Installer<'a> {
 
         install(
             wheels,
+            requested,
             &self.venv.interpreter().layout(),
             self.name.as_deref(),
             self.link_mode,
@@ -180,6 +185,7 @@ impl<'a> Installer<'a> {
 #[instrument(skip_all, fields(num_wheels = %wheels.len()))]
 fn install(
     wheels: Vec<CachedDist>,
+    requested: Option<&FxHashSet<&PackageName>>,
     layout: &Layout,
     installer_name: Option<&str>,
     link_mode: LinkMode,
@@ -209,6 +215,7 @@ fn install(
             wheel.build_info(),
             installer_name,
             installer_metadata,
+            requested.is_none_or(|names| names.contains(wheel.name())),
             link_mode,
             &state,
         )

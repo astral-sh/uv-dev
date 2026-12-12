@@ -894,17 +894,30 @@ fn write_file_recorded(
 
     uv_fs::write_atomic_sync(site_packages.join(relative_path), content.as_ref())?;
 
-    let hash = Sha256::new().chain_update(content.as_ref()).finalize();
-    let encoded_hash = format!("sha256={}", BASE64URL_NOPAD.encode(&hash));
-    record.push(RecordEntry {
-        path: relative_path.portable_display().to_string(),
-        hash: Some(encoded_hash),
-        size: Some(content.as_ref().len() as u64),
-    });
+    record.push(record_entry(relative_path, content.as_ref()));
     Ok(())
 }
 
-/// Adds `INSTALLER`, `REQUESTED` and `direct_url.json` to the .dist-info dir
+fn record_entry(relative_path: &Path, content: &[u8]) -> RecordEntry {
+    let hash = Sha256::digest(content);
+    let encoded_hash = format!("sha256={}", BASE64URL_NOPAD.encode(&hash));
+    RecordEntry {
+        path: relative_path.portable_display().to_string(),
+        hash: Some(encoded_hash),
+        size: Some(content.len() as u64),
+    }
+}
+
+/// Remove all entries referring to this distribution's marker, including absolute paths.
+fn remove_requested_entries(record: &mut Vec<RecordEntry>, site_packages: &Path, relative: &Path) {
+    record.retain(|entry| {
+        !entry.path.ends_with("REQUESTED")
+            || uv_fs::normalize_path(site_packages.join(&entry.path))
+                != uv_fs::normalize_path(site_packages.join(relative))
+    });
+}
+
+/// Write installer metadata to the wheel's `.dist-info` directory and update its `RECORD` entries.
 pub(crate) fn write_installer_metadata<Cache: serde::Serialize, Build: serde::Serialize>(
     site_packages: &Path,
     dist_info_prefix: &str,
@@ -916,8 +929,15 @@ pub(crate) fn write_installer_metadata<Cache: serde::Serialize, Build: serde::Se
     record: &mut Vec<RecordEntry>,
 ) -> Result<(), Error> {
     let dist_info_dir = PathBuf::from(format!("{dist_info_prefix}.dist-info"));
+    // A marker can come from the wheel or an earlier installation into the same directory.
+    let relative = dist_info_dir.join("REQUESTED");
+    remove_requested_entries(record, site_packages, &relative);
     if requested {
-        write_file_recorded(site_packages, &dist_info_dir.join("REQUESTED"), "", record)?;
+        write_file_recorded(site_packages, &relative, "", record)?;
+    } else if let Err(err) = fs::remove_file(site_packages.join(relative))
+        && err.kind() != io::ErrorKind::NotFound
+    {
+        return Err(err.into());
     }
     if let Some(direct_url) = direct_url {
         write_file_recorded(
@@ -954,6 +974,69 @@ pub(crate) fn write_installer_metadata<Cache: serde::Serialize, Build: serde::Se
     Ok(())
 }
 
+/// Return whether the installed wheel's `REQUESTED` marker needs to change.
+pub fn needs_requested_update(dist_info: &Path, requested: bool) -> Result<bool, Error> {
+    let present = match fs::symlink_metadata(dist_info.join("REQUESTED")) {
+        Ok(metadata) if metadata.is_file() => true,
+        Ok(_) => return Ok(false),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => false,
+        Err(err) => return Err(err.into()),
+    };
+    if present == requested {
+        return Ok(false);
+    }
+    // Avoid modifying linked installations and distributions managed without a RECORD.
+    if !fs::symlink_metadata(dist_info)?.is_dir() {
+        return Ok(false);
+    }
+    match fs::symlink_metadata(dist_info.join("RECORD")) {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// Update the `REQUESTED` marker and its `RECORD` entry for an installed wheel.
+pub fn update_requested(dist_info: &Path, requested: bool) -> Result<(), Error> {
+    if !needs_requested_update(dist_info, requested)? {
+        return Ok(());
+    }
+    let (Some(site_packages), Some(name)) = (dist_info.parent(), dist_info.file_name()) else {
+        return Err(FormatError::MissingDistInfo.into());
+    };
+    let record_path = dist_info.join("RECORD");
+    let marker = dist_info.join("REQUESTED");
+    let relative = Path::new(name).join("REQUESTED");
+    // An installed RECORD can contain absolute paths. Keep them intact when rewriting it.
+    let file = File::open(&record_path)?;
+    let permissions = file.metadata()?.permissions();
+    let mut record = record_entries(file).collect::<Result<Vec<_>, _>>()?;
+    remove_requested_entries(&mut record, site_packages, &relative);
+    if requested {
+        record.push(record_entry(&relative, b""));
+    }
+
+    // Replace `RECORD` atomically, as it may be hardlinked.
+    let file = uv_fs::tempfile_in(dist_info)?;
+    write_record_entries(file.as_file(), record)?;
+    file.as_file().set_permissions(permissions)?;
+
+    // Keep the marker in `RECORD` for as long as it exists so uninstall can always find it.
+    if requested {
+        persist_with_retry_sync(file, &record_path)?;
+        uv_fs::write_atomic_sync(marker, b"")?;
+    } else {
+        fs::remove_file(&marker)?;
+        if let Err(err) = persist_with_retry_sync(file, &record_path) {
+            if let Err(restore_err) = uv_fs::write_atomic_sync(marker, b"") {
+                warn!("Failed to restore `REQUESTED`: {restore_err}");
+            }
+            return Err(err.into());
+        }
+    }
+    Ok(())
+}
+
 /// Get the path to the Python executable for the [`Layout`], based on whether the wheel should
 /// be relocatable.
 ///
@@ -981,19 +1064,22 @@ fn get_relocatable_executable(
 pub fn read_record_into_iter(
     record: impl Read,
 ) -> impl Iterator<Item = Result<RecordEntry, Error>> {
+    record_entries(record).map(|entry| {
+        let entry = entry?;
+        Ok(RecordEntry {
+            // Some wheels list the archive member `pkg/file.py` as `/pkg/file.py` in `RECORD`.
+            path: entry.path.trim_start_matches('/').to_string(),
+            ..entry
+        })
+    })
+}
+
+fn record_entries(record: impl Read) -> impl Iterator<Item = Result<RecordEntry, csv::Error>> {
     csv::ReaderBuilder::new()
         .has_headers(false)
         .escape(Some(b'"'))
         .from_reader(record)
         .into_deserialize()
-        .map(|entry| {
-            let entry: RecordEntry = entry?;
-            Ok(RecordEntry {
-                // selenium uses absolute paths for some reason
-                path: entry.path.trim_start_matches('/').to_string(),
-                ..entry
-            })
-        })
 }
 
 pub fn read_record(record: impl Read) -> Result<Vec<RecordEntry>, Error> {
@@ -1003,17 +1089,22 @@ pub fn read_record(record: impl Read) -> Result<Vec<RecordEntry>, Error> {
 pub(crate) fn write_record(
     site_packages: &Path,
     dist_info_prefix: &str,
-    mut record: Vec<RecordEntry>,
+    record: Vec<RecordEntry>,
 ) -> Result<(), Error> {
     let record_file = site_packages.join(format!("{dist_info_prefix}.dist-info/RECORD"));
+    write_record_entries(File::create(record_file)?, record)
+}
+
+fn write_record_entries(file: impl Write, mut record: Vec<RecordEntry>) -> Result<(), Error> {
     let mut record_writer = csv::WriterBuilder::new()
         .has_headers(false)
         .escape(b'"')
-        .from_path(record_file)?;
+        .from_writer(file);
     record.sort();
     for entry in record {
         record_writer.serialize(entry)?;
     }
+    record_writer.flush()?;
     Ok(())
 }
 
@@ -1245,11 +1336,12 @@ mod test {
     use anyhow::Result;
     use assert_fs::prelude::*;
     use indoc::{formatdoc, indoc};
+    use test_case::test_case;
 
     use super::{
         Error, RecordEntry, Script, WheelFile, find_script_encoding, format_shebang,
         get_script_executable, parse_email_message_file, parse_scripts, read_record,
-        write_installer_metadata,
+        update_requested, write_installer_metadata,
     };
 
     #[test]
@@ -1554,6 +1646,75 @@ mod test {
         let script_path = get_script_executable(&dot_python_exe, false);
         assert_eq!(script_path, dot_python_exe.to_path_buf());
 
+        Ok(())
+    }
+
+    /// Updating the marker must leave hardlinked copies and unrelated absolute paths intact.
+    #[test]
+    fn update_requested_hardlinked_record() -> Result<()> {
+        let temp_dir = assert_fs::TempDir::new()?;
+        let dist_info = temp_dir.child("foo-1.dist-info");
+        let record = dist_info.child("RECORD");
+        let contents = "/usr/bin/foo,,\nfoo-1.dist-info/RECORD,,\n";
+        record.write_str(contents)?;
+        let original = temp_dir.child("original");
+        fs_err::hard_link(&record, &original)?;
+
+        update_requested(dist_info.path(), true)?;
+        assert_eq!(fs_err::read_to_string(&original)?, contents);
+        assert!(dist_info.child("REQUESTED").is_file());
+        update_requested(dist_info.path(), false)?;
+        assert_eq!(fs_err::read_to_string(&record)?, contents);
+        assert!(!dist_info.child("REQUESTED").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn update_requested_normalized_paths() -> Result<()> {
+        let temp_dir = assert_fs::TempDir::new()?;
+        let dist_info = temp_dir.child("foo-1.dist-info");
+        dist_info.child("REQUESTED").touch()?;
+        let record = dist_info.child("RECORD");
+        record.write_str(&formatdoc! {"
+            ./foo-1.dist-info/REQUESTED,,
+            {}/../foo-1.dist-info/REQUESTED,,
+            foo-1.dist-info/RECORD,,
+            foo/REQUESTED,,
+        ", dist_info.display()})?;
+        update_requested(dist_info.path(), false)?;
+        assert_eq!(
+            fs_err::read_to_string(&record)?,
+            "foo-1.dist-info/RECORD,,\nfoo/REQUESTED,,\n"
+        );
+        Ok(())
+    }
+
+    #[test_case(true, "foo-1.dist-info/REQUESTED,,7\n"; "direct with bundled marker")]
+    #[test_case(false, "foo-1.dist-info/REQUESTED,,7\n"; "transitive with bundled marker")]
+    #[test_case(false, ""; "transitive with stale marker")]
+    fn existing_requested_marker(requested: bool, wheel_record: &str) -> Result<()> {
+        let temp_dir = assert_fs::TempDir::new()?;
+        let marker = temp_dir.child("foo-1.dist-info/REQUESTED");
+        marker.write_str("present")?;
+        let mut record = read_record(wheel_record.as_bytes())?;
+        write_installer_metadata::<(), ()>(
+            temp_dir.path(),
+            "foo-1",
+            requested,
+            None,
+            None,
+            None,
+            None,
+            &mut record,
+        )?;
+        if requested {
+            assert_eq!(fs_err::read_to_string(&marker)?, "");
+            assert_eq!(record.len(), 1);
+            assert_eq!(record[0].size, Some(0));
+        } else {
+            assert!(!marker.exists());
+            assert!(record.is_empty());
+        }
         Ok(())
     }
 
