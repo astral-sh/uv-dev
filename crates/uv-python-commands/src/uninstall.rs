@@ -23,6 +23,7 @@ use uv_python_types::{
     PythonDownloadRequest, PythonInstallationKey, PythonInstallationMinorVersionKey, PythonRequest,
 };
 
+use crate::bin_link::BinLinkTarget;
 use crate::install::format_executables;
 use crate::{ChangeEvent, ChangeEventKind};
 
@@ -196,9 +197,12 @@ async fn do_uninstall(
         })
         .sorted()
     {
+        let Some(link) = BinLinkTarget::for_uninstall(&executable) else {
+            continue;
+        };
         let Some(installation) = matching_installations
             .iter()
-            .find(|installation| installation.is_bin_link(executable.as_path()))
+            .find(|installation| link.matches(installation))
         else {
             continue;
         };
