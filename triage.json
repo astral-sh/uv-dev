@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 23394,
+        "title": "Ignore pins with unsatisfiable markers in `uv pip compile --universal`",
+        "url": "https://github.com/astral-sh/uv/pull/23394",
+        "state": "merged",
+        "reason": "The closest prior yank fix prevents a pin with an impossible marker in an existing compile output file from allowing a yanked version. The new report starts with no lockfile and uses a project requirement that is valid on Windows but not on Darwin."
+      },
+      {
+        "kind": "issue",
+        "number": 23728,
+        "title": "Prerelease pin in unrelated workspace member (inactive marker) leaks prerelease onto active member",
+        "url": "https://github.com/astral-sh/uv/issues/23728",
+        "state": "open",
+        "reason": "This companion report also describes a pin outside the selected installation affecting the active version. It concerns prerelease admission and stable-first fallback rather than the registry yank exception, and reports correct behavior for its standalone platform split."
+      },
+      {
+        "kind": "pull_request",
+        "number": 19970,
+        "title": "Support scoped dependency overrides",
+        "url": "https://github.com/astral-sh/uv/pull/19970",
+        "state": "merged",
+        "reason": "Documents that an exact pin in a scoped override can grant yank permission across the resolution even when that override scope is not selected. That is relevant to the shared candidate policy, but the new report uses ordinary project dependencies, not overrides."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23637,
+        "title": "Ignore index pins outside the supported Python range",
+        "url": "https://github.com/astral-sh/uv/pull/23637",
+        "state": "merged",
+        "reason": "Fixes an analogous leak from a dependency group to a base dependency when an index marker cannot match the supported Python range. It fixes index routing, not eligibility for yanked versions."
+      }
+    ],
+    "search_scope": "Used authenticated gh to search open and closed issues and open, closed, and merged pull requests. Literal searches covered pkg-c==2.0.0, data-yanked, PEP 592, the sync flags, and exact pins under markers, extras, groups, and workspace members. Broader searches examined universal resolution, disjoint forks, inactive pins, yank allowlisting, lock preferences, scoped overrides, and prerelease admission. Checked candidate discussions, linked issues, source history, and release notes. Ruled out astral-sh/uv#21430, astral-sh/uv#21435, and astral-sh/uv#23551 because they concern retaining yanked files for an already selected version; astral-sh/uv#19112 concerns an existing lock, and astral-sh/uv#11104 asks to omit groups from locking entirely."
+  },
+  "type": "bug",
+  "type_reason": "The checkout confirms that exact input pins grant yank permission by package and version without retaining their platform marker. A Windows-only pin can therefore make a yanked release eligible for a disjoint Darwin requirement even when an unyanked release satisfies it. The extra, group, and workspace variants are not independently established: unselected dependencies can still constrain a shared universal lock. No existing item tracks this exact bug, and astral-sh/uv#23394, shipped in 0.13.10, fixed a different input path, so the report does not establish a regression of that fix.",
+  "summary": "No duplicate found. The closest fix addressed impossible markers on existing compile-output pins; the other related items cover prerelease admission, scoped overrides, and index routing.",
+  "draft_response": "Thanks for the self-contained example. It’s fine for the universal lockfile to record 2.0.0 for Windows, where you explicitly pin it. That pin shouldn’t make the yanked release eligible on macOS, where the range can use the unyanked 1.0.0. The resolver currently records yank permission by package and version, without keeping the pin’s platform marker. The next step is a fresh-lock regression test that verifies the version selected on each platform. If you can share minimal manifests for the extra, group, or workspace cases, those would help distinguish the same bug from dependencies that must share a version in the universal lock."
+}
