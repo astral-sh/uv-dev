@@ -5949,6 +5949,73 @@ fn tool_install_lock_repeated_requirements() {
     ");
 }
 
+/// A universal tool lock can use a foreign wheel for metadata. The isolated build of the
+/// tool's sdist needs the same dependency with the build interpreter's platform tags.
+#[test]
+fn tool_install_lock_build_dependency_platform() {
+    let index = PackseServer::new("wheels/tool-lock-build-dependency-platform.toml");
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_exe_suffix()
+        .with_tool_dirs();
+    let bin_dir = context.temp_dir.child("bin");
+
+    uv_snapshot!(context.filters(), context.tool_install()
+        .arg("example-tool")
+        .arg("--index-url")
+        .arg(index.index_url())
+        .env(EnvVars::UV_PREVIEW_FEATURES, "tool-install-locks")
+        .env(EnvVars::PATH, bin_dir.as_os_str()), @r#"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    error: Failed to build `example-tool==1.0.0`
+      cause: The build backend returned an error
+      cause: Call to `hatchling.build.build_wheel` failed (exit status: 1)
+
+             [stderr]
+             Traceback (most recent call last):
+               File "<string>", line 11, in <module>
+               File "[CACHE_DIR]/builds-[VERSION]/[TMP]/[PYTHON-LIB]/site-packages/hatchling/build.py", line 58, in build_wheel
+                 return os.path.basename(next(builder.build(directory=wheel_directory, versions=['standard'])))
+                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+               File "[CACHE_DIR]/builds-[VERSION]/[TMP]/[PYTHON-LIB]/site-packages/hatchling/builders/plugin/interface.py", line 90, in build
+                 self.metadata.validate_fields()
+               File "[CACHE_DIR]/builds-[VERSION]/[TMP]/[PYTHON-LIB]/site-packages/hatchling/metadata/core.py", line 243, in validate_fields
+                 _ = self.version
+                     ^^^^^^^^^^^^
+               File "[CACHE_DIR]/builds-[VERSION]/[TMP]/[PYTHON-LIB]/site-packages/hatchling/metadata/core.py", line 128, in version
+                 self._version = self._get_version()
+                                 ^^^^^^^^^^^^^^^^^^^
+               File "[CACHE_DIR]/builds-[VERSION]/[TMP]/[PYTHON-LIB]/site-packages/hatchling/metadata/core.py", line 232, in _get_version
+                 from packaging.version import InvalidVersion, Version
+             ModuleNotFoundError: No module named 'packaging.version'
+
+    hint: This error likely indicates that `example-tool@1.0.0` depends on `packaging.version`, but doesn't declare it as a build dependency. If `example-tool` is a first-party package, consider adding `packaging.version` to its `build-system.requires`. Otherwise, either add it to your `pyproject.toml` under:
+
+    [tool.uv.extra-build-dependencies]
+    example-tool = ["packaging.version"]
+
+    or `uv pip install packaging.version` into the environment and re-run with `--no-build-isolation`.
+    "#);
+
+    let context = context.with_cache_dir("control-cache");
+    uv_snapshot!(context.filters(), context.tool_install()
+        .arg("example-tool")
+        .arg("--index-url")
+        .arg(index.index_url())
+        .arg("--no-preview")
+        .env(EnvVars::PATH, bin_dir.as_os_str()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Prepared 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     + example-tool==1.0.0
+     + packaging==23.2
+    Installed 1 executable: example-tool
+    ");
+}
+
 /// Script overrides must be checked both when creating a tool lock and when reusing it.
 #[test]
 fn tool_install_lock_dynamic_version_scope() -> Result<()> {
