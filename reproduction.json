@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "On Ubuntu 24.04.5 LTS (x86_64), in a fresh CPython 3.13.9 virtual environment, `uv pip install --dry-run \"six; python_version == '3.1*'\"` exited 0 and planned to install six==1.17.0 without a warning on both uv 0.13.7 and 0.13.12. The same dry run with `python -m pip` (pip 25.2) skipped six because the marker did not match. Both uv versions skipped six with the valid `3.1.*` marker and planned to install it with `3.13.*`. Windows was not tested. Updated `$RUNNER_TEMP/issue-context/README.md` with the findings."
+}
