@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 19429,
+        "title": "`tempfile` crate is used directly from async code",
+        "url": "https://github.com/astral-sh/uv/issues/19429",
+        "state": "open",
+        "reason": "Tracks blocking temporary-file creation in async code, including uv-fs callers. It covers opening the file, not renaming it into place."
+      },
+      {
+        "kind": "pull_request",
+        "number": 20089,
+        "title": "Avoid blocking the async runtime when creating temporary files",
+        "url": "https://github.com/astral-sh/uv/pull/20089",
+        "state": "open",
+        "reason": "Offloads temporary-file creation in write_atomic but explicitly leaves its persist_with_retry step unchanged."
+      },
+      {
+        "kind": "issue",
+        "number": 23747,
+        "title": "`uv-cache`: `CacheEntry::lock` and `CacheShard::lock` call blocking `fs_err::create_dir_all` on Tokio workers",
+        "url": "https://github.com/astral-sh/uv/issues/23747",
+        "state": "open",
+        "reason": "Reports the same kind of Tokio worker blocking during cache work, but from directory creation before lock acquisition rather than from rename or persistence."
+      },
+      {
+        "kind": "pull_request",
+        "number": 10026,
+        "title": "Retry mechanisms on Windows for copy_atomic and write_atomic",
+        "url": "https://github.com/astral-sh/uv/pull/10026",
+        "state": "merged",
+        "reason": "Introduced async persist_with_retry for atomic writes and its inline non-Windows rename. It addressed transient Windows file-lock failures, not worker blocking."
+      },
+      {
+        "kind": "pull_request",
+        "number": 2419,
+        "title": "Add backoff for transient Windows failures",
+        "url": "https://github.com/astral-sh/uv/pull/2419",
+        "state": "merged",
+        "reason": "Introduced rename_with_retry for cache moves, with synchronous rename attempts on Windows and Tokio rename elsewhere. It added retries for transient PermissionDenied errors without offloading the Windows rename."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged PRs using both helper names, fs_err::rename, and fs_err::tokio::rename. Separately searched for concurrent cache hangs and slow filesystems, then for blocking filesystem work, Tokio workers, spawn_blocking, atomic persists, and retry fixes. Checked linked discussions, PR diffs, and uv-fs history. astral-sh/uv#20513 changes the persist helper's signature but only offloads temporary-file creation. astral-sh/uv#22348 and astral-sh/uv#22465 concern lock waiters exhausting the blocking pool; astral-sh/uv#11008 and astral-sh/uv#21489 concern retry behavior. astral-sh/uv#16841 mentions the rename helper but concerns missing or damaged cache contents. None tracks offloading either reported rename."
+  },
+  "type": "bug",
+  "type_reason": "The checkout confirms that non-Windows persist_with_retry and Windows rename_with_retry execute synchronous filesystem I/O on the thread polling the future. The async wrappers do not offload that work. This establishes the scheduling bug without establishing its user-visible impact. Earlier fixes addressed transient rename failures, not worker blocking, so this is neither a duplicate nor a demonstrated regression.",
+  "summary": "The closest reports cover blocking temporary-file creation and cache lock setup. Earlier Windows retry PRs explain how the inline rename calls were introduced, but no existing item tracks offloading them.",
+  "draft_response": "Thanks for pointing this out. Both rename calls run synchronously on the thread polling the future. On Windows, the backoff sleep yields, but each rename attempt does not. The next step is to offload both calls while keeping the Windows `PermissionDenied` retries and ensuring the temporary file stays alive until the rename finishes, even if the caller is cancelled."
+}
