@@ -4457,6 +4457,47 @@ fn add_frozen() -> Result<()> {
     Ok(())
 }
 
+/// An invalid wildcard is silently dropped from the saved dependency, so a later sync from
+/// `pyproject.toml` installs it unconditionally (astral-sh/uv#23732).
+#[test]
+fn add_invalid_python_version_wildcard() -> Result<()> {
+    let context = uv_test::test_context!("3.13").with_exclude_newer("2025-01-01T00:00:00Z");
+
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.13"
+        dependencies = []
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.add()
+        .arg("six==1.17.0; python_version == '3.1*'")
+        .arg("--frozen"), @"exit_code: 0 (success)");
+
+    assert_snapshot!(context.read("pyproject.toml"), @r#"
+    [project]
+    name = "project"
+    version = "0.1.0"
+    requires-python = ">=3.13"
+    dependencies = [
+        "six==1.17.0",
+    ]
+    "#);
+
+    uv_snapshot!(context.filters(), context.sync(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + six==1.17.0
+    ");
+
+    Ok(())
+}
+
 /// Add a requirement without updating the environment.
 #[test]
 fn add_no_sync() -> Result<()> {
