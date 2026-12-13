@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 21310,
+        "title": "uv-pep508 evaluates python_version in a,b,c as always true",
+        "url": "https://github.com/astral-sh/uv/issues/21310",
+        "state": "closed",
+        "reason": "The canonical report demonstrates the same behavior: a comma-separated right-hand operand, with or without spaces, makes `python_version in ...` evaluate to true on nonmatching interpreters. It was closed as not planned."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21311,
+        "title": "fix: Allow commas as python_version string separators",
+        "url": "https://github.com/astral-sh/uv/pull/21311",
+        "state": "open",
+        "reason": "This predates the new report and proposes accepting commas for the exact same marker form. It is unmerged, and a maintainer advised against extending support because the current dependency specification does not allow containment checks on version fields."
+      },
+      {
+        "kind": "issue",
+        "number": 23659,
+        "title": "Marker with trailing space in wildcard version (python_version == \"2.* \") is silently ignored, making the dependency unconditional",
+        "url": "https://github.com/astral-sh/uv/issues/23659",
+        "state": "closed",
+        "reason": "It also reports a Python version guard being dropped without a visible diagnostic, but the trigger is trailing whitespace in a wildcard equality pattern under `uv pip compile`, not a comma-separated containment expression."
+      },
+      {
+        "kind": "pull_request",
+        "number": 6172,
+        "title": "Add support for `python_version in ...` markers",
+        "url": "https://github.com/astral-sh/uv/pull/6172",
+        "state": "merged",
+        "reason": "It introduced version-aware matching for whitespace-separated operands. Review explicitly discussed comma-separated operands, but the merged implementation did not support them, so this was not a prior fix for the reported behavior."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed-unmerged, and merged pull requests for literal `python_version in` expressions, comma separators, and `Expected PEP 440 versions`; separately searched for ignored markers, unconditional dependencies, unexpected `uv pip install` selection, missing warnings, and parser fixes. Followed maintainer comments and cross-references and checked the parser in uv 0.13.7, 0.13.13, and 0.13.15. Ruled out astral-sh/uv#21309 and astral-sh/uv#21312 because they concern reversed operands, and astral-sh/uv#4668 because it concerns universal resolution of valid comparisons. astral-sh/uv#9338 moved diagnostics to parse time but did not address containment or default CLI warning visibility."
+  },
+  "type": "duplicate",
+  "type_reason": "astral-sh/uv#21310 reports the same comma-separated version operand and the same unconditional result. The new report shows how that behavior appears in `uv pip install --dry-run` and highlights the lack of a visible warning. The comma-handling proposal never shipped, and the checked release sources retain the same parser behavior, so this is not a regression.",
+  "summary": "astral-sh/uv#21310 already documents the comma-separated marker becoming unconditional, and astral-sh/uv#21311 is the unmerged proposal to accept commas. The checkout tests explicitly cover both comma formats; the new report adds a CLI dry run showing the installation consequence.",
+  "draft_response": "The dry run is consistent with how uv parses this marker: the comma causes the version comparison to be dropped, leaving the requirement unconditional. This is the same case discussed in astral-sh/uv#21310, which was closed as not planned. The current dependency spec does not allow `in` on version fields. For metadata you control, use `six; python_version == '3.7' or python_version == '3.8'` instead. If your main concern is the missing CLI warning, please add this dry-run example to astral-sh/uv#21310 so it stays with the original discussion."
+}
