@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 23732,
+        "title": "`uv pip install` does not reject or filter `python_version == '3.1*'` on Python 3.13",
+        "url": "https://github.com/astral-sh/uv/issues/23732",
+        "state": "open",
+        "reason": "Closest match and proposed canonical discussion. The malformed wildcard and the trailing backslashes fail in the same version-pattern parser. In both dry runs, uv drops the only comparison and treats the requirement as unconditional without a default diagnostic."
+      },
+      {
+        "kind": "issue",
+        "number": 23659,
+        "title": "Marker with trailing space in wildcard version (python_version == \"2.* \") is silently ignored, making the dependency unconditional",
+        "url": "https://github.com/astral-sh/uv/issues/23659",
+        "state": "closed",
+        "reason": "Reports the same fallback through `uv pip compile` on uv 0.13.13. Here, whitespace follows an otherwise valid wildcard, so accepting that whitespace would not address the backslash input. The issue was closed as not planned."
+      },
+      {
+        "kind": "issue",
+        "number": 23731,
+        "title": "silently accept malformed `python_version in 'a, b'` marker and evaluate it as always true",
+        "url": "https://github.com/astral-sh/uv/issues/23731",
+        "state": "open",
+        "reason": "Reports the same dry-run symptom for a comma-separated value, but uses the separate version-containment parser rather than an equality comparison."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23660,
+        "title": "Allow trailing whitespace after wildcard version patterns",
+        "url": "https://github.com/astral-sh/uv/pull/23660",
+        "state": "closed",
+        "reason": "Proposed accepting trailing whitespace for astral-sh/uv#23659 while still rejecting other suffixes. It was not merged and did not change what happens when a marker comparison fails to parse."
+      },
+      {
+        "kind": "pull_request",
+        "number": 3400,
+        "title": "Accept trailing whitespace after wildcards in Python version markers",
+        "url": "https://github.com/astral-sh/uv-dev/pull/3400",
+        "state": "open",
+        "reason": "Linked implementation for astral-sh/uv#23659 with compile, lock, and sync coverage. It accepts trailing ASCII whitespace after `.*`, but does not handle backslashes or change the shared fallback."
+      }
+    ],
+    "search_scope": "Used authenticated `gh` to search astral-sh/uv open and closed issues and open, closed, and merged PRs for the literal marker values, `python_version`, `--dry-run`, and PEP 440 diagnostic fragments. Broadened the search to ignored markers, unconditional dependencies, missing diagnostics, invalid versions, wildcard normalization, and specifier repair. Inspected comments and linked PRs, checked the tagged parser, and filtered recent PR listings by title because PR text search returned no matches even for broad controls. Ruled out astral-sh/uv#23603 and astral-sh/uv#23636 (reversed `~=`), astral-sh/uv#14271 (normalization of valid wildcard versions), and astral-sh/uv#23454 and astral-sh/uv#23678 (specifier repair and metadata parsing). The containment discussion in astral-sh/uv#21310 and astral-sh/uv#21311 does not address equality comparisons."
+  },
+  "type": "duplicate",
+  "type_reason": "astral-sh/uv#23732 already tracks the same incorrect behavior: when a quoted `python_version` equality value fails PEP 440 parsing, uv drops the comparison and defaults the requirement's marker to true. The diagnostic goes through internal tracing rather than normal CLI warning output. The same fallback is present in the reported 0.13.7 source and the 0.13.15 checkout, and none of the related fixes shipped a correction for it. This is a different input to the same bug, not a demonstrated regression.",
+  "summary": "astral-sh/uv#23732 is the closest match: both dry runs treat an invalid `python_version` equality marker as unconditional. The older wildcard-whitespace and containment reports cover related cases, but do not establish a shipped fix for this behavior.",
+  "draft_response": "The backslashes shown make the quoted value invalid as a Python version. When uv receives that value, it drops the comparison instead of rejecting the requirement, so `six` is treated as unconditional. It isn't matching `3.11` against `3.13`. This is the same behavior reported with a different invalid version value in astral-sh/uv#23732; let's track both examples there. To make `six` apply only to Python 3.11, use `uv pip install --dry-run \"six; python_version == '3.11'\"`."
+}
