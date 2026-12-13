@@ -1,0 +1,10 @@
+{
+  "outcome": "fixed",
+  "summary": "uv silently dropped malformed Python version markers such as `python_version == '3.1*'`, making guarded dependencies unconditional. The shared marker parser now rejects a bare trailing `*` in either operand position and explains that the wildcard suffix must be `.*`. The updated regressions verify that `uv pip install --dry-run` rejects the requirement and `uv add --frozen` leaves the manifest unchanged. A lockfile round trip verifies that frozen sync honors a valid wildcard and rejects a malformed one.",
+  "validation": [
+    "Passed six focused debug-profile integration tests across `pip_install`, `project`, and `sync`, including both parent regressions and the lockfile round trip.",
+    "`cargo +stable fmt --all -- --check`",
+    "`git diff --check`"
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3442"
+}
