@@ -1572,6 +1572,50 @@ fn sync_frozen_lockfile_before_environment() -> Result<()> {
     Ok(())
 }
 
+/// Frozen sync reads dependency markers from the lockfile, not the project manifest.
+#[test]
+fn sync_frozen_invalid_python_version_wildcard() -> Result<()> {
+    let context = uv_test::test_context!("3.13").with_exclude_newer("2025-01-01T00:00:00Z");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.13"
+        dependencies = ["six==1.17.0; python_version == '3.14.*'"]
+    "#})?;
+
+    context.lock().assert().success();
+    uv_snapshot!(context.filters(), context.sync().arg("--frozen"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Checked in [TIME]
+    ");
+
+    let lock = context.read("uv.lock");
+    context.temp_dir.child("uv.lock").write_str(&lock.replace(
+        r#"{ name = "six", marker = "python_full_version == '3.14.*'" },"#,
+        r#"{ name = "six", marker = "'3.14*' == python_full_version" },"#,
+    ))?;
+
+    uv_snapshot!(context.filters(), context.sync().arg("--frozen"), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse `uv.lock`
+      cause: TOML parse error at line 17, column 30
+                |
+             17 |     { name = "six", marker = "'3.14*' == python_full_version" },
+                |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+             Invalid version wildcard `3.14*` for python_full_version: the wildcard suffix must be `.*`
+             '3.14*' == python_full_version
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    "#);
+
+    Ok(())
+}
+
 #[test]
 fn empty() -> Result<()> {
     let context = uv_test::test_context!("3.12");
