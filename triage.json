@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 22348,
+        "title": "`uv build --all-packages` deadlocks with a cold cache: wheel-lock waiters exhaust the tokio blocking pool",
+        "url": "https://github.com/astral-sh/uv/issues/22348",
+        "state": "open",
+        "reason": "Shares the wheel-cache lock path, but the reported deadlock concerns contended file-lock waiters exhausting Tokio's blocking pool, not synchronous directory creation before lock acquisition."
+      },
+      {
+        "kind": "pull_request",
+        "number": 22465,
+        "title": "Avoid blocking-pool exhaustion on contended file locks",
+        "url": "https://github.com/astral-sh/uv/pull/22465",
+        "state": "open",
+        "reason": "The proposed fix for astral-sh/uv#22348 retries contended locks with async backoff. Its patch changes lock waiting in uv-fs and leaves both uv-cache directory-creation calls untouched."
+      },
+      {
+        "kind": "issue",
+        "number": 23746,
+        "title": "`uv-fs`: `persist_with_retry` and Windows `rename_with_retry` wrap blocking `fs_err::rename` in async blocks",
+        "url": "https://github.com/astral-sh/uv/issues/23746",
+        "state": "open",
+        "reason": "Reports the same pattern of synchronous filesystem I/O in async cache-related work, but concerns rename operations during persistence rather than directory creation before locking."
+      },
+      {
+        "kind": "issue",
+        "number": 19429,
+        "title": "`tempfile` crate is used directly from async code",
+        "url": "https://github.com/astral-sh/uv/issues/19429",
+        "state": "open",
+        "reason": "Provides precedent for treating synchronous filesystem work in async paths as a bug, but tracks temporary-file creation rather than directory creation in the cache-lock helpers."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21379,
+        "title": "Avoid duplicate concurrent wheel downloads",
+        "url": "https://github.com/astral-sh/uv/pull/21379",
+        "state": "merged",
+        "reason": "Extended use of the per-wheel lock to coordinate remote wheel downloads on all platforms. It calls the existing cache-entry lock helper but did not change either directory-creation call."
+      }
+    ],
+    "search_scope": "Used authenticated gh to search open and closed issues and open, closed, and merged pull requests. Literal searches covered both lock methods, both create_dir_all forms, and LockedFile::acquire. Symptom searches covered slow or network-backed caches, parallel downloads and builds, and cache-lock stalls. Separate mechanism and fix searches covered Tokio worker blocking, spawn_blocking, async filesystem I/O, and cache-lock changes. Checked candidate comments, patches, linked discussions, and merged commit history. Ruled out astral-sh/uv#18061 and astral-sh/uv#18071 because they address an NFS EBADF error during exclusive locking. The tempfile PRs astral-sh/uv#20089 and astral-sh/uv#20513 do not touch either helper, and astral-sh/uv#21675 and astral-sh/uv#22051 concern HTTP cache writes."
+  },
+  "type": "bug",
+  "type_reason": "The checkout confirms that both async cache-lock helpers perform synchronous directory creation on the thread polling the future, where slow filesystem I/O can prevent other async tasks from progressing. The blocking behavior is established by source; its user-visible impact has not been measured. No existing issue or pull request was found that tracks or previously fixed these two calls.",
+  "summary": "Both cache-lock helpers synchronously create directories before awaiting an exclusive lock. The closest prior work covers contended lock waits, other blocking filesystem calls, and use of the wheel-lock helper, but none addresses directory creation in these two helpers.",
+  "draft_response": "Thanks for pointing this out. Both helpers call synchronous `create_dir_all` before awaiting the lock, so a slow filesystem can stall other async work during that step. The next step is to use `fs_err::tokio::create_dir_all(...).await` in both helpers while keeping the existing lock behavior. That addresses directory creation, not the contention deadlock tracked in astral-sh/uv#22348."
+}
