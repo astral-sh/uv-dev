@@ -243,6 +243,25 @@ pub(crate) fn parse_marker_key_op_value<T: Pep508Url>(
         ));
     }
 
+    if let (MarkerValue::MarkerEnvVersion(key), MarkerValue::QuotedString(value))
+    | (MarkerValue::QuotedString(value), MarkerValue::MarkerEnvVersion(key)) =
+        (&l_value, &r_value)
+        && operator.to_pep440_operator().is_some()
+        && value
+            .trim_ascii_end()
+            .strip_suffix('*')
+            .is_some_and(|prefix| !prefix.ends_with('.'))
+    {
+        return Err(Pep508Error {
+            message: Pep508ErrorSource::String(format!(
+                "Invalid version wildcard `{value}` for {key}: the wildcard suffix must be `.*`"
+            )),
+            start,
+            len,
+            input: cursor.to_string(),
+        });
+    }
+
     // Convert a `<marker_value> <marker_op> <marker_value>` expression into its
     // typed equivalent.
     let expr = match l_value {
