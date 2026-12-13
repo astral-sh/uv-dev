@@ -1,0 +1,35 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 23659,
+        "title": "Marker with trailing space in wildcard version (python_version == \"2.* \") is silently ignored, making the dependency unconditional",
+        "url": "https://github.com/astral-sh/uv/issues/23659",
+        "state": "closed",
+        "reason": "The closest precedent: uv pip compile drops a python_version equality marker through the same parser fallback. That case has trailing whitespace after an otherwise valid `.*`; this report is about a missing dot."
+      },
+      {
+        "kind": "pull_request",
+        "number": 3400,
+        "title": "Accept trailing whitespace after wildcards in Python version markers",
+        "url": "https://github.com/astral-sh/uv-dev/pull/3400",
+        "state": "open",
+        "reason": "The proposed fix for astral-sh/uv#23659 consumes trailing whitespace only after recognizing `.*`. It would not accept `3.1*` or change how invalid markers are handled."
+      },
+      {
+        "kind": "issue",
+        "number": 23731,
+        "title": "silently accept malformed `python_version in 'a, b'` marker and evaluate it as always true",
+        "url": "https://github.com/astral-sh/uv/issues/23731",
+        "state": "open",
+        "reason": "Reports the same unconditional install plan on Python 3.13, but the operand fails the version-list parser for `in`. The containment-specific discussion in astral-sh/uv#21310 does not cover malformed equality markers."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged pull requests for `3.1*`, `python_version`, `Ignoring six`, dry-run filtering, ignored or unconditional markers, missing warnings, and malformed PEP 440 wildcards. Checked linked discussions, diffs, and release history. Ruled out astral-sh/uv#23447 and astral-sh/uv#23454 as fixes for this report: they change package version specifier repair, not marker parsing. Also ruled out astral-sh/uv#23603, which has a similar dry-run symptom but swaps the operands of `~=` rather than discarding the marker."
+  },
+  "type": "bug",
+  "type_reason": "The uv 0.13.7 source rejects `3.1*` as a version pattern but drops the failed comparison and defaults the missing marker to true. That makes the dependency unconditional instead of rejecting the invalid operand or falling back to string comparison. The same path remains in the 0.13.15 checkout. The related reports cover distinct inputs or parser paths, and no prior fix for this case was found.",
+  "summary": "uv drops the malformed wildcard marker before comparing it with Python 3.13. The closest prior report concerns trailing whitespace after a valid wildcard; its proposed fix does not address the missing dot. A separate open report concerns malformed version containment.",
+  "draft_response": "`3.1*` is not a valid Python version prefix. The wildcard suffix is `.*`. In this case, uv discards the invalid comparison and treats `six` as unconditional, with no warning in normal CLI output. The bug is that the invalid condition is dropped, not that Python 3.13 matches the prefix. To target Python 3.1 only, use `six; python_version == '3.1'` for now."
+}
