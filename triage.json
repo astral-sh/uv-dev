@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 8831,
+        "title": "can't do local pip install of whl files in requirements.txt when sys_platform is used",
+        "url": "https://github.com/astral-sh/uv/issues/8831",
+        "state": "closed",
+        "reason": "The parser consumed a semicolon as part of a local wheel path. That report concerned accepting a valid environment marker, not rejecting unexpected text after a named file URL."
+      },
+      {
+        "kind": "pull_request",
+        "number": 8836,
+        "title": "Allow semicolons directly after direct URLs",
+        "url": "https://github.com/astral-sh/uv/pull/8836",
+        "state": "merged",
+        "reason": "Fixed astral-sh/uv#8831 by allowing a semicolon directly after a URL when whitespace follows. The scanner still consumes whitespace followed by a standalone @, so this fix did not address the reported input."
+      },
+      {
+        "kind": "issue",
+        "number": 1537,
+        "title": "Percent-encoded URL in dependency specifier rejected",
+        "url": "https://github.com/astral-sh/uv/issues/1537",
+        "state": "closed",
+        "reason": "Produced the same Distribution not found at: error from uv pip install with a named file reference, but the input was valid and uv failed to decode an already-encoded path character."
+      },
+      {
+        "kind": "pull_request",
+        "number": 1541,
+        "title": "Apply percent-decoding to file-based URLs",
+        "url": "https://github.com/astral-sh/uv/pull/1541",
+        "state": "merged",
+        "reason": "Fixed astral-sh/uv#1537 by percent-decoding file URLs during path normalization. It did not change where the requirement parser ends the URL."
+      }
+    ],
+    "search_scope": "Used authenticated gh to search open and closed issues and open, closed, and merged PRs for the exact pip and uv errors and encoded suffix, then for direct references, trailing tokens, whitespace, local paths, percent-encoding, and Windows normalization without the sample package or version. Checked recent PR listings, linked fixes, and parser history against uv 0.13.7. Ruled out astral-sh/uv#5901 and astral-sh/uv#19320 because they handle multiple @ characters inside Git URLs; astral-sh/uv#23118 and astral-sh/uv#23124 because they handle literal # characters in bare archive paths; and astral-sh/uv#20908 and astral-sh/uv#22032 because they address an existing metadata parse error hidden by a build fallback. The matching pip diagnostic in astral-sh/uv#12639 was incidental to a quoted constraint-file path bug fixed by astral-sh/uv#22290."
+  },
+  "type": "bug",
+  "type_reason": "The PEP 508 direct-reference grammar does not allow a second standalone @ token after the URL. The uv parser consumes that suffix as part of the path, so the command reports a missing distribution instead of invalid syntax. This reproduced on Linux with uv 0.13.7, with and without extras. The parser history shows no evidence of a regression, and no existing item tracks this malformed suffix.",
+  "summary": "The closest precedents are astral-sh/uv#8831 and astral-sh/uv#8836 for local URL and marker boundaries, and astral-sh/uv#1537 and astral-sh/uv#1541 for the same lookup error caused by a separate decoding bug. None is a duplicate.",
+  "draft_response": "I reproduced this on Linux with uv 0.13.7 as well. uv takes the trailing ` @ invalid` as part of the file path and reports a missing distribution. It should flag the unexpected text after the URL before attempting the lookup. To install the intended local package, remove ` @ invalid` and use the file URL for the actual package directory."
+}
