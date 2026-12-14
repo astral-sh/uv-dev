@@ -145,7 +145,7 @@ impl<'de> serde::Deserialize<'de> for ExcludeNewerValue {
         }
 
         match Cutoff::deserialize(deserializer)? {
-            Cutoff::String(value) => Self::from_str(&value).map_err(serde::de::Error::custom),
+            Cutoff::String(value) => Self::parse_config(&value).map_err(serde::de::Error::custom),
             Cutoff::Table { timestamp, span } => Ok(match span {
                 Some(span) => Self::relative(span),
                 None => Self::absolute(timestamp),
@@ -168,8 +168,9 @@ impl From<ExcludeNewerSpan> for ExcludeNewerValue {
 
 fn format_exclude_newer_error(
     input: &str,
-    date_err: &jiff::Error,
+    absolute_err: &jiff::Error,
     span_err: &jiff::Error,
+    allow_local_date: bool,
 ) -> String {
     let trimmed = input.trim();
 
@@ -200,23 +201,47 @@ fn format_exclude_newer_error(
         && chars.next().is_some_and(|c| c == '-');
 
     if looks_like_date {
-        return format!("`{input}` could not be parsed as a valid date: {date_err}");
+        let kind = if allow_local_date {
+            "date"
+        } else {
+            "timestamp"
+        };
+        return format!("`{input}` could not be parsed as a valid {kind}: {absolute_err}");
     }
 
-    format!(
-        "`{input}` could not be parsed as a valid exclude-newer value (expected a date like `2024-01-01`, a timestamp like `2024-01-01T00:00:00Z`, or a duration like `3 days` or `P3D`)"
-    )
+    let expected = if allow_local_date {
+        "a date like `2024-01-01`, a timestamp like `2024-01-01T00:00:00Z`, or a duration like `3 days` or `P3D`"
+    } else {
+        "a timestamp like `2024-01-01T00:00:00Z` or a duration like `3 days` or `P3D`"
+    };
+    format!("`{input}` could not be parsed as a valid exclude-newer value (expected {expected})")
 }
 
 impl FromStr for ExcludeNewerValue {
     type Err = String;
 
     fn from_str(input: &str) -> Result<Self, Self::Err> {
-        if let Ok(timestamp) = input.parse::<Timestamp>() {
-            return Ok(Self::absolute(timestamp));
-        }
+        Self::parse(input, true)
+    }
+}
 
-        let date_err = match input.parse::<jiff::civil::Date>() {
+impl ExcludeNewerValue {
+    fn parse_config(input: &str) -> Result<Self, String> {
+        Self::parse(input, false)
+    }
+
+    fn parse(input: &str, allow_local_date: bool) -> Result<Self, String> {
+        let timestamp_err = match input.parse::<Timestamp>() {
+            Ok(timestamp) => return Ok(Self::absolute(timestamp)),
+            Err(err) => err,
+        };
+
+        let absolute_err = match input.parse::<jiff::civil::Date>() {
+            Ok(_) if !allow_local_date => {
+                return Err(format!(
+                    "`{input}` is a local date or datetime; use a timestamp with an explicit UTC offset or `Z` in configuration"
+                ));
+            }
             Ok(date) => {
                 let timestamp = date
                     .checked_add(1.day())
@@ -229,7 +254,8 @@ impl FromStr for ExcludeNewerValue {
                     })?;
                 return Ok(Self::absolute(timestamp));
             }
-            Err(err) => err,
+            Err(err) if allow_local_date => err,
+            Err(_) => timestamp_err,
         };
 
         let span_err = match input.parse::<Span>() {
@@ -276,7 +302,12 @@ impl FromStr for ExcludeNewerValue {
             Err(err) => err,
         };
 
-        Err(format_exclude_newer_error(input, &date_err, &span_err))
+        Err(format_exclude_newer_error(
+            input,
+            &absolute_err,
+            &span_err,
+            allow_local_date,
+        ))
     }
 }
 
@@ -295,7 +326,7 @@ impl schemars::JsonSchema for ExcludeNewerValue {
     fn json_schema(_generator: &mut schemars::generate::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "type": "string",
-            "description": "Exclude distributions uploaded after the given timestamp.\n\nAccepts both RFC 3339 timestamps (e.g., `2006-12-02T02:07:43Z`) and local dates in the same format (e.g., `2006-12-02`), as well as relative durations (e.g., `1 week`, `30 days`, `6 months`). Relative durations are resolved to a timestamp at lock time.",
+            "description": "Exclude distributions uploaded after the given timestamp.\n\nAccepts RFC 3339 timestamps (e.g., `2006-12-02T02:07:43Z`) and relative durations (e.g., `1 week`, `30 days`, `P7D`). Relative durations are resolved to a timestamp at lock time.",
         })
     }
 }
@@ -369,7 +400,7 @@ impl<'de> serde::Deserialize<'de> for ExcludeNewerOverride {
 
             fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
                 formatter.write_str(
-                    "a date/timestamp/duration string, false to disable exclude-newer, or a table \
+                    "a timestamp or duration string, false to disable exclude-newer, or a table \
                      with timestamp/span",
                 )
             }
@@ -378,7 +409,7 @@ impl<'de> serde::Deserialize<'de> for ExcludeNewerOverride {
             where
                 E: serde::de::Error,
             {
-                ExcludeNewerValue::from_str(v)
+                ExcludeNewerValue::parse_config(v)
                     .map(ExcludeNewerOverride::from)
                     .map_err(E::custom)
             }
