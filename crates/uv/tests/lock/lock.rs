@@ -22241,6 +22241,159 @@ fn check_unformatted_lock() -> Result<()> {
     Ok(())
 }
 
+/// Switching from Pacific standard time to UTC makes a date-only `pyproject.toml` cutoff
+/// earlier, so `uv lock --check` rejects the lockfile despite unchanged configuration
+/// (astral-sh/uv#23807). Fixed offsets avoid relying on the host's timezone database.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_exclude_newer_local_date_pyproject() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = []
+
+        [tool.uv]
+        exclude-newer = "2024-01-01"
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .env("TZ", "PST8")
+        .arg("--offline"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    assert_snapshot!(context.read("uv.lock"), @r#"
+    version = 1
+    revision = 5
+    requires-python = ">=3.12"
+
+    [options]
+    exclude-newer = "2024-01-02T08:00:00Z"
+
+    [[package]]
+    name = "project"
+    version = "0.1.0"
+    source = { virtual = "." }
+    "#);
+
+    uv_snapshot!(context.filters(), context.lock()
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .env("TZ", "UTC0")
+        .args(["--offline", "--check"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolving despite existing lockfile: Exclude-newer timestamp changed from `2024-01-02T08:00:00Z` to `2024-01-02T00:00:00Z`
+    Resolved 1 package in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Exclude-newer timestamp changed from `2024-01-02T08:00:00Z` to `2024-01-02T00:00:00Z`
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+
+    Ok(())
+}
+
+/// `uv lock` silently accepts a date-only cutoff from `uv.toml` and records a timestamp
+/// that depends on the local timezone (astral-sh/uv#23807).
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_exclude_newer_local_date_uv_toml() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = []
+    "#})?;
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        exclude-newer = "2024-01-01"
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .env("TZ", "PST8")
+        .arg("--offline"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    assert_snapshot!(context.read("uv.lock"), @r#"
+    version = 1
+    revision = 5
+    requires-python = ">=3.12"
+
+    [options]
+    exclude-newer = "2024-01-02T08:00:00Z"
+
+    [[package]]
+    name = "project"
+    version = "0.1.0"
+    source = { virtual = "." }
+    "#);
+
+    Ok(())
+}
+
+/// A date-only package override invalidates the lock across timezones, even without a
+/// global cutoff (astral-sh/uv#23807).
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_exclude_newer_local_date_package() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = []
+
+        [tool.uv.exclude-newer-package]
+        project = "2024-01-01"
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .env("TZ", "PST8")
+        .arg("--offline"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .env("TZ", "UTC0")
+        .args(["--offline", "--check"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolving despite existing lockfile: Exclude-newer timestamp changed from `2024-01-02T08:00:00Z` to `2024-01-02T00:00:00Z` for package `project`
+    Resolved 1 package in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Exclude-newer timestamp changed from `2024-01-02T08:00:00Z` to `2024-01-02T00:00:00Z` for package `project`
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+
+    Ok(())
+}
+
 /// Checks that a later `exclude-newer` cutoff does not invalidate a lock until a refresh occurs,
 /// while a more restrictive cutoff still requires an update.
 #[cfg(feature = "test-universal")]
