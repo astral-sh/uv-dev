@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 1347,
+        "title": "Publish the prepared GitHub assets and retire `cargo-dist`",
+        "url": "https://github.com/astral-sh/uv-dev/pull/1347",
+        "state": "open",
+        "reason": "This draft predates the issue and covers both requests: it promotes the tested installers and manifest to GitHub publication, passes the manifest by artifact ID to publication and the versions index, and removes the remaining cargo-dist jobs, configuration, and dependency."
+      },
+      {
+        "kind": "pull_request",
+        "number": 1342,
+        "title": "Exercise the generated installers against release builds on native runners",
+        "url": "https://github.com/astral-sh/uv-dev/pull/1342",
+        "state": "open",
+        "reason": "The cutover draft is based on this rehearsal branch. It prepares and tests the assets on Linux, macOS, and Windows but leaves production publication to astral-sh/uv-dev#1347."
+      },
+      {
+        "kind": "pull_request",
+        "number": 1341,
+        "title": "Build checksum-pinned bootstrap installers from the release archives",
+        "url": "https://github.com/astral-sh/uv-dev/pull/1341",
+        "state": "open",
+        "reason": "Generates the shell and PowerShell installers and checksum files used by the rehearsal, but does not switch GitHub publication to those outputs."
+      },
+      {
+        "kind": "pull_request",
+        "number": 1346,
+        "title": "Generate the GitHub release manifest from the assembled assets",
+        "url": "https://github.com/astral-sh/uv-dev/pull/1346",
+        "state": "open",
+        "reason": "Replaces dist host as the manifest generator, but does not promote the rehearsed installers or retire cargo-dist throughout the release workflow."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21556,
+        "title": "Refactor release artifact handling",
+        "url": "https://github.com/astral-sh/uv/pull/21556",
+        "state": "merged",
+        "reason": "Established signed-artifact assembly and the artifact-ID handoff while explicitly retaining cargo-dist's asset list for GitHub publication."
+      }
+    ],
+    "search_scope": "Searched open and closed astral-sh/uv issues and open, closed, and merged pull requests using authenticated gh. Literal terms included “prepared GitHub assets,” “retire cargo-dist,” assemble-release-artifacts, and publish-versions. Conceptual and fix-oriented searches covered release asset publication, native installer rehearsal, signed artifact validation, release manifests, and replacement of dist jobs. Supplemented keyword searches with the internal:releases label, release-workflow history, candidate comments, and the linked draft’s branch history. Ruled out astral-sh/uv#18813 as a dry-run manifest failure, astral-sh/uv#22826 as a versions-index failure after successful GitHub publication, and astral-sh/uv#23493 as an artifact-testing refactor that retained the cargo-dist finalization step."
+  },
+  "type": "duplicate",
+  "type_reason": "The open draft astral-sh/uv-dev#1347 was opened on September 10, 2026, before astral-sh/uv#23808 on December 14, 2026. Its workflow diff confirms that it already tracks both requested changes. The issue does not describe a failed release or a regression.",
+  "summary": "astral-sh/uv-dev#1347 is the exact match and remains an open draft. The related pull requests prepare, test, describe, or assemble the release assets without making the full publication switch.",
+  "draft_response": "This is already tracked in astral-sh/uv-dev#1347. That draft switches GitHub publication to the installers and manifest prepared by the artifact workflow and removes the remaining cargo-dist steps. It hasn’t merged, so the current release workflow still uses cargo-dist for those steps. Please keep feedback on the cutover in that pull request."
+}
