@@ -16,7 +16,13 @@ The backslashes shown make the quoted value invalid as a Python version. When uv
 
 ## Classification
 
-Duplicate of astral-sh/uv#23732. The trailing backslashes and the wildcard with a missing dot are different malformed version values, but both fail in `parse_version_expr` and leave the positional requirement unconditional without a default diagnostic. In the December 14, 2026 comment on astral-sh/uv#23733, maintainer zsol confirmed that ignoring the invalid comparison is intentional. The comment does not separately address whether uv should surface the diagnostic by default. The fallback is present in the reported 0.13.7 source and the 0.13.15 checkout; the whitespace-only patch was not merged, and the merged fixes inspected address other paths. This is not a demonstrated regression from a shipped fix.
+Duplicate of astral-sh/uv#23732. The trailing backslashes and the wildcard with a missing dot are different malformed version values, but both fail in `parse_version_expr` and leave the positional requirement unconditional without a default diagnostic. Maintainer zsol confirmed that ignoring the invalid comparison is intentional. The fallback is present in the reported 0.13.7 source and the 0.13.15 checkout; the whitespace-only patch was not merged, and the merged fixes inspected address other paths. This is not a demonstrated regression from a shipped fix.
+
+## Maintainer guidance
+
+In the December 14, 2026 discussion on astral-sh/uv#23733, zsol opposed rejecting invalid markers and version specifiers during normal resolution because doing so could break installs for end users. Warnings are less disruptive, but the maintainer considered them actionable only for the top-level project, where the user can edit their own `pyproject.toml`.
+
+The maintainer favored upload-time validation (a warning or rejection in `uv publish`, on PyPI, or both) as the highest-impact option for the effort. A separate proposal for `uv publish` validation would need maintainer consensus. Other options discussed were an opt-in strict mode, which would be a substantial undertaking, and a separate `pyproject.toml` linter. The discussion did not commit to any of these changes.
 
 ## Related
 
