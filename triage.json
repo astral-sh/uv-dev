@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 19876,
+        "title": "Malware check ignores UV_SYSTEM_CERTS / SSL_CERT_FILE — fails with UnknownIssuer behind a TLS-inspecting proxy",
+        "url": "https://github.com/astral-sh/uv/issues/19876",
+        "state": "closed",
+        "reason": "The malware check failed with UnknownIssuer at the same OSV endpoint behind a TLS-inspecting proxy. That report had already configured system or custom CA trust and closed without establishing that the client ignored it. Here, enabling system trust resolves the reported TLS failure."
+      },
+      {
+        "kind": "issue",
+        "number": 16360,
+        "title": "`Operation timed out` when trying to `uv python install` or `uv add` on work computer",
+        "url": "https://github.com/astral-sh/uv/issues/16360",
+        "state": "closed",
+        "reason": "The reporter's lead also describes corporate Windows networking with PAC and an internal mirror. It closed after the reporter verified the TLS changes in uv 0.11.0, not after a PAC fix, and did not track OSV connectivity."
+      },
+      {
+        "kind": "issue",
+        "number": 15203,
+        "title": "`uv>=0.7.10` failed to use system proxy on Windows",
+        "url": "https://github.com/astral-sh/uv/issues/15203",
+        "state": "closed",
+        "reason": "This was a regression in honoring a manually configured Windows system proxy for package downloads. It was fixed before uv 0.13.15; the new report does not show a manually configured proxy being ignored for the same destination."
+      },
+      {
+        "kind": "pull_request",
+        "number": 15221,
+        "title": "Respect system proxies on macOS and Windows",
+        "url": "https://github.com/astral-sh/uv/pull/15221",
+        "state": "merged",
+        "reason": "Restored system-proxy discovery for astral-sh/uv#15203. It explains the existing support for static Windows proxy settings but did not add PAC script evaluation."
+      },
+      {
+        "kind": "pull_request",
+        "number": 16918,
+        "title": "Allow setting proxy variables via global / user configuration",
+        "url": "https://github.com/astral-sh/uv/pull/16918",
+        "state": "merged",
+        "reason": "Added persistent http-proxy, https-proxy, and no-proxy settings. These provide a workaround without per-shell environment variables but do not discover or evaluate Windows PAC rules."
+      }
+    ],
+    "search_scope": "Used authenticated gh to search open and closed issues and open, closed, and merged pull requests for literal audit and OSV endpoint errors, UnknownIssuer, UV_SYSTEM_CERTS, HTTPS_PROXY, NO_PROXY, and uv 0.13.15; conceptual Windows system proxy, PAC/WPAD, corporate TLS, and proxy-bypass terms; and fixes involving OSV, proxies, and reqwest. Followed linked discussions and checked release history. Ruled out astral-sh/uv#23537 because it concerns whether uv run should stop after a malware lookup fails, astral-sh/uv#11640 because it concerns static Windows proxy exceptions, and astral-sh/uv#23655 because it changes preview certificate defaults rather than proxy discovery."
+  },
+  "type": "enhancement",
+  "type_reason": "The requested capability is automatic routing through Windows PAC. In uv 0.13.15 both commands inherit the same proxy and certificate settings, but they contact different hosts, and the Windows system-proxy backend reads static settings without evaluating PAC scripts. The report does not establish ignored settings, an audit-specific defect, or a regression of the earlier static-proxy fix.",
+  "summary": "By default `uv audit` queries the public OSV API while the reported `uv add` uses an internal mirror. The closest reports concern OSV certificate trust and Windows system proxies; the prior static-proxy fix and explicit-proxy configuration do not add PAC support.",
+  "draft_response": "`uv add` reaching your internal mirror doesn't show that Windows is supplying a proxy for `api.osv.dev`. `uv audit` uses the same proxy and certificate settings, but it queries OSV separately. uv 0.13.15 can read a manually configured Windows proxy, but it doesn't evaluate proxy auto-configuration (PAC) scripts. To avoid setting variables in every PowerShell session, put `https-proxy`, `no-proxy` (including your internal mirror), and `system-certs = true` in your user-level `uv.toml`. That keeps the mirror off the proxy and lets uv trust your organization's CA if it's in the Windows trust store."
+}
