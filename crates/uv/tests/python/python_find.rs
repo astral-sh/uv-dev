@@ -844,8 +844,8 @@ fn python_find_venv() {
     }
 }
 
-/// An active Conda environment named `base` takes precedence over `.venv` unless
-/// `_CONDA_ROOT` identifies its prefix as the base installation.
+/// The local `.venv` makes the search order observable. Discovery checks it after
+/// active child environments and before the base Conda installation.
 #[test]
 fn python_find_conda_named_base() {
     let context = uv_test::test_context!("3.12")

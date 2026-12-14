@@ -30,14 +30,12 @@ pub(crate) enum CondaEnvironmentKind {
 impl CondaEnvironmentKind {
     /// Classify the active Conda environment using its `CONDA_PREFIX`.
     ///
-    /// The base environment lives at the root of the Conda installation. A matching
-    /// `_CONDA_ROOT` identifies it directly, but Conda doesn't always export that variable.
+    /// A prefix matching `_CONDA_ROOT` identifies the base installation. Conda doesn't always
+    /// export `_CONDA_ROOT`, so we use `CONDA_DEFAULT_ENV` as a fallback.
     ///
-    /// Despite its name, `CONDA_DEFAULT_ENV` describes the *active* environment. We can usually
-    /// recognize a named child because its directory has the same name. For example, with
-    /// `CONDA_DEFAULT_ENV=base`, a prefix of `/opt/conda/envs/base` suggests a child named `base`,
-    /// while `/opt/conda` suggests the base installation. The same heuristic applies to `root`
-    /// and all other environment names.
+    /// Despite its name, `CONDA_DEFAULT_ENV` identifies the *active* environment. A named child
+    /// usually lives in a directory of the same name. For example, with `CONDA_DEFAULT_ENV=base`,
+    /// `/opt/conda/envs/base` suggests a child and `/opt/conda` suggests the base installation.
     fn from_prefix_path(path: &Path) -> Self {
         // Pixi can call a project environment `default` even when its directory has another
         // name. Pixi has no base environment, so skip the Conda heuristics for these prefixes.
