@@ -37,8 +37,8 @@ impl CondaEnvironmentKind {
     /// usually lives in a directory of the same name. For example, with `CONDA_DEFAULT_ENV=base`,
     /// `/opt/conda/envs/base` suggests a child and `/opt/conda` suggests the base installation.
     fn from_prefix_path(path: &Path) -> Self {
-        // Pixi can call a project environment `default` even when its directory has another
-        // name. Pixi has no base environment, so skip the Conda heuristics for these prefixes.
+        // Pixi never creates true "base" envs and names project envs "default", confusing our
+        // heuristics, so treat Pixi prefixes as child envs outright.
         if is_pixi_environment(path) {
             return Self::Child;
         }

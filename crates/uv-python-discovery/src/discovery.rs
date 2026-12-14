@@ -145,14 +145,13 @@ impl uv_errors::Hinted for Error {
 
 /// Lazily iterate over Python executables in mutable virtual environments.
 ///
-/// The following sources are searched in order:
+/// The following sources are supported:
 ///
 /// - Active virtual environment (via `VIRTUAL_ENV`)
 /// - Active child Conda environment (via `CONDA_PREFIX`)
 /// - Discovered virtual environment (e.g. `.venv` in a parent directory)
 ///
-/// [`python_executables`] considers the base Conda environment separately, alongside
-/// system interpreters from [`python_executables_from_installed`].
+/// Notably, "system" environments are excluded. See [`python_executables_from_installed`].
 fn python_executables_from_virtual_environments<'a>()
 -> impl Iterator<Item = Result<(PythonSource, PathBuf), Error>> + 'a {
     let from_active_environment = iter::once_with(|| {
@@ -163,6 +162,7 @@ fn python_executables_from_virtual_environments<'a>()
     })
     .flatten();
 
+    // N.B. we prefer the conda environment over discovered virtual environments
     let from_conda_environment = iter::once_with(move || {
         conda_environment_from_env(CondaEnvironmentKind::Child)
             .into_iter()
@@ -400,8 +400,7 @@ fn python_executables<'a>(
     })
     .flatten();
 
-    // Conda can activate the base environment automatically at shell startup. Consider it
-    // with system interpreters so it doesn't shadow a project's `.venv`.
+    // Check if the base conda environment is active
     let from_base_conda_environment = iter::once_with(move || {
         conda_environment_from_env(CondaEnvironmentKind::Base)
             .into_iter()
