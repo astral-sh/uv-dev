@@ -1,0 +1,11 @@
+{
+  "outcome": "fixed",
+  "summary": "Timezone-less `exclude-newer` settings made the same configuration produce different lockfile cutoffs on different machines. Reject local dates and datetimes when reading configuration while preserving date-only CLI arguments, explicit timestamps, and durations. The updated regression tests verify that `pyproject.toml` warns without recording an invalid cutoff, cross-timezone lock checks pass, and `uv.toml` rejects the setting.",
+  "validation": [
+    "Seven focused debug integration tests passed across the lock, lock_scenarios, and it targets, including all three parent regressions and the proxy index policy test.",
+    "Offline lockfile round trips passed across timezones for CLI dates serialized as explicit timestamps and for configured relative durations.",
+    "A date-only index cutoff in uv.toml exited 2 without writing a lockfile.",
+    "cargo +stable fmt --all --check and git diff --check passed."
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3452"
+}
