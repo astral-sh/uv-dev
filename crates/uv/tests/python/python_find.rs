@@ -844,6 +844,35 @@ fn python_find_venv() {
     }
 }
 
+/// An active Conda environment named `base` takes precedence over `.venv` unless
+/// `_CONDA_ROOT` identifies its prefix as the base installation.
+#[test]
+fn python_find_conda_named_base() {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let prefix = context.temp_dir.child("base");
+    context.venv().arg(prefix.path()).assert().success();
+
+    uv_snapshot!(context.filters(), context.python_find()
+        .env(EnvVars::CONDA_PREFIX, prefix.path())
+        .env(EnvVars::CONDA_DEFAULT_ENV, "base")
+        .env_remove(EnvVars::CONDA_ROOT), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    [TEMP_DIR]/base/[BIN]/[PYTHON]
+    ");
+
+    uv_snapshot!(context.filters(), context.python_find()
+        .env(EnvVars::CONDA_PREFIX, prefix.path())
+        .env(EnvVars::CONDA_DEFAULT_ENV, "base")
+        .env(EnvVars::CONDA_ROOT, prefix.path()), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    [VENV]/[BIN]/[PYTHON]
+    ");
+}
+
 #[test]
 fn python_find_venv_redirect_file() -> Result<()> {
     let context = uv_test::test_context_with_versions!(&["3.12"])

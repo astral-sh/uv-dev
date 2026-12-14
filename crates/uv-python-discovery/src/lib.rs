@@ -231,7 +231,6 @@ mod tests {
     use temp_env::with_vars;
     use test_log::test;
     use uv_client::BaseClientBuilder;
-    use uv_preview::PreviewFeature;
     use uv_state::{StateBucket, StateStore};
     use uv_static::EnvVars;
 
@@ -332,19 +331,6 @@ mod tests {
             ]);
             run_vars.extend(vars.iter().copied());
             with_vars(&run_vars, closure)
-        }
-
-        fn run_with_vars_and_preview<F, R>(
-            &self,
-            vars: &[(&str, Option<&OsStr>)],
-            preview_features: &[PreviewFeature],
-            closure: F,
-        ) -> R
-        where
-            F: FnOnce() -> R,
-        {
-            let _preview = uv_preview::test::with_features(preview_features);
-            self.run_with_vars(vars, closure)
         }
 
         /// Create a fake Python interpreter executable which returns fixed metadata mocking our interpreter
@@ -1712,274 +1698,122 @@ mod tests {
     #[test]
     fn find_python_from_conda_prefix() -> Result<()> {
         let context = TestContext::new()?;
-        let condaenv = context.tempdir.child("condaenv");
-        TestContext::mock_conda_prefix(&condaenv, "3.12.0")?;
-
-        let python = context
-            .run_with_vars(
-                &[(EnvVars::CONDA_PREFIX, Some(condaenv.as_os_str()))],
-                || {
-                    // Note this python is not treated as a system interpreter
-                    find_python_installation(
-                        &PythonRequest::Default,
-                        EnvironmentPreference::OnlyVirtual,
-                        PythonPreference::OnlySystem,
-                        None,
-                        &context.cache,
-                    )
-                },
-            )?
-            .unwrap();
-        assert_eq!(
-            python.interpreter().python_full_version().to_string(),
-            "3.12.0",
-            "We should allow the active conda python"
-        );
-
-        let baseenv = context.tempdir.child("conda");
-        TestContext::mock_conda_prefix(&baseenv, "3.12.1")?;
-
-        // But not if it's a base environment
-        let result = context.run_with_vars_and_preview(
-            &[
-                (EnvVars::CONDA_PREFIX, Some(baseenv.as_os_str())),
-                (EnvVars::CONDA_DEFAULT_ENV, Some(&OsString::from("base"))),
-                (EnvVars::CONDA_ROOT, None),
-            ],
-            &[],
-            || {
-                find_python_installation(
-                    &PythonRequest::Default,
-                    EnvironmentPreference::OnlyVirtual,
-                    PythonPreference::OnlySystem,
-                    None,
-                    &context.cache,
-                )
-            },
-        )?;
-
-        assert_matches!(
-            result,
-            Err(PythonNotFound { .. }),
-            "We should not allow the non-virtual environment; got {result:?}"
-        );
-
-        // Unless, system interpreters are included...
-        let python = context
-            .run_with_vars_and_preview(
-                &[
-                    (EnvVars::CONDA_PREFIX, Some(baseenv.as_os_str())),
-                    (EnvVars::CONDA_DEFAULT_ENV, Some(&OsString::from("base"))),
-                    (EnvVars::CONDA_ROOT, None),
-                ],
-                &[],
-                || {
-                    find_python_installation(
-                        &PythonRequest::Default,
-                        EnvironmentPreference::OnlySystem,
-                        PythonPreference::OnlySystem,
-                        None,
-                        &context.cache,
-                    )
-                },
-            )?
-            .unwrap();
-
-        assert_eq!(
-            python.interpreter().python_full_version().to_string(),
-            "3.12.1",
-            "We should find the base conda environment"
-        );
-
-        // If the environment name doesn't match the default, we should not treat it as system
-        let python = context
-            .run_with_vars_and_preview(
-                &[
-                    (EnvVars::CONDA_PREFIX, Some(condaenv.as_os_str())),
-                    (
-                        EnvVars::CONDA_DEFAULT_ENV,
-                        Some(&OsString::from("condaenv")),
-                    ),
-                ],
-                &[],
-                || {
-                    find_python_installation(
-                        &PythonRequest::Default,
-                        EnvironmentPreference::OnlyVirtual,
-                        PythonPreference::OnlySystem,
-                        None,
-                        &context.cache,
-                    )
-                },
-            )?
-            .unwrap();
-
-        assert_eq!(
-            python.interpreter().python_full_version().to_string(),
-            "3.12.0",
-            "We should find the conda environment when name matches"
-        );
-
-        // A special Conda environment name only identifies the base environment when its path
-        // does not match the environment name.
-        let result = context.run_with_vars_and_preview(
-            &[
-                (EnvVars::CONDA_PREFIX, Some(condaenv.as_os_str())),
-                (EnvVars::CONDA_DEFAULT_ENV, Some(&OsString::from("base"))),
-            ],
-            &[],
-            || {
-                find_python_installation(
-                    &PythonRequest::Default,
-                    EnvironmentPreference::OnlyVirtual,
-                    PythonPreference::OnlySystem,
-                    None,
-                    &context.cache,
-                )
-            },
-        )?;
-
-        assert_matches!(
-            result,
-            Err(PythonNotFound { .. }),
-            "We should not allow the base environment when looking for virtual environments"
-        );
-
-        // When the directory name matches a special Conda environment name, it should be treated
-        // as a child environment.
-        for (name, version) in [("base", "3.12.6"), ("root", "3.12.7")] {
-            let environment = context.tempdir.child(name);
-            TestContext::mock_conda_prefix(&environment, version)?;
-            let python = context
-                .run_with_vars(
-                    &[
-                        (EnvVars::CONDA_PREFIX, Some(environment.as_os_str())),
-                        (EnvVars::CONDA_DEFAULT_ENV, Some(&OsString::from(name))),
-                        (EnvVars::CONDA_ROOT, None),
-                    ],
-                    || {
-                        find_python_installation(
-                            &PythonRequest::Default,
-                            EnvironmentPreference::OnlyVirtual,
-                            PythonPreference::OnlySystem,
-                            None,
-                            &context.cache,
-                        )
-                    },
-                )?
-                .unwrap();
-
-            assert_eq!(
-                python.interpreter().python_full_version().to_string(),
-                version,
-                "We should find the child Conda environment named {name}"
-            );
-        }
-
-        // When environment name matches directory name, it should be treated as a child environment
-        let myenv_dir = context.tempdir.child("myenv");
-        TestContext::mock_conda_prefix(&myenv_dir, "3.12.5")?;
-        let python = context
-            .run_with_vars_and_preview(
-                &[
-                    (EnvVars::CONDA_PREFIX, Some(myenv_dir.as_os_str())),
-                    (EnvVars::CONDA_DEFAULT_ENV, Some(&OsString::from("myenv"))),
-                ],
-                &[],
-                || {
-                    find_python_installation(
-                        &PythonRequest::Default,
-                        EnvironmentPreference::OnlyVirtual,
-                        PythonPreference::OnlySystem,
-                        None,
-                        &context.cache,
-                    )
-                },
-            )?
-            .unwrap();
-
-        assert_eq!(
-            python.interpreter().python_full_version().to_string(),
-            "3.12.5",
-            "We should find the child conda environment"
-        );
-
-        // Test _CONDA_ROOT detection of base environment
-        let conda_root_env = context.tempdir.child("conda-root");
-        TestContext::mock_conda_prefix(&conda_root_env, "3.12.2")?;
-
-        // When _CONDA_ROOT matches CONDA_PREFIX, it should be treated as a base environment
-        let result = context.run_with_vars(
-            &[
-                (EnvVars::CONDA_PREFIX, Some(conda_root_env.as_os_str())),
-                (EnvVars::CONDA_ROOT, Some(conda_root_env.as_os_str())),
-                (
-                    EnvVars::CONDA_DEFAULT_ENV,
-                    Some(&OsString::from("custom-name")),
-                ),
-            ],
-            || {
-                find_python_installation(
-                    &PythonRequest::Default,
-                    EnvironmentPreference::OnlyVirtual,
-                    PythonPreference::OnlySystem,
-                    None,
-                    &context.cache,
-                )
-            },
-        )?;
-
-        assert_matches!(
-            result,
-            Err(PythonNotFound { .. }),
-            "Base environment detected via _CONDA_ROOT should be excluded from virtual environments; got {result:?}"
-        );
-
-        // When _CONDA_ROOT doesn't match CONDA_PREFIX, it should be treated as a regular conda environment
-        let other_conda_env = context.tempdir.child("other-conda");
-        TestContext::mock_conda_prefix(&other_conda_env, "3.12.3")?;
-
-        let python = context
-            .run_with_vars_and_preview(
-                &[
-                    (EnvVars::CONDA_PREFIX, Some(other_conda_env.as_os_str())),
-                    (EnvVars::CONDA_ROOT, Some(conda_root_env.as_os_str())),
-                    (
-                        EnvVars::CONDA_DEFAULT_ENV,
-                        Some(&OsString::from("other-conda")),
-                    ),
-                ],
-                &[],
-                || {
-                    find_python_installation(
-                        &PythonRequest::Default,
-                        EnvironmentPreference::OnlyVirtual,
-                        PythonPreference::OnlySystem,
-                        None,
-                        &context.cache,
-                    )
-                },
-            )?
-            .unwrap();
-
-        assert_eq!(
-            python.interpreter().python_full_version().to_string(),
-            "3.12.3",
-            "Non-base conda environment should be available for virtual environment preference"
-        );
-
-        // When CONDA_PREFIX equals CONDA_DEFAULT_ENV, it should be treated as a virtual environment
-        let unnamed_env = context.tempdir.child("my-conda-env");
-        TestContext::mock_conda_prefix(&unnamed_env, "3.12.4")?;
-        let unnamed_env_path = unnamed_env.to_string_lossy().to_string();
+        let prefix = context.tempdir.child("condaenv");
+        TestContext::mock_conda_prefix(&prefix, "3.12.0")?;
 
         let python = context.run_with_vars(
+            &[(EnvVars::CONDA_PREFIX, Some(prefix.as_os_str()))],
+            || {
+                find_python_installation(
+                    &PythonRequest::Default,
+                    EnvironmentPreference::OnlyVirtual,
+                    PythonPreference::OnlySystem,
+                    None,
+                    &context.cache,
+                )
+            },
+        )??;
+        assert_eq!(python.source(), &PythonSource::CondaPrefix);
+
+        Ok(())
+    }
+
+    #[test]
+    fn find_python_from_base_conda_prefix() -> Result<()> {
+        let context = TestContext::new()?;
+        let prefix = context.tempdir.child("conda");
+        TestContext::mock_conda_prefix(&prefix, "3.12.1")?;
+
+        // Without `_CONDA_ROOT`, the mismatch between `base` and `conda` identifies the
+        // base environment.
+        let vars = [
+            (EnvVars::CONDA_PREFIX, Some(prefix.as_os_str())),
+            (EnvVars::CONDA_DEFAULT_ENV, Some(OsStr::new("base"))),
+        ];
+        let result = context.run_with_vars(&vars, || {
+            find_python_installation(
+                &PythonRequest::Default,
+                EnvironmentPreference::OnlyVirtual,
+                PythonPreference::OnlySystem,
+                None,
+                &context.cache,
+            )
+        })?;
+        assert_matches!(result, Err(PythonNotFound { .. }));
+
+        let python = context.run_with_vars(&vars, || {
+            find_python_installation(
+                &PythonRequest::Default,
+                EnvironmentPreference::OnlySystem,
+                PythonPreference::OnlySystem,
+                None,
+                &context.cache,
+            )
+        })??;
+        assert_eq!(python.source(), &PythonSource::BaseCondaPrefix);
+
+        Ok(())
+    }
+
+    #[test]
+    fn find_python_from_named_conda_prefix() -> Result<()> {
+        let context = TestContext::new()?;
+        for name in ["myenv", "base", "root"] {
+            let prefix = context.tempdir.child("envs").child(name);
+            TestContext::mock_conda_prefix(&prefix, "3.12.0")?;
+            let python = context.run_with_vars(
+                &[
+                    (EnvVars::CONDA_PREFIX, Some(prefix.as_os_str())),
+                    (EnvVars::CONDA_DEFAULT_ENV, Some(OsStr::new(name))),
+                ],
+                || {
+                    find_python_installation(
+                        &PythonRequest::Default,
+                        EnvironmentPreference::OnlyVirtual,
+                        PythonPreference::OnlySystem,
+                        None,
+                        &context.cache,
+                    )
+                },
+            )??;
+            assert_eq!(python.source(), &PythonSource::CondaPrefix, "{name}");
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn find_python_from_conda_root() -> Result<()> {
+        let context = TestContext::new()?;
+        let root = context.tempdir.child("root");
+        TestContext::mock_conda_prefix(&root, "3.12.2")?;
+
+        // A matching `_CONDA_ROOT` takes precedence over the directory name.
+        let result = context.run_with_vars(
             &[
-                (EnvVars::CONDA_PREFIX, Some(unnamed_env.as_os_str())),
-                (
-                    EnvVars::CONDA_DEFAULT_ENV,
-                    Some(&OsString::from(&unnamed_env_path)),
-                ),
+                (EnvVars::CONDA_PREFIX, Some(root.as_os_str())),
+                (EnvVars::CONDA_ROOT, Some(root.as_os_str())),
+                (EnvVars::CONDA_DEFAULT_ENV, Some(OsStr::new("root"))),
+            ],
+            || {
+                find_python_installation(
+                    &PythonRequest::Default,
+                    EnvironmentPreference::OnlyVirtual,
+                    PythonPreference::OnlySystem,
+                    None,
+                    &context.cache,
+                )
+            },
+        )?;
+        assert_matches!(result, Err(PythonNotFound { .. }));
+
+        let child = root.child("envs").child("root");
+        TestContext::mock_conda_prefix(&child, "3.12.3")?;
+        let python = context.run_with_vars(
+            &[
+                (EnvVars::CONDA_PREFIX, Some(child.as_os_str())),
+                (EnvVars::CONDA_ROOT, Some(root.as_os_str())),
+                (EnvVars::CONDA_DEFAULT_ENV, Some(OsStr::new("root"))),
             ],
             || {
                 find_python_installation(
@@ -1991,12 +1825,32 @@ mod tests {
                 )
             },
         )??;
+        assert_eq!(python.source(), &PythonSource::CondaPrefix);
 
-        assert_eq!(
-            python.interpreter().python_full_version().to_string(),
-            "3.12.4",
-            "We should find the unnamed conda environment"
-        );
+        Ok(())
+    }
+
+    #[test]
+    fn find_python_from_unnamed_conda_prefix() -> Result<()> {
+        let context = TestContext::new()?;
+        let prefix = context.tempdir.child("my-conda-env");
+        TestContext::mock_conda_prefix(&prefix, "3.12.4")?;
+        let python = context.run_with_vars(
+            &[
+                (EnvVars::CONDA_PREFIX, Some(prefix.as_os_str())),
+                (EnvVars::CONDA_DEFAULT_ENV, Some(prefix.as_os_str())),
+            ],
+            || {
+                find_python_installation(
+                    &PythonRequest::Default,
+                    EnvironmentPreference::OnlyVirtual,
+                    PythonPreference::OnlySystem,
+                    None,
+                    &context.cache,
+                )
+            },
+        )??;
+        assert_eq!(python.source(), &PythonSource::CondaPrefix);
 
         Ok(())
     }

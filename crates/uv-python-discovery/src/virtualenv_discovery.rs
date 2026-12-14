@@ -28,14 +28,7 @@ pub(crate) enum CondaEnvironmentKind {
 }
 
 impl CondaEnvironmentKind {
-    /// Whether the given `CONDA_PREFIX` path is the base Conda environment.
-    ///
-    /// The base environment is typically stored in a location matching the `_CONDA_ROOT` path.
-    ///
-    /// Additionally, when the base environment is active, `CONDA_DEFAULT_ENV` will be set to a
-    /// name, e.g., `base`, which does not match the `CONDA_PREFIX`, e.g., `/usr/local` instead of
-    /// `/usr/local/conda/envs/<name>`. Note the name `CONDA_DEFAULT_ENV` is misleading, it's the
-    /// active environment name, not a constant base environment name.
+    /// Classify the active Conda environment using its `CONDA_PREFIX`.
     fn from_prefix_path(path: &Path) -> Self {
         // Pixi never creates true "base" envs and names project envs "default", confusing our
         // heuristics, so treat Pixi prefixes as child envs outright.
@@ -43,32 +36,25 @@ impl CondaEnvironmentKind {
             return Self::Child;
         }
 
-        // If `_CONDA_ROOT` is set and matches `CONDA_PREFIX`, it's the base environment.
-        if let Ok(conda_root) = env::var(EnvVars::CONDA_ROOT) {
-            if path == Path::new(&conda_root) {
-                return Self::Base;
-            }
+        // A matching `_CONDA_ROOT` identifies the base installation even if its directory
+        // name matches `CONDA_DEFAULT_ENV`.
+        if let Ok(conda_root) = env::var(EnvVars::CONDA_ROOT)
+            && path == Path::new(&conda_root)
+        {
+            return Self::Base;
         }
 
-        // Next, we'll use a heuristic based on `CONDA_DEFAULT_ENV`
+        // `CONDA_DEFAULT_ENV` contains the active environment's name or, for unnamed environments
+        // created with `conda create --prefix`, its full path.
         let Ok(current_env) = env::var(EnvVars::CONDA_DEFAULT_ENV) else {
             return Self::Child;
         };
-
-        // If the `CONDA_PREFIX` equals the `CONDA_DEFAULT_ENV`, we're in an unnamed environment
-        // which is typical for environments created with `conda create -p /path/to/env`.
-        if path == Path::new(&current_env) {
-            return Self::Child;
-        }
-
-        // Use path-based logic for environment names, including `base` and `root`.
-        let Some(name) = path.file_name() else {
+        let Some(directory_name) = path.file_name() else {
             return Self::Child;
         };
 
-        // If the environment is in a directory matching the name of the environment, it's not
-        // usually a base environment.
-        if name.to_str().is_some_and(|name| name == current_env) {
+        // A named child environment typically lives in `envs/<name>`, even for `base` or `root`.
+        if directory_name == current_env.as_str() || path == Path::new(&current_env) {
             Self::Child
         } else {
             Self::Base
@@ -81,10 +67,7 @@ fn is_pixi_environment(path: &Path) -> bool {
     path.join("conda-meta").join("pixi").is_file()
 }
 
-/// Locate an active conda environment by inspecting environment variables.
-///
-/// If `base` is true, the active environment must be the base environment or `None` is returned,
-/// and vice-versa.
+/// Return the active Conda prefix if it matches the requested environment kind.
 pub(crate) fn conda_environment_from_env(kind: CondaEnvironmentKind) -> Option<PathBuf> {
     let dir = env::var_os(EnvVars::CONDA_PREFIX).filter(|value| !value.is_empty())?;
     let path = PathBuf::from(dir);
