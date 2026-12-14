@@ -4709,6 +4709,60 @@ fn add_error() -> Result<()> {
     Ok(())
 }
 
+/// Instead of rejecting the second `@`, `uv add --frozen` writes it into the source path in
+/// `pyproject.toml`, deferring the error until `uv lock` tries to resolve it (astral-sh/uv#23776).
+#[test]
+fn add_file_url_with_trailing_at() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let project = context.temp_dir.child("project");
+    project.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = []
+    "#})?;
+    let url = SafeUrl::from_file_path(context.temp_dir.join("pkg")).expect("valid file URL");
+
+    uv_snapshot!(context.filters(), context.add()
+        .current_dir(project.path())
+        .arg("--offline")
+        .arg("--frozen")
+        .arg(format!("demo-pkg[full] @ {url} @ invalid")), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    ");
+
+    insta::with_settings!({
+        filters => context.filters(),
+    }, {
+        assert_snapshot!(context.read("project/pyproject.toml"), @r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = [
+            "demo-pkg[full]",
+        ]
+
+        [tool.uv.sources]
+        demo-pkg = { path = "[TEMP_DIR]/pkg @ invalid" }
+        "#);
+    });
+
+    uv_snapshot!(context.filters(), context.lock()
+        .current_dir(project.path())
+        .arg("--offline"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    error: Distribution not found at: file://[TEMP_DIR]/pkg%20@%20invalid
+    ");
+
+    Ok(())
+}
+
 /// Suggest avoiding dependencies for modules in the Python standard library.
 #[test]
 fn add_standard_library_error() -> Result<()> {

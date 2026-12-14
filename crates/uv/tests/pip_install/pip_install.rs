@@ -374,6 +374,26 @@ fn whitespace_only_requirement() {
     }
 }
 
+/// The requirement should fail to parse, but uv treats the second `@` and its surrounding
+/// whitespace as part of the file URL and reports a missing distribution instead (astral-sh/uv#23776).
+#[test]
+fn file_url_with_trailing_at() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let url = SafeUrl::from_file_path(context.temp_dir.join("pkg"))
+        .map_err(|()| anyhow!("invalid package path"))?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--offline")
+        .arg("--dry-run")
+        .arg(format!("demo-pkg[full] @ {url} @ invalid")), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Distribution not found at: file://[TEMP_DIR]/pkg%20@%20invalid
+    ");
+
+    Ok(())
+}
+
 #[test]
 fn missing_requirements_txt() {
     let context = uv_test::test_context!("3.12");
