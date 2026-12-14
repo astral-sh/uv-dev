@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "On Ubuntu 24.04.5 LTS x86_64 with uv 0.13.12 and CPython 3.12.3, I ran `uv --offline --no-config pip install --dry-run --python .venv/bin/python 'demo-pkg[full] @ file:///tmp/pkg @ invalid'` in a disposable virtual environment. uv exited 1 with `error: Distribution not found at: file:///tmp/pkg%20@%20invalid` instead of a parse error. Removing `[full]` produced the same diagnostic. pip 24.0 rejected the same input as an invalid requirement, though its wording differed from the report. This confirms the reported behavior on Linux; the reporter's Windows environment was not retested. Updated the issue-context README with the findings."
+}
