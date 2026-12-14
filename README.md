@@ -6,25 +6,70 @@ Classification: `bug`
 
 ## Summary
 
-Two async helpers run synchronous renames on the thread polling the future: `persist_with_retry`
-on non-Windows and each attempt of `rename_with_retry` on Windows. The report proposes offloading
-both, as non-Windows `rename_with_retry` already does. Temporary-file creation, cache lock setup,
-and earlier Windows rename retries are related, but none tracks offloading these two rename calls.
-
-## Draft response
-
-Thanks for pointing this out. Both rename calls run synchronously on the thread polling the
-future. On Windows, the backoff sleep yields, but each rename attempt does not. The next step is
-to offload both calls while keeping the Windows `PermissionDenied` retries and ensuring the
-temporary file stays alive until the rename finishes, even if the caller is cancelled.
+The report identifies two async paths that wrap synchronous `fs_err::rename` calls:
+`persist_with_retry` on non-Windows and each attempt of `rename_with_retry` on Windows. It
+proposes offloading both, as non-Windows `rename_with_retry` already does. A Linux CLI trace
+confirms that the HTTP cache rename runs on the Tokio executor thread and stalls that thread
+when delayed. The Windows path was inspected but not exercised.
 
 ## Classification
 
-This is a `bug` because potentially blocking filesystem work runs inline on Tokio workers in
-both existing async paths. The source establishes the scheduling problem without a reproduction;
-the report does not establish how often it causes user-visible stalls or name an affected release
-or failing command. It is not a duplicate or a demonstrated regression of the earlier retry
-fixes, which addressed transient rename failures rather than where the rename runs.
+This is a scheduling bug, not a failed install or a demonstrated regression. The report gives
+a source commit but no affected release, failing command, project configuration, Python version,
+or workload with measured latency. The Linux experiment confirms the scheduling behavior, not
+the frequency or severity of stalls on real filesystems. Earlier retry fixes address transient
+rename failures rather than which thread executes the rename.
+
+## Reproduction
+
+**Outcome: `reproducible` on Linux for `persist_with_retry`.** Tested the installed uv 0.13.12
+from `PATH` on Ubuntu 24.04 x86-64 (ext4), with CPython 3.12.3 and strace 6.8. The linked
+checkout declares uv 0.13.15 and was not built. No project, workspace, build backend, or
+external index was needed.
+
+In a temporary directory, serve a loopback simple index at `http://127.0.0.1:<port>/simple/`.
+The fixture uses Python's `SimpleHTTPRequestHandler` with `Cache-Control: public, max-age=3600`.
+Serve `simple/rename-probe/index.html` with a relative link to
+`rename_probe-1.0.0-py3-none-any.whl` in the same directory. The test wheel is a ZIP with an
+empty `rename_probe.py` and `rename_probe-1.0.0.dist-info/{METADATA,WHEEL,RECORD}`: distribution
+`rename-probe`, version `1.0.0`, no dependencies, tag `py3-none-any`. The local fixture and
+per-thread traces are in `$RUNNER_TEMP/uv-rename-repro.TL54nR`.
+
+Run with the fixture server already listening, `index_url` set to its simple index URL, and
+the current directory set to the temporary work directory:
+
+```bash
+uv_bin=$(command -v uv)
+mkdir -p home tmp
+run_uv() {
+    local run=$1; shift
+    env -i PATH=/usr/bin:/bin HOME="$PWD/home" TMPDIR="$PWD/tmp" \
+        strace -ff -tt -T -s 300 -o "$run.trace" \
+        -e trace=prctl,epoll_wait,epoll_pwait,rename,renameat,renameat2 "$@" -- \
+        "$uv_bin" --no-config --no-python-downloads --cache-dir "$PWD/$run-cache" \
+        pip install --python /usr/bin/python3 --target "$PWD/$run-site" \
+        --default-index "$index_url" rename-probe==1.0.0
+}
+run_uv control
+run_uv probe -e inject=rename:delay_enter=500ms:when=2
+```
+
+- Both cold-cache runs installed the wheel successfully. The baseline cache-entry `rename`
+  into `simple-v28/index/.../rename-probe.rkyv` took about 11 µs on `main2`, the same thread
+  issuing the executor's `epoll_wait` calls.
+- On this fixture and uv version, the second plain `rename` on `main2` is that cache write.
+  With the delay injected, the trace shows it took 500 ms and `main2` did not resume polling
+  until it returned. uv reported 7 ms resolving without the delay and 506 ms with it. This
+  is a controlled delay, not a measurement of normal filesystem performance.
+- The wheel archive `rename` into `archive-v0/` ran on a separate `tokio-rt-worker` thread in
+  both runs, consistent with the non-Windows `rename_with_retry` offload.
+- Windows `rename_with_retry` remains unverified at runtime. A Windows run of the same
+  cold-cache wheel install, tracing the archive rename and executor thread, would check it.
+
+Existing coverage: `revalidation_updates_only_policy` in
+`crates/uv-client/tests/it/cached_client.rs:180` primes the HTTP cache, then checks that a 304
+updates cache policy in place and that subsequent reads use it. It does not check which thread
+runs the initial rename or whether the executor keeps polling during it.
 
 ## Source Evidence
 
@@ -33,7 +78,8 @@ The report links to commit `ef6938584465a296df0ea5bd901147747e274411`, which mat
 - At `crates/uv-fs/src/lib.rs:795`, non-Windows `persist_with_retry` awaits an async block with
   no suspension point around `fs_err::rename`. `write_atomic` calls this helper at
   `crates/uv-fs/src/lib.rs:498`; `crates/uv-client/src/cached_client.rs:494` uses that atomic
-  write to store HTTP cache entries.
+  write to store HTTP cache entries. `crates/uv/src/lib.rs:3119` builds a current-thread Tokio
+  runtime that runs on `main2` (`crates/uv/src/lib.rs:3135`).
 - At `crates/uv-fs/src/lib.rs:617`, Windows `rename_with_retry` calls synchronous `fs_err::rename`
   on every attempt. The backoff uses `tokio::time::sleep` and retries `PermissionDenied` at
   `crates/uv-fs/src/lib.rs:621`. Non-Windows already uses `fs_err::tokio::rename` at
@@ -61,7 +107,7 @@ The report links to commit `ef6938584465a296df0ea5bd901147747e274411`, which mat
 
 ## Search Scope
 
-Searched open and closed issues and open, closed, and merged PRs using the two helper names,
+Initial triage searched open and closed issues and open, closed, and merged PRs using the two helper names,
 `fs_err::rename`, and `fs_err::tokio::rename`. Separately searched for cache hangs under concurrency
 and slow filesystems, and for blocking filesystem work, Tokio workers, `spawn_blocking`, atomic
 persists, and retry fixes. Checked PR diffs, linked discussions, and `uv-fs` history.

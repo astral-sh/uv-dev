@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "Reproduced the non-Windows `persist_with_retry` behavior with uv 0.13.12 from PATH, CPython 3.12.3, and strace 6.8 on Ubuntu 24.04 x86-64. With a fresh temporary cache, traced `uv --no-config --cache-dir \"$cache\" pip install --python /usr/bin/python3 --target \"$site\" --default-index \"$index_url\" rename-probe==1.0.0` against a loopback index serving one test wheel. The HTTP cache entry was renamed on `main2`, uv’s Tokio executor thread. Adding `-e inject=rename:delay_enter=500ms:when=2` to strace delayed that rename, and the executor did not resume polling until it returned. Both installs succeeded. The wheel archive rename ran on a separate thread, providing a Linux control. The delay was artificial; the Windows branch was inspected but not tested. Updated the issue-context README."
+}
