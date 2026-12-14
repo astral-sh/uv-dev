@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "Reproduced on Ubuntu 24.04.5 LTS (Linux x86_64) with uv 0.13.12 and CPython 3.12.3. In a temporary directory with a minimal dependency-free pyproject.toml, I ran `mkdir -p another/dir`, `ln -s \"$PWD/another/dir\" dir`, and `export UV_PROJECT_ENVIRONMENT=\"$PWD/dir/../otherdir\"`. Then `uv --offline --no-config venv --python /usr/bin/python3` wrote `pyvenv.cfg` under `another/otherdir`, not `otherdir`. Running `\"$UV_PROJECT_ENVIRONMENT/bin/python\" -I -c 'import sys; print(sys.prefix)'` printed `/usr` at first, then `$PWD/otherdir` after I created a second venv there. Invoking `another/otherdir/bin/python` directly reported `$PWD/another/otherdir` both times. This confirms the mismatch between venv creation and direct CPython startup, but does not establish a regression or which behavior should change. Updated the issue-context README with the commands, results, and nearby test coverage."
+}

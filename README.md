@@ -6,17 +6,48 @@ Classification: bug
 
 ## Summary
 
-When `UV_PROJECT_ENVIRONMENT` contains a directory symlink followed by `..`, uv can create a virtual environment in one directory while CPython, launched through the same path spelling, selects another environment. The closest prior work preserves symlink spellings during interpreter discovery and fixes separate `..` normalization problems. None tracks the confirmed mismatch between where uv creates a venv and the prefix CPython selects.
-
-## Draft response
-
-I reproduced this on Linux with uv 0.13.15 and CPython 3.12.3. `uv venv` creates the environment where the filesystem resolves the symlink and `..`, but launching Python through that same spelling can select a different `sys.prefix`. For now, set `UV_PROJECT_ENVIRONMENT` to the intended directory's unambiguous absolute path (in your example, `/path/to/another/otherdir`) and use that same path to launch Python.
+When an absolute `UV_PROJECT_ENVIRONMENT` contains a directory symlink followed by `..`, `uv venv` creates the environment at the filesystem-resolved destination. CPython launched through the same spelling can report a different `sys.prefix`, even though the path reaches the intended executable.
 
 ## Classification
 
-Verified on Linux with uv 0.13.15 and CPython 3.12.3: `uv venv` created the environment at the filesystem-resolved `UV_PROJECT_ENVIRONMENT`, but invoking that venv's Python through the original symlink/`..` spelling selected a different prefix. The prior fixes cover different behaviors; this is neither a duplicate nor an established regression.
+Confirmed environment selection mismatch between `uv venv` and direct CPython startup. The report does not specify a command for uv, a platform, versions, or a last known-good version. The reproduction confirms the reported discrepancy for creation and direct startup, not for every uv command. No duplicate or regression has been established.
 
-The mismatch is confirmed; the intended fix is not. Matching CPython's lexical interpretation would change the destination of uv's filesystem operations. Resolving the path before uv invokes Python would not change what happens when a user launches Python directly through the original spelling.
+The desired behavior is a design decision: matching the observed CPython prefix would change where uv writes files, and resolving the path only for uv-managed launches would not change direct CPython startup. As a workaround, use the intended directory's resolved absolute path for both `UV_PROJECT_ENVIRONMENT` and the Python invocation.
+
+## Reproduction
+
+**Outcome: reproducible.** Tested the installed uv 0.13.12 with system CPython 3.12.3 (`/usr/bin/python3`) on Ubuntu 24.04.5 LTS, Linux x86_64. The reproduction ran offline in a fresh temporary directory with isolated home, temp, and cache directories. It needs no dependencies or workspace configuration beyond the minimal project metadata.
+
+```bash
+root=$(mktemp -d)
+cd "$root"
+export UV_CACHE_DIR="$root/cache"
+printf '[project]\nname = "path-prefix-check"\nversion = "0.1.0"\n' > pyproject.toml
+mkdir -p another/dir
+ln -s "$root/another/dir" dir
+export UV_PROJECT_ENVIRONMENT="$root/dir/../otherdir"
+
+uv --offline --no-config venv --python /usr/bin/python3
+test -f "$root/another/otherdir/pyvenv.cfg"
+test ! -e "$root/otherdir"
+"$UV_PROJECT_ENVIRONMENT/bin/python" -I -c 'import sys; print(sys.prefix)'
+"$root/another/otherdir/bin/python" -I -c 'import sys; print(sys.prefix)'
+
+uv --offline --no-config venv --python /usr/bin/python3 "$root/otherdir"
+"$UV_PROJECT_ENVIRONMENT/bin/python" -I -c 'import sys; print(sys.prefix)'
+"$root/another/otherdir/bin/python" -I -c 'import sys; print(sys.prefix)'
+```
+
+The first `uv venv` reported `dir/../otherdir` and wrote `pyvenv.cfg` under `$root/another/otherdir`, not `$root/otherdir`. The original and resolved executable paths had the same device and inode before the second venv was created. Their reported prefixes differed:
+
+| Launch path | Only the filesystem-resolved venv exists | After creating a venv at `$root/otherdir` |
+| --- | --- | --- |
+| `$root/dir/../otherdir/bin/python` | `/usr` (base prefix) | `$root/otherdir` |
+| `$root/another/otherdir/bin/python` | `$root/another/otherdir` | `$root/another/otherdir` |
+
+**Existing test coverage:** `create_venv_project_environment` in `crates/uv/tests/python/venv.rs` checks whether `uv venv` honors a simple relative `UV_PROJECT_ENVIRONMENT` inside and outside a project root. `run_linked_environment_path` in `crates/uv/tests/project/run.rs` checks that `uv run` preserves a direct symlink alias in `sys.prefix` and `sys.executable`, and that a console-script shebang uses that alias. Neither test traverses `..` after a symlink. No integration test for this exact combination was found.
+
+**Implementation context:** `crates/uv-workspace/src/workspace.rs:51` retains the spelling of an absolute `UV_PROJECT_ENVIRONMENT`, and `crates/uv-virtualenv/src/virtualenv.rs:206` passes the path to filesystem directory creation. Separately, `crates/uv-python-interpreter/src/environment.rs:210` preserves the invocation path when querying an existing environment and uses the interpreter's reported prefix as its root. The reproduction measures the creation destination and direct Python startup; it does not test that discovery path.
 
 ## Related
 
@@ -26,11 +57,6 @@ The mismatch is confirmed; the intended fix is not. Matching CPython's lexical i
 - astral-sh/uv#3013 (merged pull request): Fixed astral-sh/uv#3012 by avoiding normalization that silently discarded leading parent components. It did not change how uv or CPython interprets `..` after a symlink in an environment path.
 - astral-sh/uv#21255 (open issue): A relative path containing `..` traverses a symlink inside the venv and sends a console script to the wrong directory. It is a similar lexical-versus-filesystem mismatch, but the affected operation is wheel installation, not selection of the Python environment.
 - astral-sh/uv#21256 (open pull request): Proposes lexical normalization for the installer paths in astral-sh/uv#21255. The maintainer discussion highlights why stored paths should agree with filesystem traversal; the change does not affect project environment selection or interpreter startup.
-
-## Evidence
-
-- In an isolated Linux reproduction, `dir` pointed to `another/dir`. With `UV_PROJECT_ENVIRONMENT` set to the absolute spelling ending in `dir/../otherdir`, `uv venv` wrote `pyvenv.cfg` under `another/otherdir`. Invoking `dir/../otherdir/bin/python` reported the base prefix when no venv existed at the lexical destination, then reported `otherdir` as `sys.prefix` after a second venv was created there. Using `another/otherdir` directly for both uv and Python selected the intended prefix.
-- `crates/uv-workspace/src/workspace.rs:51` retains the spelling of an absolute `UV_PROJECT_ENVIRONMENT` and joins relative values to the workspace install path. `crates/uv-virtualenv/src/virtualenv.rs:205` creates the selected directory using the filesystem path. `crates/uv-python-interpreter/src/environment.rs:210` explains why the executable is queried without canonicalizing the root and shows that the discovered environment root is then taken from the interpreter's `sys.prefix`. This is a creation/startup mismatch, not a claim that every uv operation selects the filesystem-resolved environment.
 
 ## Search Scope
 
