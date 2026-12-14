@@ -1,0 +1,59 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 23661,
+        "title": "Preview rejection of timezone-less exclude-newer configuration",
+        "url": "https://github.com/astral-sh/uv/issues/23661",
+        "state": "open",
+        "reason": "Tracks opt-in rejection behind local-date-exclude-newer, with a warning otherwise. It leaves command-line dates accepted and does not make rejection the default."
+      },
+      {
+        "kind": "pull_request",
+        "number": 881,
+        "title": "Warn on timezone-less exclude-newer configuration",
+        "url": "https://github.com/astral-sh/uv-dev/pull/881",
+        "state": "open",
+        "reason": "Proposes the compatibility warning that precedes enforcement. It continues accepting local dates and suggests an equivalent explicit timestamp."
+      },
+      {
+        "kind": "issue",
+        "number": 6820,
+        "title": "refactor `ExcludeNewer` to avoid accidentally exposing \"local date\" input",
+        "url": "https://github.com/astral-sh/uv/issues/6820",
+        "state": "open",
+        "reason": "This older parser-refactoring issue contains reports of timezone-dependent cutoffs and uv lock --check failures. A maintainer confirms that local dates were intended for the CLI and were accidentally reintroduced in persistent settings."
+      },
+      {
+        "kind": "pull_request",
+        "number": 16814,
+        "title": "Add support for relative durations in `exclude-newer`",
+        "url": "https://github.com/astral-sh/uv/pull/16814",
+        "state": "merged",
+        "reason": "Shipped in uv 0.9.17 and routed persistent string values through the CLI parser, allowing date-only settings to resolve in the machine's local timezone."
+      },
+      {
+        "kind": "issue",
+        "number": 13704,
+        "title": "Warning when using date-only format for `exclude-newer`",
+        "url": "https://github.com/astral-sh/uv/issues/13704",
+        "state": "closed",
+        "reason": "Shows that uv 0.7.8 rejected date-only TOML input despite the documentation. Maintainers clarified that CLI dates were supported but date-only values in persistent settings were not."
+      },
+      {
+        "kind": "pull_request",
+        "number": 13706,
+        "title": "Fix `exclude-newer` date format in docs",
+        "url": "https://github.com/astral-sh/uv/pull/13706",
+        "state": "merged",
+        "reason": "Closed astral-sh/uv#13704 by documenting why persistent configuration required a full timestamp. It corrected the documentation, not the parser."
+      }
+    ],
+    "search_scope": "Queried GitHub through authenticated gh for open and closed issues and open, closed, and merged PRs. Searched for exclude-newer, timezone-less and date-only values, the preview identifier, and the historical timestamp diagnostic; then checked local dates, UTC/RFC 3339, lockfile reproducibility, and breaking configuration changes. Followed warning, preview, and parser-change links through discussions, milestones, pull listings, and the uv 0.9.17 release notes. Ruled out astral-sh/uv#18922, astral-sh/uv#18923, and astral-sh/uv#23469 as duplicates because they address how to handle values that already fail to parse, not which values are accepted. astral-sh/uv#17070 and astral-sh/uv#17071 concern a timezone-sensitive test assertion rather than persistent configuration validation."
+  },
+  "type": "bug",
+  "type_reason": "Persistent configuration previously rejected date-only values, but the parser change shipped in uv 0.9.17 made those values depend on the host timezone. The current source still confirms that behavior. Default rejection restores the intended cross-machine consistency. astral-sh/uv#23661 tracks only opt-in enforcement, and astral-sh/uv#6820 documents the problem under an older refactoring issue rather than tracking the default-enforcement rollout.",
+  "summary": "astral-sh/uv#23661 and astral-sh/uv-dev#881 cover the opt-in preview and compatibility warning. The parser history and lockfile reports confirm why rejection needs to become the default for persistent settings, without changing CLI date support.",
+  "draft_response": "The same `exclude-newer` configuration should give you the same cutoff on every machine. A date without a timezone currently uses the machine’s local timezone, so a lockfile that works locally can fail `uv lock --check` in CI. astral-sh/uv#23661 tracks opt-in rejection; this issue tracks making it the default for configuration files without changing command-line date support. In the meantime, replace date-only config values with timestamps that specify the intended cutoff using `Z` or an explicit UTC offset."
+}
