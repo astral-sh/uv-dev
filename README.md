@@ -8,7 +8,7 @@ Classification: duplicate
 
 On Windows 11 with uv 0.13.7 and Python 3.13.9, the reporter runs `uv pip install --dry-run "six; python_version == '3.11\\'"`. uv reports that it would install `six==1.17.0` without a diagnostic. The reporter expects uv to skip the requirement or flag the invalid comparison. The pip example uses a valid, matching `3.13` marker in a different environment, so it does not establish how pip handles the malformed input.
 
-The closest match is astral-sh/uv#23732: both commands silently turn an invalid `python_version` equality marker into an unconditional requirement. The older wildcard-whitespace and containment reports cover adjacent cases, not a shipped fix for this behavior.
+A maintainer confirmed that astral-sh/uv#23732 covers the same behavior and that uv intentionally ignores the invalid version comparison. With no other marker terms, the requirement becomes unconditional; uv is not matching Python 3.11 against Python 3.13. The older wildcard-whitespace and containment reports cover adjacent cases, not a shipped fix for this behavior.
 
 ## Draft response
 
@@ -16,11 +16,11 @@ The backslashes shown make the quoted value invalid as a Python version. When uv
 
 ## Classification
 
-Duplicate of astral-sh/uv#23732. The trailing backslashes and the wildcard with a missing dot are different malformed version values, but both fail in `parse_version_expr` and leave the positional requirement unconditional without a default diagnostic. A fix for that shared fallback can address both. The fallback is present in the reported 0.13.7 source and the 0.13.15 checkout; the whitespace-only patch was not merged, and the merged fixes inspected address other paths. This is not a demonstrated regression from a shipped fix.
+Duplicate of astral-sh/uv#23732. The trailing backslashes and the wildcard with a missing dot are different malformed version values, but both fail in `parse_version_expr` and leave the positional requirement unconditional without a default diagnostic. In the December 14, 2026 comment on astral-sh/uv#23733, maintainer zsol confirmed that ignoring the invalid comparison is intentional. The comment does not separately address whether uv should surface the diagnostic by default. The fallback is present in the reported 0.13.7 source and the 0.13.15 checkout; the whitespace-only patch was not merged, and the merged fixes inspected address other paths. This is not a demonstrated regression from a shipped fix.
 
 ## Related
 
-- astral-sh/uv#23732 (open issue) — Closest match and proposed canonical discussion. `uv pip install --dry-run` schedules the package on Python 3.13.9 without warning when `python_version == '3.1*'` fails the same version-pattern parse. The trigger there is a wildcard with a missing dot rather than backslashes.
+- astral-sh/uv#23732 (open at triage) — Maintainer-confirmed duplicate match. `uv pip install --dry-run` schedules the package on Python 3.13.9 without warning when `python_version == '3.1*'` fails the same version-pattern parse. The trigger there is a wildcard with a missing dot rather than backslashes.
 - astral-sh/uv#23659 (closed, not planned) — `uv pip compile` makes `python_version == "2.* "` unconditional on uv 0.13.13 through the same fallback. Its trigger is whitespace after an otherwise valid wildcard, so accepting that whitespace would not address these backslashes.
 - astral-sh/uv#23731 (open issue) — Same dry-run symptom for comma-separated `python_version in ...` input, but parsing starts in the separate version-containment branch. It is not the canonical issue for equality comparisons.
 - astral-sh/uv#23660 (closed, unmerged PR) — Proposed allowing whitespace after `.*` for astral-sh/uv#23659 while retaining rejection of non-whitespace suffixes. It did not change the shared fallback or ship a fix.
