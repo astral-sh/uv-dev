@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 15345,
+        "title": "Version Mismatch Between uv --version and Installed Version Using curl Installer",
+        "url": "https://github.com/astral-sh/uv/issues/15345",
+        "state": "closed",
+        "reason": "A maintainer confirmed that an older uv earlier on PATH was running instead of the newer installed copy. Removing stale uv and uvx binaries resolved the mismatch. The current report adds a third-party PATH reorder and a config diagnostic, but the command-selection problem is the same."
+      },
+      {
+        "kind": "issue",
+        "number": 21035,
+        "title": "No migration path for native-tls -> system-certs with pinned environments",
+        "url": "https://github.com/astral-sh/uv/issues/21035",
+        "state": "open",
+        "reason": "Covers the same system-certs key in a global uv.toml being read by mixed uv versions. There, the older versions are intentionally pinned rather than selected by accident."
+      },
+      {
+        "kind": "issue",
+        "number": 13859,
+        "title": "3rd party install scripts using uv frequently shadow previously-standalone-installed uv",
+        "url": "https://github.com/astral-sh/uv/issues/13859",
+        "state": "open",
+        "reason": "Tracks guidance for third-party installers that change which uv runs. Those installers added new copies of uv; the current report says a PATH reorder exposed an already-present copy."
+      },
+      {
+        "kind": "pull_request",
+        "number": 18550,
+        "title": "Upgrade reqwest to 0.13",
+        "url": "https://github.com/astral-sh/uv/pull/18550",
+        "state": "merged",
+        "reason": "Introduced system-certs in uv 0.11.0 and retained native-tls as the deprecated spelling. This explains why 0.9.5 does not recognize the new key, not why the shell chose that executable."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23446,
+        "title": "Warn and skip unknown settings in uv configuration files",
+        "url": "https://github.com/astral-sh/uv/pull/23446",
+        "state": "merged",
+        "reason": "Shipped in 0.13.14 and makes uv warn about unknown keys while continuing to apply recognized settings. It does not change PATH lookup or add support for system-certs to 0.9.5."
+      }
+    ],
+    "search_scope": "Used authenticated GitHub CLI searches for open and closed issues and open, closed, and merged pull requests. Literal searches covered uv and uvx, ~/.local/bin, /usr/bin, Antigravity, 0.9.5, unknown field, system-certs, and /etc/uv/uv.toml. Conceptual searches covered command shadowing, PATH precedence, version mismatches, third-party installers, and shared config across versions. Fix-oriented checks followed installer warnings, self-update receipts, the native-tls rename, and unknown-key handling through comments, linked changes, and release notes. Ruled out astral-sh/uv#21837 and astral-sh/uv#12101 because they concern false installer warnings rather than an older executable actually taking precedence. astral-sh/uv#9858 corroborates PATH ordering but focuses on self-update and installation documentation."
+  },
+  "type": "duplicate",
+  "type_reason": "The older executable taking precedence on PATH and the resolution by removing stale copies match astral-sh/uv#15345. The unknown-field diagnostic is consistent with uv 0.9.5 reading a setting introduced in 0.11.0. The report does not show Fedora's 0.13.13 rejecting a supported setting or a previously fixed bug returning.",
+  "summary": "astral-sh/uv#15345 is the closest precedent for an older uv taking precedence on PATH. astral-sh/uv#21035 covers the same certificate-setting mismatch across uv versions, and astral-sh/uv#13859 tracks broader third-party installer guidance.",
+  "draft_response": "This is the same PATH shadowing as astral-sh/uv#15345. With `~/.local/bin` first, your shell found uv 0.9.5 instead of Fedora's 0.13.13. The `system-certs` setting was added in 0.11.0, so 0.9.5 does not recognize it in `/etc/uv/uv.toml`. If this happens again, run `type -a uv uvx` and `uv --version` in a fresh shell. Keep the Fedora binaries first on `PATH`, or remove the user-local copies once you've confirmed they're the obsolete ones."
+}
