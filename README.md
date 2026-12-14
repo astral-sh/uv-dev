@@ -6,7 +6,7 @@ Classification: question
 
 ## Summary
 
-The reporter wants company developers to use Artifactory for public projects without putting company URLs in shared lockfiles. Their original `uv lock` failed because the same Artifactory Simple API URL was configured as both an ordinary index and a proxy; the diagnostic reproduces on uv 0.13.13 with a placeholder URL. Public-project locking and syncing reportedly work after switching to a user-level `[[proxy-index]]`. In internal projects, the reporter has encountered a missing PyPI target when the project replaces the default, and a separate artifact-prefix error when generating a fresh lockfile. They report that using an existing internal lockfile works.
+The reporter wants company developers to use Artifactory for public projects without putting company URLs in shared lockfiles. Their original `uv lock` failed because the same Artifactory Simple API URL was configured as both an ordinary index and a proxy; the diagnostic reproduces on uv 0.13.13 with a placeholder URL. Public-project locking and syncing reportedly work after switching to a user-level `[[proxy-index]]`. In internal projects, the reporter has encountered a missing PyPI target and a separate fresh-lock artifact-prefix error, though an existing lockfile reportedly works. The maintainer recommends distinct Artifactory repository URLs for private packages and the PyPI mirror; the reporter has not yet tested that setup.
 
 ## Reproduction
 
@@ -64,9 +64,11 @@ The reporter confirmed that internal projects fetch some packages from the same 
 
 In further internal-project testing with the proxy, the reporter says an existing `uv.lock` works, but a fresh lock fails with `Artifact URL … does not match the artifact-base-url prefix …`: the reported source archive path is outside the configured `/packages/packages/` subtree. The exact invocation used with the existing lock and any configuration changes since the missing-target error were not supplied. The diagnostic means uv could not strip the configured proxy prefix from a newly encountered artifact URL. Even if a prefix matches, the remaining path must identify the same file on the upstream; rewriting does not make an Artifactory-only package available on PyPI. A frozen install can use a recorded artifact URL without a fresh Simple API lookup, so existing-lock success does not validate fresh locking.
 
-The next check is to scope the PyPI proxy to public-project invocations instead of loading it globally, then generate a fresh internal lock using the existing ordinary Artifactory index. This avoids requiring PyPI in the internal project or rewriting Artifactory-only artifact URLs to PyPI. Internal resolution with the separated configuration has not been tested.
+The maintainer recommends separate Artifactory repositories for private packages and the PyPI mirror. They can live on the same instance, but need distinct Simple API URLs. In internal projects, declare the private repository as a named ordinary `[[tool.uv.index]]` (for example, `internal`), leave PyPI as the default, and pin private packages to `internal` via `[tool.uv.sources]`. The maintainer suggested `uv add --index=internal <package>` as a way to set the pin. Keep the user-level `[[proxy-index]]` pointed at the separate PyPI mirror. With compatible mirror artifact paths, the expected lockfile records Artifactory URLs for private packages and upstream PyPI URLs for public packages, while downloads for both go through Artifactory.
 
-The proxy table explicitly supports `authenticate = "always"` for requests to its Simple API, even though the reporter did not find it in the proxy guide. It does not accept `publish-url`. That setting belongs on an ordinary index for `uv publish --index <name>`; keep that publishing configuration separate if it uses the same endpoint.
+The maintainer confirmed that `authenticate = "always"` is supported on the proxy. Configure `publish-url` on the ordinary `internal` index for `uv publish --index internal`, not on the proxy.
+
+The next check is to generate a fresh internal lock with the two-repository setup and verify that private packages are recorded against Artifactory and public packages against PyPI. The reporter has not confirmed that separate repository URLs are available or that the setup works on their instance. If only one endpoint is available, the fallback is to scope the proxy to public-project invocations and use the endpoint as an ordinary index, without the PyPI proxy, when locking internal projects.
 
 ## Draft response
 
@@ -106,6 +108,7 @@ Setup question, not a demonstrated bug or regression. The same-URL error is inte
 - `crates/uv-distribution-types/src/proxy_index.rs:422` resolves URL targets against configured non-default indexes and the active default. Replacing implicit PyPI leaves a PyPI proxy without a target if no other active index matches that URL.
 - `crates/uv-distribution-types/src/proxy_index.rs:253` rewrites a proxy artifact URL by stripping the configured proxy prefix and attaching the unchanged suffix to the upstream base. `docs/concepts/indexes.md:115` explains how installing from a lockfile avoids a new proxy listing lookup.
 - `crates/uv-distribution-types/src/index.rs:350` defines the proxy fields and rejects unknown ones; `crates/uv-distribution-types/src/proxy_index.rs:488` applies the configured authentication policy to the proxy. `docs/guides/package.md:153` documents `publish-url` on ordinary indexes.
+- `docs/concepts/indexes.md:205` documents source pins to named ordinary indexes.
 - `docs/concepts/configuration-files.md:55` describes configuration merging and environment precedence. `docs/concepts/indexes.md:55` documents proxy configuration and the PyPI artifact base; `docs/concepts/indexes.md:152` explains the matching path suffix requirement, and `docs/concepts/indexes.md:169` describes the default-index migration.
 
 ## Search Scope
