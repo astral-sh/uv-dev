@@ -1,0 +1,59 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 11048,
+        "title": "Entrypoint script shebang uses resolved path for symlinked Python rather than `sys.executable`",
+        "url": "https://github.com/astral-sh/uv/issues/11048",
+        "state": "closed",
+        "reason": "Same `UV_PROJECT_ENVIRONMENT` and symlink-sensitive interpreter discovery, but uv wrote the resolved interpreter spelling into console-script shebangs. CPython was not redirecting a symlink-plus-`..` path to another environment."
+      },
+      {
+        "kind": "pull_request",
+        "number": 11083,
+        "title": "Avoid resolving symbolic links when querying Python interpreters",
+        "url": "https://github.com/astral-sh/uv/pull/11083",
+        "state": "merged",
+        "reason": "Fixed astral-sh/uv#11048 by removing canonicalization of the environment root and executable before querying Python. This explains why uv preserves the invocation path today; it did not test parent traversal after a symlink."
+      },
+      {
+        "kind": "issue",
+        "number": 3012,
+        "title": "normalize_path breaks relative python interpreters",
+        "url": "https://github.com/astral-sh/uv/issues/3012",
+        "state": "closed",
+        "reason": "`uv venv --python ../cpython/python` lost a leading `..` during uv's own normalization and failed to find Python. This concerns a relative interpreter argument, not an environment root with a symlinked component or CPython startup."
+      },
+      {
+        "kind": "pull_request",
+        "number": 3013,
+        "title": "Avoid calling `normalize_path` with relative paths that extend beyond the current directory",
+        "url": "https://github.com/astral-sh/uv/pull/3013",
+        "state": "merged",
+        "reason": "Fixed astral-sh/uv#3012 by avoiding normalization that silently discarded leading parent components. It did not change how uv or CPython interprets `..` after a symlink in an environment path."
+      },
+      {
+        "kind": "issue",
+        "number": 21255,
+        "title": "uv sync and uv pip install fails for packages with console scripts when the venv contains a `lib` to `usr/lib` symlink",
+        "url": "https://github.com/astral-sh/uv/issues/21255",
+        "state": "open",
+        "reason": "A relative path containing `..` traverses a symlink inside the venv and sends a console script to the wrong directory. It is a similar lexical-versus-filesystem mismatch, but the affected operation is wheel installation, not selection of the Python environment."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21256,
+        "title": "normalize paths to avoid traversing symlinks when writing console scripts",
+        "url": "https://github.com/astral-sh/uv/pull/21256",
+        "state": "open",
+        "reason": "Proposes lexical normalization for the installer paths in astral-sh/uv#21255. The maintainer discussion highlights why stored paths should agree with filesystem traversal; the change does not affect project environment selection or interpreter startup."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged pull requests with `gh` using `UV_PROJECT_ENVIRONMENT`, CPython, environment paths, `..`, `sys.prefix`, `sys.executable`, and `pyvenv.cfg`, then searched for wrong-environment selection, parent traversal, symlink resolution, lexical normalization, canonicalization, `realpath`, and `abspath`. Checked merged commits, pull request titles across all states, and linked maintainer discussions. Ruled out astral-sh/uv#23158 (existing links inside the environment being created), astral-sh/uv#23538 (relative targets in symlinked venv redirect files), and astral-sh/uv#22494 (cached `sys._base_executable`, not the running interpreter's environment prefix)."
+  },
+  "type": "bug",
+  "type_reason": "Verified on Linux with uv 0.13.15 and CPython 3.12.3: `uv venv` created the environment at the filesystem-resolved `UV_PROJECT_ENVIRONMENT`, but invoking that venv's Python through the original symlink/`..` spelling selected a different prefix. The prior fixes cover different behaviors; this is neither a duplicate nor an established regression.",
+  "summary": "The closest prior work preserves symlink spellings during interpreter discovery and fixes separate `..` normalization problems. None tracks the confirmed mismatch between where uv creates a venv and the prefix CPython selects.",
+  "draft_response": "I reproduced this on Linux with uv 0.13.15 and CPython 3.12.3. `uv venv` creates the environment where the filesystem resolves the symlink and `..`, but launching Python through that same spelling can select a different `sys.prefix`. For now, set `UV_PROJECT_ENVIRONMENT` to the intended directory's unambiguous absolute path (in your example, `/path/to/another/otherdir`) and use that same path to launch Python."
+}
