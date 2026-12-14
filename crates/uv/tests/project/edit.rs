@@ -9,7 +9,7 @@ mod conditional_imports {
 #[cfg(feature = "test-git")]
 use conditional_imports::*;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use assert_cmd::assert::OutputAssertExt;
 use assert_fs::prelude::*;
 use indoc::{formatdoc, indoc};
@@ -4709,26 +4709,58 @@ fn add_error() -> Result<()> {
     Ok(())
 }
 
-/// Instead of rejecting the second `@`, `uv add --frozen` writes it into the source path in
-/// `pyproject.toml`, deferring the error until `uv lock` tries to resolve it (astral-sh/uv#23776).
+/// Frozen adds skip resolution, so a malformed URL must be rejected before it becomes a source
+/// path. An encoded URL can still refer to a path containing a standalone `@`.
 #[test]
 fn add_file_url_with_trailing_at() -> Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context!("3.12").with_collapsed_whitespace();
     let project = context.temp_dir.child("project");
-    project.child("pyproject.toml").write_str(indoc! {r#"
+    let pyproject = indoc! {r#"
         [project]
         name = "project"
         version = "0.1.0"
         requires-python = ">=3.12"
         dependencies = []
-    "#})?;
-    let url = SafeUrl::from_file_path(context.temp_dir.join("pkg")).expect("valid file URL");
+    "#};
+    project.child("pyproject.toml").write_str(pyproject)?;
+    let url = SafeUrl::from_file_path(context.temp_dir.join("pkg"))
+        .ok()
+        .context("invalid package path")?;
 
     uv_snapshot!(context.filters(), context.add()
         .current_dir(project.path())
         .arg("--offline")
         .arg("--frozen")
         .arg(format!("demo-pkg[full] @ {url} @ invalid")), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: `demo-pkg[full] @ file://[TEMP_DIR]/pkg @ invalid`
+     cause: Expected end of input or `;`, found `@`
+     demo-pkg[full] @ file://[TEMP_DIR]/pkg @ invalid
+     ^
+    ");
+
+    assert_eq!(context.read("project/pyproject.toml"), pyproject);
+
+    let package = context.temp_dir.child("pkg @ invalid");
+    package.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "demo-pkg"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [project.optional-dependencies]
+        full = []
+    "#})?;
+    let encoded_url = SafeUrl::from_file_path(package.path())
+        .ok()
+        .context("invalid package path")?;
+
+    uv_snapshot!(context.filters(), context.add()
+        .current_dir(project.path())
+        .arg("--offline")
+        .arg("--frozen")
+        .arg(format!("demo-pkg[full] @ {encoded_url} ; python_version >= '3.12'")), @"
     exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
@@ -4743,7 +4775,7 @@ fn add_file_url_with_trailing_at() -> Result<()> {
         version = "0.1.0"
         requires-python = ">=3.12"
         dependencies = [
-            "demo-pkg[full]",
+         "demo-pkg[full] ; python_full_version >= '3.12'",
         ]
 
         [tool.uv.sources]
@@ -4754,10 +4786,10 @@ fn add_file_url_with_trailing_at() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock()
         .current_dir(project.path())
         .arg("--offline"), @"
-    exit_code: 1 (failure)
+    exit_code: 0 (success)
     ----- stderr -----
     Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
-    error: Distribution not found at: file://[TEMP_DIR]/pkg%20@%20invalid
+    Resolved 2 packages in [TIME]
     ");
 
     Ok(())

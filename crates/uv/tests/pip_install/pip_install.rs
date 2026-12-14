@@ -374,11 +374,9 @@ fn whitespace_only_requirement() {
     }
 }
 
-/// The requirement should fail to parse, but uv treats the second `@` and its surrounding
-/// whitespace as part of the file URL and reports a missing distribution instead (astral-sh/uv#23776).
 #[test]
 fn file_url_with_trailing_at() -> Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context!("3.12").with_collapsed_whitespace();
     let url = SafeUrl::from_file_path(context.temp_dir.join("pkg"))
         .map_err(|()| anyhow!("invalid package path"))?;
 
@@ -386,9 +384,12 @@ fn file_url_with_trailing_at() -> Result<()> {
         .arg("--offline")
         .arg("--dry-run")
         .arg(format!("demo-pkg[full] @ {url} @ invalid")), @"
-    exit_code: 1 (failure)
+    exit_code: 2 (failure)
     ----- stderr -----
-    error: Distribution not found at: file://[TEMP_DIR]/pkg%20@%20invalid
+    error: Failed to parse: `demo-pkg[full] @ file://[TEMP_DIR]/pkg @ invalid`
+     cause: Expected end of input or `;`, found `@`
+     demo-pkg[full] @ file://[TEMP_DIR]/pkg @ invalid
+     ^
     ");
 
     Ok(())

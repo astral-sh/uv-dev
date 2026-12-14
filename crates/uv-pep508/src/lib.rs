@@ -725,6 +725,8 @@ fn parse_extras_cursor<T: Pep508Url>(
 ///   non-whitespace character (inclusive).
 /// - A semicolon (marker) or hash (comment) _followed_ by a space. We treat this as an error, since
 ///   the end of the URL is ambiguous.
+/// - A standalone `@` after whitespace in a `file:` URL. The requirement parser reports it as
+///   unexpected trailing input. Unlike explicit URLs, bare paths can contain a literal ` @ `.
 ///
 /// For example:
 /// - `https://pypi.org/project/requests/...`
@@ -749,12 +751,14 @@ fn parse_url<T: Pep508Url>(
                 break;
             }
 
-            // If we see top-level whitespace, check if it's followed by a semicolon or hash. If so,
-            // end the URL at the last non-whitespace character.
             if c.is_whitespace() {
                 let mut cursor = cursor.clone();
                 cursor.eat_whitespace();
-                if matches!(cursor.peek_char(), None | Some(';' | '#')) {
+                if matches!(cursor.peek_char(), None | Some(';' | '#'))
+                    || (cursor.eat_char('@').is_some()
+                        && cursor.peek_char().is_none_or(char::is_whitespace)
+                        && matches!(split_scheme(cursor.slice(start, len)), Some(("file", _))))
+                {
                     break;
                 }
             }
