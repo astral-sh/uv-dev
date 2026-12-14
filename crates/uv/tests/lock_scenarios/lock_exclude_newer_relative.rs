@@ -1310,7 +1310,7 @@ fn lock_exclude_newer_relative_values_pyproject() -> Result<()> {
         |
       9 |         exclude-newer = "invalid span"
         |                         ^^^^^^^^^^^^^^
-      `invalid span` could not be parsed as a valid exclude-newer value (expected a date like `2024-01-01`, a timestamp like `2024-01-01T00:00:00Z`, or a duration like `3 days` or `P3D`)
+      `invalid span` could not be parsed as a valid exclude-newer value (expected a timestamp like `2024-01-01T00:00:00Z` or a duration like `3 days` or `P3D`)
 
     Resolved 2 packages in [TIME]
     "#);
@@ -1391,7 +1391,7 @@ fn lock_exclude_newer_relative_values_pyproject() -> Result<()> {
         |
       9 |         exclude-newer = "10"
         |                         ^^^^
-      `10` could not be parsed as a valid exclude-newer value (expected a date like `2024-01-01`, a timestamp like `2024-01-01T00:00:00Z`, or a duration like `3 days` or `P3D`)
+      `10` could not be parsed as a valid exclude-newer value (expected a timestamp like `2024-01-01T00:00:00Z` or a duration like `3 days` or `P3D`)
 
     Resolved 2 packages in [TIME]
     "#);

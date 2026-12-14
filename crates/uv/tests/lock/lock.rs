@@ -22241,9 +22241,8 @@ fn check_unformatted_lock() -> Result<()> {
     Ok(())
 }
 
-/// Switching from Pacific standard time to UTC makes a date-only `pyproject.toml` cutoff
-/// earlier, so `uv lock --check` rejects the lockfile despite unchanged configuration
-/// (astral-sh/uv#23807). Fixed offsets avoid relying on the host's timezone database.
+/// A lockfile created after ignoring an invalid `pyproject.toml` cutoff must still pass
+/// `uv lock --check` in a different timezone.
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_exclude_newer_local_date_pyproject() -> Result<()> {
@@ -22268,6 +22267,13 @@ fn lock_exclude_newer_local_date_pyproject() -> Result<()> {
         .arg("--offline"), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: Failed to parse `pyproject.toml` during settings discovery:
+      TOML parse error at line 8, column 17
+        |
+      8 | exclude-newer = \"2024-01-01\"
+        |                 ^^^^^^^^^^^^
+      `2024-01-01` is a local date or datetime; use a timestamp with an explicit UTC offset or `Z` in configuration
+
     Resolved 1 package in [TIME]
     ");
 
@@ -22275,9 +22281,6 @@ fn lock_exclude_newer_local_date_pyproject() -> Result<()> {
     version = 1
     revision = 5
     requires-python = ">=3.12"
-
-    [options]
-    exclude-newer = "2024-01-02T08:00:00Z"
 
     [[package]]
     name = "project"
@@ -22289,21 +22292,23 @@ fn lock_exclude_newer_local_date_pyproject() -> Result<()> {
         .env_remove(EnvVars::UV_EXCLUDE_NEWER)
         .env("TZ", "UTC0")
         .args(["--offline", "--check"]), @"
-    exit_code: 1 (failure)
+    exit_code: 0 (success)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer timestamp changed from `2024-01-02T08:00:00Z` to `2024-01-02T00:00:00Z`
-    Resolved 1 package in [TIME]
-    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
-      cause: Exclude-newer timestamp changed from `2024-01-02T08:00:00Z` to `2024-01-02T00:00:00Z`
+    warning: Failed to parse `pyproject.toml` during settings discovery:
+      TOML parse error at line 8, column 17
+        |
+      8 | exclude-newer = \"2024-01-01\"
+        |                 ^^^^^^^^^^^^
+      `2024-01-01` is a local date or datetime; use a timestamp with an explicit UTC offset or `Z` in configuration
 
-    hint: To update the lockfile, run `uv lock`.
+    Resolved 1 package in [TIME]
     ");
 
     Ok(())
 }
 
-/// `uv lock` silently accepts a date-only cutoff from `uv.toml` and records a timestamp
-/// that depends on the local timezone (astral-sh/uv#23807).
+/// A parse error in standalone `uv.toml` is fatal, unlike during `pyproject.toml`
+/// settings discovery.
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_exclude_newer_local_date_uv_toml() -> Result<()> {
@@ -22326,30 +22331,22 @@ fn lock_exclude_newer_local_date_uv_toml() -> Result<()> {
         .env_remove(EnvVars::UV_EXCLUDE_NEWER)
         .env("TZ", "PST8")
         .arg("--offline"), @"
-    exit_code: 0 (success)
+    exit_code: 2 (failure)
     ----- stderr -----
-    Resolved 1 package in [TIME]
+    error: Failed to parse: uv.toml
+      cause: TOML parse error at line 1, column 17
+               |
+             1 | exclude-newer = \"2024-01-01\"
+               |                 ^^^^^^^^^^^^
+             `2024-01-01` is a local date or datetime; use a timestamp with an explicit UTC offset or `Z` in configuration
     ");
 
-    assert_snapshot!(context.read("uv.lock"), @r#"
-    version = 1
-    revision = 5
-    requires-python = ">=3.12"
-
-    [options]
-    exclude-newer = "2024-01-02T08:00:00Z"
-
-    [[package]]
-    name = "project"
-    version = "0.1.0"
-    source = { virtual = "." }
-    "#);
+    assert!(!context.temp_dir.child("uv.lock").exists());
 
     Ok(())
 }
 
-/// A date-only package override invalidates the lock across timezones, even without a
-/// global cutoff (astral-sh/uv#23807).
+/// A package override can make the lockfile timezone-dependent even without a global cutoff.
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_exclude_newer_local_date_package() -> Result<()> {
@@ -22374,21 +22371,41 @@ fn lock_exclude_newer_local_date_package() -> Result<()> {
         .arg("--offline"), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: Failed to parse `pyproject.toml` during settings discovery:
+      TOML parse error at line 8, column 11
+        |
+      8 | project = \"2024-01-01\"
+        |           ^^^^^^^^^^^^
+      `2024-01-01` is a local date or datetime; use a timestamp with an explicit UTC offset or `Z` in configuration
+
     Resolved 1 package in [TIME]
     ");
+
+    assert_snapshot!(context.read("uv.lock"), @r#"
+    version = 1
+    revision = 5
+    requires-python = ">=3.12"
+
+    [[package]]
+    name = "project"
+    version = "0.1.0"
+    source = { virtual = "." }
+    "#);
 
     uv_snapshot!(context.filters(), context.lock()
         .env_remove(EnvVars::UV_EXCLUDE_NEWER)
         .env("TZ", "UTC0")
         .args(["--offline", "--check"]), @"
-    exit_code: 1 (failure)
+    exit_code: 0 (success)
     ----- stderr -----
-    Resolving despite existing lockfile: Exclude-newer timestamp changed from `2024-01-02T08:00:00Z` to `2024-01-02T00:00:00Z` for package `project`
-    Resolved 1 package in [TIME]
-    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
-      cause: Exclude-newer timestamp changed from `2024-01-02T08:00:00Z` to `2024-01-02T00:00:00Z` for package `project`
+    warning: Failed to parse `pyproject.toml` during settings discovery:
+      TOML parse error at line 8, column 11
+        |
+      8 | project = \"2024-01-01\"
+        |           ^^^^^^^^^^^^
+      `2024-01-01` is a local date or datetime; use a timestamp with an explicit UTC offset or `Z` in configuration
 
-    hint: To update the lockfile, run `uv lock`.
+    Resolved 1 package in [TIME]
     ");
 
     Ok(())
