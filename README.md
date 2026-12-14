@@ -18,6 +18,12 @@ Please follow astral-sh/uv-dev#1816 for this change. uv currently treats registr
 
 The open astral-sh/uv-dev#1816 was created on September 15, 2026, before astral-sh/uv#23666 was opened on December 9, 2026. Its scope matches the entire request, including cache publication, cache reuse, and absent sizes. The earlier merged cache fix applies to authoritative `pylock.toml` sizes, not registry-advertised sizes, so it does not establish a regression here.
 
+## Open design question: cache reuse
+
+The assigned maintainer, EliteTK, suggested checking registry sizes only when populating the cache and trusting entries on reuse. This would narrow the original request and astral-sh/uv-dev#1816; no decision was recorded in the issue discussion.
+
+The existing authoritative-size check compares the expected size with the byte count recorded in cache metadata; it does not reread the archive. A population-only check would not detect a conflict when the expected size changes after an entry was cached. astral-sh/uv-dev#1816 exercises this case by populating the cache with the correct size, then using a conflicting `uv.lock` size in an offline run. The design choice is whether that run should reject the cached entry or trust it.
+
 ## Related
 
 - astral-sh/uv-dev#1816 (open) — Enforce registry archive sizes. Makes advertised sizes authoritative for ordinary indexes, flat indexes, and `uv.lock`; rejects mismatching wheels and source distributions before cache publication, requires a matching measured size for cache reuse, and supports missing sizes.
