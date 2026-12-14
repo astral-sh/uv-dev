@@ -105,8 +105,14 @@ impl GlobalSettings {
         environment: &EnvironmentOptions,
         custom_certificate_file: Option<&Path>,
     ) -> anyhow::Result<Self> {
-        let network_settings =
-            NetworkSettings::resolve(args, workspace, environment, custom_certificate_file)?;
+        let preview = resolve_preview(args, workspace, environment)?;
+        let network_settings = NetworkSettings::resolve(
+            args,
+            workspace,
+            environment,
+            preview,
+            custom_certificate_file,
+        )?;
         let python_preference = resolve_python_preference(args, workspace, environment)?;
         let color = resolve_color(args);
         Ok(Self {
@@ -142,7 +148,7 @@ impl GlobalSettings {
                     .unwrap_or(Concurrency::DEFAULT_CACHE_READS),
             ),
             show_settings: args.show_settings,
-            preview: resolve_preview(args, workspace, environment)?,
+            preview,
             python_preference,
             python_arch: environment.python_arch,
             python_downloads: flag(
@@ -280,8 +286,7 @@ pub fn resolve_preview(
 pub struct NetworkSettings {
     pub connectivity: Connectivity,
     offline: Flag,
-    pub system_certs: bool,
-    pub custom_certificates: Option<Certificates>,
+    pub certificates: CertificateSettings,
     pub http_proxy: Option<ProxyUrl>,
     pub https_proxy: Option<ProxyUrl>,
     pub no_proxy: Option<Vec<String>>,
@@ -297,6 +302,7 @@ impl NetworkSettings {
         args: &GlobalArgs,
         workspace: Option<&FilesystemOptions>,
         environment: &EnvironmentOptions,
+        preview: Preview,
         custom_certificate_file: Option<&Path>,
     ) -> anyhow::Result<Self> {
         // Resolve offline flag from CLI, environment variable, and workspace config.
@@ -327,11 +333,13 @@ impl NetworkSettings {
             Connectivity::Online
         };
 
-        // Precedence: CLI > environment > configuration > default (false).
-        let system_certs = flag(args.system_certs, args.no_system_certs, "system-certs")?
-            .or(environment.system_certs.value)
-            .or_else(|| workspace.and_then(|workspace| workspace.globals.system_certs))
-            .unwrap_or(false);
+        let certificates = CertificateSettings::resolve(
+            args,
+            workspace,
+            environment,
+            preview,
+            custom_certificate_file,
+        )?;
 
         let allow_insecure_host = args
             .allow_insecure_host
@@ -354,16 +362,10 @@ impl NetworkSettings {
         let https_proxy = workspace.and_then(|workspace| workspace.globals.https_proxy.clone());
         let no_proxy = workspace.and_then(|workspace| workspace.globals.no_proxy.clone());
 
-        let custom_certificates = custom_certificate_file
-            .map(Certificates::from_file)
-            .transpose()?
-            .or_else(Certificates::from_env);
-
         Ok(Self {
             connectivity,
             offline,
-            system_certs,
-            custom_certificates,
+            certificates,
             http_proxy,
             https_proxy,
             no_proxy,
@@ -390,6 +392,55 @@ impl NetworkSettings {
             check_conflicts(self.offline, Flag::from_cli("refresh"))?;
         }
         Ok(())
+    }
+}
+
+/// The certificate sources used for TLS verification.
+#[derive(Debug, Clone)]
+pub struct CertificateSettings {
+    /// A custom CA bundle overrides both the system and bundled roots.
+    pub custom: Option<Certificates>,
+    pub system: bool,
+    pub bundled: bool,
+}
+
+impl CertificateSettings {
+    fn resolve(
+        args: &GlobalArgs,
+        workspace: Option<&FilesystemOptions>,
+        environment: &EnvironmentOptions,
+        preview: Preview,
+        custom_certificate_file: Option<&Path>,
+    ) -> anyhow::Result<Self> {
+        let configured_system = flag(args.system_certs, args.no_system_certs, "system-certs")?
+            .or(environment.system_certs.value)
+            .or_else(|| workspace.and_then(|workspace| workspace.globals.system_certs));
+        let system = configured_system.unwrap_or_else(|| {
+            cfg!(any(target_os = "macos", windows))
+                || (cfg!(target_os = "linux")
+                    && preview.is_enabled(PreviewFeature::SystemCertsDefault))
+        });
+
+        // Disabling system trust implicitly selects bundled roots unless the user opts
+        // into explicit selection. With no configuration, use the platform default.
+        let bundled = flag(args.bundled_certs, args.no_bundled_certs, "bundled-certs")?
+            .or(environment.bundled_certs.value)
+            .unwrap_or_else(|| match configured_system {
+                Some(true) => false,
+                Some(false) => !preview.is_enabled(PreviewFeature::ExplicitBundledCerts),
+                None => !system,
+            });
+
+        let custom = custom_certificate_file
+            .map(Certificates::from_file)
+            .transpose()?
+            .or_else(Certificates::from_env);
+
+        Ok(Self {
+            custom,
+            system,
+            bundled,
+        })
     }
 }
 

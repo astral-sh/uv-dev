@@ -68,23 +68,25 @@ mod logging;
 
 /// Construct the shared HTTP client builder from the resolved global settings.
 fn base_client_builder<'a>(globals: &GlobalSettings) -> BaseClientBuilder<'a> {
+    let certificates = &globals.network_settings.certificates;
     let client_builder = BaseClientBuilder::new(
         globals.network_settings.connectivity,
-        globals.network_settings.system_certs,
+        certificates.system,
         globals.network_settings.allow_insecure_host.clone(),
         globals.preview,
         globals.network_settings.read_timeout,
         globals.network_settings.connect_timeout,
         globals.network_settings.retries,
     )
+    .with_bundled_certs(certificates.bundled)
     .metadata_range_request(globals.network_settings.metadata_range_request)
     .cache_read_concurrency(globals.concurrency.cache_reads)
     .http_proxy(globals.network_settings.http_proxy.clone())
     .https_proxy(globals.network_settings.https_proxy.clone())
     .no_proxy(globals.network_settings.no_proxy.clone());
 
-    if let Some(certificates) = &globals.network_settings.custom_certificates {
-        client_builder.custom_certificates(certificates.clone())
+    if let Some(custom) = &certificates.custom {
+        client_builder.custom_certificates(custom.clone())
     } else {
         client_builder
     }

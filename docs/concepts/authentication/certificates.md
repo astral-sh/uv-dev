@@ -17,18 +17,58 @@ uv supports the following X.509 certificate signature algorithms:
 
 ## System certificates
 
-By default, uv uses bundled Mozilla root certificates for TLS verification. In some cases, you may
-want to use the platform's native certificate store instead — for example, if you're relying on a
-corporate trust root (e.g., for a mandatory proxy) that's included in your system's certificate
-store.
+On macOS and Windows, uv uses the system certificate store by default. This lets uv trust roots
+installed by your organization, such as a certificate for a corporate proxy.
 
-To use system certificates, pass the [`--system-certs`](../../reference/cli.md#uv) flag, set the
-[`UV_SYSTEM_CERTS`](../../reference/environment.md#uv_system_certs) environment variable to `true`,
-or set [`system-certs = true`](../../reference/settings.md#system-certs) in `uv.toml`.
+On Linux, uv uses bundled Mozilla root certificates by default. Enable the
+[`system-certs-default`](../preview.md#system-certs-default) preview feature
+to try system certificates by default. Other platforms use bundled Mozilla roots by default.
 
-When using system certificates, certificate verification is performed by
-[`rustls-platform-verifier`](https://github.com/rustls/rustls-platform-verifier), which delegates to
-the operating system's certificate verifier.
+!!! warning
+
+    If you enable system certificates on Linux, uv does not fall back to bundled roots when
+    the CA store is missing. Set `UV_BUNDLED_CERTS=1` or install `ca-certificates`. See
+    [TLS certificates in Docker](../../guides/integration/docker.md#tls-certificates).
+
+To enable system certificates explicitly, use [`--system-certs`](../../reference/cli.md#uv), set
+[`UV_SYSTEM_CERTS=true`](../../reference/environment.md#uv_system_certs), or set
+[`system-certs = true`](../../reference/settings.md#system-certs) in `uv.toml`. To disable system
+certificates, use `--no-system-certs`, set `UV_SYSTEM_CERTS=false`, or set `system-certs = false`.
+These settings take precedence over the platform and preview defaults.
+
+When using system certificates, uv relies on
+[`rustls-platform-verifier`](https://github.com/rustls/rustls-platform-verifier). On macOS and
+Windows, it delegates certificate verification to the operating system. On Linux, it loads the
+system roots and verifies certificates with `webpki`.
+
+## Bundled certificates
+
+uv bundles Mozilla's root certificates so it can verify HTTPS connections without a system CA
+store. On Linux, uv uses the bundle by default. If you enable
+[system certificates](#system-certificates), uv uses the system store instead.
+
+To include bundled roots on other systems, use [`--bundled-certs`](../../reference/cli.md#uv) or set
+[`UV_BUNDLED_CERTS=1`](../../reference/environment.md#uv_bundled_certs). For example, use
+`--system-certs --bundled-certs` to trust both a corporate CA in the system store and the
+public roots in the Mozilla bundle.
+
+!!! warning
+
+    If your organization has removed a root from the system store, enabling bundled roots can
+    cause uv to trust it again.
+
+To exclude bundled roots, use `--no-bundled-certs` or set `UV_BUNDLED_CERTS=0`. This leaves the
+system certificate setting unchanged. If you disable both sources, uv's built-in HTTP client
+trusts no roots by default. [Custom certificates](#custom-certificates) override both sources.
+
+With the [`explicit-bundled-certs`](../preview.md#explicit-bundled-certs) preview feature,
+disabling system certificates with `--no-system-certs`, `UV_SYSTEM_CERTS=false`, or
+`system-certs = false` no longer enables bundled roots. To trust only bundled roots, use
+`--no-system-certs --bundled-certs` or set `UV_SYSTEM_CERTS=0` and `UV_BUNDLED_CERTS=1`.
+If you leave both sources unconfigured, uv uses the [platform default](#system-certificates).
+
+Git uses its own CA configuration for HTTPS fetches. Cloud credential providers may use a
+separate HTTP client with its own trusted roots to request tokens.
 
 ## Custom certificates
 
@@ -41,7 +81,7 @@ delimiter (`:` on Unix, `;` on Windows).
 
 !!! note
 
-    For a single `uv pip` invocation, pass [`--cert`](../../reference/cli.md#uv-pip) with the path
+    For a single `uv pip` invocation, use [`--cert`](../../reference/cli.md#uv-pip) with the path
     to a PEM-encoded certificate bundle. The bundle replaces uv's default certificate source for
     that invocation.
 

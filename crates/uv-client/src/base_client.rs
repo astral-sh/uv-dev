@@ -4,7 +4,7 @@ use std::num::ParseIntError;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTimeError};
 
-use anyhow::anyhow;
+use anyhow::{Chain, anyhow};
 use http::header::{
     AUTHORIZATION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, LOCATION,
     PROXY_AUTHORIZATION, REFERER, TRANSFER_ENCODING, WWW_AUTHENTICATE,
@@ -25,8 +25,10 @@ use uv_auth::{
 use uv_configuration::ProxyUrlKind;
 use uv_configuration::{Concurrency, KeyringProviderType, ProxyUrl, TrustedHost};
 use uv_distribution_types::IndexCredentialsError;
+use uv_errors::{Hinted, Hints};
 use uv_git::GitHttpSettings;
 use uv_pep508::MarkerEnvironment;
+use uv_platform::{LinuxDistributionId, LinuxOsRelease};
 use uv_platform_tags::Platform;
 use uv_preview::{Preview, PreviewFeature};
 use uv_redacted::SafeUrl;
@@ -35,7 +37,7 @@ use uv_redacted::policy::SerializationPolicy;
 use uv_static::EnvVars;
 use uv_threads::min_stack_size;
 use uv_version::version;
-use uv_warnings::warn_user_once_with_chain;
+use uv_warnings::{warn_user_once, warn_user_once_with_chain};
 
 use crate::linehaul::LineHaul;
 use crate::middleware::{AzureStorageMiddleware, OfflineMiddleware, StatusCodeMiddleware};
@@ -74,7 +76,9 @@ fn ping_ack_timeout(read_timeout: Duration) -> Duration {
 #[derive(Debug, Error)]
 pub enum ClientBuildError {
     #[error("failed to build HTTP client")]
-    Reqwest(#[from] reqwest::Error),
+    Reqwest(#[source] reqwest::Error),
+    #[error("failed to build HTTP client")]
+    SystemCertificates(#[source] NoSystemCertificates),
     #[error(transparent)]
     Credentials(#[from] CredentialsFromUrlError),
     #[error(transparent)]
@@ -86,8 +90,63 @@ impl ClientBuildError {
     pub fn is_user_failure(&self) -> bool {
         match self {
             Self::Credentials(_) | Self::IndexCredentials(_) => true,
-            Self::Reqwest(_) => false,
+            Self::Reqwest(_) | Self::SystemCertificates(_) => false,
         }
+    }
+}
+
+impl From<reqwest::Error> for ClientBuildError {
+    fn from(error: reqwest::Error) -> Self {
+        // The platform verifier reports an empty system root store as a general rustls error.
+        if error.is_builder()
+            && Chain::new(&error).any(|cause| {
+                matches!(
+                    cause.downcast_ref::<rustls::Error>(),
+                    Some(rustls::Error::General(message))
+                        if message == "No CA certificates were loaded from the system"
+                )
+            })
+        {
+            Self::SystemCertificates(NoSystemCertificates(error))
+        } else {
+            Self::Reqwest(error)
+        }
+    }
+}
+
+/// The platform verifier could not load usable system CA roots.
+#[derive(Debug, Error)]
+#[error(transparent)]
+pub struct NoSystemCertificates(reqwest::Error);
+
+impl Hinted for NoSystemCertificates {
+    fn hints(&self) -> Hints<'_> {
+        if env::var_os(EnvVars::SSL_CERT_FILE).is_some_and(|path| path.is_empty()) {
+            return Hints::from(
+                "Unset `SSL_CERT_FILE` and try again. Its empty value prevents uv from loading the system CA store.",
+            );
+        }
+
+        let distro = LinuxOsRelease::from_env().and_then(|release| release.id);
+        let install_hint = match distro {
+            Some(LinuxDistributionId::Alpine) => {
+                "To install a system CA bundle, run `apk add --no-cache ca-certificates`."
+            }
+            Some(LinuxDistributionId::Debian | LinuxDistributionId::Ubuntu) => {
+                "To install a system CA bundle, run `apt-get update && apt-get install -y ca-certificates`."
+            }
+            Some(
+                LinuxDistributionId::Fedora
+                | LinuxDistributionId::Rocky
+                | LinuxDistributionId::AlmaLinux,
+            ) => "To install a system CA bundle, run `dnf install -y ca-certificates`.",
+            Some(LinuxDistributionId::Other(_)) | None => {
+                "Install or repair the system CA store in the environment running uv."
+            }
+        };
+        Hints::from(format!(
+            "{install_hint} To trust bundled Mozilla roots, use `--bundled-certs` or set `UV_BUNDLED_CERTS=1`."
+        ))
     }
 }
 
@@ -111,6 +170,7 @@ pub struct BaseClientBuilder<'a> {
     preview: Preview,
     allow_insecure_host: Vec<TrustedHost>,
     system_certs: bool,
+    bundled_certs: Option<bool>,
     custom_certificates: Option<Certificates>,
     retries: u32,
     connectivity: Connectivity,
@@ -224,6 +284,7 @@ impl Default for BaseClientBuilder<'_> {
             preview: Preview::default(),
             allow_insecure_host: vec![],
             system_certs: false,
+            bundled_certs: None,
             custom_certificates: None,
             connectivity: Connectivity::Online,
             retries: DEFAULT_RETRIES,
@@ -342,6 +403,13 @@ impl<'a> BaseClientBuilder<'a> {
     #[must_use]
     pub fn with_system_certs(mut self, system_certs: bool) -> Self {
         self.system_certs = system_certs;
+        self
+    }
+
+    /// Set whether to trust bundled Mozilla roots.
+    #[must_use]
+    pub fn with_bundled_certs(mut self, bundled_certs: bool) -> Self {
+        self.bundled_certs = Some(bundled_certs);
         self
     }
 
@@ -501,7 +569,17 @@ impl<'a> BaseClientBuilder<'a> {
         let (raw_client, raw_dangerous_client, certificate_source) = match &self.custom_client {
             Some(client) => (client.clone(), client.clone(), CertificateSource::Unknown),
             None => {
-                self.create_secure_and_insecure_clients(self.read_timeout, self.connect_timeout)?
+                self.create_secure_and_insecure_clients(self.read_timeout, self.connect_timeout)
+                    .inspect_err(|err| {
+                        if cfg!(target_os = "linux")
+                            && self.preview.is_enabled(PreviewFeature::SystemCertsDefault)
+                            && matches!(err, ClientBuildError::SystemCertificates(_))
+                        {
+                            warn_user_once!(
+                                "The `system-certs-default` preview uses the system CA store on Linux without automatically adding bundled certificates."
+                            );
+                        }
+                    })?
             }
         };
 
@@ -583,16 +661,9 @@ impl<'a> BaseClientBuilder<'a> {
             .custom_certificates
             .as_ref()
             .map(Certificates::to_reqwest_certs);
-        let certificate_source = if custom_certs.is_some() {
-            CertificateSource::Custom
-        } else if self.system_certs {
-            CertificateSource::System
-        } else {
-            CertificateSource::WebPki
-        };
 
         // Create a secure client that validates certificates.
-        let raw_client = self.create_client(
+        let (raw_client, certificate_source) = self.create_client(
             &user_agent_string,
             read_timeout,
             connect_timeout,
@@ -602,7 +673,7 @@ impl<'a> BaseClientBuilder<'a> {
         )?;
 
         // Create an insecure client that accepts invalid certificates.
-        let raw_dangerous_client = self.create_client(
+        let (raw_dangerous_client, _) = self.create_client(
             &user_agent_string,
             read_timeout,
             connect_timeout,
@@ -622,7 +693,7 @@ impl<'a> BaseClientBuilder<'a> {
         custom_certs: Option<Vec<Certificate>>,
         security: Security,
         redirect_policy: RedirectPolicy,
-    ) -> Result<Client, ClientBuildError> {
+    ) -> Result<(Client, CertificateSource), ClientBuildError> {
         // Configure the builder.
         let client_builder = ClientBuilder::new()
             .http1_title_case_headers()
@@ -652,12 +723,29 @@ impl<'a> BaseClientBuilder<'a> {
         //
         // Non-empty `SSL_CERT_FILE` and `SSL_CERT_DIR` values override the default certificate
         // source, even when no valid certificates can be loaded from their configured paths.
-        let client_builder = if let Some(custom_certs) = custom_certs {
-            client_builder.tls_certs_only(custom_certs)
-        } else if self.system_certs {
-            client_builder
+        let (client_builder, certificate_source) = if let Some(custom_certs) = custom_certs {
+            (
+                client_builder.tls_certs_only(custom_certs),
+                CertificateSource::Custom,
+            )
+        } else if self.is_offline() {
+            // Offline commands still build clients for cache reads, even on systems
+            // without a CA store. They need no trusted roots.
+            (client_builder.tls_certs_only([]), CertificateSource::Empty)
         } else {
-            client_builder.tls_certs_only(Certificates::webpki_roots().to_reqwest_certs())
+            let bundled_certs = self.bundled_certs.unwrap_or(!self.system_certs);
+            match (self.system_certs, bundled_certs) {
+                (true, true) => (
+                    client_builder.tls_certs_merge(Certificates::webpki_roots().to_reqwest_certs()),
+                    CertificateSource::SystemAndWebPki,
+                ),
+                (true, false) => (client_builder, CertificateSource::System),
+                (false, true) => (
+                    client_builder.tls_certs_only(Certificates::webpki_roots().to_reqwest_certs()),
+                    CertificateSource::WebPki,
+                ),
+                (false, false) => (client_builder.tls_certs_only([]), CertificateSource::Empty),
+            }
         };
 
         // Configure mTLS.
@@ -702,7 +790,7 @@ impl<'a> BaseClientBuilder<'a> {
             client_builder = client_builder.proxy(proxy);
         }
 
-        client_builder.build().map_err(Into::into)
+        Ok((client_builder.build()?, certificate_source))
     }
 
     fn apply_middleware(&self, client: Client) -> ClientWithMiddleware {
@@ -800,6 +888,10 @@ pub(crate) enum CertificateSource {
     System,
     /// The bundled `WebPKI` certificate roots.
     WebPki,
+    /// Both system and bundled roots.
+    SystemAndWebPki,
+    /// No trusted roots.
+    Empty,
     /// Custom certificate roots.
     Custom,
     /// An externally constructed client whose certificate roots are unknown.

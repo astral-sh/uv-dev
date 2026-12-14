@@ -20,6 +20,8 @@ fn add_shared_args(mut command: Command) -> Command {
         .env(EnvVars::UV_CONCURRENT_INSTALLS, "8")
         .env(EnvVars::UV_CONCURRENT_CACHE_READS, "2")
         .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .env(EnvVars::UV_SYSTEM_CERTS, "0")
+        .env(EnvVars::UV_BUNDLED_CERTS, "1")
         .env_remove(EnvVars::UV_PYTHON_DOWNLOADS);
 
     if cfg!(unix) {
@@ -49,8 +51,11 @@ fn show_settings_returns_before_running_commands() {
         network_settings: NetworkSettings {
             connectivity: Online,
             offline: Disabled,
-            system_certs: false,
-            custom_certificates: [CERTIFICATES],
+            certificates: CertificateSettings {
+                custom: [CERTIFICATES],
+                system: false,
+                bundled: true,
+            },
             http_proxy: None,
             https_proxy: None,
             no_proxy: None,
@@ -186,8 +191,11 @@ fn pip_compile_baseline() {
         network_settings: NetworkSettings {
             connectivity: Online,
             offline: Disabled,
-            system_certs: false,
-            custom_certificates: [CERTIFICATES],
+            certificates: CertificateSettings {
+                custom: [CERTIFICATES],
+                system: false,
+                bundled: true,
+            },
             http_proxy: None,
             https_proxy: None,
             no_proxy: None,
@@ -401,8 +409,11 @@ fn publish_resolved_settings() -> anyhow::Result<()> {
         network_settings: NetworkSettings {
             connectivity: Online,
             offline: Disabled,
-            system_certs: false,
-            custom_certificates: [CERTIFICATES],
+            certificates: CertificateSettings {
+                custom: [CERTIFICATES],
+                system: false,
+                bundled: true,
+            },
             http_proxy: None,
             https_proxy: None,
             no_proxy: None,
@@ -596,8 +607,11 @@ fn pip_install_baseline() {
         network_settings: NetworkSettings {
             connectivity: Online,
             offline: Disabled,
-            system_certs: false,
-            custom_certificates: [CERTIFICATES],
+            certificates: CertificateSettings {
+                custom: [CERTIFICATES],
+                system: false,
+                bundled: true,
+            },
             http_proxy: None,
             https_proxy: None,
             no_proxy: None,
@@ -792,8 +806,11 @@ fn lock_baseline() {
         network_settings: NetworkSettings {
             connectivity: Online,
             offline: Disabled,
-            system_certs: false,
-            custom_certificates: [CERTIFICATES],
+            certificates: CertificateSettings {
+                custom: [CERTIFICATES],
+                system: false,
+                bundled: true,
+            },
             http_proxy: None,
             https_proxy: None,
             no_proxy: None,
@@ -924,8 +941,11 @@ fn version_baseline() {
         network_settings: NetworkSettings {
             connectivity: Online,
             offline: Disabled,
-            system_certs: false,
-            custom_certificates: [CERTIFICATES],
+            certificates: CertificateSettings {
+                custom: [CERTIFICATES],
+                system: false,
+                bundled: true,
+            },
             http_proxy: None,
             https_proxy: None,
             no_proxy: None,
@@ -1071,8 +1091,11 @@ fn tool_install_baseline() {
         network_settings: NetworkSettings {
             connectivity: Online,
             offline: Disabled,
-            system_certs: false,
-            custom_certificates: [CERTIFICATES],
+            certificates: CertificateSettings {
+                custom: [CERTIFICATES],
+                system: false,
+                bundled: true,
+            },
             http_proxy: None,
             https_proxy: None,
             no_proxy: None,
@@ -4131,6 +4154,8 @@ fn preview_features() {
     +            Http2KeepAlive,
     +            ProxyIndex,
     +            PypiAttestations,
+    +            SystemCertsDefault,
+    +            ExplicitBundledCerts,
     +        ],
          },
          python_preference: Managed,
@@ -5116,7 +5141,9 @@ fn system_certs_env_overrides_config() -> anyhow::Result<()> {
         context.filters(),
         add_shared_args(context.command())
             .args(["cache", "dir", "--show-settings"])
+            .arg("--no-system-certs")
             .env_remove(EnvVars::UV_SYSTEM_CERTS)
+            .env_remove(EnvVars::UV_BUNDLED_CERTS)
     );
 
     let config = context.temp_dir.child("uv.toml");
@@ -5124,14 +5151,17 @@ fn system_certs_env_overrides_config() -> anyhow::Result<()> {
 
     diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.command())
         .args(["cache", "dir", "--show-settings"])
-        .env_remove(EnvVars::UV_SYSTEM_CERTS), @"
+        .env_remove(EnvVars::UV_SYSTEM_CERTS)
+        .env_remove(EnvVars::UV_BUNDLED_CERTS), @"
     ...
-         network_settings: NetworkSettings {
-             connectivity: Online,
              offline: Disabled,
-    -        system_certs: false,
-    +        system_certs: true,
-             custom_certificates: [CERTIFICATES],
+             certificates: CertificateSettings {
+                 custom: [CERTIFICATES],
+    -            system: false,
+    -            bundled: true,
+    +            system: true,
+    +            bundled: false,
+             },
              http_proxy: None,
              https_proxy: None,
     ...
@@ -5145,10 +5175,284 @@ fn system_certs_env_overrides_config() -> anyhow::Result<()> {
             add_shared_args(context.command())
                 .args(["cache", "dir", "--show-settings"])
                 .env(EnvVars::UV_SYSTEM_CERTS, "0")
+                .env_remove(EnvVars::UV_BUNDLED_CERTS)
         )
     );
 
     Ok(())
+}
+
+#[test]
+fn system_certs_platform_default() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let expected = if cfg!(any(target_os = "macos", windows)) {
+        "--system-certs"
+    } else {
+        "--no-system-certs"
+    };
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings"])
+            .arg(expected)
+            .env_remove(EnvVars::UV_SYSTEM_CERTS)
+            .env_remove(EnvVars::UV_BUNDLED_CERTS)
+    );
+
+    diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.command())
+        .args(["cache", "dir", "--show-settings"])
+        .env_remove(EnvVars::UV_SYSTEM_CERTS)
+        .env_remove(EnvVars::UV_BUNDLED_CERTS), @"");
+}
+
+#[test]
+fn system_certs_default_preview_feature() -> anyhow::Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let expected = if cfg!(any(target_os = "macos", windows, target_os = "linux")) {
+        "--system-certs"
+    } else {
+        "--no-system-certs"
+    };
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings"])
+            .args(["--preview-features", "system-certs-default"])
+            .arg(expected)
+            .env_remove(EnvVars::UV_SYSTEM_CERTS)
+            .env_remove(EnvVars::UV_BUNDLED_CERTS)
+    );
+    diff_uv_snapshot!(
+        context.filters(),
+        &baseline,
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings"])
+            .args(["--preview-features", "system-certs-default"])
+            .env_remove(EnvVars::UV_SYSTEM_CERTS)
+            .env_remove(EnvVars::UV_BUNDLED_CERTS),
+        @""
+    );
+
+    let disabled = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings"])
+            .args(["--preview-features", "system-certs-default"])
+            .arg("--no-system-certs")
+            .env_remove(EnvVars::UV_SYSTEM_CERTS)
+            .env_remove(EnvVars::UV_BUNDLED_CERTS)
+    );
+    diff_uv_snapshot!(
+        context.filters(),
+        &disabled,
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings"])
+            .args(["--preview-features", "system-certs-default"])
+            .env(EnvVars::UV_SYSTEM_CERTS, "false")
+            .env_remove(EnvVars::UV_BUNDLED_CERTS),
+        @""
+    );
+
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("system-certs = false\n")?;
+    diff_uv_snapshot!(
+        context.filters(),
+        &disabled,
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings"])
+            .args(["--preview-features", "system-certs-default"])
+            .env_remove(EnvVars::UV_SYSTEM_CERTS)
+            .env_remove(EnvVars::UV_BUNDLED_CERTS),
+        @""
+    );
+    Ok(())
+}
+
+#[test]
+fn explicit_bundled_certs_preview_feature() -> anyhow::Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+
+    let (system, bundled) = if cfg!(any(target_os = "macos", windows)) {
+        ("--system-certs", "0")
+    } else {
+        ("--no-system-certs", "1")
+    };
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings"])
+            .args(["--preview-features", "explicit-bundled-certs"])
+            .arg(system)
+            .env_remove(EnvVars::UV_SYSTEM_CERTS)
+            .env(EnvVars::UV_BUNDLED_CERTS, bundled)
+    );
+    diff_uv_snapshot!(
+        context.filters(),
+        &baseline,
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings"])
+            .args(["--preview-features", "explicit-bundled-certs"])
+            .env_remove(EnvVars::UV_SYSTEM_CERTS)
+            .env_remove(EnvVars::UV_BUNDLED_CERTS),
+        @""
+    );
+
+    let disabled = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings"])
+            .args(["--preview-features", "explicit-bundled-certs"])
+            .arg("--no-system-certs")
+            .env_remove(EnvVars::UV_SYSTEM_CERTS)
+            .env_remove(EnvVars::UV_BUNDLED_CERTS)
+    );
+    diff_uv_snapshot!(context.filters(), &disabled, add_shared_args(context.command())
+        .args(["cache", "dir", "--show-settings"])
+        .args(["--preview-features", "explicit-bundled-certs"])
+        .arg("--no-system-certs")
+        .env_remove(EnvVars::UV_SYSTEM_CERTS)
+        .env(EnvVars::UV_BUNDLED_CERTS, "1"), @"
+    ...
+             certificates: CertificateSettings {
+                 custom: [CERTIFICATES],
+                 system: false,
+    -            bundled: false,
+    +            bundled: true,
+             },
+             http_proxy: None,
+             https_proxy: None,
+    ...
+    ");
+
+    diff_uv_snapshot!(
+        context.filters(),
+        &disabled,
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings"])
+            .args(["--preview-features", "explicit-bundled-certs"])
+            .env(EnvVars::UV_SYSTEM_CERTS, "false")
+            .env_remove(EnvVars::UV_BUNDLED_CERTS),
+        @""
+    );
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("system-certs = false\n")?;
+    diff_uv_snapshot!(
+        context.filters(),
+        &disabled,
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings"])
+            .args(["--preview-features", "explicit-bundled-certs"])
+            .env_remove(EnvVars::UV_SYSTEM_CERTS)
+            .env_remove(EnvVars::UV_BUNDLED_CERTS),
+        @""
+    );
+    Ok(())
+}
+
+/// Enabling all previews changes the Linux default and makes disabling system trust explicit.
+#[cfg(target_os = "linux")]
+#[test]
+fn system_certs_all_previews() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings"])
+            .arg("--preview")
+            .env_remove(EnvVars::UV_SYSTEM_CERTS)
+            .env_remove(EnvVars::UV_BUNDLED_CERTS)
+    );
+
+    diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.command())
+        .args(["cache", "dir", "--show-settings"])
+        .arg("--preview")
+        .arg("--no-system-certs")
+        .env_remove(EnvVars::UV_SYSTEM_CERTS)
+        .env_remove(EnvVars::UV_BUNDLED_CERTS), @"
+    ...
+             offline: Disabled,
+             certificates: CertificateSettings {
+                 custom: [CERTIFICATES],
+    -            system: true,
+    +            system: false,
+                 bundled: false,
+             },
+             http_proxy: None,
+    ...
+    ");
+}
+
+/// Bundled roots can be enabled or disabled independently of system roots.
+#[test]
+fn bundled_certs() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings"])
+            .arg("--no-system-certs")
+            .env_remove(EnvVars::UV_SYSTEM_CERTS)
+            .env_remove(EnvVars::UV_BUNDLED_CERTS)
+    );
+
+    let combined = diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.command())
+        .args(["cache", "dir", "--show-settings"])
+        .arg("--system-certs")
+        .env_remove(EnvVars::UV_SYSTEM_CERTS)
+        .env(EnvVars::UV_BUNDLED_CERTS, "1"), @"
+    ...
+             offline: Disabled,
+             certificates: CertificateSettings {
+                 custom: [CERTIFICATES],
+    -            system: false,
+    +            system: true,
+                 bundled: true,
+             },
+             http_proxy: None,
+    ...
+    ");
+
+    let disabled = diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.command())
+        .args(["cache", "dir", "--show-settings"])
+        .arg("--no-system-certs")
+        .env_remove(EnvVars::UV_SYSTEM_CERTS)
+        .env(EnvVars::UV_BUNDLED_CERTS, "0"), @"
+    ...
+             certificates: CertificateSettings {
+                 custom: [CERTIFICATES],
+                 system: false,
+    -            bundled: true,
+    +            bundled: false,
+             },
+             http_proxy: None,
+             https_proxy: None,
+    ...
+    ");
+
+    diff_uv_snapshot!(
+        context.filters(),
+        &combined,
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings"])
+            .args(["--system-certs", "--bundled-certs"])
+            .env_remove(EnvVars::UV_SYSTEM_CERTS)
+            .env(EnvVars::UV_BUNDLED_CERTS, "0"),
+        @""
+    );
+    diff_uv_snapshot!(
+        context.filters(),
+        &disabled,
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings"])
+            .args(["--no-system-certs", "--no-bundled-certs"])
+            .env_remove(EnvVars::UV_SYSTEM_CERTS)
+            .env(EnvVars::UV_BUNDLED_CERTS, "1"),
+        @""
+    );
 }
 
 /// Track the interactions between `upgrade` and `upgrade-package` across the `uv pip` CLI and a

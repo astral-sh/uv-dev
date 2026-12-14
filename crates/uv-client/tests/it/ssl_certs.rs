@@ -1,4 +1,6 @@
 use std::assert_matches;
+#[cfg(target_os = "linux")]
+use std::error::Error as _;
 use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -14,6 +16,8 @@ use tokio::net::{TcpListener, TcpStream};
 
 use uv_cache::Cache;
 use uv_client::{BaseClientBuilder, Certificates, RegistryClientBuilder};
+#[cfg(target_os = "linux")]
+use uv_client::{Connectivity, NoSystemCertificates};
 use uv_distribution_types::IndexUrl;
 use uv_errors::{ErrorOptions, Hinted, write_error_chain_with_options};
 use uv_redacted::SafeUrl;
@@ -350,6 +354,7 @@ impl TestClient {
     fn ssl_vars(&self) -> Vec<(&'static str, Option<&str>)> {
         let mut vars: Vec<(&'static str, Option<&str>)> = vec![
             (EnvVars::UV_SYSTEM_CERTS, None),
+            (EnvVars::UV_BUNDLED_CERTS, None),
             (EnvVars::SSL_CERT_FILE, None),
             (EnvVars::SSL_CERT_DIR, None),
             (EnvVars::SSL_CLIENT_CERT, None),
@@ -926,6 +931,22 @@ async fn test_mtls_without_client_cert() -> Result<()> {
     Ok(())
 }
 
+/// Resolving local packages offline must work in Linux images without a CA bundle.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn test_offline_without_system_roots() -> Result<()> {
+    let bundle = NamedTempFile::new()?;
+    let settings = client().ssl_cert_file(bundle.path());
+    async_with_vars(settings.ssl_vars(), async {
+        BaseClientBuilder::default()
+            .connectivity(Connectivity::Offline)
+            .with_system_certs(true)
+            .build()?;
+        Ok(())
+    })
+    .await
+}
+
 /// When `system_certs` is enabled, `SSL_CERT_FILE` still overrides the
 /// certificate source — a valid cert connects successfully.
 #[tokio::test]
@@ -951,6 +972,45 @@ async fn test_system_certs_with_ssl_cert_dir_valid() -> Result<()> {
         .expect_https_connect_succeeds(&cert)
         .await;
     Ok(())
+}
+
+/// An empty native CA bundle reproduces a Linux image without usable system roots.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn test_empty_system_certs_hint() -> Result<()> {
+    let bundle = NamedTempFile::new()?;
+    let settings = client().ssl_cert_file(bundle.path());
+
+    async_with_vars(settings.ssl_vars(), async {
+        let builder = BaseClientBuilder::default().with_system_certs(true);
+        let error = builder
+            .build()
+            .expect_err("system trust requires usable system roots");
+
+        let Some(cause) = error
+            .source()
+            .and_then(|cause| cause.downcast_ref::<NoSystemCertificates>())
+        else {
+            anyhow::bail!("expected a system certificate cause, got {error:?}");
+        };
+        let hints = cause.hints();
+        let hints = hints.iter().collect::<Vec<_>>();
+        let [hint] = hints.as_slice() else {
+            anyhow::bail!("expected one system certificate hint, got {hints:?}");
+        };
+        // The package installation advice depends on the test host's os-release file.
+        assert!(
+            hint.ends_with(
+                "To trust bundled Mozilla roots, use `--bundled-certs` or set `UV_BUNDLED_CERTS=1`."
+            ),
+            "missing the bundled certificate alternative in {hint:?}"
+        );
+
+        // The suggested opt-in must work even if the native store has no roots.
+        builder.with_bundled_certs(true).build()?;
+        Ok(())
+    })
+    .await
 }
 
 /// Webpki roots include the CA for pypi.org, so a connection succeeds without
@@ -1006,5 +1066,58 @@ async fn test_system_certs_with_ssl_cert_dir_replaces_system_roots() -> Result<(
         .ssl_cert_dir(dir.path())
         .expect_https_connect_fails_for_host("pypi.org")
         .await;
+    Ok(())
+}
+
+/// Point Linux's platform verifier at a private CA. Constructing the client directly
+/// bypasses uv's custom certificate override, so only the bundled roots can verify PyPI.
+#[cfg(all(target_os = "linux", feature = "test-pypi"))]
+#[tokio::test]
+async fn test_system_and_bundled_certs() -> Result<()> {
+    let cert = TestCertificate::new()?;
+    let settings = client().ssl_cert_file(&cert.trust_path);
+    async_with_vars(settings.ssl_vars(), async {
+        let builder = BaseClientBuilder::default().with_system_certs(true);
+        let pypi = SafeUrl::from_str("https://pypi.org/")?;
+        let system = builder.build()?;
+        assert_fatal_reqwest_error(&system.for_host(&pypi).get(pypi.clone()).send().await);
+
+        let client = builder.with_bundled_certs(true).build()?;
+        let (server_task, addr) = start_https_user_agent_server(&cert.server).await?;
+        let url = SafeUrl::from_str(&format!("https://{addr}"))?;
+        client.for_host(&url).get(url.clone()).send().await?;
+        server_task.await??;
+
+        client.for_host(&pypi).get(pypi.clone()).send().await?;
+        Ok(())
+    })
+    .await
+}
+
+/// Disabling both sources leaves certificate verification enabled without trusted roots.
+#[cfg(feature = "test-pypi")]
+#[tokio::test]
+async fn test_no_default_certs() -> Result<()> {
+    let client = BaseClientBuilder::default()
+        .with_system_certs(false)
+        .with_bundled_certs(false)
+        .build()?;
+    let url = SafeUrl::from_str("https://pypi.org/")?;
+    assert_fatal_reqwest_error(&client.for_host(&url).get(url.clone()).send().await);
+    Ok(())
+}
+
+/// A custom CA replaces both sources even when they are explicitly enabled.
+#[cfg(feature = "test-pypi")]
+#[tokio::test]
+async fn test_custom_certs_replace_system_and_bundled_certs() -> Result<()> {
+    let cert = TestCertificate::new()?;
+    let client = BaseClientBuilder::default()
+        .with_system_certs(true)
+        .with_bundled_certs(true)
+        .custom_certificates(Certificates::from_file(&cert.trust_path)?)
+        .build()?;
+    let url = SafeUrl::from_str("https://pypi.org/")?;
+    assert_fatal_reqwest_error(&client.for_host(&url).get(url.clone()).send().await);
     Ok(())
 }
