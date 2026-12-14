@@ -522,6 +522,17 @@ impl<P: SerializationPolicy> SafeUrl<P> {
         Cow::Owned(url)
     }
 
+    /// Prepare a URL for command output. Query strings and fragments can
+    /// contain application-specific credentials in addition to URL userinfo.
+    #[must_use]
+    pub fn to_report_url(&self) -> SafeUrl<policy::Stripped> {
+        let mut url = self.clone().with_policy(policy::Stripped);
+        url.remove_credentials();
+        url.set_query(None);
+        url.set_fragment(None);
+        url
+    }
+
     /// Returns [`Display`] implementation that doesn't mask credentials.
     #[inline]
     pub fn displayable_with_credentials(&self) -> impl Display {

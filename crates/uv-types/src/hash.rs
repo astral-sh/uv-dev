@@ -10,6 +10,8 @@ use uv_distribution_types::{
     ArchiveHashOptions, DistributionMetadata, ExpectedHashes, HashOutput, Name, Requirement,
     RequirementSource, Resolution, UnresolvedRequirement, VersionId, satisfies_require_hashes,
 };
+use uv_distribution_types::{SettingSources, Sourced};
+use uv_errors::{Hinted, Hints};
 use uv_normalize::PackageName;
 use uv_pep440::{Operator, Version};
 use uv_pypi_types::{
@@ -25,6 +27,7 @@ use uv_redacted::SafeUrl;
 pub struct HashStrategy {
     output: HashOutput,
     verification: HashVerification,
+    verification_sources: SettingSources,
 }
 
 /// The trusted hashes to enforce when retrieving distributions.
@@ -62,6 +65,7 @@ impl HashStrategy {
     #[must_use]
     pub fn with_verification(mut self, verification: HashVerification) -> Self {
         self.verification = verification;
+        self.verification_sources = SettingSources::default();
         self
     }
 
@@ -70,30 +74,36 @@ impl HashStrategy {
     /// Preserve hash collection and require hashes if either strategy requires them. Constraints
     /// for identities absent from this strategy remain available for newly resolved dependencies.
     pub fn with_constraint_hashes(mut self, constraints: &Self) -> Result<Self, HashStrategyError> {
-        let (requirement_hashes, mode) = match &self.verification {
-            HashVerification::Unspecified => {
-                self.verification = constraints.verification.clone();
-                return Ok(self);
-            }
-            HashVerification::IfPresent(hashes) => {
-                let mode = match &constraints.verification {
-                    HashVerification::Required(_) => HashCheckingMode::Require,
-                    HashVerification::Unspecified | HashVerification::IfPresent(_) => {
-                        HashCheckingMode::Verify
-                    }
-                };
-                (hashes, mode)
-            }
-            HashVerification::Required(hashes) => (hashes, HashCheckingMode::Require),
-        };
+        use HashVerification::{IfPresent, Required, Unspecified};
 
         let mut constraints = constraints.clone();
-        let constraint_hashes = match &mut constraints.verification {
-            HashVerification::Unspecified => return Ok(self),
-            HashVerification::IfPresent(hashes) | HashVerification::Required(hashes) => {
-                Arc::make_mut(hashes)
-            }
-        };
+        let (mode, requirement_hashes, constraint_hashes) =
+            match (&self.verification, &mut constraints.verification) {
+                (Unspecified, _) => {
+                    self.verification = constraints.verification;
+                    self.verification_sources = constraints.verification_sources;
+                    return Ok(self);
+                }
+                (_, Unspecified) => return Ok(self),
+                (IfPresent(hashes), IfPresent(extra)) => {
+                    self.verification_sources
+                        .extend(&constraints.verification_sources);
+                    (HashCheckingMode::Verify, hashes, extra)
+                }
+                (Required(hashes), Required(extra)) => {
+                    self.verification_sources
+                        .extend(&constraints.verification_sources);
+                    (HashCheckingMode::Require, hashes, extra)
+                }
+                (IfPresent(hashes), Required(extra)) => {
+                    self.verification_sources =
+                        std::mem::take(&mut constraints.verification_sources);
+                    (HashCheckingMode::Require, hashes, extra)
+                }
+                (Required(hashes), IfPresent(extra)) => (HashCheckingMode::Require, hashes, extra),
+            };
+
+        let constraint_hashes = Arc::make_mut(constraint_hashes);
         if mode.is_require() {
             constraint_hashes.retain(|_, digests| {
                 digests.retain(satisfies_require_hashes);
@@ -107,7 +117,8 @@ impl HashStrategy {
                 digests.retain(satisfies_require_hashes);
             }
             let digests = if let Some(constraint) = constraints.hashes_for_id(id) {
-                combine_constraint_hashes(id, digests, constraint, id, mode)?
+                combine_constraint_hashes(id, digests, constraint, id, mode)
+                    .map_err(|err| err.with_sources(self.verification_sources.clone()))?
             } else {
                 digests
             };
@@ -125,6 +136,11 @@ impl HashStrategy {
     /// Return which hashes the resolution output needs.
     pub fn output(&self) -> HashOutput {
         self.output
+    }
+
+    /// Return the declarations responsible for the effective hash-checking policy.
+    pub fn sources(&self) -> &SettingSources {
+        &self.verification_sources
     }
 
     /// Return the hash verification policy.
@@ -286,6 +302,20 @@ impl HashStrategy {
         requirements: impl Iterator<Item = (&'a UnresolvedRequirement, &'a [String])>,
         constraints: impl Iterator<Item = (&'a Requirement, &'a [String])>,
         marker_env: Option<&ResolverMarkerEnvironment>,
+        mode: impl Into<Sourced<HashCheckingMode>>,
+    ) -> Result<Self, HashStrategyError> {
+        let (mode, sources) = mode.into().into_parts();
+        let mut strategy =
+            Self::from_requirements_inner(requirements, constraints, marker_env, mode)
+                .map_err(|err| err.with_sources(sources.clone()))?;
+        strategy.verification_sources = sources;
+        Ok(strategy)
+    }
+
+    fn from_requirements_inner<'a>(
+        requirements: impl Iterator<Item = (&'a UnresolvedRequirement, &'a [String])>,
+        constraints: impl Iterator<Item = (&'a Requirement, &'a [String])>,
+        marker_env: Option<&ResolverMarkerEnvironment>,
         mode: HashCheckingMode,
     ) -> Result<Self, HashStrategyError> {
         let mut constraint_hashes = FxHashMap::<VersionId, Vec<HashDigest>>::default();
@@ -304,6 +334,7 @@ impl HashStrategy {
                     return Err(HashStrategyError::UnpinnedRequirement(
                         requirement.to_string(),
                         mode,
+                        SettingSources::default(),
                     ));
                 }
                 continue;
@@ -338,6 +369,7 @@ impl HashStrategy {
                             return Err(HashStrategyError::UnpinnedRequirement(
                                 requirement.to_string(),
                                 mode,
+                                SettingSources::default(),
                             ));
                         }
                         continue;
@@ -372,11 +404,13 @@ impl HashStrategy {
                             requirement.to_string(),
                             algorithm,
                             mode,
+                            SettingSources::default(),
                         ));
                     }
                     return Err(HashStrategyError::MissingHashes(
                         requirement.to_string(),
                         mode,
+                        SettingSources::default(),
                     ));
                 }
                 continue;
@@ -401,7 +435,7 @@ impl HashStrategy {
     pub fn from_constraints(
         constraints: &Constraints,
         marker_env: Option<&ResolverMarkerEnvironment>,
-        mode: HashCheckingMode,
+        mode: impl Into<Sourced<HashCheckingMode>>,
     ) -> Result<Self, HashStrategyError> {
         Self::from_requirements(
             std::iter::empty(),
@@ -416,8 +450,9 @@ impl HashStrategy {
     /// Read the required hashes from a [`Resolution`].
     pub fn from_resolution(
         resolution: &Resolution,
-        mode: HashCheckingMode,
+        mode: impl Into<Sourced<HashCheckingMode>>,
     ) -> Result<Self, HashStrategyError> {
+        let (mode, sources) = mode.into().into_parts();
         let mut hashes = FxHashMap::<VersionId, Vec<HashDigest>>::default();
 
         for (dist, digests) in resolution.hashes() {
@@ -427,6 +462,7 @@ impl HashStrategy {
                     return Err(HashStrategyError::MissingHashes(
                         dist.name().to_string(),
                         mode,
+                        sources,
                     ));
                 }
                 continue;
@@ -434,10 +470,12 @@ impl HashStrategy {
             hashes.insert(dist.version_id(), digests.to_vec());
         }
 
-        match mode {
-            HashCheckingMode::Verify => Ok(Self::verify(Arc::new(hashes))),
-            HashCheckingMode::Require => Ok(Self::require(Arc::new(hashes))),
-        }
+        let mut strategy = match mode {
+            HashCheckingMode::Verify => Self::verify(Arc::new(hashes)),
+            HashCheckingMode::Require => Self::require(Arc::new(hashes)),
+        };
+        strategy.verification_sources = sources;
+        Ok(strategy)
     }
 
     /// Augment an existing set of hashes with archive URL hashes discovered in additional
@@ -574,6 +612,7 @@ fn combine_constraint_hashes(
                 return Err(HashStrategyError::NoIntersection(
                     requirement.to_string(),
                     mode,
+                    SettingSources::default(),
                 ));
             }
         }
@@ -685,17 +724,50 @@ pub enum HashStrategyError {
     #[error(
         "In `{1}` mode, all requirements must have their versions pinned with `==`, but found: {0}"
     )]
-    UnpinnedRequirement(String, HashCheckingMode),
+    UnpinnedRequirement(String, HashCheckingMode, SettingSources),
     #[error(
         "`{1}` hashes are insecure and cannot be used with `{2}` but no other hashes are available for: {0}"
     )]
-    InsecureHashAlgorithm(String, HashAlgorithm, HashCheckingMode),
+    InsecureHashAlgorithm(String, HashAlgorithm, HashCheckingMode, SettingSources),
     #[error("In `{1}` mode, all requirements must have a hash, but none were provided for: {0}")]
-    MissingHashes(String, HashCheckingMode),
+    MissingHashes(String, HashCheckingMode, SettingSources),
     #[error(
         "In `{1}` mode, all requirements must have a hash, but there were no overlapping hashes between the requirements and constraints for: {0}"
     )]
-    NoIntersection(String, HashCheckingMode),
+    NoIntersection(String, HashCheckingMode, SettingSources),
+}
+
+impl HashStrategyError {
+    /// Attach the declarations responsible for the effective hash-checking policy.
+    #[must_use]
+    fn with_sources(mut self, sources: SettingSources) -> Self {
+        match &mut self {
+            Self::UnpinnedRequirement(_, _, origin)
+            | Self::InsecureHashAlgorithm(_, _, _, origin)
+            | Self::MissingHashes(_, _, origin)
+            | Self::NoIntersection(_, _, origin) => *origin = sources,
+            Self::Hash(_) | Self::ConflictingArchiveUrlHashes(..) => {}
+        }
+        self
+    }
+}
+
+impl Hinted for HashStrategyError {
+    fn hints(&self) -> Hints<'_> {
+        let (mode, sources) = match self {
+            Self::UnpinnedRequirement(_, mode, sources)
+            | Self::InsecureHashAlgorithm(_, _, mode, sources)
+            | Self::MissingHashes(_, mode, sources)
+            | Self::NoIntersection(_, mode, sources) => (mode, sources),
+            Self::Hash(_) | Self::ConflictingArchiveUrlHashes(..) => return Hints::none(),
+        };
+        sources
+            .enabled_hints(match mode {
+                HashCheckingMode::Require => "--require-hashes",
+                HashCheckingMode::Verify => "--verify-hashes",
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -712,6 +784,7 @@ mod tests {
         ExpectedHashes, HashOutput, Requirement, RequirementScope, RequirementSource,
         UnresolvedRequirement, VersionId,
     };
+    use uv_distribution_types::{SettingSource, Sourced};
     use uv_normalize::PackageName;
     use uv_pep440::Version;
     use uv_pypi_types::HashDigest;
@@ -719,6 +792,46 @@ mod tests {
     use uv_redacted::policy::Raw;
 
     use super::{HashStrategy, HashVerification};
+
+    /// A required policy must not attribute its errors to a weaker verification policy.
+    #[test]
+    fn constraint_hashes_retain_effective_policy_sources() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let required = HashStrategy::from_requirements(
+            std::iter::empty(),
+            std::iter::empty(),
+            None,
+            Sourced::new(
+                HashCheckingMode::Require,
+                SettingSource::Environment("UV_REQUIRE_HASHES"),
+            ),
+        )?;
+        let verified = HashStrategy::from_requirements(
+            std::iter::empty(),
+            std::iter::empty(),
+            None,
+            Sourced::new(
+                HashCheckingMode::Verify,
+                SettingSource::Configuration {
+                    input: Path::new("uv.toml").into(),
+                    key: "pip.verify-hashes".to_string(),
+                },
+            ),
+        )?;
+        for strategy in [
+            required.clone().with_constraint_hashes(&verified)?,
+            verified.with_constraint_hashes(&required)?,
+        ] {
+            assert_eq!(
+                strategy
+                    .sources()
+                    .enabled_hints("--require-hashes")
+                    .collect::<Vec<_>>(),
+                ["`--require-hashes` was enabled by environment variable `UV_REQUIRE_HASHES`"]
+            );
+        }
+        Ok(())
+    }
 
     fn requirement(url: &str) -> Requirement {
         Requirement {
