@@ -10,7 +10,7 @@ The reporter ran `uv pip install --dry-run "demo-pkg[full] @ file:///tmp/pkg @ i
 
 ## Classification
 
-Parsing and diagnostic bug under the PEP 508 direct-reference grammar: after the URI and whitespace, the requirement ends or continues with a semicolon-delimited marker. The compatibility question is where to detect unexpected trailing tokens without rejecting valid `@` characters within a URI or breaking uv's support for local paths with spaces. No upgrade regression was reported. The observed diagnostic is consistent with the checkout's URL scanner accepting internal whitespace and the file URL handler normalizing the scanned text as a local path (`crates/uv-pep508/src/lib.rs:736` and `crates/uv-pep508/src/verbatim_url.rs:504`). To install the intended package, omit ` @ invalid` and use the URL of an existing package directory.
+Parsing and diagnostic bug under the PEP 508 direct-reference grammar: after the URI and whitespace, the requirement ends or continues with a semicolon-delimited marker. The named-requirement URL scanner consumed the whitespace and the standalone `@` before the trailing-input check. The file URL parser then normalized the whole string as a local path, so `uv pip install` searched for that path and `uv add --frozen` could record it without resolving it first. No upgrade regression was reported. To install the intended package, omit ` @ invalid` and use the URL of an existing package directory; percent-encode spaces if the suffix is meant to be part of the filename.
 
 ## Reproduction
 
@@ -32,8 +32,19 @@ With pip 24.0 in a separate temporary environment, the same malformed argument p
 
 Nearby integration coverage is distinct: `install_editable_pep_508_cli` (`crates/uv/tests/pip_install/pip_install.rs:2693`) installs a valid named local file URL with an extra, while `missing_editable_directory` (`crates/uv/tests/pip_compile/pip_compile.rs:6939`) verifies the lookup diagnostic for a syntactically valid editable path that does not exist. Neither checks a standalone `@` after the URL.
 
+## Fix
+
+The named-requirement URL scanner now ends an explicit `file:` URL before a standalone `@` token preceded by whitespace. The existing trailing-input check reports ``Expected end of input or `;`, found `@` `` rather than passing the suffix to file-path normalization. An `@` inside the URL, percent-encoded spaces, and literal ` @ ` in bare paths remain supported.
+
+Both parent regressions from astral-sh/uv-dev#3443 passed with the original lookup error and malformed source write, then failed as expected when changed to require a parse error. Both pass with the fix. The project test now also checks that the rejected frozen add leaves `pyproject.toml` unchanged and that an encoded file URL with an extra and an environment marker writes a valid source which `uv lock` can read and resolve.
+
+Focused debug validation passed for both `file_url_with_trailing_at` tests and `pip_compile::missing_path_requirement`. A disposable offline check also confirmed that `uv add --frozen` still records a bare path containing ` @ ` and `uv lock` resolves that source. Workspace formatting and `git diff --check` passed.
+
+A malformed URL handwritten in `[project].dependencies` also no longer reaches lookup of the malformed file path. The static metadata reader can fall back to asking the build backend for metadata after a requirement parse error; that separate fallback can still mask the parse diagnostic and is unchanged.
+
 ## Related
 
+- astral-sh/uv-dev#3443 (parent regression pull request): Captured the original `pip install` diagnostic and the `add --frozen` source write followed by a failing `lock`.
 - astral-sh/uv#8831 (closed issue): Another local requirement boundary bug, where `;` was consumed as part of a wheel path. That report concerned accepting a valid environment marker with the space after the delimiter, not rejecting unexpected trailing text after a named file URL.
 - astral-sh/uv#8836 (merged pull request): Fixed astral-sh/uv#8831 in the URL scanner by allowing a semicolon adjacent to a URL when whitespace follows. Its scanner still consumes whitespace followed by a standalone `@`, so it did not fix this case.
 - astral-sh/uv#1537 (closed issue): The same `Distribution not found at:` diagnostic from `uv pip install` with a named `file:` reference, but the original input was a valid URI with a percent-encoded path character that uv failed to decode.
@@ -42,3 +53,5 @@ Nearby integration coverage is distinct: `install_editable_pep_508_cli` (`crates
 ## Prior Related-Issue Search
 
 Searched open and closed issues and open, closed, and merged PRs with authenticated `gh`, using the exact diagnostics and encoded suffix, then direct URL, local path, whitespace, trailing-token, percent-encoding, and Windows normalization terms without the sample package or version. Checked follow-up fixes, recent PRs, and parser history against 0.13.7. Ruled out astral-sh/uv#5901 and astral-sh/uv#19320 (multiple `@` characters inside a Git URL), astral-sh/uv#23118 and astral-sh/uv#23124 (literal `#` in a bare archive path), and astral-sh/uv#20908 and astral-sh/uv#22032 (an existing metadata parse error hidden by the `--no-build` fallback). The exact pip diagnostic also matched astral-sh/uv#12639, but that issue was about splitting a quoted `-c` filename, fixed by astral-sh/uv#22290.
+
+Pull request: https://github.com/astral-sh/uv-dev/pull/3444

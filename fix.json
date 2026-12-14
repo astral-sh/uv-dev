@@ -1,0 +1,11 @@
+{
+  "outcome": "fixed",
+  "summary": "uv now rejects a second standalone `@` after a named file URL instead of treating it as part of the path. The updated regressions verify that `uv pip install` reports a parse error, `uv add --frozen` leaves `pyproject.toml` unchanged, and a correctly encoded URL for a path containing `@` still resolves through `uv lock`.",
+  "validation": [
+    "Both parent regressions passed with the original behavior, failed when updated to expect a parse error, and passed after the fix.",
+    "The focused `pip_compile::missing_path_requirement` test passed, confirming that valid URLs to missing files still report a lookup error.",
+    "An offline `uv add --frozen` and `uv lock` round trip passed for a bare path containing a literal ` @ `.",
+    "`cargo +stable fmt --all -- --check` and `git diff --check` passed."
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3444"
+}
