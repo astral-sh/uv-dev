@@ -6,17 +6,53 @@ Classification: bug
 
 ## Summary
 
-The issue asks uv to reject timezone-less dates in persistent `exclude-newer` configuration by default, rather than only behind the preview proposed in astral-sh/uv#23661. Today those values can produce different cutoff timestamps across machines. The warning and opt-in preview are earlier migration steps; neither restores the default behavior requested here. Command-line dates are intentionally out of scope.
+The issue asks uv to reject timezone-less dates in persistent `exclude-newer` configuration by default, rather than only behind the preview proposed in astral-sh/uv#23661. In uv 0.13.12, the same date-only setting is accepted without a warning and produces different lockfile cutoffs under different timezones. Command-line dates are intentionally out of scope.
 
 ## Draft response
 
-The same `exclude-newer` configuration should give you the same cutoff on every machine. A date without a timezone currently uses the machine’s local timezone, so a lockfile that works locally can fail `uv lock --check` in CI. astral-sh/uv#23661 tracks opt-in rejection; this issue tracks making it the default for configuration files without changing command-line date support. In the meantime, replace date-only config values with timestamps that specify the intended cutoff using `Z` or an explicit UTC offset.
+We reproduced the cross-timezone `uv lock --check` failure with uv 0.13.12. To make the cutoff independent of the machine’s timezone, replace the date-only configuration value with an explicit timestamp using `Z` or a UTC offset. For example, `2024-01-02T08:00:00Z` preserves the cutoff that `2024-01-01` produced in Los Angeles. astral-sh/uv#23661 tracks opt-in rejection; this issue tracks making it the default in configuration files without changing command-line date support.
 
 ## Classification
 
-This restores a correctness guarantee: a date-based cutoff in shared configuration should not depend on the host timezone. Persistent settings previously rejected date-only input, but the parser change shipped in uv 0.9.17 allowed it through the shared command-line parser. The checkout still does so. The issue is therefore a bug even though the requested remedy is phrased as stabilization.
+This is a correctness bug even though the requested remedy is phrased as stabilization: shared configuration should not pick a cutoff based on the host timezone. The version comparison confirms that uv 0.9.16 rejected the setting during parsing and uv 0.9.17 accepted it. Configuration rejection and command failure are distinct: uv 0.9.16 warned and continued for `pyproject.toml`, but exited with a parse error for `uv.toml`.
 
 This is not a duplicate of astral-sh/uv#23661, which is scoped to opt-in enforcement under `local-date-exclude-newer` and is assigned to the v0.14.0 milestone. Default enforcement is tracked here under the v0.15.0 milestone. These are tracking milestones, not release guarantees. astral-sh/uv#6820 documents the regression and its effects under an older parser-refactoring issue, but is not the tracker for the compatibility rollout or for removing the preview gate.
+
+## Reproduction
+
+**Outcome: reproducible.** The issue itself supplies no commands, platform, or versions. This reproduction exercises the date-only configuration described in astral-sh/uv#23661 and the lock check failure reported in astral-sh/uv#6820, without needing its package-specific settings or a package index. Tested on Ubuntu 24.04, Linux x86_64, with uv 0.13.12 on `PATH` and CPython 3.12.3 at `/usr/bin/python3`. The fixture, cache, home, and configuration directories were isolated under `/tmp`.
+
+```sh
+scratch=$(mktemp -d) && cd "$scratch" || exit 1
+mkdir -p home config cache data tmp
+cat > pyproject.toml <<'EOF'
+[project]
+name = "cutoff-demo"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.uv]
+exclude-newer = "2024-01-01"
+EOF
+run_uv() {
+  timezone=$1
+  shift
+  env -i PATH="$PATH" HOME="$scratch/home" XDG_CONFIG_HOME="$scratch/config" \
+    XDG_CACHE_HOME="$scratch/cache" XDG_DATA_HOME="$scratch/data" \
+    TMPDIR="$scratch/tmp" TZ="$timezone" uv "$@"
+}
+run_uv America/Los_Angeles lock --offline --python /usr/bin/python3
+run_uv America/Los_Angeles lock --offline --check --python /usr/bin/python3
+run_uv UTC lock --offline --check --python /usr/bin/python3
+```
+
+- The first command succeeds without a warning and writes `exclude-newer = "2024-01-02T08:00:00Z"` to `uv.lock`. The check with the same timezone succeeds. The UTC check exits 1 and says the lockfile needs an update because the cutoff changed to `2024-01-02T00:00:00Z`. A fresh lock in UTC writes that earlier cutoff.
+- With `exclude-newer = "2024-01-02T00:00:00Z"` instead, a fresh Los Angeles lock and UTC check both succeed. With no config cutoff, the date-only CLI argument `--exclude-newer 2024-01-01` still succeeds, as intended.
+- In a separate fixture with `exclude-newer = "2024-01-01"` in `uv.toml`, uv 0.13.12 also accepts the date without a warning and writes the Los Angeles cutoff. The proposed `local-date-exclude-newer` preview is unknown to this binary, so preview enforcement was not tested.
+- Repeated `lock` in Los Angeles with binaries extracted from the published uv 0.9.16 and 0.9.17 wheels. In 0.9.16, `pyproject.toml` produces a missing-time-component warning, exits 0, and writes no cutoff; `uv.toml` produces a parse error and exits 2. In 0.9.17 both succeed without a warning and write `2024-01-02T08:00:00Z`.
+
+Existing tests cover adjacent behavior, not the default rejection or the timezone change in this reproduction. `lock_reuses_newer_exclude_newer_timestamp` in `crates/uv/tests/lock/lock.rs:22248` asserts that `--check` fails for a stricter explicit cutoff, but supplies timestamps through the environment rather than parsing a date in TOML. `compile_exclude_newer` in `crates/uv/tests/pip_compile/pip_compile.rs:3451` asserts that a date-only command-line cutoff is accepted. `proxy_index_add_preserves_upstream_policy` in `crates/uv/tests/it/proxy_index.rs:1303` uses a date-only index cutoff in `uv.toml` with preview index support but tests proxy policy preservation, not date validation.
 
 ## Related
 
@@ -29,9 +65,9 @@ This is not a duplicate of astral-sh/uv#23661, which is scoped to opt-in enforce
 
 ## Supporting Evidence
 
-- In `crates/uv-distribution-types/src/exclude_newer.rs:132`, Serde sends string cutoffs through `FromStr`. At `crates/uv-distribution-types/src/exclude_newer.rs:219`, the civil-date branch computes the start of the following day in `TimeZone::system()` and converts that to an absolute timestamp. Different system timezones can therefore yield different cutoffs from identical TOML.
+- In `crates/uv-distribution-types/src/exclude_newer.rs:148`, Serde sends string cutoffs through `FromStr`. At `crates/uv-distribution-types/src/exclude_newer.rs:223`, the civil-date branch computes the start of the following day in `TimeZone::system()` and converts it to an absolute timestamp. This explains the two cutoffs observed from identical TOML.
 - `crates/uv-settings/src/settings.rs:1160` documents explicit timestamps and durations for the setting. `crates/uv-cli/src/lib.rs:6771` separately documents system-local dates for the CLI. The history in astral-sh/uv#8553 also records the decision not to broaden the persistent input format to local dates.
-- The maintainer report in astral-sh/uv#6820 and the parser diff in astral-sh/uv#16814 corroborate the mechanism. The uv 0.9.17 release notes list astral-sh/uv#16814; the issue itself does not supply an affected version or a new reproduction.
+- The uv 0.9.17 release notes list astral-sh/uv#16814. Its diff shows that TOML string values began using the same `FromStr` entry point as command-line dates, consistent with the observed change between uv 0.9.16 and uv 0.9.17.
 
 ## Search Scope
 
