@@ -641,9 +641,11 @@ mod tests {
             Ok(())
         }
 
-        /// Create a mock conda prefix at the given directory.
+        /// Create a mock Conda prefix at the given directory.
         ///
-        /// These are like virtual environments but they look like system interpreters because `prefix` and `base_prefix` are equal.
+        /// Even in a child environment, Conda's Python reports equal `sys.prefix` and
+        /// `sys.base_prefix`. Discovery has to use the activation variables to distinguish
+        /// a child environment from the base installation.
         fn mock_conda_prefix(path: impl AsRef<Path>, version: &'static str) -> Result<()> {
             let executable = virtualenv_python_executable(&path);
             fs_err::create_dir_all(
@@ -1695,6 +1697,8 @@ mod tests {
         Ok(())
     }
 
+    /// When neither `_CONDA_ROOT` nor `CONDA_DEFAULT_ENV` is set, `CONDA_PREFIX` alone is
+    /// enough to discover the active environment as a child.
     #[test]
     fn find_python_from_conda_prefix() -> Result<()> {
         let context = TestContext::new()?;
@@ -1718,14 +1722,15 @@ mod tests {
         Ok(())
     }
 
+    /// When `_CONDA_ROOT` is absent, the mismatch between the name `base` and the directory
+    /// `conda` is the only indication that the base installation is active. Commands like
+    /// `uv pip install` should skip it unless the user opts into a system interpreter.
     #[test]
     fn find_python_from_base_conda_prefix() -> Result<()> {
         let context = TestContext::new()?;
         let prefix = context.tempdir.child("conda");
         TestContext::mock_conda_prefix(&prefix, "3.12.1")?;
 
-        // Without `_CONDA_ROOT`, the mismatch between `base` and `conda` identifies the
-        // base environment.
         let vars = [
             (EnvVars::CONDA_PREFIX, Some(prefix.as_os_str())),
             (EnvVars::CONDA_DEFAULT_ENV, Some(OsStr::new("base"))),
@@ -1755,6 +1760,8 @@ mod tests {
         Ok(())
     }
 
+    /// A child can share its name with the base installation. For example, `envs/base`
+    /// matches the active name `base` just as `envs/myenv` matches `myenv`.
     #[test]
     fn find_python_from_named_conda_prefix() -> Result<()> {
         let context = TestContext::new()?;
@@ -1782,13 +1789,14 @@ mod tests {
         Ok(())
     }
 
+    /// The installation and its child are both named `root`. Their directory names alone
+    /// cannot distinguish them, so the full prefix must be compared with `_CONDA_ROOT`.
     #[test]
     fn find_python_from_conda_root() -> Result<()> {
         let context = TestContext::new()?;
         let root = context.tempdir.child("root");
         TestContext::mock_conda_prefix(&root, "3.12.2")?;
 
-        // A matching `_CONDA_ROOT` takes precedence over the directory name.
         let result = context.run_with_vars(
             &[
                 (EnvVars::CONDA_PREFIX, Some(root.as_os_str())),
@@ -1807,6 +1815,7 @@ mod tests {
         )?;
         assert_matches!(result, Err(PythonNotFound { .. }));
 
+        // The child has the same `CONDA_DEFAULT_ENV` and `_CONDA_ROOT` as its parent.
         let child = root.child("envs").child("root");
         TestContext::mock_conda_prefix(&child, "3.12.3")?;
         let python = context.run_with_vars(
@@ -1830,6 +1839,9 @@ mod tests {
         Ok(())
     }
 
+    /// Activating an environment created with `conda create --prefix` can set
+    /// `CONDA_DEFAULT_ENV` to the full path. Comparing just the directory name would
+    /// misidentify this unnamed environment as the base installation.
     #[test]
     fn find_python_from_unnamed_conda_prefix() -> Result<()> {
         let context = TestContext::new()?;
