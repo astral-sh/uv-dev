@@ -6,7 +6,7 @@ Classification: question
 
 ## Summary
 
-The reporter wants company developers to use Artifactory for public projects without putting company URLs in shared lockfiles. Their original `uv lock` failed because the same Artifactory Simple API URL was configured as both an ordinary index and a proxy; the diagnostic reproduces on uv 0.13.13 with a placeholder URL. Public-project locking and syncing reportedly work after switching to a user-level `[[proxy-index]]`. In internal projects, the reporter has encountered a missing PyPI target and a separate fresh-lock artifact-prefix error, though an existing lockfile reportedly works. The maintainer recommends distinct Artifactory repository URLs for private packages and the PyPI mirror; the reporter has not yet tested that setup.
+The reporter wants company developers to use Artifactory for public projects without putting company URLs in shared lockfiles. Their original `uv lock` failed because the same Artifactory Simple API URL was configured as both an ordinary index and a proxy; the diagnostic reproduces on uv 0.13.13 with a placeholder URL. Public-project locking and syncing reportedly work with a user-level `[[proxy-index]]`. After encountering missing-target and fresh-lock artifact-prefix errors in internal projects, the reporter says the two-repository setup works: `pypi-local` as the ordinary private index and `pypi-all` as the PyPI proxy.
 
 ## Reproduction
 
@@ -68,7 +68,9 @@ The maintainer recommends separate Artifactory repositories for private packages
 
 The maintainer confirmed that `authenticate = "always"` is supported on the proxy. Configure `publish-url` on the ordinary `internal` index for `uv publish --index internal`, not on the proxy.
 
-The next check is to generate a fresh internal lock with the two-repository setup and verify that private packages are recorded against Artifactory and public packages against PyPI. The reporter has not confirmed that separate repository URLs are available or that the setup works on their instance. If only one endpoint is available, the fallback is to scope the proxy to public-project invocations and use the endpoint as an ordinary index, without the PyPI proxy, when locking internal projects.
+The reporter found a private-only `pypi-local` repository on the same Artifactory instance, configured it as the ordinary `artifactory-private` index, and used `pypi-all` for the PyPI proxy. They report that this worked without pinning private packages. That is consistent with uv's default `first-index` strategy: when the private index is consulted before PyPI and contains a package, uv uses that index for the package. Pins remain an option to make the intended source explicit. The reporter did not specify whether they generated a fresh `uv.lock` or inspected its recorded URLs, so the expected private/public URL split is not independently verified.
+
+If only one endpoint is available in another setup, the fallback is to scope the proxy to public-project invocations and use the endpoint as an ordinary index, without the PyPI proxy, when locking internal projects.
 
 ## Draft response
 
@@ -108,7 +110,7 @@ Setup question, not a demonstrated bug or regression. The same-URL error is inte
 - `crates/uv-distribution-types/src/proxy_index.rs:422` resolves URL targets against configured non-default indexes and the active default. Replacing implicit PyPI leaves a PyPI proxy without a target if no other active index matches that URL.
 - `crates/uv-distribution-types/src/proxy_index.rs:253` rewrites a proxy artifact URL by stripping the configured proxy prefix and attaching the unchanged suffix to the upstream base. `docs/concepts/indexes.md:115` explains how installing from a lockfile avoids a new proxy listing lookup.
 - `crates/uv-distribution-types/src/index.rs:350` defines the proxy fields and rejects unknown ones; `crates/uv-distribution-types/src/proxy_index.rs:488` applies the configured authentication policy to the proxy. `docs/guides/package.md:153` documents `publish-url` on ordinary indexes.
-- `docs/concepts/indexes.md:205` documents source pins to named ordinary indexes.
+- `docs/concepts/indexes.md:205` documents source pins to named ordinary indexes; `docs/concepts/indexes.md:264` documents the default `first-index` strategy.
 - `docs/concepts/configuration-files.md:55` describes configuration merging and environment precedence. `docs/concepts/indexes.md:55` documents proxy configuration and the PyPI artifact base; `docs/concepts/indexes.md:152` explains the matching path suffix requirement, and `docs/concepts/indexes.md:169` describes the default-index migration.
 
 ## Search Scope
