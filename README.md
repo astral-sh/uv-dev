@@ -8,6 +8,8 @@ Classification: bug
 
 With static `[project]` metadata and Hatchling's `dev-mode-exact = true`, the editable wheel declares `Requires-Dist: editables~=0.3`. Affected versions succeed at `uv pip install -e` without installing that requirement, and `uv sync` also omits it from `uv.lock`. The editable `.pth` hook cannot import `editables`, so `import peight` fails. The same omission was reproduced with pdm-backend's `editable-backend = "editables"`.
 
+**Reported impact:** The reporter found the regression while experimenting with PEP 660 in `mde-pach/pep660-static` and says it does not block their own work. The confirmed failure is a Python runtime import failure, not just a type checker failing to find the package.
+
 ## Classification
 
 This is a correctness bug: PEP 660 permits editable wheels to add runtime requirements needed by their editable mechanism, even when the project's ordinary dependencies are static. The `uv pip install -e` regression was independently confirmed between 0.2.4 and 0.2.5. The earlier issue search found no duplicate or fix specifically for missing editable-only runtime dependencies.
@@ -15,6 +17,8 @@ This is a correctness bug: PEP 660 permits editable wheels to add runtime requir
 ## Reproduction
 
 **Reproducible.** Tested on Ubuntu 24.04.5 LTS, Linux x86_64, CPython 3.12.3, with the installed uv 0.13.12 and PyPI binaries for uv 0.2.4, 0.2.5, and 0.13.13. The report used Darwin 27.2.0 arm64 and CPython 3.12.11. All tests used fresh virtual environments, temporary files, and the public PyPI index.
+
+The reporter's [integration fixtures](https://github.com/mde-pach/pep660-static/blob/main/tests/integration/cases.py) include `hatch-src@exact` (Hatchling 1.33.0) and `pdm-lib@editables` (pdm-backend 2.5.0). Both fixtures mark a Python module as unreachable under uv because `editables` is missing. These are expectations recorded in the external suite; the independently verified results are below.
 
 Create `project/src/peight/__init__.py` as an empty file and use this `project/pyproject.toml`. No workspace, dependency groups, or lockfile are needed.
 
