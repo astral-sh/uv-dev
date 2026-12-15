@@ -7,7 +7,7 @@ use tracing::{instrument, warn};
 
 use uv_cache::Cache;
 use uv_distribution_types::{CachedDist, Name, Resolution};
-use uv_install_wheel::{Layout, LinkMode};
+use uv_install_wheel::{InstallerMetadata, Layout, LinkMode};
 use uv_normalize::PackageName;
 use uv_preview::Preview;
 use uv_python_interpreter::PythonEnvironment;
@@ -64,20 +64,18 @@ impl RequestedPackages {
         }
     }
 
-    /// Return whether to write installer metadata.
-    fn is_enabled(&self) -> bool {
+    /// Return the installer metadata to write for a package.
+    fn metadata_for(&self, name: &PackageName) -> InstallerMetadata {
         match self {
-            Self::Disabled => false,
-            Self::Direct(_) => true,
+            Self::Disabled => InstallerMetadata::Disabled,
+            Self::Direct(names) if names.contains(name) => InstallerMetadata::Direct,
+            Self::Direct(_) => InstallerMetadata::Transitive,
         }
     }
 
     /// Return whether a package should receive a `REQUESTED` marker.
     pub fn contains(&self, name: &PackageName) -> bool {
-        match self {
-            Self::Disabled => false,
-            Self::Direct(names) => names.contains(name),
-        }
+        self.metadata_for(name) == InstallerMetadata::Direct
     }
 }
 
@@ -243,8 +241,7 @@ fn install(
             },
             wheel.build_info(),
             installer_name,
-            requested.is_enabled(),
-            requested.contains(wheel.name()),
+            requested.metadata_for(wheel.name()),
             link_mode,
             &state,
         )
