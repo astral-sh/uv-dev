@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 16849,
+        "title": "packaging: How to run integration tests?",
+        "url": "https://github.com/astral-sh/uv/issues/16849",
+        "state": "open",
+        "reason": "Canonical discussion for testing uv-build on OpenIndiana. The same reporter ran cargo test -p uv-build-backend from the PyPI sdist and showed NotFound for the same built-by-uv fixture at its former path. A maintainer recommended a full checkout for its test data."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23533,
+        "title": "Parameterize independent Rust tests with test_case",
+        "url": "https://github.com/astral-sh/uv/pull/23533",
+        "state": "merged",
+        "reason": "Split the existing compression test into the two reported cases while retaining their shared repository-relative fixture path. The two names were already present in the 0.13.13 sdist."
+      },
+      {
+        "kind": "pull_request",
+        "number": 17032,
+        "title": "Move test support files out of `scripts/` into `test/`",
+        "url": "https://github.com/astral-sh/uv/pull/17032",
+        "state": "merged",
+        "reason": "Moved the exact built-by-uv fixture from scripts/packages to test/packages and updated backend test paths. This accounts for the path difference between the two reports."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21918,
+        "title": "Use uncompressed editable wheels",
+        "url": "https://github.com/astral-sh/uv/pull/21918",
+        "state": "merged",
+        "reason": "Introduced the compression test and its dependency on the repository fixture. Its production change concerns wheel compression. Both reported cases exit during fixture loading, before they inspect compression."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged pull requests with authenticated gh. Literal searches covered both case names, editable_wheel_compression, the built-by-uv fixture, and NotFound and No such file or directory. Broader searches covered downstream Cargo tests, missing sdist test data, source checkouts, the build backend, and OpenIndiana or illumos. Checked release-era PR listings, backend file history, and PyPI sdists from 0.13.12 through 0.13.15. PR text search missed known matches and rate-limited some follow-ups, so PRs were also verified using file history, listings, and direct reads. Ruled out astral-sh/uv#23497, which split release jobs, and astral-sh/uv#21128 and astral-sh/uv#21146, which concern a virtual-environment diagnostic in a Gentoo test."
+  },
+  "type": "duplicate",
+  "type_reason": "astral-sh/uv#16849 already covers downstream uv-build tests failing because the PyPI source distribution lacks the built-by-uv fixture. The new cases need that same fixture. Inspection confirmed the omission in 0.13.12 through 0.13.15 and confirmed that the 0.13.15 tag contains the fixture. The new report leaves its source artifact and command unspecified.",
+  "summary": "astral-sh/uv#16849 is the canonical discussion for the missing build-backend test fixture. The merged PRs explain the fixture move, the original compression test, and the two current case names.",
+  "draft_response": "Both cases fail while opening the `built-by-uv` test fixture, before they check compression. The `uv-build` 0.13.15 PyPI source distribution contains these tests and omits the fixture. This is the same packaging issue discussed in astral-sh/uv#16849.\n\nPlease try `cargo test -p uv-build-backend editable_wheel_compression` from the root of a full checkout of the `0.13.15` tag. If it still fails there, please share the command and output in astral-sh/uv#16849."
+}
