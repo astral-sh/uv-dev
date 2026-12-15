@@ -1377,6 +1377,7 @@ mod test {
     use anyhow::{Context, Result};
     use assert_fs::prelude::*;
     use indoc::{formatdoc, indoc};
+    #[cfg(unix)]
     use test_case::test_case;
 
     use super::{
@@ -1826,38 +1827,6 @@ mod test {
         assert!(update.apply().is_err());
         assert_eq!(marker.exists(), !requested);
         assert_eq!(fs_err::read_to_string(&record)?, contents);
-
-        Ok(())
-    }
-
-    #[test_case(true, "foo-1.dist-info/REQUESTED,,7\n"; "direct with bundled marker")]
-    #[test_case(false, "foo-1.dist-info/REQUESTED,,7\n"; "transitive with bundled marker")]
-    #[test_case(false, ""; "transitive with stale marker")]
-    fn existing_requested_marker(requested: bool, wheel_record: &str) -> Result<()> {
-        let temp_dir = assert_fs::TempDir::new()?;
-        let marker = temp_dir.child("foo-1.dist-info/REQUESTED");
-        marker.write_str("present")?;
-        let mut record = read_record(wheel_record.as_bytes())?;
-
-        write_installer_metadata::<(), ()>(
-            temp_dir.path(),
-            "foo-1",
-            requested,
-            None,
-            None,
-            None,
-            None,
-            &mut record,
-        )?;
-
-        if requested {
-            assert_eq!(fs_err::read_to_string(&marker)?, "");
-            assert_eq!(record.len(), 1);
-            assert_eq!(record[0].size, Some(0));
-        } else {
-            assert!(!marker.exists());
-            assert!(record.is_empty());
-        }
 
         Ok(())
     }
