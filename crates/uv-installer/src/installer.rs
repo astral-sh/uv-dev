@@ -45,8 +45,6 @@ impl InstallError {
 pub enum RequestedPackages {
     /// Skip writing installer metadata.
     Disabled,
-    /// Mark every installed wheel as requested.
-    All,
     /// Mark only the direct requirements of the resolution.
     Direct(FxHashSet<PackageName>),
 }
@@ -70,7 +68,7 @@ impl RequestedPackages {
     fn is_enabled(&self) -> bool {
         match self {
             Self::Disabled => false,
-            Self::All | Self::Direct(_) => true,
+            Self::Direct(_) => true,
         }
     }
 
@@ -78,7 +76,6 @@ impl RequestedPackages {
     pub fn contains(&self, name: &PackageName) -> bool {
         match self {
             Self::Disabled => false,
-            Self::All => true,
             Self::Direct(names) => names.contains(name),
         }
     }

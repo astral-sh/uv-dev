@@ -334,15 +334,21 @@ trait InstallableExt<'lock>: Installable<'lock> {
 
             // Add an edge from the root.
             petgraph.add_edge(root, index, Edge::Prod);
-            direct.insert(index);
 
             // Push the package onto the queue.
             initialized_roots.push((dist, package_index, index, root_kind));
         }
 
         // Add the workspace dependencies to the queue.
+        let mut projects = FxHashSet::default();
         for (dist, package_index, index, root_kind) in initialized_roots {
+            let is_project = self.lock().is_workspace_member(dist);
             if root_kind == InstallableRootKind::Production && groups.prod() {
+                direct.insert(index);
+                if is_project {
+                    projects.insert(package_index);
+                }
+
                 // Push its dependencies onto the queue.
                 queue.push_back((package_index, None));
                 add_reachability(
@@ -431,6 +437,9 @@ trait InstallableExt<'lock>: Installable<'lock> {
                     // satisfied, so we can safely drop the conflict marker.
                     Edge::Dev(group.clone()),
                 );
+                if is_project {
+                    direct.insert(dep_index);
+                }
 
                 // Persist any self-extras activated by this group dependency (e.g., a group
                 // that references `pkg[extra]`). Without this, conflict markers on transitive
@@ -746,6 +755,10 @@ trait InstallableExt<'lock>: Installable<'lock> {
 
         while let Some((package_index, extra)) = queue.pop_front() {
             let package = self.lock().package(package_index);
+            // Another package can activate an extra on a selected project. Only the
+            // project's own selected extras contribute direct dependencies.
+            let is_direct = projects.contains(&package_index)
+                && extra.is_none_or(|extra| extras.contains(extra));
             for dep in package_dependencies(package, extra) {
                 if validate_conflicts && dep.complexified_marker.has_conflict_marker() {
                     dependencies_for_conflict_validation.push((package, dep));
@@ -797,6 +810,9 @@ trait InstallableExt<'lock>: Installable<'lock> {
                         Edge::Prod
                     },
                 );
+                if is_direct {
+                    direct.insert(dep_index);
+                }
 
                 // Push its dependencies on the queue.
                 if seen.insert((dep.index, None)) {
@@ -1555,6 +1571,11 @@ provides-extras = ["cli"]
         assert!(
             resolution
                 .distributions()
+                .any(|distribution| distribution.name() == group_root.name())
+        );
+        assert!(
+            !resolution
+                .direct_dependencies()
                 .any(|distribution| distribution.name() == group_root.name())
         );
     }
