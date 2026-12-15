@@ -12,7 +12,7 @@ An absolute `UV_PROJECT_ENVIRONMENT` with a directory symlink followed by `..` c
 
 Confirmed a path interpretation discrepancy between creation with `uv venv` and direct CPython startup. The report gives the path layout and Python invocation but leaves the uv command, platform, and versions unspecified. It gives no last known-good version. No regression or duplicate has been established.
 
-The report proposes matching CPython's lexical path interpretation or resolving the path before uv launches Python. The choice of desired behavior remains open. The direct invocation through the filesystem-resolved absolute path reported the prefix of the environment uv created.
+The report proposes matching CPython's lexical path interpretation or resolving the path before uv launches Python. Maintainer feedback cautions against mirroring CPython's lexical handling. No fix has been chosen. Direct invocation through the filesystem-resolved absolute path reported the prefix of the environment uv created.
 
 ## Reproduction
 
