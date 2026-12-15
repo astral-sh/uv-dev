@@ -164,7 +164,7 @@ pub trait Installable<'lock> {
             &roots,
             group_root,
             true,
-            DependencySelectionContext::None,
+            None,
             marker_env,
             tags,
             extras,
@@ -234,7 +234,7 @@ trait InstallableExt<'lock>: Installable<'lock> {
         roots: &[&Package],
         group_root: Option<&Package>,
         include_manifest: bool,
-        selection_context: DependencySelectionContext<'lock>,
+        selected_dependency: Option<&SelectedDependency<'lock>>,
         marker_env: &ResolverMarkerEnvironment,
         tags: &Tags,
         extras: &ExtrasSpecificationWithDefaults,
@@ -259,6 +259,10 @@ trait InstallableExt<'lock>: Installable<'lock> {
         let root = petgraph.add_node(Node::Root);
         let mut direct = FxHashSet::default();
 
+        let selection_context = selected_dependency.map_or(
+            DependencySelectionContext::None,
+            SelectedDependency::context,
+        );
         match selection_context {
             DependencySelectionContext::None => {}
             DependencySelectionContext::Production(project) => {
@@ -342,7 +346,8 @@ trait InstallableExt<'lock>: Installable<'lock> {
         // Add the workspace dependencies to the queue.
         let mut projects = FxHashSet::default();
         for (dist, package_index, index, root_kind) in initialized_roots {
-            let is_project = self.lock().is_workspace_member(dist);
+            // When a workspace member is selected as a tool, its dependencies are transitive.
+            let is_project = selected_dependency.is_none() && self.lock().is_workspace_member(dist);
             if root_kind == InstallableRootKind::Production && groups.prod() {
                 direct.insert(index);
                 if is_project {
@@ -955,7 +960,7 @@ impl Lock {
             &[package],
             None,
             false,
-            dependency.context(),
+            Some(dependency),
             marker_env,
             tags,
             &extras,
@@ -1020,7 +1025,7 @@ impl Lock {
             &concrete_roots,
             None,
             false,
-            DependencySelectionContext::None,
+            None,
             marker_env,
             tags,
             extras,
@@ -1558,7 +1563,7 @@ provides-extras = ["cli"]
             &[project],
             Some(group_root),
             false,
-            DependencySelectionContext::None,
+            None,
             &DARWIN_MARKERS,
             &TAGS,
             &extras,
