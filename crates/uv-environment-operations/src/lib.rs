@@ -1090,17 +1090,14 @@ impl ProjectEnvironment {
                 // 1) The name of the project
                 // 2) The name of the directory at the root of the workspace
                 // 3) No prompt
-                let prompt = target
-                    .project_name()
-                    .map(ToString::to_string)
-                    .or_else(|| {
-                        target
-                            .install_path()
-                            .file_name()
-                            .map(|f| f.to_string_lossy().to_string())
-                    })
-                    .map(uv_virtualenv::Prompt::Static)
-                    .unwrap_or(uv_virtualenv::Prompt::None);
+                let prompt = target.project_name().map(ToString::to_string).or_else(|| {
+                    target
+                        .install_path()
+                        .file_name()
+                        .map(|f| f.to_string_lossy().to_string())
+                });
+
+                uv_virtualenv::validate_venv(&root, prompt.as_deref())?;
 
                 // Under `--dry-run`, avoid modifying the environment.
                 if dry_run.enabled() {
@@ -1338,9 +1335,9 @@ impl ScriptEnvironment {
                 let prompt = script
                     .path()
                     .and_then(|path| path.file_name())
-                    .map(|f| f.to_string_lossy().to_string())
-                    .map(uv_virtualenv::Prompt::Static)
-                    .unwrap_or(uv_virtualenv::Prompt::None);
+                    .map(|f| f.to_string_lossy().to_string());
+
+                uv_virtualenv::validate_venv(&root, prompt.as_deref())?;
 
                 // Under `--dry-run`, avoid modifying the environment.
                 if dry_run.enabled() {

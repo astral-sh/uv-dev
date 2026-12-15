@@ -1,4 +1,4 @@
-# Copyright (c) 2020-202x The virtualenv developers
+﻿# Copyright (c) 2020-202x The virtualenv developers
 #
 # Permission is hereby granted, free of charge, to any person obtaining
 # a copy of this software and associated documentation files (the
@@ -20,7 +20,11 @@
 # WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 $script:THIS_PATH = $myinvocation.mycommand.path
-$script:BASE_DIR = Split-Path -Parent (Split-Path -Parent $THIS_PATH)
+$script:BASE_DIR = [IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($THIS_PATH))
+if ($BASE_DIR.Contains([IO.Path]::PathSeparator) -or
+    ([IO.Path]::PathSeparator -eq ':' -and $BASE_DIR.Contains('%func'))) {
+    throw "Cannot safely add '$BASE_DIR' to PATH."
+}
 
 function global:deactivate([switch] $NonDestructive) {
     if (Test-Path variable:_OLD_VIRTUAL_PATH) {
@@ -58,16 +62,14 @@ deactivate -nondestructive
 $VIRTUAL_ENV = $BASE_DIR
 $env:VIRTUAL_ENV = $VIRTUAL_ENV
 
-if ("{{ VIRTUAL_PROMPT }}" -ne "") {
-    $env:VIRTUAL_ENV_PROMPT = "{{ VIRTUAL_PROMPT }}"
-}
-else {
-    $env:VIRTUAL_ENV_PROMPT = $( Split-Path $env:VIRTUAL_ENV -Leaf )
+$env:VIRTUAL_ENV_PROMPT = {{ VIRTUAL_PROMPT }}
+if (!$env:VIRTUAL_ENV_PROMPT) {
+    $env:VIRTUAL_ENV_PROMPT = [IO.Path]::GetFileName($env:VIRTUAL_ENV)
 }
 
 New-Variable -Scope global -Name _OLD_VIRTUAL_PATH -Value $env:PATH
 
-$env:PATH = "$env:VIRTUAL_ENV/{{ BIN_NAME }}{{ PATH_SEP }}" + $env:PATH
+$env:PATH = "$env:VIRTUAL_ENV/{{ BIN_NAME }}" + [IO.Path]::PathSeparator + $env:PATH
 if (!$env:VIRTUAL_ENV_DISABLE_PROMPT) {
     function global:_old_virtual_prompt {
         ""

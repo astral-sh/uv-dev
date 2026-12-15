@@ -332,6 +332,7 @@ impl InstalledTools {
         let environment_path = self.tool_dir(name);
 
         // Remove any existing environment.
+        uv_virtualenv::validate_venv(&environment_path, None)?;
         match uv_fs::remove_virtualenv(&environment_path) {
             Ok(()) => {
                 debug!(
@@ -352,7 +353,7 @@ impl InstalledTools {
         let venv = uv_virtualenv::create_venv(
             &environment_path,
             interpreter,
-            uv_virtualenv::Prompt::None,
+            None,
             false,
             uv_virtualenv::OnExisting::Remove(uv_virtualenv::RemovalReason::ManagedEnvironment),
             false,

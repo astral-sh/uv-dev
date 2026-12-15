@@ -76,13 +76,32 @@ function deactivate -d 'Exit virtualenv mode and return to the normal environmen
     end
 end
 
-# Unset irrelevant variables.
-deactivate nondestructive
-
-set -gx VIRTUAL_ENV '{{ VIRTUAL_ENV_DIR }}'
-if string match -qr 'CYGWIN|MSYS|MINGW' (uname); and command -s cygpath >/dev/null
-    set -gx VIRTUAL_ENV (cygpath -u "$VIRTUAL_ENV")
+set -l virtual_env {{ VIRTUAL_ENV_DIR }}
+begin
+    # Resolve the new directory without running tools from the active environment.
+    set -lx PATH $PATH
+    if set -q _OLD_VIRTUAL_PATH
+        set PATH (string split : -- $_OLD_VIRTUAL_PATH)
+    end
+    if test -z "$virtual_env"
+        # Keep embedded newlines in the filename through command substitution.
+        set -l IFS
+        set -l script (realpath -- (status -f))
+        or return 1
+        set virtual_env (string split -r -m2 / -- "$script")[1]
+    end
+    if string match -qr 'CYGWIN|MSYS|MINGW' (uname); and command -s cygpath >/dev/null
+        set virtual_env (cygpath -u "$virtual_env")
+        or return 1
+    end
 end
+if string match -qr ':|%func' -- "$virtual_env"
+    echo "Cannot safely add a directory containing ':' or '%func' to PATH." >&2
+    return 1
+end
+
+deactivate nondestructive
+set -gx VIRTUAL_ENV "$virtual_env"
 
 # https://github.com/fish-shell/fish-shell/issues/436 altered PATH handling
 if test (string sub -s 1 -l 1 $FISH_VERSION) -lt 3
@@ -94,10 +113,9 @@ set -gx PATH "$VIRTUAL_ENV"'/{{ BIN_NAME }}' $PATH
 
 # Prompt override provided?
 # If not, just use the environment name.
-if test -n '{{ VIRTUAL_PROMPT }}'
-    set -gx VIRTUAL_ENV_PROMPT '{{ VIRTUAL_PROMPT }}'
-else
-    set -gx VIRTUAL_ENV_PROMPT (basename "$VIRTUAL_ENV")
+set -gx VIRTUAL_ENV_PROMPT {{ VIRTUAL_PROMPT }}
+if test -z "$VIRTUAL_ENV_PROMPT"
+    set -gx VIRTUAL_ENV_PROMPT (string split -n / -- "$VIRTUAL_ENV")[-1]
 end
 
 # Unset `$PYTHONHOME` if set.

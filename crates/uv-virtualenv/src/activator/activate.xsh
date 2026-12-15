@@ -32,12 +32,21 @@ class _VirtualEnvActivator:
     _UNSET_SENTINEL = "__virtualenv_was_not_set__"
 
     def __init__(self):
+        from os import pathsep
         from os.path import dirname, realpath
+        from xonsh.tools import POSIX_ENVVAR_REGEX
 
         self.env = __xonsh__.env
-        self.embedded_virtual_env = dirname(dirname(realpath(__file__)))
+        path = dirname(dirname(realpath(__file__)))
+        if pathsep in path or (pathsep == ":" and "%func" in path):
+            raise ValueError(f"Cannot safely add {path!r} to PATH")
+        # Xonsh expands variables and assignment tildes whenever it reads PATH.
+        # There is no literal quoting for an individual entry.
+        if POSIX_ENVVAR_REGEX.search(path) or path.partition("=")[2].startswith("~"):
+            raise ValueError(f"Xonsh may expand {path!r} in PATH. Run the environment's Python directly.")
+        self.embedded_virtual_env = path
         self.embedded_virtual_prompt = {{ VIRTUAL_PROMPT }}
-        self.embedded_bin_name = {{ BIN_NAME }}
+        self.embedded_bin_name = "{{ BIN_NAME }}"
         self.managed_vars = ("PATH", "PYTHONHOME")
 
     def _backup_name(self, name):
@@ -70,7 +79,8 @@ class _VirtualEnvActivator:
         $VIRTUAL_ENV = self.embedded_virtual_env
         $VIRTUAL_ENV_PROMPT = self.embedded_virtual_prompt or basename($VIRTUAL_ENV)
 
-        self._override("PATH", [join($VIRTUAL_ENV, self.embedded_bin_name), *$PATH])
+        bin_dir = join($VIRTUAL_ENV, self.embedded_bin_name)
+        self._override("PATH", [bin_dir] + $PATH)
         self._drop("PYTHONHOME")
         self.register_pydoc()
 

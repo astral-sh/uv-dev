@@ -9,6 +9,8 @@ pub use uv_python_managed::UpgradePolicy;
 
 pub use virtualenv::{ClearNonVirtualenv, OnExisting, RemovalReason, Seed};
 
+mod activator;
+mod batch;
 mod virtualenv;
 
 #[derive(Debug, Error)]
@@ -38,6 +40,8 @@ pub enum Error {
         /// The non-UTF-8 virtual environment path.
         path: PathBuf,
     },
+    #[error("Virtual environment {field} contains a control character (U+{code:04X})")]
+    ControlCharacter { field: &'static str, code: u32 },
 }
 
 impl uv_errors::Hinted for Error {
@@ -54,34 +58,32 @@ impl uv_errors::Hinted for Error {
     }
 }
 
-/// The value to use for the shell prompt when inside a virtual environment.
-#[derive(Debug)]
-pub enum Prompt {
-    /// Use the current directory name as the prompt.
-    CurrentDirectoryName,
-    /// Use the fixed string as the prompt.
-    Static(String),
-    /// Default to no prompt. The prompt is then set by the activator script
-    /// to the virtual environment's directory name.
-    None,
-}
-
-impl Prompt {
-    /// Determine the prompt value to be used from the command line arguments.
-    pub fn from_args(prompt: Option<String>) -> Self {
-        match prompt {
-            Some(prompt) if prompt == "." => Self::CurrentDirectoryName,
-            Some(prompt) => Self::Static(prompt),
-            None => Self::None,
+/// Resolve the absolute path and check both activation script inputs before
+/// printing the path or removing an existing environment.
+pub fn validate_venv(location: &Path, prompt: Option<&str>) -> Result<PathBuf, Error> {
+    let absolute = std::path::absolute(location)?;
+    for (field, value) in [
+        // Windows resolves parent components, but we also display the path as supplied.
+        #[cfg(windows)]
+        ("path", location.to_string_lossy().as_ref()),
+        ("path", absolute.to_string_lossy().as_ref()),
+        ("prompt", prompt.unwrap_or_default()),
+    ] {
+        if let Some(character) = value.chars().find(|c| c.is_control()) {
+            return Err(Error::ControlCharacter {
+                field,
+                code: u32::from(character),
+            });
         }
     }
+    Ok(absolute)
 }
 
 /// Create a virtualenv.
 pub fn create_venv(
     location: &Path,
     interpreter: Interpreter,
-    prompt: Prompt,
+    prompt: Option<String>,
     system_site_packages: bool,
     on_existing: OnExisting,
     relocatable: bool,
