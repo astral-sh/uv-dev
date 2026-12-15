@@ -5837,7 +5837,6 @@ version = "0.0.107"
 dependencies = [
  "anyhow",
  "astral_async_zip",
- "clap",
  "codspeed-criterion-compat",
  "fastrand",
  "flate2",
