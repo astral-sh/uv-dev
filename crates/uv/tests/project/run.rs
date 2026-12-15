@@ -14,7 +14,8 @@ use uv_static::EnvVars;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-use uv_test::{TestContext, copy_dir_ignore, packse::PackseServer, uv_snapshot};
+use uv_test::packse::{PackseServer, WheelBuilder};
+use uv_test::{TestContext, copy_dir_ignore, uv_snapshot};
 
 #[test]
 fn run_with_python_version() -> Result<()> {
@@ -5853,6 +5854,43 @@ fn exit_status_signal() -> Result<()> {
     "})?;
     let status = context.run().arg(script.path()).status()?;
     assert_eq!(status.code().expect("a status code"), 139);
+    Ok(())
+}
+
+/// Cached environments with identical wheels can have different direct requirements.
+#[test]
+fn run_with_requested_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let version = "1.0.0".parse()?;
+    let (filename, wheel) = WheelBuilder::new(&"parent".parse()?, &version)
+        .requires(&["child".parse()?])
+        .build();
+    context.temp_dir.child(filename).write_binary(&wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"child".parse()?, &version).build();
+    context.temp_dir.child(filename).write_binary(&wheel)?;
+
+    let script = indoc! {r#"
+        from importlib.metadata import distribution
+        for name in ("parent", "child"):
+            if distribution(name).read_text("REQUESTED") is not None:
+                print(name)
+    "#};
+    uv_snapshot!(context.filters(), context.run()
+        .args(["--quiet", "--no-project", "--no-index", "--find-links", ".", "--with", "parent"])
+        .args(["python", "-c", script]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    parent
+    ");
+
+    uv_snapshot!(context.filters(), context.run()
+        .args(["--quiet", "--no-project", "--no-index", "--find-links", ".", "--with", "parent,child"])
+        .args(["python", "-c", script]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    parent
+    child
+    ");
     Ok(())
 }
 

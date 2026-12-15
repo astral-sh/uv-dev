@@ -17,8 +17,9 @@ use uv_cache_info::CacheInfo;
 use uv_cache_key::{cache_digest, hash_digest};
 use uv_client::BaseClientBuilder;
 use uv_distribution_types::{
-    BuiltDist, Dist, Identifier, Node, Resolution, ResolvedDist, SourceDist,
+    BuiltDist, Dist, Identifier, Name, Node, Resolution, ResolvedDist, SourceDist,
 };
+use uv_installer::RequestedPackages;
 use uv_preview::Preview;
 use uv_python_interpreter::{Interpreter, PythonEnvironment, canonicalize_executable};
 use uv_settings::MalwareCheckSettings;
@@ -40,6 +41,7 @@ struct CachedEnvironmentDist {
     dist: ResolvedDist,
     hashes: uv_pypi_types::HashDigests,
     cache_info: Option<CacheInfo>,
+    requested: bool,
 }
 
 fn cached_environment_resolution_hash(
@@ -191,6 +193,8 @@ impl CachedEnvironment {
     ) -> Result<Self, EnvironmentError> {
         // Hash the resolution by hashing the generated lockfile.
         let resolution_hash = {
+            // The same distributions can be installed with different `REQUESTED` markers.
+            let requested = RequestedPackages::from_resolution(resolution, installer_metadata);
             let mut distributions = resolution
                 .graph()
                 .node_weights()
@@ -201,6 +205,7 @@ impl CachedEnvironment {
                 .map(|(dist, hashes)| {
                     Ok(CachedEnvironmentDist {
                         dist: dist.clone(),
+                        requested: requested.contains(dist.name()),
                         hashes: hashes.clone(),
                         cache_info: Self::cache_info(dist).map_err(EnvironmentError::from)?,
                     })

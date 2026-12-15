@@ -904,7 +904,16 @@ fn write_file_recorded(
     Ok(())
 }
 
-/// Adds `INSTALLER`, `REQUESTED` and `direct_url.json` to the .dist-info dir
+/// Remove all entries referring to this distribution's marker, including absolute paths.
+fn remove_requested_entries(record: &mut Vec<RecordEntry>, site_packages: &Path, relative: &Path) {
+    record.retain(|entry| {
+        !entry.path.ends_with("REQUESTED")
+            || uv_fs::normalize_path(site_packages.join(&entry.path))
+                != uv_fs::normalize_path(site_packages.join(relative))
+    });
+}
+
+/// Write installer metadata to the wheel's `.dist-info` directory and update its `RECORD` entries.
 pub(crate) fn write_installer_metadata<Cache: serde::Serialize, Build: serde::Serialize>(
     site_packages: &Path,
     dist_info_prefix: &str,
@@ -916,8 +925,15 @@ pub(crate) fn write_installer_metadata<Cache: serde::Serialize, Build: serde::Se
     record: &mut Vec<RecordEntry>,
 ) -> Result<(), Error> {
     let dist_info_dir = PathBuf::from(format!("{dist_info_prefix}.dist-info"));
+    // A marker can come from the wheel or an earlier installation into the same directory.
+    let relative = dist_info_dir.join("REQUESTED");
+    remove_requested_entries(record, site_packages, &relative);
     if requested {
-        write_file_recorded(site_packages, &dist_info_dir.join("REQUESTED"), "", record)?;
+        write_file_recorded(site_packages, &relative, "", record)?;
+    } else if let Err(err) = fs::remove_file(site_packages.join(relative))
+        && err.kind() != io::ErrorKind::NotFound
+    {
+        return Err(err.into());
     }
     if let Some(direct_url) = direct_url {
         write_file_recorded(
@@ -1245,6 +1261,7 @@ mod test {
     use anyhow::Result;
     use assert_fs::prelude::*;
     use indoc::{formatdoc, indoc};
+    use test_case::test_case;
 
     use super::{
         Error, RecordEntry, Script, WheelFile, find_script_encoding, format_shebang,
@@ -1554,6 +1571,35 @@ mod test {
         let script_path = get_script_executable(&dot_python_exe, false);
         assert_eq!(script_path, dot_python_exe.to_path_buf());
 
+        Ok(())
+    }
+
+    #[test_case(true, "foo-1.dist-info/REQUESTED,,7\n"; "direct with bundled marker")]
+    #[test_case(false, "foo-1.dist-info/REQUESTED,,7\n"; "transitive with bundled marker")]
+    #[test_case(false, ""; "transitive with stale marker")]
+    fn existing_requested_marker(requested: bool, wheel_record: &str) -> Result<()> {
+        let temp_dir = assert_fs::TempDir::new()?;
+        let marker = temp_dir.child("foo-1.dist-info/REQUESTED");
+        marker.write_str("present")?;
+        let mut record = read_record(wheel_record.as_bytes())?;
+        write_installer_metadata::<(), ()>(
+            temp_dir.path(),
+            "foo-1",
+            requested,
+            None,
+            None,
+            None,
+            None,
+            &mut record,
+        )?;
+        if requested {
+            assert_eq!(fs_err::read_to_string(&marker)?, "");
+            assert_eq!(record.len(), 1);
+            assert_eq!(record[0].size, Some(0));
+        } else {
+            assert!(!marker.exists());
+            assert!(record.is_empty());
+        }
         Ok(())
     }
 
