@@ -365,7 +365,11 @@ pub async fn pip_install(
                     }
                 }
 
-                let updates = satisfied.requested_updates(site_packages, installer_metadata)?;
+                let updates = satisfied.requested_updates(
+                    site_packages,
+                    modifications,
+                    installer_metadata,
+                )?;
                 let changelog = match uv_install_operations::finish_satisfied(
                     requirements.len(),
                     start,
