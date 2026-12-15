@@ -1,0 +1,10 @@
+{
+  "outcome": "fixed",
+  "summary": "Targeted upgrades could reuse a pinned version from a conflicting dependency group when re-solving saved Python forks. The resolver now rejects preferences from incompatible conflict scopes while preserving reuse across Python and platform environments. The parent regression verifies that both groups keep their intended versions, and the export test checks that a conflicting extra cannot downgrade the base project.",
+  "validation": [
+    "15 focused debug-profile integration tests passed across `lock`, `lock_scenarios`, and `project`, including the lock-to-tree and lock-to-export round trips.",
+    "The original PyPI fixture retained `platformdirs` 4.15.1 for `main` and 4.3.6 for `compat-lowest` after the targeted upgrade.",
+    "`cargo fmt --all -- --check` and `git diff --check` passed."
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3458"
+}

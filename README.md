@@ -18,10 +18,10 @@ satisfies `main`'s lower bound, so the result does not show an unsatisfied requi
 show that upgrading the selected package drops the newer version allowed in `main` and makes
 both groups use the version pinned in `compat-lowest`.
 
-The verified release boundary is consistent with the saved-fork scheduling change in
-astral-sh/uv#21000. The reproduction does not establish whether the change allows a preference
-or a constraint to carry across forks, or otherwise explain the version choice. No existing
-item was found that tracks the same version-selection failure.
+The saved-fork scheduling change in astral-sh/uv#21000 exposes the bug by solving the pinned
+fork first. The root cause is version preference reuse across disjoint conflict scopes, not a
+dependency constraint leaking between forks. The same reuse can affect a fresh lock with
+conflicting extras, without relying on saved fork order or Python markers.
 
 ## Reproduction
 
@@ -83,11 +83,43 @@ Existing tests reviewed cover parts of the scenario, not the full sequence:
   snapshots Python-specific versions alongside unrelated conflicting extras and checks `--locked`,
   not a targeted upgrade.
 
-A regression test should run the fresh lock and targeted upgrade on one fixture, then verify that
-the version selected for each conflict scope is retained on both sides of Python 3.13.
+The parent test in astral-sh/uv-dev#3457 reproduces the sequence with a local package index and
+synthetic versions. Before the fix, it passed while expecting the downgrade. Changing the
+expectation to retain both versions failed at the targeted-upgrade snapshot: uv resolved four
+packages instead of five and reported the same `platformdirs` downgrade as the PyPI fixture.
+
+## Fix
+
+**Outcome: fixed.** A targeted upgrade drops the requested package's lockfile preferences but
+reuses saved resolution forks. In the failing run, the resolver first selected `platformdirs`
+4.3.6 under `compat-lowest` on Python 3.13+, then logged `Using preference platformdirs 4.3.6`
+while solving `main`, where `compat-lowest` was excluded. The single-preference path only checked
+the index, and the multiple-preference path ranked preferences by Python and platform markers
+without filtering incompatible conflict scopes.
+
+Candidate selection now filters out preferences whose conflict marker is disjoint from the
+active fork's conflict marker. It applies the same filter to single and multiple preferences,
+keeping fallback across Python or platform environments within compatible conflict scopes. The
+fix does not change scheduling or lockfile serialization.
+
+The parent test now reads the upgraded lock with `uv tree --frozen` and checks `main` on both
+sides of Python 3.13 and `compat-lowest` across the Python split. The existing
+`requirements_txt_simple_conflict_markers` export test covered a distinct manifestation in a
+fresh lock: the `cu124` fork's `idna` bound selected `anyio` 1.3.1, and the resolver reused that
+version in the base fork with neither extra active. The corrected export snapshot expects
+`anyio` 4.3.0 for the base project while retaining 1.3.1 when the constrained `cpu` extra is
+active.
+
+Validation: 15 focused debug-profile tests passed across `lock`, `lock_scenarios`, and `project`,
+including the upgraded-lock tree round trip, fresh-lock export round trip, standard package
+upgrades, and Python-only fork scheduling. The debug binary also retained both `platformdirs`
+versions on the original PyPI fixture, with the frozen tree reporting 4.15.1 for `main` and
+4.3.6 for `compat-lowest` on Python 3.13. `cargo fmt --all -- --check` and `git diff --check`
+passed.
 
 ## Related
 
+- astral-sh/uv-dev#3457 — Parent regression test for the targeted upgrade with conflicting groups and Python forks.
 - astral-sh/uv#22040 (open issue) — The same targeted-lock path can reorder existing Python/platform resolution markers without changing versions. Its follow-up examples also show equivalent marker rewrites, not the loss of a version from a conflicting group.
 - astral-sh/uv#21000 (merged pull request) — Extends Python-bound `fork-strategy` scheduling to initial states from both configured environments and saved lockfile markers. The 0.12.4 release notes confirm its inclusion. It originally fixed astral-sh/uv#20999, which concerned configured environments ignoring `fork-strategy`.
 - astral-sh/uv#23403 (closed, unmerged pull request) — Proposed preserving the saved fork processing order for astral-sh/uv#22040 while retaining sorting for configured environments. Its tests target marker order, not version selection across conflicting groups, so it is not an established fix for this report.
@@ -100,6 +132,9 @@ the version selected for each conflict scope is retained on both sides of Python
   initial environments. `crates/uv-resolver/src/resolver/mod.rs:391` sorts those initial forks by
   the lower Python bound; completed forks can contribute version preferences at
   `crates/uv-resolver/src/resolver/mod.rs:512`.
+- `crates/uv-resolve-operations/src/locked_requirements.rs:70` filters lockfile preferences for
+  targeted upgrades. `crates/uv-resolver/src/candidate_selector.rs:182` filters and ranks the
+  applicable preferences during resolution.
 - `changelogs/0.12.x.md:607` lists the scheduling change in uv 0.12.4 (August 13, 2026), after
   uv 0.12.3 (August 7, 2026).
 
@@ -115,3 +150,5 @@ in astral-sh/uv#23727 also involves a pin affecting an inactive scope, but conce
 yanked files; neither file for `platformdirs` 4.3.6 is yanked on PyPI. The report in
 astral-sh/uv#23410 and its fix, astral-sh/uv#23541, concern a dependency edge with an always-false
 marker, not a change in the selected version.
+
+Pull request: https://github.com/astral-sh/uv-dev/pull/3458
