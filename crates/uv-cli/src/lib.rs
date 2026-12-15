@@ -32,7 +32,7 @@ use uv_preview::{MaybePreviewFeature, PreviewFeature};
 use uv_pypi_types::VerbatimParsedUrl;
 use uv_python_types::{PythonPreference, PythonVersion};
 use uv_redacted::SafeUrl;
-use uv_settings::PythonInstallMirrors;
+use uv_settings::{PythonInstallMirrors, TlsCaStore};
 use uv_static::EnvVars;
 use uv_torch::TorchMode;
 use uv_warnings::warn_user_once;
@@ -206,33 +206,31 @@ pub struct GlobalArgs {
     )]
     pub color: Option<ColorChoice>,
 
-    /// Whether to load TLS certificates from the platform's native certificate store [env: UV_SYSTEM_CERTS=]
+    /// Load TLS certificates from the system store [env: UV_SYSTEM_CERTS=]
     ///
-    /// On macOS and Windows, uv uses the system's certificates by default. Use
-    /// `--no-system-certs` to disable them or `--bundled-certs` to also trust bundled roots.
-    ///
-    /// On Linux, uv uses bundled Mozilla root certificates by default. Use `--system-certs` to
-    /// trust system certificates for this invocation, or enable the `system-certs-default`
-    /// preview feature to use them by default.
+    /// Equivalent to `--tls-ca-stores system`. Use `--no-system-certs` to disable this store.
     #[arg(global = true, long, value_parser = clap::builder::BoolishValueParser::new(), overrides_with("no_system_certs"))]
     pub system_certs: bool,
 
     #[arg(global = true, long, overrides_with("system_certs"), hide = true)]
     pub no_system_certs: bool,
 
-    /// Trust bundled Mozilla root certificates [env: UV_BUNDLED_CERTS=]
+    /// Choose CA stores for TLS [env: UV_TLS_CA_STORES=]
     ///
-    /// On Linux, uv uses bundled roots by default unless you enable system certificates. On macOS
-    /// and Windows, uv uses only the system's certificates by default.
+    /// Separate stores with commas. Use `--tls-ca-stores system,webpki` to trust both.
+    /// The list replaces any stores selected by `UV_TLS_CA_STORES` or `UV_SYSTEM_CERTS`.
     ///
-    /// Use this option with `--system-certs` to trust both sources or with `--no-system-certs` to
-    /// trust only bundled roots. Use `--no-bundled-certs` to exclude bundled roots.
-    #[arg(global = true, long, overrides_with("no_bundled_certs"))]
-    pub bundled_certs: bool,
-
-    /// Exclude bundled Mozilla root certificates.
-    #[arg(global = true, long, overrides_with("bundled_certs"), hide = !cfg!(target_os = "linux"))]
-    pub no_bundled_certs: bool,
+    /// By default, uv uses `system` on macOS and Windows and `webpki` on other platforms.
+    /// The `system-certs-default` preview feature changes the Linux default to `system`.
+    /// Custom CA bundles override the selected stores.
+    #[arg(
+        global = true,
+        long,
+        value_enum,
+        value_delimiter = ',',
+        value_name = "STORES"
+    )]
+    pub tls_ca_stores: Option<Vec<TlsCaStore>>,
 
     /// Disable network access [env: UV_OFFLINE=]
     ///
@@ -7586,13 +7584,6 @@ mod tests {
     use test_case::test_case;
 
     use super::{AuthCommand, Cli, Commands};
-
-    #[test]
-    fn no_bundled_certs_visible_on_linux() {
-        let help = Cli::command().render_help().to_string();
-        let visible = help.contains("--no-bundled-certs");
-        assert_eq!(visible, cfg!(target_os = "linux"));
-    }
 
     #[test_case("login")]
     #[test_case("logout")]

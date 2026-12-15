@@ -452,8 +452,9 @@ impl Hinted for Error {
     fn hints(&self) -> Hints<'_> {
         if self.suggests_system_certs() {
             Hints::from(format!(
-                "Consider enabling use of system TLS certificates with the `{}` command-line flag",
-                "--system-certs".green()
+                "To use the system CA store, replace any `--no-system-certs` or `--tls-ca-stores` \
+                 flags with `{}`.",
+                "--tls-ca-stores system".green()
             ))
         } else {
             Hints::none()

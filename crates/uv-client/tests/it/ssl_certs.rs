@@ -281,7 +281,8 @@ impl TestClient {
             )
             .unwrap();
             assert_eq!(
-                rendered.contains("Consider enabling use of system TLS certificates"),
+                rendered.contains("To use the system CA store")
+                    && rendered.contains("--tls-ca-stores system"),
                 expected_hint,
                 "unexpected system certificate hint in {rendered:?} for {error:?}"
             );
@@ -354,7 +355,7 @@ impl TestClient {
     fn ssl_vars(&self) -> Vec<(&'static str, Option<&str>)> {
         let mut vars: Vec<(&'static str, Option<&str>)> = vec![
             (EnvVars::UV_SYSTEM_CERTS, None),
-            (EnvVars::UV_BUNDLED_CERTS, None),
+            (EnvVars::UV_TLS_CA_STORES, None),
             (EnvVars::SSL_CERT_FILE, None),
             (EnvVars::SSL_CERT_DIR, None),
             (EnvVars::SSL_CLIENT_CERT, None),
@@ -1001,13 +1002,18 @@ async fn test_empty_system_certs_hint() -> Result<()> {
         // The package installation advice depends on the test host's os-release file.
         assert!(
             hint.ends_with(
-                "To trust bundled Mozilla roots, use `--bundled-certs` or set `UV_BUNDLED_CERTS=1`."
+                "To trust bundled Mozilla roots, remove any `--system-certs` or \
+                 `--tls-ca-stores` flags, then use `--tls-ca-stores webpki` or set \
+                 `UV_TLS_CA_STORES=webpki`."
             ),
             "missing the bundled certificate alternative in {hint:?}"
         );
 
-        // The suggested opt-in must work even if the native store has no roots.
-        builder.with_bundled_certs(true).build()?;
+        // `--tls-ca-stores webpki` must work without a system CA store.
+        builder
+            .with_system_certs(false)
+            .with_bundled_certs(true)
+            .build()?;
         Ok(())
     })
     .await

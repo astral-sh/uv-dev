@@ -281,7 +281,7 @@ pub struct GlobalOptions {
     /// `system-certs-default` preview feature. Other platforms default to bundled Mozilla roots.
     ///
     /// By default, setting this option to `false` enables bundled roots. With the
-    /// `explicit-bundled-certs` preview feature, set `UV_BUNDLED_CERTS=1` to enable them.
+    /// `explicit-bundled-certs` preview feature, use `UV_TLS_CA_STORES=webpki` for bundled roots.
     #[option(
         default = "true (macOS and Windows) or false (other platforms)",
         value_type = "bool",

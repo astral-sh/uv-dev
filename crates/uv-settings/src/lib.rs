@@ -873,6 +873,16 @@ impl EnvFlag {
     }
 }
 
+/// A CA store used to verify TLS certificates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum TlsCaStore {
+    /// The operating system's certificate store.
+    System,
+    /// The Mozilla root certificates bundled with uv (alias `mozilla`).
+    #[value(name = "webpki", alias = "mozilla")]
+    WebPki,
+}
+
 /// Options loaded from environment variables.
 ///
 /// This is currently a subset of all respected environment variables, most are parsed via Clap at
@@ -913,7 +923,7 @@ pub struct EnvironmentOptions {
     pub managed_python: EnvFlag,
     pub no_managed_python: EnvFlag,
     pub system_certs: EnvFlag,
-    pub bundled_certs: EnvFlag,
+    pub tls_ca_stores: Option<Vec<TlsCaStore>>,
     pub preview: EnvFlag,
     pub isolated: EnvFlag,
     pub no_progress: EnvFlag,
@@ -1062,7 +1072,7 @@ impl EnvironmentOptions {
             managed_python: EnvFlag::new(EnvVars::UV_MANAGED_PYTHON)?,
             no_managed_python: EnvFlag::new(EnvVars::UV_NO_MANAGED_PYTHON)?,
             system_certs: EnvFlag::new(EnvVars::UV_SYSTEM_CERTS)?,
-            bundled_certs: EnvFlag::new(EnvVars::UV_BUNDLED_CERTS)?,
+            tls_ca_stores: parse_tls_ca_stores()?,
             preview: EnvFlag::new(EnvVars::UV_PREVIEW)?,
             isolated: EnvFlag::new(EnvVars::UV_ISOLATED)?,
             no_progress: EnvFlag::new(EnvVars::UV_NO_PROGRESS)?,
@@ -1149,6 +1159,27 @@ fn parse_string_environment_variable(name: &'static str) -> Result<Option<String
             )),
         },
     }
+}
+
+/// Resolve `UV_TLS_CA_STORES` separately from CLI arguments so that `--system-certs` and
+/// `--no-system-certs` can override it.
+fn parse_tls_ca_stores() -> Result<Option<Vec<TlsCaStore>>, Error> {
+    let Some(value) = parse_string_environment_variable(EnvVars::UV_TLS_CA_STORES)? else {
+        return Ok(None);
+    };
+    let stores = value
+        .split(',')
+        .map(|store| {
+            TlsCaStore::from_str(store, false).map_err(|_| InvalidEnvironmentVariable {
+                name: EnvVars::UV_TLS_CA_STORES.to_string(),
+                value: value.clone(),
+                err: format!(
+                    "unknown CA store `{store}`, expected `system` or `webpki` (alias `mozilla`)"
+                ),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Some(stores))
 }
 
 /// Parse an environment variable containing a whitespace-delimited list of names.

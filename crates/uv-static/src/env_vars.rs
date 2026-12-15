@@ -162,14 +162,12 @@ impl EnvVars {
     #[attr_added_in("0.11.0")]
     pub const UV_SYSTEM_CERTS: &'static str = "UV_SYSTEM_CERTS";
 
-    /// Equivalent to the `--bundled-certs` command-line argument. Set to `1` to trust bundled
-    /// Mozilla roots, even when system certificates are enabled. Set to `0` to exclude them.
-    /// On Linux, uv uses bundled roots by default unless you enable system certificates.
-    /// With the `explicit-bundled-certs` preview feature, disabling system certificates
-    /// no longer enables bundled roots.
-    /// Custom certificates override both sources.
+    /// Equivalent to the `--tls-ca-stores` command-line argument. Set to `system` to use the
+    /// system store or `webpki` (alias `mozilla`) to use the bundled Mozilla roots. Use a
+    /// comma-separated list such as `system,webpki` to trust both. This selection takes
+    /// precedence over `UV_SYSTEM_CERTS`. Custom CA bundles override the selected stores.
     #[attr_added_in("next release")]
-    pub const UV_BUNDLED_CERTS: &'static str = "UV_BUNDLED_CERTS";
+    pub const UV_TLS_CA_STORES: &'static str = "UV_TLS_CA_STORES";
 
     /// Equivalent to the `--index-strategy` command-line argument.
     ///
