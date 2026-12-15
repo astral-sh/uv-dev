@@ -13,7 +13,7 @@ use std::sync::atomic::Ordering;
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::error::{ContextKind, ContextValue};
-use clap::{CommandFactory, Error, Parser};
+use clap::{CommandFactory, Error};
 use futures::FutureExt;
 use owo_colors::OwoColorize;
 use tokio::task::spawn_blocking;
@@ -3116,7 +3116,7 @@ where
 
     // `std::env::args` is not `Send` so we parse before passing to our runtime
     // https://github.com/rust-lang/rust/pull/48005
-    let cli = match Cli::try_parse_from(args) {
+    let cli = match Cli::try_parse_with_env(args) {
         Ok(cli) => cli,
         Err(mut err) => {
             suggest_subcommand(&mut err);

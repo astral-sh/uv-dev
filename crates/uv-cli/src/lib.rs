@@ -40,6 +40,7 @@ use uv_warnings::warn_user_once;
 pub mod comma;
 pub mod compat;
 pub mod options;
+mod parse;
 pub mod settings;
 pub mod version;
 

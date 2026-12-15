@@ -8,7 +8,6 @@ extern crate uv_performance_memory_allocator;
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 
-use clap::Parser;
 use criterion::{Criterion, criterion_group, criterion_main, measurement::WallTime};
 
 use uv::GlobalInitialization;
@@ -367,7 +366,8 @@ fn run_python_version_cli(workspace_dir: &str, cache_dir: &str, offline: bool) -
     }
     args.extend(["python", "-c", "pass"]);
 
-    Cli::try_parse_from(args).expect("Failed to parse synthetic workspace run benchmark arguments")
+    Cli::try_parse_with_env(args)
+        .expect("Failed to parse synthetic workspace run benchmark arguments")
 }
 
 fn run_cli(

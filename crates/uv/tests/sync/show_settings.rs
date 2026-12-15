@@ -4383,7 +4383,8 @@ fn preview_precedence() -> anyhow::Result<()> {
         &disabled,
         show_settings()
             .arg("--no-preview")
-            .env(EnvVars::UV_PREVIEW, "1"),
+            .env(EnvVars::UV_PREVIEW, "1")
+            .env(EnvVars::UV_PREVIEW_FEATURES, "pylock,,audit"),
         @""
     );
 
@@ -5017,6 +5018,22 @@ fn offline_env_false_overrides_config() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// An alias for the opposite flag also overrides a Clap environment default.
+#[test]
+fn no_compile_overrides_invalid_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.sync());
+    command.args(["--no-compile", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command.env(EnvVars::UV_COMPILE_BYTECODE, "invalid")
+        )
+    );
+}
+
 #[test]
 fn http_timeout_overrides_invalid_fallbacks() {
     let context = uv_test::test_context_with_versions!(&[]);
@@ -5066,6 +5083,71 @@ fn global_flags_override_invalid_env() {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Failed to parse environment variable `UV_OFFLINE` with invalid value `invalid`: expected a boolish value
+    ");
+}
+
+/// Clap rejects an empty path even when a different command level specifies the project.
+#[test]
+fn project_overrides_empty_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.command());
+    command.args(["cache", "dir", "--project", ".", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(context.filters(), command.env(EnvVars::UV_PROJECT, ""))
+    );
+}
+
+/// Clap considers global environment defaults at each level before propagating the CLI value.
+#[test]
+fn python_preference_overrides_invalid_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings"])
+            .env(EnvVars::UV_PYTHON_PREFERENCE, "system")
+    );
+
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            add_shared_args(context.command())
+                .args([
+                    "--python-preference",
+                    "system",
+                    "cache",
+                    "dir",
+                    "--show-settings"
+                ])
+                .env(EnvVars::UV_PYTHON_PREFERENCE, "invalid")
+        )
+    );
+
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            add_shared_args(context.command())
+                .args([
+                    "cache",
+                    "dir",
+                    "--python-preference=system",
+                    "--show-settings"
+                ])
+                .env(EnvVars::UV_PYTHON_PREFERENCE, "invalid")
+        )
+    );
+
+    uv_snapshot!(context.filters(), context.command().args(["cache", "dir"]).env(EnvVars::UV_PYTHON_PREFERENCE, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: invalid value 'invalid' for '--python-preference <PYTHON_PREFERENCE>'
+      [possible values: only-managed, managed, system, only-system]
+
+    For more information, try '--help'.
     ");
 }
 
