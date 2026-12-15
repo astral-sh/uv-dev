@@ -2201,16 +2201,16 @@ fn tool_upgrade_lock_requested_metadata() -> Result<()> {
         .with_tool_dirs()
         .with_env(EnvVars::UV_PREVIEW_FEATURES, "tool-install-locks")
         .with_env(EnvVars::UV_OFFLINE, "1");
+
     context
         .tool_install()
         .args(["simple-launcher", "--no-index", "--find-links"])
         .arg(context.workspace_root.join("test/links"))
         .assert()
         .success();
-    let site_packages = site_packages_path(
-        &context.temp_dir.join("tools/simple-launcher"),
-        "python3.12",
-    );
+
+    let tool = context.temp_dir.child("tools/simple-launcher");
+    let site_packages = site_packages_path(&tool, "python3.12");
     let marker = site_packages.join("simple_launcher-0.1.0.dist-info/REQUESTED");
     fs_err::remove_file(&marker)?;
 
@@ -2219,7 +2219,9 @@ fn tool_upgrade_lock_requested_metadata() -> Result<()> {
     ----- stderr -----
     Nothing to upgrade
     ");
+
     assert!(marker.is_file());
+
     Ok(())
 }
 

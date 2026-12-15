@@ -2444,15 +2444,17 @@ fn tool_install_from() {
 fn tool_install_requested_metadata() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_tool_dirs();
     let context = with_python_version_tool(context)?;
-    let site_packages =
-        site_packages_path(&context.temp_dir.join("tools/show-python"), "python3.12");
-    let marker = site_packages.join("show_python-1.0.0.dist-info/REQUESTED");
 
     context.tool_install().arg("show-python").assert().success();
+
+    let tool = context.temp_dir.child("tools/show-python");
+    let site_packages = site_packages_path(&tool, "python3.12");
+    let marker = site_packages.join("show_python-1.0.0.dist-info/REQUESTED");
     fs_err::remove_file(&marker)?;
 
     context.tool_install().arg("show-python").assert().success();
     assert!(marker.is_file());
+
     Ok(())
 }
 
@@ -5942,25 +5944,25 @@ fn tool_install_locks_are_preview() {
 /// Adding or dropping `--with` can change the direct requirements without changing any wheels.
 #[test]
 fn tool_install_lock_requested_metadata() -> Result<()> {
+    let index = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.demo.versions."1.0.0"]
+        entry_points = ["demo"]
+        requires = ["child"]
+
+        [packages.child.versions."1.0.0"]
+    "#})?;
     let context = uv_test::test_context!("3.12")
         .with_tool_dirs()
         .with_env(EnvVars::UV_PREVIEW_FEATURES, "tool-install-locks")
-        .with_env(EnvVars::UV_OFFLINE, "1")
-        .with_env(EnvVars::UV_FIND_LINKS, "wheels");
-    let wheels = context.temp_dir.child("wheels");
-    let version = "1.0.0".parse()?;
-    let (filename, wheel) = WheelBuilder::new(&"demo".parse()?, &version)
-        .entry_points(&["demo".to_string()])
-        .requires(&["child".parse()?])
-        .build();
-    wheels.child(filename).write_binary(&wheel)?;
-    let (filename, wheel) = WheelBuilder::new(&"child".parse()?, &version).build();
-    wheels.child(filename).write_binary(&wheel)?;
+        .with_env(EnvVars::UV_DEFAULT_INDEX, index.index_url());
 
     context.tool_install().arg("demo").assert().success();
-    let site_packages = site_packages_path(&context.temp_dir.join("tools/demo"), "python3.12");
+
+    let tool = context.temp_dir.child("tools/demo");
+    let site_packages = site_packages_path(&tool, "python3.12");
     let child = site_packages.join("child-1.0.0.dist-info");
     let marker = child.join("REQUESTED");
+
     assert!(child.is_dir());
     assert!(!marker.exists());
 
@@ -5974,6 +5976,7 @@ fn tool_install_lock_requested_metadata() -> Result<()> {
     context.tool_install().arg("demo").assert().success();
     assert!(child.is_dir());
     assert!(!marker.exists());
+
     Ok(())
 }
 

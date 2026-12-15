@@ -1698,6 +1698,7 @@ mod test {
         let record = dist_info.child("RECORD");
         let contents = "/usr/bin/foo,,\nfoo-1.dist-info/RECORD,,\n";
         record.write_str(contents)?;
+
         let original = temp_dir.child("original");
         fs_err::hard_link(&record, &original)?;
 
@@ -1705,14 +1706,18 @@ mod test {
             prepare_requested_update(dist_info.path(), true)?.context("missing promotion")?;
         assert_eq!(fs_err::read_to_string(&record)?, contents);
         assert!(!dist_info.child("REQUESTED").exists());
+
         update.apply()?;
         assert_eq!(fs_err::read_to_string(&original)?, contents);
         assert!(dist_info.child("REQUESTED").is_file());
+
         prepare_requested_update(dist_info.path(), false)?
             .context("missing demotion")?
             .apply()?;
+
         assert_eq!(fs_err::read_to_string(&record)?, contents);
         assert!(!dist_info.child("REQUESTED").exists());
+
         Ok(())
     }
 
@@ -1728,13 +1733,16 @@ mod test {
             foo-1.dist-info/RECORD,,
             foo/REQUESTED,,
         ", dist_info.display()})?;
+
         prepare_requested_update(dist_info.path(), false)?
             .context("missing demotion")?
             .apply()?;
+
         assert_eq!(
             fs_err::read_to_string(&record)?,
             "foo-1.dist-info/RECORD,,\nfoo/REQUESTED,,\n"
         );
+
         Ok(())
     }
 
@@ -1746,11 +1754,14 @@ mod test {
         let dist_info = temp_dir.child("lib/foo-1.dist-info");
         let marker = dist_info.child("REQUESTED");
         marker.touch()?;
+
         let alias = temp_dir.child("lib64");
         alias.symlink_to_dir(temp_dir.child("lib"))?;
+
         let other = temp_dir.child("other/foo-1.dist-info");
         other.create_dir_all()?;
         fs_err::hard_link(&marker, other.child("REQUESTED"))?;
+
         let record = dist_info.child("RECORD");
         record.write_str(&formatdoc! {"
             {}/foo-1.dist-info/REQUESTED,,
@@ -1761,11 +1772,13 @@ mod test {
         prepare_requested_update(dist_info.path(), false)?
             .context("missing demotion")?
             .apply()?;
+
         assert!(!marker.exists());
         assert_eq!(
             fs_err::read_to_string(&record)?,
             "../other/foo-1.dist-info/REQUESTED,,\nfoo-1.dist-info/RECORD,,\n"
         );
+
         Ok(())
     }
 
@@ -1781,9 +1794,11 @@ mod test {
         let update =
             prepare_requested_update(dist_info.path(), true)?.context("missing promotion")?;
         dist_info.child("REQUESTED").create_dir_all()?;
+
         assert!(update.apply().is_err());
         assert_eq!(fs_err::read_to_string(&record)?, contents);
         assert_eq!(fs_err::read_dir(dist_info.path())?.count(), 2);
+
         Ok(())
     }
 
@@ -1807,9 +1822,11 @@ mod test {
         let update = prepare_requested_update(dist_info.path(), requested)?
             .context("missing marker update")?;
         fs_err::remove_file(&update.record)?;
+
         assert!(update.apply().is_err());
         assert_eq!(marker.exists(), !requested);
         assert_eq!(fs_err::read_to_string(&record)?, contents);
+
         Ok(())
     }
 
@@ -1821,6 +1838,7 @@ mod test {
         let marker = temp_dir.child("foo-1.dist-info/REQUESTED");
         marker.write_str("present")?;
         let mut record = read_record(wheel_record.as_bytes())?;
+
         write_installer_metadata::<(), ()>(
             temp_dir.path(),
             "foo-1",
@@ -1831,6 +1849,7 @@ mod test {
             None,
             &mut record,
         )?;
+
         if requested {
             assert_eq!(fs_err::read_to_string(&marker)?, "");
             assert_eq!(record.len(), 1);
@@ -1839,6 +1858,7 @@ mod test {
             assert!(!marker.exists());
             assert!(record.is_empty());
         }
+
         Ok(())
     }
 

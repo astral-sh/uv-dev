@@ -12697,251 +12697,228 @@ fn resolve_derivation_chain() -> Result<()> {
     Ok(())
 }
 
-/// A transitive dependency gets `REQUESTED` only if an active requirement also names it directly.
+/// An inactive requirement on `idna` leaves it transitive, even though `anyio` installs it.
 #[test]
-fn requested_metadata() -> Result<()> {
-    let context = uv_test::test_context!("3.12");
-    let version = "1.0.0".parse()?;
-    let (filename, wheel) = WheelBuilder::new(&"parent".parse()?, &version)
-        .requires(&["child".parse()?, "shared".parse()?])
-        .build();
-    fs::write(context.temp_dir.join(filename), wheel)?;
-    let (filename, wheel) = WheelBuilder::new(&"child".parse()?, &version).build();
-    fs::write(context.temp_dir.join(filename), wheel)?;
-    let (filename, wheel) = WheelBuilder::new(&"shared".parse()?, &version).build();
-    fs::write(context.temp_dir.join(filename), wheel)?;
+fn requested_metadata() {
+    let index = PackseServer::new("indexes/default.toml");
+    let context =
+        uv_test::test_context!("3.12").with_env(EnvVars::UV_DEFAULT_INDEX, index.index_url());
 
     uv_snapshot!(context.filters(), context.pip_install()
-        .args(["--no-index", "--find-links", "."])
-        .args(["parent", "shared", "child; python_version < '3'"]), @"
+        .args(["anyio==3.0.0", "sniffio", "idna; python_version < '3'"]), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 3 packages in [TIME]
     Prepared 3 packages in [TIME]
     Installed 3 packages in [TIME]
-     + child==1.0.0
-     + parent==1.0.0
-     + shared==1.0.0
+     + anyio==3.0.0
+     + idna==3.6
+     + sniffio==1.3.1
     ");
 
     let site_packages = context.site_packages();
-    assert!(
-        site_packages
-            .join("parent-1.0.0.dist-info/REQUESTED")
-            .is_file()
-    );
-    assert!(
-        site_packages
-            .join("shared-1.0.0.dist-info/REQUESTED")
-            .is_file()
-    );
-    let child = site_packages.join("child-1.0.0.dist-info");
-    let marker = child.join("REQUESTED");
-    let record = child.join("RECORD");
-    let original = context.read(&record);
-    assert!(child.join("INSTALLER").is_file());
-    assert!(!marker.exists());
-    assert!(!original.contains("/REQUESTED,"));
+    let anyio = site_packages.join("anyio-3.0.0.dist-info");
+    let sniffio = site_packages.join("sniffio-1.3.1.dist-info");
+    let idna = site_packages.join("idna-3.6.dist-info");
 
-    // Even when all requirements are satisfied, the marker still excludes `child`.
+    assert!(anyio.join("REQUESTED").is_file());
+    assert!(sniffio.join("REQUESTED").is_file());
+    assert!(idna.join("INSTALLER").is_file());
+    assert!(!idna.join("REQUESTED").exists());
+    assert!(!context.read(idna.join("RECORD")).contains("/REQUESTED,"));
+}
+
+/// A direct requirement can already be installed as a transitive dependency.
+#[test]
+fn requested_metadata_already_installed() {
+    let index = PackseServer::new("indexes/default.toml");
+    let context =
+        uv_test::test_context!("3.12").with_env(EnvVars::UV_DEFAULT_INDEX, index.index_url());
+
+    context.pip_install().arg("anyio==3.0.0").assert().success();
+
+    let idna = context.site_packages().join("idna-3.6.dist-info");
+    let marker = idna.join("REQUESTED");
+    let record = idna.join("RECORD");
+    let original = context.read(&record);
+    assert!(!marker.exists());
+
+    // We still evaluate environment markers when we skip resolution.
     context
         .pip_install()
-        .args(["--no-index", "parent", "child; python_version < '3'"])
+        .args(["--no-index", "anyio", "idna; python_version < '3'"])
         .assert()
         .success();
     assert!(!marker.exists());
 
     context
         .pip_install()
-        .args(["--no-index", "child"])
+        .arg("idna")
         .env(EnvVars::UV_NO_INSTALLER_METADATA, "1")
         .assert()
         .success();
     assert!(!marker.exists());
 
     uv_snapshot!(context.filters(), context.pip_install()
-        .args(["--no-index", "--check", "child"]), @"
+        .args(["--no-index", "--check", "idna"]), @"
     exit_code: 1 (failure)
     ----- stderr -----
     Would update installer metadata
     ");
+
     assert!(!marker.exists());
     assert_eq!(context.read(&record), original);
 
-    uv_snapshot!(context.filters(), context.pip_install()
-        .args(["--no-index", "child"]), @"
+    uv_snapshot!(context.filters(), context.pip_install().args(["--no-index", "idna"]), @"
     exit_code: 0 (success)
     ----- stderr -----
     Checked 1 package in [TIME]
     ");
-    assert!(marker.is_file());
+
     let promoted = context.read(&record);
-    assert_eq!(
-        promoted.matches("child-1.0.0.dist-info/REQUESTED,").count(),
-        1
-    );
-    Ok(())
+    assert!(marker.is_file());
+    assert_eq!(promoted.matches("idna-3.6.dist-info/REQUESTED,").count(), 1);
 }
 
-/// Requesting `child` alongside a new package promotes it even as `parent` becomes transitive.
+/// Installing `a` and `c` promotes `c` and preserves the earlier request for `b`.
 #[test]
-fn mixed_requested_metadata() -> Result<()> {
-    let context = uv_test::test_context!("3.12");
-    let version = "1.0.0".parse()?;
-    let (filename, wheel) = WheelBuilder::new(&"parent".parse()?, &version)
-        .requires(&["child".parse()?])
-        .build();
-    fs::write(context.temp_dir.join(filename), wheel)?;
-    let (filename, wheel) = WheelBuilder::new(&"child".parse()?, &version).build();
-    fs::write(context.temp_dir.join(filename), wheel)?;
-    let (filename, wheel) = WheelBuilder::new(&"other".parse()?, &version)
-        .requires(&["parent".parse()?])
-        .build();
-    fs::write(context.temp_dir.join(filename), wheel)?;
+fn requested_metadata_with_new_package() -> Result<()> {
+    let index = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.a.versions."1.0.0"]
+        requires = ["b"]
 
-    context
-        .pip_install()
-        .args(["--no-index", "--find-links", ".", "parent"])
-        .assert()
-        .success();
+        [packages.b.versions."1.0.0"]
+        requires = ["c"]
+
+        [packages.c.versions."1.0.0"]
+    "#})?;
+    let context =
+        uv_test::test_context!("3.12").with_env(EnvVars::UV_DEFAULT_INDEX, index.index_url());
+
+    context.pip_install().arg("b").assert().success();
+
     let site_packages = context.site_packages();
-    let child = site_packages.join("child-1.0.0.dist-info/REQUESTED");
-    let parent = site_packages.join("parent-1.0.0.dist-info/REQUESTED");
-    assert!(!child.exists());
-    assert!(parent.is_file());
+    let b = site_packages.join("b-1.0.0.dist-info/REQUESTED");
+    let c = site_packages.join("c-1.0.0.dist-info/REQUESTED");
 
-    uv_snapshot!(context.filters(), context.pip_install()
-        .args(["--no-index", "--find-links", ".", "child", "other"]), @"
+    assert!(b.is_file());
+    assert!(!c.exists());
+
+    uv_snapshot!(context.filters(), context.pip_install().args(["a", "c"]), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 3 packages in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
-     + other==1.0.0
+     + a==1.0.0
     ");
-    assert!(child.is_file());
-    assert!(parent.is_file());
+
+    assert!(b.is_file());
+    assert!(c.is_file());
+
     Ok(())
 }
 
-/// An exact sync can change which packages are direct requirements without reinstalling them.
+/// `pip sync` can promote a dependency that `pip install --exact` later demotes.
 #[test]
 fn exact_requested_metadata() -> Result<()> {
-    let context = uv_test::test_context!("3.12");
-    let version = "1.0.0".parse()?;
-    let (filename, wheel) = WheelBuilder::new(&"parent".parse()?, &version)
-        .requires(&["child".parse()?])
-        .build();
-    fs::write(context.temp_dir.join(filename), wheel)?;
-    let (filename, wheel) = WheelBuilder::new(&"child".parse()?, &version).build();
-    fs::write(context.temp_dir.join(filename), wheel)?;
-    context
-        .temp_dir
-        .child("requirements.txt")
-        .write_str("parent\nchild\n")?;
+    let index = PackseServer::new("indexes/default.toml");
+    let context =
+        uv_test::test_context!("3.12").with_env(EnvVars::UV_DEFAULT_INDEX, index.index_url());
 
-    context
-        .pip_install()
-        .args(["--no-index", "--find-links", ".", "parent"])
-        .assert()
-        .success();
-    let child = context.site_packages().join("child-1.0.0.dist-info");
-    let marker = child.join("REQUESTED");
-    let record = child.join("RECORD");
+    context.pip_install().arg("cffi").assert().success();
+
+    let pycparser = context.site_packages().join("pycparser-2.21.dist-info");
+    let marker = pycparser.join("REQUESTED");
+    let record = pycparser.join("RECORD");
     let original = context.read(&record);
     assert!(!marker.exists());
 
-    // Disabling installer metadata also skips changes to already installed packages.
+    let requirements_txt = context.temp_dir.child("requirements.txt");
+    requirements_txt.write_str("cffi\npycparser\n")?;
+
     context
         .pip_sync()
-        .args(["--no-index", "--find-links", ".", "requirements.txt"])
+        .arg("requirements.txt")
         .env(EnvVars::UV_NO_INSTALLER_METADATA, "1")
         .assert()
         .success();
     assert!(!marker.exists());
 
-    uv_snapshot!(context.filters(), context.pip_sync()
-        .args(["--no-index", "--find-links", ".", "requirements.txt", "--check"]), @"
+    uv_snapshot!(context.filters(), context.pip_sync().args(["--check", "requirements.txt"]), @"
     exit_code: 1 (failure)
     ----- stderr -----
     Resolved 2 packages in [TIME]
     Would update installer metadata
     ");
+
     assert!(!marker.exists());
     assert_eq!(context.read(&record), original);
 
-    uv_snapshot!(context.filters(), context.pip_sync()
-        .args(["--no-index", "--find-links", ".", "requirements.txt"]), @"
+    uv_snapshot!(context.filters(), context.pip_sync().arg("requirements.txt"), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 2 packages in [TIME]
     Checked 2 packages in [TIME]
     ");
-    assert!(marker.is_file());
-    let promoted = context.read(&record);
-    assert_eq!(
-        promoted.matches("child-1.0.0.dist-info/REQUESTED,").count(),
-        1
-    );
 
-    // Only the parent is requested now, but both packages are still required.
-    uv_snapshot!(context.filters(), context.pip_install()
-        .args(["--no-index", "--find-links", ".", "parent", "--exact", "--dry-run"]), @"
+    let promoted = context.read(&record);
+    let entry = "pycparser-2.21.dist-info/REQUESTED,";
+    assert!(marker.is_file());
+    assert_eq!(promoted.matches(entry).count(), 1);
+
+    // `cffi` still requires `pycparser`, so only its metadata should change.
+    uv_snapshot!(context.filters(), context.pip_install().args(["--exact", "--dry-run", "cffi"]), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 2 packages in [TIME]
     Would update installer metadata
     ");
+
     assert!(marker.is_file());
     assert_eq!(context.read(&record), promoted);
 
-    uv_snapshot!(context.filters(), context.pip_install()
-        .args(["--no-index", "--find-links", ".", "parent", "--exact"]), @"
+    uv_snapshot!(context.filters(), context.pip_install().args(["--exact", "cffi"]), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 2 packages in [TIME]
     Checked 2 packages in [TIME]
     ");
+
     assert!(!marker.exists());
     assert_eq!(context.read(&record), original);
+
     Ok(())
 }
 
-/// Validate the retained child's `RECORD` before installing its new parent.
+/// Validate `pycparser`'s `RECORD` before installing `cffi`.
 #[test]
 fn exact_requested_metadata_invalid_record() -> Result<()> {
-    let context = uv_test::test_context!("3.12");
-    let version = "1.0.0".parse()?;
-    let (filename, wheel) = WheelBuilder::new(&"parent".parse()?, &version)
-        .requires(&["child".parse()?])
-        .build();
-    fs::write(context.temp_dir.join(filename), wheel)?;
-    let (filename, wheel) = WheelBuilder::new(&"child".parse()?, &version).build();
-    fs::write(context.temp_dir.join(filename), wheel)?;
+    let index = PackseServer::new("indexes/default.toml");
+    let context =
+        uv_test::test_context!("3.12").with_env(EnvVars::UV_DEFAULT_INDEX, index.index_url());
 
-    context
-        .pip_install()
-        .args(["--no-index", "--find-links", ".", "child"])
-        .assert()
-        .success();
+    context.pip_install().arg("pycparser").assert().success();
+
     let site_packages = context.site_packages();
-    let child = site_packages.join("child-1.0.0.dist-info");
-    let record = child.join("RECORD");
-    let malformed = "child.py,,invalid\n";
+    let pycparser = site_packages.join("pycparser-2.21.dist-info");
+    let record = pycparser.join("RECORD");
+    let malformed = "pycparser.py,,invalid\n";
     fs::write(&record, malformed)?;
 
-    uv_snapshot!(context.filters(), context.pip_install()
-        .args(["--no-index", "--find-links", ".", "--exact", "parent"]), @"
+    uv_snapshot!(context.filters(), context.pip_install().args(["--exact", "cffi"]), @"
     exit_code: 2 (failure)
     ----- stderr -----
     Resolved 2 packages in [TIME]
-    error: Failed to update `REQUESTED` for child==1.0.0
+    error: Failed to update `REQUESTED` for pycparser==2.21
       cause: `RECORD` file is invalid
       cause: CSV deserialize error: record 0 (line: 1, byte: 0): field 2: invalid digit found in string
     ");
-    assert!(!site_packages.join("parent-1.0.0.dist-info").exists());
-    assert!(child.join("REQUESTED").is_file());
+
+    assert!(!site_packages.join("cffi-1.15.1.dist-info").exists());
+    assert!(pycparser.join("REQUESTED").is_file());
     assert_eq!(context.read(&record), malformed);
+
     Ok(())
 }
 
@@ -12950,6 +12927,7 @@ fn exact_requested_metadata_invalid_record() -> Result<()> {
 #[test]
 fn locked_requested_marker() -> Result<()> {
     let context = uv_test::test_context!("3.12");
+
     context
         .pip_install()
         .args(["anyio==4.3.0", "idna==3.6"])
@@ -12962,6 +12940,7 @@ fn locked_requested_marker() -> Result<()> {
         .read(true)
         .share_mode(1) // FILE_SHARE_READ, without FILE_SHARE_DELETE.
         .open(idna.join("REQUESTED"))?;
+
     uv_snapshot!(context.filters(), context.pip_install().args(["--exact", "anyio==4.3.0"]), @"
     exit_code: 2 (failure)
     ----- stderr -----
@@ -12969,11 +12948,13 @@ fn locked_requested_marker() -> Result<()> {
     error: Failed to update `REQUESTED` for idna==3.6
       cause: failed to remove file `[SITE_PACKAGES]/idna-3.6.dist-info/REQUESTED`: The process cannot access the file because it is being used by another process. (os error 32)
     ");
+
     drop(marker);
     assert_eq!(context.read(idna.join("RECORD")), record);
 
     context.pip_uninstall().arg("idna").assert().success();
     assert!(!idna.exists());
+
     Ok(())
 }
 
@@ -13001,7 +12982,6 @@ fn respect_no_installer_metadata_env_var() {
     let dist_info = context.site_packages().join("urllib3-2.2.1.dist-info");
     assert!(dist_info.is_dir());
 
-    // Assert installer files were *not* created.
     assert!(!dist_info.join("INSTALLER").exists());
     assert!(!dist_info.join("REQUESTED").exists());
 }
