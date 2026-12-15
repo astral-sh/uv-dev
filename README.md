@@ -117,6 +117,19 @@ versions on the original PyPI fixture, with the frozen tree reporting 4.15.1 for
 4.3.6 for `compat-lowest` on Python 3.13. `cargo fmt --all -- --check` and `git diff --check`
 passed.
 
+## Follow-up
+
+The issue discussion proposes keeping the fork order recorded in `uv.lock` stable when reusing
+saved forks. That is separate from the version-selection fix: preserving order might avoid this
+trigger, but the fresh-lock export case shows that disjoint forks can share an inappropriate
+preference even without a saved order. The preference filter does not make fork order stable.
+
+For lower-bound compatibility testing, the discussion points to
+`docs/concepts/resolution.md:310`: `--resolution lowest` selects the lowest compatible versions
+for all dependencies, while `--resolution lowest-direct` does so only for direct dependencies.
+These options change the resolution strategy for the run; they are not a verified workaround
+for keeping both a latest-version branch and a pinned compatibility branch in one lockfile.
+
 ## Related
 
 - astral-sh/uv-dev#3457 — Parent regression test for the targeted upgrade with conflicting groups and Python forks.
