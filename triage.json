@@ -1,0 +1,27 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 23840,
+        "title": "Authenticate issue triage with OpenAI OIDC",
+        "url": "https://github.com/astral-sh/uv/pull/23840",
+        "state": "merged",
+        "reason": "This pull request merged before the smoke test opened. It moved issue triage to GitHub OIDC, exercised context persistence and thread lookup with mocked responses, and called for live verification on a newly opened issue."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23208,
+        "title": "Link issue artifacts to the workflow's run name",
+        "url": "https://github.com/astral-sh/uv/pull/23208",
+        "state": "merged",
+        "reason": "This pull request tied issue-specific artifacts to workflow run names. Those checks help follow-up comments find the correct saved thread, which is the context-continuity part of the smoke test."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged pull requests with authenticated gh. Literal searches covered the issue title, OpenAI OIDC, GitHub OIDC, issue context, review thread, follow-up comments, and workflow filenames. Conceptual searches covered workload identity, smoke testing, session lookup, and thread artifacts. Pull request search omitted the known OIDC migration, so I checked recent pull requests, merged workflow history, linked changes, and their comments. The Dependency Dashboard at astral-sh/uv#2658 only lists workflow dependencies. The OIDC migrations in astral-sh/uv#23704, astral-sh/uv#23820, and astral-sh/uv#23837 apply to the PR labeler, workflow failure diagnosis, and PR code quality review respectively."
+  },
+  "type": "question",
+  "type_reason": "This issue is a post-merge verification case. The test plan in astral-sh/uv#23840 explicitly calls for checking live behavior on a newly opened issue, and this issue supplies that test case.",
+  "summary": "astral-sh/uv#23840 implemented the OIDC migration under test. astral-sh/uv#23208 established the thread lookup checks that the follow-up comment path uses.",
+  "draft_response": "astral-sh/uv#23840 switched issue triage to GitHub OIDC and kept the issue-context and review-thread handoff in place. To finish the smoke test, check that this issue’s run authenticated and saved its context, then confirm that an eligible follow-up comment resumes the saved thread. Once those checks pass, this test issue can be closed."
+}
