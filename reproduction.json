@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "Reproduced on Linux x86_64 with CPython 3.12.3 using both uv 0.9.26 and uv 0.13.12. The workspace root defined test-index as https://test.pypi.org/simple, and the child pinned requests to that name. From the root, `uv sync` locked requests to TestPyPI. Running `uv add --index test-index=https://pypi.org/simple --package child flask` wrote a same-name index into the child and changed the locked registry for requests to PyPI. The requests source pin and root manifest stayed unchanged. On uv 0.13.12, a fresh `uv lock` using only the updated manifests still resolved requests from PyPI. Using a distinct index name kept requests on TestPyPI. Updated $TMPDIR/README.md with the fixture, results, and relevant test coverage."
+}
