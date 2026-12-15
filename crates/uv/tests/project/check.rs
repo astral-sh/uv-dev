@@ -2076,10 +2076,8 @@ fn check_uses_workspace_ty_subgraph_from_lock() -> Result<()> {
     let server = PackseServer::new("simple/single-package.toml");
     let context = uv_test::test_context!("3.12");
 
-    context
-        .temp_dir
-        .child("pyproject.toml")
-        .write_str(indoc! {r#"
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(indoc! {r#"
         [project]
         name = "project"
         version = "0.1.0"
@@ -2095,8 +2093,8 @@ fn check_uses_workspace_ty_subgraph_from_lock() -> Result<()> {
         [tool.uv.workspace]
         members = ["ty"]
     "#})?;
+
     let ty = context.temp_dir.child("ty");
-    ty.create_dir_all()?;
     ty.child("pyproject.toml").write_str(indoc! {r#"
         [project]
         name = "ty"
@@ -2111,9 +2109,8 @@ fn check_uses_workspace_ty_subgraph_from_lock() -> Result<()> {
         requires = ["uv_build>=0.7,<10000"]
         build-backend = "uv_build"
     "#})?;
-    let ty_package = ty.child("src").child("ty");
-    ty_package.create_dir_all()?;
-    ty_package.child("__init__.py").write_str(indoc! {r#"
+
+    ty.child("src/ty/__init__.py").write_str(indoc! {r#"
         import sys
         from importlib.metadata import distribution
 
@@ -2125,6 +2122,7 @@ fn check_uses_workspace_ty_subgraph_from_lock() -> Result<()> {
                 assert distribution("a").read_text("REQUESTED") is None
                 print("All checks passed!")
     "#})?;
+
     context.temp_dir.child("main.py").write_str("x = 1")?;
 
     uv_snapshot!(
