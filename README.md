@@ -12,6 +12,9 @@ proposes offloading both, as non-Windows `rename_with_retry` already does. A Lin
 confirms that the HTTP cache rename runs on the Tokio executor thread and stalls that thread
 when delayed. The Windows path was inspected but not exercised.
 
+Maintainer zanieb recommends fixing the runtime blocking. The discussion does not establish an
+assignee or timeline.
+
 ## Classification
 
 This is a source-confirmed scheduling bug, not a reported install failure or a demonstrated
