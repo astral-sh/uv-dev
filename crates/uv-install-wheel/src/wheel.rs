@@ -1582,6 +1582,7 @@ mod test {
         let marker = temp_dir.child("foo-1.dist-info/REQUESTED");
         marker.write_str("present")?;
         let mut record = read_record(wheel_record.as_bytes())?;
+
         write_installer_metadata::<(), ()>(
             temp_dir.path(),
             "foo-1",
@@ -1592,6 +1593,7 @@ mod test {
             None,
             &mut record,
         )?;
+
         if requested {
             assert_eq!(fs_err::read_to_string(&marker)?, "");
             assert_eq!(record.len(), 1);
@@ -1600,6 +1602,7 @@ mod test {
             assert!(!marker.exists());
             assert!(record.is_empty());
         }
+
         Ok(())
     }
 

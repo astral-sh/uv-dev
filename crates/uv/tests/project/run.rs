@@ -14,8 +14,7 @@ use uv_static::EnvVars;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-use uv_test::packse::{PackseServer, WheelBuilder};
-use uv_test::{TestContext, copy_dir_ignore, uv_snapshot};
+use uv_test::{TestContext, copy_dir_ignore, packse::PackseServer, uv_snapshot};
 
 #[test]
 fn run_with_python_version() -> Result<()> {
@@ -5859,39 +5858,35 @@ fn exit_status_signal() -> Result<()> {
 
 /// Cached environments with identical wheels can have different direct requirements.
 #[test]
-fn run_with_requested_metadata() -> Result<()> {
-    let context = uv_test::test_context!("3.12");
-    let version = "1.0.0".parse()?;
-    let (filename, wheel) = WheelBuilder::new(&"parent".parse()?, &version)
-        .requires(&["child".parse()?])
-        .build();
-    context.temp_dir.child(filename).write_binary(&wheel)?;
-    let (filename, wheel) = WheelBuilder::new(&"child".parse()?, &version).build();
-    context.temp_dir.child(filename).write_binary(&wheel)?;
+fn run_with_requested_metadata() {
+    let index = PackseServer::new("indexes/default.toml");
+    let context =
+        uv_test::test_context!("3.12").with_env(EnvVars::UV_DEFAULT_INDEX, index.index_url());
 
     let script = indoc! {r#"
         from importlib.metadata import distribution
-        for name in ("parent", "child"):
+
+        for name in ("anyio", "idna"):
             if distribution(name).read_text("REQUESTED") is not None:
                 print(name)
     "#};
+
     uv_snapshot!(context.filters(), context.run()
-        .args(["--quiet", "--no-project", "--no-index", "--find-links", ".", "--with", "parent"])
+        .args(["--quiet", "--no-project", "--with", "anyio==3.0.0"])
         .args(["python", "-c", script]), @"
     exit_code: 0 (success)
     ----- stdout -----
-    parent
+    anyio
     ");
 
     uv_snapshot!(context.filters(), context.run()
-        .args(["--quiet", "--no-project", "--no-index", "--find-links", ".", "--with", "parent,child"])
+        .args(["--quiet", "--no-project", "--with", "anyio==3.0.0,idna"])
         .args(["python", "-c", script]), @"
     exit_code: 0 (success)
     ----- stdout -----
-    parent
-    child
+    anyio
+    idna
     ");
-    Ok(())
 }
 
 #[test]
