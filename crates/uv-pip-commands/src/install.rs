@@ -22,7 +22,7 @@ use uv_distribution_types::{
     PackageConfigSettings, Requirement, Resolution, SupportedVariantProperties,
 };
 use uv_fs::Simplified;
-use uv_install_wheel::{InstallerMetadata, LinkMode};
+use uv_install_wheel::LinkMode;
 use uv_installer::{InstallationStrategy, RequestedUpdate, SatisfiesResult, SitePackages};
 use uv_normalize::{DefaultExtras, DefaultGroups};
 use uv_pep440::Version;
@@ -322,7 +322,7 @@ pub async fn pip_install(
     // every package excludes all installed distributions from candidate selection, including for
     // transitive dependencies. Delay the environment scan in either case, then restrict it to the
     // resolved package names.
-    let defer_site_packages = matches!(modifications, Modifications::Additive)
+    let defer_site_packages = matches!(modifications, Modifications::Sufficient)
         && (pylock.is_some() || matches!(&reinstall, Reinstall::All));
 
     let site_packages = if defer_site_packages {
@@ -339,7 +339,7 @@ pub async fn pip_install(
         && source_trees.is_empty()
         && groups.is_empty()
         && pylock.is_none()
-        && matches!(modifications, Modifications::Additive)
+        && matches!(modifications, Modifications::Sufficient)
         && let Some(site_packages) = &site_packages
     {
         match site_packages.satisfies_spec(
@@ -372,18 +372,11 @@ pub async fn pip_install(
                     }
                 }
 
-                // A direct requirement may already be installed as a transitive dependency.
-                let mut updates = Vec::new();
-                if installer_metadata {
-                    for name in direct_requirements {
-                        for dist in site_packages.get_packages(&name) {
-                            updates.extend(RequestedUpdate::for_dist(
-                                dist,
-                                InstallerMetadata::Direct,
-                            )?);
-                        }
-                    }
-                }
+                let updates = RequestedUpdate::for_direct_requirements(
+                    site_packages,
+                    direct_requirements,
+                    installer_metadata,
+                )?;
                 let changelog = match uv_install_operations::finish_satisfied(
                     requirements.len(),
                     start,

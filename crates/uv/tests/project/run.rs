@@ -5857,6 +5857,39 @@ fn exit_status_signal() -> Result<()> {
     Ok(())
 }
 
+/// An unlocked script can request a transitive dependency without needing a resolution.
+#[test]
+fn run_script_requested_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let version = "1".parse()?;
+    let (filename, wheel) = WheelBuilder::new(&"parent".parse()?, &version)
+        .requires(&["child".parse()?])
+        .build();
+    context.temp_dir.child(filename).write_binary(&wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"child".parse()?, &version).build();
+    context.temp_dir.child(filename).write_binary(&wheel)?;
+    context
+        .pip_install()
+        .args(["--no-index", "--find-links", ".", "parent"])
+        .assert()
+        .success();
+    let child = context.site_packages().join("child-1.dist-info/REQUESTED");
+    assert!(!child.exists());
+
+    context.temp_dir.child("main.py").write_str(indoc! {r#"
+        # /// script
+        # dependencies = ["child"]
+        # ///
+    "#})?;
+    uv_snapshot!(context.filters(), context.run().args(["--active", "--no-index", "main.py"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Checked 1 package in [TIME]
+    ");
+    assert!(child.is_file());
+    Ok(())
+}
+
 /// Cached environments with identical wheels can have different direct requirements.
 #[test]
 fn run_with_requested_metadata() -> Result<()> {

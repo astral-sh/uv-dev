@@ -3788,7 +3788,7 @@ impl PipInstallSettings {
             modifications: if flag(exact, inexact, "inexact")?.unwrap_or(false) {
                 Modifications::Exact
             } else {
-                Modifications::Additive
+                Modifications::Sufficient
             },
             editable: EditableMode::from_args(
                 if no_editable || environment.no_editable.value == Some(true) {

@@ -298,9 +298,8 @@ impl<'a> Planner<'a> {
     fn requested_update(&self, dist: &InstalledDist) -> Result<Option<RequestedUpdate>, PlanError> {
         let metadata = self.requested.metadata_for(dist.name());
         match self.modifications {
-            Modifications::Sufficient => Ok(None),
-            Modifications::Additive if metadata != InstallerMetadata::Direct => Ok(None),
-            Modifications::Additive | Modifications::Exact => {
+            Modifications::Sufficient if metadata == InstallerMetadata::Transitive => Ok(None),
+            Modifications::Sufficient | Modifications::Exact => {
                 RequestedUpdate::for_dist(dist, metadata)
             }
         }
@@ -919,6 +918,23 @@ pub struct RequestedUpdate {
 }
 
 impl RequestedUpdate {
+    /// Promote direct requirements when the environment already satisfies the entire request.
+    pub fn for_direct_requirements(
+        site_packages: &SitePackages,
+        direct_requirements: impl IntoIterator<Item = PackageName>,
+        installer_metadata: bool,
+    ) -> Result<Vec<Self>, PlanError> {
+        let mut updates = Vec::new();
+        if installer_metadata {
+            for name in direct_requirements {
+                for dist in site_packages.get_packages(&name) {
+                    updates.extend(Self::for_dist(dist, InstallerMetadata::Direct)?);
+                }
+            }
+        }
+        Ok(updates)
+    }
+
     /// Determine whether a retained wheel needs a different `REQUESTED` marker.
     pub fn for_dist(
         dist: &InstalledDist,

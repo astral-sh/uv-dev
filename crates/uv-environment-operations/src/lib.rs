@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use itertools::Itertools;
 use owo_colors::OwoColorize;
@@ -22,7 +23,7 @@ use uv_fs::{
     LockedFile, LockedFileError, LockedFileMode, Simplified, read_venv_redirect, verbatim_path,
 };
 use uv_git::ResolvedRepositoryReference;
-use uv_installer::{InstallationStrategy, SatisfiesResult, SitePackages};
+use uv_installer::{InstallationStrategy, RequestedUpdate, SatisfiesResult, SitePackages};
 use uv_lock::{Installable, Lock};
 use uv_normalize::PackageName;
 use uv_preview::{Preview, PreviewFeature};
@@ -1977,6 +1978,7 @@ pub async fn update_environment(
     let tags = uv_resolve_operations::resolution_tags(None, python_platform, interpreter)?;
 
     // Check if the current environment satisfies the requirements
+    let start = Instant::now();
     let site_packages = SitePackages::from_environment(&venv)?;
     if reinstall.is_none()
         && upgrade.is_none()
@@ -1999,10 +2001,9 @@ pub async fn update_environment(
             &extra_build_requires,
             extra_build_variables,
         )? {
-            // If the requirements are already satisfied, we're done.
             SatisfiesResult::Fresh {
+                direct_requirements,
                 recursive_requirements,
-                ..
             } => {
                 if recursive_requirements.is_empty() {
                     debug!("No requirements to install");
@@ -2016,9 +2017,27 @@ pub async fn update_environment(
                             .join(" | ")
                     );
                 }
+                let updates = RequestedUpdate::for_direct_requirements(
+                    &site_packages,
+                    direct_requirements,
+                    installer_metadata,
+                )
+                .map_err(uv_install_operations::Error::Plan)?;
+                let changelog = if updates.is_empty() {
+                    Changelog::default()
+                } else {
+                    uv_install_operations::finish_satisfied(
+                        requirements.len(),
+                        start,
+                        updates,
+                        install.as_ref(),
+                        dry_run,
+                        printer,
+                    )?
+                };
                 return Ok(EnvironmentUpdate {
                     environment: venv,
-                    changelog: Changelog::default(),
+                    changelog,
                 });
             }
             SatisfiesResult::Unsatisfied(requirement) => {

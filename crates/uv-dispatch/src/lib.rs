@@ -494,30 +494,34 @@ impl BuildContext for BuildDispatch<'_> {
         // Determine the set of installed packages.
         let site_packages = SitePackages::from_environment(venv)?;
 
-        let requested = RequestedPackages::from_resolution(resolution, true);
+        // Build environments are temporary. Only write metadata for newly installed wheels.
         let PackageChanges {
             cached,
             remote,
             reinstalls,
             extraneous: _,
-        } = Planner::new(resolution, Modifications::Sufficient, &requested)
-            .build(
-                site_packages,
-                InstallationStrategy::Permissive,
-                &Reinstall::default(),
-                self.build_options,
-                hasher,
-                self.index_locations,
-                self.config_settings,
-                self.config_settings_package,
-                self.extra_build_requires(),
-                self.extra_build_variables,
-                self.cache(),
-                venv,
-                tags,
-                self.variants_target,
-            )?
-            .packages;
+        } = Planner::new(
+            resolution,
+            Modifications::Sufficient,
+            &RequestedPackages::Disabled,
+        )
+        .build(
+            site_packages,
+            InstallationStrategy::Permissive,
+            &Reinstall::default(),
+            self.build_options,
+            hasher,
+            self.index_locations,
+            self.config_settings,
+            self.config_settings_package,
+            self.extra_build_requires(),
+            self.extra_build_variables,
+            self.cache(),
+            venv,
+            tags,
+            self.variants_target,
+        )?
+        .packages;
 
         // Nothing to do.
         if remote.is_empty() && cached.is_empty() && reinstalls.is_empty() {
@@ -592,7 +596,7 @@ impl BuildContext for BuildDispatch<'_> {
             wheels = Installer::new(venv, self.preview)
                 .with_link_mode(self.link_mode)
                 .with_cache(self.cache)
-                .install(wheels, requested)
+                .install(wheels, RequestedPackages::from_resolution(resolution, true))
                 .await
                 .map_err(BuildDispatchError::InstallBuildDependencies)?;
         }

@@ -157,6 +157,20 @@ fn sync_requested_metadata() -> Result<()> {
     ");
     assert!(site_packages.join("child-1.dist-info").is_dir());
     assert!(!child.exists());
+
+    context
+        .run()
+        .args([
+            "--frozen",
+            "--offline",
+            "--all-extras",
+            "python",
+            "-c",
+            "pass",
+        ])
+        .assert()
+        .success();
+    assert!(child.is_file());
     Ok(())
 }
 
