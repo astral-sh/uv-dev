@@ -58,7 +58,7 @@ pub(super) async fn collect_environment(
 
     if let Some(modifications) = sync
         && match modifications {
-            Modifications::Sufficient => package_ids.is_some(),
+            Modifications::Sufficient | Modifications::Additive => package_ids.is_some(),
             Modifications::Exact => true,
         }
     {

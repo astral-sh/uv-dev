@@ -13,9 +13,8 @@ use uv_cache::{Cache, Refresh};
 use uv_cache_info::Timestamp;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::{
-    Concurrency, Constraints, DependencyMode, DependencyModifierScope, DependencyModifiers, DryRun,
-    Excludes, GitLfsSetting, HashCheckingMode, Modifications, Override, Overrides, Reinstall,
-    TargetTriple, Upgrade,
+    Concurrency, Constraints, DependencyMode, DependencyModifiers, DryRun, Excludes, GitLfsSetting,
+    HashCheckingMode, Modifications, Override, Overrides, Reinstall, TargetTriple, Upgrade,
 };
 use uv_distribution::LoweredExtraBuildDependencies;
 use uv_distribution_types::{
@@ -647,6 +646,7 @@ pub async fn install(
                 // This fast path only validates the explicitly requested requirements. It can miss
                 // editable-mode drift for implicit workspace members.
                 if let Ok(SatisfiesResult::Fresh {
+                    direct_requirements,
                     recursive_requirements,
                 }) = site_packages.satisfies_requirements(
                     requirements.iter(),
@@ -667,19 +667,14 @@ pub async fn install(
                     // A matching receipt can still have stale markers. Limit repairs to the
                     // requirements we verified, since unrelated packages may also be installed.
                     if installer_metadata {
-                        let requested = RequestedPackages::Direct(
-                            modifiers
-                                .apply(DependencyModifierScope::Global, &requirements)
-                                .filter(|requirement| {
-                                    requirement.evaluate_markers(Some(&markers), &[])
-                                })
-                                .map(|requirement| requirement.name.clone())
-                                .collect(),
-                        );
+                        let requested = RequestedPackages::Direct(direct_requirements);
                         let mut updates = Vec::new();
                         for name in recursive_requirements.iter().map(|req| &req.name).unique() {
                             for dist in site_packages.get_packages(name) {
-                                updates.extend(RequestedUpdate::for_dist(dist, &requested)?);
+                                updates.extend(RequestedUpdate::for_dist(
+                                    dist,
+                                    requested.metadata_for(name),
+                                )?);
                             }
                         }
                         update_requested(&updates)?;

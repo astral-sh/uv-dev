@@ -2002,6 +2002,7 @@ pub async fn update_environment(
             // If the requirements are already satisfied, we're done.
             SatisfiesResult::Fresh {
                 recursive_requirements,
+                ..
             } => {
                 if recursive_requirements.is_empty() {
                     debug!("No requirements to install");

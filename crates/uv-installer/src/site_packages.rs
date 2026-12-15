@@ -462,8 +462,10 @@ impl SitePackages {
             }),
         )? {
             SatisfiesResult::Fresh {
+                direct_requirements,
                 recursive_requirements,
             } => Ok(SatisfiesResult::Fresh {
+                direct_requirements,
                 recursive_requirements,
             }),
             SatisfiesResult::Unsatisfied(requirement) => Ok(SatisfiesResult::Unsatisfied(
@@ -511,6 +513,13 @@ impl SitePackages {
                 }
             }
         }
+
+        // Only the initial requirements are direct. Dependencies added while walking the
+        // installed metadata can include the same package with different extras or constraints.
+        let direct_requirements = stack
+            .iter()
+            .map(|requirement| requirement.name.clone())
+            .collect();
 
         // Verify that all non-editable requirements are met.
         while let Some(requirement) = stack.pop() {
@@ -607,6 +616,7 @@ impl SitePackages {
         }
 
         Ok(SatisfiesResult::Fresh {
+            direct_requirements,
             recursive_requirements: seen,
         })
     }
@@ -638,6 +648,8 @@ pub enum InstallationStrategy {
 pub enum SatisfiesResult<T> {
     /// All requirements are satisfied, including transitive dependencies when requested.
     Fresh {
+        /// The direct package names after applying overrides, exclusions, and markers.
+        direct_requirements: FxHashSet<PackageName>,
         /// The set of all requirements checked, including the transitive closure when requested.
         recursive_requirements: FxHashSet<Requirement>,
     },

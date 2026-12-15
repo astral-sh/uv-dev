@@ -302,22 +302,44 @@ impl InstallationPlan {
         printer: Printer,
     ) -> Result<Changelog, Error> {
         debug_assert!(self.can_finish_locally(compile, dry_run));
-        let start = self.start();
-        if dry_run.enabled() && !self.plan.requested_updates.is_empty() {
-            return report_dry_run(dry_run, self.plan, start, logger, printer);
-        }
-        update_requested(&self.plan.requested_updates)?;
-        logger.on_check(resolution.len(), start, printer, dry_run)?;
-        Ok(Changelog {
-            requested_updates: self.plan.requested_updates,
-            ..Changelog::default()
-        })
+        finish_satisfied(
+            resolution.len(),
+            self.start(),
+            self.plan.requested_updates,
+            logger,
+            dry_run,
+            printer,
+        )
     }
 
     fn start(&self) -> Instant {
         let now = Instant::now();
         now.checked_sub(self.elapsed).unwrap_or(now)
     }
+}
+
+/// Report or apply marker changes when all requirements are already satisfied.
+pub fn finish_satisfied(
+    count: usize,
+    start: Instant,
+    requested_updates: Vec<RequestedUpdate>,
+    logger: &dyn InstallLogger,
+    dry_run: DryRun,
+    printer: Printer,
+) -> Result<Changelog, Error> {
+    if dry_run.enabled() && !requested_updates.is_empty() {
+        let plan = Plan {
+            requested_updates,
+            ..Plan::default()
+        };
+        return report_dry_run(dry_run, plan, start, logger, printer);
+    }
+    update_requested(&requested_updates)?;
+    logger.on_check(count, start, printer, dry_run)?;
+    Ok(Changelog {
+        requested_updates,
+        ..Changelog::default()
+    })
 }
 
 /// Install a set of requirements into the current environment.

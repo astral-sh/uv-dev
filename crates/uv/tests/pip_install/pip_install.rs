@@ -12736,9 +12736,91 @@ fn requested_metadata() -> Result<()> {
             .is_file()
     );
     let child = site_packages.join("child-1.0.0.dist-info");
+    let marker = child.join("REQUESTED");
+    let record = child.join("RECORD");
+    let original = context.read(&record);
     assert!(child.join("INSTALLER").is_file());
-    assert!(!child.join("REQUESTED").exists());
-    assert!(!context.read(child.join("RECORD")).contains("/REQUESTED,"));
+    assert!(!marker.exists());
+    assert!(!original.contains("/REQUESTED,"));
+
+    // Even when all requirements are satisfied, the marker still excludes `child`.
+    context
+        .pip_install()
+        .args(["--no-index", "parent", "child; python_version < '3'"])
+        .assert()
+        .success();
+    assert!(!marker.exists());
+
+    context
+        .pip_install()
+        .args(["--no-index", "child"])
+        .env(EnvVars::UV_NO_INSTALLER_METADATA, "1")
+        .assert()
+        .success();
+    assert!(!marker.exists());
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--no-index", "--check", "child"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Would update installer metadata
+    ");
+    assert!(!marker.exists());
+    assert_eq!(context.read(&record), original);
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--no-index", "child"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Checked 1 package in [TIME]
+    ");
+    assert!(marker.is_file());
+    let promoted = context.read(&record);
+    assert_eq!(
+        promoted.matches("child-1.0.0.dist-info/REQUESTED,").count(),
+        1
+    );
+    Ok(())
+}
+
+/// Requesting `child` alongside a new package promotes it even as `parent` becomes transitive.
+#[test]
+fn mixed_requested_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let version = "1.0.0".parse()?;
+    let (filename, wheel) = WheelBuilder::new(&"parent".parse()?, &version)
+        .requires(&["child".parse()?])
+        .build();
+    fs::write(context.temp_dir.join(filename), wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"child".parse()?, &version).build();
+    fs::write(context.temp_dir.join(filename), wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"other".parse()?, &version)
+        .requires(&["parent".parse()?])
+        .build();
+    fs::write(context.temp_dir.join(filename), wheel)?;
+
+    context
+        .pip_install()
+        .args(["--no-index", "--find-links", ".", "parent"])
+        .assert()
+        .success();
+    let site_packages = context.site_packages();
+    let child = site_packages.join("child-1.0.0.dist-info/REQUESTED");
+    let parent = site_packages.join("parent-1.0.0.dist-info/REQUESTED");
+    assert!(!child.exists());
+    assert!(parent.is_file());
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--no-index", "--find-links", ".", "child", "other"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + other==1.0.0
+    ");
+    assert!(child.is_file());
+    assert!(parent.is_file());
     Ok(())
 }
 
@@ -12767,14 +12849,6 @@ fn exact_requested_metadata() -> Result<()> {
     let marker = child.join("REQUESTED");
     let record = child.join("RECORD");
     let original = context.read(&record);
-    assert!(!marker.exists());
-
-    // An additive install leaves the metadata of a satisfied requirement unchanged.
-    context
-        .pip_install()
-        .args(["--no-index", "child"])
-        .assert()
-        .success();
     assert!(!marker.exists());
 
     // Disabling installer metadata also skips changes to already installed packages.

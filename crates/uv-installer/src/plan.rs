@@ -296,9 +296,13 @@ impl<'a> Planner<'a> {
     }
 
     fn requested_update(&self, dist: &InstalledDist) -> Result<Option<RequestedUpdate>, PlanError> {
+        let metadata = self.requested.metadata_for(dist.name());
         match self.modifications {
-            Modifications::Exact => RequestedUpdate::for_dist(dist, self.requested),
             Modifications::Sufficient => Ok(None),
+            Modifications::Additive if metadata != InstallerMetadata::Direct => Ok(None),
+            Modifications::Additive | Modifications::Exact => {
+                RequestedUpdate::for_dist(dist, metadata)
+            }
         }
     }
 
@@ -918,7 +922,7 @@ impl RequestedUpdate {
     /// Determine whether a retained wheel needs a different `REQUESTED` marker.
     pub fn for_dist(
         dist: &InstalledDist,
-        packages: &RequestedPackages,
+        metadata: InstallerMetadata,
     ) -> Result<Option<Self>, PlanError> {
         match &dist.kind {
             InstalledDistKind::Registry(_) | InstalledDistKind::Url(_) => {}
@@ -926,7 +930,7 @@ impl RequestedUpdate {
             | InstalledDistKind::EggInfoDirectory(_)
             | InstalledDistKind::LegacyEditable(_) => return Ok(None),
         }
-        let requested = match packages.metadata_for(dist.name()) {
+        let requested = match metadata {
             InstallerMetadata::Disabled => return Ok(None),
             InstallerMetadata::Direct => true,
             InstallerMetadata::Transitive => false,

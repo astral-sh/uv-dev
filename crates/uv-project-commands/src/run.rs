@@ -1341,6 +1341,7 @@ fn can_skip_ephemeral(
         // If the requirements are already satisfied, we're done.
         Ok(SatisfiesResult::Fresh {
             recursive_requirements,
+            ..
         }) => {
             debug!(
                 "Base environment satisfies requirements: {}",

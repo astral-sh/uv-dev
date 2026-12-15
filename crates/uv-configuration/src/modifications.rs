@@ -1,15 +1,11 @@
-/// Whether an installation may retain unrelated packages.
+/// The changes an installation can make to packages already in the environment.
 #[derive(Debug, Clone, Copy)]
 pub enum Modifications {
-    /// Use `pip install` semantics, whereby existing installations are left as-is, unless they are
-    /// marked for re-installation or upgrade.
-    ///
-    /// Ensures that the resulting environment is sufficient to meet the requirements, but without
-    /// any unnecessary changes.
+    /// Install what's needed to satisfy the requirements, leaving retained packages untouched.
     Sufficient,
-    /// Use `pip sync` semantics, whereby any existing, extraneous installations are removed.
-    ///
-    /// Ensures that the resulting environment is an exact match for the requirements, but may
-    /// result in more changes than necessary.
+    /// Install missing requirements and mark retained direct requirements as `REQUESTED`.
+    /// As in `uv pip install`, keep other packages and their existing markers.
+    Additive,
+    /// Remove extraneous packages and reconcile `REQUESTED` with the direct requirements.
     Exact,
 }
