@@ -10,7 +10,7 @@ use rustc_hash::{FxBuildHasher, FxHashMap};
 use tracing::{debug, warn};
 
 use uv_cache::Cache;
-use uv_cache_key::GitUpstreamUrl;
+use uv_cache_key::{CanonicalUrl, GitUpstreamUrl};
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_command_support::{ExitStatus, Printer, UvError};
 use uv_configuration::{
@@ -758,6 +758,9 @@ pub async fn add(
         let mut indexes = locations.defined_indexes().collect::<Vec<_>>();
         indexes.reverse();
         for index in indexes {
+            if let EditTarget::Project(project) = &target {
+                check_workspace_index(project, index)?;
+            }
             toml.add_index(index, root_dir)?;
         }
     }
@@ -852,6 +855,48 @@ pub async fn add(
                 .into())
         }
     }
+}
+
+/// Prevent an index written by `uv add` from redirecting inherited source pins.
+fn check_workspace_index(project: &VirtualProject, index: &Index) -> Result<()> {
+    let workspace = project.workspace();
+    if project.root() == workspace.install_path() {
+        return Ok(());
+    }
+
+    let Some(name) = index.name.as_ref() else {
+        return Ok(());
+    };
+    let Some(inherited) = workspace
+        .indexes()
+        .iter()
+        .find(|inherited| inherited.name.as_ref() == Some(name))
+    else {
+        return Ok(());
+    };
+
+    let member_indexes = project
+        .pyproject_toml()
+        .tool
+        .as_ref()
+        .and_then(|tool| tool.uv.as_ref())
+        .and_then(|uv| uv.index.as_deref())
+        .unwrap_or_default();
+    if member_indexes
+        .iter()
+        .any(|member_index| member_index.name.as_ref() == Some(name))
+    {
+        return Ok(());
+    }
+
+    let inherited = inherited.clone().relative_to(workspace.install_path())?;
+    if CanonicalUrl::new(inherited.url.url().clone()) != CanonicalUrl::new(index.url.url().clone())
+    {
+        bail!(
+            "Index `{name}` is already defined in the workspace root with a different URL. Use a different name for the new index."
+        );
+    }
+    Ok(())
 }
 
 fn standard_library_package(

@@ -10749,7 +10749,7 @@ fn add_index() -> Result<()> {
     Ok(())
 }
 
-/// Add a dependency to a workspace member using the same index name as the workspace root.
+/// A new member index must use a different name from the workspace index pinned by `a`.
 #[test]
 fn add_index_shadows_workspace_index() -> Result<()> {
     let root_index = PackseServer::from_inline_toml(indoc! {r#"
@@ -10788,10 +10788,7 @@ fn add_index_shadows_workspace_index() -> Result<()> {
         .temp_dir
         .child("pyproject.toml")
         .write_str(&root_pyproject)?;
-    context
-        .temp_dir
-        .child("child/pyproject.toml")
-        .write_str(indoc! {r#"
+    let child_pyproject = indoc! {r#"
         [project]
         name = "child"
         version = "0.1.0"
@@ -10800,7 +10797,11 @@ fn add_index_shadows_workspace_index() -> Result<()> {
 
         [tool.uv.sources]
         a = { index = "test-index" }
-    "#})?;
+    "#};
+    context
+        .temp_dir
+        .child("child/pyproject.toml")
+        .write_str(child_pyproject)?;
 
     uv_snapshot!(context.filters(), context.sync(), @"
     exit_code: 0 (success)
@@ -10851,8 +10852,22 @@ fn add_index_shadows_workspace_index() -> Result<()> {
         "#);
     });
 
+    let initial_lock = context.read("uv.lock");
     uv_snapshot!(context.filters(), context.add()
         .arg("--index").arg(format!("test-index={}", member_index.relative_index_url()))
+        .arg("--package").arg("child")
+        .arg("b"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Index `test-index` is already defined in the workspace root with a different URL. Use a different name for the new index.
+    ");
+
+    assert_eq!(context.read("pyproject.toml"), root_pyproject);
+    assert_eq!(context.read("child/pyproject.toml"), child_pyproject);
+    assert_eq!(context.read("uv.lock"), initial_lock);
+
+    uv_snapshot!(context.filters(), context.add()
+        .arg("--index").arg(format!("member-index={}", member_index.relative_index_url()))
         .arg("--package").arg("child")
         .arg("b"), @"
     exit_code: 0 (success)
@@ -10860,7 +10875,7 @@ fn add_index_shadows_workspace_index() -> Result<()> {
     Resolved 4 packages in [TIME]
     Prepared 2 packages in [TIME]
     Installed 2 packages in [TIME]
-     + a==2.0.0
+     + a==1.0.0
      + b==1.0.0
     ");
 
@@ -10880,16 +10895,16 @@ fn add_index_shadows_workspace_index() -> Result<()> {
 
         [tool.uv.sources]
         a = { index = "test-index" }
-        b = { index = "test-index" }
+        b = { index = "member-index" }
 
         [[tool.uv.index]]
-        name = "test-index"
+        name = "member-index"
         url = "http://[LOCALHOST]/relative/simple/"
         "#);
     });
     let lock = context.read("uv.lock");
 
-    // Resolve from the manifests again to check that the index change is persisted.
+    // Resolve without the CLI index to verify the two source pins survive a fresh lock.
     fs_err::remove_file(context.temp_dir.join("uv.lock"))?;
     uv_snapshot!(context.filters(), context.lock(), @"
     exit_code: 0 (success)
@@ -10898,8 +10913,6 @@ fn add_index_shadows_workspace_index() -> Result<()> {
     ");
     assert_eq!(context.read("uv.lock"), lock);
 
-    // The member's new index silently redirects `a` even though its source pin is unchanged
-    // (astral-sh/uv#17610).
     insta::with_settings!({
         filters => context.filters(),
     }, {
@@ -10919,10 +10932,10 @@ fn add_index_shadows_workspace_index() -> Result<()> {
 
         [[package]]
         name = "a"
-        version = "2.0.0"
-        source = { registry = "http://[LOCALHOST]/relative/simple/" }
+        version = "1.0.0"
+        source = { registry = "http://[LOCALHOST]/simple/" }
         wheels = [
-            { url = "http://[LOCALHOST]/relative/files/a-2.0.0-py3-none-any.whl", hash = "sha256:[SHA256:a-2.0.0-py3-none-any.whl]", upload-time = "2024-03-24T00:00:00Z" },
+            { url = "http://[LOCALHOST]/files/a-1.0.0-py3-none-any.whl", hash = "sha256:[SHA256:a-1.0.0-py3-none-any.whl]", upload-time = "2024-03-24T00:00:00Z" },
         ]
 
         [[package]]
@@ -10944,7 +10957,7 @@ fn add_index_shadows_workspace_index() -> Result<()> {
 
         [package.metadata]
         requires-dist = [
-            { name = "a", index = "http://[LOCALHOST]/relative/simple/" },
+            { name = "a", index = "http://[LOCALHOST]/simple/" },
             { name = "b", specifier = ">=1.0.0", index = "http://[LOCALHOST]/relative/simple/" },
         ]
 
@@ -10954,6 +10967,83 @@ fn add_index_shadows_workspace_index() -> Result<()> {
         source = { virtual = "." }
         "#);
     });
+
+    Ok(())
+}
+
+/// A frozen add can change an inherited source pin when the workspace is next locked.
+#[test]
+fn add_frozen_index_shadows_workspace_source() -> Result<()> {
+    let index = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.a.versions."1.0.0"]
+        sdist = false
+
+        [packages.b.versions."1.0.0"]
+        sdist = false
+    "#})?;
+    let context = uv_test::test_context!("3.12");
+
+    let root_pyproject = formatdoc! {r#"
+        [project]
+        name = "parent"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = []
+
+        [tool.uv.workspace]
+        members = ["child"]
+
+        [tool.uv.sources]
+        a = {{ index = "test-index" }}
+
+        [[tool.uv.index]]
+        name = "test-index"
+        url = "{index_url}"
+    "#, index_url = index.index_url()};
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&root_pyproject)?;
+    let child_pyproject = indoc! {r#"
+        [project]
+        name = "child"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["a"]
+    "#};
+    context
+        .temp_dir
+        .child("child/pyproject.toml")
+        .write_str(child_pyproject)?;
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+    let initial_lock = context.read("uv.lock");
+
+    uv_snapshot!(context.filters(), context.add()
+        .arg("--default-index").arg(format!("test-index={}", index.relative_index_url()))
+        .arg("--package").arg("child")
+        .arg("--frozen")
+        .arg("b"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Index `test-index` is already defined in the workspace root with a different URL. Use a different name for the new index.
+    ");
+
+    assert_eq!(context.read("pyproject.toml"), root_pyproject);
+    assert_eq!(context.read("child/pyproject.toml"), child_pyproject);
+    assert_eq!(context.read("uv.lock"), initial_lock);
+
+    fs_err::remove_file(context.temp_dir.join("uv.lock"))?;
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+    assert_eq!(context.read("uv.lock"), initial_lock);
 
     Ok(())
 }
