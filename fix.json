@@ -1,0 +1,10 @@
+{
+  "outcome": "fixed",
+  "summary": "Adding a dependency to a workspace member could silently redirect existing dependencies when the new index reused an inherited name. `uv add` now rejects a new member index with the same name and a different URL. The updated regression verifies that rejection preserves both manifests and the lockfile, then confirms that using a distinct name keeps both dependencies on their intended registries through a fresh lock.",
+  "validation": [
+    "Passed seven focused debug-profile integration tests covering workspace index collisions, frozen adds, and index precedence.",
+    "Verified that reusing the same registry URL and updating an existing member index both succeed through a fresh lock.",
+    "Passed `cargo +stable fmt --all -- --check` and `git diff --check`."
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3463"
+}

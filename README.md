@@ -59,6 +59,16 @@ On uv 0.13.12, a fresh `uv lock` in a copy containing only the updated manifests
 
 The integration test `lock_repeat_named_index_member` in `crates/uv/tests/lock/lock.rs` starts with the same index name declared at the root and in the member, then snapshots the member URL as the pinned package's locked registry. The `add_index` test in `crates/uv/tests/project/edit.rs` exercises writing a CLI index to a single project and pinning a newly added dependency. The workspace reproduction exercises the transition from an inherited pin to a member declaration.
 
+## Fix
+
+`uv add` now rejects a new member index when its name matches a workspace-root index at a different URL. The error asks for a distinct name and occurs before the member manifest is saved. The check compares canonical URLs, including workspace-relative index paths. Reusing the same URL and updating an index already declared in the member both succeeded in focused checks.
+
+The write exposed two forms of the same collision. During a regular add, the CLI index takes precedence during resolution. Saving it to the member then makes it take precedence over the inherited index in later locks. A frozen add also saved the declaration. With the source pin in the workspace root, it left the old registry in the existing lockfile and switched the registry on the next fresh lock. The fix checks the declaration before either form of add can save it.
+
+The original regression from astral-sh/uv-dev#3462 passed while asserting the switch. With the corrected expectations, it failed on the original code when the conflicting add succeeded and installed `a==2.0.0`. The frozen regression also failed because the command accepted the collision. Both pass with the fix. The parent regression checks that the rejected command preserves both manifests and the lockfile, then adds the new dependency under a distinct index name and recreates the lock from the manifests. The frozen regression verifies the rejected edit and a fresh lock for a member that inherits its source pin from the root.
+
+Seven focused debug-profile integration tests passed across the project edit and lock suites. They cover both regressions, existing index insertion and selection by name, updating the default index, precedence for indexes declared directly in both manifests, and command-line precedence for `uv lock`. Formatting and diff checks passed.
+
 ## Related
 
 - astral-sh/uv#17455 (merged) discusses astral-sh/uv#17610 in review and explains that `uv add` saves the index to the member, where it takes precedence over the root for named source pins. The PR shipped selection of existing indexes by name in uv 0.12.5.
@@ -68,3 +78,5 @@ The integration test `lock_repeat_named_index_member` in `crates/uv/tests/lock/l
 - astral-sh/uv#20922 (open) proposes a fix for astral-sh/uv#20678 that makes unpinned dependencies search member indexes.
 
 The related-issue search also reviewed astral-sh/uv#12483 for unnamed index priority, astral-sh/uv#11804 and astral-sh/uv#11824 for duplicate declarations within one file, and astral-sh/uv#19759 and astral-sh/uv#19818 for a stale index format after a same-file URL update.
+
+Pull request: https://github.com/astral-sh/uv-dev/pull/3463
