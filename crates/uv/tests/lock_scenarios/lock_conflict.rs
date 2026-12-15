@@ -125,9 +125,8 @@ fn conflicting_extras_with_python_forks() -> Result<()> {
     Ok(())
 }
 
-/// Reusing the lock's Python forks during a targeted upgrade solves the Python 3.13+
-/// `compat-lowest` fork first. Its pin should not downgrade the project's main dependency on
-/// `platformdirs` (astral-sh/uv#23838).
+/// A targeted upgrade can solve the saved Python 3.13+ `compat-lowest` fork before `main`.
+/// The resulting preference for the pinned version must not carry over to `main`.
 #[test]
 fn upgrade_package_with_conflicting_groups_and_python_forks() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -182,15 +181,30 @@ fn upgrade_package_with_conflicting_groups_and_python_forks() -> Result<()> {
         .args(["-P", "platformdirs"]), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolved 4 packages in [TIME]
-    Updated platformdirs v4.3.6, v4.15.1 -> v4.3.6
+    Resolved 5 packages in [TIME]
     ");
 
     uv_snapshot!(context.filters(), context.tree().arg("--frozen"), @"
     exit_code: 0 (success)
     ----- stdout -----
     project v0.1.0
-    └── platformdirs v4.3.6
+    └── platformdirs v4.15.1
+    ");
+
+    uv_snapshot!(context.filters(), context.tree().args(["--frozen", "--python-version", "3.13"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    project v0.1.0
+    └── platformdirs v4.15.1
+    ");
+
+    uv_snapshot!(context.filters(), context.tree().args(["--frozen", "--universal", "--only-group", "compat-lowest"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    project v0.1.0
+    ├── platformdirs v4.3.6 (group: compat-lowest)
+    ├── pydantic v2.4.2 (group: compat-lowest)
+    └── pydantic v2.8.0 (group: compat-lowest)
     ");
 
     Ok(())

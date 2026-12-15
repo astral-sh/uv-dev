@@ -631,6 +631,11 @@ impl ConflictMarker {
         self.marker.is_true() || self.marker.is_false()
     }
 
+    /// Returns true if these conflict markers cannot both evaluate to `true`.
+    pub fn is_disjoint(self, other: Self) -> bool {
+        self.marker.is_disjoint(other.marker)
+    }
+
     /// Returns inclusion and exclusion (respectively) conflict items parsed
     /// from this conflict marker.
     ///

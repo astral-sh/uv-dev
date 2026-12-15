@@ -176,12 +176,9 @@ impl CandidateSelector {
     /// If the package has a preference, an existing version from an existing lockfile or a version
     /// from a sibling fork, and the preference satisfies the current range, use that.
     ///
-    /// We try to find a resolution that, depending on the input, does not diverge from the
-    /// lockfile or matches a sibling fork. We try an exact match for the current markers (fork
-    /// or specific) first, to ensure stability with repeated locking. If that doesn't work, we
-    /// fall back to preferences that don't match in hopes of still resolving different forks into
-    /// the same version; A solution with less different versions is more desirable than one where
-    /// we may have more recent version in some cases, but overall more versions.
+    /// Prefer versions from matching Python and platform environments for stability when
+    /// relocking. Fall back to other environments to reduce the number of versions, but never
+    /// reuse a preference from an incompatible conflict scope.
     fn get_preferred<'a, InstalledPackages: InstalledPackagesProvider>(
         &'a self,
         package_name: &'a PackageName,
@@ -196,13 +193,20 @@ impl CandidateSelector {
         tags: Option<&'a Tags>,
     ) -> Option<Candidate<'a>> {
         let preferences = preferences.get(package_name);
+        let preference_applies = |entry: &Entry| {
+            let marker = *entry.marker();
+            index.is_none_or(|index| entry.index().matches(index))
+                && (!marker.has_conflict_marker()
+                    || env.try_universal_markers().is_none_or(|environment| {
+                        !environment.conflict().is_disjoint(marker.conflict())
+                    }))
+        };
 
         // If there are multiple preferences for the same package, we need to sort them by priority.
         let preferences = match preferences {
             [] => return None,
             [entry] => {
-                // Filter out preferences that map to a conflicting index.
-                if index.is_some_and(|index| !entry.index().matches(index)) {
+                if !preference_applies(entry) {
                     return None;
                 }
                 Either::Left(std::iter::once((entry.pin().version(), entry.source())))
@@ -210,10 +214,10 @@ impl CandidateSelector {
             [..] => {
                 type Entries<'a> = SmallVec<[&'a Entry; 3]>;
 
-                let mut preferences = preferences.iter().collect::<Entries>();
-
-                // Filter out preferences that map to a conflicting index.
-                preferences.retain(|entry| index.is_none_or(|index| entry.index().matches(index)));
+                let mut preferences = preferences
+                    .iter()
+                    .filter(|entry| preference_applies(entry))
+                    .collect::<Entries>();
 
                 // Sort the preferences by priority.
                 let highest = self.use_highest_version(package_name, env);
