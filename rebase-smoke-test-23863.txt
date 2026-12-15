@@ -2,3 +2,4 @@ Rebase smoke test
 
 Participating branches
 - base
+- topic
