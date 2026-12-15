@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
 use owo_colors::OwoColorize;
+use serde::Serialize;
 use tracing::debug;
 use uv_cache::Cache;
 use uv_client::RegistryClient;
@@ -22,9 +23,12 @@ use uv_distribution_types::{
     SupportedVariantProperties, VersionOrUrlRef,
 };
 use uv_fs::{CWD, Simplified, normalize_path_under};
-use uv_install_wheel::{FormatError, LinkMode, installed_dist_info_path, read_record_into_iter};
+use uv_install_wheel::{
+    FormatError, LinkMode, PreparedRequestedUpdate, installed_dist_info_path, read_record_into_iter,
+};
 use uv_installer::{
-    InstallationStrategy, Plan, Planner, Preparer, RequestedPackages, SitePackages,
+    InstallationStrategy, PackageChanges, Plan, Planner, Preparer, RequestedPackages,
+    RequestedUpdate, SitePackages,
 };
 use uv_normalize::PackageName;
 use uv_pep440::Version;
@@ -49,19 +53,29 @@ mod reporters;
 
 pub use error::Error;
 
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
 enum ChangeEventKind {
     /// The package was removed from the environment.
-    Removed,
+    Uninstalled,
     /// The package was added to the environment.
-    Added,
+    Installed,
     /// The package was reinstalled without changing versions.
     Reinstalled,
+    /// Only the installer metadata changed. Report the specific action in JSON.
+    #[serde(untagged)]
+    MetadataUpdated(MetadataChange),
 }
 
-#[derive(Debug)]
-struct ChangeEvent<'a> {
-    dist: &'a ChangedDist,
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum MetadataChange {
+    RequestedMarkerAdded,
+}
+
+#[derive(Debug, Clone)]
+struct ChangeEvent {
+    dist: ChangedDist,
     kind: ChangeEventKind,
 }
 
@@ -147,12 +161,7 @@ impl ChangedDist {
 /// A summary of the changes made to the environment during an installation.
 #[derive(Debug, Clone, Default)]
 pub struct Changelog {
-    /// The distributions that were installed.
-    installed: HashSet<ChangedDist>,
-    /// The distributions that were uninstalled.
-    uninstalled: HashSet<ChangedDist>,
-    /// The distributions that were reinstalled.
-    reinstalled: HashSet<ChangedDist>,
+    changes: Vec<ChangeEvent>,
 }
 
 impl Changelog {
@@ -162,20 +171,25 @@ impl Changelog {
         I: IntoIterator<Item = ChangedDist>,
         U: IntoIterator<Item = ChangedDist>,
     {
-        // SAFETY: This is allowed because `LocalDist` implements `Hash` and `Eq` based solely on
-        // the inner `kind`, and omits the types that rely on internal mutability.
-        #[expect(clippy::mutable_key_type)]
-        let mut uninstalled: HashSet<_> = uninstalled.into_iter().collect();
-        let (reinstalled, installed): (HashSet<_>, HashSet<_>) = installed
-            .into_iter()
-            .partition(|dist| uninstalled.contains(dist));
-        uninstalled.retain(|dist| !reinstalled.contains(dist));
+        let (installed, mut uninstalled): (HashSet<_>, HashSet<_>) = (
+            installed.into_iter().collect(),
+            uninstalled.into_iter().collect(),
+        );
 
-        Self {
-            installed,
-            uninstalled,
-            reinstalled,
+        let mut changes = Vec::with_capacity(installed.len() + uninstalled.len());
+        for dist in installed {
+            let kind = if uninstalled.remove(&dist) {
+                ChangeEventKind::Reinstalled
+            } else {
+                ChangeEventKind::Installed
+            };
+            changes.push(ChangeEvent { dist, kind });
         }
+        changes.extend(uninstalled.into_iter().map(|dist| ChangeEvent {
+            dist,
+            kind: ChangeEventKind::Uninstalled,
+        }));
+        Self { changes }
     }
 
     /// Create a [`Changelog`] from a list of local distributions.
@@ -195,16 +209,36 @@ impl Changelog {
         Self::from_local(installed, Vec::new())
     }
 
-    /// Returns `true` if the changelog includes a distribution with the given name, either via
-    /// an installation or uninstallation.
-    pub fn includes(&self, name: &PackageName) -> bool {
-        self.installed.iter().any(|dist| dist.name() == name)
-            || self.uninstalled.iter().any(|dist| dist.name() == name)
+    fn with_requested_updates(mut self, updates: Vec<RequestedUpdate>) -> Self {
+        self.changes
+            .extend(updates.into_iter().map(|update| ChangeEvent {
+                dist: ChangedDist::Local(update.dist.into()),
+                kind: ChangeEventKind::MetadataUpdated(MetadataChange::RequestedMarkerAdded),
+            }));
+        self
     }
 
-    /// Returns `true` if the changelog is empty.
-    pub fn is_empty(&self) -> bool {
-        self.installed.is_empty() && self.uninstalled.is_empty()
+    /// Iterate over the names of packages added, removed, or replaced with a different version.
+    pub fn changed_packages(&self) -> impl Iterator<Item = &PackageName> {
+        self.changes.iter().filter_map(|change| match change.kind {
+            ChangeEventKind::Installed | ChangeEventKind::Uninstalled => Some(change.dist.name()),
+            ChangeEventKind::Reinstalled | ChangeEventKind::MetadataUpdated(_) => None,
+        })
+    }
+
+    /// Iterate over the names of packages reinstalled at the same version.
+    pub fn reinstalled_packages(&self) -> impl Iterator<Item = &PackageName> {
+        self.changes
+            .iter()
+            .filter(|change| change.kind == ChangeEventKind::Reinstalled)
+            .map(|change| change.dist.name())
+    }
+
+    /// Return whether any distributions were installed, uninstalled, or reinstalled.
+    pub fn has_package_changes(&self) -> bool {
+        self.changes
+            .iter()
+            .any(|change| !matches!(change.kind, ChangeEventKind::MetadataUpdated(_)))
     }
 }
 
@@ -219,6 +253,7 @@ pub enum BytecodeCompilation {
 /// An installation plan and the time required to create it.
 pub struct InstallationPlan {
     plan: Plan,
+    requested: RequestedPackages,
     elapsed: Duration,
 }
 
@@ -226,6 +261,8 @@ impl InstallationPlan {
     /// Determine the changes required to make an environment satisfy a resolution.
     pub fn build(
         resolution: &Resolution,
+        modifications: Modifications,
+        installer_metadata: bool,
         site_packages: SitePackages,
         installation: InstallationStrategy,
         reinstall: &Reinstall,
@@ -242,7 +279,8 @@ impl InstallationPlan {
         variants_target: Option<&SupportedVariantProperties>,
     ) -> Result<Self, Error> {
         let start = Instant::now();
-        let plan = Planner::new(resolution)
+        let requested = RequestedPackages::from_resolution(resolution, installer_metadata);
+        let plan = Planner::new(resolution, modifications, &requested)
             .build(
                 site_packages,
                 installation,
@@ -263,59 +301,65 @@ impl InstallationPlan {
 
         Ok(Self {
             plan,
+            requested,
             elapsed: start.elapsed(),
         })
     }
 
-    /// Returns `true` if executing the plan would not modify the environment.
-    pub fn is_noop(
+    /// Return whether only installer metadata needs to be checked or updated.
+    pub fn can_finish_locally(
         &self,
-        modifications: Modifications,
         compile: Option<BytecodeCompilation>,
         dry_run: DryRun,
     ) -> bool {
-        self.plan.cached.is_empty()
-            && self.plan.remote.is_empty()
-            && self.plan.reinstalls.is_empty()
-            && (self.plan.extraneous.is_empty()
-                || matches!(modifications, Modifications::Sufficient))
-            && (compile.is_none() || dry_run.enabled())
+        self.plan.packages.is_empty() && (compile.is_none() || dry_run.enabled())
     }
 
-    /// Complete an installation that was determined to be a no-op.
-    pub fn finish_noop(
+    /// Finish a check or metadata update without loading package sources.
+    pub fn finish_locally(
         self,
         resolution: &Resolution,
-        modifications: Modifications,
         compile: Option<BytecodeCompilation>,
         logger: &dyn InstallLogger,
         dry_run: DryRun,
         printer: Printer,
     ) -> Result<Changelog, Error> {
-        debug_assert!(self.is_noop(modifications, compile, dry_run));
-
-        let (plan, start) = self.into_parts();
-        if dry_run.enabled() {
-            report_dry_run(
-                dry_run,
-                resolution,
-                plan,
-                modifications,
-                start,
-                logger,
-                printer,
-            )
-        } else {
-            logger.on_check(resolution.len(), start, printer, dry_run)?;
-            Ok(Changelog::default())
-        }
+        debug_assert!(self.can_finish_locally(compile, dry_run));
+        finish_satisfied(
+            resolution.len(),
+            self.start(),
+            self.plan.requested_updates,
+            logger,
+            dry_run,
+            printer,
+        )
     }
 
-    fn into_parts(self) -> (Plan, Instant) {
+    fn start(&self) -> Instant {
         let now = Instant::now();
-        let start = now.checked_sub(self.elapsed).unwrap_or(now);
-        (self.plan, start)
+        now.checked_sub(self.elapsed).unwrap_or(now)
     }
+}
+
+/// Report or apply marker changes when all requirements are already satisfied.
+pub fn finish_satisfied(
+    count: usize,
+    start: Instant,
+    requested_updates: Vec<RequestedUpdate>,
+    logger: &dyn InstallLogger,
+    dry_run: DryRun,
+    printer: Printer,
+) -> Result<Changelog, Error> {
+    if dry_run.enabled() && !requested_updates.is_empty() {
+        let plan = Plan {
+            requested_updates,
+            ..Plan::default()
+        };
+        return report_dry_run(dry_run, plan, start, logger, printer);
+    }
+    update_requested(&requested_updates)?;
+    logger.on_check(count, start, printer, dry_run)?;
+    Ok(Changelog::default().with_requested_updates(requested_updates))
 }
 
 /// Install a set of requirements into the current environment.
@@ -346,6 +390,8 @@ pub async fn install(
 ) -> Result<Changelog, Error> {
     let plan = InstallationPlan::build(
         resolution,
+        modifications,
+        installer_metadata,
         site_packages,
         installation,
         reinstall,
@@ -364,7 +410,6 @@ pub async fn install(
 
     plan.execute(
         resolution,
-        modifications,
         build_options,
         link_mode,
         compile,
@@ -377,7 +422,6 @@ pub async fn install(
         cache,
         venv,
         logger,
-        RequestedPackages::from_resolution(resolution, installer_metadata),
         dry_run,
         printer,
         preview,
@@ -390,7 +434,6 @@ impl InstallationPlan {
     pub async fn execute(
         self,
         resolution: &Resolution,
-        modifications: Modifications,
         build_options: &BuildOptions,
         link_mode: LinkMode,
         compile: Option<BytecodeCompilation>,
@@ -403,59 +446,31 @@ impl InstallationPlan {
         cache: &Cache,
         venv: &PythonEnvironment,
         logger: Box<dyn InstallLogger>,
-        requested: RequestedPackages,
         dry_run: DryRun,
         printer: Printer,
         preview: Preview,
     ) -> Result<Changelog, Error> {
-        let (plan, start) = self.into_parts();
+        if self.can_finish_locally(compile, dry_run) {
+            return self.finish_locally(resolution, compile, logger.as_ref(), dry_run, printer);
+        }
+        let start = self.start();
+        let Self {
+            plan, requested, ..
+        } = self;
 
         if dry_run.enabled() {
-            return report_dry_run(
-                dry_run,
-                resolution,
-                plan,
-                modifications,
-                start,
-                logger.as_ref(),
-                printer,
-            );
+            return report_dry_run(dry_run, plan, start, logger.as_ref(), printer);
         }
 
-        let Plan {
-            cached,
-            remote,
-            reinstalls,
-            extraneous,
-        } = plan;
-
-        // If we're in `install` mode, ignore any extraneous distributions.
-        let extraneous = match modifications {
-            Modifications::Sufficient => vec![],
-            Modifications::Exact => extraneous,
-        };
-
-        // Nothing to do.
-        if remote.is_empty()
-            && cached.is_empty()
-            && reinstalls.is_empty()
-            && extraneous.is_empty()
-            && compile.is_none()
-        {
-            logger.on_check(resolution.len(), start, printer, dry_run)?;
-            return Ok(Changelog::default());
-        }
+        // Validate retained packages' records before changing any packages.
+        let prepared = PreparedMetadata::prepare(&plan.requested_updates)?;
 
         // Partition into two sets: those that require build isolation, and those that disable it. This
         // is effectively a heuristic to make `--no-build-isolation` work "more often" by way of giving
         // `--no-build-isolation` packages "access" to the rest of the environment.
-        let (isolated_phase, shared_phase) = Plan {
-            cached,
-            remote,
-            reinstalls,
-            extraneous,
-        }
-        .partition(|name| build_dispatch.build_isolation().is_isolated(Some(name)));
+        let (isolated_phase, shared_phase) = plan
+            .packages
+            .partition(|name| build_dispatch.build_isolation().is_isolated(Some(name)));
 
         let has_isolated_phase = !isolated_phase.is_empty();
         let has_shared_phase = !shared_phase.is_empty();
@@ -530,10 +545,12 @@ impl InstallationPlan {
             }
         }
 
-        // Construct a summary of the changes made to the environment.
-        let changelog = Changelog::from_local(installs, uninstalls);
+        // Only update retained distributions after both installation phases succeed.
+        prepared.apply()?;
 
-        // Notify the user of any environment modifications.
+        let changelog = Changelog::from_local(installs, uninstalls)
+            .with_requested_updates(plan.requested_updates);
+
         logger.on_complete(&changelog, printer, dry_run)?;
 
         Ok(changelog)
@@ -674,9 +691,39 @@ impl InstallPhase {
     }
 }
 
-/// Execute a [`Plan`] to install distributions into a Python environment.
+/// Apply marker changes when no packages need to be installed or removed.
+pub fn update_requested(updates: &[RequestedUpdate]) -> Result<(), Error> {
+    PreparedMetadata::prepare(updates)?.apply()
+}
+
+struct PreparedMetadata<'a>(Vec<(&'a InstalledDist, PreparedRequestedUpdate)>);
+
+impl<'a> PreparedMetadata<'a> {
+    fn prepare(updates: &'a [RequestedUpdate]) -> Result<Self, Error> {
+        let mut prepared = Vec::with_capacity(updates.len());
+        for update in updates {
+            if let Some(record) = PreparedRequestedUpdate::prepare(update.dist.install_path(), true)
+                .with_context(|| format!("Failed to update `REQUESTED` for {}", update.dist))?
+            {
+                prepared.push((&update.dist, record));
+            }
+        }
+        Ok(Self(prepared))
+    }
+
+    fn apply(self) -> Result<(), Error> {
+        for (dist, record) in self.0 {
+            record
+                .apply()
+                .with_context(|| format!("Failed to update `REQUESTED` for {dist}"))?;
+        }
+        Ok(())
+    }
+}
+
+/// Execute one installation phase.
 async fn execute_plan(
-    plan: Plan,
+    plan: PackageChanges,
     phase: Option<InstallPhase>,
     resolution: &Resolution,
     build_options: &BuildOptions,
@@ -694,7 +741,7 @@ async fn execute_plan(
     printer: Printer,
     preview: Preview,
 ) -> Result<(Vec<CachedDist>, Vec<InstalledDist>), Error> {
-    let Plan {
+    let PackageChanges {
         cached,
         remote,
         reinstalls,
@@ -800,31 +847,17 @@ async fn execute_plan(
 /// Report on the results of a dry-run installation.
 fn report_dry_run(
     dry_run: DryRun,
-    resolution: &Resolution,
     plan: Plan,
-    modifications: Modifications,
     start: std::time::Instant,
     logger: &dyn InstallLogger,
     printer: Printer,
 ) -> Result<Changelog, Error> {
-    let Plan {
+    let PackageChanges {
         cached,
         remote,
         reinstalls,
         extraneous,
-    } = plan;
-
-    // If we're in `install` mode, ignore any extraneous distributions.
-    let extraneous = match modifications {
-        Modifications::Sufficient => vec![],
-        Modifications::Exact => extraneous,
-    };
-
-    // Nothing to do.
-    if remote.is_empty() && cached.is_empty() && reinstalls.is_empty() && extraneous.is_empty() {
-        logger.on_check(resolution.len(), start, printer, dry_run)?;
-        return Ok(Changelog::default());
-    }
+    } = plan.packages;
 
     // Download, build, and unzip any missing distributions.
     let wheels = if remote.is_empty() {
@@ -858,7 +891,8 @@ fn report_dry_run(
             .map(|dist| ChangedDist::Local(dist.into())),
     );
 
-    let changelog = Changelog::new(installed, uninstalled);
+    let changelog =
+        Changelog::new(installed, uninstalled).with_requested_updates(plan.requested_updates);
 
     logger.on_complete(&changelog, printer, dry_run)?;
 

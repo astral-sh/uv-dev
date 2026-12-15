@@ -52,9 +52,8 @@ use crate::pylock::{read_pylock_toml, resolve_pylock_toml};
 use crate::reporters::report_target_environment;
 use crate::resolve_build_hash_checking;
 use uv_command_support::{ExitStatus, Printer, UvError};
-use uv_install_operations::Changelog;
 use uv_install_operations::editable::apply_editable_mode;
-use uv_install_operations::loggers::{DefaultInstallLogger, InstallLogger};
+use uv_install_operations::loggers::DefaultInstallLogger;
 use uv_python_discovery::PythonDownloadReporter;
 use uv_python_discovery::report_interpreter;
 use uv_resolve_operations::loggers::DefaultResolveLogger;
@@ -318,8 +317,8 @@ pub async fn pip_install(
         interpreter,
     )?;
 
-    // With sufficient modifications, installation only needs installed distributions selected by
-    // the resolution. A `pylock.toml` resolution never consults the environment, while reinstalling
+    // An additive install only needs installed distributions selected by the resolution.
+    // A `pylock.toml` resolution never consults the environment, while reinstalling
     // every package excludes all installed distributions from candidate selection, including for
     // transitive dependencies. Delay the environment scan in either case, then restrict it to the
     // resolved package names.
@@ -359,26 +358,33 @@ pub async fn pip_install(
             &extra_build_requires,
             extra_build_variables,
         )? {
-            // If the requirements are already satisfied, we're done.
-            SatisfiesResult::Fresh {
-                recursive_requirements,
-            } => {
+            SatisfiesResult::Fresh(satisfied) => {
                 if enabled!(Level::DEBUG) {
-                    for requirement in recursive_requirements
-                        .iter()
-                        .map(ToString::to_string)
-                        .sorted()
-                    {
+                    for requirement in satisfied.iter().map(ToString::to_string).sorted() {
                         debug!("Requirement satisfied: {requirement}");
                     }
                 }
-                DefaultInstallLogger.on_check(requirements.len(), start, printer, dry_run)?;
+
+                let updates = satisfied.requested_updates(site_packages, installer_metadata)?;
+                let changelog = match uv_install_operations::finish_satisfied(
+                    requirements.len(),
+                    start,
+                    updates,
+                    &DefaultInstallLogger,
+                    dry_run,
+                    printer,
+                ) {
+                    Ok(changelog) => changelog,
+                    Err(uv_install_operations::Error::OutdatedEnvironment(changelog)) => {
+                        write_install_report(&changelog, dry_run, output_format, printer)?;
+                        return Ok(ExitStatus::Failure);
+                    }
+                    Err(err) => return Err(UvError::from(err).into()),
+                };
 
                 if strict && !dry_run.enabled() {
                     uv_install_operations::diagnose_site_packages(
-                        recursive_requirements
-                            .iter()
-                            .map(|requirement| &requirement.name),
+                        satisfied.iter().map(|requirement| &requirement.name),
                         site_packages,
                         &marker_env,
                         &tags,
@@ -387,7 +393,7 @@ pub async fn pip_install(
                     )?;
                 }
 
-                write_install_report(&Changelog::default(), dry_run, output_format, printer)?;
+                write_install_report(&changelog, dry_run, output_format, printer)?;
                 return Ok(ExitStatus::Success);
             }
             SatisfiesResult::Unsatisfied(requirement) => {

@@ -29,6 +29,7 @@ use uv_types::InstalledPackagesProvider;
 use uv_warnings::warn_user;
 
 use crate::satisfies::{BuildSettings, RequirementSatisfaction};
+use crate::{PlanError, RequestedUpdate};
 
 /// An index over the packages installed in an environment.
 ///
@@ -461,11 +462,7 @@ impl SitePackages {
                 extra_build_variables,
             }),
         )? {
-            SatisfiesResult::Fresh {
-                recursive_requirements,
-            } => Ok(SatisfiesResult::Fresh {
-                recursive_requirements,
-            }),
+            SatisfiesResult::Fresh(satisfied) => Ok(SatisfiesResult::Fresh(satisfied)),
             SatisfiesResult::Unsatisfied(requirement) => Ok(SatisfiesResult::Unsatisfied(
                 UnresolvedRequirement::Named(requirement),
             )),
@@ -511,6 +508,13 @@ impl SitePackages {
                 }
             }
         }
+
+        // Only the initial requirements are direct. Dependencies added while walking the
+        // installed metadata can include the same package with different extras or constraints.
+        let direct = stack
+            .iter()
+            .map(|requirement| requirement.name.clone())
+            .collect();
 
         // Verify that all non-editable requirements are met.
         while let Some(requirement) = stack.pop() {
@@ -606,9 +610,10 @@ impl SitePackages {
             }
         }
 
-        Ok(SatisfiesResult::Fresh {
-            recursive_requirements: seen,
-        })
+        Ok(SatisfiesResult::Fresh(SatisfiedRequirements {
+            direct,
+            recursive: seen,
+        }))
     }
 }
 
@@ -637,13 +642,50 @@ pub enum InstallationStrategy {
 #[derive(Debug)]
 pub enum SatisfiesResult<T> {
     /// All requirements are satisfied, including transitive dependencies when requested.
-    Fresh {
-        /// The set of all requirements checked, including the transitive closure when requested.
-        recursive_requirements: FxHashSet<Requirement>,
-    },
+    Fresh(SatisfiedRequirements),
     /// We found an unsatisfied requirement. Since we exit early, we only know about the first
     /// unsatisfied requirement.
     Unsatisfied(T),
+}
+
+/// The requirements verified against an existing environment.
+#[derive(Debug)]
+pub struct SatisfiedRequirements {
+    /// Direct package names after applying overrides, exclusions, and markers.
+    direct: FxHashSet<PackageName>,
+    /// All checked requirements, including transitive dependencies when requested.
+    recursive: FxHashSet<Requirement>,
+}
+
+impl SatisfiedRequirements {
+    /// Iterate over all checked requirements.
+    pub fn iter(&self) -> impl Iterator<Item = &Requirement> {
+        self.recursive.iter()
+    }
+
+    /// Return `true` if no requirements were checked.
+    pub fn is_empty(&self) -> bool {
+        self.recursive.is_empty()
+    }
+
+    /// Promote direct requirements that are already installed.
+    pub fn requested_updates(
+        &self,
+        site_packages: &SitePackages,
+        installer_metadata: bool,
+    ) -> Result<Vec<RequestedUpdate>, PlanError> {
+        if !installer_metadata {
+            return Ok(Vec::new());
+        }
+
+        let mut updates = Vec::new();
+        for name in &self.direct {
+            for dist in site_packages.get_packages(name) {
+                updates.extend(RequestedUpdate::for_dist(dist)?);
+            }
+        }
+        Ok(updates)
+    }
 }
 
 /// Infer the package name from an installed distribution path without reading its metadata.

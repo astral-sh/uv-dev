@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use itertools::Itertools;
 use owo_colors::OwoColorize;
@@ -49,8 +50,8 @@ use uv_workspace::{ProjectEnvironmentSelection, Workspace, WorkspaceCache};
 
 use crate::install_target::{InstallTarget, PackageSelection};
 use uv_command_support::{Printer, conjunction};
-use uv_install_operations::Changelog;
-use uv_install_operations::loggers::InstallLogger;
+use uv_install_operations::loggers::{InstallLogger, SummaryInstallLogger};
+use uv_install_operations::{BytecodeCompilation, Changelog, InstallationPlan};
 use uv_python_discovery::CompatibleProjectPython;
 use uv_python_discovery::EnvironmentIncompatibilityError;
 use uv_python_discovery::EnvironmentKind;
@@ -1756,10 +1757,11 @@ pub async fn resolve_environment(
 
 /// Sync a [`PythonEnvironment`] with a set of resolved requirements.
 pub async fn sync_environment(
-    venv: PythonEnvironment,
+    venv: &PythonEnvironment,
+    site_packages: Option<SitePackages>,
     resolution: &Resolution,
     hasher: HashStrategy,
-    modifications: Modifications,
+    python_platform: Option<&TargetTriple>,
     build_constraints: Constraints,
     settings: InstallerSettingsRef<'_>,
     client_builder: &BaseClientBuilder<'_>,
@@ -1770,7 +1772,7 @@ pub async fn sync_environment(
     cache: &Cache,
     printer: Printer,
     preview: Preview,
-) -> Result<PythonEnvironment, EnvironmentError> {
+) -> Result<Changelog, EnvironmentError> {
     let InstallerSettingsRef {
         index_locations,
         index_strategy,
@@ -1791,15 +1793,51 @@ pub async fn sync_environment(
         sources,
     } = settings;
 
-    let client_builder = client_builder.clone().keyring(keyring_provider);
-
-    let site_packages = SitePackages::from_environment(&venv)?;
-
-    // Determine the markers tags to use for resolution.
     let interpreter = venv.interpreter();
-    let tags = venv.interpreter().tags()?;
+    let tags = uv_resolve_operations::resolution_tags(None, python_platform, interpreter)?;
+    let existing = site_packages.is_some();
+    let site_packages = match site_packages {
+        Some(site_packages) => site_packages,
+        None => SitePackages::from_environment(venv)?,
+    };
+    let extra_build_requires =
+        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone())
+            .into_inner();
+    let compile = compile_bytecode.then_some(BytecodeCompilation::All);
+    let dry_run = DryRun::Disabled;
+    let plan = InstallationPlan::build(
+        resolution,
+        Modifications::Exact,
+        installer_metadata,
+        site_packages,
+        InstallationStrategy::Permissive,
+        reinstall,
+        build_options,
+        &hasher,
+        index_locations,
+        config_setting,
+        config_settings_package,
+        &extra_build_requires,
+        extra_build_variables,
+        cache,
+        venv,
+        &tags,
+        variants_target,
+    )?;
+
+    // A satisfied tool lock can be reused even when its package sources are unavailable.
+    if existing && plan.can_finish_locally(compile, dry_run) {
+        return Ok(plan.finish_locally(
+            resolution,
+            compile,
+            &SummaryInstallLogger,
+            dry_run,
+            printer,
+        )?);
+    }
 
     // Initialize the registry client.
+    let client_builder = client_builder.clone().keyring(keyring_provider);
     let client = RegistryClientBuilder::new(client_builder, cache.clone())
         .index_locations(index_locations.clone())
         .index_strategy(index_strategy)
@@ -1810,9 +1848,9 @@ pub async fn sync_environment(
     // Determine whether to enable build isolation.
     let build_isolation = match build_isolation {
         uv_configuration::BuildIsolation::Isolate => BuildIsolation::Isolated,
-        uv_configuration::BuildIsolation::Shared => BuildIsolation::Shared(&venv),
+        uv_configuration::BuildIsolation::Shared => BuildIsolation::Shared(venv),
         uv_configuration::BuildIsolation::SharedPackage(packages) => {
-            BuildIsolation::SharedPackage(&venv, packages)
+            BuildIsolation::SharedPackage(venv, packages)
         }
     };
 
@@ -1821,18 +1859,8 @@ pub async fn sync_environment(
         Some(&interpreter.to_resolver_marker_environment()),
         build_hash_checking,
     )?;
-    // TODO(charlie): These are all default values. We should consider whether we want to make them
-    // optional on the downstream APIs.
-    let dry_run = DryRun::default();
-    let workspace_cache = WorkspaceCache::default();
-
     // Resolve the flat indexes from `--find-links`.
     let flat_index = FlatIndex::load(&client, cache, index_locations).await?;
-
-    // Lower the extra build dependencies, if any.
-    let extra_build_requires =
-        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone())
-            .into_inner();
 
     // Create a build dispatch.
     let build_dispatch = BuildDispatch::new(
@@ -1857,41 +1885,37 @@ pub async fn sync_environment(
         exclude_newer.clone(),
         sources,
         SourceTreeEditablePolicy::Project,
-        workspace_cache,
+        WorkspaceCache::default(),
         concurrency.clone(),
         preview,
     );
 
     // Sync the environment.
-    uv_install_operations::install(
-        resolution,
-        site_packages,
-        InstallationStrategy::Permissive,
-        modifications,
-        reinstall,
-        build_options,
-        link_mode,
-        compile_bytecode.then_some(uv_install_operations::BytecodeCompilation::All),
-        &hasher,
-        tags,
-        &client,
-        state.in_flight(),
-        concurrency,
-        &build_dispatch,
-        cache,
-        &venv,
-        logger,
-        installer_metadata,
-        dry_run,
-        printer,
-        preview,
-    )
-    .await?;
+    let changelog = plan
+        .execute(
+            resolution,
+            build_options,
+            link_mode,
+            compile,
+            &hasher,
+            &tags,
+            &client,
+            state.in_flight(),
+            concurrency,
+            &build_dispatch,
+            cache,
+            venv,
+            logger,
+            dry_run,
+            printer,
+            preview,
+        )
+        .await?;
 
     // Notify the user of any resolution diagnostics.
     uv_resolve_operations::diagnose_resolution(resolution.diagnostics(), printer)?;
 
-    Ok(venv)
+    Ok(changelog)
 }
 
 /// The result of updating a [`PythonEnvironment`] to satisfy a [`RequirementsSpecification`].
@@ -1977,6 +2001,7 @@ pub async fn update_environment(
     let tags = uv_resolve_operations::resolution_tags(None, python_platform, interpreter)?;
 
     // Check if the current environment satisfies the requirements
+    let start = Instant::now();
     let site_packages = SitePackages::from_environment(&venv)?;
     if reinstall.is_none()
         && upgrade.is_none()
@@ -1999,25 +2024,37 @@ pub async fn update_environment(
             &extra_build_requires,
             extra_build_variables,
         )? {
-            // If the requirements are already satisfied, we're done.
-            SatisfiesResult::Fresh {
-                recursive_requirements,
-            } => {
-                if recursive_requirements.is_empty() {
+            SatisfiesResult::Fresh(satisfied) => {
+                if satisfied.is_empty() {
                     debug!("No requirements to install");
                 } else {
                     debug!(
                         "All requirements satisfied: {}",
-                        recursive_requirements
+                        satisfied
                             .iter()
                             .map(ToString::to_string)
                             .sorted()
                             .join(" | ")
                     );
                 }
+                let updates = satisfied
+                    .requested_updates(&site_packages, installer_metadata)
+                    .map_err(uv_install_operations::Error::Plan)?;
+                let changelog = if updates.is_empty() {
+                    Changelog::default()
+                } else {
+                    uv_install_operations::finish_satisfied(
+                        requirements.len(),
+                        start,
+                        updates,
+                        install.as_ref(),
+                        dry_run,
+                        printer,
+                    )?
+                };
                 return Ok(EnvironmentUpdate {
                     environment: venv,
-                    changelog: Changelog::default(),
+                    changelog,
                 });
             }
             SatisfiesResult::Unsatisfied(requirement) => {
