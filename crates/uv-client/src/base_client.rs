@@ -145,7 +145,9 @@ impl Hinted for NoSystemCertificates {
             }
         };
         Hints::from(format!(
-            "{install_hint} To trust bundled Mozilla roots, use `--bundled-certs` or set `UV_BUNDLED_CERTS=1`."
+            "{install_hint} To trust bundled Mozilla roots, remove any `--system-certs` or \
+             `--tls-ca-stores` flags, then use `--tls-ca-stores webpki` or set \
+             `UV_TLS_CA_STORES=webpki`."
         ))
     }
 }

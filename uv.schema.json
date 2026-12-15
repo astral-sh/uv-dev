@@ -717,7 +717,7 @@
       ]
     },
     "system-certs": {
-      "description": "Whether to load TLS certificates from the platform's native certificate store.\n\nuv uses system certificates by default on macOS and Windows, and on Linux with the\n`system-certs-default` preview feature. Other platforms default to bundled Mozilla roots.\n\nBy default, setting this option to `false` enables bundled roots. With the\n`explicit-bundled-certs` preview feature, set `UV_BUNDLED_CERTS=1` to enable them.",
+      "description": "Whether to load TLS certificates from the platform's native certificate store.\n\nuv uses system certificates by default on macOS and Windows, and on Linux with the\n`system-certs-default` preview feature. Other platforms default to bundled Mozilla roots.\n\nBy default, setting this option to `false` enables bundled roots. With the\n`explicit-bundled-certs` preview feature, use `UV_TLS_CA_STORES=webpki` for bundled roots.",
       "type": [
         "boolean",
         "null"

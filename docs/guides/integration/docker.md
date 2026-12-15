@@ -151,30 +151,27 @@ ADD https://astral.sh/uv/0.13.15/install.sh /uv-installer.sh
 ### TLS certificates
 
 On Linux, uv uses
-[bundled Mozilla roots](../../concepts/authentication/certificates.md#bundled-certificates)
-by default. If you enable system certificates with `--system-certs` or the
-[`system-certs-default`](../../concepts/preview.md#system-certs-default) preview feature, uv looks
-for a system CA store instead.
+[bundled Mozilla roots](../../concepts/authentication/certificates.md#selecting-ca-stores)
+by default. Selecting `system` or enabling the
+[`system-certs-default`](../../concepts/preview.md#system-certs-default) preview feature makes uv
+look for a system CA store.
 
 Minimal images such as `scratch` may not include a CA store. To use bundled roots without
 installing a CA bundle, add the following to the stage that runs uv.
 
 ```dockerfile title="Dockerfile"
-ENV UV_BUNDLED_CERTS=1
+ENV UV_TLS_CA_STORES=webpki
 ```
 
-If the image has system roots, enabling both sources can restore trust in roots removed from
-the system store.
+To use the system store, set `UV_TLS_CA_STORES=system` and install `ca-certificates`. On Debian or
+Ubuntu, run `apt-get update && apt-get install -y --no-install-recommends ca-certificates`.
+On Alpine, run `apk add --no-cache ca-certificates`. For a `scratch` image, copy a CA bundle
+from a build stage that provides one.
 
-To rely on the system store alone, leave `UV_BUNDLED_CERTS` unset, set `UV_SYSTEM_CERTS=1`,
-and install `ca-certificates`. On Debian or Ubuntu, run
-`apt-get update && apt-get install -y --no-install-recommends ca-certificates`. On Alpine, run
-`apk add --no-cache ca-certificates`. For a `scratch` image, copy a CA bundle from a build stage
-that provides one.
-
-To trust a corporate CA, add it to the image's system store and set `UV_SYSTEM_CERTS=1`.
+To trust a corporate CA, add it to the image's system store. Set `UV_TLS_CA_STORES=system,webpki`
+to also trust bundled roots. This can restore trust in roots removed from the system store.
 Alternatively, set `SSL_CERT_FILE` to a PEM bundle with every root uv should trust. Non-empty
-`SSL_CERT_FILE` or `SSL_CERT_DIR` values override both sources. Unset them to use bundled roots.
+`SSL_CERT_FILE` or `SSL_CERT_DIR` values override the selected stores.
 
 ### Installing a project
 

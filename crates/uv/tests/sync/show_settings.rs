@@ -20,8 +20,8 @@ fn add_shared_args(mut command: Command) -> Command {
         .env(EnvVars::UV_CONCURRENT_INSTALLS, "8")
         .env(EnvVars::UV_CONCURRENT_CACHE_READS, "2")
         .env_remove(EnvVars::UV_EXCLUDE_NEWER)
-        .env(EnvVars::UV_SYSTEM_CERTS, "0")
-        .env(EnvVars::UV_BUNDLED_CERTS, "1")
+        .env_remove(EnvVars::UV_SYSTEM_CERTS)
+        .env(EnvVars::UV_TLS_CA_STORES, "webpki")
         .env_remove(EnvVars::UV_PYTHON_DOWNLOADS);
 
     if cfg!(unix) {
@@ -5051,6 +5051,7 @@ fn system_certs_cli_overrides_env() {
         add_shared_args(context.command())
             .args(["cache", "dir", "--show-settings"])
             .env(EnvVars::UV_SYSTEM_CERTS, "0")
+            .env_remove(EnvVars::UV_TLS_CA_STORES)
     );
 
     assert_eq!(
@@ -5061,6 +5062,7 @@ fn system_certs_cli_overrides_env() {
                 .args(["cache", "dir", "--show-settings"])
                 .arg("--no-system-certs")
                 .env(EnvVars::UV_SYSTEM_CERTS, "1")
+                .env_remove(EnvVars::UV_TLS_CA_STORES)
         )
     );
 }
@@ -5090,6 +5092,7 @@ fn native_tls_env_is_ignored() {
         add_shared_args(context.command())
             .args(["cache", "dir", "--show-settings"])
             .env_remove(EnvVars::UV_SYSTEM_CERTS)
+            .env_remove(EnvVars::UV_TLS_CA_STORES)
             .env_remove("UV_NATIVE_TLS")
     );
 
@@ -5100,6 +5103,7 @@ fn native_tls_env_is_ignored() {
             add_shared_args(context.command())
                 .args(["cache", "dir", "--show-settings"])
                 .env_remove(EnvVars::UV_SYSTEM_CERTS)
+                .env_remove(EnvVars::UV_TLS_CA_STORES)
                 .env("UV_NATIVE_TLS", "1")
         )
     );
@@ -5143,7 +5147,7 @@ fn system_certs_env_overrides_config() -> anyhow::Result<()> {
             .args(["cache", "dir", "--show-settings"])
             .arg("--no-system-certs")
             .env_remove(EnvVars::UV_SYSTEM_CERTS)
-            .env_remove(EnvVars::UV_BUNDLED_CERTS)
+            .env_remove(EnvVars::UV_TLS_CA_STORES)
     );
 
     let config = context.temp_dir.child("uv.toml");
@@ -5152,7 +5156,7 @@ fn system_certs_env_overrides_config() -> anyhow::Result<()> {
     diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.command())
         .args(["cache", "dir", "--show-settings"])
         .env_remove(EnvVars::UV_SYSTEM_CERTS)
-        .env_remove(EnvVars::UV_BUNDLED_CERTS), @"
+        .env_remove(EnvVars::UV_TLS_CA_STORES), @"
     ...
              offline: Disabled,
              certificates: CertificateSettings {
@@ -5175,7 +5179,7 @@ fn system_certs_env_overrides_config() -> anyhow::Result<()> {
             add_shared_args(context.command())
                 .args(["cache", "dir", "--show-settings"])
                 .env(EnvVars::UV_SYSTEM_CERTS, "0")
-                .env_remove(EnvVars::UV_BUNDLED_CERTS)
+                .env_remove(EnvVars::UV_TLS_CA_STORES)
         )
     );
 
@@ -5196,13 +5200,13 @@ fn system_certs_platform_default() {
             .args(["cache", "dir", "--show-settings"])
             .arg(expected)
             .env_remove(EnvVars::UV_SYSTEM_CERTS)
-            .env_remove(EnvVars::UV_BUNDLED_CERTS)
+            .env_remove(EnvVars::UV_TLS_CA_STORES)
     );
 
     diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.command())
         .args(["cache", "dir", "--show-settings"])
         .env_remove(EnvVars::UV_SYSTEM_CERTS)
-        .env_remove(EnvVars::UV_BUNDLED_CERTS), @"");
+        .env_remove(EnvVars::UV_TLS_CA_STORES), @"");
 }
 
 #[test]
@@ -5220,7 +5224,7 @@ fn system_certs_default_preview_feature() -> anyhow::Result<()> {
             .args(["--preview-features", "system-certs-default"])
             .arg(expected)
             .env_remove(EnvVars::UV_SYSTEM_CERTS)
-            .env_remove(EnvVars::UV_BUNDLED_CERTS)
+            .env_remove(EnvVars::UV_TLS_CA_STORES)
     );
     diff_uv_snapshot!(
         context.filters(),
@@ -5229,7 +5233,7 @@ fn system_certs_default_preview_feature() -> anyhow::Result<()> {
             .args(["cache", "dir", "--show-settings"])
             .args(["--preview-features", "system-certs-default"])
             .env_remove(EnvVars::UV_SYSTEM_CERTS)
-            .env_remove(EnvVars::UV_BUNDLED_CERTS),
+            .env_remove(EnvVars::UV_TLS_CA_STORES),
         @""
     );
 
@@ -5240,7 +5244,7 @@ fn system_certs_default_preview_feature() -> anyhow::Result<()> {
             .args(["--preview-features", "system-certs-default"])
             .arg("--no-system-certs")
             .env_remove(EnvVars::UV_SYSTEM_CERTS)
-            .env_remove(EnvVars::UV_BUNDLED_CERTS)
+            .env_remove(EnvVars::UV_TLS_CA_STORES)
     );
     diff_uv_snapshot!(
         context.filters(),
@@ -5249,7 +5253,7 @@ fn system_certs_default_preview_feature() -> anyhow::Result<()> {
             .args(["cache", "dir", "--show-settings"])
             .args(["--preview-features", "system-certs-default"])
             .env(EnvVars::UV_SYSTEM_CERTS, "false")
-            .env_remove(EnvVars::UV_BUNDLED_CERTS),
+            .env_remove(EnvVars::UV_TLS_CA_STORES),
         @""
     );
 
@@ -5264,7 +5268,7 @@ fn system_certs_default_preview_feature() -> anyhow::Result<()> {
             .args(["cache", "dir", "--show-settings"])
             .args(["--preview-features", "system-certs-default"])
             .env_remove(EnvVars::UV_SYSTEM_CERTS)
-            .env_remove(EnvVars::UV_BUNDLED_CERTS),
+            .env_remove(EnvVars::UV_TLS_CA_STORES),
         @""
     );
     Ok(())
@@ -5274,19 +5278,19 @@ fn system_certs_default_preview_feature() -> anyhow::Result<()> {
 fn explicit_bundled_certs_preview_feature() -> anyhow::Result<()> {
     let context = uv_test::test_context_with_versions!(&[]);
 
-    let (system, bundled) = if cfg!(any(target_os = "macos", windows)) {
-        ("--system-certs", "0")
+    let expected = if cfg!(any(target_os = "macos", windows)) {
+        "system"
     } else {
-        ("--no-system-certs", "1")
+        "webpki"
     };
     let baseline = capture_uv_snapshot!(
         context.filters(),
         add_shared_args(context.command())
             .args(["cache", "dir", "--show-settings"])
             .args(["--preview-features", "explicit-bundled-certs"])
-            .arg(system)
+            .args(["--tls-ca-stores", expected])
             .env_remove(EnvVars::UV_SYSTEM_CERTS)
-            .env(EnvVars::UV_BUNDLED_CERTS, bundled)
+            .env_remove(EnvVars::UV_TLS_CA_STORES)
     );
     diff_uv_snapshot!(
         context.filters(),
@@ -5295,7 +5299,7 @@ fn explicit_bundled_certs_preview_feature() -> anyhow::Result<()> {
             .args(["cache", "dir", "--show-settings"])
             .args(["--preview-features", "explicit-bundled-certs"])
             .env_remove(EnvVars::UV_SYSTEM_CERTS)
-            .env_remove(EnvVars::UV_BUNDLED_CERTS),
+            .env_remove(EnvVars::UV_TLS_CA_STORES),
         @""
     );
 
@@ -5306,14 +5310,14 @@ fn explicit_bundled_certs_preview_feature() -> anyhow::Result<()> {
             .args(["--preview-features", "explicit-bundled-certs"])
             .arg("--no-system-certs")
             .env_remove(EnvVars::UV_SYSTEM_CERTS)
-            .env_remove(EnvVars::UV_BUNDLED_CERTS)
+            .env_remove(EnvVars::UV_TLS_CA_STORES)
     );
     diff_uv_snapshot!(context.filters(), &disabled, add_shared_args(context.command())
         .args(["cache", "dir", "--show-settings"])
         .args(["--preview-features", "explicit-bundled-certs"])
-        .arg("--no-system-certs")
-        .env_remove(EnvVars::UV_SYSTEM_CERTS)
-        .env(EnvVars::UV_BUNDLED_CERTS, "1"), @"
+        .args(["--tls-ca-stores", "webpki"])
+        .env(EnvVars::UV_SYSTEM_CERTS, "false")
+        .env_remove(EnvVars::UV_TLS_CA_STORES), @"
     ...
              certificates: CertificateSettings {
                  custom: [CERTIFICATES],
@@ -5333,7 +5337,7 @@ fn explicit_bundled_certs_preview_feature() -> anyhow::Result<()> {
             .args(["cache", "dir", "--show-settings"])
             .args(["--preview-features", "explicit-bundled-certs"])
             .env(EnvVars::UV_SYSTEM_CERTS, "false")
-            .env_remove(EnvVars::UV_BUNDLED_CERTS),
+            .env_remove(EnvVars::UV_TLS_CA_STORES),
         @""
     );
     context
@@ -5347,7 +5351,7 @@ fn explicit_bundled_certs_preview_feature() -> anyhow::Result<()> {
             .args(["cache", "dir", "--show-settings"])
             .args(["--preview-features", "explicit-bundled-certs"])
             .env_remove(EnvVars::UV_SYSTEM_CERTS)
-            .env_remove(EnvVars::UV_BUNDLED_CERTS),
+            .env_remove(EnvVars::UV_TLS_CA_STORES),
         @""
     );
     Ok(())
@@ -5364,7 +5368,7 @@ fn system_certs_all_previews() {
             .args(["cache", "dir", "--show-settings"])
             .arg("--preview")
             .env_remove(EnvVars::UV_SYSTEM_CERTS)
-            .env_remove(EnvVars::UV_BUNDLED_CERTS)
+            .env_remove(EnvVars::UV_TLS_CA_STORES)
     );
 
     diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.command())
@@ -5372,7 +5376,7 @@ fn system_certs_all_previews() {
         .arg("--preview")
         .arg("--no-system-certs")
         .env_remove(EnvVars::UV_SYSTEM_CERTS)
-        .env_remove(EnvVars::UV_BUNDLED_CERTS), @"
+        .env_remove(EnvVars::UV_TLS_CA_STORES), @"
     ...
              offline: Disabled,
              certificates: CertificateSettings {
@@ -5386,24 +5390,21 @@ fn system_certs_all_previews() {
     ");
 }
 
-/// Bundled roots can be enabled or disabled independently of system roots.
 #[test]
-fn bundled_certs() {
+fn tls_ca_stores() {
     let context = uv_test::test_context_with_versions!(&[]);
-    let baseline = capture_uv_snapshot!(
+    let webpki = capture_uv_snapshot!(
         context.filters(),
         add_shared_args(context.command())
             .args(["cache", "dir", "--show-settings"])
-            .arg("--no-system-certs")
-            .env_remove(EnvVars::UV_SYSTEM_CERTS)
-            .env_remove(EnvVars::UV_BUNDLED_CERTS)
+            .env(EnvVars::UV_TLS_CA_STORES, "webpki")
+            .env(EnvVars::UV_SYSTEM_CERTS, "1")
     );
 
-    let combined = diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.command())
+    let both = diff_uv_snapshot!(context.filters(), &webpki, add_shared_args(context.command())
         .args(["cache", "dir", "--show-settings"])
-        .arg("--system-certs")
-        .env_remove(EnvVars::UV_SYSTEM_CERTS)
-        .env(EnvVars::UV_BUNDLED_CERTS, "1"), @"
+        .args(["--tls-ca-stores", "system,webpki"])
+        .env_remove(EnvVars::UV_TLS_CA_STORES), @"
     ...
              offline: Disabled,
              certificates: CertificateSettings {
@@ -5415,16 +5416,22 @@ fn bundled_certs() {
              http_proxy: None,
     ...
     ");
-
-    let disabled = diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.command())
+    diff_uv_snapshot!(context.filters(), &both, add_shared_args(context.command())
         .args(["cache", "dir", "--show-settings"])
-        .arg("--no-system-certs")
-        .env_remove(EnvVars::UV_SYSTEM_CERTS)
-        .env(EnvVars::UV_BUNDLED_CERTS, "0"), @"
+        .env(EnvVars::UV_TLS_CA_STORES, "mozilla,system"), @"");
+
+    diff_uv_snapshot!(context.filters(), &webpki, add_shared_args(context.command())
+        .args(["cache", "dir", "--show-settings"])
+        .args(["--tls-ca-stores", "mozilla"])
+        .env(EnvVars::UV_TLS_CA_STORES, "system"), @"");
+    diff_uv_snapshot!(context.filters(), &both, add_shared_args(context.command())
+        .args(["cache", "dir", "--show-settings"])
+        .args(["--tls-ca-stores", "system"])
+        .env(EnvVars::UV_TLS_CA_STORES, "system,webpki"), @"
     ...
              certificates: CertificateSettings {
                  custom: [CERTIFICATES],
-                 system: false,
+                 system: true,
     -            bundled: true,
     +            bundled: false,
              },
@@ -5432,27 +5439,49 @@ fn bundled_certs() {
              https_proxy: None,
     ...
     ");
+}
 
-    diff_uv_snapshot!(
+#[test]
+fn system_certs_overrides_tls_ca_stores_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let system = capture_uv_snapshot!(
         context.filters(),
-        &combined,
         add_shared_args(context.command())
             .args(["cache", "dir", "--show-settings"])
-            .args(["--system-certs", "--bundled-certs"])
-            .env_remove(EnvVars::UV_SYSTEM_CERTS)
-            .env(EnvVars::UV_BUNDLED_CERTS, "0"),
-        @""
+            .env(EnvVars::UV_TLS_CA_STORES, "system")
     );
-    diff_uv_snapshot!(
-        context.filters(),
-        &disabled,
-        add_shared_args(context.command())
-            .args(["cache", "dir", "--show-settings"])
-            .args(["--no-system-certs", "--no-bundled-certs"])
-            .env_remove(EnvVars::UV_SYSTEM_CERTS)
-            .env(EnvVars::UV_BUNDLED_CERTS, "1"),
-        @""
-    );
+
+    diff_uv_snapshot!(context.filters(), &system, add_shared_args(context.command())
+        .args(["cache", "dir", "--show-settings"])
+        .arg("--system-certs")
+        .env(EnvVars::UV_TLS_CA_STORES, "webpki"), @"");
+}
+
+#[test]
+fn tls_ca_stores_conflicts_with_system_certs_across_subcommands() {
+    let context = uv_test::test_context_with_versions!(&[]);
+
+    uv_snapshot!(context.filters(), context.command()
+        .args(["--no-system-certs", "cache", "dir", "--tls-ca-stores", "system"])
+        .env_remove(EnvVars::UV_SYSTEM_CERTS)
+        .env_remove(EnvVars::UV_TLS_CA_STORES), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: the argument `--tls-ca-stores` cannot be used with `--no-system-certs`
+    ");
+}
+
+#[test]
+fn tls_ca_stores_invalid_env_store() {
+    let context = uv_test::test_context_with_versions!(&[]);
+
+    uv_snapshot!(context.filters(), context.command()
+        .args(["cache", "dir"])
+        .env(EnvVars::UV_TLS_CA_STORES, "system,unknown"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_TLS_CA_STORES` with invalid value `system,unknown`: unknown CA store `unknown`, expected `system` or `webpki` (alias `mozilla`)
+    ");
 }
 
 /// Track the interactions between `upgrade` and `upgrade-package` across the `uv pip` CLI and a

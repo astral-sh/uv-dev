@@ -47,7 +47,8 @@ use uv_settings::{
     IndexOptions, LockCheck, LockedFlag, LockedSource, MalwareCheckSettings, Options,
     PipIndexOptions, PipOptions, PreviewFeaturesOption, PreviewOption, PublishOptions,
     PythonInstallMirrors, PythonListKinds, ResolverInstallerOptions, ResolverInstallerSchema,
-    ResolverInstallerSettings, ResolverSettings, resolve_build_hash_checking, resolve_prerelease,
+    ResolverInstallerSettings, ResolverSettings, TlsCaStore, resolve_build_hash_checking,
+    resolve_prerelease,
 };
 use uv_static::{EnvVars, parse_boolish_environment_variable};
 use uv_torch::{AmdGpuArchitecture, TorchMode};
@@ -412,24 +413,47 @@ impl CertificateSettings {
         preview: Preview,
         custom_certificate_file: Option<&Path>,
     ) -> anyhow::Result<Self> {
-        let configured_system = flag(args.system_certs, args.no_system_certs, "system-certs")?
-            .or(environment.system_certs.value)
-            .or_else(|| workspace.and_then(|workspace| workspace.globals.system_certs));
-        let system = configured_system.unwrap_or_else(|| {
-            cfg!(any(target_os = "macos", windows))
-                || (cfg!(target_os = "linux")
-                    && preview.is_enabled(PreviewFeature::SystemCertsDefault))
-        });
-
-        // Disabling system trust implicitly selects bundled roots unless the user opts
-        // into explicit selection. With no configuration, use the platform default.
-        let bundled = flag(args.bundled_certs, args.no_bundled_certs, "bundled-certs")?
-            .or(environment.bundled_certs.value)
-            .unwrap_or_else(|| match configured_system {
-                Some(true) => false,
-                Some(false) => !preview.is_enabled(PreviewFeature::ExplicitBundledCerts),
-                None => !system,
-            });
+        let cli_system = flag(args.system_certs, args.no_system_certs, "system-certs")?;
+        // Global flags can appear on either side of a subcommand. Clap only checks
+        // conflicts between arguments at the same level.
+        let stores = if let Some(system) = cli_system {
+            if args.tls_ca_stores.is_some() {
+                let flag = if system {
+                    "system-certs"
+                } else {
+                    "no-system-certs"
+                };
+                check_conflicts(Flag::from_cli("tls-ca-stores"), Flag::from_cli(flag))?;
+            }
+            None
+        } else {
+            args.tls_ca_stores
+                .as_ref()
+                .or(environment.tls_ca_stores.as_ref())
+        };
+        let (system, bundled) = if let Some(stores) = stores {
+            (
+                stores.contains(&TlsCaStore::System),
+                stores.contains(&TlsCaStore::WebPki),
+            )
+        } else {
+            match cli_system
+                .or(environment.system_certs.value)
+                .or_else(|| workspace.and_then(|workspace| workspace.globals.system_certs))
+            {
+                Some(true) => (true, false),
+                Some(false) => (
+                    false,
+                    !preview.is_enabled(PreviewFeature::ExplicitBundledCerts),
+                ),
+                None => {
+                    let system = cfg!(any(target_os = "macos", windows))
+                        || (cfg!(target_os = "linux")
+                            && preview.is_enabled(PreviewFeature::SystemCertsDefault));
+                    (system, !system)
+                }
+            }
+        };
 
         let custom = custom_certificate_file
             .map(Certificates::from_file)

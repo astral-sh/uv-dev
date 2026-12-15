@@ -112,10 +112,9 @@ fn upgrade_help() {
           --color <COLOR_CHOICE>
               Control the use of color in output [possible values: auto, always, never]
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
-          --bundled-certs
-              Trust bundled Mozilla root certificates [env: UV_BUNDLED_CERTS=]
+              Load TLS certificates from the system store [env: UV_SYSTEM_CERTS=]
+          --tls-ca-stores <STORES>
+              Choose CA stores for TLS [env: UV_TLS_CA_STORES=] [possible values: system, webpki]
           --offline
               Disable network access [env: UV_OFFLINE=]
           --allow-insecure-host <ALLOW_INSECURE_HOST>

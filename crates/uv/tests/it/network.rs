@@ -273,7 +273,7 @@ fn empty_ssl_cert_file_system_certs_preview() -> Result<()> {
         .env(EnvVars::SSL_CERT_FILE, "")
         .env_remove(EnvVars::SSL_CERT_DIR)
         .env_remove(EnvVars::UV_SYSTEM_CERTS)
-        .env_remove(EnvVars::UV_BUNDLED_CERTS), @"
+        .env_remove(EnvVars::UV_TLS_CA_STORES), @"
     exit_code: 2 (failure)
     ----- stderr -----
     warning: The `system-certs-default` preview uses the system CA store on Linux without automatically adding bundled certificates.

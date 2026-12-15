@@ -488,8 +488,8 @@ pub enum PreviewFeature {
     /// Enables [system certificates](../concepts/authentication/certificates.md) by default on Linux.
     SystemCertsDefault,
     /// Disabling system certificates with `--no-system-certs`, `UV_SYSTEM_CERTS=false`, or
-    /// `system-certs = false` no longer enables bundled Mozilla roots. Set `UV_BUNDLED_CERTS=1` to
-    /// include them. With neither source configured, uv uses the platform default.
+    /// `system-certs = false` no longer enables bundled Mozilla roots. To use the bundle alone,
+    /// use `--tls-ca-stores webpki` or set `UV_TLS_CA_STORES=webpki`. Defaults are unchanged.
     ExplicitBundledCerts,
 }
 

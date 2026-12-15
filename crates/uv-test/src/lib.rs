@@ -115,12 +115,6 @@ pub const INSTA_FILTERS: &[(&str, &str)] = &[
     ),
     // Trim end-of-line whitespaces, to allow removing them on save.
     (r"([^\s])[ \t]+(\r?\n)", "$1$2"),
-    // Only Linux lists `--no-bundled-certs` in help. The CLI tests check its visibility.
-    #[cfg(target_os = "linux")]
-    (
-        r"(?m)^ +--no-bundled-certs\n +Exclude bundled Mozilla root certificates\.?\n\n?",
-        "",
-    ),
     // Certificate overrides and their contents depend on the host environment.
     (
         r"(?ms)^([ \t]*certificates: CertificateSettings \{\n[ \t]*custom: )(?:None|Some\(\n.*?^[ \t]*\),\n[ \t]*\)),",
@@ -2136,7 +2130,7 @@ impl TestContext {
             EnvVars::SSL_CERT_DIR,
             EnvVars::SSL_CERT_FILE,
             EnvVars::UV_SYSTEM_CERTS,
-            EnvVars::UV_BUNDLED_CERTS,
+            EnvVars::UV_TLS_CA_STORES,
         ];
 
         for env_var in EnvVars::all_names()

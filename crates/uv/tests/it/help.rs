@@ -152,10 +152,9 @@ fn help() {
           --color <COLOR_CHOICE>
               Control the use of color in output [possible values: auto, always, never]
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
-          --bundled-certs
-              Trust bundled Mozilla root certificates [env: UV_BUNDLED_CERTS=]
+              Load TLS certificates from the system store [env: UV_SYSTEM_CERTS=]
+          --tls-ca-stores <STORES>
+              Choose CA stores for TLS [env: UV_TLS_CA_STORES=] [possible values: system, webpki]
           --offline
               Disable network access [env: UV_OFFLINE=]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
@@ -234,10 +233,9 @@ fn help_flag() {
           --color <COLOR_CHOICE>
               Control the use of color in output [possible values: auto, always, never]
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
-          --bundled-certs
-              Trust bundled Mozilla root certificates [env: UV_BUNDLED_CERTS=]
+              Load TLS certificates from the system store [env: UV_SYSTEM_CERTS=]
+          --tls-ca-stores <STORES>
+              Choose CA stores for TLS [env: UV_TLS_CA_STORES=] [possible values: system, webpki]
           --offline
               Disable network access [env: UV_OFFLINE=]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
@@ -316,10 +314,9 @@ fn help_short_flag() {
           --color <COLOR_CHOICE>
               Control the use of color in output [possible values: auto, always, never]
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
-          --bundled-certs
-              Trust bundled Mozilla root certificates [env: UV_BUNDLED_CERTS=]
+              Load TLS certificates from the system store [env: UV_SYSTEM_CERTS=]
+          --tls-ca-stores <STORES>
+              Choose CA stores for TLS [env: UV_TLS_CA_STORES=] [possible values: system, webpki]
           --offline
               Disable network access [env: UV_OFFLINE=]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
@@ -378,10 +375,9 @@ fn help_flag_workspace() {
           --color <COLOR_CHOICE>
               Control the use of color in output [possible values: auto, always, never]
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
-          --bundled-certs
-              Trust bundled Mozilla root certificates [env: UV_BUNDLED_CERTS=]
+              Load TLS certificates from the system store [env: UV_SYSTEM_CERTS=]
+          --tls-ca-stores <STORES>
+              Choose CA stores for TLS [env: UV_TLS_CA_STORES=] [possible values: system, webpki]
           --offline
               Disable network access [env: UV_OFFLINE=]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
@@ -526,26 +522,27 @@ fn help_subcommand() {
               - never:  Disables colored output
 
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
+              Load TLS certificates from the system store.
 
-              On macOS and Windows, uv uses the system's certificates by default. Use
-              `--no-system-certs` to disable them or `--bundled-certs` to also trust bundled roots.
+              Equivalent to `--tls-ca-stores system`. Use `--no-system-certs` to disable this store.
 
-              On Linux, uv uses bundled Mozilla root certificates by default. Use `--system-certs` to
-              trust system certificates for this invocation, or enable the `system-certs-default`
-              preview feature to use them by default.
+              [env: UV_SYSTEM_CERTS=]
 
-          --bundled-certs
-              Trust bundled Mozilla root certificates.
+          --tls-ca-stores <STORES>
+              Choose CA stores for TLS.
 
-              On Linux, uv uses bundled roots by default unless you enable system certificates. On macOS
-              and Windows, uv uses only the system's certificates by default.
+              Separate stores with commas. Use `--tls-ca-stores system,webpki` to trust both. The list
+              replaces any stores selected by `UV_TLS_CA_STORES` or `UV_SYSTEM_CERTS`.
 
-              Use this option with `--system-certs` to trust both sources or with `--no-system-certs` to
-              trust only bundled roots. Use `--no-bundled-certs` to exclude bundled roots.
+              By default, uv uses `system` on macOS and Windows and `webpki` on other platforms. The
+              `system-certs-default` preview feature changes the Linux default to `system`. Custom CA
+              bundles override the selected stores.
 
-              [env: UV_BUNDLED_CERTS=]
+              Possible values:
+              - system: The operating system's certificate store
+              - webpki: The Mozilla root certificates bundled with uv (alias `mozilla`)
+
+              [env: UV_TLS_CA_STORES=]
 
           --offline
               Disable network access.
@@ -838,26 +835,27 @@ fn help_subsubcommand() {
               - never:  Disables colored output
 
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
+              Load TLS certificates from the system store.
 
-              On macOS and Windows, uv uses the system's certificates by default. Use
-              `--no-system-certs` to disable them or `--bundled-certs` to also trust bundled roots.
+              Equivalent to `--tls-ca-stores system`. Use `--no-system-certs` to disable this store.
 
-              On Linux, uv uses bundled Mozilla root certificates by default. Use `--system-certs` to
-              trust system certificates for this invocation, or enable the `system-certs-default`
-              preview feature to use them by default.
+              [env: UV_SYSTEM_CERTS=]
 
-          --bundled-certs
-              Trust bundled Mozilla root certificates.
+          --tls-ca-stores <STORES>
+              Choose CA stores for TLS.
 
-              On Linux, uv uses bundled roots by default unless you enable system certificates. On macOS
-              and Windows, uv uses only the system's certificates by default.
+              Separate stores with commas. Use `--tls-ca-stores system,webpki` to trust both. The list
+              replaces any stores selected by `UV_TLS_CA_STORES` or `UV_SYSTEM_CERTS`.
 
-              Use this option with `--system-certs` to trust both sources or with `--no-system-certs` to
-              trust only bundled roots. Use `--no-bundled-certs` to exclude bundled roots.
+              By default, uv uses `system` on macOS and Windows and `webpki` on other platforms. The
+              `system-certs-default` preview feature changes the Linux default to `system`. Custom CA
+              bundles override the selected stores.
 
-              [env: UV_BUNDLED_CERTS=]
+              Possible values:
+              - system: The operating system's certificate store
+              - webpki: The Mozilla root certificates bundled with uv (alias `mozilla`)
+
+              [env: UV_TLS_CA_STORES=]
 
           --offline
               Disable network access.
@@ -973,10 +971,9 @@ fn help_flag_subcommand() {
           --color <COLOR_CHOICE>
               Control the use of color in output [possible values: auto, always, never]
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
-          --bundled-certs
-              Trust bundled Mozilla root certificates [env: UV_BUNDLED_CERTS=]
+              Load TLS certificates from the system store [env: UV_SYSTEM_CERTS=]
+          --tls-ca-stores <STORES>
+              Choose CA stores for TLS [env: UV_TLS_CA_STORES=] [possible values: system, webpki]
           --offline
               Disable network access [env: UV_OFFLINE=]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
@@ -1060,10 +1057,9 @@ fn help_flag_subsubcommand() {
           --color <COLOR_CHOICE>
               Control the use of color in output [possible values: auto, always, never]
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
-          --bundled-certs
-              Trust bundled Mozilla root certificates [env: UV_BUNDLED_CERTS=]
+              Load TLS certificates from the system store [env: UV_SYSTEM_CERTS=]
+          --tls-ca-stores <STORES>
+              Choose CA stores for TLS [env: UV_TLS_CA_STORES=] [possible values: system, webpki]
           --offline
               Disable network access [env: UV_OFFLINE=]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
@@ -1221,10 +1217,9 @@ fn help_with_global_option() {
           --color <COLOR_CHOICE>
               Control the use of color in output [possible values: auto, always, never]
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
-          --bundled-certs
-              Trust bundled Mozilla root certificates [env: UV_BUNDLED_CERTS=]
+              Load TLS certificates from the system store [env: UV_SYSTEM_CERTS=]
+          --tls-ca-stores <STORES>
+              Choose CA stores for TLS [env: UV_TLS_CA_STORES=] [possible values: system, webpki]
           --offline
               Disable network access [env: UV_OFFLINE=]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
@@ -1339,10 +1334,9 @@ fn help_with_no_pager() {
           --color <COLOR_CHOICE>
               Control the use of color in output [possible values: auto, always, never]
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
-          --bundled-certs
-              Trust bundled Mozilla root certificates [env: UV_BUNDLED_CERTS=]
+              Load TLS certificates from the system store [env: UV_SYSTEM_CERTS=]
+          --tls-ca-stores <STORES>
+              Choose CA stores for TLS [env: UV_TLS_CA_STORES=] [possible values: system, webpki]
           --offline
               Disable network access [env: UV_OFFLINE=]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
