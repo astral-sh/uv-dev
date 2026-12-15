@@ -34,6 +34,7 @@ use uv_redacted::SafeUrl;
 use uv_static::EnvVars;
 
 use uv_test::package_server::PackageServer;
+use uv_test::packse::PackseServer;
 use uv_test::{uv_snapshot, venv_bin_path};
 
 /// Add a PyPI requirement.
@@ -10743,6 +10744,215 @@ fn add_index() -> Result<()> {
         ]
         "#
         );
+    });
+
+    Ok(())
+}
+
+/// Add a dependency to a workspace member using the same index name as the workspace root.
+#[test]
+fn add_index_shadows_workspace_index() -> Result<()> {
+    let root_index = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.a.versions."1.0.0"]
+        sdist = false
+    "#})?;
+    let member_index = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.a.versions."2.0.0"]
+        sdist = false
+
+        [packages.b.versions."1.0.0"]
+        sdist = false
+    "#})?;
+    let context = uv_test::test_context!("3.12").with_filters(
+        root_index
+            .files()
+            .chain(member_index.files())
+            .map(|(filename, hash)| (hash.to_owned(), format!("[SHA256:{filename}]"))),
+    );
+
+    let root_pyproject = formatdoc! {r#"
+        [project]
+        name = "parent"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = []
+
+        [tool.uv.workspace]
+        members = ["child"]
+
+        [[tool.uv.index]]
+        name = "test-index"
+        url = "{index_url}"
+    "#, index_url = root_index.index_url()};
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&root_pyproject)?;
+    context
+        .temp_dir
+        .child("child/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "child"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["a"]
+
+        [tool.uv.sources]
+        a = { index = "test-index" }
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.sync(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    Checked in [TIME]
+    ");
+    insta::with_settings!({
+        filters => context.filters(),
+    }, {
+        assert_snapshot!(context.read("uv.lock"), @r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+
+        [options]
+        exclude-newer = "2024-03-25T00:00:00Z"
+
+        [manifest]
+        members = [
+            "child",
+            "parent",
+        ]
+
+        [[package]]
+        name = "a"
+        version = "1.0.0"
+        source = { registry = "http://[LOCALHOST]/simple/" }
+        wheels = [
+            { url = "http://[LOCALHOST]/files/a-1.0.0-py3-none-any.whl", hash = "sha256:[SHA256:a-1.0.0-py3-none-any.whl]", upload-time = "2024-03-24T00:00:00Z" },
+        ]
+
+        [[package]]
+        name = "child"
+        version = "0.1.0"
+        source = { virtual = "child" }
+        dependencies = [
+            { name = "a" },
+        ]
+
+        [package.metadata]
+        requires-dist = [{ name = "a", index = "http://[LOCALHOST]/simple/" }]
+
+        [[package]]
+        name = "parent"
+        version = "0.1.0"
+        source = { virtual = "." }
+        "#);
+    });
+
+    uv_snapshot!(context.filters(), context.add()
+        .arg("--index").arg(format!("test-index={}", member_index.relative_index_url()))
+        .arg("--package").arg("child")
+        .arg("b"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    Prepared 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     + a==2.0.0
+     + b==1.0.0
+    ");
+
+    assert_eq!(context.read("pyproject.toml"), root_pyproject);
+    insta::with_settings!({
+        filters => context.filters(),
+    }, {
+        assert_snapshot!(context.read("child/pyproject.toml"), @r#"
+        [project]
+        name = "child"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = [
+            "a",
+            "b>=1.0.0",
+        ]
+
+        [tool.uv.sources]
+        a = { index = "test-index" }
+        b = { index = "test-index" }
+
+        [[tool.uv.index]]
+        name = "test-index"
+        url = "http://[LOCALHOST]/relative/simple/"
+        "#);
+    });
+    let lock = context.read("uv.lock");
+
+    // Resolve from the manifests again to check that the index change is persisted.
+    fs_err::remove_file(context.temp_dir.join("uv.lock"))?;
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 4 packages in [TIME]
+    ");
+    assert_eq!(context.read("uv.lock"), lock);
+
+    // The member's new index silently redirects `a` even though its source pin is unchanged
+    // (astral-sh/uv#17610).
+    insta::with_settings!({
+        filters => context.filters(),
+    }, {
+        assert_snapshot!(lock, @r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+
+        [options]
+        exclude-newer = "2024-03-25T00:00:00Z"
+
+        [manifest]
+        members = [
+            "child",
+            "parent",
+        ]
+
+        [[package]]
+        name = "a"
+        version = "2.0.0"
+        source = { registry = "http://[LOCALHOST]/relative/simple/" }
+        wheels = [
+            { url = "http://[LOCALHOST]/relative/files/a-2.0.0-py3-none-any.whl", hash = "sha256:[SHA256:a-2.0.0-py3-none-any.whl]", upload-time = "2024-03-24T00:00:00Z" },
+        ]
+
+        [[package]]
+        name = "b"
+        version = "1.0.0"
+        source = { registry = "http://[LOCALHOST]/relative/simple/" }
+        wheels = [
+            { url = "http://[LOCALHOST]/relative/files/b-1.0.0-py3-none-any.whl", hash = "sha256:[SHA256:b-1.0.0-py3-none-any.whl]", upload-time = "2024-03-24T00:00:00Z" },
+        ]
+
+        [[package]]
+        name = "child"
+        version = "0.1.0"
+        source = { virtual = "child" }
+        dependencies = [
+            { name = "a" },
+            { name = "b" },
+        ]
+
+        [package.metadata]
+        requires-dist = [
+            { name = "a", index = "http://[LOCALHOST]/relative/simple/" },
+            { name = "b", specifier = ">=1.0.0", index = "http://[LOCALHOST]/relative/simple/" },
+        ]
+
+        [[package]]
+        name = "parent"
+        version = "0.1.0"
+        source = { virtual = "." }
+        "#);
     });
 
     Ok(())
