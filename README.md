@@ -14,11 +14,15 @@ when delayed. The Windows path was inspected but not exercised.
 
 ## Classification
 
-This is a scheduling bug, not a failed install or a demonstrated regression. The report gives
-a source commit but no affected release, failing command, project configuration, Python version,
-or workload with measured latency. The Linux experiment confirms the scheduling behavior, not
-the frequency or severity of stalls on real filesystems. Earlier retry fixes address transient
-rename failures rather than which thread executes the rename.
+This is a source-confirmed scheduling bug, not a reported install failure or a demonstrated
+regression. The reporter clarified that static analysis flagged a potential performance problem;
+they did not observe a stall in actual use. They suspect the impact would be most noticeable on
+Windows in the presence of antivirus file locking or network delays, but supplied no Windows
+reproduction or benchmark.
+
+The controlled Linux experiment confirms that a slow rename stalls the executor, not how often
+or how severely this happens on real filesystems. Earlier retry fixes address transient rename
+failures rather than which thread executes the rename.
 
 ## Reproduction
 
