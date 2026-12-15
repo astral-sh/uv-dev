@@ -51,7 +51,8 @@ fn sync() -> Result<()> {
     Ok(())
 }
 
-/// A skipped project still has direct requirements.
+/// A skipped project still has direct requirements. Selecting an extra can promote a
+/// transitive dependency to a direct requirement without reinstalling it.
 #[test]
 fn sync_requested_metadata() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -116,6 +117,32 @@ fn sync_requested_metadata() -> Result<()> {
     ");
     assert!(site_packages.join("root-1.dist-info/REQUESTED").is_file());
     assert!(site_packages.join("addon-1.dist-info/REQUESTED").is_file());
+    assert!(child.is_file());
+
+    // Without the `other` extra, only `parent` depends on `child`.
+    context
+        .sync()
+        .args(["--inexact", "--extra", "feature"])
+        .assert()
+        .success();
+    assert!(child.is_file());
+    uv_snapshot!(context.filters(), context.sync().args(["--check", "--extra", "feature"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Would use project environment at: .venv
+    Resolved 5 packages in [TIME]
+    Found up-to-date lockfile at: uv.lock
+    Would update installer metadata
+    error: The environment is outdated; run `uv sync` to update the environment
+    ");
+    assert!(child.is_file());
+    uv_snapshot!(context.filters(), context.sync().args(["--extra", "feature"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 5 packages in [TIME]
+    Checked 5 packages in [TIME]
+    ");
+    assert!(!child.exists());
     Ok(())
 }
 
@@ -7309,8 +7336,8 @@ fn sync_ignore_extras_check_when_no_provides_extras() -> Result<()> {
     Ok(())
 }
 
-/// Selecting a workspace member makes its dependencies direct. An extra enabled
-/// only by another member still contributes transitive dependencies.
+/// Selecting a workspace member makes its dependencies direct even if another project
+/// already pulled them in transitively. Narrowing the selection reverses that change.
 #[test]
 fn sync_workspace_requested_metadata() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -7369,16 +7396,29 @@ fn sync_workspace_requested_metadata() -> Result<()> {
 
     // `--all-packages` makes `leaf` direct. Only `root` requests `member[feature]`,
     // so `optional` is still transitive.
-    context
-        .sync()
-        .args(["--all-packages", "--reinstall"])
-        .assert()
-        .success();
+    context.sync().arg("--all-packages").assert().success();
     let optional = context.site_packages().join("optional-1.dist-info");
     assert!(optional.is_dir());
     assert!(!optional.join("REQUESTED").exists());
     assert!(marker.is_file());
     assert!(context.read(&record).contains("/REQUESTED,"));
+
+    context
+        .sync()
+        .args(["--all-packages", "--extra", "feature"])
+        .assert()
+        .success();
+    assert!(optional.join("REQUESTED").is_file());
+
+    context
+        .sync()
+        .args(["--package", "root"])
+        .assert()
+        .success();
+    assert!(!marker.exists());
+    assert_eq!(context.read(&record), original);
+    assert!(optional.is_dir());
+    assert!(!optional.join("REQUESTED").exists());
     Ok(())
 }
 

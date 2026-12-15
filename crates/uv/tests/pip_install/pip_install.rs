@@ -13,6 +13,8 @@ use fs_err as fs;
 use fs_err::File;
 #[cfg(unix)]
 use fs_err::os::unix::fs::symlink;
+#[cfg(windows)]
+use fs_err::os::windows::fs::OpenOptionsExt;
 use futures::executor::block_on;
 use indoc::{formatdoc, indoc};
 use insta::{allow_duplicates, assert_snapshot};
@@ -12737,6 +12739,129 @@ fn requested_metadata() -> Result<()> {
     assert!(child.join("INSTALLER").is_file());
     assert!(!child.join("REQUESTED").exists());
     assert!(!context.read(child.join("RECORD")).contains("/REQUESTED,"));
+    Ok(())
+}
+
+/// An exact sync can change which packages are direct requirements without reinstalling them.
+#[test]
+fn exact_requested_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let version = "1.0.0".parse()?;
+    let (filename, wheel) = WheelBuilder::new(&"parent".parse()?, &version)
+        .requires(&["child".parse()?])
+        .build();
+    fs::write(context.temp_dir.join(filename), wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"child".parse()?, &version).build();
+    fs::write(context.temp_dir.join(filename), wheel)?;
+    context
+        .temp_dir
+        .child("requirements.txt")
+        .write_str("parent\nchild\n")?;
+
+    context
+        .pip_install()
+        .args(["--no-index", "--find-links", ".", "parent"])
+        .assert()
+        .success();
+    let child = context.site_packages().join("child-1.0.0.dist-info");
+    let marker = child.join("REQUESTED");
+    let record = child.join("RECORD");
+    let original = context.read(&record);
+    assert!(!marker.exists());
+
+    // An additive install leaves the metadata of a satisfied requirement unchanged.
+    context
+        .pip_install()
+        .args(["--no-index", "child"])
+        .assert()
+        .success();
+    assert!(!marker.exists());
+
+    // Disabling installer metadata also skips changes to already installed packages.
+    context
+        .pip_sync()
+        .args(["--no-index", "--find-links", ".", "requirements.txt"])
+        .env(EnvVars::UV_NO_INSTALLER_METADATA, "1")
+        .assert()
+        .success();
+    assert!(!marker.exists());
+
+    uv_snapshot!(context.filters(), context.pip_sync()
+        .args(["--no-index", "--find-links", ".", "requirements.txt", "--check"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Would update installer metadata
+    ");
+    assert!(!marker.exists());
+    assert_eq!(context.read(&record), original);
+
+    uv_snapshot!(context.filters(), context.pip_sync()
+        .args(["--no-index", "--find-links", ".", "requirements.txt"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Checked 2 packages in [TIME]
+    ");
+    assert!(marker.is_file());
+    let promoted = context.read(&record);
+    assert_eq!(
+        promoted.matches("child-1.0.0.dist-info/REQUESTED,").count(),
+        1
+    );
+
+    // Only the parent is requested now, but both packages are still required.
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--no-index", "--find-links", ".", "parent", "--exact", "--dry-run"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Would update installer metadata
+    ");
+    assert!(marker.is_file());
+    assert_eq!(context.read(&record), promoted);
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--no-index", "--find-links", ".", "parent", "--exact"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    Checked 2 packages in [TIME]
+    ");
+    assert!(!marker.exists());
+    assert_eq!(context.read(&record), original);
+    Ok(())
+}
+
+/// If Windows prevents removal of `REQUESTED`, uninstall must still find it in `RECORD`.
+#[cfg(windows)]
+#[test]
+fn locked_requested_marker() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .pip_install()
+        .args(["anyio==4.3.0", "idna==3.6"])
+        .assert()
+        .success();
+
+    let idna = context.site_packages().join("idna-3.6.dist-info");
+    let record = context.read(idna.join("RECORD"));
+    let marker = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1) // FILE_SHARE_READ, without FILE_SHARE_DELETE.
+        .open(idna.join("REQUESTED"))?;
+    uv_snapshot!(context.filters(), context.pip_install().args(["--exact", "anyio==4.3.0"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    error: Failed to update `REQUESTED` for idna==3.6
+      cause: failed to remove file `[SITE_PACKAGES]/idna-3.6.dist-info/REQUESTED`: The process cannot access the file because it is being used by another process. (os error 32)
+    ");
+    drop(marker);
+    assert_eq!(context.read(idna.join("RECORD")), record);
+
+    context.pip_uninstall().arg("idna").assert().success();
+    assert!(!idna.exists());
     Ok(())
 }
 

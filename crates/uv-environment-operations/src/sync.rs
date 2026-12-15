@@ -13,7 +13,7 @@ use uv_distribution_types::{Dist, Resolution, ResolvedDist, SourceDist};
 use uv_install_operations::editable::apply_editable_mode;
 use uv_install_operations::loggers::InstallLogger;
 use uv_install_operations::{BytecodeCompilation, Changelog, InstallationPlan};
-use uv_installer::{InstallationStrategy, RequestedPackages, SitePackages};
+use uv_installer::{InstallationStrategy, SitePackages};
 use uv_lock::Installable;
 use uv_pep508::{MarkerTree, VersionOrUrl};
 use uv_preview::Preview;
@@ -229,6 +229,8 @@ pub async fn sync_from_lock(
     let site_packages = SitePackages::from_environment(venv)?;
     let installation_plan = InstallationPlan::build(
         &resolution,
+        modifications,
+        installer_metadata,
         site_packages,
         InstallationStrategy::Strict,
         reinstall,
@@ -247,7 +249,7 @@ pub async fn sync_from_lock(
 
     // Avoid constructing an HTTP client and build dispatch when planning shows that there is no
     // installation work to perform.
-    if installation_plan.is_noop(modifications, bytecode_compilation, dry_run) {
+    if installation_plan.is_noop(bytecode_compilation, dry_run) {
         maybe_check_malware(
             &target,
             &resolution,
@@ -261,7 +263,6 @@ pub async fn sync_from_lock(
 
         return Ok(installation_plan.finish_noop(
             &resolution,
-            modifications,
             bytecode_compilation,
             logger.as_ref(),
             dry_run,
@@ -347,7 +348,6 @@ pub async fn sync_from_lock(
     let changelog = installation_plan
         .execute(
             &resolution,
-            modifications,
             build_options,
             link_mode,
             bytecode_compilation,
@@ -360,7 +360,6 @@ pub async fn sync_from_lock(
             cache,
             venv,
             logger,
-            RequestedPackages::from_resolution(&resolution, installer_metadata),
             dry_run,
             printer,
             preview,
