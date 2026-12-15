@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 17455,
+        "title": "Support referencing indexes by name via `--index` and `--default-index`",
+        "url": "https://github.com/astral-sh/uv/pull/17455",
+        "state": "merged",
+        "reason": "The review explicitly references astral-sh/uv#17610 and explains that `uv add` copies the index into the member and source pins look in the member before the root. The PR shipped lookup by name in uv 0.12.5 and left the `name=URL` collision behavior in place."
+      },
+      {
+        "kind": "pull_request",
+        "number": 17736,
+        "title": "Document interaction between index definitions and workspaces",
+        "url": "https://github.com/astral-sh/uv/pull/17736",
+        "state": "open",
+        "reason": "The proposed docs explain that a member’s named source can look up an index in the workspace root. The PR changes documentation and leaves `uv add` index writes as they are."
+      },
+      {
+        "kind": "issue",
+        "number": 19758,
+        "title": "`uv add --index <name>=<url> <package>` can rename indexes used for source pins",
+        "url": "https://github.com/astral-sh/uv/issues/19758",
+        "state": "open",
+        "reason": "The same command can break an existing source pin when a new name matches a URL already in the same file. In that case the old name becomes undeclared. Here the shared name remains valid and resolves to a different URL."
+      },
+      {
+        "kind": "issue",
+        "number": 20678,
+        "title": "`uv add --index ...` adds implicit indexes to files which are not consulted for them",
+        "url": "https://github.com/astral-sh/uv/issues/20678",
+        "state": "open",
+        "reason": "It reports the same write into a member’s `pyproject.toml`, with the failure occurring when later resolution needs to search an implicit index. This report concerns a dependency already pinned to a named index."
+      },
+      {
+        "kind": "pull_request",
+        "number": 20922,
+        "title": "Search a workspace member's own indexes during resolution",
+        "url": "https://github.com/astral-sh/uv/pull/20922",
+        "state": "open",
+        "reason": "The proposed fix for astral-sh/uv#20678 makes unpinned dependencies search member indexes. Its test and implementation target index discovery, while the reported source pin already finds the member index."
+      }
+    ],
+    "search_scope": "Used authenticated GitHub CLI queries across open and closed issues for `uv add --index`, `workspace member`, `tool.uv.sources`, `test-index`, and uv 0.9.26. Searched separately for lockfile registry changes and existing pins, then for named-index inheritance, precedence, shadowing, and overwrites without the example packages. The PR search endpoint was rate-limited, so PR coverage used authenticated open, closed, and merged listings spanning the report and later releases, merged-commit searches, and direct inspection of linked PRs and review comments. Ruled out astral-sh/uv#12483 because its index is unnamed and affects general index priority, astral-sh/uv#11804 and astral-sh/uv#11824 because they address duplicate declarations within one file, and astral-sh/uv#19759 and astral-sh/uv#19818 because they address a stale index format after a same-file URL update."
+  },
+  "type": "bug",
+  "type_reason": "Adding one dependency can silently change the registry used by an existing source pin in the targeted workspace member. The checkout confirms that `uv add` writes the CLI index into the member’s `pyproject.toml` and that named source lookup prefers the member over the workspace root. The related work covers lookup, documentation, or other index-writing cases. No duplicate or prior fix for this collision was found.",
+  "summary": "A same-name index added to a workspace member can retarget an existing dependency’s registry. astral-sh/uv#17455 discusses this exact interaction and leaves it in place. The other related work covers workspace index lookup or different ways `uv add` edits indexes.",
+  "draft_response": "`uv add --package child` saves the supplied index in the member’s `pyproject.toml`. Named source pins look in that file before falling back to the workspace root, so reusing `test-index` redirects the existing `requests` pin to PyPI. The source entry itself stays the same. The silent change to an existing pin is a bug in `uv add`’s handling of the name collision.\n\nUse a distinct name for the new index, for example `uv add --package child --index flask-index=https://pypi.org/simple flask`. That lets `requests` keep using the workspace’s `test-index` on TestPyPI."
+}
