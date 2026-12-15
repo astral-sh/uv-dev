@@ -130,7 +130,7 @@ pub async fn publish(
         // Disable automatic redirect, as the streaming publish request is not cloneable.
         // Rely on custom redirect logic instead.
         .redirect(RedirectPolicy::NoRedirect)
-        .read_timeout(environment.http_read_timeout_upload)
+        .read_timeout(environment.http_read_timeout_upload()?)
         .connect_timeout(environment.http_connect_timeout)
         .client_name("upload")
         .build()?;
