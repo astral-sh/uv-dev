@@ -1,0 +1,35 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 22040,
+        "title": "Varying order of resolution-markers from the same `pyproject.toml`",
+        "url": "https://github.com/astral-sh/uv/issues/22040",
+        "state": "open",
+        "reason": "The same targeted-lock path can reorder saved Python and platform resolution markers. The examples show marker reordering or equivalent marker rewrites without version changes; this report shows the newer version disappearing from a conflicting group."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21000,
+        "title": "Respect `fork-strategy` for `environments`",
+        "url": "https://github.com/astral-sh/uv/pull/21000",
+        "state": "merged",
+        "reason": "Shipped in uv 0.12.4 and extended Python-bound fork scheduling to initial states from saved lockfiles as well as configured environments. It fixed astral-sh/uv#20999, where configured environments ignored `fork-strategy`. The timing and code make it relevant, but do not establish what caused this downgrade."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23403,
+        "title": "Preserve `resolution-markers` order when reusing forks from an existing lockfile",
+        "url": "https://github.com/astral-sh/uv/pull/23403",
+        "state": "closed",
+        "reason": "This unmerged proposal for astral-sh/uv#22040 would preserve saved fork processing order during targeted upgrades. Its tests cover marker ordering, not whether conflicting groups retain distinct package versions."
+      }
+    ],
+    "search_scope": "Used authenticated `gh` to search open and closed issues and check open, closed, and merged pull requests. Literal terms included `uv lock -P`, `--upgrade-package`, `resolution-markers`, `platformdirs`, and `compat-lowest`. Broader searches covered selective upgrades, downgrades, conflicting groups and extras, saved forks, and resolver preferences without package or platform names. Checked the 0.12.3–0.12.4 release boundary and followed linked issues, fixes, and comments. Ruled out astral-sh/uv-dev#2121 as a fix because it preserves serialized order without changing version selection, astral-sh/uv#23142 because it fails on an impossible macOS architecture fork, and astral-sh/uv#23727 because it depends on yanked files, whereas neither file for `platformdirs` 4.3.6 is yanked."
+  },
+  "type": "bug",
+  "type_reason": "The supplied lockfile diff shows a targeted upgrade removing the newer `platformdirs` version from `main` and leaving both groups on the version pinned only in `compat-lowest`. That is a change in dependency selection, not just marker ordering. The reported onset coincides with a verified scheduling change in uv 0.12.4, but the cause of the downgrade is not confirmed, and no existing item tracks the same selection failure.",
+  "summary": "The reported targeted upgrade drops `platformdirs` 4.15.1 from `main` and leaves both conflicting groups on 4.3.6. Astral-sh/uv#22040 tracks marker-order changes without version changes, astral-sh/uv#23403 proposed a fix for that ordering issue, and astral-sh/uv#21000 introduced the relevant scheduling change.",
+  "draft_response": "`uv lock -P platformdirs` should leave the 4.3.6 pin scoped to `compat-lowest`. Your diff shows that `main` loses its newer version, so this is more than the marker reordering in astral-sh/uv#22040. The next step is to turn your two-command example into a regression test that checks the version selected for each group on both sides of Python 3.13. For now, keep the known-good lockfile rather than accepting the downgrade."
+}
