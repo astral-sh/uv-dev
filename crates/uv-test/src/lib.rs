@@ -101,9 +101,8 @@ pub const INSTA_FILTERS: &[(&str, &str)] = &[
     (r"--cache-dir [^\s]+", "--cache-dir [CACHE_DIR]"),
     // Operation times
     (r"(\s|\()(\d+m )?(\d+\.)?\d+(ms|s)", "$1[TIME]"),
-    // Timestamps
-    (r"tv_sec: \d+", "tv_sec: [TIME]"),
-    (r"tv_nsec: \d+", "tv_nsec: [TIME]"),
+    // SystemTime uses seconds and nanoseconds on Unix and intervals on Windows.
+    (r"(tv_sec|tv_nsec|intervals): \d+", "$1: [TIME]"),
     // Rewrite Windows output to Unix output
     (r"\\([\w\d]|\.)", "/$1"),
     (r"uv\.exe", "uv"),

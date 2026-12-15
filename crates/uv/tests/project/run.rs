@@ -144,6 +144,23 @@ fn run_with_python_version() -> Result<()> {
     Ok(())
 }
 
+/// Flags forwarded to the child command cannot override uv's own environment defaults.
+#[test]
+fn run_child_args_do_not_override_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+
+    uv_snapshot!(context.filters(), context.run()
+        .args(["--", "python", "--python-preference", "system"])
+        .env(EnvVars::UV_PYTHON_PREFERENCE, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: invalid value 'invalid' for '--python-preference <PYTHON_PREFERENCE>'
+      [possible values: only-managed, managed, system, only-system]
+
+    For more information, try '--help'.
+    ");
+}
+
 #[test]
 fn run_args() -> Result<()> {
     let context = uv_test::test_context!("3.12")

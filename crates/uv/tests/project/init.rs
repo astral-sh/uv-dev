@@ -424,22 +424,35 @@ fn init_script_build_backend_env() -> Result<()> {
     Ok(())
 }
 
-/// Environment settings are validated even when the command does not use a build backend.
+/// Only an init command that uses the default backend needs to validate it.
 #[test]
 fn init_build_backend_env_invalid() {
     let context = uv_test::test_context!("3.12");
 
-    uv_snapshot!(context.filters(), context.init().arg("--no-package").env(EnvVars::UV_INIT_BUILD_BACKEND, "unknown"), @"
+    uv_snapshot!(context.filters(), context.init().env(EnvVars::UV_INIT_BUILD_BACKEND, "unknown"), @"
     exit_code: 2 (failure)
     ----- stderr -----
     error: Failed to parse environment variable `UV_INIT_BUILD_BACKEND` with invalid value `unknown`: invalid variant: unknown
     ");
 
-    uv_snapshot!(context.filters(), context.sync().env(EnvVars::UV_INIT_BUILD_BACKEND, "unknown"), @"
-    exit_code: 2 (failure)
+    uv_snapshot!(context.filters(), context.init().arg("foo").arg("--no-package").env(EnvVars::UV_INIT_BUILD_BACKEND, "unknown"), @"
+    exit_code: 0 (success)
     ----- stderr -----
-    error: Failed to parse environment variable `UV_INIT_BUILD_BACKEND` with invalid value `unknown`: invalid variant: unknown
+    Initialized project `foo` at `[TEMP_DIR]/foo`
     ");
+
+    uv_snapshot!(context.filters(), context.init().arg("bar").arg("--build-backend").arg("setuptools").env(EnvVars::UV_INIT_BUILD_BACKEND, "unknown"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Initialized project `bar` at `[TEMP_DIR]/bar`
+    ");
+
+    context
+        .sync()
+        .arg("--show-settings")
+        .env(EnvVars::UV_INIT_BUILD_BACKEND, "unknown")
+        .assert()
+        .success();
 }
 
 /// Run `uv init --app --package` to create a packaged application project

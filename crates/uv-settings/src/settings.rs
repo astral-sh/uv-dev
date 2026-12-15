@@ -3082,20 +3082,20 @@ impl MalwareCheckSettings {
     pub fn resolve(
         filesystem: Option<&FilesystemOptions>,
         environment: &EnvironmentOptions,
-    ) -> Self {
+    ) -> Result<Self, crate::Error> {
         let audit = filesystem.and_then(|options| options.audit.as_ref());
 
-        Self {
+        Ok(Self {
             enabled: environment
                 .malware_check
-                .value
+                .value()?
                 .or(audit.and_then(|audit| audit.malware_check))
                 .unwrap_or_default(),
             malware_check_url: environment
                 .malware_check_url
-                .clone()
+                .value()?
                 .or_else(|| audit.and_then(|audit| audit.malware_check_url.clone())),
-        }
+        })
     }
 }
 
