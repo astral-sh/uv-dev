@@ -124,11 +124,21 @@ saved forks. That is separate from the version-selection fix: preserving order m
 trigger, but the fresh-lock export case shows that disjoint forks can share an inappropriate
 preference even without a saved order. The preference filter does not make fork order stable.
 
-For lower-bound compatibility testing, the discussion points to
-`docs/concepts/resolution.md:310`: `--resolution lowest` selects the lowest compatible versions
-for all dependencies, while `--resolution lowest-direct` does so only for direct dependencies.
-These options change the resolution strategy for the run; they are not a verified workaround
-for keeping both a latest-version branch and a pinned compatibility branch in one lockfile.
+### Lower-bound compatibility testing
+
+The reporter uses `compat-lowest` to keep the normal and lower-bound selections reproducible in
+one lockfile. The group's Python-marked pins let them choose the oldest releases with suitable
+wheels for each interpreter, avoiding source builds where possible. An exact pin also makes an
+incompatible constraint fail resolution in that branch. In contrast, `--resolution lowest-direct`
+selects the lowest *compatible* direct dependency version (`docs/concepts/resolution.md:310`):
+another requirement, including a development dependency, can raise the effective floor and leave
+the declared minimum untested. The resolution strategy is not a substitute for locking both
+branches with those explicit pins.
+
+The wheel example has a narrower scope than reported. PyPI metadata confirms that Pydantic 2.8.2
+pins `pydantic-core` 2.20.1, but that release lists CPython 3.13 wheels, including manylinux x86_64.
+It does not list a compatible CPython 3.14 wheel. This illustrates why the reporter wants
+interpreter-specific pins; it is not an additional reproduction of the targeted-upgrade bug.
 
 ## Related
 
