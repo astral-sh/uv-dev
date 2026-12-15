@@ -19,8 +19,8 @@ pub use linker::{InstallState, LinkMode};
 pub use record::RecordEntry;
 pub use uninstall::{Uninstall, uninstall_egg, uninstall_legacy_editable, uninstall_wheel};
 pub use wheel::{
-    WheelFile, needs_requested_update, read_record, read_record_into_iter, reserved_script_name,
-    update_requested, validate_and_heal_record,
+    PreparedRequestedUpdate, WheelFile, needs_requested_update, prepare_requested_update,
+    read_record, read_record_into_iter, reserved_script_name, validate_and_heal_record,
 };
 
 mod install;

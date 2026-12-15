@@ -12833,6 +12833,44 @@ fn exact_requested_metadata() -> Result<()> {
     Ok(())
 }
 
+/// Validate the retained child's `RECORD` before installing its new parent.
+#[test]
+fn exact_requested_metadata_invalid_record() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let version = "1.0.0".parse()?;
+    let (filename, wheel) = WheelBuilder::new(&"parent".parse()?, &version)
+        .requires(&["child".parse()?])
+        .build();
+    fs::write(context.temp_dir.join(filename), wheel)?;
+    let (filename, wheel) = WheelBuilder::new(&"child".parse()?, &version).build();
+    fs::write(context.temp_dir.join(filename), wheel)?;
+
+    context
+        .pip_install()
+        .args(["--no-index", "--find-links", ".", "child"])
+        .assert()
+        .success();
+    let site_packages = context.site_packages();
+    let child = site_packages.join("child-1.0.0.dist-info");
+    let record = child.join("RECORD");
+    let malformed = "child.py,,invalid\n";
+    fs::write(&record, malformed)?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--no-index", "--find-links", ".", "--exact", "parent"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 2 packages in [TIME]
+    error: Failed to update `REQUESTED` for child==1.0.0
+      cause: `RECORD` file is invalid
+      cause: CSV deserialize error: record 0 (line: 1, byte: 0): field 2: invalid digit found in string
+    ");
+    assert!(!site_packages.join("parent-1.0.0.dist-info").exists());
+    assert!(child.join("REQUESTED").is_file());
+    assert_eq!(context.read(&record), malformed);
+    Ok(())
+}
+
 /// If Windows prevents removal of `REQUESTED`, uninstall must still find it in `RECORD`.
 #[cfg(windows)]
 #[test]

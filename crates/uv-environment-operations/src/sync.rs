@@ -247,9 +247,8 @@ pub async fn sync_from_lock(
         variants_target,
     )?;
 
-    // Avoid constructing an HTTP client and build dispatch when planning shows that there is no
-    // installation work to perform.
-    if installation_plan.is_noop(bytecode_compilation, dry_run) {
+    // Retained packages can be checked and updated even if the original sources are unavailable.
+    if installation_plan.can_finish_locally(bytecode_compilation, dry_run) {
         maybe_check_malware(
             &target,
             &resolution,
@@ -261,7 +260,7 @@ pub async fn sync_from_lock(
         )
         .await?;
 
-        return Ok(installation_plan.finish_noop(
+        return Ok(installation_plan.finish_locally(
             &resolution,
             bytecode_compilation,
             logger.as_ref(),

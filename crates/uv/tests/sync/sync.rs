@@ -56,14 +56,15 @@ fn sync() -> Result<()> {
 #[test]
 fn sync_requested_metadata() -> Result<()> {
     let context = uv_test::test_context!("3.12");
+    let wheels = context.temp_dir.child("wheels");
     let version = "1".parse()?;
     let (filename, wheel) = WheelBuilder::new(&"parent".parse()?, &version)
         .requires(&["child".parse()?])
         .build();
-    context.temp_dir.child(filename).write_binary(&wheel)?;
+    wheels.child(filename).write_binary(&wheel)?;
     for name in ["child", "helper", "addon"] {
         let (filename, wheel) = WheelBuilder::new(&name.parse()?, &version).build();
-        context.temp_dir.child(filename).write_binary(&wheel)?;
+        wheels.child(filename).write_binary(&wheel)?;
     }
     context.temp_dir.child("src/root/__init__.py").touch()?;
     context.temp_dir.child("pyproject.toml").write_str(
@@ -87,7 +88,7 @@ fn sync_requested_metadata() -> Result<()> {
 
         [tool.uv]
         no-index = true
-        find-links = ["."]
+        find-links = ["wheels"]
         "#,
     )?;
 
@@ -126,22 +127,35 @@ fn sync_requested_metadata() -> Result<()> {
         .assert()
         .success();
     assert!(child.is_file());
-    uv_snapshot!(context.filters(), context.sync().args(["--check", "--extra", "feature"]), @"
+
+    // Only `child`'s marker needs to change, so a frozen sync can proceed without the wheel source.
+    fs_err::remove_dir_all(&wheels)?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--offline", "--extra", "feature", "--check"]), @"
     exit_code: 1 (failure)
     ----- stderr -----
     Would use project environment at: .venv
-    Resolved 5 packages in [TIME]
-    Found up-to-date lockfile at: uv.lock
     Would update installer metadata
     error: The environment is outdated; run `uv sync` to update the environment
     ");
     assert!(child.is_file());
-    uv_snapshot!(context.filters(), context.sync().args(["--extra", "feature"]), @"
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--offline", "--extra", "feature", "--dry-run"]), @"
     exit_code: 0 (success)
     ----- stderr -----
-    Resolved 5 packages in [TIME]
+    Would use project environment at: .venv
+    Would update installer metadata
+    ");
+    assert!(child.is_file());
+
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--offline", "--extra", "feature"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
     Checked 5 packages in [TIME]
     ");
+    assert!(site_packages.join("child-1.dist-info").is_dir());
     assert!(!child.exists());
     Ok(())
 }
