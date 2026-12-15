@@ -11240,6 +11240,264 @@ fn lock_relative_and_absolute_paths_disjoint_markers() -> Result<()> {
     Ok(())
 }
 
+/// Check lock validation after relocating a project with shared absolute editable sources.
+#[test]
+fn lock_absolute_transitive_editable_paths() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+
+    let bbb = context.temp_dir.child("libs/bbb");
+    bbb.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "bbb"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+    "#})?;
+
+    let aaa = context.temp_dir.child("libs/aaa");
+    aaa.child("pyproject.toml").write_str(&formatdoc! {r#"
+        [project]
+        name = "aaa"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["bbb"]
+
+        [tool.uv.sources]
+        bbb = {{ path = '{}', editable = true }}
+    "#,
+        bbb.path().display()
+    })?;
+
+    let app = context.temp_dir.child("app");
+    app.child("pyproject.toml").write_str(&formatdoc! {r#"
+        [project]
+        name = "app"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["aaa", "bbb"]
+
+        [tool.uv.sources]
+        aaa = {{ path = '{}', editable = true }}
+        bbb = {{ path = '{}', editable = true }}
+    "#,
+        aaa.path().display(),
+        bbb.path().display()
+    })?;
+
+    context
+        .lock()
+        .args(["--offline", "--no-build"])
+        .current_dir(&app)
+        .assert()
+        .success();
+
+    let lock = context.read("app/uv.lock");
+    insta::with_settings!({
+        filters => context.filters(),
+    }, {
+        assert_snapshot!(lock, @r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+
+        [options]
+        exclude-newer = "2024-03-25T00:00:00Z"
+
+        [[package]]
+        name = "aaa"
+        version = "0.1.0"
+        source = { editable = "[TEMP_DIR]/libs/aaa" }
+        dependencies = [
+            { name = "bbb" },
+        ]
+
+        [package.metadata]
+        requires-dist = [{ name = "bbb", editable = "../libs/bbb" }]
+
+        [[package]]
+        name = "app"
+        version = "0.1.0"
+        source = { virtual = "." }
+        dependencies = [
+            { name = "aaa" },
+            { name = "bbb" },
+        ]
+
+        [package.metadata]
+        requires-dist = [
+            { name = "aaa", editable = "[TEMP_DIR]/libs/aaa" },
+            { name = "bbb", editable = "[TEMP_DIR]/libs/bbb" },
+        ]
+
+        [[package]]
+        name = "bbb"
+        version = "0.1.0"
+        source = { editable = "[TEMP_DIR]/libs/bbb" }
+        "#);
+    });
+
+    context
+        .lock()
+        .args(["--check", "--offline", "--no-build"])
+        .current_dir(&app)
+        .assert()
+        .success();
+
+    let relocated = context.temp_dir.child("elsewhere/deeper/app");
+    relocated.create_dir_all()?;
+    fs_err::copy(
+        app.child("pyproject.toml"),
+        relocated.child("pyproject.toml"),
+    )?;
+    fs_err::copy(app.child("uv.lock"), relocated.child("uv.lock"))?;
+
+    // The recorded requirement for `bbb` is relative, so relocating the app invalidates the lock
+    // even though its absolute sources still point to the same packages (astral-sh/uv#23694).
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--check", "--offline", "--no-build"])
+        .current_dir(&relocated), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Resolved 3 packages in [TIME]
+    error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
+      cause: Requirements for `aaa==0.1.0` changed from `bbb @ file://[TEMP_DIR]/elsewhere/deeper/libs/bbb` to `bbb @ file://[TEMP_DIR]/libs/bbb`
+
+    hint: To update the lockfile, run `uv lock`.
+    ");
+
+    context
+        .lock()
+        .args(["--offline", "--no-build"])
+        .current_dir(&relocated)
+        .assert()
+        .success();
+
+    let rewritten = context.read("elsewhere/deeper/app/uv.lock");
+    assert_snapshot!(diff_snapshot(&lock, &rewritten, 1), @r#"
+    --- old
+    +++ new
+    @@ -16,3 +16,3 @@
+     [package.metadata]
+    -requires-dist = [{ name = "bbb", editable = "../libs/bbb" }]
+    +requires-dist = [{ name = "bbb", editable = "../../../libs/bbb" }]
+    "#);
+
+    Ok(())
+}
+
+/// Check frozen sync after relocating a project with an absolute transitive directory source.
+#[test]
+fn lock_absolute_transitive_directory_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+
+    let bbb = context.temp_dir.child("libs/bbb");
+    bbb.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "bbb"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+    "#})?;
+
+    let aaa = context.temp_dir.child("libs/aaa");
+    aaa.child("pyproject.toml").write_str(&formatdoc! {r#"
+        [project]
+        name = "aaa"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["bbb"]
+
+        [tool.uv.sources]
+        bbb = {{ path = '{}', editable = false }}
+    "#,
+        bbb.path().display()
+    })?;
+
+    let app = context.temp_dir.child("app");
+    app.child("pyproject.toml").write_str(&formatdoc! {r#"
+        [project]
+        name = "app"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["aaa"]
+
+        [tool.uv.sources]
+        aaa = {{ path = '{}', editable = true }}
+    "#,
+        aaa.path().display()
+    })?;
+
+    context
+        .lock()
+        .args(["--offline", "--no-build"])
+        .current_dir(&app)
+        .assert()
+        .success();
+
+    let lock = context.read("app/uv.lock");
+    insta::with_settings!({
+        filters => context.filters(),
+    }, {
+        assert_snapshot!(lock, @r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+
+        [options]
+        exclude-newer = "2024-03-25T00:00:00Z"
+
+        [[package]]
+        name = "aaa"
+        version = "0.1.0"
+        source = { editable = "[TEMP_DIR]/libs/aaa" }
+        dependencies = [
+            { name = "bbb" },
+        ]
+
+        [package.metadata]
+        requires-dist = [{ name = "bbb", directory = "../libs/bbb" }]
+
+        [[package]]
+        name = "app"
+        version = "0.1.0"
+        source = { virtual = "." }
+        dependencies = [
+            { name = "aaa" },
+        ]
+
+        [package.metadata]
+        requires-dist = [{ name = "aaa", editable = "[TEMP_DIR]/libs/aaa" }]
+
+        [[package]]
+        name = "bbb"
+        version = "0.1.0"
+        source = { directory = "../libs/bbb" }
+        "#);
+    });
+
+    let relocated = context.temp_dir.child("elsewhere/deeper/app");
+    relocated.create_dir_all()?;
+    fs_err::copy(
+        app.child("pyproject.toml"),
+        relocated.child("pyproject.toml"),
+    )?;
+    fs_err::copy(app.child("uv.lock"), relocated.child("uv.lock"))?;
+
+    // With only a transitive declaration, the locked `bbb` source is relative, so frozen sync
+    // looks for the package in a nonexistent directory after relocation (astral-sh/uv#23694).
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--offline", "--dry-run"])
+        .current_dir(&relocated), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Would create project environment at: .venv
+    error: Failed to determine installation plan
+      cause: Distribution not found at: file://[TEMP_DIR]/elsewhere/deeper/libs/bbb
+    ");
+
+    Ok(())
+}
+
 /// Poetry's generated URLs must not override authored relative or absolute source paths.
 ///
 /// See: <https://github.com/astral-sh/uv/issues/20477>
