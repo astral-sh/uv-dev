@@ -1,0 +1,4 @@
+{
+  "reproduction": "needs_more_information",
+  "reason": "astral-sh/uv#23845 is a GitHub Actions smoke test, not a uv CLI bug report. The local README and triage JSON are present, and the saved issue number and title match the event. That confirms local context is available, but not that the live run authenticated through OpenAI OIDC, persisted context remotely, or resumed the saved thread. Unauthenticated Actions metadata requests returned HTTP 403. To complete verification, provide sanitized evidence from the initial run showing successful OIDC authentication, context persistence, and thread upload, and from an eligible follow-up run showing it resumed the same thread. No credentials are needed. Updated the issue-context README with these findings."
+}
