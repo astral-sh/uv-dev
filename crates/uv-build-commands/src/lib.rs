@@ -482,7 +482,8 @@ pub async fn build_frontend(
             warn_user!(
                 "The cache directory `{}` is inside the build source directory `{}` and may be included in distributions",
                 cache.root().user_display(),
-                source_dir.user_display()
+                source_dir.user_display();
+                hint: "Set `UV_CACHE_DIR` or pass `--cache-dir` to use a directory outside the build source"
             );
         }
     }
