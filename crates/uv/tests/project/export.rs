@@ -2566,6 +2566,29 @@ fn requirements_txt_frozen_workspace_member_group_precedence() -> Result<()> {
     typing-extensions==4.10.0
     ");
 
+    // Frozen group inheritance uses the locked root even if its manifest has changed.
+    let root = context.temp_dir.child("pyproject.toml");
+    root.write_str(
+        &context
+            .read("pyproject.toml")
+            .replace(r#"root-only = ["idna"]"#, ""),
+    )?;
+    uv_snapshot!(context.filters(), context.export()
+        .args(["--frozen", "--package", "child", "--only-group", "root-onl"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Group `root-onl` is not defined in the project's `dependency-groups` table
+
+    hint: Did you mean `--only-group root-only`?
+    ");
+    uv_snapshot!(context.filters(), context.export()
+        .args(["--frozen", "--package", "child", "--only-group", "root-only",
+            "--no-header", "--no-hashes", "--no-annotate"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    idna==3.6
+    ");
+
     Ok(())
 }
 
@@ -12422,6 +12445,9 @@ fn export_batch_invalid_selection() -> Result<()> {
         name = "project"
         version = "0.1.0"
         requires-python = ">=3.12"
+
+        [dependency-groups]
+        docs = []
     "#})?;
 
     context.lock().assert().success();
@@ -12437,7 +12463,7 @@ fn export_batch_invalid_selection() -> Result<()> {
 
         [[export]]
         output-file = "missing.txt"
-        only-group = ["missing"]
+        only-group = ["doc"]
     "#})?;
 
     uv_snapshot!(context.filters(), context.export()
@@ -12446,7 +12472,9 @@ fn export_batch_invalid_selection() -> Result<()> {
     ----- stderr -----
     warning: `uv export --batch` is experimental and may change without warning. Pass `--preview-features batch-export` to disable this warning.
     error: Failed to export `[TEMP_DIR]/missing.txt`
-      cause: Group `missing` is not defined in the project's `dependency-groups` table
+      cause: Group `doc` is not defined in the project's `dependency-groups` table
+
+    hint: Did you mean `docs`?
     ");
     assert_snapshot!(context.read("requirements.txt"), @"original");
     assert!(!context.temp_dir.child("missing.txt").exists());

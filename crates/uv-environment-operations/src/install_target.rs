@@ -12,11 +12,10 @@ use uv_configuration::{
 };
 use uv_distribution_types::{Index, RequiresPython, Resolution};
 use uv_lock::{Installable, InstallableRootKind, Lock, LockError, Package};
-use uv_normalize::{DEV_DEPENDENCIES, ExtraName, GroupName, PackageName};
+use uv_normalize::{ExtraName, GroupName, PackageName};
 use uv_platform_tags::Tags;
 use uv_pypi_types::{
-    DependencyGroupSpecifier, DependencyGroups, LenientRequirement, ResolverMarkerEnvironment,
-    VerbatimParsedUrl,
+    DependencyGroupSpecifier, LenientRequirement, ResolverMarkerEnvironment, VerbatimParsedUrl,
 };
 use uv_python_discovery::ProjectPythonRequirement;
 use uv_python_discovery::PythonRequirementSource;
@@ -72,6 +71,13 @@ pub enum PackageSelection<'lock> {
     Projects(&'lock [PackageName]),
     Workspace,
     NonProjectWorkspace,
+}
+
+/// Where the requested extras and dependency groups were specified.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionSource {
+    Cli,
+    Batch,
 }
 
 impl<'lock> PackageSelection<'lock> {
@@ -171,34 +177,14 @@ impl<'lock> Installable<'lock> for InstallTarget<'lock> {
     }
 
     fn group_root(&self, groups: &DependencyGroupsWithDefaults) -> Option<&PackageName> {
-        let (name, workspace) = self.selected_project()?;
+        let name = self.selected_project()?;
         let root = self.lock().root().filter(|root| root.name() != name)?;
-        let includes_root_group = if let Some(workspace) = workspace {
-            let root_member = workspace.packages().get(root.name())?;
-            let pyproject = root_member.pyproject_toml();
-            let declared_groups = pyproject
-                .dependency_groups
-                .as_ref()
-                .into_iter()
-                .flat_map(DependencyGroups::keys);
-            let legacy_dev = pyproject
-                .tool
-                .as_ref()
-                .and_then(|tool| tool.uv.as_ref())
-                .and_then(|uv| uv.dev_dependencies.as_ref())
-                .is_some()
-                .then_some(&*DEV_DEPENDENCIES);
-
-            declared_groups
-                .chain(legacy_dev)
-                .any(|group| self.includes_group(Some(root.name()), group, groups))
-        } else {
-            root.dependency_groups()
-                .keys()
-                .chain(root.resolved_dependency_groups().keys())
-                .any(|group| self.includes_group(Some(root.name()), group, groups))
-        };
-        includes_root_group.then_some(root.name())
+        // Validation and inheritance must agree even if a frozen manifest has changed.
+        root.dependency_groups()
+            .keys()
+            .chain(root.resolved_dependency_groups().keys())
+            .any(|group| self.includes_group(Some(root.name()), group, groups))
+            .then_some(root.name())
     }
 
     fn includes_group(
@@ -211,7 +197,7 @@ impl<'lock> Installable<'lock> for InstallTarget<'lock> {
             return false;
         }
 
-        let Some((name, workspace)) = self.selected_project() else {
+        let Some(name) = self.selected_project() else {
             return true;
         };
 
@@ -225,33 +211,16 @@ impl<'lock> Installable<'lock> for InstallTarget<'lock> {
             return false;
         }
 
-        let Some(workspace) = workspace else {
-            return !self
-                .lock()
-                .find_by_name(name)
-                .ok()
-                .flatten()
-                .is_some_and(|member| {
-                    member.dependency_groups().contains_key(group)
-                        || member.resolved_dependency_groups().contains_key(group)
-                });
-        };
-        !workspace.packages().get(name).is_some_and(|member| {
-            let pyproject = member.pyproject_toml();
-            pyproject
-                .dependency_groups
-                .as_ref()
-                .is_some_and(|member_groups| member_groups.contains_key(group))
-                // Legacy development dependencies also define the member's `dev` group, so
-                // they take precedence over an inherited `dev` group from the workspace root.
-                || group == &*DEV_DEPENDENCIES
-                    && pyproject
-                        .tool
-                        .as_ref()
-                        .and_then(|tool| tool.uv.as_ref())
-                        .and_then(|uv| uv.dev_dependencies.as_ref())
-                        .is_some()
-        })
+        // Member groups take precedence over inherited groups of the same name.
+        !self
+            .lock()
+            .find_by_name(name)
+            .ok()
+            .flatten()
+            .is_some_and(|member| {
+                member.dependency_groups().contains_key(group)
+                    || member.resolved_dependency_groups().contains_key(group)
+            })
     }
 
     fn project_name(&self) -> Option<&PackageName> {
@@ -392,16 +361,14 @@ impl<'lock> InstallTarget<'lock> {
         }
     }
 
-    /// Return the project subject to workspace-root group precedence and its workspace, if available.
-    fn selected_project(&self) -> Option<(&'lock PackageName, Option<&'lock Workspace>)> {
+    /// Return the single project subject to workspace-root group precedence.
+    fn selected_project(&self) -> Option<&'lock PackageName> {
         match self {
-            Self::Project {
-                name, workspace, ..
-            } => Some((name, Some(workspace))),
+            Self::Project { name, .. } => Some(name),
             Self::Lockfile {
                 selection: PackageSelection::Projects([name]),
                 ..
-            } => Some((name, None)),
+            } => Some(name),
             _ => None,
         }
     }
@@ -615,6 +582,25 @@ impl<'lock> InstallTarget<'lock> {
 
     /// Validate the extras requested by the [`ExtrasSpecification`].
     pub fn validate_extras(self, extras: &ExtrasSpecification) -> Result<(), EnvironmentError> {
+        self.validate_extras_from(extras, SelectionSource::Cli)
+    }
+
+    /// Validate an export selection using the syntax of the input for spelling suggestions.
+    pub fn validate_selection(
+        self,
+        extras: &ExtrasSpecification,
+        groups: &DependencyGroupsWithDefaults,
+        source: SelectionSource,
+    ) -> Result<(), EnvironmentError> {
+        self.validate_extras_from(extras, source)?;
+        self.validate_groups_from(groups, source)
+    }
+
+    fn validate_extras_from(
+        self,
+        extras: &ExtrasSpecification,
+        source: SelectionSource,
+    ) -> Result<(), EnvironmentError> {
         if extras.is_empty() {
             return Ok(());
         }
@@ -646,7 +632,7 @@ impl<'lock> InstallTarget<'lock> {
                     if !known_extras.contains(extra) {
                         let hint = uv_errors::NameHint::new(
                             "extras",
-                            flag,
+                            (source == SelectionSource::Cli).then_some(flag),
                             extra.as_str(),
                             known_extras.iter().map(|name| name.as_str()),
                         );
@@ -685,6 +671,14 @@ impl<'lock> InstallTarget<'lock> {
         self,
         groups: &DependencyGroupsWithDefaults,
     ) -> Result<(), EnvironmentError> {
+        self.validate_groups_from(groups, SelectionSource::Cli)
+    }
+
+    fn validate_groups_from(
+        self,
+        groups: &DependencyGroupsWithDefaults,
+        source: SelectionSource,
+    ) -> Result<(), EnvironmentError> {
         // If no groups were specified, short-circuit.
         if groups.explicit_names().next().is_none() {
             return Ok(());
@@ -720,7 +714,7 @@ impl<'lock> InstallTarget<'lock> {
                     if !known_groups.contains(group) {
                         let hint = uv_errors::NameHint::new(
                             "groups",
-                            flag,
+                            (source == SelectionSource::Cli).then_some(flag),
                             group.as_str(),
                             known_groups.iter().map(|name| name.as_str()),
                         );

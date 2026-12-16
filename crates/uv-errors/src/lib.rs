@@ -35,7 +35,7 @@ pub struct NameHint(Option<String>);
 impl NameHint {
     pub fn new<'a>(
         kind: &str,
-        flag: &str,
+        flag: Option<&str>,
         requested: &str,
         names: impl Iterator<Item = &'a str>,
     ) -> Self {
@@ -43,7 +43,10 @@ impl NameHint {
         names.sort_unstable();
         names.dedup();
         if let Some(name) = similar_name(requested, names.iter().copied()) {
-            return Self(Some(format!("Did you mean `{flag} {name}`?")));
+            return Self(Some(match flag {
+                Some(flag) => format!("Did you mean `{flag} {name}`?"),
+                None => format!("Did you mean `{name}`?"),
+            }));
         }
         if names.is_empty() {
             return Self(None);

@@ -164,7 +164,7 @@ impl<'lock> LockTarget<'lock> {
                     if !known_groups.contains(group) {
                         let hint = uv_errors::NameHint::new(
                             "groups",
-                            "--upgrade-group",
+                            Some("--upgrade-group"),
                             group.as_str(),
                             known_groups.iter().map(GroupName::as_str),
                         );
