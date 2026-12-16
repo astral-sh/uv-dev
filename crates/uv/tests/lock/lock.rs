@@ -10440,8 +10440,8 @@ fn lock_requires_python_disjoint() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Found conflicting Python requirements:
-           - child: ==3.10
-           - project: >=3.12
+      - child: ==3.10
+      - project: >=3.12
     ");
 
     Ok(())

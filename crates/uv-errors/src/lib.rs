@@ -371,7 +371,7 @@ pub fn write_error_chain_with_options<C: DynColor + Copy, W: fmt::Write>(
     let width = get_wrap_width(width_override);
 
     let main_msg = err.to_string();
-    let wrapped_main = wrap_text(&main_msg, width, level.len() + ": ".len());
+    let wrapped_main = wrap_text(&main_msg, width, level.len() + ": ".len(), Some("  "));
     writeln!(
         &mut stream,
         "{}{} {}",
@@ -384,7 +384,7 @@ pub fn write_error_chain_with_options<C: DynColor + Copy, W: fmt::Write>(
         let msg = source.to_string();
         // Reserve the display width of the prefix before wrapping the message. Authored lines
         // retain their own indentation beneath it.
-        let wrapped = wrap_text(&msg, width.map(|width| width.saturating_sub(9)), 0);
+        let wrapped = wrap_text(&msg, width.map(|width| width.saturating_sub(9)), 0, None);
 
         let mut lines = wrapped.lines();
         if let Some(first) = lines.next() {
@@ -407,7 +407,7 @@ pub fn write_error_chain_with_options<C: DynColor + Copy, W: fmt::Write>(
 
     for hint in hints {
         if nested_hints {
-            let wrapped = wrap_text(hint, width, "  hint: ".len());
+            let wrapped = wrap_text(hint, width, "  hint: ".len(), None);
             writeln!(&mut stream, "  {HintPrefix} {}", wrapped.trim())?;
         } else {
             writeln!(&mut stream, "\n{HintPrefix} {hint}")?;
@@ -787,10 +787,39 @@ mod tests {
         assert_snapshot!(output, @r"
         error: There is no command `foobar` for `uv`. Did
                you mean one of:
-               - auth
-               - run
-               - init
+          - auth
+          - run
+          - init
         ");
+    }
+
+    #[test]
+    fn wrap_bulleted_list() -> std::fmt::Result {
+        let error = anyhow!(indoc! {"
+            Conflicting requirements:
+            - project requires Python 3.12 or newer
+              - tools require Python 3.11
+            --python selects the interpreter."
+        });
+        let mut output = String::new();
+        write_error_chain_with_options(
+            error.as_ref(),
+            &Hints::none(),
+            ErrorOptions::default()
+                .with_width_override(32)
+                .with_stream(&mut output),
+        )?;
+        let output = anstream::adapter::strip_str(&output);
+
+        assert_snapshot!(output, @"
+        error: Conflicting requirements:
+          - project requires Python 3.12
+            or newer
+            - tools require Python 3.11
+               --python selects the
+               interpreter.
+        ");
+        Ok(())
     }
 
     #[test]
@@ -829,8 +858,8 @@ mod tests {
 
         assert_snapshot!(output, @"
         warning: Requirements conflict:
-                 - foo==1.0
-                   - bar>=2
+          - foo==1.0
+            - bar>=2
 
                  Select compatible requirements.
           hint: Check the dependency versions before

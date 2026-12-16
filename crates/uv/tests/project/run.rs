@@ -5828,9 +5828,9 @@ fn run_groups_include_requires_python() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Found conflicting Python requirements:
-           - project: >=3.11
-           - project:bar: >=3.13
-           - project:dev: >=3.12, <3.13
+      - project: >=3.11
+      - project:bar: >=3.13
+      - project:dev: >=3.12, <3.13
     ");
 
     // Explicitly requesting an out-of-range python fails
