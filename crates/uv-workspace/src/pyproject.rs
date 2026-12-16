@@ -31,6 +31,7 @@ use uv_normalize::{DEV_DEPENDENCIES, DefaultGroups, ExtraName, GroupName, Packag
 use uv_options_metadata::{OptionSet, OptionsMetadata, Visit};
 use uv_pep440::{Version, VersionSpecifiers};
 use uv_pep508::MarkerTree;
+use uv_pep508::marker::is_marker_depth_error;
 use uv_pypi_types::{
     ConflictError, Conflicts, DependencyGroups, SchemaConflicts, SupportedEnvironments,
     VerbatimParsedUrl,
@@ -44,7 +45,9 @@ use crate::DefaultGroupsError;
 #[derive(Error, Debug)]
 pub enum PyprojectTomlError {
     #[error(transparent)]
-    Toml(#[from] toml::de::Error),
+    Toml(toml::de::Error),
+    #[error(transparent)]
+    MarkerDepth(toml::de::Error),
     #[error("Failed to parse `tool.uv.sources`")]
     Source(
         #[from]
@@ -59,6 +62,18 @@ pub enum PyprojectTomlError {
         "`pyproject.toml` is using the `[project]` table, but the required `project.version` field is neither set nor present in the `project.dynamic` list"
     )]
     MissingVersion,
+}
+
+impl From<toml::de::Error> for PyprojectTomlError {
+    fn from(mut err: toml::de::Error) -> Self {
+        if is_marker_depth_error(err.message()) {
+            // The source line can include credentials alongside the marker.
+            err.set_input(None);
+            Self::MarkerDepth(err)
+        } else {
+            Self::Toml(err)
+        }
+    }
 }
 
 fn deserialize_optional_dependencies<'de, D, V>(
@@ -140,15 +155,14 @@ impl PyProjectToml {
             Ok(pyproject) => pyproject,
             Err(error) => {
                 // Preserve the more specific source error if both parses would fail.
-                let sources = toml::from_str::<PyProjectTomlSourcesWire>(&raw)
-                    .map_err(PyprojectTomlError::Toml)?
+                let sources = toml::from_str::<PyProjectTomlSourcesWire>(&raw)?
                     .tool
                     .and_then(|tool| tool.uv)
                     .and_then(|uv| uv.sources);
                 if let Some(sources) = sources {
                     ToolUvSources::try_from(sources)?;
                 }
-                return Err(PyprojectTomlError::Toml(error));
+                return Err(error.into());
             }
         };
 

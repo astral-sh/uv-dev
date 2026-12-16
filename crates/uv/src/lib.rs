@@ -57,7 +57,8 @@ use uv_settings::{Combine, EnvironmentOptions, FilesystemOptions, Options};
 use uv_static::EnvVars;
 use uv_threads::{RAYON_PARALLELISM, min_stack_size};
 use uv_warnings::warn_user;
-use uv_workspace::{DiscoveryOptions, Workspace, WorkspaceCache};
+use uv_workspace::pyproject::PyprojectTomlError;
+use uv_workspace::{DiscoveryOptions, Workspace, WorkspaceCache, WorkspaceErrorKind};
 
 use crate::commands::{ParsedRunCommand, RunCommand, ScriptPath, diagnostics};
 
@@ -284,21 +285,28 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
         FilesystemOptions::user()
             .map_err(map_settings_error)?
             .combine(FilesystemOptions::system().map_err(map_settings_error)?)
-    } else if let Ok(workspace) = Workspace::discover(
-        &project_dir,
-        &DiscoveryOptions::default(),
-        &discovery_cache,
-        &workspace_cache,
-    )
-    .await
-    {
-        let project =
-            FilesystemOptions::find(workspace.install_path()).map_err(map_settings_error)?;
-        let system = FilesystemOptions::system().map_err(map_settings_error)?;
-        let user = FilesystemOptions::user().map_err(map_settings_error)?;
-        project.combine(user).combine(system)
     } else {
-        let project = FilesystemOptions::find(&project_dir).map_err(map_settings_error)?;
+        let project = match Workspace::discover(
+            &project_dir,
+            &DiscoveryOptions::default(),
+            &discovery_cache,
+            &workspace_cache,
+        )
+        .await
+        {
+            Ok(workspace) => FilesystemOptions::find(workspace.install_path()),
+            Err(err) => {
+                // Settings discovery ignores `tool.uv.sources`. Retrying from the member
+                // after a marker limit there could silently drop workspace build policy.
+                if let WorkspaceErrorKind::Toml(_, source) = err.as_ref()
+                    && let PyprojectTomlError::MarkerDepth(_) = source.as_ref()
+                {
+                    return Err(err.into());
+                }
+                FilesystemOptions::find(&project_dir)
+            }
+        }
+        .map_err(map_settings_error)?;
         let system = FilesystemOptions::system().map_err(map_settings_error)?;
         let user = FilesystemOptions::user().map_err(map_settings_error)?;
         project.combine(user).combine(system)
