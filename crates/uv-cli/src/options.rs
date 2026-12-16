@@ -1,4 +1,5 @@
 use std::env;
+use std::error::Error;
 use std::fmt;
 
 use anyhow::bail;
@@ -13,7 +14,6 @@ use uv_normalize::PackageName;
 use uv_settings::{
     Combine, EnvFlag, EnvironmentOptions, IndexOptions, PipOptions, ResolverInstallerOptions,
 };
-use uv_static::InvalidEnvironmentVariable;
 use uv_warnings::owo_colors::OwoColorize;
 
 use crate::environment;
@@ -25,16 +25,19 @@ use crate::{
 };
 
 /// An error caused by command-line arguments or their environment defaults.
-#[derive(Debug, thiserror::Error)]
-pub enum ArgumentError {
-    #[error("{0}")]
-    Message(String),
-    #[error(transparent)]
-    InvalidEnvironmentVariable(#[from] InvalidEnvironmentVariable),
+#[derive(Debug)]
+pub struct ArgumentError(pub(crate) String);
+
+impl fmt::Display for ArgumentError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
 }
 
+impl Error for ArgumentError {}
+
 /// Given a boolean flag pair (like `--upgrade` and `--no-upgrade`), resolve the value of the flag.
-pub(crate) fn flag(yes: bool, no: bool, name: &str) -> Result<Option<bool>, ArgumentError> {
+pub(crate) fn flag(yes: bool, no: bool, name: &str) -> anyhow::Result<Option<bool>> {
     debug_assert!(
         !name.starts_with("no-"),
         "flag names must not include the `no-` prefix"
@@ -44,13 +47,15 @@ pub(crate) fn flag(yes: bool, no: bool, name: &str) -> Result<Option<bool>, Argu
         (true, false) => Ok(Some(true)),
         (false, true) => Ok(Some(false)),
         (false, false) => Ok(None),
-        (true, true) => Err(ArgumentError::Message(format!(
-            "`{}` and `{}` cannot be used together. \
+        (..) => {
+            bail!(ArgumentError(format!(
+                "`{}` and `{}` cannot be used together. \
                 Boolean flags on different levels are currently not supported \
                 (https://github.com/clap-rs/clap/issues/6049)",
-            format!("--{name}").green(),
-            format!("--no-{name}").green(),
-        ))),
+                format!("--{name}").green(),
+                format!("--no-{name}").green(),
+            )));
+        }
     }
 }
 
@@ -199,7 +204,7 @@ pub(crate) fn check_conflicts(flag_a: Flag, flag_b: Flag) -> anyhow::Result<()> 
             FlagSource::Env(env) => format!("`{env}` (environment variable)"),
             FlagSource::Config => format!("`{name_b}` (workspace configuration)"),
         };
-        bail!(ArgumentError::Message(format!(
+        bail!(ArgumentError(format!(
             "the argument {} cannot be used with {}",
             display_a.green(),
             display_b.green()
@@ -302,7 +307,7 @@ impl IntoPipOptions for ResolverArgs {
         } = self;
 
         if !upgrade_group.is_empty() {
-            bail!(ArgumentError::Message(format!(
+            bail!(ArgumentError(format!(
                 "`{}` is not supported in `uv pip` commands",
                 "--upgrade-group".green()
             )));
@@ -319,21 +324,12 @@ impl IntoPipOptions for ResolverArgs {
             upgrade_package: Some(upgrade_package),
             index_strategy,
             keyring_provider,
-            resolution: environment
-                .resolution
-                .resolve(resolution)
-                .map_err(ArgumentError::from)?,
-            fork_strategy: environment
-                .fork_strategy
-                .resolve(fork_strategy)
-                .map_err(ArgumentError::from)?,
+            resolution: environment.resolution.resolve(resolution)?,
+            fork_strategy: environment.fork_strategy.resolve(fork_strategy)?,
             prerelease: if pre {
                 Some(PrereleaseMode::Allow)
             } else {
-                environment
-                    .prerelease
-                    .resolve(prerelease)
-                    .map_err(ArgumentError::from)?
+                environment.prerelease.resolve(prerelease)?
             },
             prerelease_package: prerelease_package.map(PrereleasePackage::from_iter),
             config_settings: config_setting
@@ -349,15 +345,9 @@ impl IntoPipOptions for ResolverArgs {
                 &no_build_isolation_package,
             )?,
             no_build_isolation_package: Some(no_build_isolation_package),
-            exclude_newer: environment
-                .exclude_newer
-                .resolve(exclude_newer)
-                .map_err(ArgumentError::from)?,
+            exclude_newer: environment.exclude_newer.resolve(exclude_newer)?,
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
-            link_mode: environment
-                .link_mode
-                .resolve(link_mode)
-                .map_err(ArgumentError::from)?,
+            link_mode: environment.link_mode.resolve(link_mode)?,
             no_sources: environment::package_flag(
                 no_sources.then_some(true),
                 &environment.no_sources,
@@ -434,15 +424,9 @@ impl IntoPipOptions for InstallerArgs {
                 "build-isolation",
                 &environment.no_build_isolation,
             )?,
-            exclude_newer: environment
-                .exclude_newer
-                .resolve(exclude_newer)
-                .map_err(ArgumentError::from)?,
+            exclude_newer: environment.exclude_newer.resolve(exclude_newer)?,
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
-            link_mode: environment
-                .link_mode
-                .resolve(link_mode)
-                .map_err(ArgumentError::from)?,
+            link_mode: environment.link_mode.resolve(link_mode)?,
             compile_bytecode: compile_bytecode.resolve(environment)?,
             no_sources: environment::package_flag(
                 no_sources.then_some(true),
@@ -513,7 +497,7 @@ impl IntoPipOptions for ResolverInstallerArgs {
         } = self;
 
         if !upgrade_group.is_empty() {
-            bail!(ArgumentError::Message(format!(
+            bail!(ArgumentError(format!(
                 "`{}` is not supported in `uv pip` commands",
                 "--upgrade-group".green()
             )));
@@ -533,23 +517,14 @@ impl IntoPipOptions for ResolverInstallerArgs {
             reinstall_package: Some(reinstall_package),
             index_strategy,
             keyring_provider,
-            resolution: environment
-                .resolution
-                .resolve(resolution)
-                .map_err(ArgumentError::from)?,
+            resolution: environment.resolution.resolve(resolution)?,
             prerelease: if pre {
                 Some(PrereleaseMode::Allow)
             } else {
-                environment
-                    .prerelease
-                    .resolve(prerelease)
-                    .map_err(ArgumentError::from)?
+                environment.prerelease.resolve(prerelease)?
             },
             prerelease_package: prerelease_package.map(PrereleasePackage::from_iter),
-            fork_strategy: environment
-                .fork_strategy
-                .resolve(fork_strategy)
-                .map_err(ArgumentError::from)?,
+            fork_strategy: environment.fork_strategy.resolve(fork_strategy)?,
             config_settings: config_setting
                 .map(|config_settings| config_settings.into_iter().collect::<ConfigSettings>()),
             config_settings_package: config_settings_package.map(|config_settings| {
@@ -563,15 +538,9 @@ impl IntoPipOptions for ResolverInstallerArgs {
                 &no_build_isolation_package,
             )?,
             no_build_isolation_package: Some(no_build_isolation_package),
-            exclude_newer: environment
-                .exclude_newer
-                .resolve(exclude_newer)
-                .map_err(ArgumentError::from)?,
+            exclude_newer: environment.exclude_newer.resolve(exclude_newer)?,
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
-            link_mode: environment
-                .link_mode
-                .resolve(link_mode)
-                .map_err(ArgumentError::from)?,
+            link_mode: environment.link_mode.resolve(link_mode)?,
             compile_bytecode: compile_bytecode.resolve(environment)?,
             no_sources: environment::package_flag(
                 no_sources.then_some(true),
@@ -613,10 +582,7 @@ impl IntoPipOptions for FetchArgs {
         Ok(PipOptions {
             index_strategy,
             keyring_provider,
-            exclude_newer: environment
-                .exclude_newer
-                .resolve(exclude_newer)
-                .map_err(ArgumentError::from)?,
+            exclude_newer: environment.exclude_newer.resolve(exclude_newer)?,
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
             ..index_args.into_pip_options(configured_indexes)?
         })
@@ -834,23 +800,14 @@ pub(crate) fn resolver_options(
         reinstall: Reinstall::from_args(reinstall, reinstall_package),
         index_strategy,
         keyring_provider,
-        resolution: environment
-            .resolution
-            .resolve(resolution)
-            .map_err(ArgumentError::from)?,
+        resolution: environment.resolution.resolve(resolution)?,
         prerelease: if pre {
             Some(PrereleaseMode::Allow)
         } else {
-            environment
-                .prerelease
-                .resolve(prerelease)
-                .map_err(ArgumentError::from)?
+            environment.prerelease.resolve(prerelease)?
         },
         prerelease_package: prerelease_package.map(PrereleasePackage::from_iter),
-        fork_strategy: environment
-            .fork_strategy
-            .resolve(fork_strategy)
-            .map_err(ArgumentError::from)?,
+        fork_strategy: environment.fork_strategy.resolve(fork_strategy)?,
         variants_target: None,
         dependency_metadata: None,
         config_settings: config_setting
@@ -875,15 +832,9 @@ pub(crate) fn resolver_options(
         )?,
         extra_build_dependencies: None,
         extra_build_variables: None,
-        exclude_newer: environment
-            .exclude_newer
-            .resolve(exclude_newer)
-            .map_err(ArgumentError::from)?,
+        exclude_newer: environment.exclude_newer.resolve(exclude_newer)?,
         exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
-        link_mode: environment
-            .link_mode
-            .resolve(link_mode)
-            .map_err(ArgumentError::from)?,
+        link_mode: environment.link_mode.resolve(link_mode)?,
         compile_bytecode,
         no_build: environment::package_flag(
             flag(no_build, build, "build")?,

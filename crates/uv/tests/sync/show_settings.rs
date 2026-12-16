@@ -5314,6 +5314,19 @@ fn global_flags_override_invalid_env() {
 }
 
 #[test]
+fn invalid_environment_variable_in_silent_mode() {
+    let context = uv_test::test_context_with_versions!(&[]);
+
+    uv_snapshot!(context.filters(), context.command()
+        .args(["-qq", "cache", "dir"])
+        .env(EnvVars::UV_OFFLINE, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_OFFLINE` with invalid value `invalid`: expected a boolish value
+    ");
+}
+
+#[test]
 fn system_certs_override_invalid_env() {
     let context = uv_test::test_context_with_versions!(&[]);
     let mut command = add_shared_args(context.sync());

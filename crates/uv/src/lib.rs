@@ -54,7 +54,7 @@ use uv_requirements::{GroupsSpecification, RequirementsSource};
 use uv_requirements_txt::RequirementsTxtRequirement;
 use uv_scripts::{Pep723Error, Pep723Item, Pep723Script};
 use uv_settings::{Combine, EnvironmentOptions, FilesystemOptions, Options};
-use uv_static::EnvVars;
+use uv_static::{EnvVars, InvalidEnvironmentVariable};
 use uv_threads::{RAYON_PARALLELISM, min_stack_size};
 use uv_warnings::{warn_user, warn_user_once};
 use uv_workspace::{DiscoveryOptions, Workspace, WorkspaceCache};
@@ -306,11 +306,7 @@ pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> R
     //    starting from the current directory.
 
     // Pass the (possibly non-existent) cache dir path to the initial workspace discovery.
-    let (no_cache, cache_dir) = cli
-        .top_level
-        .cache_args
-        .resolve_environment()
-        .map_err(ArgumentError::from)?;
+    let (no_cache, cache_dir) = cli.top_level.cache_args.resolve_environment()?;
     let discovery_cache = Cache::from_settings(no_cache.unwrap_or_default(), cache_dir.clone())?;
     let workspace_cache = WorkspaceCache::default();
     let filesystem = if let Some(config_file) = cli.top_level.config_file.as_ref() {
@@ -3162,7 +3158,9 @@ where
         Err(err) => {
             let error = match err.downcast::<UvError>() {
                 Ok(error) => error,
-                Err(err) if err.is::<ArgumentError>() => UvError::argument(err),
+                Err(err) if err.is::<ArgumentError>() || err.is::<InvalidEnvironmentVariable>() => {
+                    UvError::argument(err)
+                }
                 Err(err) => UvError::unexpected(err),
             };
             diagnostics::write_command_error(

@@ -6137,7 +6137,6 @@ dependencies = [
  "rustc-hash",
  "serde",
  "test-case",
- "thiserror",
  "uv-audit",
  "uv-auth",
  "uv-cache",

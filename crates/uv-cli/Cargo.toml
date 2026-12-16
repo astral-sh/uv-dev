@@ -44,7 +44,6 @@ clap_lex = { workspace = true }
 jiff = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true }
-thiserror = { workspace = true }
 
 [dev-dependencies]
 insta = { workspace = true }
