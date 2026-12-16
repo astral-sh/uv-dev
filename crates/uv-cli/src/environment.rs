@@ -13,9 +13,9 @@ use uv_static::{EnvVars, InvalidEnvironmentVariable, parse_environment_path};
 use crate::SelfUpdateArgs;
 use crate::options::{ArgumentError, flag as cli_flag};
 use crate::{
-    HashCheckingArgs, IndexArgs, Maybe, PublishArgs, RegistryClientArgs, TopLevelArgs,
-    parse_default_index, parse_extra_index_url, parse_find_links, parse_index_url, parse_indices,
-    parse_insecure_host,
+    BreakSystemPackagesArgs, HashCheckingArgs, IndexArgs, Maybe, PublishArgs, RegistryClientArgs,
+    TopLevelArgs, parse_default_index, parse_extra_index_url, parse_find_links, parse_index_url,
+    parse_indices, parse_insecure_host,
 };
 
 type Result<T, E = ArgumentError> = std::result::Result<T, E>;
@@ -94,13 +94,29 @@ impl SystemPython {
     }
 }
 
-pub(crate) fn break_system_packages(
-    allow: bool,
-    disallow: bool,
-    environment: &EnvironmentOptions,
-) -> Result<Option<bool>> {
-    let explicit = cli_flag(allow, disallow, "break-system-packages")?;
-    Ok(environment.break_system_packages.resolve(explicit)?)
+impl BreakSystemPackagesArgs {
+    /// Resolve the command-line flags and `UV_BREAK_SYSTEM_PACKAGES`.
+    pub(crate) fn resolve(self, environment: &EnvironmentOptions) -> Result<BreakSystemPackages> {
+        let explicit = cli_flag(
+            self.break_system_packages,
+            self.no_break_system_packages,
+            "break-system-packages",
+        )?;
+        Ok(BreakSystemPackages(
+            environment.break_system_packages.resolve(explicit)?,
+        ))
+    }
+}
+
+/// Whether uv may modify an externally managed Python installation.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BreakSystemPackages(Option<bool>);
+
+impl BreakSystemPackages {
+    /// Return `None` if neither the command line nor the environment specifies a value.
+    pub(crate) fn is_enabled(self) -> Option<bool> {
+        self.0
+    }
 }
 
 pub(crate) fn compile_bytecode(

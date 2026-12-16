@@ -3586,7 +3586,6 @@ impl PipSyncSettings {
             system,
             no_system,
             break_system_packages,
-            no_break_system_packages,
             target,
             prefix,
             allow_empty_requirements,
@@ -3632,11 +3631,9 @@ impl PipSyncSettings {
                     system: SystemPythonArgs { system, no_system }
                         .resolve(&environment)?
                         .is_enabled(),
-                    break_system_packages: environment::break_system_packages(
-                        break_system_packages,
-                        no_break_system_packages,
-                        &environment,
-                    )?,
+                    break_system_packages: break_system_packages
+                        .resolve(&environment)?
+                        .is_enabled(),
                     target,
                     prefix,
                     require_hashes: hash_checking.require_hashes(&environment)?,
@@ -3725,7 +3722,6 @@ impl PipInstallSettings {
             system,
             no_system,
             break_system_packages,
-            no_break_system_packages,
             target,
             prefix,
             build,
@@ -3843,11 +3839,9 @@ impl PipInstallSettings {
                     system: SystemPythonArgs { system, no_system }
                         .resolve(&environment)?
                         .is_enabled(),
-                    break_system_packages: environment::break_system_packages(
-                        break_system_packages,
-                        no_break_system_packages,
-                        &environment,
-                    )?,
+                    break_system_packages: break_system_packages
+                        .resolve(&environment)?
+                        .is_enabled(),
                     target,
                     prefix,
                     strict: flag(strict, no_strict, "strict")?,
@@ -3895,7 +3889,6 @@ impl PipUninstallSettings {
             system,
             no_system,
             break_system_packages,
-            no_break_system_packages,
             target,
             prefix,
             dry_run,
@@ -3912,11 +3905,9 @@ impl PipUninstallSettings {
                     system: SystemPythonArgs { system, no_system }
                         .resolve(&environment)?
                         .is_enabled(),
-                    break_system_packages: environment::break_system_packages(
-                        break_system_packages,
-                        no_break_system_packages,
-                        &environment,
-                    )?,
+                    break_system_packages: break_system_packages
+                        .resolve(&environment)?
+                        .is_enabled(),
                     target,
                     prefix,
                     keyring_provider: environment
