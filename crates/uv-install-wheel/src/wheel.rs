@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Display;
@@ -317,11 +318,11 @@ impl<'script> ValidatedScript<'script> {
             return Err(FormatError::InvalidScriptPath(script.name.clone()).into());
         };
 
-        let name = relative_to(&path, &layout.scheme.scripts)?
-            .to_string_lossy()
-            .into_owned();
+        let relative = relative_to(&path, &layout.scheme.scripts)?;
+        let destination = script_destination(&layout.scheme.scripts, &relative)?;
+        let name = destination.to_string_lossy();
 
-        if RESERVED_SCRIPT_NAMES_WARN.contains(&name.as_str()) || name.starts_with("activate.") {
+        if RESERVED_SCRIPT_NAMES_WARN.contains(&name.as_ref()) || name.starts_with("activate.") {
             warn_user_once!(
                 "The script name `{}` is reserved for virtual environment activation scripts.",
                 name
@@ -342,12 +343,13 @@ impl<'script> ValidatedScript<'script> {
         let path = if cfg!(windows) {
             // On Windows we actually build an `.exe` wrapper.
             // FIXME: What are the in-reality rules here for name normalization?
-            let normalized_name = name.strip_suffix(".py").unwrap_or(name.as_str());
+            let name = relative.to_string_lossy();
+            let normalized_name = name.strip_suffix(".py").unwrap_or(&name);
             let name = normalized_name.to_string() + std::env::consts::EXE_SUFFIX;
 
             layout.scheme.scripts.join(name)
         } else {
-            layout.scheme.scripts.join(name)
+            layout.scheme.scripts.join(relative)
         };
 
         Ok(Self { path, script })
@@ -519,6 +521,28 @@ impl<'script> PreparedEntryPoints<'script> {
     }
 }
 
+/// Resolve existing parent directories relative to the scripts directory. Writing
+/// a launcher replaces the final path component, even if it is a symlink.
+fn script_destination<'a>(root: &Path, relative: &'a Path) -> Result<Cow<'a, Path>, Error> {
+    for parent in relative.ancestors().skip(1) {
+        if parent.as_os_str().is_empty() {
+            break;
+        }
+        let resolved = match fs::canonicalize(root.join(parent)) {
+            Ok(resolved) => resolved,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err.into()),
+        };
+        let root = fs::canonicalize(root)?;
+        let resolved = resolved
+            .strip_prefix(root)
+            .map_err(|_| FormatError::InvalidScriptPath(relative.to_string_lossy().into_owned()))?;
+        let suffix = relative.strip_prefix(parent).map_err(io::Error::other)?;
+        return Ok(Cow::Owned(resolved.join(suffix)));
+    }
+    Ok(Cow::Borrowed(relative))
+}
+
 /// Index unambiguous ASCII filenames in memory. Let the target filesystem
 /// compare case variants, Unicode names and nested launcher paths.
 enum ScriptDestinations {
@@ -570,17 +594,19 @@ impl ScriptDestinations {
                 let index = paths
                     .get(&relative.as_os_str().to_ascii_lowercase())
                     .copied();
-                if !relative.as_os_str().as_encoded_bytes().is_ascii()
+                if relative.components().count() > 1
+                    || !relative.as_os_str().as_encoded_bytes().is_ascii()
                     || index.is_some_and(|index| scripts[index].0.as_path() != path)
                 {
-                    // Unicode payload names can alias an otherwise ASCII-only set of launchers.
+                    // A nested path or a Unicode name can alias an ASCII launcher.
                     *self = Self::probe(root, scripts)?;
                     return self.contains(root, scripts, path);
                 }
                 Ok(index.is_some())
             }
             Self::Probed(directory) => {
-                match fs::symlink_metadata(directory.path().join(relative)) {
+                let path = directory.path().join(script_destination(root, relative)?);
+                match fs::symlink_metadata(path) {
                     Ok(metadata) => Ok(metadata.is_file()),
                     Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
                     Err(error) => Err(error.into()),
@@ -615,24 +641,29 @@ impl ScriptDestinations {
         let directory = tempfile::Builder::new()
             .prefix(".uv-entrypoints-")
             .tempdir_in(ancestor)?;
+        let mut paths = Vec::with_capacity(scripts.len());
         for (script, _) in scripts {
             let relative = script
                 .as_path()
                 .strip_prefix(root)
                 .map_err(io::Error::other)?;
+            let path = directory.path().join(script_destination(root, relative)?);
             if let Some(parent) = relative
                 .parent()
                 .filter(|path| !path.as_os_str().is_empty())
             {
-                fs::create_dir_all(directory.path().join(parent))?;
+                // Both the symlink and its target must remain usable as directories.
+                let declared = directory.path().join(parent);
+                fs::create_dir_all(&declared)?;
+                if let Some(resolved) = path.parent()
+                    && resolved != declared
+                {
+                    fs::create_dir_all(resolved)?;
+                }
             }
+            paths.push(path);
         }
-        for (script, _) in scripts {
-            let relative = script
-                .as_path()
-                .strip_prefix(root)
-                .map_err(io::Error::other)?;
-            let path = directory.path().join(relative);
+        for ((script, _), path) in scripts.iter().zip(paths) {
             if path.is_dir() {
                 return Err(FormatError::EntryPointDirectory(script.inner().name.clone()).into());
             }

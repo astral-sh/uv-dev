@@ -541,6 +541,70 @@ fn reject_wheel_entrypoint_script_directory() -> Result<()> {
     Ok(())
 }
 
+/// A symlink in the scripts directory can give two launchers the same destination.
+#[cfg(unix)]
+#[test]
+fn reject_wheel_entrypoint_symlinked_parent_collision() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let scripts = venv_bin_path(&context.venv);
+    symlink(".", scripts.join("nested"))?;
+    let (filename, wheel) = WheelBuilder::new(&"payload".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["tool".to_string(), "nested/tool".to_string()])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: payload-1.0.0-py3-none-any.whl (payload==1.0.0 (from file://[TEMP_DIR]/payload-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel entry points `nested/tool` and `tool` install to the same destination
+    ");
+    assert!(!scripts.join("tool").try_exists()?);
+    assert!(!context.site_packages().join("payload").try_exists()?);
+    Ok(())
+}
+
+/// A bundled script can reach a nested launcher through a different spelling of its parent.
+#[cfg(unix)]
+#[test]
+fn install_wheel_entrypoint_symlinked_parent_over_data_script() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let scripts = venv_bin_path(&context.venv);
+    symlink(".", scripts.join("nested"))?;
+    let (filename, wheel) = WheelBuilder::new(&"payload".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["nested/tool".to_string()])
+        .files(&[(
+            "payload-1.0.0.data/scripts/tool",
+            "#!python\nprint('bundled')\n",
+        )])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + payload==1.0.0 (from file://[TEMP_DIR]/payload-1.0.0-py3-none-any.whl)
+    ");
+    uv_snapshot!(Command::new(scripts.join("tool")), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from payload!
+    ");
+    let record = fs::read_to_string(
+        context
+            .site_packages()
+            .join("payload-1.0.0.dist-info/RECORD"),
+    )?;
+    assert!(record.contains("/nested/tool,"));
+    assert_eq!(record.matches("/tool,").count(), 1);
+    Ok(())
+}
+
 #[test]
 fn reject_wheel_entrypoint_directory_conflict() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -17923,6 +17987,46 @@ fn reject_wheel_entrypoint_paths() -> Result<()> {
 
     escaped_entrypoint.assert(predicates::path::missing());
 
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn reject_wheel_entrypoint_symlinked_parent_outside_scripts() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    symlink("..", venv_bin_path(&context.venv).join("nested"))?;
+    let wheel = wheel_with_entrypoint(&context, "console_scripts", "nested/tool")?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&wheel), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: foo-0.1.0-py3-none-any.whl (foo==0.1.0 (from file://[TEMP_DIR]/foo-0.1.0-py3-none-any.whl))
+      cause: The wheel is invalid: Script path must resolve to a file within the scripts directory: nested/tool
+    ");
+    context
+        .venv
+        .child("tool")
+        .assert(predicate::path::missing());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn reject_reserved_wheel_entrypoint_symlinked_parent() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    symlink(".", venv_bin_path(&context.venv).join("nested"))?;
+    let wheel = wheel_with_entrypoint(&context, "console_scripts", "nested/python")?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&wheel), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: foo-0.1.0-py3-none-any.whl (foo==0.1.0 (from file://[TEMP_DIR]/foo-0.1.0-py3-none-any.whl))
+      cause: Scripts must not use the reserved name `python`, got: `nested/python`
+    ");
     Ok(())
 }
 
