@@ -3,6 +3,8 @@
 use std::collections::hash_map::Entry;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 use fs_err as fs;
@@ -145,11 +147,12 @@ impl Destinations {
     }
 }
 
-/// Compare sibling names in memory when they are unambiguous. For case variants
-/// and Unicode, use a private directory on the target filesystem.
+/// Compare unambiguous ASCII names in memory. For case variants and Unicode,
+/// use existing directory entries when possible and probe the filesystem for new names.
 #[derive(Default)]
 struct FileNames {
     indexed: FxHashMap<OsString, OsString>,
+    existing: FxHashMap<EntryId, OsString>,
     has_unicode: bool,
     probe: Option<tempfile::TempDir>,
 }
@@ -166,10 +169,29 @@ impl FileNames {
             if previous == name {
                 return Ok(name.to_owned());
             }
-        } else if self.indexed.is_empty() || (ascii && !self.has_unicode) {
+        } else if self.existing.is_empty()
+            && (self.indexed.is_empty() || (ascii && !self.has_unicode))
+        {
             self.indexed.insert(folded, name.to_owned());
             self.has_unicode = !ascii;
             return Ok(name.to_owned());
+        }
+
+        // A writable directory can have a read-only parent. Use filesystem identities
+        // to compare existing entries without creating a probe in the parent.
+        if let Some(id) = entry_id(&parent.join(name)) {
+            if self.existing.is_empty() {
+                for original in self.indexed.values() {
+                    if let Some(id) = entry_id(&parent.join(original)) {
+                        self.existing.insert(id, original.clone());
+                    }
+                }
+            }
+            return Ok(self
+                .existing
+                .entry(id)
+                .or_insert_with(|| name.to_owned())
+                .clone());
         }
 
         // An uncreated directory inherits the comparison rules of its nearest
@@ -183,7 +205,7 @@ impl FileNames {
         let directory = tempfile::Builder::new()
             .prefix(".uv-destinations-")
             .tempdir_in(existing)?;
-        for original in self.indexed.values() {
+        for original in self.indexed.values().chain(self.existing.values()) {
             Self::probe(directory.path(), original)?;
         }
         let key = Self::probe(directory.path(), name)?;
@@ -209,4 +231,27 @@ impl FileNames {
             Err(err) => Err(err),
         }
     }
+}
+
+#[cfg(unix)]
+type EntryId = (u64, u64);
+
+/// A rename replaces a symlink itself, so use the link's inode. Hard links share
+/// an inode across distinct names, so leave those names to the filesystem probe.
+#[cfg(unix)]
+fn entry_id(path: &Path) -> Option<EntryId> {
+    let metadata = path.symlink_metadata().ok()?;
+    (metadata.is_dir() || metadata.nlink() == 1).then_some((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(not(unix))]
+type EntryId = PathBuf;
+
+#[cfg(not(unix))]
+fn entry_id(path: &Path) -> Option<EntryId> {
+    // Canonicalizing the final component of a symlink would identify its target.
+    if path.is_symlink() {
+        return None;
+    }
+    path.canonicalize().ok()
 }

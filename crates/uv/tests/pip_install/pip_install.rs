@@ -32,6 +32,8 @@ use uv_install_wheel::validate_and_heal_record;
 use uv_python_interpreter::PyVenvConfiguration;
 use uv_redacted::SafeUrl;
 use uv_static::EnvVars;
+#[cfg(unix)]
+use uv_test::ReadOnlyDirectoryGuard;
 use uv_test::archive::{generate_source_archive, write_tar_gz};
 #[cfg(feature = "test-git")]
 use uv_test::decode_token;
@@ -502,6 +504,78 @@ fn install_distinct_wheel_data_destinations() -> Result<()> {
     ");
     assert!(context.site_packages().join("purelib_only.py").exists());
     assert!(context.site_packages().join("platlib_only.py").exists());
+    Ok(())
+}
+
+/// The parent can be read-only even when both destination directories are writable.
+#[cfg(unix)]
+#[test]
+fn wheel_data_destination_read_only_parent() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let shared = context.site_packages().join("shared");
+    fs::create_dir_all(shared.join("Alpha"))?;
+    fs::create_dir_all(shared.join("alpha"))?;
+    let _guard = ReadOnlyDirectoryGuard::new(&shared)?;
+    let (filename, wheel) = WheelBuilder::new(&"plugin".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("plugin-1.0.0.data/purelib/shared/Alpha/first.py", "first"),
+            ("plugin-1.0.0.data/platlib/shared/alpha/second.py", "second"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + plugin==1.0.0 (from file://[TEMP_DIR]/plugin-1.0.0-py3-none-any.whl)
+    ");
+    assert_eq!(fs::read_to_string(shared.join("Alpha/first.py"))?, "first");
+    assert_eq!(
+        fs::read_to_string(shared.join("alpha/second.py"))?,
+        "second"
+    );
+    Ok(())
+}
+
+/// A read-only directory can also contain symlinks to writable directories.
+#[cfg(unix)]
+#[test]
+fn wheel_data_destination_read_only_symlink_parent() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let shared = context.site_packages().join("shared");
+    fs::create_dir(&shared)?;
+    fs::create_dir(context.site_packages().join("first"))?;
+    fs::create_dir(context.site_packages().join("second"))?;
+    symlink("../first", shared.join("α"))?;
+    symlink("../second", shared.join("β"))?;
+    let _guard = ReadOnlyDirectoryGuard::new(&shared)?;
+    let (filename, wheel) = WheelBuilder::new(&"plugin".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("plugin-1.0.0.data/purelib/shared/α/module.py", "first"),
+            ("plugin-1.0.0.data/platlib/shared/β/module.py", "second"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + plugin==1.0.0 (from file://[TEMP_DIR]/plugin-1.0.0-py3-none-any.whl)
+    ");
+    assert_eq!(
+        fs::read_to_string(context.site_packages().join("first/module.py"))?,
+        "first"
+    );
+    assert_eq!(
+        fs::read_to_string(context.site_packages().join("second/module.py"))?,
+        "second"
+    );
     Ok(())
 }
 
