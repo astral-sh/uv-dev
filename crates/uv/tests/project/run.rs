@@ -517,6 +517,32 @@ fn run_pep723_script() -> Result<()> {
     Ok(())
 }
 
+/// A marker error must not expose the URL of a different dependency on the same line.
+#[test]
+fn run_script_marker_depth_redacts_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let marker = format!("{}python_version > '3'{}", "(".repeat(33), ")".repeat(33));
+    context
+        .temp_dir
+        .child("script.py")
+        .write_str(&formatdoc! {r#"
+        # /// script
+        # dependencies = ["demo @ https://user:secret@example.org/demo.whl", "other ; {marker}"]
+        # ///
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.run().arg("--script").arg("script.py"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Exceeded maximum marker nesting depth of 32
+    (((((((((((((((((((((((((((((((((python_version > '3')))))))))))))))))))))))))))))))))
+                                    ^
+    in `dependencies`
+    ");
+
+    Ok(())
+}
+
 #[test]
 fn run_pep723_script_empty_dependency() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -532,15 +558,12 @@ fn run_pep723_script_empty_dependency() -> Result<()> {
 
     // The invalid requirement is empty, so the PEP 508 error should not include an orphaned caret;
     // see astral-sh/uv#21089.
-    uv_snapshot!(context.filters(), context.run().arg("--script").arg("script.py"), @r#"
+    uv_snapshot!(context.filters(), context.run().arg("--script").arg("script.py"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: TOML parse error at line 2, column 17
-      |
-    2 | dependencies = [""]
-      |                 ^^
-    Empty field is not allowed for PEP508
-    "#);
+    error: Empty field is not allowed for PEP508
+    in `dependencies`
+    ");
 
     Ok(())
 }

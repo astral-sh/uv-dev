@@ -688,7 +688,7 @@ impl RequirementsSpecification {
     /// Parse an individual package requirement.
     pub fn parse_package(name: &str) -> Result<UnresolvedRequirementSpecification> {
         let requirement = RequirementsTxtRequirement::parse(name, &*CWD, false)
-            .with_context(|| format!("Failed to parse: `{name}`"))?;
+            .context("Failed to parse requirement")?;
         Ok(UnresolvedRequirementSpecification::from(requirement))
     }
 
