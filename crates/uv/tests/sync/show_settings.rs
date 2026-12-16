@@ -2864,8 +2864,8 @@ fn unknown_uv_toml_settings() -> anyhow::Result<()> {
 
     ----- stderr -----
     warning: Ignoring unknown setting `"pip.index-url"` in `uv.toml`
-    warning: Ignoring unknown setting `extra-index-ur` in `uv.toml`
     warning: Ignoring unknown setting `index-ur` in `uv.toml`
+    warning: Ignoring unknown setting `extra-index-ur` in `uv.toml`
     warning: Ignoring unknown setting `audit.unknown` in `uv.toml`
     warning: Ignoring unknown setting `future` in `uv.toml`
     warning: Ignoring unknown setting `pip.index-ur` in `uv.toml`
