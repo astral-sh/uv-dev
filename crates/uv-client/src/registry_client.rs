@@ -352,11 +352,6 @@ impl RegistryClient {
         self.connectivity
     }
 
-    /// Return the timeout this client is configured with, in seconds.
-    pub fn read_timeout(&self) -> Duration {
-        self.read_timeout
-    }
-
     pub fn credentials_cache(&self) -> &CredentialsCache {
         self.client.uncached().credentials_cache()
     }
@@ -1509,7 +1504,7 @@ impl RegistryClient {
         if err.is_timeout() {
             std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                crate::DownloadTimeout(self.read_timeout()),
+                crate::DownloadTimeout(self.read_timeout),
             )
         } else {
             std::io::Error::other(err)
