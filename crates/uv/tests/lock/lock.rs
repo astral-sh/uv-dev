@@ -14405,8 +14405,8 @@ fn lock_relative_lock_deserialization() -> Result<()> {
         "#,
     )?;
 
-    // Add an arbitrary lockfile, to ensure that we attempt to validate it, which is necessary to
-    // trigger the bug.
+    // Seed a stale lock for the excluded child so we exercise lock validation before
+    // reporting its invalid workspace reference.
     child.child("uv.lock").write_str(
         r#"
         version = 1
