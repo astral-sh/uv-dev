@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, num::NonZeroUsize};
 
 use uv_configuration::{
     AddBoundsKind, AnnotationStyle, Attestations, BreakSystemPackages, BuildIsolation,
-    ExcludeNewer, ExcludeNewerPackage, ExportFormat, ForkStrategy, IndexStrategy,
+    CompileBytecode, ExcludeNewer, ExcludeNewerPackage, ExportFormat, ForkStrategy, IndexStrategy,
     KeyringProviderType, NoSources, PrereleaseMode, PrereleasePackage, ProxyUrl, Reinstall,
     RequiredVersion, ResolutionMode, TargetTriple, TrustedPublishing, Upgrade,
 };
@@ -91,6 +91,7 @@ impl_combine_or!(AddBoundsKind);
 impl_combine_or!(AnnotationStyle);
 impl_combine_or!(Attestations);
 impl_combine_or!(BreakSystemPackages);
+impl_combine_or!(CompileBytecode);
 impl_combine_or!(ExcludeNewer);
 impl_combine_or!(ExcludeNewerOverride);
 impl_combine_or!(ExcludeNewerValue);

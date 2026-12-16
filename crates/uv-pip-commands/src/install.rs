@@ -10,8 +10,8 @@ use uv_errors::{Hinted, Hints};
 use uv_cache::Cache;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::{
-    BreakSystemPackages, BuildIsolation, BuildOptions, Concurrency, Constraints, DryRun,
-    EditableMode, ExcludeDependency, ExtrasSpecification, HashCheckingMode, IndexStrategy,
+    BreakSystemPackages, BuildIsolation, BuildOptions, CompileBytecode, Concurrency, Constraints,
+    DryRun, EditableMode, ExcludeDependency, ExtrasSpecification, HashCheckingMode, IndexStrategy,
     KeyringProviderType, Modifications, Override, PipInstallFormat, Reinstall, SourceSettings,
     TargetTriple, Upgrade,
 };
@@ -108,7 +108,7 @@ pub async fn pip_install(
     client_builder: &BaseClientBuilder<'_>,
     reinstall: Reinstall,
     link_mode: LinkMode,
-    compile: bool,
+    compile: CompileBytecode,
     hash_checking: Option<HashCheckingMode>,
     build_hash_checking: HashCheckingMode,
     installer_metadata: bool,
@@ -653,7 +653,9 @@ pub async fn pip_install(
         &reinstall,
         &build_options,
         link_mode,
-        compile.then_some(uv_install_operations::BytecodeCompilation::Installed),
+        compile
+            .is_enabled()
+            .then_some(uv_install_operations::BytecodeCompilation::Installed),
         &hasher,
         &tags,
         &client,

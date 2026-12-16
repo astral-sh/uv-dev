@@ -639,12 +639,6 @@ pub(crate) fn resolver_installer_options(
     })
 }
 
-impl CompileBytecodeArgs {
-    fn resolve(self, environment: &EnvironmentOptions) -> Result<Option<bool>, ArgumentError> {
-        environment::compile_bytecode(self.compile_bytecode, self.no_compile_bytecode, environment)
-    }
-}
-
 pub(crate) fn resolver_options(
     resolver_args: ResolverArgs,
     build_args: BuildOptionsArgs,

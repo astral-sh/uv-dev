@@ -5,7 +5,7 @@ use std::fmt::Display;
 use std::path::PathBuf;
 
 use clap_lex::OsStrExt;
-use uv_configuration::BreakSystemPackages;
+use uv_configuration::{BreakSystemPackages, CompileBytecode};
 use uv_normalize::PackageName;
 use uv_python_types::SystemPython;
 use uv_settings::{EnvFlag, EnvVar, EnvironmentOptions, parse_argument};
@@ -15,9 +15,9 @@ use uv_static::{EnvVars, InvalidEnvironmentVariable, parse_environment_path};
 use crate::SelfUpdateArgs;
 use crate::options::{self, ArgumentError};
 use crate::{
-    BreakSystemPackagesArgs, HashCheckingArgs, IndexArgs, Maybe, PublishArgs, RegistryClientArgs,
-    TopLevelArgs, parse_default_index, parse_extra_index_url, parse_find_links, parse_index_url,
-    parse_indices, parse_insecure_host,
+    BreakSystemPackagesArgs, CompileBytecodeArgs, HashCheckingArgs, IndexArgs, Maybe, PublishArgs,
+    PythonInstallCompileBytecodeArgs, RegistryClientArgs, TopLevelArgs, parse_default_index,
+    parse_extra_index_url, parse_find_links, parse_index_url, parse_indices, parse_insecure_host,
 };
 
 type Result<T, E = ArgumentError> = std::result::Result<T, E>;
@@ -115,17 +115,28 @@ impl BreakSystemPackagesArgs {
     }
 }
 
-pub(crate) fn compile_bytecode(
-    compile: bool,
-    no_compile: bool,
-    environment: &EnvironmentOptions,
-) -> Result<Option<bool>> {
-    flag_with_env(
-        compile,
-        no_compile,
-        "compile-bytecode",
-        &environment.compile_bytecode,
-    )
+impl From<PythonInstallCompileBytecodeArgs> for CompileBytecodeArgs {
+    fn from(args: PythonInstallCompileBytecodeArgs) -> Self {
+        Self {
+            compile_bytecode: args.compile_bytecode,
+            no_compile_bytecode: args.no_compile_bytecode,
+        }
+    }
+}
+
+impl CompileBytecodeArgs {
+    /// Resolve the command-line flags and `UV_COMPILE_BYTECODE`.
+    pub(crate) fn resolve(
+        &self,
+        environment: &EnvironmentOptions,
+    ) -> Result<Option<CompileBytecode>> {
+        flag_with_env(
+            self.compile_bytecode,
+            self.no_compile_bytecode,
+            "compile-bytecode",
+            &environment.compile_bytecode,
+        )
+    }
 }
 
 impl HashCheckingArgs {
