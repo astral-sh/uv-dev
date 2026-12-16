@@ -38,11 +38,16 @@ impl CacheArgs {
     pub fn resolve_environment(
         self,
     ) -> Result<(Option<bool>, Option<PathBuf>), InvalidEnvironmentVariable> {
-        let no_cache = self
-            .no_cache
-            .then_some(true)
-            .or(parse_boolish_environment_variable(EnvVars::UV_NO_CACHE)?);
-        let cache_dir = self.cache_dir.or(path_from_env(EnvVars::UV_CACHE_DIR)?);
+        let no_cache = if self.no_cache {
+            Some(true)
+        } else {
+            parse_boolish_environment_variable(EnvVars::UV_NO_CACHE)?
+        };
+        let cache_dir = match self.cache_dir {
+            Some(path) => Some(path),
+            None if no_cache == Some(true) => None,
+            None => path_from_env(EnvVars::UV_CACHE_DIR)?,
+        };
         Ok((no_cache, cache_dir))
     }
 }
