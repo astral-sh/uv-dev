@@ -459,10 +459,10 @@ impl<'env> TreeDisplay<'env> {
                     components
                         .iter()
                         .enumerate()
-                        // Filter to components with no outgoing edges, i.e. leaves.
+                        // The graph is reversed, so original leaf components have no incoming
+                        // edges from other components here.
                         .filter(|(component_index, component)| {
                             component.iter().all(|node| {
-                                // Incoming direction, since the graph was already reverse.
                                 graph
                                     .edges_directed(*node, Direction::Incoming)
                                     .all(|edge| {
@@ -470,7 +470,7 @@ impl<'env> TreeDisplay<'env> {
                                     })
                             })
                         })
-                        // Pick an arbitrary but deterministic node as actual leave.
+                        // Choose a stable display root even for cycles.
                         .filter_map(|(_, component)| {
                             component
                                 .iter()
