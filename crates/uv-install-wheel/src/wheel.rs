@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fmt::Display;
+use std::fs::FileType;
 use std::io;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
@@ -18,7 +20,10 @@ use sha2::{Digest, Sha256};
 use tracing::{debug, instrument, trace, warn};
 use walkdir::WalkDir;
 
-use uv_fs::{PortablePath, Simplified, normalize_path_under, persist_with_retry_sync, relative_to};
+use uv_fs::{
+    PortablePath, Simplified, is_same_file_allow_missing, normalize_path, normalize_path_under,
+    persist_with_retry_sync, relative_to,
+};
 use uv_normalize::PackageName;
 use uv_pypi_types::DirectUrl;
 use uv_shell::escape_posix_for_single_quotes;
@@ -232,9 +237,9 @@ impl<'wheel> ValidatedWheel<'wheel> {
         dist_info_prefix: &str,
     ) -> Result<Self, Error> {
         let data_dir = wheel.join(format!("{dist_info_prefix}.data"));
-        for (source, destination) in [
-            (data_dir.join("scripts"), &layout.scheme.scripts),
-            (data_dir.join("data"), &layout.scheme.data),
+        for (source, destination, scripts) in [
+            (data_dir.join("scripts"), &layout.scheme.scripts, true),
+            (data_dir.join("data"), &layout.scheme.data, false),
         ] {
             if !source.is_dir() {
                 continue;
@@ -242,6 +247,9 @@ impl<'wheel> ValidatedWheel<'wheel> {
 
             for entry in WalkDir::new(&source).min_depth(1) {
                 let entry = entry?;
+                if scripts {
+                    validate_script_file(wheel, entry.path(), entry.file_type())?;
+                }
                 if entry.file_type().is_dir() {
                     continue;
                 }
@@ -365,16 +373,14 @@ pub(crate) fn write_script_entrypoints(
     layout: &Layout,
     relocatable: bool,
     site_packages: &Path,
-    entrypoints: &[Script],
+    entrypoints: &PreparedEntryPoints<'_>,
     record: &mut Vec<RecordEntry>,
-    is_gui: bool,
 ) -> Result<(), Error> {
-    for script in entrypoints {
-        let script = ValidatedScript::try_from_script(script, layout)?;
+    for (script, is_gui) in &entrypoints.scripts {
         let entrypoint_relative = script.relative_to_site_package(site_packages)?;
 
         // Generate the launcher script.
-        let launcher_executable = get_script_executable(&layout.sys_executable, is_gui);
+        let launcher_executable = get_script_executable(&layout.sys_executable, *is_gui);
         let launcher_executable =
             get_relocatable_executable(launcher_executable, layout, relocatable)?;
         let launcher_python_script = get_script_launcher(
@@ -387,7 +393,7 @@ pub(crate) fn write_script_entrypoints(
             write_file_recorded(
                 site_packages,
                 &entrypoint_relative,
-                &windows_script_launcher(&launcher_python_script, is_gui, &launcher_executable)?,
+                &windows_script_launcher(&launcher_python_script, *is_gui, &launcher_executable)?,
                 record,
             )?;
         } else {
@@ -413,6 +419,81 @@ pub(crate) fn write_script_entrypoints(
         }
     }
     Ok(())
+}
+
+/// Entry points with the paths of the launchers generated for this wheel.
+pub(crate) struct PreparedEntryPoints<'script> {
+    scripts: Vec<(ValidatedScript<'script>, bool)>,
+    scripts_root: PathBuf,
+}
+
+impl<'script> PreparedEntryPoints<'script> {
+    pub(crate) fn new(
+        layout: &Layout,
+        console_scripts: &'script [Script],
+        gui_scripts: &'script [Script],
+    ) -> Result<Self, Error> {
+        let mut scripts = Vec::with_capacity(console_scripts.len() + gui_scripts.len());
+        for (script, is_gui) in console_scripts
+            .iter()
+            .map(|script| (script, false))
+            .chain(gui_scripts.iter().map(|script| (script, true)))
+        {
+            scripts.push((ValidatedScript::try_from_script(script, layout)?, is_gui));
+        }
+        let scripts_root = layout.scheme.scripts.clone();
+        Ok(Self {
+            scripts,
+            scripts_root,
+        })
+    }
+
+    /// Entry points have already been written when the data directories are moved.
+    /// Compare the actual files so the target volume determines which names are aliases.
+    fn owns_file(&self, path: &Path) -> Result<bool, Error> {
+        if self.scripts.is_empty() || !path.try_exists()? {
+            return Ok(false);
+        }
+        Ok(self
+            .scripts
+            .iter()
+            .any(|(script, _)| is_same_file_allow_missing(script.as_path(), path) == Some(true)))
+    }
+
+    fn skips_script(&self, name: &OsStr) -> Result<bool, Error> {
+        if self.owns_file(&self.scripts_root.join(name))? {
+            return Ok(true);
+        }
+        let Some(name) = name.to_str() else {
+            return Ok(false);
+        };
+
+        // pip also skips bundled wrappers for the same entry point. Only the payload
+        // filename has a wrapper suffix. A Unix entry point can literally end in `.exe`.
+        let stem = name
+            .strip_suffix(".exe")
+            .or_else(|| name.strip_suffix("-script.py"))
+            .or_else(|| name.strip_suffix(".pya"))
+            .unwrap_or(name);
+        if self
+            .scripts
+            .iter()
+            .any(|(script, _)| script.inner().name == stem)
+        {
+            return Ok(true);
+        }
+        if cfg!(windows) {
+            self.owns_file(&self.scripts_root.join(format!("{stem}.exe")))
+        } else if stem != name {
+            self.owns_file(&self.scripts_root.join(stem))
+        } else {
+            Ok(false)
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.scripts.is_empty()
+    }
 }
 
 /// A parsed `WHEEL` file.
@@ -489,13 +570,19 @@ pub(crate) enum LibKind {
     Plat,
 }
 
+/// A skipped payload disappears with the data directory. Match the same alternate
+/// spellings (such as a leading `./`) accepted by validation of the wheel's `RECORD`.
+fn discard_record_entry(record: &mut Vec<RecordEntry>, source: &Path) {
+    record.retain(|entry| normalize_path(Path::new(&entry.path)).as_ref() != source);
+}
+
 /// Moves the files and folders in src to dest, updating the RECORD in the process
 fn move_folder_recorded(
     src_dir: &Path,
     dest_dir: &Path,
-    scripts: &Path,
+    entrypoints: &PreparedEntryPoints<'_>,
     site_packages: &Path,
-    record: &mut [RecordEntry],
+    record: &mut Vec<RecordEntry>,
 ) -> Result<(), Error> {
     let mut rename_or_copy = RenameOrCopy::default();
     fs::create_dir_all(dest_dir)?;
@@ -516,7 +603,11 @@ fn move_folder_recorded(
         if entry.file_type().is_dir() {
             fs::create_dir_all(&target)?;
         } else {
-            validate_data_script_destination(&target, scripts)?;
+            validate_data_script_destination(&target, &entrypoints.scripts_root)?;
+            if entrypoints.owns_file(&target)? {
+                discard_record_entry(record, relative_to_site_packages);
+                continue;
+            }
             rename_or_copy.rename_or_copy(src, &target)?;
             let entry = record
                 .iter_mut()
@@ -533,6 +624,30 @@ fn move_folder_recorded(
     Ok(())
 }
 
+fn validate_script_file(wheel: &Path, path: &Path, file_type: FileType) -> Result<(), Error> {
+    if file_type.is_dir() {
+        return Err(FormatError::ScriptDirectory(
+            path.strip_prefix(wheel).unwrap_or(path).to_path_buf(),
+        )
+        .into());
+    }
+
+    if file_type.is_symlink() {
+        let Ok(target) = path.canonicalize() else {
+            return Err(FormatError::BrokenScriptSymlink(path.to_path_buf()).into());
+        };
+        if target.is_dir() {
+            return Err(FormatError::ScriptDirectorySymlink {
+                path: path.to_path_buf(),
+                target,
+            }
+            .into());
+        }
+    }
+
+    Ok(())
+}
+
 /// Installs a single script (not an entrypoint).
 ///
 /// Binary files are moved with a copy fallback, while we rewrite scripts' shebangs if applicable.
@@ -544,25 +659,6 @@ fn install_script(
     file: &DirEntry,
     #[allow(unused)] rename_or_copy: &mut RenameOrCopy,
 ) -> Result<(), Error> {
-    let file_type = file.file_type()?;
-
-    if file_type.is_dir() {
-        return Err(FormatError::ScriptDirectory(file.path()).into());
-    }
-
-    if file_type.is_symlink() {
-        let Ok(target) = file.path().canonicalize() else {
-            return Err(FormatError::BrokenScriptSymlink(file.path()).into());
-        };
-        if target.is_dir() {
-            return Err(FormatError::ScriptDirectorySymlink {
-                path: file.path(),
-                target,
-            }
-            .into());
-        }
-    }
-
     let script_absolute = layout.scheme.scripts.join(file.file_name());
     validate_data_script_destination(&script_absolute, &layout.scheme.scripts)?;
     let script_relative =
@@ -758,39 +854,9 @@ pub(crate) fn install_data(
     site_packages: &Path,
     data_dir: &Path,
     dist_name: &PackageName,
-    console_scripts: &[Script],
-    gui_scripts: &[Script],
+    entrypoints: &PreparedEntryPoints<'_>,
     record: &mut Vec<RecordEntry>,
 ) -> Result<(), Error> {
-    fn strip_executable_suffix(name: &str) -> &str {
-        let Some(index) = name.len().checked_sub(".exe".len()) else {
-            return name;
-        };
-        let Some(suffix) = name.get(index..) else {
-            return name;
-        };
-        if suffix.eq_ignore_ascii_case(".exe") {
-            name.get(..index).unwrap_or(name)
-        } else {
-            name
-        }
-    }
-
-    fn paths_equal(left: &Path, right: &Path) -> bool {
-        if cfg!(any(windows, target_os = "macos")) {
-            left.as_os_str()
-                .as_encoded_bytes()
-                .eq_ignore_ascii_case(right.as_os_str().as_encoded_bytes())
-        } else {
-            left == right
-        }
-    }
-
-    let entrypoint_paths = console_scripts
-        .iter()
-        .chain(gui_scripts)
-        .map(|script| ValidatedScript::try_from_script(script, layout).map(|script| script.path))
-        .collect::<Result<Vec<_>, _>>()?;
     for entry in fs::read_dir(data_dir)? {
         let entry = entry?;
         let path = entry.path();
@@ -802,29 +868,11 @@ pub(crate) fn install_data(
                     "Installing data/data to `{}`",
                     layout.scheme.data.user_display()
                 );
-                // Data files can target the scripts directory through the environment-root
-                // scheme. Keep a generated entry point when those destinations collide.
-                for entry in WalkDir::new(&path).min_depth(1) {
-                    let entry = entry?;
-                    if entry.file_type().is_dir() {
-                        continue;
-                    }
-                    let relative = relative_to(entry.path(), &path)?;
-                    let target = layout.scheme.data.join(relative);
-                    if entrypoint_paths
-                        .iter()
-                        .any(|entrypoint| paths_equal(entrypoint, &target))
-                    {
-                        let relative = relative_to(entry.path(), site_packages)?;
-                        record.retain(|entry| Path::new(&entry.path) != relative);
-                        fs::remove_file(entry.path())?;
-                    }
-                }
                 // Move the content of the folder to the root of the venv
                 move_folder_recorded(
                     &path,
                     &layout.scheme.data,
-                    &layout.scheme.scripts,
+                    entrypoints,
                     site_packages,
                     record,
                 )?;
@@ -840,36 +888,9 @@ pub(crate) fn install_data(
                 for file in fs::read_dir(path)? {
                     let file = file?;
 
-                    // Couldn't find any docs for this, took it directly from
-                    // https://github.com/pypa/pip/blob/b5457dfee47dd9e9f6ec45159d9d410ba44e5ea1/src/pip/_internal/operations/install/wheel.py#L565-L583
-                    let name = file.file_name().to_string_lossy().to_string();
-                    let match_name = strip_executable_suffix(&name);
-                    let match_name = match_name
-                        .strip_suffix("-script.py")
-                        .or_else(|| match_name.strip_suffix(".pya"))
-                        .unwrap_or(match_name);
-                    let mut has_entrypoint = false;
-                    for script in &entrypoint_paths {
-                        let Ok(script_name) = script.strip_prefix(&layout.scheme.scripts) else {
-                            continue;
-                        };
-                        let script_name = script_name.to_string_lossy();
-                        let script_name = strip_executable_suffix(&script_name);
-                        if cfg!(any(windows, target_os = "macos")) {
-                            has_entrypoint = script_name.eq_ignore_ascii_case(match_name);
-                        } else {
-                            has_entrypoint = script_name == match_name;
-                        }
-                        if has_entrypoint {
-                            break;
-                        }
-                    }
-                    if has_entrypoint {
-                        // The generated entry point wins. Drop the skipped `.data/scripts`
-                        // source from RECORD, since the data directory is removed after install.
-                        let source = file.path();
-                        let relative = relative_to(&source, site_packages)?;
-                        record.retain(|entry| Path::new(&entry.path) != relative);
+                    if entrypoints.skips_script(&file.file_name())? {
+                        let relative = relative_to(file.path(), site_packages)?;
+                        discard_record_entry(record, &relative);
                         continue;
                     }
 
@@ -896,13 +917,7 @@ pub(crate) fn install_data(
                     "Installing data/headers to `{}`",
                     target_path.user_display()
                 );
-                move_folder_recorded(
-                    &path,
-                    &target_path,
-                    &layout.scheme.scripts,
-                    site_packages,
-                    record,
-                )?;
+                move_folder_recorded(&path, &target_path, entrypoints, site_packages, record)?;
             }
             Some("purelib") => {
                 trace!(
@@ -913,7 +928,7 @@ pub(crate) fn install_data(
                 move_folder_recorded(
                     &path,
                     &layout.scheme.purelib,
-                    &layout.scheme.scripts,
+                    entrypoints,
                     site_packages,
                     record,
                 )?;
@@ -927,7 +942,7 @@ pub(crate) fn install_data(
                 move_folder_recorded(
                     &path,
                     &layout.scheme.platlib,
-                    &layout.scheme.scripts,
+                    entrypoints,
                     site_packages,
                     record,
                 )?;
