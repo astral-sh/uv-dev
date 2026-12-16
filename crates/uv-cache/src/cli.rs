@@ -12,24 +12,23 @@ use tracing::{debug, warn};
 #[command(next_help_heading = "Cache options")]
 pub struct CacheArgs {
     /// Avoid reading from or writing to the cache, instead using a temporary directory for the
-    /// duration of the operation.
+    /// duration of the operation [env: `UV_NO_CACHE`]
     #[arg(
         global = true,
         long,
         short,
         alias = "no-cache-dir",
-        env = EnvVars::UV_NO_CACHE,
         value_parser = clap::builder::BoolishValueParser::new(),
     )]
     no_cache: bool,
 
-    /// Path to the cache directory.
+    /// Path to the cache directory. [env: `UV_CACHE_DIR`]
     ///
     /// Defaults to `$XDG_CACHE_HOME/uv` or `$HOME/.cache/uv` on macOS and Linux, and
     /// `%LOCALAPPDATA%\uv\cache` on Windows.
     ///
     /// To view the location of the cache directory, run `uv cache dir`.
-    #[arg(global = true, long, env = EnvVars::UV_CACHE_DIR, value_hint = ValueHint::DirPath)]
+    #[arg(global = true, long, value_hint = ValueHint::DirPath)]
     cache_dir: Option<PathBuf>,
 }
 

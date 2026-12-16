@@ -153,7 +153,6 @@ cargo-util = { version = "0.2.14", default-features = false }
 clap = { version = "4.5.17", default-features = false, features = [
   "color",
   "derive",
-  "env",
   "error-context",
   "help",
   "std",

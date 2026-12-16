@@ -7,7 +7,7 @@ use anyhow::{Result, anyhow};
 use clap::builder::styling::{AnsiColor, Effects, Style};
 use clap::builder::{PossibleValue, Styles, TypedValueParser};
 use clap::error::ErrorKind;
-use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use clap::{ValueEnum, ValueHint};
 
 use uv_audit::VulnerabilityServiceFormat;
@@ -33,7 +33,6 @@ use uv_pypi_types::VerbatimParsedUrl;
 use uv_python_types::{PythonDownloads, PythonPreference, PythonVersion};
 use uv_redacted::SafeUrl;
 use uv_settings::PythonInstallMirrors;
-use uv_static::EnvVars;
 use uv_torch::TorchMode;
 use uv_warnings::warn_user_once;
 
@@ -90,42 +89,6 @@ pub struct Cli {
     pub top_level: TopLevelArgs,
 }
 
-impl Cli {
-    /// Parse command-line arguments before uv applies environment defaults.
-    pub fn parse_args(
-        args: impl IntoIterator<Item = impl Into<OsString>>,
-    ) -> Result<Self, clap::Error> {
-        fn without_env(command: clap::Command) -> clap::Command {
-            command
-                .mut_args(|arg| arg.env(None))
-                .mut_subcommands(without_env)
-        }
-
-        let args = args.into_iter().map(Into::into).collect::<Vec<_>>();
-        let mut command = without_env(Self::command());
-        match command.try_get_matches_from_mut(&args) {
-            Ok(mut matches) => {
-                Self::from_arg_matches_mut(&mut matches).map_err(|err| err.format(&mut command))
-            }
-            // Let Clap render help with the original bindings. Inspecting the raw arguments
-            // for `--help` would also match arguments passed through to a child process.
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    ErrorKind::DisplayHelp | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
-                ) =>
-            {
-                Err(Self::command()
-                    .try_get_matches_from(args)
-                    .err()
-                    .filter(|help| help.kind() == err.kind())
-                    .unwrap_or(err))
-            }
-            Err(err) => Err(err),
-        }
-    }
-}
-
 #[derive(Parser)]
 #[command(disable_help_flag = true, disable_version_flag = true)]
 pub struct TopLevelArgs {
@@ -135,24 +98,23 @@ pub struct TopLevelArgs {
     #[command(flatten)]
     pub global_args: Box<GlobalArgs>,
 
-    /// The path to a `uv.toml` file to use for configuration.
+    /// The path to a `uv.toml` file to use for configuration. [env: `UV_CONFIG_FILE`]
     ///
     /// While uv configuration can be included in a `pyproject.toml` file, it is
     /// not allowed in this context.
     #[arg(
         global = true,
         long,
-        env = EnvVars::UV_CONFIG_FILE,
         help_heading = "Global options",
         value_hint = ValueHint::FilePath,
     )]
     pub config_file: Option<PathBuf>,
 
-    /// Avoid discovering configuration files (`pyproject.toml`, `uv.toml`).
+    /// Avoid discovering configuration files (`pyproject.toml`, `uv.toml`). [env: `UV_NO_CONFIG`]
     ///
     /// Normally, configuration files are discovered in the current directory,
     /// parent directories, or user configuration directories.
-    #[arg(global = true, long, env = EnvVars::UV_NO_CONFIG, value_parser = clap::builder::BoolishValueParser::new(), help_heading = "Global options")]
+    #[arg(global = true, long, value_parser = clap::builder::BoolishValueParser::new(), help_heading = "Global options")]
     pub no_config: bool,
 
     /// Display the concise help for this command.
@@ -172,12 +134,11 @@ pub struct GlobalArgs {
         long,
         help_heading = "Python options",
         display_order = 700,
-        env = EnvVars::UV_PYTHON_PREFERENCE,
         hide = true
     )]
     pub python_preference: Option<PythonPreference>,
 
-    /// Require use of uv-managed Python versions [env: UV_MANAGED_PYTHON=]
+    /// Require use of uv-managed Python versions. [env: `UV_MANAGED_PYTHON`]
     ///
     /// By default, uv prefers using Python versions it manages. However, it will use system Python
     /// versions if a uv-managed Python is not installed. This option disables use of system Python
@@ -190,7 +151,7 @@ pub struct GlobalArgs {
     )]
     pub managed_python: bool,
 
-    /// Disable use of uv-managed Python versions [env: UV_NO_MANAGED_PYTHON=]
+    /// Disable use of uv-managed Python versions. [env: `UV_NO_MANAGED_PYTHON`]
     ///
     /// Instead, uv will search for a suitable Python version on the system.
     #[arg(
@@ -201,13 +162,13 @@ pub struct GlobalArgs {
     )]
     pub no_managed_python: bool,
 
-    #[expect(clippy::doc_markdown)]
-    /// Allow automatically downloading Python when required. [env: "UV_PYTHON_DOWNLOADS=auto"]
+    /// Allow automatically downloading Python when required.
     #[arg(global = true, long, help_heading = "Python options", hide = true)]
     pub allow_python_downloads: bool,
 
-    #[expect(clippy::doc_markdown)]
-    /// Disable automatic downloads of Python. [env: "UV_PYTHON_DOWNLOADS=never"]
+    /// Disable automatic downloads of Python. [env: `UV_PYTHON_DOWNLOADS`]
+    ///
+    /// Equivalent to setting `UV_PYTHON_DOWNLOADS=never`.
     #[arg(global = true, long, help_heading = "Python options")]
     pub no_python_downloads: bool,
 
@@ -248,7 +209,7 @@ pub struct GlobalArgs {
     pub color: Option<ColorChoice>,
 
     /// (Deprecated: use `--system-certs` instead.) Whether to load TLS certificates from the
-    /// platform's native certificate store [env: UV_NATIVE_TLS=]
+    /// platform's native certificate store.
     ///
     /// By default, uv uses bundled Mozilla root certificates. When enabled, this flag loads
     /// certificates from the platform's native certificate store instead.
@@ -260,7 +221,8 @@ pub struct GlobalArgs {
     #[arg(global = true, long, overrides_with_all = ["native_tls", "system_certs", "no_system_certs"], hide = true)]
     pub no_native_tls: bool,
 
-    /// Whether to load TLS certificates from the platform's native certificate store [env: UV_SYSTEM_CERTS=]
+    /// Whether to load TLS certificates from the platform's native certificate store.
+    /// [env: `UV_SYSTEM_CERTS`]
     ///
     /// By default, uv uses bundled Mozilla root certificates, which improves portability and
     /// performance (especially on macOS).
@@ -274,7 +236,7 @@ pub struct GlobalArgs {
     #[arg(global = true, long, overrides_with_all = ["system_certs", "native_tls", "no_native_tls"], hide = true)]
     pub no_system_certs: bool,
 
-    /// Disable network access [env: UV_OFFLINE=]
+    /// Disable network access. [env: `UV_OFFLINE`]
     ///
     /// When disabled, uv will only use locally cached data and locally available files.
     #[arg(global = true, long, overrides_with("no_offline"))]
@@ -283,7 +245,7 @@ pub struct GlobalArgs {
     #[arg(global = true, long, overrides_with("offline"), hide = true)]
     pub no_offline: bool,
 
-    /// Allow insecure connections to a host.
+    /// Allow insecure connections to a host. [env: `UV_INSECURE_HOST`]
     ///
     /// Can be provided multiple times.
     ///
@@ -297,14 +259,13 @@ pub struct GlobalArgs {
         global = true,
         long,
         alias = "trusted-host",
-        env = EnvVars::UV_INSECURE_HOST,
         value_delimiter = ' ',
         value_parser = parse_insecure_host,
         value_hint = ValueHint::Url,
     )]
     pub allow_insecure_host: Option<Vec<Maybe<TrustedHost>>>,
 
-    /// Whether to enable all experimental preview features [env: UV_PREVIEW=]
+    /// Whether to enable all experimental preview features.
     ///
     /// Preview features may change without warning.
     #[arg(global = true, long, hide = true, value_parser = clap::builder::BoolishValueParser::new(), overrides_with("no_preview"))]
@@ -321,10 +282,9 @@ pub struct GlobalArgs {
     #[arg(
         global = true,
         long = "preview-features",
-        env = EnvVars::UV_PREVIEW_FEATURES,
         value_delimiter = ',',
         hide = true,
-        alias = "preview-feature",
+        alias = "preview-feature"
     )]
     pub preview_features: Vec<MaybePreviewFeature>,
 
@@ -338,14 +298,13 @@ pub struct GlobalArgs {
     #[arg(
         global = true,
         long,
-        env = EnvVars::UV_VARIANTS_TARGET,
         value_name = "FILE",
         value_hint = ValueHint::FilePath,
         hide = true,
     )]
     pub variants_target: Option<PathBuf>,
 
-    /// Avoid discovering a `pyproject.toml` or `uv.toml` file [env: UV_ISOLATED=]
+    /// Avoid discovering a `pyproject.toml` or `uv.toml` file.
     ///
     /// Normally, configuration files are discovered in the current directory,
     /// parent directories, or user configuration directories.
@@ -360,26 +319,26 @@ pub struct GlobalArgs {
     #[arg(global = true, long, hide = true)]
     pub show_settings: bool,
 
-    /// Hide all progress outputs [env: UV_NO_PROGRESS=]
+    /// Hide all progress outputs. [env: `UV_NO_PROGRESS`]
     ///
     /// For example, spinners or progress bars.
     #[arg(global = true, long, value_parser = clap::builder::BoolishValueParser::new())]
     pub no_progress: bool,
 
     /// Skip writing `uv` installer metadata files (e.g., `INSTALLER`, `REQUESTED`, and
-    /// `direct_url.json`) to site-packages `.dist-info` directories [env: UV_NO_INSTALLER_METADATA=]
+    /// `direct_url.json`) to site-packages `.dist-info` directories.
     #[arg(global = true, long, hide = true, value_parser = clap::builder::BoolishValueParser::new())]
     pub no_installer_metadata: bool,
 
-    /// Change to the given directory prior to running the command.
+    /// Change to the given directory prior to running the command. [env: `UV_WORKING_DIR`]
     ///
     /// Relative paths are resolved with the given directory as the base.
     ///
     /// See `--project` to only change the project root directory.
-    #[arg(global = true, long, env = EnvVars::UV_WORKING_DIR, value_hint = ValueHint::DirPath)]
+    #[arg(global = true, long, value_hint = ValueHint::DirPath)]
     pub directory: Option<PathBuf>,
 
-    /// Discover a project in the given directory.
+    /// Discover a project in the given directory. [env: `UV_PROJECT`]
     ///
     /// All `pyproject.toml`, `uv.toml`, and `.python-version` files will be discovered by walking
     /// up the directory tree from the project root, as will the project's virtual environment
@@ -391,7 +350,7 @@ pub struct GlobalArgs {
     /// See `--directory` to change the working directory entirely.
     ///
     /// This setting has no effect when used in the `uv pip` interface.
-    #[arg(global = true, long, env = EnvVars::UV_PROJECT, value_hint = ValueHint::DirPath)]
+    #[arg(global = true, long, value_hint = ValueHint::DirPath)]
     pub project: Option<PathBuf>,
 }
 
@@ -602,7 +561,7 @@ pub struct VersionArgs {
     #[arg(long, value_enum, default_value = "text")]
     output_format: VersionFormat,
 
-    /// Avoid syncing the virtual environment after re-locking the project [env: UV_NO_SYNC=]
+    /// Avoid syncing the virtual environment after re-locking the project [env: `UV_NO_SYNC`]
     #[arg(long)]
     no_sync: bool,
 
@@ -619,7 +578,7 @@ pub struct VersionArgs {
     #[arg(long, overrides_with = "active", hide = true)]
     no_active: bool,
 
-    /// Assert that the `uv.lock` will remain unchanged [env: UV_LOCKED=]
+    /// Assert that the `uv.lock` will remain unchanged. [env: `UV_LOCKED`]
     ///
     /// Requires that the lockfile is up-to-date. If the lockfile is missing or needs to be updated,
     /// uv will exit with an error.
@@ -630,7 +589,7 @@ pub struct VersionArgs {
     #[arg(long, overrides_with = "locked", hide = true)]
     no_locked: bool,
 
-    /// Update the version without re-locking the project [env: UV_FROZEN=]
+    /// Update the version without re-locking the project. [env: `UV_FROZEN`]
     ///
     /// The project environment will not be synced.
     #[arg(long, conflicts_with_all = ["locked", "upgrade", "no_sources"], overrides_with = "no_frozen")]
@@ -653,13 +612,12 @@ pub struct VersionArgs {
     #[arg(long, conflicts_with = "isolated", value_hint = ValueHint::Other)]
     package: Option<PackageName>,
 
-    /// The Python interpreter to use for resolving and syncing.
+    /// The Python interpreter to use for resolving and syncing. [env: `UV_PYTHON`]
     ///
     /// See `uv help python` for details on Python discovery and supported request formats.
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
@@ -726,8 +684,9 @@ pub struct SelfUpdateArgs {
     pub target_version: Option<String>,
 
     /// A GitHub token for authentication.
-    /// A token is not required but can be used to reduce the chance of encountering rate limits.
-    #[arg(long, env = EnvVars::UV_GITHUB_TOKEN, value_hint = ValueHint::Other)]
+    /// A token is not required but can be used to reduce the chance of encountering rate limits
+    /// [env: `UV_GITHUB_TOKEN`]
+    #[arg(long, value_hint = ValueHint::Other)]
     pub token: Option<String>,
 
     /// Run without performing the update.
@@ -1355,7 +1314,7 @@ fn parse_file_path(input: &str) -> Result<PathBuf, String> {
 #[derive(Args)]
 #[group(skip)]
 pub struct DependencyConstraintsArgs {
-    /// Constrain versions using the given requirements files [env: `UV_CONSTRAINT`=]
+    /// Constrain versions using the given requirements files. [env: `UV_CONSTRAINT`]
     ///
     /// Constraints files are `requirements.txt`-like files that only control the _version_ of a
     /// requirement that's installed. However, including a package in a constraints file will _not_
@@ -1370,7 +1329,7 @@ pub struct DependencyConstraintsArgs {
     )]
     constraints: Vec<Maybe<RequirementsInput>>,
 
-    /// Override versions using the given requirements files [env: `UV_OVERRIDE`=]
+    /// Override versions using the given requirements files. [env: `UV_OVERRIDE`]
     ///
     /// Overrides files are `requirements.txt`-like files that force a specific version of a
     /// requirement to be installed, regardless of the requirements declared by any constituent
@@ -1386,7 +1345,7 @@ pub struct DependencyConstraintsArgs {
     )]
     overrides: Vec<Maybe<RequirementsInput>>,
 
-    /// Exclude packages from resolution using the given requirements files [env: `UV_EXCLUDE`=]
+    /// Exclude packages from resolution using the given requirements files. [env: `UV_EXCLUDE`]
     ///
     /// Excludes files are `requirements.txt`-like files that specify packages to exclude
     /// from the resolution. When a package is excluded, it will be omitted from the
@@ -1401,7 +1360,7 @@ pub struct DependencyConstraintsArgs {
     excludes: Vec<Maybe<RequirementsInput>>,
 
     /// Constrain build dependencies using the given requirements files when building source
-    /// distributions [env: `UV_BUILD_CONSTRAINT`=]
+    /// distributions. [env: `UV_BUILD_CONSTRAINT`]
     ///
     /// Constraints files are `requirements.txt`-like files that only control the _version_ of a
     /// requirement that's installed. However, including a package in a constraints file will _not_
@@ -1546,9 +1505,10 @@ pub struct PipCompileArgs {
     pub annotation_style: Option<AnnotationStyle>,
 
     /// The header comment to include at the top of the output file generated by `uv pip compile`.
+    /// [env: `UV_CUSTOM_COMPILE_COMMAND`]
     ///
     /// Used to reflect custom build scripts and commands that wrap `uv pip compile`.
-    #[arg(long, env = EnvVars::UV_CUSTOM_COMPILE_COMMAND, value_hint = ValueHint::Other)]
+    #[arg(long, value_hint = ValueHint::Other)]
     pub custom_compile_command: Option<String>,
 
     /// The Python interpreter to use during resolution.
@@ -1572,7 +1532,7 @@ pub struct PipCompileArgs {
     )]
     pub python: Option<Maybe<String>>,
 
-    /// Install packages into the system Python environment.
+    /// Install packages into the system Python environment. [env: `UV_SYSTEM_PYTHON`]
     ///
     /// By default, uv uses the virtual environment in the current working directory or any parent
     /// directory, falling back to searching for a Python executable in `PATH`. The `--system`
@@ -1580,7 +1540,6 @@ pub struct PipCompileArgs {
     /// the system path.
     #[arg(
         long,
-        env = EnvVars::UV_SYSTEM_PYTHON,
         value_parser = clap::builder::BoolishValueParser::new(),
         overrides_with("no_system")
     )]
@@ -1697,6 +1656,7 @@ pub struct PipCompileArgs {
     pub no_emit_index_annotation: bool,
 
     /// The backend to use when fetching packages in the PyTorch ecosystem (e.g., `cpu`, `cu126`, or `auto`).
+    /// [env: `UV_TORCH_BACKEND`]
     ///
     /// When set, uv will ignore the configured index URLs for packages in the PyTorch ecosystem,
     /// and will instead use the defined backend.
@@ -1708,7 +1668,7 @@ pub struct PipCompileArgs {
     /// installed CUDA drivers.
     ///
     /// This option is in preview and may change in any future release.
-    #[arg(long, value_enum, env = EnvVars::UV_TORCH_BACKEND)]
+    #[arg(long, value_enum)]
     pub torch_backend: Option<TorchMode>,
 
     #[command(flatten)]
@@ -1729,7 +1689,7 @@ pub struct PipSyncArgs {
     #[arg(required(true), value_hint = ValueHint::FilePath)]
     pub src_file: Vec<RequirementsInput>,
 
-    /// Constrain versions using the given requirements files [env: `UV_CONSTRAINT`=]
+    /// Constrain versions using the given requirements files. [env: `UV_CONSTRAINT`]
     ///
     /// Constraints files are `requirements.txt`-like files that only control the _version_ of a
     /// requirement that's installed. However, including a package in a constraints file will _not_
@@ -1745,7 +1705,7 @@ pub struct PipSyncArgs {
     pub constraints: Vec<Maybe<RequirementsInput>>,
 
     /// Constrain build dependencies using the given requirements files when building source
-    /// distributions [env: `UV_BUILD_CONSTRAINT`=]
+    /// distributions. [env: `UV_BUILD_CONSTRAINT`]
     ///
     /// Constraints files are `requirements.txt`-like files that only control the _version_ of a
     /// requirement that's installed. However, including a package in a constraints file will _not_
@@ -1805,7 +1765,7 @@ pub struct PipSyncArgs {
     #[arg(long, overrides_with("require_build_hashes"), hide = true)]
     pub no_require_build_hashes: bool,
 
-    /// The Python interpreter into which packages should be installed.
+    /// The Python interpreter into which packages should be installed. [env: `UV_PYTHON`]
     ///
     /// By default, syncing requires a virtual environment. A path to an alternative Python can be
     /// provided, but it is only recommended in continuous integration (CI) environments and should
@@ -1815,14 +1775,13 @@ pub struct PipSyncArgs {
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
     )]
     pub python: Option<Maybe<String>>,
 
-    /// Install packages into the system Python environment.
+    /// Install packages into the system Python environment. [env: `UV_SYSTEM_PYTHON`]
     ///
     /// By default, uv installs into the virtual environment in the current working directory or any
     /// parent directory. The `--system` option instructs uv to instead use the first Python found
@@ -1832,7 +1791,6 @@ pub struct PipSyncArgs {
     /// should be used with caution, as it can modify the system Python installation.
     #[arg(
         long,
-        env = EnvVars::UV_SYSTEM_PYTHON,
         value_parser = clap::builder::BoolishValueParser::new(),
         overrides_with("no_system")
     )]
@@ -1842,6 +1800,7 @@ pub struct PipSyncArgs {
     pub no_system: bool,
 
     /// Allow uv to modify an `EXTERNALLY-MANAGED` Python installation.
+    /// [env: `UV_BREAK_SYSTEM_PACKAGES`]
     ///
     /// WARNING: `--break-system-packages` is intended for use in continuous integration (CI)
     /// environments, when installing into Python installations that are managed by an external
@@ -1849,7 +1808,6 @@ pub struct PipSyncArgs {
     /// explicitly recommend against modifications by other package managers (like uv or `pip`).
     #[arg(
         long,
-        env = EnvVars::UV_BREAK_SYSTEM_PACKAGES,
         value_parser = clap::builder::BoolishValueParser::new(),
         overrides_with("no_break_system_packages")
     )]
@@ -1951,6 +1909,7 @@ pub struct PipSyncArgs {
     pub output_format: PipInstallFormat,
 
     /// The backend to use when fetching packages in the PyTorch ecosystem (e.g., `cpu`, `cu126`, or `auto`).
+    /// [env: `UV_TORCH_BACKEND`]
     ///
     /// When set, uv will ignore the configured index URLs for packages in the PyTorch ecosystem,
     /// and will instead use the defined backend.
@@ -1962,7 +1921,7 @@ pub struct PipSyncArgs {
     /// installed CUDA drivers.
     ///
     /// This option is in preview and may change in any future release.
-    #[arg(long, value_enum, env = EnvVars::UV_TORCH_BACKEND)]
+    #[arg(long, value_enum)]
     pub torch_backend: Option<TorchMode>,
 
     #[command(flatten)]
@@ -2000,7 +1959,7 @@ pub struct PipInstallArgs {
     #[arg(long, short, group = "sources")]
     pub editable: Vec<String>,
 
-    /// Install any editable dependencies as non-editable [env: UV_NO_EDITABLE=]
+    /// Install any editable dependencies as non-editable [env: `UV_NO_EDITABLE`]
     #[arg(long, value_parser = clap::builder::BoolishValueParser::new())]
     pub no_editable: bool,
 
@@ -2066,7 +2025,7 @@ pub struct PipInstallArgs {
     #[arg(long, overrides_with("require_build_hashes"), hide = true)]
     pub no_require_build_hashes: bool,
 
-    /// The Python interpreter into which packages should be installed.
+    /// The Python interpreter into which packages should be installed. [env: `UV_PYTHON`]
     ///
     /// By default, installation requires a virtual environment. A path to an alternative Python can
     /// be provided, but it is only recommended in continuous integration (CI) environments and
@@ -2076,14 +2035,13 @@ pub struct PipInstallArgs {
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
     )]
     pub python: Option<Maybe<String>>,
 
-    /// Install packages into the system Python environment.
+    /// Install packages into the system Python environment. [env: `UV_SYSTEM_PYTHON`]
     ///
     /// By default, uv installs into the virtual environment in the current working directory or any
     /// parent directory. The `--system` option instructs uv to instead use the first Python found
@@ -2093,7 +2051,6 @@ pub struct PipInstallArgs {
     /// should be used with caution, as it can modify the system Python installation.
     #[arg(
         long,
-        env = EnvVars::UV_SYSTEM_PYTHON,
         value_parser = clap::builder::BoolishValueParser::new(),
         overrides_with("no_system")
     )]
@@ -2103,6 +2060,7 @@ pub struct PipInstallArgs {
     pub no_system: bool,
 
     /// Allow uv to modify an `EXTERNALLY-MANAGED` Python installation.
+    /// [env: `UV_BREAK_SYSTEM_PACKAGES`]
     ///
     /// WARNING: `--break-system-packages` is intended for use in continuous integration (CI)
     /// environments, when installing into Python installations that are managed by an external
@@ -2110,7 +2068,6 @@ pub struct PipInstallArgs {
     /// explicitly recommend against modifications by other package managers (like uv or `pip`).
     #[arg(
         long,
-        env = EnvVars::UV_BREAK_SYSTEM_PACKAGES,
         value_parser = clap::builder::BoolishValueParser::new(),
         overrides_with("no_break_system_packages")
     )]
@@ -2217,6 +2174,7 @@ pub struct PipInstallArgs {
     pub output_format: PipInstallFormat,
 
     /// The backend to use when fetching packages in the PyTorch ecosystem (e.g., `cpu`, `cu126`, or `auto`)
+    /// [env: `UV_TORCH_BACKEND`]
     ///
     /// When set, uv will ignore the configured index URLs for packages in the PyTorch ecosystem,
     /// and will instead use the defined backend.
@@ -2228,7 +2186,7 @@ pub struct PipInstallArgs {
     /// installed CUDA drivers.
     ///
     /// This option is in preview and may change in any future release.
-    #[arg(long, value_enum, env = EnvVars::UV_TORCH_BACKEND)]
+    #[arg(long, value_enum)]
     pub torch_backend: Option<TorchMode>,
 
     #[command(flatten)]
@@ -2249,7 +2207,7 @@ pub struct PipUninstallArgs {
     #[arg(long, short, alias = "requirement", group = "sources", value_hint = ValueHint::FilePath)]
     pub requirements: Vec<RequirementsInput>,
 
-    /// The Python interpreter from which packages should be uninstalled.
+    /// The Python interpreter from which packages should be uninstalled. [env: `UV_PYTHON`]
     ///
     /// By default, uninstallation requires a virtual environment. A path to an alternative Python
     /// can be provided, but it is only recommended in continuous integration (CI) environments and
@@ -2259,7 +2217,6 @@ pub struct PipUninstallArgs {
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
@@ -2267,15 +2224,16 @@ pub struct PipUninstallArgs {
     pub python: Option<Maybe<String>>,
 
     /// Attempt to use `keyring` for authentication for remote requirements files.
+    /// [env: `UV_KEYRING_PROVIDER`]
     ///
     /// At present, only `--keyring-provider subprocess` is supported, which configures uv to use
     /// the `keyring` CLI to handle authentication.
     ///
     /// Defaults to `disabled`.
-    #[arg(long, value_enum, env = EnvVars::UV_KEYRING_PROVIDER)]
+    #[arg(long, value_enum)]
     pub keyring_provider: Option<KeyringProviderType>,
 
-    /// Use the system Python to uninstall packages.
+    /// Use the system Python to uninstall packages. [env: `UV_SYSTEM_PYTHON`]
     ///
     /// By default, uv uninstalls from the virtual environment in the current working directory or
     /// any parent directory. The `--system` option instructs uv to instead use the first Python
@@ -2285,7 +2243,6 @@ pub struct PipUninstallArgs {
     /// should be used with caution, as it can modify the system Python installation.
     #[arg(
         long,
-        env = EnvVars::UV_SYSTEM_PYTHON,
         value_parser = clap::builder::BoolishValueParser::new(),
         overrides_with("no_system")
     )]
@@ -2295,6 +2252,7 @@ pub struct PipUninstallArgs {
     pub no_system: bool,
 
     /// Allow uv to modify an `EXTERNALLY-MANAGED` Python installation.
+    /// [env: `UV_BREAK_SYSTEM_PACKAGES`]
     ///
     /// WARNING: `--break-system-packages` is intended for use in continuous integration (CI)
     /// environments, when installing into Python installations that are managed by an external
@@ -2302,7 +2260,6 @@ pub struct PipUninstallArgs {
     /// explicitly recommend against modifications by other package managers (like uv or `pip`).
     #[arg(
         long,
-        env = EnvVars::UV_BREAK_SYSTEM_PACKAGES,
         value_parser = clap::builder::BoolishValueParser::new(),
         overrides_with("no_break_system_packages")
     )]
@@ -2345,7 +2302,7 @@ pub struct PipFreezeArgs {
     #[arg(long, overrides_with("strict"), hide = true)]
     no_strict: bool,
 
-    /// The Python interpreter for which packages should be listed.
+    /// The Python interpreter for which packages should be listed. [env: `UV_PYTHON`]
     ///
     /// By default, uv lists packages in a virtual environment but will show packages in a system
     /// Python environment if no virtual environment is found.
@@ -2354,7 +2311,6 @@ pub struct PipFreezeArgs {
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
@@ -2365,14 +2321,13 @@ pub struct PipFreezeArgs {
     #[arg(long("path"), value_parser = parse_file_path, value_hint = ValueHint::DirPath)]
     paths: Option<Vec<PathBuf>>,
 
-    /// List packages in the system Python environment.
+    /// List packages in the system Python environment. [env: `UV_SYSTEM_PYTHON`]
     ///
     /// Disables discovery of virtual environments.
     ///
     /// See `uv help python` for details on Python discovery.
     #[arg(
         long,
-        env = EnvVars::UV_SYSTEM_PYTHON,
         value_parser = clap::builder::BoolishValueParser::new(),
         overrides_with("no_system")
     )]
@@ -2432,7 +2387,7 @@ pub struct PipListArgs {
     #[command(flatten)]
     pub fetch: FetchArgs,
 
-    /// The Python interpreter for which packages should be listed.
+    /// The Python interpreter for which packages should be listed. [env: `UV_PYTHON`]
     ///
     /// By default, uv lists packages in a virtual environment but will show packages in a system
     /// Python environment if no virtual environment is found.
@@ -2441,21 +2396,19 @@ pub struct PipListArgs {
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
     )]
     pub python: Option<Maybe<String>>,
 
-    /// List packages in the system Python environment.
+    /// List packages in the system Python environment. [env: `UV_SYSTEM_PYTHON`]
     ///
     /// Disables discovery of virtual environments.
     ///
     /// See `uv help python` for details on Python discovery.
     #[arg(
         long,
-        env = EnvVars::UV_SYSTEM_PYTHON,
         value_parser = clap::builder::BoolishValueParser::new(),
         overrides_with("no_system")
     )]
@@ -2478,7 +2431,7 @@ pub struct PipListArgs {
 
 #[derive(Args)]
 pub struct PipCheckArgs {
-    /// The Python interpreter for which packages should be checked.
+    /// The Python interpreter for which packages should be checked. [env: `UV_PYTHON`]
     ///
     /// By default, uv checks packages in a virtual environment but will check packages in a system
     /// Python environment if no virtual environment is found.
@@ -2487,21 +2440,19 @@ pub struct PipCheckArgs {
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
     )]
     python: Option<Maybe<String>>,
 
-    /// Check packages in the system Python environment.
+    /// Check packages in the system Python environment. [env: `UV_SYSTEM_PYTHON`]
     ///
     /// Disables discovery of virtual environments.
     ///
     /// See `uv help python` for details on Python discovery.
     #[arg(
         long,
-        env = EnvVars::UV_SYSTEM_PYTHON,
         value_parser = clap::builder::BoolishValueParser::new(),
         overrides_with("no_system")
     )]
@@ -2556,7 +2507,7 @@ pub struct PipShowArgs {
     #[arg(short, long)]
     files: bool,
 
-    /// The Python interpreter to find the package in.
+    /// The Python interpreter to find the package in. [env: `UV_PYTHON`]
     ///
     /// By default, uv looks for packages in a virtual environment but will look for packages in a
     /// system Python environment if no virtual environment is found.
@@ -2565,21 +2516,19 @@ pub struct PipShowArgs {
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
     )]
     python: Option<Maybe<String>>,
 
-    /// Show a package in the system Python environment.
+    /// Show a package in the system Python environment. [env: `UV_SYSTEM_PYTHON`]
     ///
     /// Disables discovery of virtual environments.
     ///
     /// See `uv help python` for details on Python discovery.
     #[arg(
         long,
-        env = EnvVars::UV_SYSTEM_PYTHON,
         value_parser = clap::builder::BoolishValueParser::new(),
         overrides_with("no_system")
     )]
@@ -2620,7 +2569,7 @@ pub struct PipTreeArgs {
     #[command(flatten)]
     fetch: FetchArgs,
 
-    /// The Python interpreter for which packages should be listed.
+    /// The Python interpreter for which packages should be listed. [env: `UV_PYTHON`]
     ///
     /// By default, uv lists packages in a virtual environment but will show packages in a system
     /// Python environment if no virtual environment is found.
@@ -2629,21 +2578,19 @@ pub struct PipTreeArgs {
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
     )]
     python: Option<Maybe<String>>,
 
-    /// List packages in the system Python environment.
+    /// List packages in the system Python environment. [env: `UV_SYSTEM_PYTHON`]
     ///
     /// Disables discovery of virtual environments.
     ///
     /// See `uv help python` for details on Python discovery.
     #[arg(
         long,
-        env = EnvVars::UV_SYSTEM_PYTHON,
         value_parser = clap::builder::BoolishValueParser::new(),
         overrides_with("no_system")
     )]
@@ -2763,7 +2710,7 @@ pub struct BuildArgs {
     no_create_gitignore: bool,
 
     /// Constrain build dependencies using the given requirements files when building
-    /// distributions [env: `UV_BUILD_CONSTRAINT`=]
+    /// distributions. [env: `UV_BUILD_CONSTRAINT`]
     ///
     /// Constraints files are `requirements.txt`-like files that only control the _version_ of a
     /// build dependency that's installed. However, including a package in a constraints file will
@@ -2779,7 +2726,7 @@ pub struct BuildArgs {
     #[command(flatten)]
     hash_checking: HashCheckingArgs,
 
-    /// The Python interpreter to use for the build environment.
+    /// The Python interpreter to use for the build environment. [env: `UV_PYTHON`]
     ///
     /// By default, builds are executed in isolated virtual environments. The discovered interpreter
     /// will be used to create those environments, and will be symlinked or copied in depending on
@@ -2789,7 +2736,6 @@ pub struct BuildArgs {
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
@@ -2808,7 +2754,7 @@ pub struct BuildArgs {
 
 #[derive(Args)]
 pub struct VenvArgs {
-    /// The Python interpreter to use for the virtual environment.
+    /// The Python interpreter to use for the virtual environment. [env: `UV_PYTHON`]
     ///
     /// During virtual environment creation, uv will not look for Python interpreters in virtual
     /// environments.
@@ -2817,7 +2763,6 @@ pub struct VenvArgs {
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
@@ -2829,7 +2774,6 @@ pub struct VenvArgs {
     /// This is the default behavior and has no effect.
     #[arg(
         long,
-        env = EnvVars::UV_SYSTEM_PYTHON,
         value_parser = clap::builder::BoolishValueParser::new(),
         overrides_with("no_system"),
         hide = true,
@@ -2843,7 +2787,7 @@ pub struct VenvArgs {
     #[arg(long, overrides_with("system"), hide = true)]
     pub no_system: bool,
 
-    /// Avoid discovering a project or workspace.
+    /// Avoid discovering a project or workspace. [env: `UV_NO_PROJECT`]
     ///
     /// By default, uv searches for projects in the current directory or any parent directory to
     /// determine the default path of the virtual environment and check for Python version
@@ -2851,19 +2795,18 @@ pub struct VenvArgs {
     #[arg(
         long,
         alias = "no-workspace",
-        env = EnvVars::UV_NO_PROJECT,
         value_parser = clap::builder::BoolishValueParser::new()
     )]
     pub no_project: bool,
 
     /// Install seed packages (one or more of: `pip`, `setuptools`, and `wheel`) into the virtual
-    /// environment [env: UV_VENV_SEED=]
+    /// environment. [env: `UV_VENV_SEED`]
     ///
     /// Note that `setuptools` and `wheel` are not included in Python 3.12+ environments.
     #[arg(long, value_parser = clap::builder::BoolishValueParser::new())]
     pub seed: bool,
 
-    /// Remove any existing files or directories at the target path [env: UV_VENV_CLEAR=]
+    /// Remove any existing files or directories at the target path. [env: `UV_VENV_CLEAR`]
     ///
     /// By default, `uv venv` will exit with an error if the given path is non-empty. The
     /// `--clear` option will instead clear a non-empty path before creating a new virtual
@@ -2929,7 +2872,7 @@ pub struct VenvArgs {
     #[arg(long)]
     pub system_site_packages: bool,
 
-    /// Make the virtual environment relocatable [env: UV_VENV_RELOCATABLE=]
+    /// Make the virtual environment relocatable. [env: `UV_VENV_RELOCATABLE`]
     ///
     /// A relocatable virtual environment can be moved around and redistributed without invalidating
     /// its associated entrypoint and activation scripts.
@@ -2942,7 +2885,6 @@ pub struct VenvArgs {
     /// absolute paths), the entrypoints and scripts themselves will _not_ be relocatable. In other
     /// words, copying those entrypoints and scripts to a location outside the environment will not
     /// work, as they reference paths relative to the environment itself.
-    #[expect(clippy::doc_markdown)]
     #[arg(long, overrides_with("no_relocatable"))]
     pub relocatable: bool,
 
@@ -2962,7 +2904,7 @@ pub struct VenvArgs {
     #[command(flatten)]
     pub exclude_newer: PackageExcludeNewerArgs,
 
-    /// The method to use when installing packages from the global cache.
+    /// The method to use when installing packages from the global cache. [env: `UV_LINK_MODE`]
     ///
     /// This option is only used for installing seed packages.
     ///
@@ -2973,7 +2915,7 @@ pub struct VenvArgs {
     /// the cache and the target environment. For example, clearing the cache (`uv cache clean`)
     /// will break all installed packages by way of removing the underlying source files. Use
     /// symlinks with caution.
-    #[arg(long, value_enum, env = EnvVars::UV_LINK_MODE)]
+    #[arg(long, value_enum)]
     pub link_mode: Option<uv_install_wheel::LinkMode>,
 
     #[command(flatten)]
@@ -3100,7 +3042,7 @@ pub struct InitArgs {
     #[arg(long, value_enum, conflicts_with = "script")]
     vcs: Option<VersionControlSystem>,
 
-    /// Initialize a build-backend of choice for the project [env: UV_INIT_BUILD_BACKEND=]
+    /// Initialize a build-backend of choice for the project. [env: `UV_INIT_BUILD_BACKEND`]
     ///
     /// Implicitly sets `--package`.
     #[arg(long, value_enum, conflicts_with_all=["script", "no_package"])]
@@ -3147,13 +3089,12 @@ pub struct InitArgs {
     #[arg(long, alias = "no-project")]
     no_workspace: bool,
 
-    /// The Python interpreter to use to determine the minimum supported Python version.
+    /// The Python interpreter to use to determine the minimum supported Python version. [env: `UV_PYTHON`]
     ///
     /// See `uv help python` to view supported request formats.
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
@@ -3208,7 +3149,7 @@ pub struct RunArgs {
     pub editable: bool,
 
     /// Install any editable dependencies, including the project and any workspace members, as
-    /// non-editable [env: UV_NO_EDITABLE=]
+    /// non-editable [env: `UV_NO_EDITABLE`]
     #[arg(long, overrides_with = "editable", value_parser = clap::builder::BoolishValueParser::new())]
     pub no_editable: bool,
 
@@ -3227,14 +3168,14 @@ pub struct RunArgs {
     #[arg(long, overrides_with("inexact"))]
     pub exact: bool,
 
-    /// Load environment variables from a `.env` file.
+    /// Load environment variables from a `.env` file. [env: `UV_ENV_FILE`]
     ///
     /// Can be provided multiple times, with subsequent files overriding values defined in previous
     /// files.
-    #[arg(long, env = EnvVars::UV_ENV_FILE, value_hint = ValueHint::FilePath)]
+    #[arg(long, value_hint = ValueHint::FilePath)]
     pub env_file: Vec<String>,
 
-    /// Avoid reading environment variables from a `.env` file [env: UV_NO_ENV_FILE=]
+    /// Avoid reading environment variables from a `.env` file [env: `UV_NO_ENV_FILE`]
     #[arg(long, value_parser = clap::builder::BoolishValueParser::new())]
     pub no_env_file: bool,
 
@@ -3272,7 +3213,7 @@ pub struct RunArgs {
     #[arg(long, value_delimiter = ',', value_hint = ValueHint::FilePath)]
     pub with_requirements: Vec<Maybe<RequirementsInput>>,
 
-    /// Run the command in an isolated virtual environment [env: UV_ISOLATED=]
+    /// Run the command in an isolated virtual environment. [env: `UV_ISOLATED`]
     ///
     /// Usually, the project environment is reused for performance. This option forces a fresh
     /// environment to be used for the project, enforcing strict isolation between dependencies and
@@ -3298,14 +3239,14 @@ pub struct RunArgs {
     #[arg(long, overrides_with = "active", hide = true)]
     pub no_active: bool,
 
-    /// Avoid syncing the virtual environment [env: UV_NO_SYNC=]
+    /// Avoid syncing the virtual environment. [env: `UV_NO_SYNC`]
     ///
     /// Implies `--frozen`, as the project dependencies will be ignored (i.e., the lockfile will not
     /// be updated, since the environment will not be synced regardless).
     #[arg(long, value_parser = clap::builder::BoolishValueParser::new())]
     pub no_sync: bool,
 
-    /// Assert that the `uv.lock` will remain unchanged [env: UV_LOCKED=]
+    /// Assert that the `uv.lock` will remain unchanged. [env: `UV_LOCKED`]
     ///
     /// Requires that the lockfile is up-to-date. If the lockfile is missing or
     /// needs to be updated, uv will exit with an error.
@@ -3316,7 +3257,7 @@ pub struct RunArgs {
     #[arg(long, overrides_with = "locked", hide = true)]
     pub no_locked: bool,
 
-    /// Run without updating the `uv.lock` file [env: UV_FROZEN=]
+    /// Run without updating the `uv.lock` file. [env: `UV_FROZEN`]
     ///
     /// Instead of checking if the lockfile is up-to-date, uses the versions in the lockfile as the
     /// source of truth. If the lockfile is missing, uv will exit with an error. If the
@@ -3367,7 +3308,7 @@ pub struct RunArgs {
     #[arg(long, conflicts_with = "all_packages", value_hint = ValueHint::Other)]
     pub package: Option<PackageName>,
 
-    /// Avoid discovering the project or workspace.
+    /// Avoid discovering the project or workspace. [env: `UV_NO_PROJECT`]
     ///
     /// Instead of searching for projects in the current directory and parent directories, run in an
     /// isolated, ephemeral environment populated by the `--with` requirements.
@@ -3377,13 +3318,12 @@ pub struct RunArgs {
     #[arg(
         long,
         alias = "no_workspace",
-        env = EnvVars::UV_NO_PROJECT,
         value_parser = clap::builder::BoolishValueParser::new(),
         conflicts_with = "package"
     )]
     pub no_project: bool,
 
-    /// The Python interpreter to use for the run environment.
+    /// The Python interpreter to use for the run environment. [env: `UV_PYTHON`]
     ///
     /// If the interpreter request is satisfied by a discovered environment, the environment will be
     /// used.
@@ -3392,15 +3332,13 @@ pub struct RunArgs {
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
     )]
     pub python: Option<Maybe<String>>,
 
-    /// Whether to show resolver and installer output from any environment modifications [env:
-    /// UV_SHOW_RESOLUTION=]
+    /// Whether to show resolver and installer output from any environment modifications.
     ///
     /// By default, environment modifications are omitted, but enabled under `--verbose`.
     #[arg(long, value_parser = clap::builder::BoolishValueParser::new(), hide = true)]
@@ -3412,7 +3350,7 @@ pub struct RunArgs {
     /// cleared, uv will fail to detect the recursion depth.
     ///
     /// If uv reaches the maximum recursion depth, it will exit with an error.
-    #[arg(long, hide = true, env = EnvVars::UV_RUN_MAX_RECURSION_DEPTH)]
+    #[arg(long, hide = true)]
     pub max_recursion_depth: Option<u32>,
 
     /// The platform for which requirements should be installed.
@@ -3495,7 +3433,7 @@ pub struct SyncArgs {
     pub editable: bool,
 
     /// Install any editable dependencies, including the project and any workspace members, as
-    /// non-editable [env: UV_NO_EDITABLE=]
+    /// non-editable [env: `UV_NO_EDITABLE`]
     #[arg(long, overrides_with = "editable", value_parser = clap::builder::BoolishValueParser::new())]
     pub no_editable: bool,
 
@@ -3528,7 +3466,7 @@ pub struct SyncArgs {
     #[arg(long, overrides_with = "active", hide = true)]
     pub no_active: bool,
 
-    /// Do not install the current project [env: UV_NO_INSTALL_PROJECT=]
+    /// Do not install the current project. [env: `UV_NO_INSTALL_PROJECT`]
     ///
     /// By default, the current project is installed into the environment with all of its
     /// dependencies. The `--no-install-project` option allows the project to be excluded, but all
@@ -3545,7 +3483,8 @@ pub struct SyncArgs {
     #[arg(long, conflicts_with = "no_install_project", hide = true)]
     pub only_install_project: bool,
 
-    /// Do not install any workspace members, including the root project [env: UV_NO_INSTALL_WORKSPACE=]
+    /// Do not install any workspace members, including the root project.
+    /// [env: `UV_NO_INSTALL_WORKSPACE`]
     ///
     /// By default, all workspace members and their dependencies are installed into the
     /// environment. The `--no-install-workspace` option allows exclusion of all the workspace
@@ -3562,7 +3501,7 @@ pub struct SyncArgs {
     #[arg(long, conflicts_with = "no_install_workspace", hide = true)]
     pub only_install_workspace: bool,
 
-    /// Do not install local path dependencies [env: UV_NO_INSTALL_LOCAL=]
+    /// Do not install local path dependencies. [env: `UV_NO_INSTALL_LOCAL`]
     ///
     /// Skips the current project, workspace members, and any other local (path or editable)
     /// packages. Only remote/indexed dependencies are installed. Useful in Docker builds to cache
@@ -3592,7 +3531,7 @@ pub struct SyncArgs {
     #[arg(long, conflicts_with = "no_install_package", hide = true, value_hint = ValueHint::Other)]
     pub only_install_package: Vec<PackageName>,
 
-    /// Assert that the `uv.lock` will remain unchanged [env: UV_LOCKED=]
+    /// Assert that the `uv.lock` will remain unchanged. [env: `UV_LOCKED`]
     ///
     /// Requires that the lockfile is up-to-date. If the lockfile is missing or needs to be updated,
     /// uv will exit with an error.
@@ -3603,7 +3542,7 @@ pub struct SyncArgs {
     #[arg(long, overrides_with = "locked", hide = true)]
     pub no_locked: bool,
 
-    /// Sync without updating the `uv.lock` file [env: UV_FROZEN=]
+    /// Sync without updating the `uv.lock` file. [env: `UV_FROZEN`]
     ///
     /// Instead of checking if the lockfile is up-to-date, uses the versions in the lockfile as the
     /// source of truth. If the lockfile is missing, uv will exit with an error. If the
@@ -3677,7 +3616,7 @@ pub struct SyncArgs {
     )]
     pub script: Option<PathBuf>,
 
-    /// The Python interpreter to use for the project environment.
+    /// The Python interpreter to use for the project environment. [env: `UV_PYTHON`]
     ///
     /// By default, the first interpreter that meets the project's `requires-python` constraint is
     /// used.
@@ -3690,7 +3629,6 @@ pub struct SyncArgs {
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
@@ -3741,7 +3679,7 @@ pub struct LockArgs {
     #[arg(long, value_parser = clap::builder::BoolishValueParser::new(), conflicts_with_all = ["check_exists", "upgrade"], overrides_with_all = ["check", "no_locked"])]
     pub check: bool,
 
-    /// Check if the lockfile is up-to-date [env: UV_LOCKED=]
+    /// Check if the lockfile is up-to-date.
     ///
     /// Asserts that the `uv.lock` would remain unchanged after a resolution. If the lockfile is
     /// missing or needs to be updated, uv will exit with an error.
@@ -3754,7 +3692,7 @@ pub struct LockArgs {
     #[arg(long, overrides_with_all = ["locked", "check"], hide = true)]
     pub no_locked: bool,
 
-    /// Assert that a `uv.lock` exists without checking if it is up-to-date [env: UV_FROZEN=]
+    /// Assert that a `uv.lock` exists without checking if it is up-to-date. [env: `UV_FROZEN`]
     ///
     /// Equivalent to `--frozen`.
     #[arg(long, conflicts_with_all = ["check", "locked"], overrides_with = "no_frozen")]
@@ -3796,7 +3734,7 @@ pub struct LockArgs {
     #[command(flatten)]
     pub refresh: RefreshArgs,
 
-    /// The Python interpreter to use during resolution.
+    /// The Python interpreter to use during resolution. [env: `UV_PYTHON`]
     ///
     /// A Python interpreter is required for building source distributions to determine package
     /// metadata when there are not wheels.
@@ -3808,7 +3746,6 @@ pub struct LockArgs {
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
@@ -3869,7 +3806,7 @@ pub struct AddArgs {
     )]
     pub requirements: Vec<RequirementsInput>,
 
-    /// Constrain versions using the given requirements files [env: `UV_CONSTRAINT`=]
+    /// Constrain versions using the given requirements files. [env: `UV_CONSTRAINT`]
     ///
     /// Constraints files are `requirements.txt`-like files that only control the _version_ of a
     /// requirement that's installed. The constraints will _not_ be added to the project's
@@ -3888,7 +3825,7 @@ pub struct AddArgs {
     #[arg(long, short, value_parser = MarkerTree::parse_environment, value_hint = ValueHint::Other)]
     pub marker: Option<MarkerTree>,
 
-    /// Add the requirements to the development dependency group [env: UV_DEV=]
+    /// Add the requirements to the development dependency group. [env: `UV_DEV`]
     ///
     /// This option is an alias for `--group dev`.
     #[arg(
@@ -3924,7 +3861,7 @@ pub struct AddArgs {
     #[arg(long, overrides_with = "no_editable")]
     pub editable: bool,
 
-    /// Don't add the requirements as editable [env: UV_NO_EDITABLE=]
+    /// Don't add the requirements as editable.
     #[arg(long, overrides_with = "editable", hide = true, value_parser = clap::builder::BoolishValueParser::new())]
     pub no_editable: bool,
 
@@ -3988,11 +3925,11 @@ pub struct AddArgs {
     #[arg(long, value_hint = ValueHint::Other)]
     pub extra: Option<Vec<ExtraName>>,
 
-    /// Avoid syncing the virtual environment [env: UV_NO_SYNC=]
+    /// Avoid syncing the virtual environment [env: `UV_NO_SYNC`]
     #[arg(long)]
     pub no_sync: bool,
 
-    /// Assert that the `uv.lock` will remain unchanged [env: UV_LOCKED=]
+    /// Assert that the `uv.lock` will remain unchanged. [env: `UV_LOCKED`]
     ///
     /// Requires that the lockfile is up-to-date. If the lockfile is missing or needs to be updated,
     /// uv will exit with an error.
@@ -4003,7 +3940,7 @@ pub struct AddArgs {
     #[arg(long, overrides_with = "locked", hide = true)]
     pub no_locked: bool,
 
-    /// Add dependencies without re-locking the project [env: UV_FROZEN=]
+    /// Add dependencies without re-locking the project. [env: `UV_FROZEN`]
     ///
     /// The project environment will not be synced.
     #[arg(long, conflicts_with_all = ["locked", "upgrade", "no_sources"], overrides_with = "no_frozen")]
@@ -4055,13 +3992,12 @@ pub struct AddArgs {
     )]
     pub script: Option<PathBuf>,
 
-    /// The Python interpreter to use for resolving and syncing.
+    /// The Python interpreter to use for resolving and syncing. [env: `UV_PYTHON`]
     ///
     /// See `uv help python` for details on Python discovery and supported request formats.
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
@@ -4084,7 +4020,7 @@ pub struct AddArgs {
     #[arg(long, overrides_with = "workspace")]
     pub no_workspace: bool,
 
-    /// Do not install the current project [env: UV_NO_INSTALL_PROJECT=]
+    /// Do not install the current project. [env: `UV_NO_INSTALL_PROJECT`]
     ///
     /// By default, the current project is installed into the environment with all of its
     /// dependencies. The `--no-install-project` option allows the project to be excluded, but all of
@@ -4112,7 +4048,8 @@ pub struct AddArgs {
     )]
     pub only_install_project: bool,
 
-    /// Do not install any workspace members, including the current project [env: UV_NO_INSTALL_WORKSPACE=]
+    /// Do not install any workspace members, including the current project.
+    /// [env: `UV_NO_INSTALL_WORKSPACE`]
     ///
     /// By default, all workspace members and their dependencies are installed into the
     /// environment. The `--no-install-workspace` option allows exclusion of all the workspace
@@ -4140,7 +4077,7 @@ pub struct AddArgs {
     )]
     pub only_install_workspace: bool,
 
-    /// Do not install local path dependencies [env: UV_NO_INSTALL_LOCAL=]
+    /// Do not install local path dependencies. [env: `UV_NO_INSTALL_LOCAL`]
     ///
     /// Skips the current project, workspace members, and any other local (path or editable)
     /// packages. Only remote/indexed dependencies are installed. Useful in Docker builds to cache
@@ -4201,7 +4138,7 @@ pub struct RemoveArgs {
     #[arg(required = true, value_hint = ValueHint::Other)]
     pub packages: Vec<Requirement<VerbatimParsedUrl>>,
 
-    /// Remove the packages from the development dependency group [env: UV_DEV=]
+    /// Remove the packages from the development dependency group. [env: `UV_DEV`]
     ///
     /// This option is an alias for `--group dev`.
     #[arg(
@@ -4233,7 +4170,7 @@ pub struct RemoveArgs {
     )]
     pub group: Option<GroupName>,
 
-    /// Avoid syncing the virtual environment after re-locking the project [env: UV_NO_SYNC=]
+    /// Avoid syncing the virtual environment after re-locking the project [env: `UV_NO_SYNC`]
     #[arg(long)]
     pub no_sync: bool,
 
@@ -4250,7 +4187,7 @@ pub struct RemoveArgs {
     #[arg(long, overrides_with = "active", hide = true)]
     pub no_active: bool,
 
-    /// Assert that the `uv.lock` will remain unchanged [env: UV_LOCKED=]
+    /// Assert that the `uv.lock` will remain unchanged. [env: `UV_LOCKED`]
     ///
     /// Requires that the lockfile is up-to-date. If the lockfile is missing or needs to be updated,
     /// uv will exit with an error.
@@ -4261,7 +4198,7 @@ pub struct RemoveArgs {
     #[arg(long, overrides_with = "locked", hide = true)]
     pub no_locked: bool,
 
-    /// Remove dependencies without re-locking the project [env: UV_FROZEN=]
+    /// Remove dependencies without re-locking the project. [env: `UV_FROZEN`]
     ///
     /// The project environment will not be synced.
     #[arg(long, conflicts_with_all = ["locked", "upgrade", "no_sources"], overrides_with = "no_frozen")]
@@ -4291,13 +4228,12 @@ pub struct RemoveArgs {
     #[arg(long, value_hint = ValueHint::FilePath)]
     pub script: Option<PathBuf>,
 
-    /// The Python interpreter to use for resolving and syncing.
+    /// The Python interpreter to use for resolving and syncing. [env: `UV_PYTHON`]
     ///
     /// See `uv help python` for details on Python discovery and supported request formats.
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
@@ -4326,7 +4262,7 @@ pub struct TreeArgs {
     #[command(flatten)]
     pub dependency_groups: ProjectDependencyGroupsArgs,
 
-    /// Assert that the `uv.lock` will remain unchanged [env: UV_LOCKED=]
+    /// Assert that the `uv.lock` will remain unchanged. [env: `UV_LOCKED`]
     ///
     /// Requires that the lockfile is up-to-date. If the lockfile is missing or needs to be updated,
     /// uv will exit with an error.
@@ -4337,7 +4273,7 @@ pub struct TreeArgs {
     #[arg(long, overrides_with = "locked", hide = true)]
     pub no_locked: bool,
 
-    /// Display the requirements without locking the project [env: UV_FROZEN=]
+    /// Display the requirements without locking the project. [env: `UV_FROZEN`]
     ///
     /// If the lockfile is missing, uv will exit with an error.
     #[arg(long, conflicts_with_all = ["locked", "upgrade", "no_sources"], overrides_with = "no_frozen")]
@@ -4381,7 +4317,7 @@ pub struct TreeArgs {
     #[arg(long, conflicts_with = "universal")]
     pub python_platform: Option<TargetTriple>,
 
-    /// The Python interpreter to use for locking and filtering.
+    /// The Python interpreter to use for locking and filtering. [env: `UV_PYTHON`]
     ///
     /// By default, the tree is filtered to match the platform as reported by the Python
     /// interpreter. Use `--universal` to display the tree for all platforms, or use
@@ -4391,7 +4327,6 @@ pub struct TreeArgs {
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
@@ -4489,7 +4424,7 @@ pub struct ExportArgs {
     pub editable: bool,
 
     /// Export any editable dependencies, including the project and any workspace members, as
-    /// non-editable [env: UV_NO_EDITABLE=]
+    /// non-editable [env: `UV_NO_EDITABLE`]
     #[arg(long, overrides_with = "editable", value_parser = clap::builder::BoolishValueParser::new())]
     pub no_editable: bool,
 
@@ -4615,7 +4550,7 @@ pub struct ExportArgs {
     )]
     pub only_emit_package: Vec<PackageName>,
 
-    /// Assert that the `uv.lock` will remain unchanged [env: UV_LOCKED=]
+    /// Assert that the `uv.lock` will remain unchanged. [env: `UV_LOCKED`]
     ///
     /// Requires that the lockfile is up-to-date. If the lockfile is missing or needs to be updated,
     /// uv will exit with an error.
@@ -4626,7 +4561,7 @@ pub struct ExportArgs {
     #[arg(long, overrides_with = "locked", hide = true)]
     pub no_locked: bool,
 
-    /// Do not update the `uv.lock` before exporting [env: UV_FROZEN=]
+    /// Do not update the `uv.lock` before exporting. [env: `UV_FROZEN`]
     ///
     /// If a `uv.lock` does not exist, uv will exit with an error.
     #[arg(long, conflicts_with_all = ["locked", "upgrade", "no_sources"], overrides_with = "no_frozen")]
@@ -4657,7 +4592,7 @@ pub struct ExportArgs {
     )]
     pub script: Option<PathBuf>,
 
-    /// The Python interpreter to use during resolution.
+    /// The Python interpreter to use during resolution. [env: `UV_PYTHON`]
     ///
     /// A Python interpreter is required for building source distributions to determine package
     /// metadata when there are not wheels.
@@ -4669,7 +4604,6 @@ pub struct ExportArgs {
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
@@ -4699,13 +4633,14 @@ pub struct FormatArgs {
     version: Option<String>,
 
     /// Limit candidate Ruff versions to those released prior to the given date.
+    /// [env: `UV_EXCLUDE_NEWER`]
     ///
     /// Accepts a superset of [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339.html) (e.g.,
     /// `2006-12-02T02:07:43Z`) or local date in the same format (e.g. `2006-12-02`), as well as
     /// durations relative to "now" (e.g., `-1 week`).
     ///
     /// Use `false` to disable `exclude-newer`.
-    #[arg(long, env = EnvVars::UV_EXCLUDE_NEWER, value_hint = ValueHint::Other)]
+    #[arg(long, value_hint = ValueHint::Other)]
     exclude_newer: Option<ExcludeNewerOverride>,
 
     /// Additional arguments to pass to Ruff.
@@ -4715,14 +4650,13 @@ pub struct FormatArgs {
     #[arg(last = true, value_hint = ValueHint::Other)]
     extra_args: Vec<String>,
 
-    /// Avoid discovering a project or workspace.
+    /// Avoid discovering a project or workspace. [env: `UV_NO_PROJECT`]
     ///
     /// Instead of running the formatter in the context of the current project, run it in the
     /// context of the current directory. This is useful when the current directory is not a
     /// project.
     #[arg(
         long,
-        env = EnvVars::UV_NO_PROJECT,
         value_parser = clap::builder::BoolishValueParser::new()
     )]
     no_project: bool,
@@ -4825,7 +4759,7 @@ pub struct CheckArgs {
     #[command(flatten)]
     pub dependency_groups: ConflictCheckedDependencyGroupsArgs,
 
-    /// Assert that the `uv.lock` will remain unchanged [env: UV_LOCKED=]
+    /// Assert that the `uv.lock` will remain unchanged. [env: `UV_LOCKED`]
     ///
     /// Requires that the lockfile is up-to-date. If the lockfile is missing or needs to be updated,
     /// uv will exit with an error.
@@ -4836,7 +4770,7 @@ pub struct CheckArgs {
     #[arg(long, overrides_with = "locked", hide = true)]
     pub no_locked: bool,
 
-    /// Sync without updating the `uv.lock` file [env: UV_FROZEN=]
+    /// Sync without updating the `uv.lock` file. [env: `UV_FROZEN`]
     ///
     /// Instead of checking if the lockfile is up-to-date, uses the versions in the lockfile as the
     /// source of truth. If the lockfile is missing, uv will exit with an error. If the
@@ -4849,11 +4783,11 @@ pub struct CheckArgs {
     #[arg(long, overrides_with = "frozen", hide = true)]
     pub no_frozen: bool,
 
-    /// Avoid syncing the virtual environment [env: UV_NO_SYNC=]
+    /// Avoid syncing the virtual environment [env: `UV_NO_SYNC`]
     #[arg(long)]
     pub no_sync: bool,
 
-    /// Do not install the current project [env: UV_NO_INSTALL_PROJECT=]
+    /// Do not install the current project. [env: `UV_NO_INSTALL_PROJECT`]
     ///
     /// By default, the current project is installed into the environment with all of its
     /// dependencies. The `--no-install-project` option excludes the project itself while still
@@ -4862,7 +4796,7 @@ pub struct CheckArgs {
     #[arg(long, conflicts_with_all = ["no_sync", "script", "no_project"])]
     pub no_install_project: bool,
 
-    /// Run checks without mutating project state [env: UV_ISOLATED=]
+    /// Run checks without mutating project state. [env: `UV_ISOLATED`]
     ///
     /// Uses a temporary virtual environment and leaves existing environments and the project
     /// lockfile unchanged. Declared project requirements are resolved and installed into the
@@ -4870,7 +4804,7 @@ pub struct CheckArgs {
     #[arg(long, value_parser = clap::builder::BoolishValueParser::new())]
     pub isolated: bool,
 
-    /// The Python interpreter to use for the project environment.
+    /// The Python interpreter to use for the project environment. [env: `UV_PYTHON`]
     ///
     /// By default, the first interpreter that meets the project's
     /// `requires-python` constraint is used.
@@ -4879,7 +4813,6 @@ pub struct CheckArgs {
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         value_hint = ValueHint::Other,
     )]
     pub python: Option<Maybe<String>>,
@@ -4903,13 +4836,12 @@ pub struct CheckArgs {
     #[arg(long, hide = true)]
     pub show_command: bool,
 
-    /// Avoid discovering a project or workspace.
+    /// Avoid discovering a project or workspace. [env: `UV_NO_PROJECT`]
     ///
     /// Instead of running checks in the context of the current project, run them in the context of
     /// the current directory. This is useful when the current directory is not a project.
     #[arg(
         long,
-        env = EnvVars::UV_NO_PROJECT,
         value_parser = clap::builder::BoolishValueParser::new()
     )]
     pub no_project: bool,
@@ -4981,7 +4913,7 @@ pub struct AuditArgs {
     #[arg(long, value_hint = ValueHint::Other)]
     pub no_extra: Vec<ExtraName>,
 
-    /// Don't audit the development dependency group [env: UV_NO_DEV=]
+    /// Don't audit the development dependency group. [env: `UV_NO_DEV`]
     ///
     /// This option is an alias of `--no-group dev`.
     /// See `--no-default-groups` to exclude all dependency groups instead.
@@ -4990,17 +4922,17 @@ pub struct AuditArgs {
     #[arg(long, value_parser = clap::builder::BoolishValueParser::new())]
     pub no_dev: bool,
 
-    /// Don't audit the specified dependency group [env: `UV_NO_GROUP`=]
+    /// Don't audit the specified dependency group. [env: `UV_NO_GROUP`]
     ///
     /// May be provided multiple times.
     #[arg(long, value_delimiter = ' ', value_hint = ValueHint::Other)]
     pub no_group: Vec<GroupName>,
 
-    /// Don't audit dependency groups unless explicitly requested.
+    /// Don't audit dependency groups unless explicitly requested. [env: `UV_NO_DEFAULT_GROUPS`]
     ///
     /// By default, `uv audit` includes all dependency groups, regardless of `tool.uv.default-groups`.
     /// Groups can still be selected with `--only-group` or `--only-dev`.
-    #[arg(long, env = EnvVars::UV_NO_DEFAULT_GROUPS, value_parser = clap::builder::BoolishValueParser::new())]
+    #[arg(long, value_parser = clap::builder::BoolishValueParser::new())]
     pub no_default_groups: bool,
 
     /// Only audit dependencies from the specified dependency group.
@@ -5019,7 +4951,7 @@ pub struct AuditArgs {
     #[arg(long, conflicts_with_all = ["no_dev"])]
     pub only_dev: bool,
 
-    /// Assert that the `uv.lock` will remain unchanged [env: UV_LOCKED=]
+    /// Assert that the `uv.lock` will remain unchanged. [env: `UV_LOCKED`]
     ///
     /// Requires that the lockfile is up-to-date. If the lockfile is missing or needs to be updated,
     /// uv will exit with an error.
@@ -5030,7 +4962,7 @@ pub struct AuditArgs {
     #[arg(long, overrides_with = "locked", hide = true)]
     pub no_locked: bool,
 
-    /// Audit the requirements without locking the project [env: UV_FROZEN=]
+    /// Audit the requirements without locking the project. [env: `UV_FROZEN`]
     ///
     /// If the lockfile is missing, uv will exit with an error.
     #[arg(long, conflicts_with_all = ["locked", "upgrade", "no_sources"], overrides_with = "no_frozen")]
@@ -5244,7 +5176,7 @@ pub struct ToolRunArgs {
     )]
     pub with_requirements: Vec<Maybe<RequirementsInput>>,
 
-    /// Constrain versions using the given requirements files [env: `UV_CONSTRAINT`=]
+    /// Constrain versions using the given requirements files. [env: `UV_CONSTRAINT`]
     ///
     /// Constraints files are `requirements.txt`-like files that only control the _version_ of a
     /// requirement that's installed. However, including a package in a constraints file will _not_
@@ -5260,7 +5192,7 @@ pub struct ToolRunArgs {
     pub constraints: Vec<Maybe<RequirementsInput>>,
 
     /// Constrain build dependencies using the given requirements files when building source
-    /// distributions [env: `UV_BUILD_CONSTRAINT`=]
+    /// distributions. [env: `UV_BUILD_CONSTRAINT`]
     ///
     /// Constraints files are `requirements.txt`-like files that only control the _version_ of a
     /// requirement that's installed. However, including a package in a constraints file will _not_
@@ -5273,7 +5205,7 @@ pub struct ToolRunArgs {
     )]
     pub build_constraints: Vec<Maybe<RequirementsInput>>,
 
-    /// Override versions using the given requirements files [env: `UV_OVERRIDE`=]
+    /// Override versions using the given requirements files. [env: `UV_OVERRIDE`]
     ///
     /// Overrides files are `requirements.txt`-like files that force a specific version of a
     /// requirement to be installed, regardless of the requirements declared by any constituent
@@ -5289,19 +5221,19 @@ pub struct ToolRunArgs {
     )]
     pub overrides: Vec<Maybe<RequirementsInput>>,
 
-    /// Run the tool in an isolated virtual environment, ignoring any already-installed tools [env:
-    /// UV_ISOLATED=]
+    /// Run the tool in an isolated virtual environment, ignoring any already-installed tools
+    /// [env: `UV_ISOLATED`]
     #[arg(long, value_parser = clap::builder::BoolishValueParser::new())]
     pub isolated: bool,
 
-    /// Load environment variables from a `.env` file.
+    /// Load environment variables from a `.env` file. [env: `UV_ENV_FILE`]
     ///
     /// Can be provided multiple times, with subsequent files overriding values defined in previous
     /// files.
-    #[arg(long, value_delimiter = ' ', env = EnvVars::UV_ENV_FILE, value_hint = ValueHint::FilePath)]
+    #[arg(long, value_delimiter = ' ', value_hint = ValueHint::FilePath)]
     pub env_file: Vec<PathBuf>,
 
-    /// Avoid reading environment variables from a `.env` file [env: UV_NO_ENV_FILE=]
+    /// Avoid reading environment variables from a `.env` file [env: `UV_NO_ENV_FILE`]
     #[arg(long, value_parser = clap::builder::BoolishValueParser::new())]
     pub no_env_file: bool,
 
@@ -5318,21 +5250,19 @@ pub struct ToolRunArgs {
     #[arg(long)]
     pub lfs: bool,
 
-    /// The Python interpreter to use to build the run environment.
+    /// The Python interpreter to use to build the run environment. [env: `UV_PYTHON`]
     ///
     /// See `uv help python` for details on Python discovery and supported request formats.
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
     )]
     pub python: Option<Maybe<String>>,
 
-    /// Whether to show resolver and installer output from any environment modifications [env:
-    /// UV_SHOW_RESOLUTION=]
+    /// Whether to show resolver and installer output from any environment modifications.
     ///
     /// By default, environment modifications are omitted, but enabled under `--verbose`.
     #[arg(long, value_parser = clap::builder::BoolishValueParser::new(), hide = true)]
@@ -5362,6 +5292,7 @@ pub struct ToolRunArgs {
     pub python_platform: Option<TargetTriple>,
 
     /// The backend to use when fetching packages in the PyTorch ecosystem (e.g., `cpu`, `cu126`, or `auto`)
+    /// [env: `UV_TORCH_BACKEND`]
     ///
     /// When set, uv will ignore the configured index URLs for packages in the PyTorch ecosystem,
     /// and will instead use the defined backend.
@@ -5373,7 +5304,7 @@ pub struct ToolRunArgs {
     /// installed CUDA drivers.
     ///
     /// This option is in preview and may change in any future release.
-    #[arg(long, value_enum, env = EnvVars::UV_TORCH_BACKEND)]
+    #[arg(long, value_enum)]
     pub torch_backend: Option<TorchMode>,
 
     #[arg(long, hide = true)]
@@ -5449,13 +5380,12 @@ pub struct ToolInstallArgs {
     #[arg(long)]
     lfs: bool,
 
-    /// The Python interpreter to use to build the tool environment.
+    /// The Python interpreter to use to build the tool environment. [env: `UV_PYTHON`]
     ///
     /// See `uv help python` for details on Python discovery and supported request formats.
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
@@ -5486,6 +5416,7 @@ pub struct ToolInstallArgs {
     python_platform: Option<TargetTriple>,
 
     /// The backend to use when fetching packages in the PyTorch ecosystem (e.g., `cpu`, `cu126`, or `auto`)
+    /// [env: `UV_TORCH_BACKEND`]
     ///
     /// When set, uv will ignore the configured index URLs for packages in the PyTorch ecosystem,
     /// and will instead use the defined backend.
@@ -5497,7 +5428,7 @@ pub struct ToolInstallArgs {
     /// installed CUDA drivers.
     ///
     /// This option is in preview and may change in any future release.
-    #[arg(long, value_enum, env = EnvVars::UV_TORCH_BACKEND)]
+    #[arg(long, value_enum)]
     torch_backend: Option<TorchMode>,
 }
 
@@ -5598,13 +5529,12 @@ pub struct ToolUpgradeArgs {
     all: bool,
 
     /// Upgrade a tool, and specify it to use the given Python interpreter to build its environment.
-    /// Use with `--all` to apply to all tools.
+    /// Use with `--all` to apply to all tools. [env: `UV_PYTHON`]
     ///
     /// See `uv help python` for details on Python discovery and supported request formats.
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
@@ -5687,7 +5617,7 @@ pub struct ToolUpgradeArgs {
     #[command(flatten)]
     exclude_newer: PackageExcludeNewerArgs,
 
-    /// The method to use when installing packages from the global cache.
+    /// The method to use when installing packages from the global cache. [env: `UV_LINK_MODE`]
     ///
     /// Defaults to `clone` (also known as Copy-on-Write) on macOS and Linux, and `hardlink` on
     /// Windows.
@@ -5696,12 +5626,7 @@ pub struct ToolUpgradeArgs {
     /// the cache and the target environment. For example, clearing the cache (`uv cache clean`)
     /// will break all installed packages by way of removing the underlying source files. Use
     /// symlinks with caution.
-    #[arg(
-        long,
-        value_enum,
-        env = EnvVars::UV_LINK_MODE,
-        help_heading = "Installer options"
-    )]
+    #[arg(long, value_enum, help_heading = "Installer options")]
     link_mode: Option<uv_install_wheel::LinkMode>,
 
     #[command(flatten)]
@@ -5893,6 +5818,7 @@ pub struct PythonDirArgs {
 #[derive(Args)]
 pub struct PythonInstallCompileBytecodeArgs {
     /// Compile Python's standard library to bytecode after installation.
+    /// [env: `UV_COMPILE_BYTECODE`]
     ///
     /// By default, uv does not compile Python (`.py`) files to bytecode (`__pycache__/*.pyc`);
     /// instead, compilation is performed lazily the first time a module is imported. For use-cases
@@ -5906,7 +5832,6 @@ pub struct PythonInstallCompileBytecodeArgs {
         long,
         alias = "compile",
         overrides_with("no_compile_bytecode"),
-        env = EnvVars::UV_COMPILE_BYTECODE,
         value_parser = clap::builder::BoolishValueParser::new(),
     )]
     compile_bytecode: bool,
@@ -5922,14 +5847,14 @@ pub struct PythonInstallCompileBytecodeArgs {
 
 #[derive(Args)]
 pub struct PythonInstallArgs {
-    /// The directory to store the Python installation in.
+    /// The directory to store the Python installation in. [env: `UV_PYTHON_INSTALL_DIR`]
     ///
     /// If provided, `UV_PYTHON_INSTALL_DIR` will need to be set for subsequent operations for uv to
     /// discover the Python installation.
     ///
     /// See `uv python dir` to view the current Python installation directory. Defaults to
     /// `~/.local/share/uv/python`.
-    #[arg(long, short, env = EnvVars::UV_PYTHON_INSTALL_DIR, value_hint = ValueHint::DirPath)]
+    #[arg(long, short, value_hint = ValueHint::DirPath)]
     install_dir: Option<PathBuf>,
 
     /// Install a Python executable into the `bin` directory.
@@ -5964,7 +5889,7 @@ pub struct PythonInstallArgs {
     #[arg(long, overrides_with("registry"))]
     no_registry: bool,
 
-    /// The Python version(s) to install.
+    /// The Python version(s) to install. [env: `UV_PYTHON`]
     ///
     /// If not provided, the requested Python version(s) will be read from the `UV_PYTHON`
     /// environment variable then `.python-versions` or `.python-version` files. If none of the
@@ -5972,7 +5897,6 @@ pub struct PythonInstallArgs {
     /// install the latest stable version of Python.
     ///
     /// See `uv help python` to view supported request formats.
-    #[arg(env = EnvVars::UV_PYTHON)]
     targets: Vec<String>,
 
     /// Set the URL to use as the source for downloading Python installations.
@@ -6079,20 +6003,19 @@ impl PythonInstallArgs {
 
 #[derive(Args)]
 pub struct PythonUpgradeArgs {
-    /// The directory Python installations are stored in.
+    /// The directory Python installations are stored in. [env: `UV_PYTHON_INSTALL_DIR`]
     ///
     /// If provided, `UV_PYTHON_INSTALL_DIR` will need to be set for subsequent operations for uv to
     /// discover the Python installation.
     ///
     /// See `uv python dir` to view the current Python installation directory. Defaults to
     /// `~/.local/share/uv/python`.
-    #[arg(long, short, env = EnvVars::UV_PYTHON_INSTALL_DIR, value_hint = ValueHint::DirPath)]
+    #[arg(long, short, value_hint = ValueHint::DirPath)]
     install_dir: Option<PathBuf>,
 
-    /// The Python minor version(s) to upgrade.
+    /// The Python minor version(s) to upgrade. [env: `UV_PYTHON`]
     ///
     /// If no target version is provided, then uv will upgrade all managed CPython versions.
-    #[arg(env = EnvVars::UV_PYTHON)]
     targets: Vec<String>,
 
     /// Set the URL to use as the source for downloading Python installations.
@@ -6162,8 +6085,8 @@ impl PythonUpgradeArgs {
 
 #[derive(Args)]
 pub struct PythonUninstallArgs {
-    /// The directory where the Python was installed.
-    #[arg(long, short, env = EnvVars::UV_PYTHON_INSTALL_DIR, value_hint = ValueHint::DirPath)]
+    /// The directory where the Python was installed [env: `UV_PYTHON_INSTALL_DIR`]
+    #[arg(long, short, value_hint = ValueHint::DirPath)]
     install_dir: Option<PathBuf>,
 
     /// The Python version(s) to uninstall.
@@ -6184,19 +6107,18 @@ pub struct PythonFindArgs {
     /// See `uv help python` to view supported request formats.
     pub request: Option<String>,
 
-    /// Avoid discovering a project or workspace.
+    /// Avoid discovering a project or workspace. [env: `UV_NO_PROJECT`]
     ///
     /// Otherwise, when no request is provided, the Python requirement of a project in the current
     /// directory or parent directories will be used.
     #[arg(
         long,
         alias = "no_workspace",
-        env = EnvVars::UV_NO_PROJECT,
         value_parser = clap::builder::BoolishValueParser::new()
     )]
     pub no_project: bool,
 
-    /// Only find system Python interpreters.
+    /// Only find system Python interpreters. [env: `UV_SYSTEM_PYTHON`]
     ///
     /// By default, uv will report the first Python interpreter it would use, including those in an
     /// active virtual environment or a virtual environment in the current working directory or any
@@ -6206,7 +6128,6 @@ pub struct PythonFindArgs {
     /// restrict its search to the system path.
     #[arg(
         long,
-        env = EnvVars::UV_SYSTEM_PYTHON,
         value_parser = clap::builder::BoolishValueParser::new(),
         overrides_with("no_system")
     )]
@@ -6267,6 +6188,7 @@ pub struct PythonPinArgs {
     no_resolved: bool,
 
     /// Avoid validating the Python pin is compatible with the project or workspace.
+    /// [env: `UV_NO_PROJECT`]
     ///
     /// By default, a project or workspace is discovered in the current directory or any parent
     /// directory. If a workspace is found, the Python pin is validated against the workspace's
@@ -6274,7 +6196,6 @@ pub struct PythonPinArgs {
     #[arg(
         long,
         alias = "no-workspace",
-        env = EnvVars::UV_NO_PROJECT,
         value_parser = clap::builder::BoolishValueParser::new()
     )]
     no_project: bool,
@@ -6307,12 +6228,7 @@ pub struct AuthLogoutArgs {
     #[arg(long, short, value_hint = ValueHint::Other)]
     username: Option<String>,
 
-    #[arg(
-        long,
-        value_enum,
-        env = EnvVars::UV_KEYRING_PROVIDER,
-        hide = true,
-    )]
+    #[arg(long, value_enum, hide = true)]
     keyring_provider: Option<KeyringProviderType>,
 }
 
@@ -6340,12 +6256,7 @@ pub struct AuthLoginArgs {
     #[arg(long, short, conflicts_with = "username", conflicts_with = "password", value_hint = ValueHint::Other)]
     token: Option<String>,
 
-    #[arg(
-        long,
-        value_enum,
-        env = EnvVars::UV_KEYRING_PROVIDER,
-        hide = true,
-    )]
+    #[arg(long, value_enum, hide = true)]
     keyring_provider: Option<KeyringProviderType>,
 }
 
@@ -6359,12 +6270,7 @@ pub struct AuthTokenArgs {
     #[arg(long, short, value_hint = ValueHint::Other)]
     username: Option<String>,
 
-    #[arg(
-        long,
-        value_enum,
-        env = EnvVars::UV_KEYRING_PROVIDER,
-        hide = true,
-    )]
+    #[arg(long, value_enum, hide = true)]
     keyring_provider: Option<KeyringProviderType>,
 }
 
@@ -6433,6 +6339,7 @@ pub struct GenerateShellCompletionArgs {
 #[derive(Args)]
 pub struct IndexArgs {
     /// The indexes to use when resolving dependencies, in addition to the default index.
+    /// [env: `UV_INDEX`]
     ///
     /// Accepts either a repository compliant with PEP 503 (the simple repository API), or a local
     /// directory laid out in the same format.
@@ -6451,14 +6358,12 @@ pub struct IndexArgs {
     // `UV_INDEX`. Clap collects one vector per occurrence.
     #[arg(
         long,
-        env = EnvVars::UV_INDEX,
-        hide_env_values = true,
         value_parser = parse_indices,
         help_heading = "Index options"
     )]
     index: Option<Vec<Vec<Maybe<IndexArg>>>>,
 
-    /// The default package index (by default: <https://pypi.org/simple>).
+    /// The default package index (by default: <https://pypi.org/simple>). [env: `UV_DEFAULT_INDEX`]
     ///
     /// Accepts either a repository compliant with PEP 503 (the simple repository API), or a local
     /// directory laid out in the same format.
@@ -6470,15 +6375,13 @@ pub struct IndexArgs {
     /// `index-by-name` preview feature to prefer index names over relative paths.
     #[arg(
         long,
-        env = EnvVars::UV_DEFAULT_INDEX,
-        hide_env_values = true,
         value_parser = parse_default_index,
         help_heading = "Index options"
     )]
     default_index: Option<Maybe<IndexArg>>,
 
     /// (Deprecated: use `--default-index` instead) The URL of the Python package index (by default:
-    /// <https://pypi.org/simple>).
+    /// <https://pypi.org/simple>). [env: `UV_INDEX_URL`]
     ///
     /// Accepts either a repository compliant with PEP 503 (the simple repository API), or a local
     /// directory laid out in the same format.
@@ -6488,15 +6391,13 @@ pub struct IndexArgs {
     #[arg(
         long,
         short,
-        env = EnvVars::UV_INDEX_URL,
-        hide_env_values = true,
         value_parser = parse_index_url,
         help_heading = "Index options"
     )]
     index_url: Option<Maybe<PipIndex>>,
 
     /// (Deprecated: use `--index` instead) Extra URLs of package indexes to use, in addition to
-    /// `--index-url`.
+    /// `--index-url`. [env: `UV_EXTRA_INDEX_URL`]
     ///
     /// Accepts either a repository compliant with PEP 503 (the simple repository API), or a local
     /// directory laid out in the same format.
@@ -6506,8 +6407,6 @@ pub struct IndexArgs {
     /// values take priority.
     #[arg(
         long,
-        env = EnvVars::UV_EXTRA_INDEX_URL,
-        hide_env_values = true,
         value_delimiter = ' ',
         value_parser = parse_extra_index_url,
         help_heading = "Index options"
@@ -6515,7 +6414,7 @@ pub struct IndexArgs {
     extra_index_url: Option<Vec<Maybe<PipExtraIndex>>>,
 
     /// Locations to search for candidate distributions, in addition to those found in the registry
-    /// indexes.
+    /// indexes. [env: `UV_FIND_LINKS`]
     ///
     /// If a path, the target must be a directory that contains packages as wheel files (`.whl`) or
     /// source distributions (e.g., `.tar.gz` or `.zip`) at the top level.
@@ -6525,8 +6424,6 @@ pub struct IndexArgs {
     #[arg(
         long,
         short,
-        env = EnvVars::UV_FIND_LINKS,
-        hide_env_values = true,
         value_delimiter = ',',
         value_parser = parse_find_links,
         help_heading = "Index options"
@@ -6543,32 +6440,22 @@ pub struct IndexArgs {
 #[derive(Args)]
 #[group(skip)]
 pub struct RegistryClientArgs {
-    /// The strategy to use when resolving against multiple index URLs.
+    /// The strategy to use when resolving against multiple index URLs. [env: `UV_INDEX_STRATEGY`]
     ///
     /// By default, uv will stop at the first index on which a given package is available, and limit
     /// resolutions to those present on that first index (`first-index`). This prevents "dependency
     /// confusion" attacks, whereby an attacker can upload a malicious package under the same name
     /// to an alternate index.
-    #[arg(
-        long,
-        value_enum,
-        env = EnvVars::UV_INDEX_STRATEGY,
-        help_heading = "Index options"
-    )]
+    #[arg(long, value_enum, help_heading = "Index options")]
     index_strategy: Option<IndexStrategy>,
 
-    /// Attempt to use `keyring` for authentication for index URLs.
+    /// Attempt to use `keyring` for authentication for index URLs. [env: `UV_KEYRING_PROVIDER`]
     ///
     /// At present, only `--keyring-provider subprocess` is supported, which configures uv to use
     /// the `keyring` CLI to handle authentication.
     ///
     /// Defaults to `disabled`.
-    #[arg(
-        long,
-        value_enum,
-        env = EnvVars::UV_KEYRING_PROVIDER,
-        help_heading = "Index options"
-    )]
+    #[arg(long, value_enum, help_heading = "Index options")]
     keyring_provider: Option<KeyringProviderType>,
 }
 
@@ -6578,16 +6465,16 @@ pub struct RegistryClientArgs {
 pub struct SourcesArgs {
     /// Ignore the `tool.uv.sources` table when resolving dependencies. Used to lock against the
     /// standards-compliant, publishable package metadata, as opposed to using any workspace, Git,
-    /// URL, or local path sources.
+    /// URL, or local path sources [env: `UV_NO_SOURCES`]
     #[arg(
         long,
-        env = EnvVars::UV_NO_SOURCES,
         value_parser = clap::builder::BoolishValueParser::new(),
         help_heading = "Resolver options",
     )]
     no_sources: bool,
 
-    /// Don't use sources from the `tool.uv.sources` table for the specified packages [env: `UV_NO_SOURCES_PACKAGE`=]
+    /// Don't use sources from the `tool.uv.sources` table for the specified packages
+    /// [env: `UV_NO_SOURCES_PACKAGE`]
     #[arg(long, help_heading = "Resolver options", value_delimiter = ' ')]
     no_sources_package: Vec<PackageName>,
 }
@@ -6597,28 +6484,18 @@ pub struct SourcesArgs {
 #[group(skip)]
 pub struct VersionSelectionArgs {
     /// The strategy to use when selecting between the different compatible versions for a given
-    /// package requirement.
+    /// package requirement. [env: `UV_RESOLUTION`]
     ///
     /// By default, uv will use the latest compatible version of each package (`highest`).
-    #[arg(
-        long,
-        value_enum,
-        env = EnvVars::UV_RESOLUTION,
-        help_heading = "Resolver options"
-    )]
+    #[arg(long, value_enum, help_heading = "Resolver options")]
     resolution: Option<ResolutionMode>,
 
-    /// The strategy to use when considering pre-release versions.
+    /// The strategy to use when considering pre-release versions. [env: `UV_PRERELEASE`]
     ///
     /// By default, uv will prefer stable candidates, falling back to pre-releases only after every
     /// stable candidate that satisfies the active constraints is rejected
     /// (`if-necessary`).
-    #[arg(
-        long,
-        value_enum,
-        env = EnvVars::UV_PRERELEASE,
-        help_heading = "Resolver options"
-    )]
+    #[arg(long, value_enum, help_heading = "Resolver options")]
     prerelease: Option<PrereleaseMode>,
 
     /// The strategy to use when considering pre-release versions for a specific package.
@@ -6634,7 +6511,7 @@ pub struct VersionSelectionArgs {
     pre: bool,
 
     /// The strategy to use when selecting multiple versions of a given package across Python
-    /// versions and platforms.
+    /// versions and platforms. [env: `UV_FORK_STRATEGY`]
     ///
     /// By default, uv will optimize for selecting the latest version of each package for each
     /// supported Python version (`requires-python`), while minimizing the number of selected
@@ -6643,12 +6520,7 @@ pub struct VersionSelectionArgs {
     /// Under `fewest`, uv will minimize the number of selected versions for each package,
     /// preferring older versions that are compatible with a wider range of supported Python
     /// versions or platforms.
-    #[arg(
-        long,
-        value_enum,
-        env = EnvVars::UV_FORK_STRATEGY,
-        help_heading = "Resolver options"
-    )]
+    #[arg(long, value_enum, help_heading = "Resolver options")]
     fork_strategy: Option<ForkStrategy>,
 }
 
@@ -6656,7 +6528,7 @@ pub struct VersionSelectionArgs {
 #[derive(Args)]
 #[group(skip)]
 pub struct ProjectDependencyGroupsArgs<const CHECKS_CONFLICTS: bool = false> {
-    /// Include the development dependency group [env: UV_DEV=]
+    /// Include the development dependency group.
     ///
     /// Development dependencies are defined via `dependency-groups.dev` or
     /// `tool.uv.dev-dependencies` in a `pyproject.toml`.
@@ -6667,7 +6539,7 @@ pub struct ProjectDependencyGroupsArgs<const CHECKS_CONFLICTS: bool = false> {
     #[arg(long, overrides_with("no_dev"), hide = true, value_parser = clap::builder::BoolishValueParser::new())]
     dev: bool,
 
-    /// Disable the development dependency group [env: UV_NO_DEV=]
+    /// Disable the development dependency group. [env: `UV_NO_DEV`]
     ///
     /// This option is an alias of `--no-group dev`.
     /// See `--no-default-groups` to disable all default groups instead.
@@ -6707,7 +6579,7 @@ pub struct ProjectDependencyGroupsArgs<const CHECKS_CONFLICTS: bool = false> {
     )]
     group: Vec<GroupName>,
 
-    /// Disable the specified dependency group [env: `UV_NO_GROUP`=]
+    /// Disable the specified dependency group. [env: `UV_NO_GROUP`]
     ///
     /// This option always takes precedence over default groups,
     /// `--all-groups`, and `--group`.
@@ -6716,11 +6588,11 @@ pub struct ProjectDependencyGroupsArgs<const CHECKS_CONFLICTS: bool = false> {
     #[arg(long, value_delimiter = ' ', value_hint = ValueHint::Other)]
     no_group: Vec<GroupName>,
 
-    /// Ignore the default dependency groups.
+    /// Ignore the default dependency groups. [env: `UV_NO_DEFAULT_GROUPS`]
     ///
     /// uv includes the groups defined in `tool.uv.default-groups` by default.
     /// This disables that option, however, specific groups can still be included with `--group`.
-    #[arg(long, env = EnvVars::UV_NO_DEFAULT_GROUPS, value_parser = clap::builder::BoolishValueParser::new())]
+    #[arg(long, value_parser = clap::builder::BoolishValueParser::new())]
     no_default_groups: bool,
 
     /// Only include dependencies from the specified dependency group.
@@ -6745,7 +6617,7 @@ pub type ConflictCheckedDependencyGroupsArgs = ProjectDependencyGroupsArgs<true>
 #[derive(Args)]
 #[group(skip)]
 pub struct HashCheckingArgs {
-    /// Require a matching hash for each requirement.
+    /// Require a matching hash for each requirement. [env: `UV_REQUIRE_HASHES`]
     ///
     /// By default, uv will verify any available hashes in the requirements file, but will not
     /// require that all requirements have an associated hash.
@@ -6764,7 +6636,6 @@ pub struct HashCheckingArgs {
     ///   source archive (`.zip`, `.tar.gz`), as opposed to a directory.
     #[arg(
         long,
-        env = EnvVars::UV_REQUIRE_HASHES,
         value_parser = clap::builder::BoolishValueParser::new(),
         overrides_with("no_require_hashes"),
     )]
@@ -6776,14 +6647,13 @@ pub struct HashCheckingArgs {
     #[arg(long, overrides_with("no_verify_hashes"), hide = true)]
     verify_hashes: bool,
 
-    /// Disable validation of hashes in the requirements file.
+    /// Disable validation of hashes in the requirements file. [env: `UV_NO_VERIFY_HASHES`]
     ///
     /// By default, uv will verify any available hashes in the requirements file, but will not
     /// require that all requirements have an associated hash. To enforce hash validation, use
     /// `--require-hashes`.
     #[arg(
         long,
-        env = EnvVars::UV_NO_VERIFY_HASHES,
         value_parser = clap::builder::BoolishValueParser::new(),
         overrides_with("verify_hashes"),
     )]
@@ -6795,6 +6665,7 @@ pub struct HashCheckingArgs {
 #[group(skip)]
 pub struct ExcludeNewerArgs {
     /// Limit candidate packages to those that were uploaded prior to the given date.
+    /// [env: `UV_EXCLUDE_NEWER`]
     ///
     /// The date is compared against the upload time of each individual distribution artifact
     /// (i.e., when each file was uploaded to the package index), not the release date of the
@@ -6812,7 +6683,6 @@ pub struct ExcludeNewerArgs {
     /// Use `false` to disable `exclude-newer`.
     #[arg(
         long,
-        env = EnvVars::UV_EXCLUDE_NEWER,
         help_heading = "Resolver options",
         value_hint = ValueHint::Other,
     )]
@@ -6916,7 +6786,7 @@ pub struct PipBuildOptionsArgs {
 
 #[derive(Args)]
 pub struct BuildOptionsArgs {
-    /// Don't build source distributions.
+    /// Don't build source distributions. [env: `UV_NO_BUILD`]
     ///
     /// When enabled, uv will reuse cached wheels from previously built source distributions, but
     /// operations that require building a source distribution will exit with an error. First-party
@@ -6924,7 +6794,6 @@ pub struct BuildOptionsArgs {
     /// editable requirements, and their build backends may run arbitrary Python code.
     #[arg(
         long,
-        env = EnvVars::UV_NO_BUILD,
         overrides_with("build"),
         value_parser = clap::builder::BoolishValueParser::new(),
         help_heading = "Build options",
@@ -6939,7 +6808,7 @@ pub struct BuildOptionsArgs {
     )]
     build: bool,
 
-    /// Don't build source distributions for a specific package [env: `UV_NO_BUILD_PACKAGE`=]
+    /// Don't build source distributions for a specific package. [env: `UV_NO_BUILD_PACKAGE`]
     ///
     /// First-party packages, such as projects in the workspace, will still be built.
     #[arg(
@@ -6950,13 +6819,12 @@ pub struct BuildOptionsArgs {
     )]
     no_build_package: Vec<PackageName>,
 
-    /// Don't install pre-built wheels.
+    /// Don't install pre-built wheels. [env: `UV_NO_BINARY`]
     ///
     /// The given packages will be built and installed from source. The resolver will still use
     /// pre-built wheels to extract package metadata, if available.
     #[arg(
         long,
-        env = EnvVars::UV_NO_BINARY,
         overrides_with("binary"),
         value_parser = clap::builder::BoolishValueParser::new(),
         help_heading = "Build options"
@@ -6971,7 +6839,7 @@ pub struct BuildOptionsArgs {
     )]
     binary: bool,
 
-    /// Don't install pre-built wheels for a specific package [env: `UV_NO_BINARY_PACKAGE`=]
+    /// Don't install pre-built wheels for a specific package [env: `UV_NO_BINARY_PACKAGE`]
     #[arg(
         long,
         help_heading = "Build options",
@@ -7012,14 +6880,13 @@ pub struct BuildOptionsArgs {
 #[derive(Args)]
 #[group(skip)]
 pub struct BuildIsolationArgs {
-    /// Disable isolation when building source distributions.
+    /// Disable isolation when building source distributions. [env: `UV_NO_BUILD_ISOLATION`]
     ///
     /// Assumes that build dependencies specified by PEP 518 are already installed.
     #[arg(
         long,
         overrides_with("build_isolation"),
         help_heading = "Build options",
-        env = EnvVars::UV_NO_BUILD_ISOLATION,
         value_parser = clap::builder::BoolishValueParser::new(),
     )]
     no_build_isolation: bool,
@@ -7077,7 +6944,7 @@ pub struct ReinstallArgs {
 #[derive(Args, Default)]
 #[group(skip)]
 pub struct CompileBytecodeArgs {
-    /// Compile Python files to bytecode after installation.
+    /// Compile Python files to bytecode after installation. [env: `UV_COMPILE_BYTECODE`]
     ///
     /// By default, uv does not compile Python (`.py`) files to bytecode (`__pycache__/*.pyc`);
     /// instead, compilation is performed lazily the first time a module is imported. For use-cases
@@ -7093,7 +6960,6 @@ pub struct CompileBytecodeArgs {
         alias = "compile",
         overrides_with("no_compile_bytecode"),
         help_heading = "Installer options",
-        env = EnvVars::UV_COMPILE_BYTECODE,
         value_parser = clap::builder::BoolishValueParser::new(),
     )]
     compile_bytecode: bool,
@@ -7143,7 +7009,7 @@ pub struct InstallerArgs {
     #[command(flatten)]
     exclude_newer: PackageExcludeNewerArgs,
 
-    /// The method to use when installing packages from the global cache.
+    /// The method to use when installing packages from the global cache. [env: `UV_LINK_MODE`]
     ///
     /// Defaults to `clone` (also known as Copy-on-Write) on macOS and Linux, and `hardlink` on
     /// Windows.
@@ -7152,12 +7018,7 @@ pub struct InstallerArgs {
     /// the cache and the target environment. For example, clearing the cache (`uv cache clean`)
     /// will break all installed packages by way of removing the underlying source files. Use
     /// symlinks with caution.
-    #[arg(
-        long,
-        value_enum,
-        env = EnvVars::UV_LINK_MODE,
-        help_heading = "Installer options"
-    )]
+    #[arg(long, value_enum, help_heading = "Installer options")]
     link_mode: Option<uv_install_wheel::LinkMode>,
 
     #[command(flatten)]
@@ -7230,7 +7091,7 @@ pub struct ResolverArgs {
     #[command(flatten)]
     exclude_newer: PackageExcludeNewerArgs,
 
-    /// The method to use when installing packages from the global cache.
+    /// The method to use when installing packages from the global cache. [env: `UV_LINK_MODE`]
     ///
     /// This option is only used when building source distributions.
     ///
@@ -7241,12 +7102,7 @@ pub struct ResolverArgs {
     /// the cache and the target environment. For example, clearing the cache (`uv cache clean`)
     /// will break all installed packages by way of removing the underlying source files. Use
     /// symlinks with caution.
-    #[arg(
-        long,
-        value_enum,
-        env = EnvVars::UV_LINK_MODE,
-        help_heading = "Installer options"
-    )]
+    #[arg(long, value_enum, help_heading = "Installer options")]
     link_mode: Option<uv_install_wheel::LinkMode>,
 
     #[command(flatten)]
@@ -7321,7 +7177,7 @@ pub struct ResolverInstallerArgs {
     #[command(flatten)]
     exclude_newer: PackageExcludeNewerArgs,
 
-    /// The method to use when installing packages from the global cache.
+    /// The method to use when installing packages from the global cache. [env: `UV_LINK_MODE`]
     ///
     /// Defaults to `clone` (also known as Copy-on-Write) on macOS and Linux, and `hardlink` on
     /// Windows.
@@ -7330,12 +7186,7 @@ pub struct ResolverInstallerArgs {
     /// the cache and the target environment. For example, clearing the cache (`uv cache clean`)
     /// will break all installed packages by way of removing the underlying source files. Use
     /// symlinks with caution.
-    #[arg(
-        long,
-        value_enum,
-        env = EnvVars::UV_LINK_MODE,
-        help_heading = "Installer options"
-    )]
+    #[arg(long, value_enum, help_heading = "Installer options")]
     link_mode: Option<uv_install_wheel::LinkMode>,
 
     #[command(flatten)]
@@ -7406,7 +7257,7 @@ pub struct PublishArgs {
     #[arg(default_value = "dist/*", value_hint = ValueHint::FilePath)]
     pub files: Vec<String>,
 
-    /// The name of an index in the configuration to use for publishing.
+    /// The name of an index in the configuration to use for publishing. [env: `UV_PUBLISH_INDEX`]
     ///
     /// The index must have a `publish-url` setting, for example:
     ///
@@ -7428,42 +7279,35 @@ pub struct PublishArgs {
     #[arg(
         long,
         verbatim_doc_comment,
-        env = EnvVars::UV_PUBLISH_INDEX,
         conflicts_with = "publish_url",
         conflicts_with = "check_url",
         value_hint = ValueHint::Other,
     )]
     pub index: Option<String>,
 
-    /// The username for the upload.
+    /// The username for the upload [env: `UV_PUBLISH_USERNAME`]
     #[arg(
         short,
         long,
-        env = EnvVars::UV_PUBLISH_USERNAME,
-        hide_env_values = true,
         value_hint = ValueHint::Other
     )]
     pub username: Option<String>,
 
-    /// The password for the upload.
+    /// The password for the upload [env: `UV_PUBLISH_PASSWORD`]
     #[arg(
         short,
         long,
-        env = EnvVars::UV_PUBLISH_PASSWORD,
-        hide_env_values = true,
         value_hint = ValueHint::Other
     )]
     pub password: Option<String>,
 
-    /// The token for the upload.
+    /// The token for the upload. [env: `UV_PUBLISH_TOKEN`]
     ///
     /// Using a token is equivalent to passing `__token__` as `--username` and the token as
     /// `--password` password.
     #[arg(
         short,
         long,
-        env = EnvVars::UV_PUBLISH_TOKEN,
-        hide_env_values = true,
         conflicts_with = "username",
         conflicts_with = "password",
         value_hint = ValueHint::Other,
@@ -7488,28 +7332,30 @@ pub struct PublishArgs {
     /// Signing sends the filename and digest to Sigstore's public instance and records the
     /// signing identity and signature in its public transparency log.
     // TODO: Unhide this flag when `pypi-attestations` leaves preview.
-    #[arg(long, hide = true, env = EnvVars::UV_PUBLISH_ATTESTATIONS)]
+    #[arg(long, hide = true)]
     pub attestations: Option<Attestations>,
 
     /// Attempt to use `keyring` for authentication for remote requirements files.
+    /// [env: `UV_KEYRING_PROVIDER`]
     ///
     /// At present, only `--keyring-provider subprocess` is supported, which configures uv to use
     /// the `keyring` CLI to handle authentication.
     ///
     /// Defaults to `disabled`.
-    #[arg(long, value_enum, env = EnvVars::UV_KEYRING_PROVIDER)]
+    #[arg(long, value_enum)]
     pub keyring_provider: Option<KeyringProviderType>,
 
-    /// The URL of the upload endpoint (not the index URL).
+    /// The URL of the upload endpoint (not the index URL). [env: `UV_PUBLISH_URL`]
     ///
     /// Note that there are typically different URLs for index access (e.g., `https:://.../simple`)
     /// and index upload.
     ///
     /// Defaults to PyPI's publish URL (<https://upload.pypi.org/legacy/>).
-    #[arg(long, env = EnvVars::UV_PUBLISH_URL, hide_env_values = true)]
+    #[arg(long)]
     pub publish_url: Option<SafeUrl>,
 
     /// Check an index URL for existing files to skip duplicate uploads.
+    /// [env: `UV_PUBLISH_CHECK_URL`]
     ///
     /// This option allows retrying publishing that failed after only some, but not all files have
     /// been uploaded, and handles errors due to parallel uploads of the same file.
@@ -7522,7 +7368,7 @@ pub struct PublishArgs {
     /// file succeeds even without `--check-url`, while most other indexes error.
     ///
     /// The index must provide one of the supported hashes (SHA-256, SHA-384, or SHA-512).
-    #[arg(long, env = EnvVars::UV_PUBLISH_CHECK_URL, hide_env_values = true)]
+    #[arg(long)]
     pub check_url: Option<IndexUrl>,
 
     #[arg(long, hide = true)]
@@ -7535,8 +7381,9 @@ pub struct PublishArgs {
     #[arg(long)]
     pub dry_run: bool,
 
-    /// Do not generate or upload attestations, including existing attestation files.
-    #[arg(long, env = EnvVars::UV_PUBLISH_NO_ATTESTATIONS)]
+    /// Do not generate or upload attestations, including existing attestation files
+    /// [env: `UV_PUBLISH_NO_ATTESTATIONS`]
+    #[arg(long)]
     pub no_attestations: bool,
 }
 
@@ -7580,7 +7427,7 @@ pub struct MetadataArgs {
     #[arg(long, value_hint = ValueHint::FilePath)]
     pub script: Option<PathBuf>,
 
-    /// Check if the lockfile is up-to-date [env: UV_LOCKED=]
+    /// Check if the lockfile is up-to-date. [env: `UV_LOCKED`]
     ///
     /// Asserts that the `uv.lock` would remain unchanged after a resolution. If the lockfile is
     /// missing or needs to be updated, uv will exit with an error.
@@ -7591,7 +7438,7 @@ pub struct MetadataArgs {
     #[arg(long, overrides_with = "locked", hide = true)]
     pub no_locked: bool,
 
-    /// Assert that a `uv.lock` exists without checking if it is up-to-date [env: UV_FROZEN=]
+    /// Assert that a `uv.lock` exists without checking if it is up-to-date [env: `UV_FROZEN`]
     #[arg(long, conflicts_with_all = ["locked"], overrides_with = "no_frozen")]
     pub frozen: bool,
 
@@ -7633,7 +7480,7 @@ pub struct MetadataArgs {
     #[arg(long)]
     pub active: bool,
 
-    /// The Python interpreter to use during resolution.
+    /// The Python interpreter to use during resolution. [env: `UV_PYTHON`]
     ///
     /// A Python interpreter is required for building source distributions to determine package
     /// metadata when there are not wheels.
@@ -7645,7 +7492,6 @@ pub struct MetadataArgs {
     #[arg(
         long,
         short,
-        env = EnvVars::UV_PYTHON,
         verbatim_doc_comment,
         help_heading = "Python options",
         value_hint = ValueHint::Other,
@@ -7703,7 +7549,7 @@ pub enum BuildBackendCommand {
 
 #[cfg(test)]
 mod tests {
-    use clap::CommandFactory;
+    use clap::{CommandFactory, Parser};
     use test_case::test_case;
 
     use super::{AuthCommand, Cli, Commands};
@@ -7727,7 +7573,7 @@ mod tests {
 
     #[test]
     fn auth_login_logout_still_accept_keyring_provider() {
-        let login = Cli::parse_args([
+        let login = Cli::try_parse_from([
             "uv",
             "auth",
             "login",
@@ -7747,7 +7593,7 @@ mod tests {
                 if matches!(auth.command, AuthCommand::Login(ref login) if login.keyring_provider.is_some())
         ));
 
-        let logout = Cli::parse_args([
+        let logout = Cli::try_parse_from([
             "uv",
             "auth",
             "logout",

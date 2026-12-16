@@ -62,14 +62,14 @@ fn help() {
 
     Cache options:
       -n, --no-cache               Avoid reading from or writing to the cache, instead using a temporary
-                                   directory for the duration of the operation [env: UV_NO_CACHE=]
-          --cache-dir [CACHE_DIR]  Path to the cache directory [env: UV_CACHE_DIR=]
+                                   directory for the duration of the operation [env: `UV_NO_CACHE`]
+          --cache-dir [CACHE_DIR]  Path to the cache directory. [env: `UV_CACHE_DIR`]
 
     Python options:
-          --managed-python       Require use of uv-managed Python versions [env: UV_MANAGED_PYTHON=]
-          --no-managed-python    Disable use of uv-managed Python versions [env: UV_NO_MANAGED_PYTHON=]
-          --no-python-downloads  Disable automatic downloads of Python. [env:
-                                 "UV_PYTHON_DOWNLOADS=never"]
+          --managed-python       Require use of uv-managed Python versions. [env: `UV_MANAGED_PYTHON`]
+          --no-managed-python    Disable use of uv-managed Python versions. [env:
+                                 `UV_NO_MANAGED_PYTHON`]
+          --no-python-downloads  Disable automatic downloads of Python. [env: `UV_PYTHON_DOWNLOADS`]
 
     Global options:
       -q, --quiet...
@@ -79,22 +79,22 @@ fn help() {
           --color <COLOR_CHOICE>
               Control the use of color in output [possible values: auto, always, never]
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
+              Whether to load TLS certificates from the platform's native certificate store. [env:
+              `UV_SYSTEM_CERTS`]
           --offline
-              Disable network access [env: UV_OFFLINE=]
+              Disable network access. [env: `UV_OFFLINE`]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
-              Allow insecure connections to a host [env: UV_INSECURE_HOST=]
+              Allow insecure connections to a host. [env: `UV_INSECURE_HOST`]
           --no-progress
-              Hide all progress outputs [env: UV_NO_PROGRESS=]
+              Hide all progress outputs. [env: `UV_NO_PROGRESS`]
           --directory <DIRECTORY>
-              Change to the given directory prior to running the command [env: UV_WORKING_DIR=]
+              Change to the given directory prior to running the command. [env: `UV_WORKING_DIR`]
           --project <PROJECT>
-              Discover a project in the given directory [env: UV_PROJECT=]
+              Discover a project in the given directory. [env: `UV_PROJECT`]
           --config-file <CONFIG_FILE>
-              The path to a `uv.toml` file to use for configuration [env: UV_CONFIG_FILE=]
+              The path to a `uv.toml` file to use for configuration. [env: `UV_CONFIG_FILE`]
           --no-config
-              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`) [env: UV_NO_CONFIG=]
+              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`). [env: `UV_NO_CONFIG`]
       -h, --help
               Display the concise help for this command
       -V, --version
@@ -142,14 +142,14 @@ fn help_flag() {
 
     Cache options:
       -n, --no-cache               Avoid reading from or writing to the cache, instead using a temporary
-                                   directory for the duration of the operation [env: UV_NO_CACHE=]
-          --cache-dir [CACHE_DIR]  Path to the cache directory [env: UV_CACHE_DIR=]
+                                   directory for the duration of the operation [env: `UV_NO_CACHE`]
+          --cache-dir [CACHE_DIR]  Path to the cache directory. [env: `UV_CACHE_DIR`]
 
     Python options:
-          --managed-python       Require use of uv-managed Python versions [env: UV_MANAGED_PYTHON=]
-          --no-managed-python    Disable use of uv-managed Python versions [env: UV_NO_MANAGED_PYTHON=]
-          --no-python-downloads  Disable automatic downloads of Python. [env:
-                                 "UV_PYTHON_DOWNLOADS=never"]
+          --managed-python       Require use of uv-managed Python versions. [env: `UV_MANAGED_PYTHON`]
+          --no-managed-python    Disable use of uv-managed Python versions. [env:
+                                 `UV_NO_MANAGED_PYTHON`]
+          --no-python-downloads  Disable automatic downloads of Python. [env: `UV_PYTHON_DOWNLOADS`]
 
     Global options:
       -q, --quiet...
@@ -159,22 +159,22 @@ fn help_flag() {
           --color <COLOR_CHOICE>
               Control the use of color in output [possible values: auto, always, never]
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
+              Whether to load TLS certificates from the platform's native certificate store. [env:
+              `UV_SYSTEM_CERTS`]
           --offline
-              Disable network access [env: UV_OFFLINE=]
+              Disable network access. [env: `UV_OFFLINE`]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
-              Allow insecure connections to a host [env: UV_INSECURE_HOST=]
+              Allow insecure connections to a host. [env: `UV_INSECURE_HOST`]
           --no-progress
-              Hide all progress outputs [env: UV_NO_PROGRESS=]
+              Hide all progress outputs. [env: `UV_NO_PROGRESS`]
           --directory <DIRECTORY>
-              Change to the given directory prior to running the command [env: UV_WORKING_DIR=]
+              Change to the given directory prior to running the command. [env: `UV_WORKING_DIR`]
           --project <PROJECT>
-              Discover a project in the given directory [env: UV_PROJECT=]
+              Discover a project in the given directory. [env: `UV_PROJECT`]
           --config-file <CONFIG_FILE>
-              The path to a `uv.toml` file to use for configuration [env: UV_CONFIG_FILE=]
+              The path to a `uv.toml` file to use for configuration. [env: `UV_CONFIG_FILE`]
           --no-config
-              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`) [env: UV_NO_CONFIG=]
+              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`). [env: `UV_NO_CONFIG`]
       -h, --help
               Display the concise help for this command
       -V, --version
@@ -222,14 +222,14 @@ fn help_short_flag() {
 
     Cache options:
       -n, --no-cache               Avoid reading from or writing to the cache, instead using a temporary
-                                   directory for the duration of the operation [env: UV_NO_CACHE=]
-          --cache-dir [CACHE_DIR]  Path to the cache directory [env: UV_CACHE_DIR=]
+                                   directory for the duration of the operation [env: `UV_NO_CACHE`]
+          --cache-dir [CACHE_DIR]  Path to the cache directory. [env: `UV_CACHE_DIR`]
 
     Python options:
-          --managed-python       Require use of uv-managed Python versions [env: UV_MANAGED_PYTHON=]
-          --no-managed-python    Disable use of uv-managed Python versions [env: UV_NO_MANAGED_PYTHON=]
-          --no-python-downloads  Disable automatic downloads of Python. [env:
-                                 "UV_PYTHON_DOWNLOADS=never"]
+          --managed-python       Require use of uv-managed Python versions. [env: `UV_MANAGED_PYTHON`]
+          --no-managed-python    Disable use of uv-managed Python versions. [env:
+                                 `UV_NO_MANAGED_PYTHON`]
+          --no-python-downloads  Disable automatic downloads of Python. [env: `UV_PYTHON_DOWNLOADS`]
 
     Global options:
       -q, --quiet...
@@ -239,22 +239,22 @@ fn help_short_flag() {
           --color <COLOR_CHOICE>
               Control the use of color in output [possible values: auto, always, never]
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
+              Whether to load TLS certificates from the platform's native certificate store. [env:
+              `UV_SYSTEM_CERTS`]
           --offline
-              Disable network access [env: UV_OFFLINE=]
+              Disable network access. [env: `UV_OFFLINE`]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
-              Allow insecure connections to a host [env: UV_INSECURE_HOST=]
+              Allow insecure connections to a host. [env: `UV_INSECURE_HOST`]
           --no-progress
-              Hide all progress outputs [env: UV_NO_PROGRESS=]
+              Hide all progress outputs. [env: `UV_NO_PROGRESS`]
           --directory <DIRECTORY>
-              Change to the given directory prior to running the command [env: UV_WORKING_DIR=]
+              Change to the given directory prior to running the command. [env: `UV_WORKING_DIR`]
           --project <PROJECT>
-              Discover a project in the given directory [env: UV_PROJECT=]
+              Discover a project in the given directory. [env: `UV_PROJECT`]
           --config-file <CONFIG_FILE>
-              The path to a `uv.toml` file to use for configuration [env: UV_CONFIG_FILE=]
+              The path to a `uv.toml` file to use for configuration. [env: `UV_CONFIG_FILE`]
           --no-config
-              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`) [env: UV_NO_CONFIG=]
+              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`). [env: `UV_NO_CONFIG`]
       -h, --help
               Display the concise help for this command
       -V, --version
@@ -282,14 +282,14 @@ fn help_flag_workspace() {
 
     Cache options:
       -n, --no-cache               Avoid reading from or writing to the cache, instead using a temporary
-                                   directory for the duration of the operation [env: UV_NO_CACHE=]
-          --cache-dir [CACHE_DIR]  Path to the cache directory [env: UV_CACHE_DIR=]
+                                   directory for the duration of the operation [env: `UV_NO_CACHE`]
+          --cache-dir [CACHE_DIR]  Path to the cache directory. [env: `UV_CACHE_DIR`]
 
     Python options:
-          --managed-python       Require use of uv-managed Python versions [env: UV_MANAGED_PYTHON=]
-          --no-managed-python    Disable use of uv-managed Python versions [env: UV_NO_MANAGED_PYTHON=]
-          --no-python-downloads  Disable automatic downloads of Python. [env:
-                                 "UV_PYTHON_DOWNLOADS=never"]
+          --managed-python       Require use of uv-managed Python versions. [env: `UV_MANAGED_PYTHON`]
+          --no-managed-python    Disable use of uv-managed Python versions. [env:
+                                 `UV_NO_MANAGED_PYTHON`]
+          --no-python-downloads  Disable automatic downloads of Python. [env: `UV_PYTHON_DOWNLOADS`]
 
     Global options:
       -q, --quiet...
@@ -299,22 +299,22 @@ fn help_flag_workspace() {
           --color <COLOR_CHOICE>
               Control the use of color in output [possible values: auto, always, never]
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
+              Whether to load TLS certificates from the platform's native certificate store. [env:
+              `UV_SYSTEM_CERTS`]
           --offline
-              Disable network access [env: UV_OFFLINE=]
+              Disable network access. [env: `UV_OFFLINE`]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
-              Allow insecure connections to a host [env: UV_INSECURE_HOST=]
+              Allow insecure connections to a host. [env: `UV_INSECURE_HOST`]
           --no-progress
-              Hide all progress outputs [env: UV_NO_PROGRESS=]
+              Hide all progress outputs. [env: `UV_NO_PROGRESS`]
           --directory <DIRECTORY>
-              Change to the given directory prior to running the command [env: UV_WORKING_DIR=]
+              Change to the given directory prior to running the command. [env: `UV_WORKING_DIR`]
           --project <PROJECT>
-              Discover a project in the given directory [env: UV_PROJECT=]
+              Discover a project in the given directory. [env: `UV_PROJECT`]
           --config-file <CONFIG_FILE>
-              The path to a `uv.toml` file to use for configuration [env: UV_CONFIG_FILE=]
+              The path to a `uv.toml` file to use for configuration. [env: `UV_CONFIG_FILE`]
           --no-config
-              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`) [env: UV_NO_CONFIG=]
+              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`). [env: `UV_NO_CONFIG`]
       -h, --help
               Display the concise help for this command
 
@@ -386,39 +386,33 @@ fn help_subcommand() {
     Cache options:
       -n, --no-cache
               Avoid reading from or writing to the cache, instead using a temporary directory for the
-              duration of the operation
-
-              [env: UV_NO_CACHE=]
+              duration of the operation [env: `UV_NO_CACHE`]
 
           --cache-dir [CACHE_DIR]
-              Path to the cache directory.
+              Path to the cache directory. [env: `UV_CACHE_DIR`]
 
               Defaults to `$XDG_CACHE_HOME/uv` or `$HOME/.cache/uv` on macOS and Linux, and
               `%LOCALAPPDATA%/uv/cache` on Windows.
 
               To view the location of the cache directory, run `uv cache dir`.
 
-              [env: UV_CACHE_DIR=]
-
     Python options:
           --managed-python
-              Require use of uv-managed Python versions.
+              Require use of uv-managed Python versions. [env: `UV_MANAGED_PYTHON`]
 
               By default, uv prefers using Python versions it manages. However, it will use system
               Python versions if a uv-managed Python is not installed. This option disables use of
               system Python versions.
 
-              [env: UV_MANAGED_PYTHON=]
-
           --no-managed-python
-              Disable use of uv-managed Python versions.
+              Disable use of uv-managed Python versions. [env: `UV_NO_MANAGED_PYTHON`]
 
               Instead, uv will search for a suitable Python version on the system.
 
-              [env: UV_NO_MANAGED_PYTHON=]
-
           --no-python-downloads
-              Disable automatic downloads of Python. [env: "UV_PYTHON_DOWNLOADS=never"]
+              Disable automatic downloads of Python. [env: `UV_PYTHON_DOWNLOADS`]
+
+              Equivalent to setting `UV_PYTHON_DOWNLOADS=never`.
 
     Global options:
       -q, --quiet...
@@ -445,8 +439,8 @@ fn help_subcommand() {
               - never:  Disables colored output
 
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
+              Whether to load TLS certificates from the platform's native certificate store. [env:
+              `UV_SYSTEM_CERTS`]
 
               By default, uv uses bundled Mozilla root certificates, which improves portability and
               performance (especially on macOS).
@@ -456,14 +450,12 @@ fn help_subcommand() {
               that's included in your system's certificate store.
 
           --offline
-              Disable network access.
+              Disable network access. [env: `UV_OFFLINE`]
 
               When disabled, uv will only use locally cached data and locally available files.
 
-              [env: UV_OFFLINE=]
-
           --allow-insecure-host <ALLOW_INSECURE_HOST>
-              Allow insecure connections to a host.
+              Allow insecure connections to a host. [env: `UV_INSECURE_HOST`]
 
               Can be provided multiple times.
 
@@ -474,26 +466,20 @@ fn help_subcommand() {
               store. Only use `--allow-insecure-host` in a secure network with verified sources, as it
               bypasses SSL verification and could expose you to MITM attacks.
 
-              [env: UV_INSECURE_HOST=]
-
           --no-progress
-              Hide all progress outputs.
+              Hide all progress outputs. [env: `UV_NO_PROGRESS`]
 
               For example, spinners or progress bars.
 
-              [env: UV_NO_PROGRESS=]
-
           --directory <DIRECTORY>
-              Change to the given directory prior to running the command.
+              Change to the given directory prior to running the command. [env: `UV_WORKING_DIR`]
 
               Relative paths are resolved with the given directory as the base.
 
               See `--project` to only change the project root directory.
 
-              [env: UV_WORKING_DIR=]
-
           --project <PROJECT>
-              Discover a project in the given directory.
+              Discover a project in the given directory. [env: `UV_PROJECT`]
 
               All `pyproject.toml`, `uv.toml`, and `.python-version` files will be discovered by walking
               up the directory tree from the project root, as will the project's virtual environment
@@ -506,23 +492,17 @@ fn help_subcommand() {
 
               This setting has no effect when used in the `uv pip` interface.
 
-              [env: UV_PROJECT=]
-
           --config-file <CONFIG_FILE>
-              The path to a `uv.toml` file to use for configuration.
+              The path to a `uv.toml` file to use for configuration. [env: `UV_CONFIG_FILE`]
 
               While uv configuration can be included in a `pyproject.toml` file, it is not allowed in
               this context.
 
-              [env: UV_CONFIG_FILE=]
-
           --no-config
-              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`).
+              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`). [env: `UV_NO_CONFIG`]
 
               Normally, configuration files are discovered in the current directory, parent directories,
               or user configuration directories.
-
-              [env: UV_NO_CONFIG=]
 
       -h, --help
               Display the concise help for this command
@@ -531,11 +511,43 @@ fn help_subcommand() {
     "#);
 }
 
+/// An option with a short alias must not displace the preceding environment annotation.
+#[test]
+fn help_venv_seed_and_clear() {
+    let context = uv_test::test_context_with_versions!(&[])
+        .with_filter((
+            r"(?s)----- stdout -----.*?\n      --seed\n",
+            "----- stdout -----\n...\n      --seed\n",
+        ))
+        .with_filter((r"(?s)\n      --force\n.*", "\n..."));
+    uv_snapshot!(context.filters(), context.help().arg("venv"), @r#"
+    exit_code: 0 (success)
+    ----- stdout -----
+    ...
+          --seed
+              Install seed packages (one or more of: `pip`, `setuptools`, and `wheel`) into the virtual
+              environment. [env: `UV_VENV_SEED`]
+
+              Note that `setuptools` and `wheel` are not included in Python 3.12+ environments.
+
+      -c, --clear
+              Remove any existing files or directories at the target path. [env: `UV_VENV_CLEAR`]
+
+              By default, `uv venv` will exit with an error if the given path is non-empty. The
+              `--clear` option will instead clear a non-empty path before creating a new virtual
+              environment.
+
+    ...
+    "#);
+}
+
 #[test]
 fn help_subsubcommand() {
     let context = uv_test::test_context_with_versions!(&[]);
 
-    uv_snapshot!(context.filters(), context.help().env_remove(EnvVars::UV_PYTHON_INSTALL_DIR).arg("python").arg("install"), @r#"
+    uv_snapshot!(context.filters(), context.help()
+        .args(["python", "install"])
+        .env(EnvVars::UV_PYTHON_INSTALL_DIR, "custom-install-dir"), @r#"
     exit_code: 0 (success)
     ----- stdout -----
     Download and install Python versions.
@@ -560,7 +572,7 @@ fn help_subsubcommand() {
 
     Arguments:
       [TARGETS]...
-              The Python version(s) to install.
+              The Python version(s) to install. [env: `UV_PYTHON`]
 
               If not provided, the requested Python version(s) will be read from the `UV_PYTHON`
               environment variable then `.python-versions` or `.python-version` files. If none of the
@@ -569,19 +581,15 @@ fn help_subsubcommand() {
 
               See `uv help python` to view supported request formats.
 
-              [env: UV_PYTHON=]
-
     Options:
       -i, --install-dir <INSTALL_DIR>
-              The directory to store the Python installation in.
+              The directory to store the Python installation in. [env: `UV_PYTHON_INSTALL_DIR`]
 
               If provided, `UV_PYTHON_INSTALL_DIR` will need to be set for subsequent operations for uv
               to discover the Python installation.
 
               See `uv python dir` to view the current Python installation directory. Defaults to
               `~/.local/share/uv/python`.
-
-              [env: UV_PYTHON_INSTALL_DIR=]
 
           --no-bin
               Do not install a Python executable into the `bin` directory.
@@ -671,7 +679,8 @@ fn help_subsubcommand() {
               If multiple Python versions are requested, uv will exit with an error.
 
           --compile-bytecode
-              Compile Python's standard library to bytecode after installation.
+              Compile Python's standard library to bytecode after installation. [env:
+              `UV_COMPILE_BYTECODE`]
 
               By default, uv does not compile Python (`.py`) files to bytecode (`__pycache__/*.pyc`);
               instead, compilation is performed lazily the first time a module is imported. For
@@ -682,44 +691,36 @@ fn help_subsubcommand() {
               When enabled, uv will process the Python version's `stdlib` directory. It will ignore any
               compilation errors.
 
-              [env: UV_COMPILE_BYTECODE=]
-
     Cache options:
       -n, --no-cache
               Avoid reading from or writing to the cache, instead using a temporary directory for the
-              duration of the operation
-
-              [env: UV_NO_CACHE=]
+              duration of the operation [env: `UV_NO_CACHE`]
 
           --cache-dir [CACHE_DIR]
-              Path to the cache directory.
+              Path to the cache directory. [env: `UV_CACHE_DIR`]
 
               Defaults to `$XDG_CACHE_HOME/uv` or `$HOME/.cache/uv` on macOS and Linux, and
               `%LOCALAPPDATA%/uv/cache` on Windows.
 
               To view the location of the cache directory, run `uv cache dir`.
 
-              [env: UV_CACHE_DIR=]
-
     Python options:
           --managed-python
-              Require use of uv-managed Python versions.
+              Require use of uv-managed Python versions. [env: `UV_MANAGED_PYTHON`]
 
               By default, uv prefers using Python versions it manages. However, it will use system
               Python versions if a uv-managed Python is not installed. This option disables use of
               system Python versions.
 
-              [env: UV_MANAGED_PYTHON=]
-
           --no-managed-python
-              Disable use of uv-managed Python versions.
+              Disable use of uv-managed Python versions. [env: `UV_NO_MANAGED_PYTHON`]
 
               Instead, uv will search for a suitable Python version on the system.
 
-              [env: UV_NO_MANAGED_PYTHON=]
-
           --no-python-downloads
-              Disable automatic downloads of Python. [env: "UV_PYTHON_DOWNLOADS=never"]
+              Disable automatic downloads of Python. [env: `UV_PYTHON_DOWNLOADS`]
+
+              Equivalent to setting `UV_PYTHON_DOWNLOADS=never`.
 
     Global options:
       -q, --quiet...
@@ -746,8 +747,8 @@ fn help_subsubcommand() {
               - never:  Disables colored output
 
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
+              Whether to load TLS certificates from the platform's native certificate store. [env:
+              `UV_SYSTEM_CERTS`]
 
               By default, uv uses bundled Mozilla root certificates, which improves portability and
               performance (especially on macOS).
@@ -757,14 +758,12 @@ fn help_subsubcommand() {
               that's included in your system's certificate store.
 
           --offline
-              Disable network access.
+              Disable network access. [env: `UV_OFFLINE`]
 
               When disabled, uv will only use locally cached data and locally available files.
 
-              [env: UV_OFFLINE=]
-
           --allow-insecure-host <ALLOW_INSECURE_HOST>
-              Allow insecure connections to a host.
+              Allow insecure connections to a host. [env: `UV_INSECURE_HOST`]
 
               Can be provided multiple times.
 
@@ -775,26 +774,20 @@ fn help_subsubcommand() {
               store. Only use `--allow-insecure-host` in a secure network with verified sources, as it
               bypasses SSL verification and could expose you to MITM attacks.
 
-              [env: UV_INSECURE_HOST=]
-
           --no-progress
-              Hide all progress outputs.
+              Hide all progress outputs. [env: `UV_NO_PROGRESS`]
 
               For example, spinners or progress bars.
 
-              [env: UV_NO_PROGRESS=]
-
           --directory <DIRECTORY>
-              Change to the given directory prior to running the command.
+              Change to the given directory prior to running the command. [env: `UV_WORKING_DIR`]
 
               Relative paths are resolved with the given directory as the base.
 
               See `--project` to only change the project root directory.
 
-              [env: UV_WORKING_DIR=]
-
           --project <PROJECT>
-              Discover a project in the given directory.
+              Discover a project in the given directory. [env: `UV_PROJECT`]
 
               All `pyproject.toml`, `uv.toml`, and `.python-version` files will be discovered by walking
               up the directory tree from the project root, as will the project's virtual environment
@@ -807,23 +800,17 @@ fn help_subsubcommand() {
 
               This setting has no effect when used in the `uv pip` interface.
 
-              [env: UV_PROJECT=]
-
           --config-file <CONFIG_FILE>
-              The path to a `uv.toml` file to use for configuration.
+              The path to a `uv.toml` file to use for configuration. [env: `UV_CONFIG_FILE`]
 
               While uv configuration can be included in a `pyproject.toml` file, it is not allowed in
               this context.
 
-              [env: UV_CONFIG_FILE=]
-
           --no-config
-              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`).
+              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`). [env: `UV_NO_CONFIG`]
 
               Normally, configuration files are discovered in the current directory, parent directories,
               or user configuration directories.
-
-              [env: UV_NO_CONFIG=]
 
       -h, --help
               Display the concise help for this command
@@ -853,14 +840,14 @@ fn help_flag_subcommand() {
 
     Cache options:
       -n, --no-cache               Avoid reading from or writing to the cache, instead using a temporary
-                                   directory for the duration of the operation [env: UV_NO_CACHE=]
-          --cache-dir [CACHE_DIR]  Path to the cache directory [env: UV_CACHE_DIR=]
+                                   directory for the duration of the operation [env: `UV_NO_CACHE`]
+          --cache-dir [CACHE_DIR]  Path to the cache directory. [env: `UV_CACHE_DIR`]
 
     Python options:
-          --managed-python       Require use of uv-managed Python versions [env: UV_MANAGED_PYTHON=]
-          --no-managed-python    Disable use of uv-managed Python versions [env: UV_NO_MANAGED_PYTHON=]
-          --no-python-downloads  Disable automatic downloads of Python. [env:
-                                 "UV_PYTHON_DOWNLOADS=never"]
+          --managed-python       Require use of uv-managed Python versions. [env: `UV_MANAGED_PYTHON`]
+          --no-managed-python    Disable use of uv-managed Python versions. [env:
+                                 `UV_NO_MANAGED_PYTHON`]
+          --no-python-downloads  Disable automatic downloads of Python. [env: `UV_PYTHON_DOWNLOADS`]
 
     Global options:
       -q, --quiet...
@@ -870,22 +857,22 @@ fn help_flag_subcommand() {
           --color <COLOR_CHOICE>
               Control the use of color in output [possible values: auto, always, never]
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
+              Whether to load TLS certificates from the platform's native certificate store. [env:
+              `UV_SYSTEM_CERTS`]
           --offline
-              Disable network access [env: UV_OFFLINE=]
+              Disable network access. [env: `UV_OFFLINE`]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
-              Allow insecure connections to a host [env: UV_INSECURE_HOST=]
+              Allow insecure connections to a host. [env: `UV_INSECURE_HOST`]
           --no-progress
-              Hide all progress outputs [env: UV_NO_PROGRESS=]
+              Hide all progress outputs. [env: `UV_NO_PROGRESS`]
           --directory <DIRECTORY>
-              Change to the given directory prior to running the command [env: UV_WORKING_DIR=]
+              Change to the given directory prior to running the command. [env: `UV_WORKING_DIR`]
           --project <PROJECT>
-              Discover a project in the given directory [env: UV_PROJECT=]
+              Discover a project in the given directory. [env: `UV_PROJECT`]
           --config-file <CONFIG_FILE>
-              The path to a `uv.toml` file to use for configuration [env: UV_CONFIG_FILE=]
+              The path to a `uv.toml` file to use for configuration. [env: `UV_CONFIG_FILE`]
           --no-config
-              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`) [env: UV_NO_CONFIG=]
+              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`). [env: `UV_NO_CONFIG`]
       -h, --help
               Display the concise help for this command
 
@@ -897,7 +884,9 @@ fn help_flag_subcommand() {
 fn help_flag_subsubcommand() {
     let context = uv_test::test_context_with_versions!(&[]);
 
-    uv_snapshot!(context.filters(), context.command().arg("python").arg("install").arg("--help"), @r#"
+    uv_snapshot!(context.filters(), context.command()
+        .args(["python", "install", "--help"])
+        .env(EnvVars::UV_PYTHON_INSTALL_DIR, "custom-install-dir"), @r#"
     exit_code: 0 (success)
     ----- stdout -----
     Download and install Python versions
@@ -905,11 +894,11 @@ fn help_flag_subsubcommand() {
     Usage: uv python install [OPTIONS] [TARGETS]...
 
     Arguments:
-      [TARGETS]...  The Python version(s) to install [env: UV_PYTHON=]
+      [TARGETS]...  The Python version(s) to install. [env: `UV_PYTHON`]
 
     Options:
       -i, --install-dir <INSTALL_DIR>
-              The directory to store the Python installation in [env: UV_PYTHON_INSTALL_DIR=]
+              The directory to store the Python installation in. [env: `UV_PYTHON_INSTALL_DIR`]
           --no-bin
               Do not install a Python executable into the `bin` directory
           --no-registry
@@ -933,19 +922,19 @@ fn help_flag_subsubcommand() {
           --default
               Use as the default Python version
           --compile-bytecode
-              Compile Python's standard library to bytecode after installation [env:
-              UV_COMPILE_BYTECODE=]
+              Compile Python's standard library to bytecode after installation. [env:
+              `UV_COMPILE_BYTECODE`]
 
     Cache options:
       -n, --no-cache               Avoid reading from or writing to the cache, instead using a temporary
-                                   directory for the duration of the operation [env: UV_NO_CACHE=]
-          --cache-dir [CACHE_DIR]  Path to the cache directory [env: UV_CACHE_DIR=]
+                                   directory for the duration of the operation [env: `UV_NO_CACHE`]
+          --cache-dir [CACHE_DIR]  Path to the cache directory. [env: `UV_CACHE_DIR`]
 
     Python options:
-          --managed-python       Require use of uv-managed Python versions [env: UV_MANAGED_PYTHON=]
-          --no-managed-python    Disable use of uv-managed Python versions [env: UV_NO_MANAGED_PYTHON=]
-          --no-python-downloads  Disable automatic downloads of Python. [env:
-                                 "UV_PYTHON_DOWNLOADS=never"]
+          --managed-python       Require use of uv-managed Python versions. [env: `UV_MANAGED_PYTHON`]
+          --no-managed-python    Disable use of uv-managed Python versions. [env:
+                                 `UV_NO_MANAGED_PYTHON`]
+          --no-python-downloads  Disable automatic downloads of Python. [env: `UV_PYTHON_DOWNLOADS`]
 
     Global options:
       -q, --quiet...
@@ -955,22 +944,22 @@ fn help_flag_subsubcommand() {
           --color <COLOR_CHOICE>
               Control the use of color in output [possible values: auto, always, never]
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
+              Whether to load TLS certificates from the platform's native certificate store. [env:
+              `UV_SYSTEM_CERTS`]
           --offline
-              Disable network access [env: UV_OFFLINE=]
+              Disable network access. [env: `UV_OFFLINE`]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
-              Allow insecure connections to a host [env: UV_INSECURE_HOST=]
+              Allow insecure connections to a host. [env: `UV_INSECURE_HOST`]
           --no-progress
-              Hide all progress outputs [env: UV_NO_PROGRESS=]
+              Hide all progress outputs. [env: `UV_NO_PROGRESS`]
           --directory <DIRECTORY>
-              Change to the given directory prior to running the command [env: UV_WORKING_DIR=]
+              Change to the given directory prior to running the command. [env: `UV_WORKING_DIR`]
           --project <PROJECT>
-              Discover a project in the given directory [env: UV_PROJECT=]
+              Discover a project in the given directory. [env: `UV_PROJECT`]
           --config-file <CONFIG_FILE>
-              The path to a `uv.toml` file to use for configuration [env: UV_CONFIG_FILE=]
+              The path to a `uv.toml` file to use for configuration. [env: `UV_CONFIG_FILE`]
           --no-config
-              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`) [env: UV_NO_CONFIG=]
+              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`). [env: `UV_NO_CONFIG`]
       -h, --help
               Display the concise help for this command
     "#);
@@ -1097,14 +1086,14 @@ fn help_with_global_option() {
 
     Cache options:
       -n, --no-cache               Avoid reading from or writing to the cache, instead using a temporary
-                                   directory for the duration of the operation [env: UV_NO_CACHE=]
-          --cache-dir [CACHE_DIR]  Path to the cache directory [env: UV_CACHE_DIR=]
+                                   directory for the duration of the operation [env: `UV_NO_CACHE`]
+          --cache-dir [CACHE_DIR]  Path to the cache directory. [env: `UV_CACHE_DIR`]
 
     Python options:
-          --managed-python       Require use of uv-managed Python versions [env: UV_MANAGED_PYTHON=]
-          --no-managed-python    Disable use of uv-managed Python versions [env: UV_NO_MANAGED_PYTHON=]
-          --no-python-downloads  Disable automatic downloads of Python. [env:
-                                 "UV_PYTHON_DOWNLOADS=never"]
+          --managed-python       Require use of uv-managed Python versions. [env: `UV_MANAGED_PYTHON`]
+          --no-managed-python    Disable use of uv-managed Python versions. [env:
+                                 `UV_NO_MANAGED_PYTHON`]
+          --no-python-downloads  Disable automatic downloads of Python. [env: `UV_PYTHON_DOWNLOADS`]
 
     Global options:
       -q, --quiet...
@@ -1114,22 +1103,22 @@ fn help_with_global_option() {
           --color <COLOR_CHOICE>
               Control the use of color in output [possible values: auto, always, never]
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
+              Whether to load TLS certificates from the platform's native certificate store. [env:
+              `UV_SYSTEM_CERTS`]
           --offline
-              Disable network access [env: UV_OFFLINE=]
+              Disable network access. [env: `UV_OFFLINE`]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
-              Allow insecure connections to a host [env: UV_INSECURE_HOST=]
+              Allow insecure connections to a host. [env: `UV_INSECURE_HOST`]
           --no-progress
-              Hide all progress outputs [env: UV_NO_PROGRESS=]
+              Hide all progress outputs. [env: `UV_NO_PROGRESS`]
           --directory <DIRECTORY>
-              Change to the given directory prior to running the command [env: UV_WORKING_DIR=]
+              Change to the given directory prior to running the command. [env: `UV_WORKING_DIR`]
           --project <PROJECT>
-              Discover a project in the given directory [env: UV_PROJECT=]
+              Discover a project in the given directory. [env: `UV_PROJECT`]
           --config-file <CONFIG_FILE>
-              The path to a `uv.toml` file to use for configuration [env: UV_CONFIG_FILE=]
+              The path to a `uv.toml` file to use for configuration. [env: `UV_CONFIG_FILE`]
           --no-config
-              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`) [env: UV_NO_CONFIG=]
+              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`). [env: `UV_NO_CONFIG`]
       -h, --help
               Display the concise help for this command
       -V, --version
@@ -1213,14 +1202,14 @@ fn help_with_no_pager() {
 
     Cache options:
       -n, --no-cache               Avoid reading from or writing to the cache, instead using a temporary
-                                   directory for the duration of the operation [env: UV_NO_CACHE=]
-          --cache-dir [CACHE_DIR]  Path to the cache directory [env: UV_CACHE_DIR=]
+                                   directory for the duration of the operation [env: `UV_NO_CACHE`]
+          --cache-dir [CACHE_DIR]  Path to the cache directory. [env: `UV_CACHE_DIR`]
 
     Python options:
-          --managed-python       Require use of uv-managed Python versions [env: UV_MANAGED_PYTHON=]
-          --no-managed-python    Disable use of uv-managed Python versions [env: UV_NO_MANAGED_PYTHON=]
-          --no-python-downloads  Disable automatic downloads of Python. [env:
-                                 "UV_PYTHON_DOWNLOADS=never"]
+          --managed-python       Require use of uv-managed Python versions. [env: `UV_MANAGED_PYTHON`]
+          --no-managed-python    Disable use of uv-managed Python versions. [env:
+                                 `UV_NO_MANAGED_PYTHON`]
+          --no-python-downloads  Disable automatic downloads of Python. [env: `UV_PYTHON_DOWNLOADS`]
 
     Global options:
       -q, --quiet...
@@ -1230,22 +1219,22 @@ fn help_with_no_pager() {
           --color <COLOR_CHOICE>
               Control the use of color in output [possible values: auto, always, never]
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
+              Whether to load TLS certificates from the platform's native certificate store. [env:
+              `UV_SYSTEM_CERTS`]
           --offline
-              Disable network access [env: UV_OFFLINE=]
+              Disable network access. [env: `UV_OFFLINE`]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
-              Allow insecure connections to a host [env: UV_INSECURE_HOST=]
+              Allow insecure connections to a host. [env: `UV_INSECURE_HOST`]
           --no-progress
-              Hide all progress outputs [env: UV_NO_PROGRESS=]
+              Hide all progress outputs. [env: `UV_NO_PROGRESS`]
           --directory <DIRECTORY>
-              Change to the given directory prior to running the command [env: UV_WORKING_DIR=]
+              Change to the given directory prior to running the command. [env: `UV_WORKING_DIR`]
           --project <PROJECT>
-              Discover a project in the given directory [env: UV_PROJECT=]
+              Discover a project in the given directory. [env: `UV_PROJECT`]
           --config-file <CONFIG_FILE>
-              The path to a `uv.toml` file to use for configuration [env: UV_CONFIG_FILE=]
+              The path to a `uv.toml` file to use for configuration. [env: `UV_CONFIG_FILE`]
           --no-config
-              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`) [env: UV_NO_CONFIG=]
+              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`). [env: `UV_NO_CONFIG`]
       -h, --help
               Display the concise help for this command
       -V, --version
