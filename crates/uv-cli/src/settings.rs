@@ -18,8 +18,8 @@ use uv_cache::{CacheArgs, Refresh};
 use uv_client::{Certificates, Connectivity, MetadataRangeRequest};
 use uv_configuration::{
     ActiveEnvironment, AddBoundsKind, AnnotationStyle, Attestations, BuildIsolation, BuildOptions,
-    CompileBytecode, Concurrency, DependencyGroups, DependencyMode, DevMode, DryRun, EditableMode,
-    EnvFile, ExcludeDependency, ExcludeNewer, ExcludeNewerPackage, ExportFormat,
+    CompileBytecodeRequest, Concurrency, DependencyGroups, DependencyMode, DevMode, DryRun,
+    EditableMode, EnvFile, ExcludeDependency, ExcludeNewer, ExcludeNewerPackage, ExportFormat,
     ExtrasSpecification, ForkStrategy, GitLfsSetting, HashCheckingMode, IndexStrategy, InitKind,
     InitProjectKind, InstallOptions, KeyringProviderType, MetadataOutputVersion, Modifications,
     NoBinary, NoBuild, NoSources, Override, PackageOverride, PipCompileFormat, Prerelease,
@@ -1478,7 +1478,7 @@ pub struct PythonInstallSettings {
     pub registry: Option<bool>,
     pub install_mirrors: PythonInstallMirrors,
     pub default: bool,
-    pub compile_bytecode: CompileBytecode,
+    pub compile_bytecode: CompileBytecodeRequest,
 }
 
 impl PythonInstallSettings {
@@ -1555,7 +1555,7 @@ pub struct PythonUpgradeSettings {
     pub reinstall: bool,
     pub default: bool,
     pub bin: Option<bool>,
-    pub compile_bytecode: CompileBytecode,
+    pub compile_bytecode: CompileBytecodeRequest,
 }
 
 impl PythonUpgradeSettings {
@@ -4515,7 +4515,7 @@ pub struct PipSettings {
     pub emit_index_annotation: bool,
     pub annotation_style: AnnotationStyle,
     pub link_mode: LinkMode,
-    pub compile_bytecode: CompileBytecode,
+    pub compile_bytecode: CompileBytecodeRequest,
     pub sources: NoSources,
     pub hash_checking: Option<HashCheckingMode>,
     pub upgrade: Upgrade,
