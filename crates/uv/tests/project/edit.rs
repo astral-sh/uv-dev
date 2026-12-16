@@ -5235,7 +5235,9 @@ fn add_non_project() -> Result<()> {
     uv_snapshot!(context.filters(), context.add().arg("iniconfig"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Project is missing a `[project]` table; add a `[project]` table to use production dependencies, or run `uv add --dev` instead
+    error: A `[project]` table is required for production dependencies
+
+    hint: If this is a development dependency, run `uv add --dev` instead
     ");
 
     // Adding `iniconfig` as optional should fail, since virtual workspace roots don't support
@@ -5243,7 +5245,9 @@ fn add_non_project() -> Result<()> {
     uv_snapshot!(context.filters(), context.add().arg("iniconfig").arg("--optional").arg("async"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Project is missing a `[project]` table; add a `[project]` table to use optional dependencies, or run `uv add --dev` instead
+    error: A `[project]` table is required for optional dependencies
+
+    hint: If this is a development dependency, run `uv add --dev` instead
     ");
 
     // Adding `iniconfig` as a dev dependency should succeed.
@@ -5323,7 +5327,9 @@ fn add_virtual_empty() -> Result<()> {
         .arg("sortedcontainers"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Project is missing a `[project]` table; add a `[project]` table to use production dependencies, or run `uv add --dev` instead
+    error: A `[project]` table is required for production dependencies
+
+    hint: If this is a development dependency, run `uv add --dev` instead
     ");
 
     let pyproject_toml = context.read("pyproject.toml");

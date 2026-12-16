@@ -22,6 +22,7 @@ use uv_configuration::{
 };
 use uv_distribution_types::RequiresPython;
 use uv_environment_operations::resolve_project_env;
+use uv_errors::MessageWithHint;
 use uv_fs::{CWD, Simplified};
 use uv_git::GIT;
 use uv_install_wheel::reserved_script_name;
@@ -159,9 +160,12 @@ pub async fn init(
                             } else {
                                 "current directory"
                             };
-                            anyhow::bail!(
-                                "The {directory_description} (`{directory_name}`) is not a valid package name. Please provide a package name with `--name`."
-                            );
+                            anyhow::bail!(MessageWithHint::new(
+                                format!(
+                                    "The {directory_description} (`{directory_name}`) is not a valid package name"
+                                ),
+                                "Provide a package name with `--name`",
+                            ));
                         }
                     }
                 }
@@ -257,11 +261,13 @@ async fn init_script(
         Ok(metadata) => {
             // If the file is already a script, raise an error.
             if ScriptTag::parse(&metadata)?.is_some() {
-                anyhow::bail!(
-                    "`{}` is already a PEP 723 script; use `{}` to execute it",
-                    script_path.simplified_display().cyan(),
-                    "uv run".green()
-                );
+                anyhow::bail!(MessageWithHint::new(
+                    format!(
+                        "`{}` is already a PEP 723 script",
+                        script_path.simplified_display().cyan()
+                    ),
+                    format!("Use `{}` to execute it", "uv run".green()),
+                ));
             }
 
             Some(metadata)
@@ -426,9 +432,12 @@ async fn init_project(
                         None
                     } else {
                         return Err(err).with_context(|| {
-                            format!(
-                                "Failed to discover parent workspace; use `{}` to ignore",
-                                "uv init --no-workspace".green()
+                            MessageWithHint::new(
+                                "Failed to discover parent workspace",
+                                format!(
+                                    "Use `{}` to ignore the parent workspace",
+                                    "uv init --no-workspace".green()
+                                ),
                             )
                         });
                     }

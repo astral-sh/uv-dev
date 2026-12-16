@@ -1099,7 +1099,9 @@ fn init_script_file_conflicts() -> Result<()> {
     uv_snapshot!(context.filters(), context.init().current_dir(&child).arg("--script").arg("name_conflict.py"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: `name_conflict.py` is already a PEP 723 script; use `uv run` to execute it
+    error: `name_conflict.py` is already a PEP 723 script
+
+    hint: Use `uv run` to execute it
     ");
 
     let contents = "print(\"Hello, world!\")";
@@ -3018,7 +3020,9 @@ fn init_hidden() {
     uv_snapshot!(context.filters(), context.init().arg(".foo"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: The target directory (`.foo`) is not a valid package name. Please provide a package name with `--name`.
+    error: The target directory (`.foo`) is not a valid package name
+
+    hint: Provide a package name with `--name`
     ");
 }
 
@@ -3035,7 +3039,9 @@ fn init_non_ascii_directory() -> Result<()> {
     uv_snapshot!(context.filters(), command, @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: The current directory (`püthon`) is not a valid package name. Please provide a package name with `--name`.
+    error: The current directory (`püthon`) is not a valid package name
+
+    hint: Provide a package name with `--name`
     ");
 
     Ok(())
@@ -3053,8 +3059,10 @@ fn init_failure() -> Result<()> {
     uv_snapshot!(context.filters(), context.init().arg("foo"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Failed to discover parent workspace; use `uv init --no-workspace` to ignore
+    error: Failed to discover parent workspace
       cause: No `project` table found in: [TEMP_DIR]/pyproject.toml
+
+    hint: Use `uv init --no-workspace` to ignore the parent workspace
     ");
 
     uv_snapshot!(context.filters(), context.init().arg("foo").arg("--no-workspace"), @"
