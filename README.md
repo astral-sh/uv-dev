@@ -8,6 +8,8 @@
 
 The reporter uses `uv pip install` with the `wheel-variants` preview and `--variants-target` to select the `x8664v4_mkl` wheels of NumPy 2.5.4 and SciPy 1.18.1 from the WheelNext v0.2.0 index. On uv 0.13.16 with Python 3.14.7 and Ubuntu 26.04.1 x86_64 under WSL2, uv reports installing only NumPy and SciPy. `import numpy` then fails with `ImportError: libmkl_intel_ilp64.so.3: cannot open shared object file: No such file or directory`.
 
+The reporter uses wheel variants to run the same computational lithography workflow across machines. It builds a large matrix with BLAS, computes its leading eigenvectors with NumPy, and runs repeated 2-D FFTs with SciPy. The reporter says Accelerate on macOS and OpenBLAS already work with uv. The missing MKL dependency blocks the workflow's MKL configuration on AVX-512 machines.
+
 astral-sh/uv#22043 tracks the missing selected-wheel marker evaluation. astral-sh/uv#23374 explains the empty-set fallback shipped in uv, and astral-sh/uv#23221 and astral-sh/uv#12203 show earlier implementation work.
 
 ## Draft response
