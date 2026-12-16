@@ -42,13 +42,12 @@ with warnings.catch_warnings():
         except AttributeError:
             invalidation_mode = None  # guard against implementation details
 
-    # Unlike pip, we will usually set force=False. It's unclear why pip sets force=True, but it
-    # doesn't matter much for them, as pip only compiles newly installed files.
+    # We can visit every Python file in the environment, so let `compileall` skip
+    # up-to-date timestamp-based bytecode.
     force = False
     if invalidation_mode != py_compile.PycInvalidationMode.TIMESTAMP:
-        # Note that compileall has undesirable, arguably buggy behaviour. Even if invalidation_mode
-        # is hash based, compileall will not recompile the file if the existing pyc is timestamp
-        # based and has a matching mtime (unless force=True).
+        # A matching mtime can make `compileall` reuse a timestamp-based `.pyc` even when
+        # hashes were requested. Force compilation so the requested mode takes effect.
         force = True
 
     # In rust, we provide one line per file to compile.
