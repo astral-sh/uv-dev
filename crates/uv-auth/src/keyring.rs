@@ -309,7 +309,8 @@ impl KeyringProvider {
                 .ok()?;
 
             let (username, password) = if let Some(username) = username {
-                // `keyring get` prints the password with a trailing newline.
+                // Strip only the line ending added by `keyring get` because other trailing
+                // whitespace can be part of the password.
                 let password = output
                     .strip_suffix("\r\n")
                     .or_else(|| output.strip_suffix('\n'))
