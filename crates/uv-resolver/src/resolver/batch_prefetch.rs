@@ -271,8 +271,9 @@ impl BatchPrefetcherRunner {
                 continue;
             };
 
-            // Stop this batch if the index lacks both PEP 658 metadata and range requests. A
-            // speculative lookup could download an entire wheel we never use.
+            // Without a PEP 658 `.metadata` file or HTTP range requests, a metadata lookup
+            // can download the entire wheel. Stop prefetching here because we may never
+            // need this wheel.
             if !(wheel.file.dist_info_metadata.is_some()
                 || self.capabilities.supports_range_requests(&wheel.index))
             {
