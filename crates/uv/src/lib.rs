@@ -1333,7 +1333,7 @@ pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> R
         }
         Commands::Build(args) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::BuildSettings::resolve(args, filesystem, environment)?;
+            let args = settings::BuildSettings::resolve(args, filesystem, &environment)?;
             show_settings!(args);
 
             // Check for conflicts between offline and refresh.
@@ -1566,7 +1566,7 @@ pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> R
                 args,
                 filesystem,
                 invocation_source,
-                environment,
+                &environment,
             )?;
             show_settings!(args);
 
@@ -1659,7 +1659,7 @@ pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> R
             command: ToolCommand::Install(args),
         }) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::ToolInstallSettings::resolve(args, filesystem, environment)?;
+            let args = settings::ToolInstallSettings::resolve(args, filesystem, &environment)?;
             show_settings!(args);
 
             // Check for conflicts between offline and refresh.
@@ -1786,7 +1786,7 @@ pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> R
         Commands::Tool(ToolNamespace {
             command: ToolCommand::Audit(args),
         }) => {
-            let args = settings::ToolAuditSettings::resolve(args, filesystem, &environment);
+            let args = settings::ToolAuditSettings::resolve(args, filesystem, &environment)?;
             show_settings!(args);
 
             let cache = cache.init().await?;
@@ -1869,7 +1869,7 @@ pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> R
             command: PythonCommand::List(args),
         }) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::PythonListSettings::resolve(args, filesystem, environment);
+            let args = settings::PythonListSettings::resolve(args, filesystem, &environment)?;
             show_settings!(args);
 
             // Initialize the cache.
@@ -1897,7 +1897,7 @@ pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> R
             command: PythonCommand::Install(args),
         }) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::PythonInstallSettings::resolve(args, filesystem, environment)?;
+            let args = settings::PythonInstallSettings::resolve(args, filesystem, &environment)?;
             show_settings!(args);
 
             // Initialize the cache.
@@ -1930,7 +1930,7 @@ pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> R
             command: PythonCommand::Upgrade(args),
         }) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::PythonUpgradeSettings::resolve(args, filesystem, environment)?;
+            let args = settings::PythonUpgradeSettings::resolve(args, filesystem, &environment)?;
             show_settings!(args);
             let upgrade = PythonUpgrade::Enabled(PythonUpgradeSource::Upgrade);
 
@@ -1973,7 +1973,7 @@ pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> R
             command: PythonCommand::Find(args),
         }) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::PythonFindSettings::resolve(args, filesystem, environment)?;
+            let args = settings::PythonFindSettings::resolve(args, filesystem, &environment)?;
             show_settings!(args);
 
             // Initialize the cache.
@@ -2018,7 +2018,7 @@ pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> R
             command: PythonCommand::Pin(args),
         }) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::PythonPinSettings::resolve(args, filesystem, environment)?;
+            let args = settings::PythonPinSettings::resolve(args, filesystem, &environment)?;
             show_settings!(args);
 
             // Initialize the cache.
@@ -2086,6 +2086,7 @@ pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> R
                 check_url,
                 index,
                 index_locations,
+                upload_timeout,
             } = args;
 
             commands::publish(
@@ -2093,7 +2094,8 @@ pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> R
                 publish_url,
                 trusted_publishing,
                 keyring_provider,
-                &environment,
+                upload_timeout,
+                environment.http_connect_timeout,
                 &client_builder.subcommand(vec!["publish".to_owned()]),
                 username,
                 password,
@@ -2111,7 +2113,7 @@ pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> R
         Commands::Workspace(WorkspaceNamespace { command }) => match command {
             WorkspaceCommand::Metadata(args) => {
                 // Resolve the settings from the command-line arguments and workspace configuration.
-                let args = settings::MetadataSettings::resolve(args, filesystem, environment)?;
+                let args = settings::MetadataSettings::resolve(args, filesystem, &environment)?;
                 show_settings!(args);
 
                 // Check for conflicts between offline and refresh.
@@ -2297,7 +2299,7 @@ async fn run_project(
     match *project_command {
         ProjectCommand::Init(args) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::InitSettings::resolve(args, filesystem, environment)?;
+            let args = settings::InitSettings::resolve(args, filesystem, &environment)?;
             show_settings!(args);
 
             // The `--project` argument is not supported for `init`.
@@ -2343,7 +2345,7 @@ async fn run_project(
         }
         ProjectCommand::Run(args) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::RunSettings::resolve(args, filesystem, environment)?;
+            let args = settings::RunSettings::resolve(args, filesystem, &environment)?;
             show_settings!(args);
 
             // Check for conflicts between offline and refresh.
@@ -2418,7 +2420,7 @@ async fn run_project(
         }
         ProjectCommand::Sync(args) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::SyncSettings::resolve(args, filesystem, environment)?;
+            let args = settings::SyncSettings::resolve(args, filesystem, &environment)?;
             show_settings!(args);
 
             // Check for conflicts between offline and refresh.
@@ -2478,7 +2480,7 @@ async fn run_project(
         }
         ProjectCommand::Lock(args) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::LockSettings::resolve(args, filesystem, environment)?;
+            let args = settings::LockSettings::resolve(args, filesystem, &environment)?;
             show_settings!(args);
 
             // Check for conflicts between offline and refresh.
@@ -2531,7 +2533,7 @@ async fn run_project(
         }
         ProjectCommand::Upgrade(args) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::UpgradeSettings::resolve(args, filesystem, environment)?;
+            let args = settings::UpgradeSettings::resolve(args, filesystem, &environment)?;
             show_settings!(args);
 
             // Initialize the cache.
@@ -2561,7 +2563,7 @@ async fn run_project(
         }
         ProjectCommand::Add(args) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let mut args = settings::AddSettings::resolve(args, filesystem, environment)?;
+            let mut args = settings::AddSettings::resolve(args, filesystem, &environment)?;
             show_settings!(args);
 
             // If the script already exists, use it; otherwise, propagate the file path and we'll
@@ -2697,7 +2699,7 @@ async fn run_project(
         }
         ProjectCommand::Remove(args) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::RemoveSettings::resolve(args, filesystem, environment)?;
+            let args = settings::RemoveSettings::resolve(args, filesystem, &environment)?;
             show_settings!(args);
 
             // Check for conflicts between offline and refresh.
@@ -2748,7 +2750,7 @@ async fn run_project(
         }
         ProjectCommand::Version(args) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::VersionSettings::resolve(args, filesystem, environment)?;
+            let args = settings::VersionSettings::resolve(args, filesystem, &environment)?;
             show_settings!(args);
 
             // Check for conflicts between offline and refresh.
@@ -2801,7 +2803,7 @@ async fn run_project(
         }
         ProjectCommand::Tree(args) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::TreeSettings::resolve(args, filesystem, environment)?;
+            let args = settings::TreeSettings::resolve(args, filesystem, &environment)?;
             show_settings!(args);
 
             // Initialize the cache.
@@ -2849,7 +2851,7 @@ async fn run_project(
         }
         ProjectCommand::Export(args) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::ExportSettings::resolve(args, filesystem, environment)?;
+            let args = settings::ExportSettings::resolve(args, filesystem, &environment)?;
             show_settings!(args);
 
             // Initialize the cache.
@@ -2986,7 +2988,7 @@ async fn run_project(
             .await
         }
         ProjectCommand::Audit(audit_args) => {
-            let args = settings::AuditSettings::resolve(audit_args, filesystem, environment)?;
+            let args = settings::AuditSettings::resolve(audit_args, filesystem, &environment)?;
             show_settings!(args);
 
             // Initialize the cache.

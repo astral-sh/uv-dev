@@ -7411,7 +7411,6 @@ dependencies = [
  "uv-errors",
  "uv-publish",
  "uv-redacted",
- "uv-settings",
  "uv-static",
  "uv-warnings",
 ]
