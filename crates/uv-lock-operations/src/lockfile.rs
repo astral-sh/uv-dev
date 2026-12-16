@@ -150,7 +150,25 @@ impl FrozenWorkspace {
                 || self.lock.members().is_empty()
                     && self.lock.root().is_some_and(|root| root.name() == name))
             {
-                bail!("Package `{name}` not found in lockfile workspace");
+                let suggestion = if self.lock.members().is_empty() {
+                    uv_errors::similar_name(
+                        name.as_str(),
+                        self.lock.root().map(|root| root.name().as_str()),
+                    )
+                } else {
+                    uv_errors::similar_name(
+                        name.as_str(),
+                        self.lock.members().iter().map(PackageName::as_str),
+                    )
+                };
+                return Err(uv_workspace::WorkspaceError::from(
+                    uv_workspace::WorkspaceErrorKind::UnknownPackage {
+                        name: name.clone(),
+                        workspace: "lockfile workspace",
+                        suggestion: suggestion.map(str::to_string),
+                    },
+                )
+                .into());
             }
         }
         Ok(())

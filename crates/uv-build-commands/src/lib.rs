@@ -377,7 +377,7 @@ pub async fn build_frontend(
         let package = workspace
             .packages()
             .get(package)
-            .ok_or_else(|| anyhow::anyhow!("Package `{package}` not found in workspace"))?;
+            .ok_or_else(|| workspace.unknown_package(package))?;
 
         if !package.pyproject_toml().is_package(true) {
             let name = &package.project().name;

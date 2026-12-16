@@ -191,10 +191,12 @@ fn sync_lockfile_without_manifest() -> Result<()> {
     ");
 
     uv_snapshot!(context.filters(), context.sync()
-        .args(["--frozen", "--preview-features", "frozen-lockfile", "--no-default-groups", "--package", "missing"]), @"
+        .args(["--frozen", "--preview-features", "frozen-lockfile", "--no-default-groups", "--package", "rooot"]), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Package `missing` not found in lockfile workspace
+    error: Package `rooot` not found in lockfile workspace
+
+    hint: Did you mean `--package root`?
     ");
 
     // Dry runs report the selected environment without creating it.

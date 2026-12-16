@@ -117,14 +117,21 @@ pub async fn check(
             Ok(project) => {
                 for name in &package {
                     if !project.workspace().packages().contains_key(name) {
-                        anyhow::bail!("Package `{name}` not found in workspace");
+                        return Err(project.workspace().unknown_package(name).into());
                     }
                 }
                 Some(project)
             }
             Err(err) => {
-                if let WorkspaceErrorKind::NoSuchMember(name, _) = err.as_ref() {
-                    anyhow::bail!("Package `{name}` not found in workspace");
+                if let WorkspaceErrorKind::NoSuchMember(name, _, suggestion) = err.as_ref() {
+                    return Err(uv_workspace::WorkspaceError::from(
+                        WorkspaceErrorKind::UnknownPackage {
+                            name: name.clone(),
+                            workspace: "workspace",
+                            suggestion: suggestion.clone(),
+                        },
+                    )
+                    .into());
                 }
                 if !all_packages
                     && package.is_empty()
@@ -244,7 +251,7 @@ pub async fn check(
                         .packages()
                         .get(name)
                         .map(|member| member.root().clone())
-                        .ok_or_else(|| anyhow::anyhow!("Package `{name}` not found in workspace"))
+                        .ok_or_else(|| project.workspace().unknown_package(name).into())
                 })
                 .collect::<Result<Vec<_>>>()?
         } else {

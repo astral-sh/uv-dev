@@ -1171,11 +1171,13 @@ fn check_workspace_missing_package() -> Result<()> {
         "#})?;
     write_workspace_member(&context, "member", "value: int = 1\n")?;
 
-    uv_snapshot!(context.filters(), workspace_check(&context).arg("--package").arg("missing"), @"
+    uv_snapshot!(context.filters(), workspace_check(&context).arg("--package").arg("members"), @"
     exit_code: 2 (failure)
     ----- stderr -----
     warning: `uv check` is experimental and may change without warning. Pass `--preview-features check-command` to disable this warning.
-    error: Package `missing` not found in workspace
+    error: Package `members` not found in workspace
+
+    hint: Did you mean `--package member`?
     ");
 
     Ok(())

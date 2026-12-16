@@ -310,6 +310,11 @@ impl Error for WorkspaceError {
 impl uv_errors::Hinted for WorkspaceError {
     fn hints(&self) -> uv_errors::Hints<'_> {
         match self.as_ref() {
+            WorkspaceErrorKind::NoSuchMember(_, _, Some(name))
+            | WorkspaceErrorKind::UnknownPackage {
+                suggestion: Some(name),
+                ..
+            } => uv_errors::Hints::from(format!("Did you mean `--package {name}`?")),
             WorkspaceErrorKind::MissingPyprojectToml => {
                 uv_errors::Hints::from("To create a project, run `uv init`.")
             }
@@ -334,7 +339,13 @@ pub enum WorkspaceErrorKind {
     #[error("Nested workspaces are not supported, but workspace member has a `tool.uv.workspace` table: {}", _0.simplified_display())]
     NestedWorkspace(PathBuf),
     #[error("The workspace does not have a member {}: {}", _0, _1.simplified_display())]
-    NoSuchMember(PackageName, PathBuf),
+    NoSuchMember(PackageName, PathBuf, Option<String>),
+    #[error("Package `{name}` not found in {workspace}")]
+    UnknownPackage {
+        name: PackageName,
+        workspace: &'static str,
+        suggestion: Option<String>,
+    },
     #[error("Two workspace members are both named `{name}`: `{}` and `{}`", first.simplified_display(), second.simplified_display())]
     DuplicatePackage {
         name: PackageName,
@@ -1081,6 +1092,21 @@ impl Workspace {
     /// environment and the project environment will be silenced.
     pub fn environment_selection(&self, active: ActiveEnvironment) -> ProjectEnvironmentSelection {
         ProjectEnvironmentSelection::from_install_path(&self.install_path, active)
+    }
+
+    fn suggest_package(&self, name: &PackageName) -> Option<String> {
+        uv_errors::similar_name(name.as_str(), self.packages.keys().map(PackageName::as_str))
+            .map(str::to_string)
+    }
+
+    /// Report a package selection that is absent from this workspace.
+    pub fn unknown_package(&self, name: &PackageName) -> WorkspaceError {
+        WorkspaceErrorKind::UnknownPackage {
+            name: name.clone(),
+            workspace: "workspace",
+            suggestion: self.suggest_package(name),
+        }
+        .into()
     }
 
     /// The members of the workspace.
@@ -2315,8 +2341,9 @@ impl VirtualProject {
             Workspace::with_current_project(workspace.clone(), package.clone())
         else {
             return Err(WorkspaceError::from(WorkspaceErrorKind::NoSuchMember(
-                package,
+                package.clone(),
                 workspace.install_path.clone(),
+                workspace.suggest_package(&package),
             )));
         };
         Ok(Self::Project(project_workspace))
