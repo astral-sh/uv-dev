@@ -4894,10 +4894,6 @@ fn install_copy_long_paths() -> Result<()> {
              + long-paths==1.0.0 (from file://[TEMP_DIR]/long_paths-1.0.0-py3-none-any.whl)
             ");
             assert_eq!(context.read(&destination), "data");
-
-            context.pip_uninstall().arg("long-paths").assert().success();
-            assert!(!destination.try_exists()?);
-            assert!(!context.site_packages().join("long_paths").try_exists()?);
         }
         Ok::<(), anyhow::Error>(())
     }?;

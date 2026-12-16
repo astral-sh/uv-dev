@@ -709,6 +709,36 @@ fn uninstall_record_resolved_parent_cleanup() -> Result<()> {
     Ok(())
 }
 
+/// The parent exceeds `MAX_PATH` on Windows even when `site-packages` is short.
+#[cfg(feature = "test-python")]
+#[test]
+fn uninstall_record_long_parent() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let site_packages = ChildPath::new(context.site_packages());
+    let component = "x".repeat(90);
+    let module = format!("example/{component}/{component}/{component}/module.py");
+    site_packages.child(&module).touch()?;
+
+    let dist_info = site_packages.child("example-1.0.dist-info");
+    dist_info
+        .child("METADATA")
+        .write_str("Name: example\nVersion: 1.0\n")?;
+    dist_info.child("RECORD").write_str(&formatdoc! {"
+        {module},,
+        example-1.0.dist-info/METADATA,,
+        example-1.0.dist-info/RECORD,,
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_uninstall().arg("example"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Uninstalled 1 package in [TIME]
+     - example==1.0
+    ");
+    assert!(!site_packages.join("example").try_exists()?);
+    Ok(())
+}
+
 /// Another distribution can already have removed the parent of a shared file.
 #[cfg(feature = "test-python")]
 #[test]
