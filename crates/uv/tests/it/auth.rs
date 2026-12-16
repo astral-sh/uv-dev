@@ -1,12 +1,20 @@
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+use std::sync::Arc;
 
 use anyhow::Result;
 use assert_cmd::assert::OutputAssertExt;
 use assert_fs::{fixture::PathChild, prelude::FileWriteStr};
 use insta::allow_duplicates;
-use uv_static::EnvVars;
+use serde_json::json;
+use tokio::net::{TcpListener, TcpStream};
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::rustls::ServerConfig;
+use tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer;
+use wiremock::matchers::{header, method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use uv_static::EnvVars;
 use uv_test::uv_snapshot;
 
 #[tokio::test]
@@ -36,6 +44,103 @@ async fn invalid_cloud_endpoint_urls() {
             ");
         }
     }
+}
+
+/// The package host allows insecure connections, but its credential exchange must still
+/// verify the token endpoint with the CA configured for uv.
+#[tokio::test]
+async fn cloud_credentials_use_configured_ca() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let storage = MockServer::start().await;
+    Mock::given(path("/requirements.txt"))
+        .and(header("authorization", "Bearer test-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("# Empty requirements"))
+        .expect(1)
+        .mount(&storage)
+        .await;
+    Mock::given(path("/requirements.txt"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&storage)
+        .await;
+
+    // Terminate TLS in front of the mock token endpoint with a private certificate.
+    let token_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "test-token", "token_type": "Bearer", "expires_in": 3600
+        })))
+        .expect(1)
+        .mount(&token_server)
+        .await;
+    let certificate = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()])?;
+    context
+        .temp_dir
+        .child("ca.pem")
+        .write_str(&certificate.cert.pem())?;
+    let config = ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![certificate.cert.der().clone()],
+            PrivatePkcs8KeyDer::from(certificate.signing_key.serialize_der()).into(),
+        )?;
+    let acceptor = TlsAcceptor::from(Arc::new(config));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let token_url = format!("https://{}/token", listener.local_addr()?);
+    let upstream = *token_server.address();
+    let proxy = tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            if let Ok(mut stream) = acceptor.accept(socket).await {
+                let mut backend = TcpStream::connect(upstream).await?;
+                tokio::io::copy_bidirectional(&mut stream, &mut backend).await?;
+            }
+        }
+        std::io::Result::Ok(())
+    });
+
+    let subject = context.temp_dir.child("subject");
+    subject.write_str("test-subject")?;
+    let credentials = context.temp_dir.child("credentials.json");
+    credentials.write_str(
+        &json!({
+            "type": "external_account",
+            "audience": "test-audience",
+            "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+            "token_url": token_url,
+            "credential_source": {"file": subject.path(), "format": {"type": "text"}}
+        })
+        .to_string(),
+    )?;
+
+    let mut compile = context.pip_compile();
+    compile
+        .arg("--no-index")
+        .arg("--no-header")
+        .arg("--allow-insecure-host")
+        .arg(storage.address().to_string())
+        .arg(format!("{}/requirements.txt", storage.uri()))
+        .env(EnvVars::UV_PREVIEW_FEATURES, "gcs-endpoint")
+        .env(EnvVars::UV_GCS_ENDPOINT_URL, storage.uri())
+        .env("GOOGLE_APPLICATION_CREDENTIALS", credentials.path())
+        // Keep the metadata fallback local if token acquisition fails.
+        .env("GCE_METADATA_HOST", storage.address().to_string())
+        .env(EnvVars::NO_PROXY, "127.0.0.1")
+        .env_remove(EnvVars::SSL_CERT_FILE)
+        .env_remove(EnvVars::SSL_CERT_DIR);
+
+    tokio::task::spawn_blocking(move || {
+        uv_snapshot!(context.filters(), &mut compile, @"
+        exit_code: 2 (failure)
+        ----- stderr -----
+        error: Error while accessing remote requirements file: http://[LOCALHOST]/requirements.txt
+          cause: failed to load signing credential
+        ");
+
+        compile.arg("--cert").arg("ca.pem").assert().success();
+    })
+    .await?;
+    proxy.abort();
+    Ok(())
 }
 
 #[tokio::test]

@@ -262,6 +262,9 @@ reqsign = { version = "0.20.0", features = [
   "google",
   "default-context",
 ], default-features = false }
+reqsign-command-execute-tokio = "3.0.7"
+reqsign-file-read-tokio = "3.0.7"
+reqsign-http-send-reqwest = "4.0.7"
 reqwest = { version = "0.13.1", default-features = false, features = [
   "json",
   "gzip",

@@ -507,12 +507,12 @@ impl<'a> BaseClientBuilder<'a> {
 
         // Wrap in any relevant middleware and handle connectivity.
         let client = RedirectClientWithMiddleware {
-            client: self.apply_middleware(raw_client.clone()),
+            client: self.apply_middleware(raw_client.clone(), &raw_client),
             redirect_policy: self.redirect_policy,
             cross_origin_credentials_policy: self.cross_origin_credential_policy,
         };
         let dangerous_client = RedirectClientWithMiddleware {
-            client: self.apply_middleware(raw_dangerous_client.clone()),
+            client: self.apply_middleware(raw_dangerous_client.clone(), &raw_client),
             redirect_policy: self.redirect_policy,
             cross_origin_credentials_policy: self.cross_origin_credential_policy,
         };
@@ -538,12 +538,13 @@ impl<'a> BaseClientBuilder<'a> {
     pub(crate) fn wrap_existing(&self, existing: &BaseClient) -> BaseClient {
         // Wrap in any relevant middleware and handle connectivity.
         let client = RedirectClientWithMiddleware {
-            client: self.apply_middleware(existing.raw_client.clone()),
+            client: self.apply_middleware(existing.raw_client.clone(), &existing.raw_client),
             redirect_policy: self.redirect_policy,
             cross_origin_credentials_policy: self.cross_origin_credential_policy,
         };
         let dangerous_client = RedirectClientWithMiddleware {
-            client: self.apply_middleware(existing.raw_dangerous_client.clone()),
+            client: self
+                .apply_middleware(existing.raw_dangerous_client.clone(), &existing.raw_client),
             redirect_policy: self.redirect_policy,
             cross_origin_credentials_policy: self.cross_origin_credential_policy,
         };
@@ -708,7 +709,7 @@ impl<'a> BaseClientBuilder<'a> {
         client_builder.build().map_err(Into::into)
     }
 
-    fn apply_middleware(&self, client: Client) -> ClientWithMiddleware {
+    fn apply_middleware(&self, client: Client, secure_client: &Client) -> ClientWithMiddleware {
         match self.connectivity {
             Connectivity::Online => {
                 let mut client = reqwest_middleware::ClientBuilder::new(client);
@@ -731,23 +732,20 @@ impl<'a> BaseClientBuilder<'a> {
 
                 // Initialize the authentication middleware to set headers.
                 match self.auth_integration {
-                    AuthIntegration::Default => {
+                    AuthIntegration::Default | AuthIntegration::OnlyAuthenticated => {
+                        // Even when the package host allows insecure connections, use the secure
+                        // client to verify the endpoints that issue cloud credentials.
                         let auth_middleware = AuthMiddleware::new()
-                            .with_cache_arc(self.credentials_cache.clone())
-                            .with_indexes(self.indexes.clone())
-                            .with_keyring(self.keyring.to_provider())
-                            .with_credentials_prompt(self.credentials_prompt.clone())
-                            .with_preview(self.preview);
-                        client = client.with(auth_middleware);
-                    }
-                    AuthIntegration::OnlyAuthenticated => {
-                        let auth_middleware = AuthMiddleware::new()
+                            .with_cloud_client(secure_client.clone())
                             .with_cache_arc(self.credentials_cache.clone())
                             .with_indexes(self.indexes.clone())
                             .with_keyring(self.keyring.to_provider())
                             .with_credentials_prompt(self.credentials_prompt.clone())
                             .with_preview(self.preview)
-                            .with_only_authenticated(true);
+                            .with_only_authenticated(matches!(
+                                self.auth_integration,
+                                AuthIntegration::OnlyAuthenticated
+                            ));
                         client = client.with(auth_middleware);
                     }
                     AuthIntegration::NoAuthMiddleware => {
