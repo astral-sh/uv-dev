@@ -18,7 +18,7 @@ use uv_distribution::LoweredExtraBuildDependencies;
 use uv_distribution_types::{ExtraBuildRequires, Index, Name, Requirement, RequirementSource};
 use uv_errors::{Hinted, Hints};
 use uv_fs::{CWD, Simplified};
-use uv_installer::{InstallationStrategy, Planner, SitePackages};
+use uv_installer::{InstallationStrategy, Planner, RequestedPackages, SitePackages};
 use uv_normalize::PackageName;
 use uv_pep440::{Operator, Version};
 use uv_preview::{Preview, PreviewFeature};
@@ -36,10 +36,11 @@ use uv_workspace::WorkspaceCache;
 use crate::common::{ToolLock, remove_entrypoints, tool_environment_spec};
 use uv_command_support::{ExitStatus, Printer, UvError, conjunction};
 use uv_environment_operations::{
-    EnvironmentResolution, EnvironmentUpdate, resolve_environment, sync_environment,
-    update_environment,
+    EnvironmentError, EnvironmentResolution, EnvironmentUpdate, resolve_environment,
+    sync_environment, update_environment,
 };
 use uv_install_operations::loggers::{DefaultInstallLogger, UpgradeInstallLogger};
+use uv_install_operations::update_requested;
 use uv_python_discovery::PythonDownloadReporter;
 use uv_resolve_operations::loggers::SummaryResolveLogger;
 use uv_resolve_operations::resolution_tags;
@@ -458,7 +459,8 @@ async fn upgrade_tool(
                 python_platform,
                 environment.environment().interpreter(),
             )?;
-            let plan = Planner::new(&resolution).build(
+            let requested = RequestedPackages::from_resolution(&resolution, installer_metadata);
+            let plan = Planner::new(&resolution, Modifications::Exact, &requested).build(
                 site_packages,
                 InstallationStrategy::Permissive,
                 &settings.reinstall,
@@ -474,19 +476,20 @@ async fn upgrade_tool(
                 &tags,
                 settings.resolver.variants_target.as_ref(),
             )?;
-            let plan_is_empty = plan.is_empty();
-            let changes_tool = plan.cached.iter().any(|dist| dist.name() == name)
-                || plan.remote.iter().any(|dist| dist.name() == name)
-                || plan.reinstalls.iter().any(|dist| dist.name() == name)
-                || plan.extraneous.iter().any(|dist| dist.name() == name);
-            let outcome = if plan_is_empty {
+            let packages = &plan.packages;
+            let changes_tool = packages.cached.iter().any(|dist| dist.name() == name)
+                || packages.remote.iter().any(|dist| dist.name() == name)
+                || packages.reinstalls.iter().any(|dist| dist.name() == name)
+                || packages.extraneous.iter().any(|dist| dist.name() == name);
+            let outcome = if packages.is_empty() {
                 UpgradeOutcome::NoOp
             } else if changes_tool {
                 UpgradeOutcome::UpgradeTool
             } else {
                 UpgradeOutcome::UpgradeDependencies
             };
-            let environment = if plan_is_empty && !settings.compile_bytecode {
+            let environment = if packages.is_empty() && !settings.compile_bytecode {
+                update_requested(&plan.requested_updates).map_err(EnvironmentError::from)?;
                 environment.into_environment()
             } else {
                 sync_environment(
@@ -577,7 +580,7 @@ async fn upgrade_tool(
 
         let outcome = if changelog.includes(name) {
             UpgradeOutcome::UpgradeTool
-        } else if changelog.is_empty() {
+        } else if !changelog.has_package_changes() {
             UpgradeOutcome::NoOp
         } else {
             UpgradeOutcome::UpgradeDependencies

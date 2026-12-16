@@ -5,6 +5,7 @@ use uv_distribution_types::RequirementScope;
 use uv_python_discovery::PythonDownloadReporter;
 
 use anyhow::{Result, bail};
+use itertools::Itertools;
 use owo_colors::OwoColorize;
 use tracing::{debug, trace};
 
@@ -20,7 +21,10 @@ use uv_distribution_types::{
     ExtraBuildRequires, IndexCapabilities, NameRequirementSpecification, Requirement,
     RequirementSource, UnresolvedRequirementSpecification,
 };
-use uv_installer::{BuildSettings, InstallationStrategy, Planner, SatisfiesResult, SitePackages};
+use uv_installer::{
+    BuildSettings, InstallationStrategy, Planner, RequestedPackages, RequestedUpdate,
+    SatisfiesResult, SitePackages,
+};
 use uv_normalize::PackageName;
 use uv_pep440::{VersionSpecifier, VersionSpecifiers};
 use uv_pep508::MarkerTree;
@@ -53,6 +57,7 @@ use uv_environment_operations::{
     sync_environment, update_environment,
 };
 use uv_install_operations::loggers::DefaultInstallLogger;
+use uv_install_operations::update_requested;
 use uv_resolve_operations as operations;
 use uv_resolve_operations::latest::LatestClient;
 use uv_resolve_operations::loggers::{DefaultResolveLogger, SummaryResolveLogger};
@@ -634,31 +639,47 @@ pub async fn install(
 
                 // Check if the installed packages meet the requirements.
                 let site_packages = SitePackages::from_environment(environment.environment())?;
+                let modifiers = DependencyModifiers::new(
+                    Overrides::from_requirements(receipt_overrides.clone()),
+                    Excludes::from_entries(receipt_excludes.iter().cloned()),
+                );
                 // This fast path only validates the explicitly requested requirements. It can miss
                 // editable-mode drift for implicit workspace members.
-                let already_installed = matches!(
-                    site_packages.satisfies_requirements(
-                        requirements.iter(),
-                        receipt_constraints.iter().chain(latest.iter()),
-                        &DependencyModifiers::new(
-                            Overrides::from_requirements(receipt_overrides.clone()),
-                            Excludes::from_entries(receipt_excludes.iter().cloned()),
-                        ),
-                        dependency_metadata,
-                        DependencyMode::Transitive,
-                        InstallationStrategy::Permissive,
-                        &markers,
-                        &tags,
-                        Some(BuildSettings {
-                            config_settings: config_setting,
-                            config_settings_package,
-                            extra_build_requires: &extra_build_requires,
-                            extra_build_variables,
-                        }),
-                    ),
-                    Ok(SatisfiesResult::Fresh { .. })
-                );
-                if already_installed {
+                if let Ok(SatisfiesResult::Fresh {
+                    direct_requirements,
+                    recursive_requirements,
+                }) = site_packages.satisfies_requirements(
+                    requirements.iter(),
+                    receipt_constraints.iter().chain(latest.iter()),
+                    &modifiers,
+                    dependency_metadata,
+                    DependencyMode::Transitive,
+                    InstallationStrategy::Permissive,
+                    &markers,
+                    &tags,
+                    Some(BuildSettings {
+                        config_settings: config_setting,
+                        config_settings_package,
+                        extra_build_requires: &extra_build_requires,
+                        extra_build_variables,
+                    }),
+                ) {
+                    // A matching receipt can still have stale markers. Limit repairs to the
+                    // requirements we verified, since unrelated packages may also be installed.
+                    if installer_metadata {
+                        let requested = RequestedPackages::Direct(direct_requirements);
+                        let mut updates = Vec::new();
+                        for name in recursive_requirements.iter().map(|req| &req.name).unique() {
+                            for dist in site_packages.get_packages(name) {
+                                updates.extend(RequestedUpdate::for_dist(
+                                    dist,
+                                    requested.metadata_for(name),
+                                )?);
+                            }
+                        }
+                        update_requested(&updates)?;
+                    }
+
                     // Then we're done! Though we might need to update the receipt.
                     if *tool_receipt.options() != options {
                         installed_tools.add_tool_receipt(
@@ -791,7 +812,8 @@ pub async fn install(
             let tags = resolution_tags(None, python_platform.as_ref(), environment.interpreter())?;
             let hash_strategy =
                 HashStrategy::from_resolution(&resolution, HashCheckingMode::Verify)?;
-            let plan = Planner::new(&resolution).build(
+            let requested = RequestedPackages::from_resolution(&resolution, installer_metadata);
+            let plan = Planner::new(&resolution, Modifications::Exact, &requested).build(
                 site_packages,
                 InstallationStrategy::Permissive,
                 &settings.reinstall,
@@ -807,8 +829,11 @@ pub async fn install(
                 &tags,
                 settings.resolver.variants_target.as_ref(),
             )?;
-            if plan.is_empty()
-                && !settings.compile_bytecode
+            let needs_sync = !plan.packages.is_empty() || settings.compile_bytecode;
+            if !needs_sync {
+                update_requested(&plan.requested_updates)?;
+            }
+            if !needs_sync
                 && !request.is_latest()
                 && settings.reinstall.is_none()
                 && settings.resolver.upgrade.is_none()
@@ -842,9 +867,7 @@ pub async fn install(
                 )?;
                 return Ok(ExitStatus::Success);
             }
-            let environment = if plan.is_empty() && !settings.compile_bytecode {
-                environment
-            } else {
+            let environment = if needs_sync {
                 sync_environment(
                     environment,
                     &resolution,
@@ -862,6 +885,8 @@ pub async fn install(
                     preview,
                 )
                 .await?
+            } else {
+                environment
             };
             (environment, Some(tool_lock))
         } else {

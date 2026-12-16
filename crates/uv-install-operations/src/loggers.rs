@@ -175,12 +175,7 @@ impl InstallLogger for DefaultInstallLogger {
         )
     }
 
-    fn on_complete(
-        &self,
-        changelog: &Changelog,
-        printer: Printer,
-        _dry_run: DryRun,
-    ) -> fmt::Result {
+    fn on_complete(&self, changelog: &Changelog, printer: Printer, dry_run: DryRun) -> fmt::Result {
         for event in changelog
             .uninstalled
             .iter()
@@ -238,6 +233,9 @@ impl InstallLogger for DefaultInstallLogger {
                     )?;
                 }
             }
+        }
+        if dry_run.enabled() && !changelog.requested_updates.is_empty() {
+            writeln!(printer.stderr(), "Would update installer metadata")?;
         }
         Ok(())
     }

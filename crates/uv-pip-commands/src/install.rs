@@ -22,7 +22,7 @@ use uv_distribution_types::{
 };
 use uv_fs::Simplified;
 use uv_install_wheel::LinkMode;
-use uv_installer::{InstallationStrategy, SatisfiesResult, SitePackages};
+use uv_installer::{InstallationStrategy, RequestedUpdate, SatisfiesResult, SitePackages};
 use uv_normalize::{DefaultExtras, DefaultGroups};
 use uv_pep440::Version;
 use uv_preview::{Preview, PreviewFeature};
@@ -51,9 +51,8 @@ use crate::pylock::{read_pylock_toml, resolve_pylock_toml};
 use crate::reporters::report_target_environment;
 use crate::resolve_build_hash_checking;
 use uv_command_support::{ExitStatus, Printer, UvError};
-use uv_install_operations::Changelog;
 use uv_install_operations::editable::apply_editable_mode;
-use uv_install_operations::loggers::{DefaultInstallLogger, InstallLogger};
+use uv_install_operations::loggers::DefaultInstallLogger;
 use uv_python_discovery::PythonDownloadReporter;
 use uv_python_discovery::report_interpreter;
 use uv_resolve_operations::loggers::DefaultResolveLogger;
@@ -317,8 +316,8 @@ pub async fn pip_install(
         interpreter,
     )?;
 
-    // With sufficient modifications, installation only needs installed distributions selected by
-    // the resolution. A `pylock.toml` resolution never consults the environment, while reinstalling
+    // An additive install only needs installed distributions selected by the resolution.
+    // A `pylock.toml` resolution never consults the environment, while reinstalling
     // every package excludes all installed distributions from candidate selection, including for
     // transitive dependencies. Delay the environment scan in either case, then restrict it to the
     // resolved package names.
@@ -358,8 +357,8 @@ pub async fn pip_install(
             &extra_build_requires,
             extra_build_variables,
         )? {
-            // If the requirements are already satisfied, we're done.
             SatisfiesResult::Fresh {
+                direct_requirements,
                 recursive_requirements,
             } => {
                 if enabled!(Level::DEBUG) {
@@ -371,7 +370,27 @@ pub async fn pip_install(
                         debug!("Requirement satisfied: {requirement}");
                     }
                 }
-                DefaultInstallLogger.on_check(requirements.len(), start, printer, dry_run)?;
+
+                let updates = RequestedUpdate::for_direct_requirements(
+                    site_packages,
+                    direct_requirements,
+                    installer_metadata,
+                )?;
+                let changelog = match uv_install_operations::finish_satisfied(
+                    requirements.len(),
+                    start,
+                    updates,
+                    &DefaultInstallLogger,
+                    dry_run,
+                    printer,
+                ) {
+                    Ok(changelog) => changelog,
+                    Err(uv_install_operations::Error::OutdatedEnvironment(changelog)) => {
+                        write_install_report(&changelog, dry_run, output_format, printer)?;
+                        return Ok(ExitStatus::Failure);
+                    }
+                    Err(err) => return Err(UvError::from(err).into()),
+                };
 
                 if strict && !dry_run.enabled() {
                     uv_install_operations::diagnose_site_packages(
@@ -386,7 +405,7 @@ pub async fn pip_install(
                     )?;
                 }
 
-                write_install_report(&Changelog::default(), dry_run, output_format, printer)?;
+                write_install_report(&changelog, dry_run, output_format, printer)?;
                 return Ok(ExitStatus::Success);
             }
             SatisfiesResult::Unsatisfied(requirement) => {

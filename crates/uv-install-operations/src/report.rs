@@ -40,6 +40,20 @@ impl PackageChangesReport {
                 .chain(changelog.reinstalled.iter().map(|dist| {
                     PackageChangeReport::from_dist(dist, PackageChangeAction::Reinstalled)
                 }))
+                .chain(
+                    changelog
+                        .requested_updates
+                        .iter()
+                        .map(|update| PackageChangeReport {
+                            name: update.dist.name().clone(),
+                            version: Some(update.dist.version().clone()),
+                            action: if update.requested {
+                                PackageChangeAction::RequestedMarkerAdded
+                            } else {
+                                PackageChangeAction::RequestedMarkerRemoved
+                            },
+                        }),
+                )
                 .collect();
 
         changes.sort_by(|a, b| {
@@ -81,4 +95,6 @@ enum PackageChangeAction {
     Uninstalled,
     Installed,
     Reinstalled,
+    RequestedMarkerAdded,
+    RequestedMarkerRemoved,
 }

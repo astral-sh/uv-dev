@@ -19,7 +19,7 @@ use uv_cache::Cache;
 use uv_client::RegistryClient;
 use uv_configuration::{
     BuildKind, BuildOptions, Constraints, DependencyModifiers, HashCheckingMode, IndexStrategy,
-    NoSources, Reinstall,
+    Modifications, NoSources, Reinstall,
 };
 use uv_configuration::{BuildOutput, Concurrency};
 use uv_distribution::DistributionDatabase;
@@ -31,7 +31,8 @@ use uv_distribution_types::{
 };
 use uv_git::GitResolver;
 use uv_installer::{
-    InstallationStrategy, Installer, Plan, Planner, Preparer, RequestedPackages, SitePackages,
+    InstallationStrategy, Installer, PackageChanges, Planner, Preparer, RequestedPackages,
+    SitePackages,
 };
 use uv_preview::Preview;
 use uv_pypi_types::Conflicts;
@@ -493,12 +494,18 @@ impl BuildContext for BuildDispatch<'_> {
         // Determine the set of installed packages.
         let site_packages = SitePackages::from_environment(venv)?;
 
-        let Plan {
+        // Build environments are temporary. Only write metadata for newly installed wheels.
+        let PackageChanges {
             cached,
             remote,
             reinstalls,
             extraneous: _,
-        } = Planner::new(resolution).build(
+        } = Planner::new(
+            resolution,
+            Modifications::Sufficient,
+            &RequestedPackages::Disabled,
+        )
+        .build(
             site_packages,
             InstallationStrategy::Permissive,
             &Reinstall::default(),
@@ -513,7 +520,8 @@ impl BuildContext for BuildDispatch<'_> {
             venv,
             tags,
             self.variants_target,
-        )?;
+        )?
+        .packages;
 
         // Nothing to do.
         if remote.is_empty() && cached.is_empty() && reinstalls.is_empty() {
