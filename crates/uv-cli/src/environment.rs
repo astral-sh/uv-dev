@@ -15,7 +15,7 @@ use uv_static::{
 
 #[cfg(feature = "self-update")]
 use crate::SelfUpdateArgs;
-use crate::options::{ArgumentError, flag as cli_flag};
+use crate::options::{self, ArgumentError};
 use crate::{
     HashCheckingArgs, IndexArgs, Maybe, PublishArgs, TopLevelArgs, parse_default_index,
     parse_extra_index_url, parse_find_links, parse_index_url, parse_indices, parse_insecure_host,
@@ -119,39 +119,38 @@ pub(crate) fn check_conflict(flag: &str, name: &'static str) -> anyhow::Result<(
     Ok(())
 }
 
-pub(crate) fn flag_pair(
-    cli: Option<bool>,
-    name: &'static str,
+/// Resolve a pair of opposite CLI flags with a shared environment default.
+pub(crate) fn flag_with_env(
+    yes: bool,
+    no: bool,
+    name: &str,
+    variable: &'static str,
     opposite: &str,
 ) -> anyhow::Result<Option<bool>> {
-    if cli == Some(false) {
-        check_conflict(opposite, name)?;
+    if let Some(value) = options::flag(yes, no, name)? {
+        if !value {
+            check_conflict(opposite, variable)?;
+        }
+        return Ok(Some(value));
     }
-    match cli {
-        Some(value) => Ok(Some(value)),
-        None => Ok(parse_boolish_environment_variable(name)?.filter(|value| *value)),
-    }
-}
-
-pub(crate) fn system(system: bool, no_system: bool) -> anyhow::Result<Option<bool>> {
-    flag_pair(
-        cli_flag(system, no_system, "system")?,
-        EnvVars::UV_SYSTEM_PYTHON,
-        "no-system",
-    )
+    Ok(parse_boolish_environment_variable(variable)?.filter(|value| *value))
 }
 
 pub(crate) fn break_system_packages(allow: bool, disallow: bool) -> anyhow::Result<Option<bool>> {
-    flag_pair(
-        cli_flag(allow, disallow, "break-system-packages")?,
+    flag_with_env(
+        allow,
+        disallow,
+        "break-system-packages",
         EnvVars::UV_BREAK_SYSTEM_PACKAGES,
         "no-break-system-packages",
     )
 }
 
 pub(crate) fn compile_bytecode(compile: bool, no_compile: bool) -> anyhow::Result<Option<bool>> {
-    flag_pair(
-        cli_flag(compile, no_compile, "compile-bytecode")?,
+    flag_with_env(
+        compile,
+        no_compile,
+        "compile-bytecode",
         EnvVars::UV_COMPILE_BYTECODE,
         "no-compile-bytecode",
     )
@@ -159,20 +158,20 @@ pub(crate) fn compile_bytecode(compile: bool, no_compile: bool) -> anyhow::Resul
 
 impl HashCheckingArgs {
     pub(crate) fn require_hashes(&self) -> anyhow::Result<Option<bool>> {
-        flag_pair(
-            cli_flag(
-                self.require_hashes,
-                self.no_require_hashes,
-                "require-hashes",
-            )?,
+        flag_with_env(
+            self.require_hashes,
+            self.no_require_hashes,
+            "require-hashes",
             EnvVars::UV_REQUIRE_HASHES,
             "no-require-hashes",
         )
     }
 
     pub(crate) fn verify_hashes(&self) -> anyhow::Result<Option<bool>> {
-        let disabled = flag_pair(
-            cli_flag(self.no_verify_hashes, self.verify_hashes, "verify-hashes")?,
+        let disabled = flag_with_env(
+            self.no_verify_hashes,
+            self.verify_hashes,
+            "verify-hashes",
             EnvVars::UV_NO_VERIFY_HASHES,
             "verify-hashes",
         )?;
