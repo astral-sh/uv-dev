@@ -509,6 +509,8 @@ fn has_lower_bound(
             return true;
         };
 
+        // A lower bound on this package in any requirement is enough to suppress the
+        // warning, including requirements from dependency groups.
         for requirement in modifiers
             .apply(
                 DependencyModifierScope::Package(neighbor_dist.name(), &neighbor_dist.version),
@@ -518,8 +520,8 @@ fn has_lower_bound(
                 DependencyModifierScope::Global,
                 metadata.dependency_groups.values().flatten(),
             ))
-            // Constraints do not create graph edges, so check them too before warning about a
-            // missing lower bound in lowest mode.
+            // Constraints can supply a lower bound without adding an edge to the graph,
+            // so check them separately.
             .chain(constraints.requirements().map(Cow::Borrowed))
         {
             if requirement.name != *package_name {
