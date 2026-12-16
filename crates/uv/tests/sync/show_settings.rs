@@ -2806,7 +2806,7 @@ fn unknown_pyproject_setting() -> anyhow::Result<()> {
             [tool.uv]
             unknown = "field"
             "unknown.field" = true
-            resoluton = "lowest"
+            index_strategy = "first-index"
             cache-dir = "configured-cache"
             package = false
         "#})?;
@@ -2821,8 +2821,8 @@ fn unknown_pyproject_setting() -> anyhow::Result<()> {
     ----- stderr -----
     warning: Ignoring unknown setting `tool.uv.unknown` in `pyproject.toml`
     warning: Ignoring unknown setting `tool.uv."unknown.field"` in `pyproject.toml`
-    warning: Ignoring unknown setting `tool.uv.resoluton` in `pyproject.toml`
-      hint: Did you mean `tool.uv.resolution`?
+    warning: Ignoring unknown setting `tool.uv.index_strategy` in `pyproject.toml`
+      hint: Did you mean `tool.uv.index-strategy`?
     "#);
 
     Ok(())
