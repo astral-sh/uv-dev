@@ -168,8 +168,9 @@ struct FileSnapshot {
 impl FileSnapshot {
     /// Restore the original contents, or remove a file created by the operation.
     fn revert(&self) -> io::Result<()> {
-        // Skip unchanged files because a read-only file could otherwise cause rollback to fail
-        // after a different file was edited.
+        // A multi-file edit can change a writable file and leave a read-only file untouched.
+        // Skip files that already match their snapshots so rollback doesn't try to rewrite
+        // the read-only file.
         if let Ok(contents) = read_file(&self.path)
             && contents == self.contents
         {
