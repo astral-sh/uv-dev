@@ -72,8 +72,8 @@ use crate::{
     PackageExcludeNewerArgs, PublishArgs, PythonDirArgs, RegistryClientArgs, ResolverArgs,
     ResolverInstallerArgs, ToolUpgradeArgs,
     options::{
-        ArgumentError, Flag, FlagSource, IntoPipOptions, check_conflicts, flag, resolve_flag,
-        resolve_flag_pair, resolver_installer_options, resolver_options, upgrade_options,
+        Flag, FlagSource, IntoPipOptions, check_conflicts, flag, resolve_flag, resolve_flag_pair,
+        resolver_installer_options, resolver_options, upgrade_options,
     },
 };
 
@@ -898,8 +898,7 @@ impl RunSettings {
             recursion_depth: environment.run_recursion_depth.value()?.unwrap_or_default(),
             max_recursion_depth: environment
                 .run_max_recursion_depth
-                .resolve(max_recursion_depth)
-                .map_err(ArgumentError::from)?
+                .resolve(max_recursion_depth)?
                 .unwrap_or(Self::DEFAULT_MAX_RECURSION_DEPTH),
             malware_settings,
             #[cfg(unix)]
@@ -962,10 +961,7 @@ impl ToolRunSettings {
             torch_backend,
             generate_shell_completion: _,
         } = args;
-        let torch_backend = environment
-            .torch_backend
-            .resolve(torch_backend)
-            .map_err(ArgumentError::from)?;
+        let torch_backend = environment.torch_backend.resolve(torch_backend)?;
 
         // If `--upgrade` was passed explicitly, warn.
         if installer.upgrade || !installer.upgrade_package.is_empty() {
@@ -1112,10 +1108,7 @@ impl ToolInstallSettings {
             python_platform,
             torch_backend,
         } = args;
-        let torch_backend = environment
-            .torch_backend
-            .resolve(torch_backend)
-            .map_err(ArgumentError::from)?;
+        let torch_backend = environment.torch_backend.resolve(torch_backend)?;
 
         let filesystem_install_mirrors = filesystem
             .as_ref()
@@ -1329,10 +1322,7 @@ impl ToolListSettings {
             show_python,
             outdated: flag(outdated, no_outdated, "outdated")?.unwrap_or(false),
             args: ResolverInstallerOptions {
-                exclude_newer: environment
-                    .exclude_newer
-                    .resolve(exclude_newer)
-                    .map_err(ArgumentError::from)?,
+                exclude_newer: environment.exclude_newer.resolve(exclude_newer)?,
                 exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
                 ..ResolverInstallerOptions::default()
             },
@@ -1574,10 +1564,7 @@ impl PythonInstallSettings {
             default,
             compile_bytecode,
         } = args;
-        let install_dir = environment
-            .python_install_dir
-            .resolve(install_dir)
-            .map_err(ArgumentError::from)?;
+        let install_dir = environment.python_install_dir.resolve(install_dir)?;
 
         Ok(Self {
             install_dir,
@@ -1589,9 +1576,7 @@ impl PythonInstallSettings {
             } else {
                 PythonUpgrade::Disabled
             },
-            bin: environment
-                .python_install_bin
-                .resolve(flag(bin, no_bin, "bin")?)?,
+            bin: environment::flag_with_env(bin, no_bin, "bin", &environment.python_install_bin)?,
             registry: resolve_python_registry(
                 flag(registry, no_registry, "registry")?,
                 environment,
@@ -1649,10 +1634,7 @@ impl PythonUpgradeSettings {
             python_downloads_json_url: _,
             compile_bytecode,
         } = args;
-        let install_dir = environment
-            .python_install_dir
-            .resolve(install_dir)
-            .map_err(ArgumentError::from)?;
+        let install_dir = environment.python_install_dir.resolve(install_dir)?;
 
         Ok(Self {
             install_dir,
@@ -1690,10 +1672,7 @@ impl PythonUninstallSettings {
             targets,
             all,
         } = args;
-        let install_dir = environment
-            .python_install_dir
-            .resolve(install_dir)
-            .map_err(ArgumentError::from)?;
+        let install_dir = environment.python_install_dir.resolve(install_dir)?;
 
         Ok(Self {
             install_dir,
@@ -2979,8 +2958,7 @@ impl FormatSettings {
             version,
             exclude_newer: environment
                 .exclude_newer
-                .resolve(exclude_newer)
-                .map_err(ArgumentError::from)?
+                .resolve(exclude_newer)?
                 .and_then(ExcludeNewerOverride::into_value)
                 .map(|value| value.timestamp()),
             no_project,
@@ -3394,10 +3372,7 @@ impl PipCompileSettings {
             torch_backend,
             compat_args: _,
         } = args;
-        let torch_backend = environment
-            .torch_backend
-            .resolve(torch_backend)
-            .map_err(ArgumentError::from)?;
+        let torch_backend = environment.torch_backend.resolve(torch_backend)?;
 
         let constraints_from_workspace = if let Some(configuration) = &filesystem {
             configuration
@@ -3507,8 +3482,7 @@ impl PipCompileSettings {
                     no_header: flag(no_header, header, "header")?,
                     custom_compile_command: environment
                         .custom_compile_command
-                        .resolve(custom_compile_command)
-                        .map_err(ArgumentError::from)?,
+                        .resolve(custom_compile_command)?,
                     generate_hashes: flag(generate_hashes, no_generate_hashes, "generate-hashes")?,
                     python_version,
                     python_platform,
@@ -3640,10 +3614,7 @@ impl PipSyncSettings {
                     extra,
                     all_extras: flag(all_extras, no_all_extras, "all-extras")?,
                     group: Some(group),
-                    torch_backend: environment
-                        .torch_backend
-                        .resolve(torch_backend)
-                        .map_err(ArgumentError::from)?,
+                    torch_backend: environment.torch_backend.resolve(torch_backend)?,
                     ..installer
                         .into_pip_options(configured_indexes(filesystem.as_ref()), &environment)?
                 }
@@ -3728,10 +3699,7 @@ impl PipInstallSettings {
             compat_args: _,
             check,
         } = args;
-        let torch_backend = environment
-            .torch_backend
-            .resolve(torch_backend)
-            .map_err(ArgumentError::from)?;
+        let torch_backend = environment.torch_backend.resolve(torch_backend)?;
 
         let constraints_from_workspace = if let Some(configuration) = &filesystem {
             configuration
@@ -3893,10 +3861,7 @@ impl PipUninstallSettings {
                     break_system_packages: break_system_packages.resolve(&environment)?,
                     target,
                     prefix,
-                    keyring_provider: environment
-                        .keyring_provider
-                        .resolve(keyring_provider)
-                        .map_err(ArgumentError::from)?,
+                    keyring_provider: environment.keyring_provider.resolve(keyring_provider)?,
                     ..PipOptions::default()
                 },
                 filesystem,
@@ -4367,16 +4332,10 @@ impl VenvSettings {
                     system,
                     index_strategy,
                     keyring_provider,
-                    exclude_newer: environment
-                        .exclude_newer
-                        .resolve(exclude_newer)
-                        .map_err(ArgumentError::from)?,
+                    exclude_newer: environment.exclude_newer.resolve(exclude_newer)?,
                     exclude_newer_package: exclude_newer_package
                         .map(ExcludeNewerPackage::from_iter),
-                    link_mode: environment
-                        .link_mode
-                        .resolve(link_mode)
-                        .map_err(ArgumentError::from)?,
+                    link_mode: environment.link_mode.resolve(link_mode)?,
                     ..index_args.into_pip_options(configured_indexes(filesystem.as_ref()))?
                 },
                 filesystem,

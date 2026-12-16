@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::fmt::Display;
 use std::path::PathBuf;
 
+use anyhow::{Result, bail};
 use clap_lex::OsStrExt;
 use uv_configuration::{BreakSystemPackages, CompileBytecode};
 use uv_normalize::PackageName;
@@ -19,8 +20,6 @@ use crate::{
     PythonInstallCompileBytecodeArgs, RegistryClientArgs, TopLevelArgs, parse_default_index,
     parse_extra_index_url, parse_find_links, parse_index_url, parse_indices, parse_insecure_host,
 };
-
-type Result<T, E = ArgumentError> = std::result::Result<T, E>;
 
 fn delimited<T, E: Display>(
     name: &'static str,
@@ -46,7 +45,7 @@ pub(crate) fn check_conflict(flag: &str, variable: &EnvFlag) -> Result<()> {
     // as present even when its value is false. For compatibility, we check for presence
     // here too. In the future, we may only report conflicts when the flag is enabled.
     if let Some((name, _)) = variable.value_with_name()? {
-        return Err(ArgumentError::Message(format!(
+        bail!(ArgumentError(format!(
             "the argument `--{flag}` cannot be used with `{name}` (environment variable)"
         )));
     }
@@ -231,7 +230,7 @@ fn invalid_url(
     InvalidEnvironmentVariable { name, .. }: InvalidEnvironmentVariable,
 ) -> ArgumentError {
     // Both the input and the URL parser's error can contain credentials.
-    ArgumentError::Message(format!("Failed to parse environment variable `{name}`"))
+    ArgumentError(format!("Failed to parse environment variable `{name}`"))
 }
 
 impl RegistryClientArgs {
@@ -291,12 +290,12 @@ impl PublishArgs {
         // Different credential types and upload destinations are mutually exclusive across
         // all sources. Silently dropping one could send credentials to an unintended host.
         if self.token.is_some() && (self.username.is_some() || self.password.is_some()) {
-            return Err(ArgumentError::Message(
+            bail!(ArgumentError(
                 "A publish token cannot be used with a username or password".to_string(),
             ));
         }
         if self.index.is_some() && (self.publish_url.is_some() || self.check_url.is_some()) {
-            return Err(ArgumentError::Message(
+            bail!(ArgumentError(
                 "A publish index cannot be used with a publish URL or check URL".to_string(),
             ));
         }
