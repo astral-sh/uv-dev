@@ -1,0 +1,35 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 1675,
+        "title": "Use `-NoProfile` for suggested powershell install command",
+        "url": "https://github.com/axodotdev/cargo-dist/issues/1675",
+        "state": "open",
+        "reason": "The installer generator’s open issue tracks adding `-NoProfile` to prevent profile interference. It was filed from the uv discussion about the same install command and explicitly cites profile changes to command aliases."
+      },
+      {
+        "kind": "pull_request",
+        "number": 10299,
+        "title": "README.md: revise powershell install cmd",
+        "url": "https://github.com/astral-sh/uv/pull/10299",
+        "state": "closed",
+        "reason": "This uv PR proposed adding `-NoProfile` to the same PowerShell bootstrap command. Maintainers discussed alias interference and applying the change to the docs. It closed unmerged and led to axodotdev/cargo-dist#1675."
+      },
+      {
+        "kind": "pull_request",
+        "number": 2445,
+        "title": "fix: add NoProfile to PowerShell install commands",
+        "url": "https://github.com/axodotdev/cargo-dist/pull/2445",
+        "state": "closed",
+        "reason": "This PR attempted to resolve axodotdev/cargo-dist#1675 by adding `-NoProfile` to generated install hints and CI commands. It closed unmerged before uv 0.13.16 shipped."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged PRs using the `yt-dlp.exe` and `no such option: -d` output, `Cannot index into a null array`, `install.ps1`, `-NoProfile`, and broader terms for PowerShell profiles, aliases, command shadowing, and the Windows standalone installer. Checked 0.13.16 against 0.13.15 and followed installer fixes, review comments, and cross-references into cargo-dist. GitHub’s text search sometimes returned issue records for PR queries, so PR checks also used all open PR titles, recently updated closed and merged PR titles, and linked PR diffs. Ruled out astral-sh/uv#2246 because its identical error came from ARM64 fallback, astral-sh/uv#16677 because it concerns `uvx` PATH ordering, astral-sh/uv#21602 because it concerns antivirus interference, and astral-sh/uv#11378 and astral-sh/uv#11380 because they concern execution policy."
+  },
+  "type": "duplicate",
+  "type_reason": "The report adds a concrete profile-sensitive installation failure to the same `-NoProfile` change proposed in astral-sh/uv#10299 and tracked in open axodotdev/cargo-dist#1675. A local PowerShell check confirmed that an alias can shadow the installer’s `Download` function and produce the null-array error, while the exact profile entry on the reporter’s machine remains unknown. Both earlier `-NoProfile` PRs closed unmerged, and uv 0.13.15 and 0.13.16 use the same call.",
+  "summary": "axodotdev/cargo-dist#1675 tracks adding `-NoProfile` to the Windows install command. The earlier uv proposal, astral-sh/uv#10299, and the upstream implementation attempt, axodotdev/cargo-dist#2445, both closed unmerged.",
+  "draft_response": "The installer defines a `Download` function. If your PowerShell profile aliases `Download` to `yt-dlp.exe`, PowerShell will run the alias first. That would explain the `-d` error and why the installer then had no download result. `-NoProfile` skips loading the profile.\n\nThe change to add `-NoProfile` to the install command is tracked in axodotdev/cargo-dist#1675. Could you share the name and target of the profile alias or function there so we can confirm what happened?"
+}
