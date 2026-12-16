@@ -466,7 +466,7 @@ async fn trusted_publishing_failure_after_successful_upload() {
 
 #[test]
 fn publish_missing_distributions() {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context_with_versions!(&[]);
     uv_snapshot!(context.filters(), context.publish(), @"
     exit_code: 2 (failure)
     ----- stderr -----
