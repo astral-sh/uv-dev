@@ -334,8 +334,10 @@ impl IntoPipOptions for ResolverArgs {
                     .into_iter()
                     .collect::<PackageConfigSettings>()
             }),
-            no_build_isolation: environment::flag_pair(
-                flag(no_build_isolation, build_isolation, "build-isolation")?,
+            no_build_isolation: environment::flag_with_env(
+                no_build_isolation,
+                build_isolation,
+                "build-isolation",
                 EnvVars::UV_NO_BUILD_ISOLATION,
                 "build-isolation",
             )?,
@@ -406,8 +408,10 @@ impl IntoPipOptions for InstallerArgs {
                     .into_iter()
                     .collect::<PackageConfigSettings>()
             }),
-            no_build_isolation: environment::flag_pair(
-                flag(no_build_isolation, build_isolation, "build-isolation")?,
+            no_build_isolation: environment::flag_with_env(
+                no_build_isolation,
+                build_isolation,
+                "build-isolation",
                 EnvVars::UV_NO_BUILD_ISOLATION,
                 "build-isolation",
             )?,
@@ -682,8 +686,10 @@ pub(crate) fn resolver_options(
                 .collect::<PackageConfigSettings>()
         }),
         build_isolation: BuildIsolation::from_args(
-            environment::flag_pair(
-                flag(no_build_isolation, build_isolation, "build-isolation")?,
+            environment::flag_with_env(
+                no_build_isolation,
+                build_isolation,
+                "build-isolation",
                 EnvVars::UV_NO_BUILD_ISOLATION,
                 "build-isolation",
             )?,
@@ -700,8 +706,10 @@ pub(crate) fn resolver_options(
         exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
         link_mode: environment::value_enum(link_mode, EnvVars::UV_LINK_MODE)?,
         compile_bytecode: None,
-        no_build: environment::flag_pair(
-            flag(no_build, build, "build")?,
+        no_build: environment::flag_with_env(
+            no_build,
+            build,
+            "build",
             EnvVars::UV_NO_BUILD,
             "build",
         )?,
@@ -710,8 +718,10 @@ pub(crate) fn resolver_options(
         } else {
             Some(no_build_package)
         },
-        no_binary: environment::flag_pair(
-            flag(no_binary, binary, "binary")?,
+        no_binary: environment::flag_with_env(
+            no_binary,
+            binary,
+            "binary",
             EnvVars::UV_NO_BINARY,
             "binary",
         )?,
