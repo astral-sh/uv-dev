@@ -77,26 +77,45 @@ impl PreparedRequestedUpdate {
     /// Update the marker and replace `RECORD` after installation succeeds.
     pub fn apply(self) -> Result<(), Error> {
         let marker = self.dist_info.join("REQUESTED");
-        // A locked marker on Windows can prevent removal. Leave RECORD untouched if
-        // either marker operation fails, so uninstall still sees the original entries.
-        if self.requested {
+        // A locked marker on Windows can prevent removal. Change it before replacing
+        // `RECORD` so uninstall can still find the marker if this step fails.
+        let backup = if self.requested {
             fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&marker)?;
+            None
         } else {
-            fs::remove_file(&marker)?;
-        }
+            // Windows can rename a read-only marker but cannot delete the backup.
+            #[cfg(windows)]
+            if fs::symlink_metadata(&marker)?.permissions().readonly() {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Cannot remove a read-only `REQUESTED` file",
+                )
+                .into());
+            }
+
+            // PEP 376 allows a comment in `REQUESTED`. Keep the original file for rollback.
+            let backup = uv_fs::tempfile_in(&self.dist_info)?.into_temp_path();
+            fs::rename(&marker, &backup)?;
+            Some(backup)
+        };
         if let Err(err) = persist_path_with_retry_sync(self.record, self.dist_info.join("RECORD")) {
-            let restore = if self.requested {
-                fs::remove_file(&marker)
+            let restore = if let Some(mut backup) = backup {
+                // Leave the original file available for recovery if the rename also fails.
+                backup.disable_cleanup(true);
+                fs::rename(&backup, &marker)
             } else {
-                uv_fs::write_atomic_sync(&marker, b"")
+                fs::remove_file(&marker)
             };
             if let Err(restore_err) = restore {
                 warn!("Failed to restore `REQUESTED`: {restore_err}");
             }
             return Err(err.into());
+        }
+        if let Some(backup) = backup {
+            backup.close()?;
         }
         Ok(())
     }
@@ -126,6 +145,11 @@ pub(crate) fn remove_requested_entries(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::fs::Permissions;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
     use anyhow::{Context, Result};
     use assert_fs::prelude::*;
     #[cfg(unix)]
@@ -165,7 +189,8 @@ mod tests {
         let contents = if requested {
             "foo-1.dist-info/RECORD,,\n"
         } else {
-            marker.touch()?;
+            marker.write_str("# Explicitly requested\n")?;
+            fs_err::set_permissions(&marker, Permissions::from_mode(0o600))?;
             "foo-1.dist-info/RECORD,,\nfoo-1.dist-info/REQUESTED,,\n"
         };
         record.write_str(contents)?;
@@ -175,7 +200,15 @@ mod tests {
         fs_err::remove_file(&update.record)?;
 
         assert!(update.apply().is_err());
-        assert_eq!(marker.exists(), !requested);
+        if requested {
+            assert!(!marker.exists());
+        } else {
+            assert_eq!(fs_err::read_to_string(&marker)?, "# Explicitly requested\n");
+            assert_eq!(
+                fs_err::metadata(&marker)?.permissions().mode() & 0o777,
+                0o600
+            );
+        }
         assert_eq!(fs_err::read_to_string(&record)?, contents);
 
         Ok(())
