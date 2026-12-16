@@ -212,10 +212,7 @@ impl RequirementsSource {
             }
         }
 
-        let requirement = RequirementsTxtRequirement::parse(name, &*CWD, false)
-            .with_context(|| format!("Failed to parse: `{name}`"))?;
-
-        Ok(Self::Package(requirement))
+        Self::from_package(name)
     }
 
     /// Parse a [`RequirementsSource`] from a user-provided string, assumed to be a `--with`
@@ -262,16 +259,13 @@ impl RequirementsSource {
             }
         }
 
-        let requirement = RequirementsTxtRequirement::parse(name, &*CWD, false)
-            .with_context(|| format!("Failed to parse: `{name}`"))?;
-
-        Ok(Self::Package(requirement))
+        Self::from_package(name)
     }
 
     /// Parse an editable [`RequirementsSource`] (e.g., `uv pip install -e .`).
     pub fn from_editable(name: &str) -> Result<Self> {
         let requirement = RequirementsTxtRequirement::parse(name, &*CWD, true)
-            .with_context(|| format!("Failed to parse: `{name}`"))?;
+            .context("Failed to parse requirement")?;
 
         Ok(Self::Editable(requirement))
     }
@@ -279,7 +273,7 @@ impl RequirementsSource {
     /// Parse a package [`RequirementsSource`] (e.g., `uv pip install ruff`).
     pub fn from_package(name: &str) -> Result<Self> {
         let requirement = RequirementsTxtRequirement::parse(name, &*CWD, false)
-            .with_context(|| format!("Failed to parse: `{name}`"))?;
+            .context("Failed to parse requirement")?;
 
         Ok(Self::Package(requirement))
     }

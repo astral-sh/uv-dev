@@ -408,7 +408,23 @@ impl FromStr for Pep723Metadata {
     /// Parse `Pep723Metadata` from a raw TOML string.
     #[instrument(name = "toml::from_str PEP 723 metadata", skip_all)]
     fn from_str(raw: &str) -> Result<Self, Self::Err> {
-        let metadata = toml::from_str(raw)?;
+        let document = toml::de::DeTable::parse(raw)?;
+        let dependencies = document
+            .get_ref()
+            .get("dependencies")
+            .map(toml::Spanned::span);
+        let metadata =
+            Self::deserialize(toml::Deserializer::from(document)).map_err(|mut err| {
+                // A single line can contain credentials for another dependency. Let TOML
+                // report the field path without the source line for dependency errors.
+                if !dependencies
+                    .zip(err.span())
+                    .is_some_and(|(deps, span)| deps.contains(&span.start))
+                {
+                    err.set_input(Some(raw));
+                }
+                err
+            })?;
         Ok(Self {
             raw: raw.to_string(),
             ..metadata

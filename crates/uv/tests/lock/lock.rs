@@ -36829,7 +36829,7 @@ fn lock_group_invalid_entry_package() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Project `project` has malformed dependency groups
-      cause: Failed to parse entry in group `foo`: `invalid!`
+      cause: Failed to parse entry in group `foo`
       cause: no such comparison operator "!", must be one of ~= == != <= >= < > ===
              invalid!
                     ^
@@ -36839,11 +36839,42 @@ fn lock_group_invalid_entry_package() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Project `project` has malformed dependency groups
-      cause: Failed to parse entry in group `foo`: `invalid!`
+      cause: Failed to parse entry in group `foo`
       cause: no such comparison operator "!", must be one of ~= == != <= >= < > ===
              invalid!
                     ^
     "#);
+
+    Ok(())
+}
+
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_group_marker_depth_redacts_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let marker = format!("{}python_version > '3'{}", "(".repeat(33), ")".repeat(33));
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [dependency-groups]
+        foo = ["demo @ https://user:secret@example.org/demo.whl ; {marker}"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Project `project` has malformed dependency groups
+      cause: Failed to parse entry in group `foo`
+      cause: Exceeded maximum marker nesting depth of 32
+             (((((((((((((((((((((((((((((((((python_version > '3')))))))))))))))))))))))))))))))))
+                                             ^
+    ");
 
     Ok(())
 }

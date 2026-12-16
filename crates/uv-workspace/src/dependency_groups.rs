@@ -144,7 +144,6 @@ impl FlatDependencyGroups {
                             Err(err) => {
                                 return Err(DependencyGroupErrorInner::GroupParseError(
                                     name.clone(),
-                                    requirement.clone(),
                                     Box::new(err),
                                 ));
                             }
@@ -277,12 +276,8 @@ pub struct DependencyGroupError {
 
 #[derive(Debug, Error)]
 enum DependencyGroupErrorInner {
-    #[error("Failed to parse entry in group `{0}`: `{1}`")]
-    GroupParseError(
-        GroupName,
-        String,
-        #[source] Box<Pep508Error<VerbatimParsedUrl>>,
-    ),
+    #[error("Failed to parse entry in group `{0}`")]
+    GroupParseError(GroupName, #[source] Box<Pep508Error<VerbatimParsedUrl>>),
     #[error("Failed to find group `{0}` included by `{1}`")]
     GroupNotFound(GroupName, GroupName),
     #[error(
