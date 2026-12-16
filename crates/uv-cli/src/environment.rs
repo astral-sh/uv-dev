@@ -69,13 +69,29 @@ pub(crate) fn package_flag(
     Ok(value)
 }
 
-pub(crate) fn system(
-    system: bool,
-    no_system: bool,
-    environment: &EnvironmentOptions,
-) -> Result<Option<bool>> {
-    let explicit = cli_flag(system, no_system, "system")?;
-    Ok(environment.system_python.resolve(explicit)?)
+/// The `--system` and `--no-system` flags, which have command-specific help and conflicts.
+pub(crate) struct SystemPythonArgs {
+    pub(crate) system: bool,
+    pub(crate) no_system: bool,
+}
+
+impl SystemPythonArgs {
+    /// Resolve the command-line flags and `UV_SYSTEM_PYTHON` before applying workspace settings.
+    pub(crate) fn resolve(self, environment: &EnvironmentOptions) -> Result<SystemPython> {
+        let explicit = cli_flag(self.system, self.no_system, "system")?;
+        Ok(SystemPython(environment.system_python.resolve(explicit)?))
+    }
+}
+
+/// Whether to restrict Python discovery to system interpreters.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SystemPython(Option<bool>);
+
+impl SystemPython {
+    /// Return `None` if neither the command line nor the environment specifies a value.
+    pub(crate) fn is_enabled(self) -> Option<bool> {
+        self.0
+    }
 }
 
 pub(crate) fn break_system_packages(
