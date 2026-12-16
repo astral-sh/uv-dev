@@ -147,7 +147,7 @@ impl RequiresDist {
             let mut requirements = Vec::new();
             for requirement in flat_group.requirements {
                 if sources.no_sources.for_package(&requirement.name) {
-                    requirements.push(sources.git_lfs.direct_requirement(requirement));
+                    requirements.push(sources.git_lfs.direct_requirement(requirement)?);
                     continue;
                 }
 
@@ -191,7 +191,7 @@ impl RequiresDist {
         let mut requires_dist = Vec::new();
         for requirement in Box::into_iter(metadata.requires_dist) {
             if sources.no_sources.for_package(&requirement.name) {
-                requires_dist.push(sources.git_lfs.direct_requirement(requirement));
+                requires_dist.push(sources.git_lfs.direct_requirement(requirement)?);
                 continue;
             }
 

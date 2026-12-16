@@ -2449,7 +2449,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                             ArchiveMetadata::from_metadata23(
                                                 metadata,
                                                 &self.sources,
-                                            ),
+                                            )?,
                                         ),
                                     }));
                                 }
@@ -2472,7 +2472,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 return Ok(Some(Response::Dist {
                                     dist,
                                     metadata: MetadataResponse::Found(
-                                        ArchiveMetadata::from_metadata23(metadata, &self.sources),
+                                        ArchiveMetadata::from_metadata23(metadata, &self.sources)?,
                                     ),
                                 }));
                             }
@@ -2586,7 +2586,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                             debug!("Found registry-provided metadata for: {dist}");
 
                             let metadata = MetadataResponse::Found(
-                                ArchiveMetadata::from_metadata23(metadata, &self.sources),
+                                ArchiveMetadata::from_metadata23(metadata, &self.sources)?,
                             );
 
                             let dist = dist.to_owned();

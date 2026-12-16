@@ -1705,6 +1705,8 @@ impl<'de> Deserialize<'de> for Source {
 
 #[derive(Error, Debug)]
 pub enum SourceError {
+    #[error(transparent)]
+    GitLfs(#[from] uv_configuration::GitLfsError),
     #[error("Failed to resolve Git reference: `{0}`")]
     UnresolvedReference(String),
     #[error("Workspace dependency `{0}` must refer to local directory, not a Git repository")]
@@ -1801,7 +1803,7 @@ impl Source {
                             rev,
                             tag,
                             branch,
-                            lfs: lfs.resolve(None).then_some(true),
+                            lfs: lfs.resolve(None)?.then_some(true),
                             marker: *marker,
                             path: path.clone(),
                             extra: extra.clone(),

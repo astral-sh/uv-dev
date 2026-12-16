@@ -786,7 +786,8 @@ async fn get_or_create_environment(
             ..
         } => {
             let mut spec = RequirementsSpecification::parse_package(requirement)?;
-            lfs.apply_unresolved(&mut spec.requirement);
+            lfs.apply_unresolved(&mut spec.requirement)
+                .map_err(anyhow::Error::from)?;
             Some(spec)
         }
         _ => None,
@@ -1045,7 +1046,7 @@ async fn get_or_create_environment(
         client_builder,
     )
     .await?
-    .with_git_lfs(&settings.resolver.sources.git_lfs, Some(&lfs));
+    .with_git_lfs(&settings.resolver.sources.git_lfs, Some(&lfs), None)?;
     let exclusions = Excludes::from_entries(spec.excludes.iter().cloned());
 
     // Resolve the `--from` and `--with` requirements.
@@ -1146,7 +1147,7 @@ async fn get_or_create_environment(
                     let extra_build_requires = LoweredExtraBuildDependencies::from_non_lowered(
                         extra_build_dependencies.clone(),
                         &settings.resolver.sources,
-                    )
+                    )?
                     .into_inner();
 
                     // Determine the markers and tags to use for the resolution.

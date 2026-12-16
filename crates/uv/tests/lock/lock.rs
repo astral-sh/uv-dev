@@ -41062,6 +41062,55 @@ fn lock_script() -> Result<()> {
     Ok(())
 }
 
+/// A lockfile pinned to a Git commit can be checked without fetching the repository.
+/// The requested Git LFS mode still participates in the comparison.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_script_invalid_git_lfs_environment() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let script = context.temp_dir.child("script.py");
+    script.write_str(indoc! {r#"
+        # /// script
+        # requires-python = ">=3.12"
+        # dependencies = ["sample @ git+https://example.org/sample.git@0123456789abcdef0123456789abcdef01234567"]
+        # ///
+    "#})?;
+    let lockfile = context.temp_dir.child("script.py.lock");
+    lockfile.write_str(indoc! {r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+
+        [options]
+        exclude-newer = "2024-03-25T00:00:00Z"
+
+        [manifest]
+        requirements = [{ name = "sample", git = "https://example.org/sample.git?rev=0123456789abcdef0123456789abcdef01234567" }]
+
+        [[package]]
+        name = "sample"
+        version = "1.0"
+        source = { git = "https://example.org/sample.git?rev=0123456789abcdef0123456789abcdef01234567#0123456789abcdef0123456789abcdef01234567" }
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock().args(["--script", "script.py", "--locked", "--offline"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--script", "script.py", "--locked", "--offline"])
+        .env(EnvVars::UV_GIT_LFS, "treu"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse entry: `sample`
+      cause: Failed to parse environment variable `UV_GIT_LFS` with invalid value `treu`: expected a boolish value
+    ");
+
+    Ok(())
+}
+
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_script_index_config_file_hint() -> Result<()> {

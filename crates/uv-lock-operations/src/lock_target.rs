@@ -508,7 +508,7 @@ impl<'lock> LockTarget<'lock> {
                 let mut lowered = Vec::new();
                 for requirement in requirements {
                     if sources.no_sources.for_package(&requirement.name) {
-                        lowered.push(sources.git_lfs.direct_requirement(requirement));
+                        lowered.push(sources.git_lfs.direct_requirement(requirement)?);
                         continue;
                     }
 

@@ -137,16 +137,18 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
         &self,
         name: &PackageName,
         version: Option<&Version>,
-    ) -> Option<Metadata> {
+    ) -> Result<Option<Metadata>, Error> {
         if let Some(recorder) = &self.recorder {
             recorder.dependency_metadata(name);
         }
-        self.build_context
+        Ok(self
+            .build_context
             .dependency_metadata()
             .get(name, version)
             .map(|metadata| {
                 Metadata::from_dependency_metadata(metadata, self.build_context.sources())
             })
+            .transpose()?)
     }
 
     /// Set the build stack to use for the [`DistributionDatabase`].
@@ -256,7 +258,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
         dist: &InstalledDist,
     ) -> Result<ArchiveMetadata, Error> {
         // If the metadata was provided by the user directly, prefer it.
-        if let Some(metadata) = self.dependency_metadata(dist.name(), Some(dist.version())) {
+        if let Some(metadata) = self.dependency_metadata(dist.name(), Some(dist.version()))? {
             return Ok(metadata.into());
         }
 
@@ -264,10 +266,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             .read_metadata()
             .map_err(|err| Error::ReadInstalled(Box::new(dist.clone()), err))?;
 
-        Ok(ArchiveMetadata::from_metadata23(
-            metadata.clone(),
-            self.build_context.sources(),
-        ))
+        ArchiveMetadata::from_metadata23(metadata.clone(), self.build_context.sources())
     }
 
     /// Retrieve distribution metadata and any hashes requested for resolution.
@@ -713,18 +712,18 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             let wheel = Box::pin(self.get_wheel(dist, hashes.expected, output_hash)).await?;
             // If the metadata was provided by the user directly, prefer it.
             let metadata = if let Some(metadata) =
-                self.dependency_metadata(dist.name(), Some(dist.version()))
+                self.dependency_metadata(dist.name(), Some(dist.version()))?
             {
                 metadata
             } else {
-                Metadata::from_metadata23(wheel.metadata()?, self.build_context.sources())
+                Metadata::from_metadata23(wheel.metadata()?, self.build_context.sources())?
             };
             let hashes = wheel.hashes;
             return Ok(ArchiveMetadata { metadata, hashes });
         }
 
         // If the metadata was provided by the user directly, prefer it.
-        if let Some(metadata) = self.dependency_metadata(dist.name(), Some(dist.version())) {
+        if let Some(metadata) = self.dependency_metadata(dist.name(), Some(dist.version()))? {
             return Ok(metadata.into());
         }
 
@@ -744,10 +743,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
 
         match result {
             Ok(metadata) => {
-                return Ok(ArchiveMetadata::from_metadata23(
-                    metadata,
-                    self.build_context.sources(),
-                ));
+                return ArchiveMetadata::from_metadata23(metadata, self.build_context.sources());
             }
             Err(err) if err.is_http_streaming_unsupported() => {
                 warn!(
@@ -763,7 +759,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
 
         let wheel = Box::pin(self.get_wheel(dist, hashes.expected, None)).await?;
         Ok(ArchiveMetadata {
-            metadata: Metadata::from_metadata23(wheel.metadata()?, self.build_context.sources()),
+            metadata: Metadata::from_metadata23(wheel.metadata()?, self.build_context.sources())?,
             hashes: wheel.hashes,
         })
     }
@@ -779,7 +775,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
     ) -> Result<ArchiveMetadata, Error> {
         // If the metadata was provided by the user directly, prefer it.
         if let Some(dist) = source.as_dist() {
-            if let Some(metadata) = self.dependency_metadata(dist.name(), dist.version()) {
+            if let Some(metadata) = self.dependency_metadata(dist.name(), dist.version())? {
                 // If we skipped the build, we should still resolve any Git dependencies to precise
                 // commits.
                 self.builder.resolve_revision(source, &self.client).await?;

@@ -5019,6 +5019,29 @@ fn tool_install_at_latest_upgrade() {
     });
 }
 
+#[test]
+fn tool_install_inactive_git_constraint_invalid_lfs() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let constraints = context.temp_dir.child("constraints.txt");
+    constraints.write_str(r#"foo @ git+https://example.org/foo.git ; python_version < "2""#)?;
+
+    uv_snapshot!(context.filters(), context.tool_install()
+        .arg("black")
+        .arg("--lfs")
+        .arg("--constraints")
+        .arg(constraints.path())
+        .env(EnvVars::UV_GIT_LFS, "treu"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_GIT_LFS` with invalid value `treu`: expected a boolish value
+    ");
+    context
+        .temp_dir
+        .child("tools/black")
+        .assert(predicate::path::missing());
+    Ok(())
+}
+
 /// Install a tool with `--constraints`.
 #[test]
 fn tool_install_constraints() -> Result<()> {

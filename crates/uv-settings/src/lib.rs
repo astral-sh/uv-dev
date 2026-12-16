@@ -1167,7 +1167,7 @@ impl EnvironmentOptions {
             log_context: parse_boolish_environment_variable(EnvVars::UV_LOG_CONTEXT)?,
             lfs: GitLfsSetting::from_environment(parse_boolish_environment_variable(
                 EnvVars::UV_GIT_LFS,
-            )?),
+            )),
             variants_target: None,
             cuda_driver_version: EnvVar::scalar(EnvVars::UV_CUDA_DRIVER_VERSION),
             amd_gpu_architecture: EnvVar::scalar(EnvVars::UV_AMD_GPU_ARCHITECTURE),
