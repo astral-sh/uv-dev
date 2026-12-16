@@ -43,7 +43,8 @@ impl AllowedYanks {
             }
         }
 
-        // Allow each locked version even if it was yanked after the lockfile was written.
+        // A release can be yanked after we lock it. Allow the exact versions in the resolver's
+        // preferences so a lockfile pin still works even when the input requirement is a range.
         for (name, preferences) in manifest.preferences.iter() {
             allowed_yanks
                 .entry(name.clone())
