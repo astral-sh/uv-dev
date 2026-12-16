@@ -5019,6 +5019,32 @@ fn offline_env_false_overrides_config() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A standalone script has no project dependency groups to configure.
+#[test]
+fn script_ignores_project_group_env() -> anyhow::Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    context
+        .temp_dir
+        .child("main.py")
+        .write_str(indoc::indoc! { r#"
+        # /// script
+        # requires-python = ">=3.11"
+        # dependencies = []
+        # ///
+    "# })?;
+    let mut command = add_shared_args(context.sync());
+    command.args(["--script", "main.py", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command.env(EnvVars::UV_NO_DEFAULT_GROUPS, "invalid")
+        )
+    );
+    Ok(())
+}
+
 /// `uv lock` shares resolver settings with `uv sync` but never installs packages.
 #[test]
 fn lock_ignores_compile_bytecode() {
@@ -5088,6 +5114,23 @@ fn compile_bytecode_env_false_overrides_config() -> anyhow::Result<()> {
     ");
 
     Ok(())
+}
+
+/// Selecting the whole workspace requires project discovery even if `UV_NO_PROJECT` is set.
+#[test]
+fn check_all_packages_overrides_invalid_no_project_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.check());
+    command.args(["--all-packages", "--no-install-project", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert!(baseline.starts_with("exit_code: 0 (success)"));
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command.env(EnvVars::UV_NO_PROJECT, "invalid")
+        )
+    );
 }
 
 /// A space-separated `UV_ENV_FILE` can contain paths that are not valid UTF-8.

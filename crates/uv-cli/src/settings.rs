@@ -781,10 +781,8 @@ impl RunSettings {
         } = args;
         let no_default_groups =
             environment::flag(no_default_groups, EnvVars::UV_NO_DEFAULT_GROUPS)?;
-        if package.is_some() {
-            environment::check_conflict("package", EnvVars::UV_NO_PROJECT)?;
-        }
-        let no_project = environment::flag(no_project, EnvVars::UV_NO_PROJECT)?;
+        let no_project =
+            package.is_none() && environment::flag(no_project, EnvVars::UV_NO_PROJECT)?;
 
         let filesystem_install_mirrors = filesystem
             .as_ref()
@@ -1688,11 +1686,7 @@ impl PythonFindSettings {
             script,
             python_downloads_json_url,
         } = args;
-        if script.is_some() {
-            environment::check_conflict("script", EnvVars::UV_NO_PROJECT)?;
-            environment::check_conflict("script", EnvVars::UV_SYSTEM_PYTHON)?;
-        }
-        let no_project = environment::flag(no_project, EnvVars::UV_NO_PROJECT)?;
+        let no_project = script.is_none() && environment::flag(no_project, EnvVars::UV_NO_PROJECT)?;
 
         let python_downloads_json_url = environment
             .install_mirrors
@@ -1707,7 +1701,7 @@ impl PythonFindSettings {
             show_version,
             resolve_links,
             no_project,
-            system: environment::system(system, no_system)?.unwrap_or_default(),
+            system: script.is_none() && environment::system(system, no_system)?.unwrap_or_default(),
             python_downloads_json_url,
         })
     }
@@ -1842,11 +1836,8 @@ impl SyncSettings {
             no_check,
             output_format,
         } = args;
-        if script.is_some() {
-            environment::check_conflict("script", EnvVars::UV_NO_DEFAULT_GROUPS)?;
-        }
-        let no_default_groups =
-            environment::flag(no_default_groups, EnvVars::UV_NO_DEFAULT_GROUPS)?;
+        let no_default_groups = script.is_none()
+            && environment::flag(no_default_groups, EnvVars::UV_NO_DEFAULT_GROUPS)?;
         let filesystem_install_mirrors = filesystem
             .as_ref()
             .map_or_default(|fs| fs.install_mirrors.clone());
@@ -3030,22 +3021,13 @@ impl CheckSettings {
             build,
             refresh,
         } = args;
-        if script.is_some() {
-            environment::check_conflict("script", EnvVars::UV_NO_DEFAULT_GROUPS)?;
-            environment::check_conflict("script", EnvVars::UV_NO_PROJECT)?;
-        }
-        let no_default_groups =
-            environment::flag(no_default_groups, EnvVars::UV_NO_DEFAULT_GROUPS)?;
-        if !package.is_empty() {
-            environment::check_conflict("package", EnvVars::UV_NO_PROJECT)?;
-        }
-        if all_packages {
-            environment::check_conflict("all-packages", EnvVars::UV_NO_PROJECT)?;
-        }
-        if no_install_project {
+        let explicit_target = script.is_some() || !package.is_empty() || all_packages;
+        if !explicit_target && no_install_project {
             environment::check_conflict("no-install-project", EnvVars::UV_NO_PROJECT)?;
         }
-        let no_project = environment::flag(no_project, EnvVars::UV_NO_PROJECT)?;
+        let no_default_groups = script.is_none()
+            && environment::flag(no_default_groups, EnvVars::UV_NO_DEFAULT_GROUPS)?;
+        let no_project = !explicit_target && environment::flag(no_project, EnvVars::UV_NO_PROJECT)?;
 
         let filesystem_install_mirrors = filesystem
             .as_ref()
