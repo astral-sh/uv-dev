@@ -337,7 +337,7 @@ pub async fn run(
                     LockedSource::Env => {
                         warn_user!(
                             "No lockfile found for Python script (ignoring `{lock_check}`)";
-                            hint: format!("Run `{}` to generate a lockfile.", "uv lock --script".green()),
+                            hint: format!("Run `{}` to generate a lockfile", "uv lock --script".green()),
                         );
                     }
                 }
@@ -353,7 +353,7 @@ pub async fn run(
                     FrozenSource::Env => {
                         warn_user!(
                             "No lockfile found for Python script (ignoring `--frozen`)";
-                            hint: format!("Run `{}` to generate a lockfile.", "uv lock --script".green()),
+                            hint: format!("Run `{}` to generate a lockfile", "uv lock --script".green()),
                         );
                     }
                 }
