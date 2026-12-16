@@ -21,6 +21,7 @@ use uv_flags::EnvironmentFlags;
 use uv_fs::Simplified;
 use uv_normalize::{GroupName, PackageName};
 use uv_pep440::Version;
+use uv_pep508::marker::is_marker_error;
 use uv_python_types::PythonArchitecture;
 use uv_redacted::SafeUrl;
 use uv_static::{EnvVars, InvalidEnvironmentVariable, parse_boolish_environment_variable};
@@ -230,7 +231,12 @@ impl FilesystemOptions {
                 Ok(None) => {
                     // Continue traversing the directory tree.
                 }
-                Err(Error::PyprojectToml(path, err)) => {
+                Err(Error::PyprojectToml(path, mut err)) => {
+                    // Skipping a file with an invalid marker can silently change the default index.
+                    if is_marker_error(err.message()) {
+                        err.set_input(None);
+                        return Err(Error::PyprojectToml(path, err));
+                    }
                     // If we see an invalid `pyproject.toml`, warn but continue.
                     warn_user!(
                         "Failed to parse `{}` during settings discovery:\n{}",
@@ -343,7 +349,10 @@ fn read_file(path: &Path) -> Result<ParsedOptions, Error> {
     let mut parsed =
         info_span!("toml::from_str filesystem options uv.toml", path = %path.display())
             .in_scope(|| toml::from_str::<ParsedOptions>(&content))
-            .map_err(|err| {
+            .map_err(|mut err| {
+                if is_marker_error(err.message()) {
+                    err.set_input(None);
+                }
                 check_uv_toml_required_version(
                     path,
                     &content,

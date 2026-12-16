@@ -9,6 +9,10 @@
 //! outcomes. This implementation tries to carefully validate everything and emit warnings whenever
 //! bogus comparisons with unintended semantics are made.
 
+use std::fmt::Display;
+
+use serde::de;
+
 mod algebra;
 mod environment;
 mod format;
@@ -28,6 +32,20 @@ pub use tree::{
     MarkerValueList, MarkerValueString, MarkerValueVersion, MarkerWarningKind, StringMarkerTree,
     StringVersion, VersionMarkerTree,
 };
+
+// Serde erases the type of custom errors. Give marker errors a common prefix so
+// configuration discovery can distinguish them from unrelated schema errors.
+const INVALID_MARKER: &str = "Invalid marker: ";
+
+/// Identify a marker failure when converting it to a Serde error.
+pub fn invalid_marker<E: de::Error>(error: impl Display) -> E {
+    E::custom(format!("{INVALID_MARKER}{error}").trim_end())
+}
+
+/// Whether a Serde error message describes an invalid marker.
+pub fn is_marker_error(message: &str) -> bool {
+    message.starts_with(INVALID_MARKER)
+}
 
 /// `serde` helpers for [`MarkerTree`].
 pub mod ser {

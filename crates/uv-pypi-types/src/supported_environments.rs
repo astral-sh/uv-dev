@@ -2,6 +2,7 @@ use serde::de::value::SeqAccessDeserializer;
 use serde::ser::SerializeSeq;
 
 use uv_pep508::MarkerTree;
+use uv_pep508::marker::invalid_marker;
 
 /// A list of supported marker environments.
 #[derive(Debug, Default, Clone, Eq, PartialEq)]
@@ -91,6 +92,8 @@ impl<'de> serde::Deserialize<'de> for SupportedEnvironments {
             }
         }
 
-        deserializer.deserialize_any(StringOrVecVisitor)
+        deserializer
+            .deserialize_any(StringOrVecVisitor)
+            .map_err(invalid_marker)
     }
 }
