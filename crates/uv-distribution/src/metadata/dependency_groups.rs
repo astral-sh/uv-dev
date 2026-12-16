@@ -109,10 +109,10 @@ impl SourcedDependencyGroups {
                             .requirements
                             .into_iter()
                             .map(|requirement| sources.git_lfs.direct_requirement(requirement))
-                            .collect();
-                        (name, requirements)
+                            .collect::<Result<_, uv_configuration::GitLfsError>>()?;
+                        Ok((name, requirements))
                     })
-                    .collect(),
+                    .collect::<Result<_, uv_configuration::GitLfsError>>()?,
             });
         }
 
@@ -139,7 +139,7 @@ impl SourcedDependencyGroups {
             let mut requirements = Vec::new();
             for requirement in group.requirements {
                 if sources.no_sources.for_package(&requirement.name) {
-                    requirements.push(sources.git_lfs.direct_requirement(requirement));
+                    requirements.push(sources.git_lfs.direct_requirement(requirement)?);
                     continue;
                 }
 

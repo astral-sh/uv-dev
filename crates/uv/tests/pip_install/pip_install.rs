@@ -8810,6 +8810,102 @@ fn already_installed_multiple_versions() -> Result<()> {
     Ok(())
 }
 
+/// An unnamed Git dependency needs a checkout to determine its name, even with an
+/// inactive marker.
+#[test]
+fn unnamed_git_invalid_git_lfs_environment() {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION);
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--offline")
+        .arg("git+https://example.org/example.git ; python_version < '2'")
+        .env(EnvVars::UV_GIT_LFS, "treu"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_GIT_LFS` with invalid value `treu`: expected a boolish value
+    ");
+}
+
+/// A matching commit can skip resolution, but the installed package must also match the
+/// requested Git LFS mode.
+#[test]
+fn already_installed_git_invalid_lfs_environment() -> Result<()> {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION);
+    let dist_info = context.site_packages().join("example-1.0.0.dist-info");
+    fs::create_dir_all(&dist_info)?;
+    fs::write(
+        dist_info.join("METADATA"),
+        indoc! {"
+            Metadata-Version: 2.1
+            Name: example
+            Version: 1.0.0
+        "},
+    )?;
+    fs::write(
+        dist_info.join("direct_url.json"),
+        json!({
+            "url": "https://example.org/example.git",
+            "vcs_info": {
+                "vcs": "git",
+                "commit_id": "0123456789abcdef0123456789abcdef01234567"
+            }
+        })
+        .to_string(),
+    )?;
+
+    let requirement =
+        "example @ git+https://example.org/example.git@0123456789abcdef0123456789abcdef01234567";
+    uv_snapshot!(context.filters(), context.pip_install().arg("--offline").arg(requirement), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Checked 1 package in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--offline")
+        .arg(requirement)
+        .env(EnvVars::UV_GIT_LFS, "treu"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_GIT_LFS` with invalid value `treu`: expected a boolish value
+    ");
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--offline")
+        .arg(format!("{requirement} ; python_version < '2'"))
+        .env(EnvVars::UV_GIT_LFS, "treu"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Checked 1 package in [TIME]
+    ");
+
+    // The override's marker is evaluated with the parent package's extras.
+    let parent = context.site_packages().join("parent-1.0.0.dist-info");
+    fs::create_dir_all(&parent)?;
+    fs::write(
+        parent.join("METADATA"),
+        indoc! {"
+            Metadata-Version: 2.1
+            Name: parent
+            Version: 1.0.0
+            Provides-Extra: feature
+            Requires-Dist: example
+        "},
+    )?;
+    context
+        .temp_dir
+        .child("overrides.txt")
+        .write_str(&format!("{requirement} ; extra == 'feature'"))?;
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--offline", "--overrides", "overrides.txt", "parent[feature]"])
+        .env(EnvVars::UV_GIT_LFS, "treu"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_GIT_LFS` with invalid value `treu`: expected a boolish value
+    ");
+
+    Ok(())
+}
+
 /// Install a package from a remote URL
 #[test]
 #[cfg(feature = "test-git")]

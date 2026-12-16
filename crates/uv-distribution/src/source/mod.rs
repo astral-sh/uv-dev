@@ -809,17 +809,18 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         let source_dist_entry = cache_shard.entry(SOURCE);
 
         // If the metadata is static, return it.
-        let dynamic =
-            match StaticMetadata::read(source, source_dist_entry.path(), subdirectory).await? {
-                StaticMetadata::Some(metadata) => {
-                    return Ok(ArchiveMetadata {
-                        metadata: Metadata::from_metadata23(metadata, self.build_context.sources()),
-                        hashes: revision.into_hashes(),
-                    });
-                }
-                StaticMetadata::Dynamic => true,
-                StaticMetadata::None => false,
-            };
+        let dynamic = match StaticMetadata::read(source, source_dist_entry.path(), subdirectory)
+            .await?
+        {
+            StaticMetadata::Some(metadata) => {
+                return Ok(ArchiveMetadata {
+                    metadata: Metadata::from_metadata23(metadata, self.build_context.sources())?,
+                    hashes: revision.into_hashes(),
+                });
+            }
+            StaticMetadata::Dynamic => true,
+            StaticMetadata::None => false,
+        };
 
         // Dynamic metadata and wheels must use the same build settings.
         let config_settings = self.config_settings_for(source.name());
@@ -845,7 +846,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                         metadata: Metadata::from_metadata23(
                             metadata.into(),
                             self.build_context.sources(),
-                        ),
+                        )?,
                         hashes: revision.into_hashes(),
                     });
                 }
@@ -1143,7 +1144,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         let dynamic = match StaticMetadata::read(source, source_entry.path(), None).await? {
             StaticMetadata::Some(metadata) => {
                 return Ok(ArchiveMetadata {
-                    metadata: Metadata::from_metadata23(metadata, self.build_context.sources()),
+                    metadata: Metadata::from_metadata23(metadata, self.build_context.sources())?,
                     hashes: revision.into_hashes(),
                 });
             }
@@ -1175,7 +1176,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                         metadata: Metadata::from_metadata23(
                             metadata.into(),
                             self.build_context.sources(),
-                        ),
+                        )?,
                         hashes: revision.into_hashes(),
                     });
                 }
@@ -1831,7 +1832,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         let dynamic = match StaticMetadata::read(source, source_entry.path(), None).await? {
             StaticMetadata::Some(metadata) => {
                 return Ok(ArchiveMetadata {
-                    metadata: Metadata::from_metadata23(metadata, self.build_context.sources()),
+                    metadata: Metadata::from_metadata23(metadata, self.build_context.sources())?,
                     hashes: revision.into_hashes(),
                 });
             }
@@ -1863,7 +1864,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                         metadata: Metadata::from_metadata23(
                             metadata.into(),
                             self.build_context.sources(),
-                        ),
+                        )?,
                         hashes: revision.into_hashes(),
                     });
                 }
@@ -2060,7 +2061,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                                         metadata: Metadata::from_metadata23(
                                             metadata,
                                             self.build_context.sources(),
-                                        ),
+                                        )?,
                                         hashes: HashDigests::empty(),
                                     });
                                 }
@@ -2700,7 +2701,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
             .map_err(Error::CacheWrite)?;
 
         Ok(ArchiveMetadata {
-            metadata: Metadata::from_metadata23(metadata, self.build_context.sources()),
+            metadata: Metadata::from_metadata23(metadata, self.build_context.sources())?,
             hashes,
         })
     }

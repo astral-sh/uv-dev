@@ -584,12 +584,21 @@ impl SitePackages {
                     };
 
                     // Add the dependencies to the queue.
-                    let dependencies = metadata
+                    let mut dependencies = metadata
                         .requires_dist
                         .iter()
                         .cloned()
-                        .map(|requirement| git_lfs.direct_requirement(requirement))
+                        .map(Requirement::from)
                         .collect::<Vec<_>>();
+
+                    // Apply the default to metadata before overrides, which can carry an explicit `--lfs`.
+                    for dependency in &mut dependencies {
+                        if let Some(git) = dependency.source.git_mut()
+                            && dependency.marker.evaluate(markers, &requirement.extras)
+                        {
+                            git.set_lfs(git_lfs.resolve(None)?.into());
+                        }
+                    }
                     for dependency in modifiers.apply(
                         DependencyModifierScope::Package(name, distribution.version()),
                         &dependencies,
