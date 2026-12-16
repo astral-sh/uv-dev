@@ -9,6 +9,22 @@ use owo_colors::{AnsiColors, DynColor, OwoColorize};
 
 use line_wrap::{get_wrap_width, wrap_hint, wrap_text};
 
+/// Return the only name one edit away, including a transposition. Avoid guessing for short
+/// names and bound the cost of comparing arbitrary input with each candidate.
+pub fn similar_name<'a>(
+    name: &str,
+    candidates: impl IntoIterator<Item = &'a str>,
+) -> Option<&'a str> {
+    if !(3..=64).contains(&name.len()) || !name.is_ascii() {
+        return None;
+    }
+    let mut matches = candidates.into_iter().filter(|candidate| {
+        name.len().abs_diff(candidate.len()) <= 1 && strsim::osa_distance(name, candidate) == 1
+    });
+    let candidate = matches.next()?;
+    matches.next().is_none().then_some(candidate)
+}
+
 /// An error that may carry user-facing hints.
 ///
 /// Implement this on error types that want to surface contextual suggestions
@@ -966,5 +982,18 @@ mod tests {
                  For downloads, please refer to https://example.com/download/python3.13.tar.zst
           cause: Caused By: HTTP Error 400
         ");
+    }
+}
+
+#[cfg(test)]
+mod similar_name_tests {
+    use super::similar_name;
+
+    #[test]
+    fn unique_close_name() {
+        assert_eq!(similar_name("tset", ["test", "docs"]), Some("test"));
+        assert_eq!(similar_name("test", ["tests", "text"]), None);
+        assert_eq!(similar_name("ab", ["abc"]), None);
+        assert_eq!(similar_name("future", ["test", "docs"]), None);
     }
 }

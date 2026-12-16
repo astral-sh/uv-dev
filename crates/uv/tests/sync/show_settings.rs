@@ -2806,6 +2806,7 @@ fn unknown_pyproject_setting() -> anyhow::Result<()> {
             [tool.uv]
             unknown = "field"
             "unknown.field" = true
+            resoluton = "lowest"
             cache-dir = "configured-cache"
             package = false
         "#})?;
@@ -2820,6 +2821,8 @@ fn unknown_pyproject_setting() -> anyhow::Result<()> {
     ----- stderr -----
     warning: Ignoring unknown setting `tool.uv.unknown` in `pyproject.toml`
     warning: Ignoring unknown setting `tool.uv."unknown.field"` in `pyproject.toml`
+    warning: Ignoring unknown setting `tool.uv.resoluton` in `pyproject.toml`
+      hint: Did you mean `tool.uv.resolution`?
     "#);
 
     Ok(())
@@ -2844,6 +2847,7 @@ fn unknown_uv_toml_settings() -> anyhow::Result<()> {
 
             [pip]
             index-url = "https://example.org/simple"
+            index-ur = "https://example.org/simple"
             unknown = true
             "unknown\"\\.field\u202E" = true
         "#})?;
@@ -2860,6 +2864,8 @@ fn unknown_uv_toml_settings() -> anyhow::Result<()> {
     warning: Ignoring unknown setting `"pip.index-url"` in `uv.toml`
     warning: Ignoring unknown setting `audit.unknown` in `uv.toml`
     warning: Ignoring unknown setting `future` in `uv.toml`
+    warning: Ignoring unknown setting `pip.index-ur` in `uv.toml`
+      hint: Did you mean `pip.index-url`?
     warning: Ignoring unknown setting `pip.unknown` in `uv.toml`
     warning: Ignoring unknown setting `pip."unknown\"\\.field\u202E"` in `uv.toml`
     "#);
