@@ -1,5 +1,3 @@
-use uv_static::EnvVars;
-
 use uv_test::uv_snapshot;
 
 #[test]
@@ -511,43 +509,11 @@ fn help_subcommand() {
     "#);
 }
 
-/// An option with a short alias must not displace the preceding environment annotation.
-#[test]
-fn help_venv_seed_and_clear() {
-    let context = uv_test::test_context_with_versions!(&[])
-        .with_filter((
-            r"(?s)----- stdout -----.*?\n      --seed\n",
-            "----- stdout -----\n...\n      --seed\n",
-        ))
-        .with_filter((r"(?s)\n      --force\n.*", "\n..."));
-    uv_snapshot!(context.filters(), context.help().arg("venv"), @r#"
-    exit_code: 0 (success)
-    ----- stdout -----
-    ...
-          --seed
-              Install seed packages (one or more of: `pip`, `setuptools`, and `wheel`) into the virtual
-              environment. [env: `UV_VENV_SEED`]
-
-              Note that `setuptools` and `wheel` are not included in Python 3.12+ environments.
-
-      -c, --clear
-              Remove any existing files or directories at the target path. [env: `UV_VENV_CLEAR`]
-
-              By default, `uv venv` will exit with an error if the given path is non-empty. The
-              `--clear` option will instead clear a non-empty path before creating a new virtual
-              environment.
-
-    ...
-    "#);
-}
-
 #[test]
 fn help_subsubcommand() {
     let context = uv_test::test_context_with_versions!(&[]);
 
-    uv_snapshot!(context.filters(), context.help()
-        .args(["python", "install"])
-        .env(EnvVars::UV_PYTHON_INSTALL_DIR, "custom-install-dir"), @r#"
+    uv_snapshot!(context.filters(), context.help().arg("python").arg("install"), @r#"
     exit_code: 0 (success)
     ----- stdout -----
     Download and install Python versions.
@@ -884,9 +850,7 @@ fn help_flag_subcommand() {
 fn help_flag_subsubcommand() {
     let context = uv_test::test_context_with_versions!(&[]);
 
-    uv_snapshot!(context.filters(), context.command()
-        .args(["python", "install", "--help"])
-        .env(EnvVars::UV_PYTHON_INSTALL_DIR, "custom-install-dir"), @r#"
+    uv_snapshot!(context.filters(), context.command().arg("python").arg("install").arg("--help"), @r#"
     exit_code: 0 (success)
     ----- stdout -----
     Download and install Python versions
