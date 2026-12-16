@@ -8,6 +8,7 @@ use futures::future::join_all;
 use thiserror::Error;
 use uv_auth::CredentialsCache;
 use uv_cache::Cache;
+use uv_configuration::SourceSettings;
 use uv_distribution_filename::DistExtension;
 use uv_distribution_types::{
     Index, IndexCredentialsError, IndexLocations, IndexMetadata, IndexName, Origin, ProxyIndex,
@@ -79,6 +80,7 @@ impl LoweredRequirement {
     /// Combine `project.dependencies` or `project.optional-dependencies` with `tool.uv.sources`.
     pub(super) async fn from_requirement<'data>(
         requirement: uv_pep508::Requirement<VerbatimParsedUrl>,
+        settings: &'data SourceSettings,
         project_name: Option<&'data PackageName>,
         project_dir: &'data Path,
         project_sources: &'data BTreeMap<PackageName, Sources>,
@@ -190,6 +192,7 @@ impl LoweredRequirement {
         let Some(sources) = sources else {
             return Either::Left(std::iter::once(Self::preserve_git_source(
                 requirement,
+                settings,
                 git_member,
             )));
         };
@@ -207,9 +210,10 @@ impl LoweredRequirement {
             let mut remaining = total.negate();
             remaining = remaining.and(requirement.marker);
 
-            Self(Requirement {
-                marker: remaining,
-                ..Requirement::from(requirement.clone())
+            (!remaining.is_false()).then(|| {
+                let mut requirement = requirement.clone();
+                requirement.marker = remaining;
+                Self::preserve_git_source(requirement, settings, None)
             })
         };
 
@@ -236,7 +240,7 @@ impl LoweredRequirement {
                                 rev,
                                 tag,
                                 branch,
-                                lfs,
+                                settings.git_lfs.resolve(lfs)?,
                             )?;
                             (source, marker)
                         }
@@ -342,7 +346,7 @@ impl LoweredRequirement {
             }))
             .await
             .into_iter()
-            .chain(std::iter::once(Ok(remaining)))
+            .chain(remaining)
             .filter(|requirement| match requirement {
                 Ok(requirement) => !requirement.0.marker.is_false(),
                 Err(_) => true,
@@ -354,6 +358,7 @@ impl LoweredRequirement {
     /// script, which runs in an isolated context).
     pub async fn from_non_workspace_requirement<'data>(
         requirement: uv_pep508::Requirement<VerbatimParsedUrl>,
+        settings: &'data SourceSettings,
         dir: &'data Path,
         sources: &'data BTreeMap<PackageName, Sources>,
         indexes: &'data [Index],
@@ -365,7 +370,11 @@ impl LoweredRequirement {
         let source = sources.get(&requirement.name).cloned();
 
         let Some(source) = source else {
-            return Either::Left(std::iter::once(Ok(Self(Requirement::from(requirement)))));
+            return Either::Left(std::iter::once(Self::preserve_git_source(
+                requirement,
+                settings,
+                None,
+            )));
         };
 
         // If the source only applies to a given extra, filter it out.
@@ -395,9 +404,10 @@ impl LoweredRequirement {
             let mut remaining = total.negate();
             remaining = remaining.and(requirement.marker);
 
-            Self(Requirement {
-                marker: remaining,
-                ..Requirement::from(requirement.clone())
+            (!remaining.is_false()).then(|| {
+                let mut requirement = requirement.clone();
+                requirement.marker = remaining;
+                Self::preserve_git_source(requirement, settings, None)
             })
         };
 
@@ -424,7 +434,7 @@ impl LoweredRequirement {
                                 rev,
                                 tag,
                                 branch,
-                                lfs,
+                                settings.git_lfs.resolve(lfs)?,
                             )?;
                             (source, marker)
                         }
@@ -509,7 +519,7 @@ impl LoweredRequirement {
             }))
             .await
             .into_iter()
-            .chain(std::iter::once(Ok(remaining)))
+            .chain(remaining)
             .filter(|requirement| match requirement {
                 Ok(requirement) => !requirement.0.marker.is_false(),
                 Err(_) => true,
@@ -521,26 +531,27 @@ impl LoweredRequirement {
     /// a checked-out Git repository.
     pub(crate) fn preserve_git_source(
         requirement: uv_pep508::Requirement<VerbatimParsedUrl>,
+        settings: &SourceSettings,
         git_member: Option<&GitWorkspaceMember>,
     ) -> Result<Self, LoweringError> {
         let Some(git_member) = git_member else {
-            return Ok(Self(Requirement::from(requirement)));
+            return Ok(Self(settings.git_lfs.direct_requirement(requirement)?));
         };
 
         let Some(VersionOrUrl::Url(url)) = &requirement.version_or_url else {
-            return Ok(Self(Requirement::from(requirement)));
+            return Ok(Self(settings.git_lfs.direct_requirement(requirement)?));
         };
 
         let (install_path, is_archive) = match &url.parsed_url {
             ParsedUrl::Directory(directory) => (directory.install_path.as_ref(), false),
             ParsedUrl::Path(path) => (path.install_path.as_ref(), true),
-            _ => return Ok(Self(Requirement::from(requirement))),
+            _ => return Ok(Self(settings.git_lfs.direct_requirement(requirement)?)),
         };
 
         let install_path = git_path(install_path)?;
         let fetch_root = git_path(git_member.fetch_root)?;
         if !install_path.starts_with(&fetch_root) {
-            return Ok(Self(Requirement::from(requirement)));
+            return Ok(Self(settings.git_lfs.direct_requirement(requirement)?));
         }
 
         Ok(Self(Requirement {
@@ -568,6 +579,8 @@ impl LoweredRequirement {
 /// `project.{dependencies,optional-dependencies}`.
 #[derive(DebugNoInline, Error)]
 pub enum LoweringError {
+    #[error(transparent)]
+    GitLfs(#[from] uv_configuration::GitLfsError),
     #[error(
         "`{0}` is included as a workspace member, but is missing an entry in `tool.uv.sources` (e.g., `{0} = {{ workspace = true }}`)"
     )]
@@ -718,7 +731,7 @@ fn git_source(
     rev: Option<String>,
     tag: Option<String>,
     branch: Option<String>,
-    lfs: Option<bool>,
+    lfs: bool,
 ) -> Result<RequirementSource, LoweringError> {
     let reference = match (rev, tag, branch) {
         (None, None, None) => GitReference::DefaultBranch,
@@ -741,9 +754,6 @@ fn git_source(
             .ok_or_else(|| LoweringError::NonUtf8Path(subdirectory.to_path_buf()))?;
         frags.push(format!("subdirectory={subdirectory}"));
     }
-    // Loads Git LFS Enablement according to priority.
-    // First: lfs = true, lfs = false from pyproject.toml
-    // Second: UV_GIT_LFS from environment
     let lfs = GitLfs::from(lfs);
     // Preserve that we're using Git LFS in the Verbatim Url representations
     if lfs.enabled() {

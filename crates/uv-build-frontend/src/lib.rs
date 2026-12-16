@@ -30,7 +30,7 @@ use tracing::{Instrument, debug, info_span, instrument, warn};
 use uv_auth::CredentialsCache;
 use uv_cache::Cache;
 use uv_cache_key::cache_digest;
-use uv_configuration::{BuildKind, BuildOutput, NoSources};
+use uv_configuration::{BuildKind, BuildOutput, SourceSettings};
 use uv_distribution::BuildRequires;
 use uv_distribution_types::{
     ConfigSettings, ExtraBuildRequirement, ExtraBuildRequires, IndexLocations, Requirement,
@@ -303,7 +303,7 @@ impl SourceBuild {
         source_build_context: SourceBuildContext,
         version_id: Option<&str>,
         locations: &IndexLocations,
-        no_sources: NoSources,
+        sources: SourceSettings,
         workspace_cache: &WorkspaceCache,
         config_settings: ConfigSettings,
         build_isolation: BuildIsolation<'_>,
@@ -328,7 +328,7 @@ impl SourceBuild {
             install_path,
             fallback_package_name,
             locations,
-            &no_sources,
+            &sources,
             stop_discovery_at,
             build_context.cache(),
             workspace_cache,
@@ -470,7 +470,7 @@ impl SourceBuild {
                 package_version.as_ref(),
                 version_id,
                 locations,
-                no_sources,
+                sources,
                 stop_discovery_at,
                 workspace_cache,
                 build_kind,
@@ -562,7 +562,7 @@ impl SourceBuild {
         &self,
         build_context: &impl BuildContext,
         install_path: &Path,
-        sources: NoSources,
+        sources: SourceSettings,
         credentials_cache: &CredentialsCache,
     ) -> Result<Vec<Requirement>, Error> {
         let _lock = self.acquire_lock().await?;
@@ -677,7 +677,7 @@ impl SourceBuild {
         install_path: &Path,
         package_name: Option<&PackageName>,
         locations: &IndexLocations,
-        no_sources: &NoSources,
+        sources: &SourceSettings,
         stop_discovery_at: Option<&Path>,
         cache: &Cache,
         workspace_cache: &WorkspaceCache,
@@ -743,7 +743,7 @@ impl SourceBuild {
         // Only show the warning for first party and URL dependencies, not for registry dependencies
         // (which have sources disabled). In-tree build backends may wrap `uv_build`, so we don't
         // warn for them either.
-        if !no_sources.all()
+        if !sources.no_sources.all()
             && backend_path.is_none()
             && pyproject_toml
                 .tool
@@ -778,7 +778,7 @@ impl SourceBuild {
                 .map(|project| &project.name)
                 .or(package_name)
                 // If sources are disabled, there's nothing to do here
-                .filter(|_| !no_sources.all())
+                .filter(|_| !sources.no_sources.all())
             {
                 let build_requires = uv_pypi_types::BuildRequires {
                     name: Some(name.clone()),
@@ -788,7 +788,7 @@ impl SourceBuild {
                     build_requires,
                     install_path,
                     locations,
-                    no_sources,
+                    sources,
                     true,
                     stop_discovery_at,
                     cache,
@@ -802,8 +802,10 @@ impl SourceBuild {
                 build_system
                     .requires
                     .into_iter()
-                    .map(Requirement::from)
-                    .collect()
+                    .map(|requirement| sources.git_lfs.direct_requirement(requirement))
+                    .collect::<Result<_, _>>()
+                    .map_err(uv_distribution::MetadataError::from)
+                    .map_err(Error::Lowering)?
             };
 
             Pep517Backend {
@@ -1126,7 +1128,7 @@ async fn get_pep517_build_requirements(
     package_version: Option<&Version>,
     version_id: Option<&str>,
     locations: &IndexLocations,
-    no_sources: NoSources,
+    sources: SourceSettings,
     stop_discovery_at: Option<&Path>,
     workspace_cache: &WorkspaceCache,
     build_kind: BuildKind,
@@ -1218,8 +1220,12 @@ async fn get_pep517_build_requirements(
     };
 
     // If necessary, lower the requirements.
-    let extra_requires = if no_sources.all() {
-        extra_requires.into_iter().map(Requirement::from).collect()
+    let extra_requires = if sources.no_sources.all() {
+        extra_requires
+            .into_iter()
+            .map(|requirement| sources.git_lfs.direct_requirement(requirement))
+            .collect::<Result<_, _>>()
+            .map_err(uv_distribution::MetadataError::from)?
     } else {
         let build_requires = uv_pypi_types::BuildRequires {
             name: package_name.cloned(),
@@ -1229,7 +1235,7 @@ async fn get_pep517_build_requirements(
             build_requires,
             install_path,
             locations,
-            &no_sources,
+            &sources,
             workspace_member_editable,
             stop_discovery_at,
             cache,

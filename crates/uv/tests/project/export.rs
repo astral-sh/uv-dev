@@ -7224,7 +7224,7 @@ fn export_only_group_and_extra_conflict() -> Result<()> {
     ----- stderr -----
     error: the argument '--only-group <ONLY_GROUP>' cannot be used with '--extra <EXTRA>'
 
-    Usage: uv export --cache-dir [CACHE_DIR] --only-group <ONLY_GROUP> --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv export --cache-dir [CACHE_DIR] --only-group <ONLY_GROUP>
 
     For more information, try '--help'.
     ");
@@ -7235,7 +7235,7 @@ fn export_only_group_and_extra_conflict() -> Result<()> {
     ----- stderr -----
     error: the argument '--only-group <ONLY_GROUP>' cannot be used with '--all-extras'
 
-    Usage: uv export --cache-dir [CACHE_DIR] --only-group <ONLY_GROUP> --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv export --cache-dir [CACHE_DIR] --only-group <ONLY_GROUP>
 
     For more information, try '--help'.
     ");
@@ -12130,6 +12130,18 @@ fn requirements_txt_emit_indexes() -> Result<()> {
     ");
 
     Ok(())
+}
+
+#[test]
+fn export_batch_conflicts_with_no_default_groups_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.export()
+        .args(["--batch", "batch.toml"])
+        .env(EnvVars::UV_NO_DEFAULT_GROUPS, "true"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: the argument `--batch` cannot be used with `UV_NO_DEFAULT_GROUPS` (environment variable)
+    ");
 }
 
 /// Each batch entry applies its own package, extra, and dependency-group selections.

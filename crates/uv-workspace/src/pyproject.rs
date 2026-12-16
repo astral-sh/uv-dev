@@ -1705,6 +1705,8 @@ impl<'de> Deserialize<'de> for Source {
 
 #[derive(Error, Debug)]
 pub enum SourceError {
+    #[error(transparent)]
+    GitLfs(#[from] uv_configuration::GitLfsError),
     #[error("Failed to resolve Git reference: `{0}`")]
     UnresolvedReference(String),
     #[error("Workspace dependency `{0}` must refer to local directory, not a Git repository")]
@@ -1768,7 +1770,7 @@ impl Source {
         rev: Option<String>,
         tag: Option<String>,
         branch: Option<String>,
-        lfs: GitLfsSetting,
+        lfs: &GitLfsSetting,
         root: &Path,
         existing_sources: Option<&BTreeMap<PackageName, Sources>>,
     ) -> Result<Option<Self>, SourceError> {
@@ -1801,7 +1803,7 @@ impl Source {
                             rev,
                             tag,
                             branch,
-                            lfs: lfs.into(),
+                            lfs: lfs.resolve(None)?.then_some(true),
                             marker: *marker,
                             path: path.clone(),
                             extra: extra.clone(),
@@ -1924,7 +1926,7 @@ impl Source {
                         rev,
                         tag,
                         branch,
-                        lfs: lfs.into(),
+                        lfs: git.lfs().enabled().then_some(true),
                         git: git.url().clone().with_policy(Raw),
                         subdirectory: subdirectory.map(PortablePathBuf::from),
                         path: None,
@@ -1937,7 +1939,7 @@ impl Source {
                         rev,
                         tag,
                         branch,
-                        lfs: lfs.into(),
+                        lfs: git.lfs().enabled().then_some(true),
                         git: git.url().clone().with_policy(Raw),
                         subdirectory: subdirectory.map(PortablePathBuf::from),
                         path: None,
@@ -1956,7 +1958,7 @@ impl Source {
                         rev,
                         tag,
                         branch,
-                        lfs: lfs.into(),
+                        lfs: git.lfs().enabled().then_some(true),
                         git: git.url().clone().with_policy(Raw),
                         subdirectory: None,
                         path: Some(PortablePathBuf::from(install_path.as_path())),
@@ -1969,7 +1971,7 @@ impl Source {
                         rev,
                         tag,
                         branch,
-                        lfs: lfs.into(),
+                        lfs: git.lfs().enabled().then_some(true),
                         git: git.url().clone().with_policy(Raw),
                         subdirectory: None,
                         path: Some(PortablePathBuf::from(install_path.as_path())),

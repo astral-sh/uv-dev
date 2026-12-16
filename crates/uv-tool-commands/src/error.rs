@@ -6,6 +6,8 @@ use uv_environment_operations::EnvironmentError;
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ToolError {
     #[error(transparent)]
+    Metadata(#[from] uv_distribution::MetadataError),
+    #[error(transparent)]
     Upgrade(#[from] ToolUpgradeError),
     #[error(transparent)]
     IndexSettings(#[from] uv_settings::IndexSettingsError),
@@ -66,7 +68,8 @@ impl From<ToolError> for UvError {
             ToolError::Python(error) => Self::unexpected((*error).into()),
             ToolError::Client(error) => Self::unexpected(error.into()),
             ToolError::Anyhow(error) => Self::unexpected(error),
-            error @ (ToolError::Tool(_)
+            error @ (ToolError::Metadata(_)
+            | ToolError::Tool(_)
             | ToolError::IndexSettings(_)
             | ToolError::Plan(_)
             | ToolError::ClientBuild(_)
@@ -79,6 +82,8 @@ impl From<ToolError> for UvError {
 /// A failure while preparing or validating an existing tool lockfile.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ToolLockError {
+    #[error(transparent)]
+    Metadata(#[from] uv_distribution::MetadataError),
     #[error(transparent)]
     Validation(#[from] uv_lock_operations::LockValidationError),
     #[error(transparent)]

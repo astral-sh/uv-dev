@@ -784,7 +784,12 @@ async fn get_or_create_environment(
         ToolRequest::Package {
             target: Target::Unspecified(requirement),
             ..
-        } => Some(RequirementsSpecification::parse_package(requirement)?),
+        } => {
+            let mut spec = RequirementsSpecification::parse_package(requirement)?;
+            lfs.apply_unresolved(&mut spec.requirement)
+                .map_err(anyhow::Error::from)?;
+            Some(spec)
+        }
         _ => None,
     };
 
@@ -820,7 +825,6 @@ async fn get_or_create_environment(
             .as_ref()
             .map(|requirement| &requirement.requirement),
         ConfigDiscovery::Enabled,
-        lfs,
         state.git(),
         client_builder,
         cache,
@@ -845,7 +849,12 @@ async fn get_or_create_environment(
     .into_interpreter();
 
     let build_constraints = Constraints::from_specifications(
-        operations::read_constraints(build_constraints, client_builder).await?,
+        operations::read_constraints(
+            build_constraints,
+            &settings.resolver.sources.git_lfs,
+            client_builder,
+        )
+        .await?,
     );
 
     let from = match request {
@@ -895,7 +904,6 @@ async fn get_or_create_environment(
                         workspace_cache,
                         printer,
                         preview,
-                        lfs,
                     )
                     .await?
                     .pop()
@@ -1037,7 +1045,8 @@ async fn get_or_create_environment(
         None,
         client_builder,
     )
-    .await?;
+    .await?
+    .with_git_lfs(&settings.resolver.sources.git_lfs, Some(&lfs), None)?;
     let exclusions = Excludes::from_entries(spec.excludes.iter().cloned());
 
     // Resolve the `--from` and `--with` requirements.
@@ -1060,7 +1069,6 @@ async fn get_or_create_environment(
                 workspace_cache,
                 printer,
                 preview,
-                lfs,
             )
             .await?,
         );
@@ -1088,13 +1096,14 @@ async fn get_or_create_environment(
         workspace_cache,
         printer,
         preview,
-        lfs,
     )
     .await?;
 
     // Check if the tool is already installed in a compatible environment.
     if !isolated && !request.is_latest() {
-        let installed_tools = InstalledTools::from_settings()?.init()?;
+        let installed_tools = InstalledTools::from_settings()?
+            .with_git_lfs(settings.resolver.sources.git_lfs.clone())
+            .init()?;
         let _lock = installed_tools.lock().await?;
 
         if let ToolRequirement::Package { requirement, .. } = &from {
@@ -1137,7 +1146,8 @@ async fn get_or_create_environment(
                     // Lower the extra build dependencies, if any.
                     let extra_build_requires = LoweredExtraBuildDependencies::from_non_lowered(
                         extra_build_dependencies.clone(),
-                    )
+                        &settings.resolver.sources,
+                    )?
                     .into_inner();
 
                     // Determine the markers and tags to use for the resolution.
@@ -1155,6 +1165,7 @@ async fn get_or_create_environment(
                                 exclusions,
                             ),
                             dependency_metadata,
+                            &settings.resolver.sources.git_lfs,
                             DependencyMode::Transitive,
                             InstallationStrategy::Permissive,
                             &markers,

@@ -10,7 +10,7 @@ use uv_client::{BaseClientBuilder, RegistryClient};
 use uv_command_support::Printer;
 use uv_configuration::{
     Concurrency, Constraints, DependencyGroups, DependencyModifiers, ExcludeDependency, Excludes,
-    ExtrasSpecification, Override, Overrides, Reinstall, Upgrade,
+    ExtrasSpecification, GitLfsSetting, Override, Overrides, Reinstall, Upgrade,
 };
 use uv_dispatch::BuildDispatch;
 use uv_distribution::{DistributionDatabase, SourcedDependencyGroups};
@@ -81,11 +81,13 @@ pub async fn read_requirements(
 /// Resolve a set of constraints.
 pub async fn read_constraints(
     constraints: &[RequirementsSource],
+    git_lfs: &GitLfsSetting,
     client_builder: &BaseClientBuilder<'_>,
 ) -> Result<Vec<NameRequirementSpecification>, Error> {
     Ok(
         RequirementsSpecification::from_sources(&[], constraints, &[], &[], None, client_builder)
             .await?
+            .with_git_lfs(git_lfs, None, None)?
             .constraints,
     )
 }
@@ -264,12 +266,19 @@ pub async fn resolve(
     };
 
     // Collect constraints, overrides, and excludes.
-    let constraints = Constraints::from_requirements(
-        constraints
-            .into_iter()
-            .map(|constraint| constraint.requirement)
-            .chain(upgrade.constraints().cloned()),
-    );
+    let mut constraints = constraints
+        .into_iter()
+        .map(|constraint| constraint.requirement)
+        .collect::<Vec<_>>();
+    for mut requirement in upgrade.constraints().cloned() {
+        build_dispatch
+            .sources()
+            .git_lfs
+            .apply(&mut requirement)
+            .map_err(anyhow::Error::from)?;
+        constraints.push(requirement);
+    }
+    let constraints = Constraints::from_requirements(constraints.into_iter());
     let overrides = Overrides::from_entries(
         lowered_overrides
             .into_iter()

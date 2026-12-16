@@ -1023,6 +1023,7 @@ fn sync_lock_flags_override_environment() -> Result<()> {
 
     uv_snapshot!(context.filters(), context.sync()
         .arg("--locked")
+        .env(EnvVars::UV_LOCKED, "invalid")
         .env(EnvVars::UV_FROZEN, "1"), @"
     exit_code: 1 (failure)
     ----- stderr -----
@@ -1084,7 +1085,7 @@ fn sync_no_lock_flags_override_environment() -> Result<()> {
     // Negating locked mode preserves `UV_FROZEN` and reuses the stale lockfile.
     uv_snapshot!(context.filters(), context.sync()
         .arg("--no-locked")
-        .env(EnvVars::UV_LOCKED, "1")
+        .env(EnvVars::UV_LOCKED, "invalid")
         .env(EnvVars::UV_FROZEN, "1"), @"
     exit_code: 0 (success)
     ----- stderr -----
@@ -1123,6 +1124,18 @@ fn sync_no_lock_flags_override_environment() -> Result<()> {
     Ok(())
 }
 
+/// Negating one mode still requires a valid value for the other.
+#[test]
+fn sync_invalid_lock_environment() {
+    let context = uv_test::test_context_with_versions!(&[]);
+
+    uv_snapshot!(context.filters(), context.sync().arg("--no-frozen").env(EnvVars::UV_LOCKED, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_LOCKED` with invalid value `invalid`: expected a boolish value
+    ");
+}
+
 /// Conflicting lock modes from the same source still fail.
 #[test]
 fn sync_lock_flags_conflict() {
@@ -1135,7 +1148,7 @@ fn sync_lock_flags_conflict() {
     ----- stderr -----
     error: the argument '--locked' cannot be used with '--frozen'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --locked --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --locked
 
     For more information, try '--help'.
     ");
@@ -5716,14 +5729,13 @@ fn sync_exclude_group_with_environment_variable() -> Result<()> {
     Checked 4 packages in [TIME]
     ");
 
-    // Test that CLI flag takes precedence over environment variable
-    // When --no-group is used on CLI, it overrides UV_NO_GROUP env var
+    // The explicit list replaces the entire environment value, including the invalid group name.
     uv_snapshot!(context.filters(), context.sync()
         .arg("--group").arg("foo")
         .arg("--group").arg("bar")
         .arg("--group").arg("baz")
         .arg("--no-group").arg("bar")
-        .env(EnvVars::UV_NO_GROUP, "baz"), @"
+        .env(EnvVars::UV_NO_GROUP, "baz !"), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 7 packages in [TIME]
@@ -5897,7 +5909,7 @@ fn sync_corner_groups() -> Result<()> {
     ----- stderr -----
     error: the argument '--no-dev' cannot be used with '--only-dev'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --no-dev --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --no-dev
 
     For more information, try '--help'.
     ");
@@ -5910,7 +5922,7 @@ fn sync_corner_groups() -> Result<()> {
     ----- stderr -----
     error: the argument '--dev' cannot be used with '--only-group <ONLY_GROUP>'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR]
 
     For more information, try '--help'.
     ");
@@ -5924,7 +5936,7 @@ fn sync_corner_groups() -> Result<()> {
     ----- stderr -----
     error: the argument '--dev' cannot be used with '--only-group <ONLY_GROUP>'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR]
 
     For more information, try '--help'.
     ");
@@ -5938,7 +5950,7 @@ fn sync_corner_groups() -> Result<()> {
     ----- stderr -----
     error: the argument '--only-dev' cannot be used with '--group <GROUP>'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --only-dev --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --only-dev
 
     For more information, try '--help'.
     ");
@@ -5952,7 +5964,7 @@ fn sync_corner_groups() -> Result<()> {
     ----- stderr -----
     error: the argument '--only-dev' cannot be used with '--group <GROUP>'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --only-dev --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --only-dev
 
     For more information, try '--help'.
     ");
@@ -5965,7 +5977,7 @@ fn sync_corner_groups() -> Result<()> {
     ----- stderr -----
     error: the argument '--all-groups' cannot be used with '--only-dev'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --all-groups --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --all-groups
 
     For more information, try '--help'.
     ");
@@ -5978,7 +5990,7 @@ fn sync_corner_groups() -> Result<()> {
     ----- stderr -----
     error: the argument '--all-groups' cannot be used with '--only-group <ONLY_GROUP>'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --all-groups --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --all-groups
 
     For more information, try '--help'.
     ");
@@ -5991,7 +6003,7 @@ fn sync_corner_groups() -> Result<()> {
     ----- stderr -----
     error: the argument '--group <GROUP>' cannot be used with '--only-group <ONLY_GROUP>'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --group <GROUP> --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --group <GROUP>
 
     For more information, try '--help'.
     ");
@@ -6005,7 +6017,7 @@ fn sync_corner_groups() -> Result<()> {
     ----- stderr -----
     error: the argument '--group <GROUP>' cannot be used with '--only-group <ONLY_GROUP>'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --group <GROUP> --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --group <GROUP>
 
     For more information, try '--help'.
     ");
@@ -10159,9 +10171,7 @@ fn no_binary() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync().arg("--reinstall").env(EnvVars::UV_NO_BINARY, "iniconfig"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: invalid value 'iniconfig' for '--no-binary': value was not a boolean
-
-    For more information, try '--help'.
+    error: Failed to parse environment variable `UV_NO_BINARY` with invalid value `iniconfig`: expected a boolish value
     ");
 
     Ok(())
@@ -10320,9 +10330,7 @@ fn no_build_error() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync().arg("--index-url").arg(server.index_url()).arg("--reinstall").env(EnvVars::UV_NO_BUILD, "a"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: invalid value 'a' for '--no-build': value was not a boolean
-
-    For more information, try '--help'.
+    error: Failed to parse environment variable `UV_NO_BUILD` with invalid value `a`: expected a boolish value
     ");
 
     assert!(context.temp_dir.child("uv.lock").exists());
@@ -17203,6 +17211,59 @@ fn reject_unmatched_runtime() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn sync_invalid_git_lfs_environment_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["example"]
+
+        [tool.uv.sources]
+        example = { git = "https://example.org/example.git" }
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--offline")
+        .env(EnvVars::UV_GIT_LFS, "treu"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `project @ file://[TEMP_DIR]/`
+      cause: Failed to parse entry: `example`
+      cause: Failed to parse environment variable `UV_GIT_LFS` with invalid value `treu`: expected a boolish value
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn sync_invalid_git_lfs_environment_direct_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["example @ git+https://example.org/example.git"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--offline")
+        .env(EnvVars::UV_GIT_LFS, "treu"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `project @ file://[TEMP_DIR]/`
+      cause: Failed to parse entry: `example`
+      cause: Failed to parse environment variable `UV_GIT_LFS` with invalid value `treu`: expected a boolish value
+    ");
+
+    Ok(())
+}
+
 /// Test Git LFS configuration.
 #[test]
 #[cfg(feature = "test-git-lfs")]
@@ -17328,6 +17389,14 @@ fn sync_git_lfs() -> Result<()> {
                 ^^^^^
     SyntaxError: invalid syntax
     "#);
+
+    // An explicit `lfs = false` also bypasses a malformed default.
+    context
+        .sync()
+        .arg("--locked")
+        .env(EnvVars::UV_GIT_LFS, "treu")
+        .assert()
+        .success();
 
     // `UV_GIT_lfs=true` should not override `lfs = false`
     uv_snapshot!(context.filters(), context.sync().env(EnvVars::UV_GIT_LFS, "true").arg("--reinstall"), @"
@@ -18599,7 +18668,7 @@ fn only_group_and_extra_conflict() -> Result<()> {
     ----- stderr -----
     error: the argument '--only-group <ONLY_GROUP>' cannot be used with '--extra <EXTRA>'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --only-group <ONLY_GROUP> --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --only-group <ONLY_GROUP>
 
     For more information, try '--help'.
     ");
@@ -18610,7 +18679,7 @@ fn only_group_and_extra_conflict() -> Result<()> {
     ----- stderr -----
     error: the argument '--only-group <ONLY_GROUP>' cannot be used with '--all-extras'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --only-group <ONLY_GROUP> --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --only-group <ONLY_GROUP>
 
     For more information, try '--help'.
     ");

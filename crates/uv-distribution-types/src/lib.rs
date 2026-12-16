@@ -1083,6 +1083,10 @@ impl DistributionMetadata for GitPathBuiltDist {
     fn version_or_url(&self) -> VersionOrUrlRef<'_> {
         VersionOrUrlRef::Url(&self.url)
     }
+
+    fn version_id(&self) -> VersionId {
+        VersionId::from_git(self.git.as_ref(), Some(&self.install_path))
+    }
 }
 
 impl DistributionMetadata for RegistrySourceDist {

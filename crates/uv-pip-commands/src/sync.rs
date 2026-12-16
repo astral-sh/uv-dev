@@ -9,8 +9,8 @@ use uv_cache::Cache;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::{
     BuildIsolation, BuildOptions, Concurrency, Constraints, DryRun, ExtrasSpecification,
-    HashCheckingMode, IndexStrategy, KeyringProviderType, Modifications, NoSources,
-    PipInstallFormat, Reinstall, TargetTriple, Upgrade,
+    HashCheckingMode, IndexStrategy, KeyringProviderType, Modifications, PipInstallFormat,
+    Reinstall, SourceSettings, TargetTriple, Upgrade,
 };
 use uv_dispatch::{BuildDispatch, SharedState};
 use uv_distribution::LoweredExtraBuildDependencies;
@@ -97,7 +97,7 @@ pub async fn pip_sync(
     break_system_packages: bool,
     target: Option<Target>,
     prefix: Option<Prefix>,
-    sources: NoSources,
+    sources: SourceSettings,
     python_preference: PythonPreference,
     python_arch: Option<PythonArchitecture>,
     concurrency: Concurrency,
@@ -119,26 +119,7 @@ pub async fn pip_sync(
     let dependency_mode = DependencyMode::Direct;
 
     // Read all requirements from the provided sources.
-    let RequirementsSpecification {
-        project,
-        requirements,
-        constraints,
-        overrides,
-        override_dependencies,
-        excludes,
-        pylock,
-        pylock_groups,
-        source_trees,
-        groups,
-        index_url,
-        extra_index_urls,
-        no_index,
-        require_hashes,
-        find_links,
-        no_binary,
-        no_build,
-        extras: _,
-    } = uv_resolve_operations::read_requirements(
+    let spec = uv_resolve_operations::read_requirements(
         requirements,
         constraints,
         overrides,
@@ -149,10 +130,10 @@ pub async fn pip_sync(
     )
     .await?;
 
-    let hash_checking = HashCheckingMode::from_requirements_txt(hash_checking, require_hashes);
+    let hash_checking = HashCheckingMode::from_requirements_txt(hash_checking, spec.require_hashes);
     let build_hash_checking = resolve_build_hash_checking(hash_checking, build_hash_checking);
 
-    if pylock.is_some() {
+    if spec.pylock.is_some() {
         if !preview.is_enabled(PreviewFeature::Pylock) {
             warn_user!(
                 "The `--pylock` option is experimental and may change without warning. Pass `--preview-features {}` to disable this warning.",
@@ -163,13 +144,18 @@ pub async fn pip_sync(
 
     // Read build constraints.
     let build_constraints = Constraints::from_specifications(
-        uv_resolve_operations::read_constraints(build_constraints, &client_builder).await?,
+        uv_resolve_operations::read_constraints(
+            build_constraints,
+            &sources.git_lfs,
+            &client_builder,
+        )
+        .await?,
     );
 
     // Validate that the requirements are non-empty.
     if !allow_empty_requirements {
         let num_requirements =
-            requirements.len() + source_trees.len() + usize::from(pylock.is_some());
+            spec.requirements.len() + spec.source_trees.len() + usize::from(spec.pylock.is_some());
         if num_requirements == 0 {
             writeln!(
                 printer.stderr(),
@@ -281,6 +267,27 @@ pub async fn pip_sync(
         interpreter,
     )?;
 
+    let RequirementsSpecification {
+        project,
+        requirements,
+        constraints,
+        overrides,
+        override_dependencies,
+        excludes,
+        pylock,
+        pylock_groups,
+        source_trees,
+        groups,
+        index_url,
+        extra_index_urls,
+        no_index,
+        require_hashes: _,
+        find_links,
+        no_binary,
+        no_build,
+        extras: _,
+    } = spec.with_git_lfs(&sources.git_lfs, None, Some(&marker_env))?;
+
     // Collect the set of required hashes.
     let hasher = if let Some(hash_checking) = hash_checking {
         HashStrategy::from_requirements(
@@ -350,9 +357,11 @@ pub async fn pip_sync(
     let state = SharedState::default();
 
     // Lower the extra build dependencies, if any.
-    let extra_build_requires =
-        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone())
-            .into_inner();
+    let extra_build_requires = LoweredExtraBuildDependencies::from_non_lowered(
+        extra_build_dependencies.clone(),
+        &sources,
+    )?
+    .into_inner();
 
     // Create a build dispatch.
     let build_dispatch = BuildDispatch::new(
@@ -418,6 +427,7 @@ pub async fn pip_sync(
             &extras,
             &groups,
             &build_options,
+            &sources.git_lfs,
             hash_checking,
         )?
     } else {

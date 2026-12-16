@@ -3378,7 +3378,7 @@ optional-dependencies.bar = [
     ----- stderr -----
     error: the argument '--all-extras' cannot be used with '--extra <EXTRA>'
 
-    Usage: uv pip compile --cache-dir [CACHE_DIR] --all-extras --exclude-newer <EXCLUDE_NEWER> <SRC_FILE|--group <GROUP>>
+    Usage: uv pip compile --cache-dir [CACHE_DIR] --all-extras <SRC_FILE|--group <GROUP>>
 
     For more information, try '--help'.
     "

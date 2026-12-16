@@ -7,7 +7,7 @@ use anyhow::Result;
 use rustc_hash::FxHashSet;
 
 use uv_cache::Cache;
-use uv_configuration::{BuildKind, BuildOptions, BuildOutput, NoSources};
+use uv_configuration::{BuildKind, BuildOptions, BuildOutput, SourceSettings};
 use uv_distribution_filename::DistFilename;
 use uv_distribution_types::{
     BuildableSource, CachedDist, ConfigSettings, DependencyMetadata, DistributionId,
@@ -133,7 +133,7 @@ pub trait BuildContext {
     fn config_settings_package(&self) -> &PackageConfigSettings;
 
     /// Whether to incorporate `tool.uv.sources` when resolving requirements.
-    fn sources(&self) -> &NoSources;
+    fn sources(&self) -> &SourceSettings;
 
     /// How source tree requirements should influence workspace-member editability.
     fn source_tree_editable_policy(&self) -> SourceTreeEditablePolicy {
@@ -192,7 +192,7 @@ pub trait BuildContext {
         stop_discovery_at: Option<&'a Path>,
         version_id: Option<&'a str>,
         buildable_source: Option<&'a BuildableSource<'a>>,
-        sources: &'a NoSources,
+        sources: &'a SourceSettings,
         build_kind: BuildKind,
         build_output: BuildOutput,
         build_stack: BuildStack,
@@ -209,7 +209,7 @@ pub trait BuildContext {
         source: &'a Path,
         subdirectory: Option<&'a Path>,
         output_dir: &'a Path,
-        sources: NoSources,
+        sources: SourceSettings,
         build_kind: BuildKind,
         version_id: Option<&'a str>,
     ) -> impl Future<Output = Result<Option<DistFilename>, impl IsBuildBackendError>> + 'a;
