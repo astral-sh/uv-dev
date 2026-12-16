@@ -5047,6 +5047,49 @@ fn no_compile_overrides_invalid_env() {
     );
 }
 
+#[test]
+fn package_selection_overrides_false_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.sync());
+    command.args(["--no-build-isolation-package", "numpy", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert!(baseline.starts_with("exit_code: 0 (success)"));
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command.env(EnvVars::UV_NO_BUILD_ISOLATION, "false")
+        )
+    );
+}
+
+#[test]
+fn compile_bytecode_env_false_overrides_config() -> anyhow::Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("compile-bytecode = true")?;
+
+    let mut command = add_shared_args(context.sync());
+    command.arg("--show-settings");
+    let configured = capture_uv_snapshot!(context.filters(), &mut command);
+    diff_uv_snapshot!(context.filters(), &configured, command.env(EnvVars::UV_COMPILE_BYTECODE, "false"), @"
+    ...
+                     constraints: {},
+                 },
+             },
+    -        compile_bytecode: true,
+    +        compile_bytecode: false,
+             reinstall: None,
+         },
+         output_format: Text,
+    ...
+    ");
+
+    Ok(())
+}
+
 /// A space-separated `UV_ENV_FILE` can contain paths that are not valid UTF-8.
 #[cfg(unix)]
 #[test]

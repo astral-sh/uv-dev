@@ -7,6 +7,7 @@ use std::str::FromStr;
 
 use clap::ValueEnum;
 use clap_lex::OsStrExt;
+use uv_normalize::PackageName;
 use uv_static::{
     EnvVars, InvalidEnvironmentVariable, parse_boolish_environment_variable,
     parse_environment_path, parse_environment_value, path_from_env,
@@ -129,7 +130,28 @@ pub(crate) fn flag_with_env(
     if let Some(value) = options::flag(yes, no, name)? {
         return Ok(Some(value));
     }
-    Ok(parse_boolish_environment_variable(variable)?.filter(|value| *value))
+    Ok(parse_boolish_environment_variable(variable)?)
+}
+
+/// Resolve a flag that applies to all packages and has a per-package counterpart.
+///
+/// For example, `--no-build-isolation` disables build isolation for every package,
+/// while `--no-build-isolation-package numpy` disables it only for `numpy`.
+pub(crate) fn package_flag(
+    cli: Option<bool>,
+    name: &'static str,
+    packages: &[PackageName],
+) -> Result<Option<bool>> {
+    let value = match cli {
+        Some(value) => Some(value),
+        None => parse_boolish_environment_variable(name)?,
+    };
+    // An explicit false clears package lists from configuration. It must not clear
+    // packages selected on the command line when it comes from the environment.
+    if cli.is_none() && value == Some(false) && !packages.is_empty() {
+        return Ok(None);
+    }
+    Ok(value)
 }
 
 pub(crate) fn system(system: bool, no_system: bool) -> Result<Option<bool>> {
