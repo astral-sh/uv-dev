@@ -911,6 +911,41 @@ fn check_virtual_workspace_only_checks_declared_members() -> Result<()> {
     Ok(())
 }
 
+/// An external member is only discovered if the explicit package selection overrides
+/// `UV_NO_PROJECT` and uv reads the workspace configuration.
+#[test]
+fn check_package_overrides_no_project_env() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let workspace = context.temp_dir.child("workspace");
+    workspace.create_dir_all()?;
+    workspace.child("pyproject.toml").write_str(indoc! {r#"
+        [tool.uv.workspace]
+        members = ["../packages/member"]
+    "#})?;
+    write_workspace_member(&context, "member", "value: int = 'selected'\n")?;
+
+    uv_snapshot!(
+        context.filters(),
+        workspace_check(&context)
+            .current_dir(&workspace)
+            .env(EnvVars::UV_NO_PROJECT, "1")
+            .args(["--package", "member"]),
+        @r#"
+    exit_code: 1 (failure)
+    ----- stdout -----
+    [TEMP_DIR]/packages/member/main.py:1:14: error[invalid-assignment] Object of type `Literal["selected"]` is not assignable to `int`
+    Found 1 diagnostic
+
+    ----- stderr -----
+    warning: `uv check` is experimental and may change without warning. Pass `--preview-features check-command` to disable this warning.
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Creating virtual environment at: .venv
+    "#
+    );
+
+    Ok(())
+}
+
 /// Include workspace members located outside the workspace root with `--all-packages`.
 #[test]
 fn check_workspace_all_packages_includes_external_members() -> Result<()> {
