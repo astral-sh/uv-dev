@@ -59,6 +59,8 @@ pub enum Error {
     },
     #[error("Failed to read from zip file")]
     AsyncZip(#[source] async_zip::error::ZipError),
+    #[error("Failed to read from zip file")]
+    ZipRead(#[source] io::Error),
     #[error(
         "Archive contains a file with an unsupported compression method; files must be compressed with 'stored', 'DEFLATE', or 'zstd'"
     )]
@@ -72,6 +74,9 @@ impl From<async_zip::error::ZipError> for Error {
     fn from(err: async_zip::error::ZipError) -> Self {
         match err {
             async_zip::error::ZipError::CompressionNotSupported(_) => Self::UnsupportedCompression,
+            // The ZIP wrapper includes the I/O error in both its message and its source.
+            // Keep the I/O error as the source so callers can still classify and retry it.
+            async_zip::error::ZipError::UpstreamReadError(err) => Self::ZipRead(err),
             o => Self::AsyncZip(o),
         }
     }

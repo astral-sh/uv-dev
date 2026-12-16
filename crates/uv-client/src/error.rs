@@ -212,8 +212,7 @@ impl Error {
             | ErrorKind::Offline(_) => true,
             ErrorKind::Metadata(
                 _,
-                uv_metadata::Error::Io(error)
-                | uv_metadata::Error::AsyncZip(ZipError::UpstreamReadError(error)),
+                uv_metadata::Error::Io(error) | uv_metadata::Error::ZipRead(error),
             )
             | ErrorKind::Zip(_, ZipError::UpstreamReadError(error)) => {
                 // The range reader shares the I/O error across reads, so `source()`

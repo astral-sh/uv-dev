@@ -1335,11 +1335,36 @@ async fn index_wheel_metadata_read_timeout() {
         .env_remove(EnvVars::UV_EXCLUDE_NEWER)
         .arg("build-tag==1.0.0")
         .arg("--index-url")
-        .arg(server)
+        .arg(&server)
         .env(EnvVars::UV_HTTP_RETRIES, "0"), @"
     exit_code: 2 (failure)
     ----- stderr -----
     error: Failed to read metadata: http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl
+      cause: Failed to download distribution due to network timeout
+
+    hint: Try increasing `UV_HTTP_TIMEOUT` (current value: [TIME])
+    ");
+
+    // Direct URL build requirements resolve through the build backend's lookahead resolver.
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [build-system]
+        requires = ["build-tag @ {server}/{filename}"]
+        build-backend = "backend"
+    "#})
+        .unwrap();
+    uv_snapshot!(context.filters(), context.build()
+        .arg("--wheel")
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Building wheel...
+    error: Failed to build `[TEMP_DIR]/`
+      cause: Failed to resolve requirements from `build-system.requires`
+      cause: Failed to download `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`
+      cause: Failed to read metadata: http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl
       cause: Failed to download distribution due to network timeout
 
     hint: Try increasing `UV_HTTP_TIMEOUT` (current value: [TIME])
@@ -1361,7 +1386,6 @@ async fn retry_read_timeout_stream() {
       cause: Request failed after 1 retry in [TIME]
       cause: Failed to read metadata: http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl
       cause: Failed to read from zip file
-      cause: an upstream reader returned an error: Failed to download distribution due to network timeout
       cause: Failed to download distribution due to network timeout
 
     hint: Try increasing `UV_HTTP_TIMEOUT` (current value: [TIME])
