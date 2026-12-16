@@ -5,6 +5,7 @@ use std::fmt::Display;
 use std::path::PathBuf;
 use std::str::FromStr;
 
+use anyhow::bail;
 use clap::ValueEnum;
 use clap_lex::OsStrExt;
 use uv_static::{
@@ -20,13 +21,13 @@ use crate::{
     parse_extra_index_url, parse_find_links, parse_index_url, parse_indices, parse_insecure_host,
 };
 
-type Result<T, E = ArgumentError> = std::result::Result<T, E>;
+type Result<T, E = InvalidEnvironmentVariable> = std::result::Result<T, E>;
 
 fn resolve<T, E: Display>(
     cli: Option<T>,
     name: &'static str,
     parse: impl FnOnce(&str) -> Result<T, E>,
-) -> Result<Option<T>, InvalidEnvironmentVariable> {
+) -> Result<Option<T>> {
     match cli {
         // An explicitly empty argument can clear the environment default.
         Some(value) => Ok(Some(value)),
@@ -41,7 +42,7 @@ fn parse_argument<T, E: Display>(
     name: &'static str,
     value: &OsStr,
     parse: impl FnOnce(&str) -> Result<T, E>,
-) -> Result<T, InvalidEnvironmentVariable> {
+) -> Result<T> {
     // Like clap, reject non-Unicode arguments without printing their raw bytes.
     if value.to_str().is_none() {
         return Err(InvalidEnvironmentVariable {
@@ -58,7 +59,7 @@ fn delimited<T, E: Display>(
     name: &'static str,
     delimiter: &str,
     parse: impl Fn(&str) -> Result<T, E>,
-) -> Result<Option<Vec<T>>, InvalidEnvironmentVariable> {
+) -> Result<Option<Vec<T>>> {
     if cli.is_some() {
         return Ok(cli);
     }
@@ -76,7 +77,7 @@ pub(crate) fn value<T: FromStr>(cli: Option<T>, name: &'static str) -> Result<Op
 where
     T::Err: Display,
 {
-    resolve(cli, name, str::parse).map_err(ArgumentError::from)
+    resolve(cli, name, str::parse)
 }
 
 pub(crate) fn value_enum<T: ValueEnum>(cli: Option<T>, name: &'static str) -> Result<Option<T>> {
@@ -92,13 +93,12 @@ pub(crate) fn value_enum<T: ValueEnum>(cli: Option<T>, name: &'static str) -> Re
             format!("expected one of: {choices}")
         })
     })
-    .map_err(ArgumentError::from)
 }
 
 pub(crate) fn path(cli: Option<PathBuf>, name: &'static str) -> Result<Option<PathBuf>> {
     match cli {
         Some(value) => Ok(Some(value)),
-        None => path_from_env(name).map_err(ArgumentError::from),
+        None => path_from_env(name),
     }
 }
 
@@ -107,12 +107,12 @@ pub(crate) fn flag(cli: bool, name: &'static str) -> Result<bool> {
 }
 
 /// Reject an explicit flag if a conflicting flag is set in the environment.
-pub(crate) fn check_conflict(flag: &str, name: &'static str) -> Result<()> {
+pub(crate) fn check_conflict(flag: &str, name: &'static str) -> anyhow::Result<()> {
     // Clap rejects `UV_NO_SOURCES=false uv sync --frozen` because it treats `--no-sources`
     // as present even when its value is false. For compatibility, we check for presence
     // here too. In the future, we may only report conflicts when the flag is enabled.
     if parse_boolish_environment_variable(name)?.is_some() {
-        return Err(ArgumentError(format!(
+        bail!(ArgumentError(format!(
             "the argument `--{flag}` cannot be used with `{name}` (environment variable)"
         )));
     }
@@ -123,7 +123,7 @@ pub(crate) fn flag_pair(
     cli: Option<bool>,
     name: &'static str,
     opposite: &str,
-) -> Result<Option<bool>> {
+) -> anyhow::Result<Option<bool>> {
     if cli == Some(false) {
         check_conflict(opposite, name)?;
     }
@@ -134,32 +134,32 @@ pub(crate) fn flag_pair(
 }
 
 pub(crate) fn system(system: bool, no_system: bool) -> anyhow::Result<Option<bool>> {
-    Ok(flag_pair(
+    flag_pair(
         cli_flag(system, no_system, "system")?,
         EnvVars::UV_SYSTEM_PYTHON,
         "no-system",
-    )?)
+    )
 }
 
 pub(crate) fn break_system_packages(allow: bool, disallow: bool) -> anyhow::Result<Option<bool>> {
-    Ok(flag_pair(
+    flag_pair(
         cli_flag(allow, disallow, "break-system-packages")?,
         EnvVars::UV_BREAK_SYSTEM_PACKAGES,
         "no-break-system-packages",
-    )?)
+    )
 }
 
 pub(crate) fn compile_bytecode(compile: bool, no_compile: bool) -> anyhow::Result<Option<bool>> {
-    Ok(flag_pair(
+    flag_pair(
         cli_flag(compile, no_compile, "compile-bytecode")?,
         EnvVars::UV_COMPILE_BYTECODE,
         "no-compile-bytecode",
-    )?)
+    )
 }
 
 impl HashCheckingArgs {
     pub(crate) fn require_hashes(&self) -> anyhow::Result<Option<bool>> {
-        Ok(flag_pair(
+        flag_pair(
             cli_flag(
                 self.require_hashes,
                 self.no_require_hashes,
@@ -167,7 +167,7 @@ impl HashCheckingArgs {
             )?,
             EnvVars::UV_REQUIRE_HASHES,
             "no-require-hashes",
-        )?)
+        )
     }
 
     pub(crate) fn verify_hashes(&self) -> anyhow::Result<Option<bool>> {
@@ -244,7 +244,7 @@ pub(crate) fn tool_env_files(cli: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
     };
     value
         .split(" ")
-        .map(|path| parse_environment_path(EnvVars::UV_ENV_FILE, path).map_err(ArgumentError::from))
+        .map(|path| parse_environment_path(EnvVars::UV_ENV_FILE, path))
         .collect()
 }
 
@@ -276,7 +276,7 @@ impl IndexArgs {
 }
 
 impl PublishArgs {
-    pub(crate) fn with_environment(mut self) -> Result<Self> {
+    pub(crate) fn with_environment(mut self) -> anyhow::Result<Self> {
         self.token = value(self.token, EnvVars::UV_PUBLISH_TOKEN)?;
         self.username = value(self.username, EnvVars::UV_PUBLISH_USERNAME)?;
         self.password = value(self.password, EnvVars::UV_PUBLISH_PASSWORD)?;
@@ -286,12 +286,12 @@ impl PublishArgs {
         // Different credential types and upload destinations are mutually exclusive across
         // all sources. Silently dropping one could send credentials to an unintended host.
         if self.token.is_some() && (self.username.is_some() || self.password.is_some()) {
-            return Err(ArgumentError(
+            bail!(ArgumentError(
                 "A publish token cannot be used with a username or password".to_string(),
             ));
         }
         if self.index.is_some() && (self.publish_url.is_some() || self.check_url.is_some()) {
-            return Err(ArgumentError(
+            bail!(ArgumentError(
                 "A publish index cannot be used with a publish URL or check URL".to_string(),
             ));
         }
