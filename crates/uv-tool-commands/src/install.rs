@@ -710,6 +710,14 @@ pub async fn install(
     let satisfied_tool_lock = existing_tool_lock
         .take_if(|lock| lock.is_satisfied())
         .map(ValidatedToolLock::into_lock);
+    let build_tool_lock = |resolution| {
+        ToolLock::from_resolution(
+            &tool_dir,
+            resolution,
+            &lock_manifest,
+            &settings.resolver.index_locations,
+        )
+    };
 
     // TODO(zanieb): Build the environment in the cache directory then copy into the tool directory.
     // This lets us confirm the environment is valid before removing an existing install. However,
@@ -754,12 +762,7 @@ pub async fn install(
                     Ok(resolution) => resolution,
                     Err(err) => return Err(UvError::from(err).into()),
                 };
-                let tool_lock = ToolLock::from_resolution(
-                    &tool_dir,
-                    &resolution,
-                    &lock_manifest,
-                    &settings.resolver.index_locations,
-                )?;
+                let tool_lock = build_tool_lock(&resolution)?;
                 let resolution = tool_lock.to_resolution(
                     Some(package_name),
                     environment.interpreter(),
@@ -997,12 +1000,7 @@ pub async fn install(
             };
 
             if tool_locks {
-                let tool_lock = ToolLock::from_resolution(
-                    &tool_dir,
-                    &resolution,
-                    &lock_manifest,
-                    &settings.resolver.index_locations,
-                )?;
+                let tool_lock = build_tool_lock(&resolution)?;
                 let resolution = tool_lock.to_resolution(
                     Some(package_name),
                     &interpreter,
