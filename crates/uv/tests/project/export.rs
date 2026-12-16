@@ -2574,10 +2574,10 @@ fn requirements_txt_frozen_workspace_member_group_precedence() -> Result<()> {
             .replace(r#"root-only = ["idna"]"#, ""),
     )?;
     uv_snapshot!(context.filters(), context.export()
-        .args(["--frozen", "--package", "child", "--only-group", "root-onl"]), @"
+        .args(["--frozen", "--package", "child", "--only-group", "roots-only"]), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Group `root-onl` is not defined in the project's `dependency-groups` table
+    error: Group `roots-only` is not defined in the project's `dependency-groups` table
 
     hint: Did you mean `--only-group root-only`?
     ");
