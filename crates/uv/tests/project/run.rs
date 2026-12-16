@@ -4943,6 +4943,7 @@ fn run_remote_pep723_script_with_nonexistent_ssl_cert_file() {
     exit_code: 2 (failure)
     ----- stderr -----
     warning: Invalid `SSL_CERT_FILE`. Path does not exist: [TEMP_DIR]/missing.pem. No default certificates will be trusted.
+      hint: Correct the file path in `SSL_CERT_FILE` or unset `SSL_CERT_FILE` if it was set unintentionally
     error: error sending request for url (https://raw.githubusercontent.com/astral-sh/uv/df45b9ac2584824309ff29a6a09421055ad730f6/scripts/uv-run-remote-script-test.py)
       cause: client error (Connect)
       cause: invalid peer certificate: UnknownIssuer
