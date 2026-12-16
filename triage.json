@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 22043,
+        "title": "Wheel variant preview implementation tracker",
+        "url": "https://github.com/astral-sh/uv/issues/22043",
+        "state": "open",
+        "reason": "The tracker explicitly lists evaluating PEP 825 dependency markers against the selected wheel as outstanding work. That is the capability needed to activate the reported MKL dependency."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23221,
+        "title": "Evaluate dependency markers for the selected wheel variant",
+        "url": "https://github.com/astral-sh/uv/pull/23221",
+        "state": "closed",
+        "reason": "This earlier implementation targeted the same platform-specific resolution behavior and illustrated it with a BLAS property in `variant_properties`. It linked to astral-sh/uv#22043 and closed before merging."
+      },
+      {
+        "kind": "pull_request",
+        "number": 23374,
+        "title": "Parse wheel variant dependency markers",
+        "url": "https://github.com/astral-sh/uv/pull/23374",
+        "state": "merged",
+        "reason": "Shipped in uv 0.13.11. It added parsing and defined an empty-set fallback for variant properties pending evaluation against the declaring wheel. That fallback makes the reported MKL membership test false in uv 0.13.16."
+      },
+      {
+        "kind": "pull_request",
+        "number": 12203,
+        "title": "Add prototype implementation of wheel variant specification",
+        "url": "https://github.com/astral-sh/uv/pull/12203",
+        "state": "open",
+        "reason": "The earlier prototype includes evaluation of `variant_properties` against the wheel declaring the dependency and points to astral-sh/uv#22043 for the preview rollout."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged PRs for `libmkl_intel_ilp64.so.3`, `x8664v4_mkl`, `blas_lapack`, `variant_properties`, MKL install and import failures, and broader terms for skipped wheel dependencies and PEP 825 marker evaluation. Cross-checked the PR listing, tracker and PR references, and release history for uv 0.13.16. Ruled out astral-sh/uv#23527 as a fix because it configures wheel selection, astral-sh/uv#23026 because it covers PEP 850 ABI providers with ordinary wheel requirements, and astral-sh/uv#23549 because it carries index metadata for locking."
+  },
+  "type": "duplicate",
+  "type_reason": "astral-sh/uv#22043 already tracks evaluating PEP 825 dependency markers against the selected wheel. The uv 0.13.16 source confirms that dependency expansion still uses empty variant properties, so the report is a concrete instance of that outstanding work.",
+  "summary": "astral-sh/uv#22043 tracks the missing selected-wheel marker evaluation. astral-sh/uv#23374 explains the empty-set fallback shipped in uv, and astral-sh/uv#23221 and astral-sh/uv#12203 show earlier implementation work.",
+  "draft_response": "In uv 0.13.16, dependency resolution uses an empty `variant_properties` set for the selected wheel. That makes the MKL condition false and skips `mkl`. Please follow astral-sh/uv#22043 for evaluation against the selected wheel."
+}
