@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fmt::Display;
 use std::fs::FileType;
 use std::io;
@@ -519,10 +519,10 @@ impl<'script> PreparedEntryPoints<'script> {
     }
 }
 
-/// A fast index for unambiguous names, or an owned namespace for filesystem comparisons.
+/// Index unambiguous ASCII filenames in memory. Let the target filesystem
+/// compare case variants, Unicode names and nested launcher paths.
 enum ScriptDestinations {
-    Indexed(FxHashMap<PathBuf, usize>),
-    #[cfg(any(windows, target_os = "macos"))]
+    Indexed(FxHashMap<OsString, usize>),
     Probed(tempfile::TempDir),
 }
 
@@ -534,40 +534,22 @@ impl ScriptDestinations {
                 .as_path()
                 .strip_prefix(root)
                 .map_err(io::Error::other)?;
-            #[cfg(any(windows, target_os = "macos"))]
             if !relative.as_os_str().as_encoded_bytes().is_ascii()
                 || relative.components().count() > 1
             {
                 // A nested name can require another launcher's path to be a directory.
                 return Self::probe(root, scripts);
             }
-            let previous = paths.insert(script_destination_key(relative), index);
-            #[cfg(any(windows, target_os = "macos"))]
-            if previous.is_some() {
-                // A case-sensitive volume can keep ASCII case variants distinct too.
-                return Self::probe(root, scripts);
-            }
-            #[cfg(not(any(windows, target_os = "macos")))]
-            if let Some(previous) = previous {
-                return Err(entrypoint_collision(
-                    scripts[previous].0.inner().name.as_str(),
-                    script.inner().name.as_str(),
-                ));
-            }
-        }
-        // A launcher and one of its descendants cannot coexist in either input order.
-        for path in paths.keys() {
-            for parent in path
-                .ancestors()
-                .skip(1)
-                .take_while(|path| !path.as_os_str().is_empty())
-            {
-                if let Some(&index) = paths.get(parent) {
-                    return Err(FormatError::EntryPointDirectory(
-                        scripts[index].0.inner().name.clone(),
-                    )
-                    .into());
+            if let Some(previous) = paths.insert(relative.as_os_str().to_ascii_lowercase(), index) {
+                let previous = &scripts[previous].0;
+                if previous.as_path() == script.as_path() {
+                    return Err(entrypoint_collision(
+                        previous.inner().name.as_str(),
+                        script.inner().name.as_str(),
+                    ));
                 }
+                // Only the destination filesystem can tell whether case variants collide.
+                return Self::probe(root, scripts);
             }
         }
         Ok(Self::Indexed(paths))
@@ -585,8 +567,9 @@ impl ScriptDestinations {
         let relative = path.strip_prefix(root).map_err(io::Error::other)?;
         match self {
             Self::Indexed(paths) => {
-                let index = paths.get(&script_destination_key(relative)).copied();
-                #[cfg(any(windows, target_os = "macos"))]
+                let index = paths
+                    .get(&relative.as_os_str().to_ascii_lowercase())
+                    .copied();
                 if !relative.as_os_str().as_encoded_bytes().is_ascii()
                     || index.is_some_and(|index| scripts[index].0.as_path() != path)
                 {
@@ -596,7 +579,6 @@ impl ScriptDestinations {
                 }
                 Ok(index.is_some())
             }
-            #[cfg(any(windows, target_os = "macos"))]
             Self::Probed(directory) => {
                 match fs::symlink_metadata(directory.path().join(relative)) {
                     Ok(metadata) => Ok(metadata.is_file()),
@@ -607,9 +589,8 @@ impl ScriptDestinations {
         }
     }
 
-    /// Let the target filesystem compare non-ASCII names, whose case and normalization rules
-    /// differ between NTFS, ReFS, APFS, and HFS+. The private directory is removed with the index.
-    #[cfg(any(windows, target_os = "macos"))]
+    /// Use a private directory on the destination filesystem to detect aliases.
+    /// The index owns the directory and removes it when the installation finishes.
     fn probe(root: &Path, scripts: &[(ValidatedScript<'_>, bool)]) -> Result<Self, Error> {
         // The scripts directory need not exist yet. Its closest existing ancestor is on the
         // filesystem that will hold it, without creating installation directories during validation.
@@ -679,15 +660,6 @@ fn entrypoint_collision(previous: &str, current: &str) -> Error {
     let mut entry_points = [previous, current];
     entry_points.sort_unstable();
     FormatError::EntryPointCollision(entry_points[0].to_owned(), entry_points[1].to_owned()).into()
-}
-
-/// ASCII names use a cheap index; other platform-sensitive comparisons use the filesystem.
-fn script_destination_key(path: &Path) -> PathBuf {
-    if cfg!(any(windows, target_os = "macos")) {
-        PathBuf::from(path.as_os_str().to_ascii_lowercase())
-    } else {
-        path.to_owned()
-    }
 }
 
 /// A parsed `WHEEL` file.
@@ -1563,7 +1535,6 @@ mod test {
         Ok(())
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
     fn entrypoint_layout(scripts: &Path) -> super::Layout {
         super::Layout {
             sys_executable: scripts.join("python"),
@@ -1797,7 +1768,6 @@ mod test {
         Ok(())
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn many_unicode_script_destinations() -> Result<()> {
         let directory = assert_fs::TempDir::new()?;
