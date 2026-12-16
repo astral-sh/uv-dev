@@ -5727,8 +5727,7 @@ fn sync_exclude_group_with_environment_variable() -> Result<()> {
     Checked 4 packages in [TIME]
     ");
 
-    // Test that CLI flag takes precedence over environment variable
-    // When --no-group is used on CLI, it overrides UV_NO_GROUP env var
+    // Splitting the exclusions between the CLI and environment selects the same groups.
     uv_snapshot!(context.filters(), context.sync()
         .arg("--group").arg("foo")
         .arg("--group").arg("bar")
@@ -5738,9 +5737,7 @@ fn sync_exclude_group_with_environment_variable() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 7 packages in [TIME]
-    Prepared 1 package in [TIME]
-    Installed 1 package in [TIME]
-     + certifi==2024.2.2
+    Checked 4 packages in [TIME]
     ");
 
     Ok(())
@@ -10202,6 +10199,7 @@ fn no_binary_package_empty_environment_variable() -> Result<()> {
 
 #[test]
 fn no_binary_error() -> Result<()> {
+    let server = PackseServer::new("wheels/only-wheels.toml");
     let context = uv_test::test_context!("3.12");
 
     let pyproject_toml = context.temp_dir.child("pyproject.toml");
@@ -10211,17 +10209,36 @@ fn no_binary_error() -> Result<()> {
         name = "project"
         version = "0.1.0"
         requires-python = ">=3.12"
-        dependencies = ["odrive"]
+        dependencies = ["a==1.0.0"]
         "#,
     )?;
 
-    context.lock().assert().success();
+    context
+        .lock()
+        .arg("--index-url")
+        .arg(server.index_url())
+        .assert()
+        .success();
 
-    uv_snapshot!(context.filters(), context.sync().arg("--no-binary-package").arg("odrive"), @"
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--index-url")
+        .arg(server.index_url())
+        .args(["--no-binary-package", "a"]), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    Resolved 31 packages in [TIME]
-    error: Distribution `odrive==0.6.8 @ registry+https://pypi.org/simple` can't be installed because it is marked as `--no-binary` but has no source distribution
+    Resolved 2 packages in [TIME]
+    error: Distribution `a==1.0.0 @ registry+http://[LOCALHOST]/simple/` can't be installed because it is marked as `--no-binary` but has no source distribution
+    ");
+
+    // Only `b` is exempt from the wheel ban. The CLI explicitly forbids wheels for `a`.
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--no-binary"])
+        .args(["--no-build-package", "b"])
+        .args(["--no-binary-package", "a"])
+        .env(EnvVars::UV_NO_BUILD_PACKAGE, "a"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Distribution `a==1.0.0 @ registry+http://[LOCALHOST]/simple/` can't be installed because it is marked as `--no-binary` but has no source distribution
     ");
 
     assert!(context.temp_dir.child("uv.lock").exists());
@@ -10292,6 +10309,44 @@ fn no_build_error() -> Result<()> {
         .arg(server.index_url())
         .assert()
         .success();
+
+    // A redundant package entry in a global wheel ban must not re-enable builds.
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--no-build"])
+        .env(EnvVars::UV_NO_BINARY, "1")
+        .env(EnvVars::UV_NO_BINARY_PACKAGE, "a"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Distribution `a==1.0.0 @ registry+http://[LOCALHOST]/simple/` can't be installed because it is marked as both `--no-binary` and `--no-build`
+    ");
+
+    // The file reset cannot remove an environment restriction on `a`. Both
+    // environment lists name it, so neither format is allowed.
+    context
+        .temp_dir
+        .child("reset.toml")
+        .write_str("no-build = false")?;
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--no-build"])
+        .args(["--no-build-package", "other", "--no-binary-package", "approved"])
+        .env(EnvVars::UV_CONFIG_FILE, "reset.toml")
+        .env(EnvVars::UV_NO_BUILD_PACKAGE, "a")
+        .env(EnvVars::UV_NO_BINARY_PACKAGE, "a"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Distribution `a==1.0.0 @ registry+http://[LOCALHOST]/simple/` can't be installed because it is marked as both `--no-binary` and `--no-build`
+    ");
+
+    // Only `b` is exempt from the build ban. The CLI explicitly forbids building `a`.
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--no-build"])
+        .args(["--no-binary-package", "b"])
+        .args(["--no-build-package", "a"])
+        .env(EnvVars::UV_NO_BINARY_PACKAGE, "a"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Distribution `a==1.0.0 @ registry+http://[LOCALHOST]/simple/` can't be installed because it is marked as `--no-build` but has no binary distribution
+    ");
 
     uv_snapshot!(context.filters(), context.sync().arg("--index-url").arg(server.index_url()).arg("--no-build-package").arg("a"), @"
     exit_code: 2 (failure)
@@ -11769,6 +11824,42 @@ fn sync_no_sources_missing_member() -> Result<()> {
     Installed 3 packages in [TIME]
      + anyio==4.3.0
      + idna==3.6
+     + sniffio==1.3.1
+    ");
+
+    Ok(())
+}
+
+/// Both paths are missing, so resolving from the index requires both exclusions.
+#[test]
+fn sync_no_sources_package_cli_and_environment() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("simple/dependency-groups.toml");
+
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["iniconfig", "sniffio"]
+
+        [tool.uv.sources]
+        iniconfig = { path = "iniconfig" }
+        sniffio = { path = "sniffio" }
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--index-url")
+        .arg(server.index_url())
+        .args(["--no-sources-package", "iniconfig"])
+        .env(EnvVars::UV_NO_SOURCES_PACKAGE, "sniffio"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    Prepared 2 packages in [TIME]
+    Installed 2 packages in [TIME]
+     + iniconfig==2.0.0
      + sniffio==1.3.1
     ");
 

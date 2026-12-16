@@ -301,8 +301,14 @@ fn pip_compile_baseline() {
                 {},
             ),
             build_options: BuildOptions {
-                no_binary: None,
-                no_build: None,
+                no_binary: NoBinary {
+                    all: false,
+                    packages: [],
+                },
+                no_build: NoBuild {
+                    all: false,
+                    packages: [],
+                },
             },
             allow_empty_requirements: false,
             strict: false,
@@ -709,8 +715,14 @@ fn pip_install_baseline() {
                 {},
             ),
             build_options: BuildOptions {
-                no_binary: None,
-                no_build: None,
+                no_binary: NoBinary {
+                    all: false,
+                    packages: [],
+                },
+                no_build: NoBuild {
+                    all: false,
+                    packages: [],
+                },
             },
             allow_empty_requirements: false,
             strict: false,
@@ -848,8 +860,14 @@ fn lock_baseline() {
         ),
         settings: ResolverSettings {
             build_options: BuildOptions {
-                no_binary: None,
-                no_build: None,
+                no_binary: NoBinary {
+                    all: false,
+                    packages: [],
+                },
+                no_build: NoBuild {
+                    all: false,
+                    packages: [],
+                },
             },
             config_setting: ConfigSettings(
                 {},
@@ -987,8 +1005,14 @@ fn version_baseline() {
         settings: ResolverInstallerSettings {
             resolver: ResolverSettings {
                 build_options: BuildOptions {
-                    no_binary: None,
-                    no_build: None,
+                    no_binary: NoBinary {
+                        all: false,
+                        packages: [],
+                    },
+                    no_build: NoBuild {
+                        all: false,
+                        packages: [],
+                    },
                 },
                 config_setting: ConfigSettings(
                     {},
@@ -1168,8 +1192,14 @@ fn tool_install_baseline() {
         settings: ResolverInstallerSettings {
             resolver: ResolverSettings {
                 build_options: BuildOptions {
-                    no_binary: None,
-                    no_build: None,
+                    no_binary: NoBinary {
+                        all: false,
+                        packages: [],
+                    },
+                    no_build: NoBuild {
+                        all: false,
+                        packages: [],
+                    },
                 },
                 config_setting: ConfigSettings(
                     {},
@@ -1223,6 +1253,20 @@ fn tool_install_baseline() {
             compile_bytecode: false,
             reinstall: None,
         },
+        build_defaults: ToolBuildDefaults {
+            reset_no_build: false,
+            reset_no_binary: false,
+            rules: ToolBuildRules {
+                no_build_package: {},
+                no_binary_package: {},
+                overrides: {},
+            },
+            receipt_lists: ToolReceiptLists {
+                build_restrictions: None,
+                wheel_restrictions: None,
+                source_exclusions: None,
+            },
+        },
         force: false,
         editable: false,
         install_mirrors: PythonInstallMirrors {
@@ -1234,6 +1278,65 @@ fn tool_install_baseline() {
         },
     }
     "#);
+}
+
+/// The receipt keeps the configured build restriction for older versions of
+/// `uvx`, but the CLI selects a source build for `a` in the resolver options.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "Configuration tests are not yet supported on Windows"
+)]
+fn tool_install_package_override() -> anyhow::Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.tool_install()).args([
+            "--show-settings",
+            "--no-build",
+            "--no-binary-package",
+            "a",
+            "anyio"
+        ])
+    );
+
+    let config = context.temp_dir.child("uv.toml");
+    config.write_str(indoc::indoc! {r#"
+        no-build = true
+        no-build-package = ["a"]
+    "#})?;
+
+    diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.tool_install())
+        .arg("--config-file")
+        .arg(config.path())
+        .args(["--show-settings", "--no-binary-package", "a", "anyio"]), @r#"
+    ...
+                         "a",
+                     ),
+                 },
+    -            overrides: {},
+    +            overrides: {
+    +                PackageName(
+    +                    "a",
+    +                ),
+    +            },
+             },
+             receipt_lists: ToolReceiptLists {
+    -            build_restrictions: None,
+    +            build_restrictions: Some(
+    +                [
+    +                    PackageName(
+    +                        "a",
+    +                    ),
+    +                ],
+    +            ),
+                 wheel_restrictions: Some(
+                     [
+                         PackageName(
+    ...
+    "#);
+
+    Ok(())
 }
 
 /// Read from a `uv.toml` file in the current directory.
@@ -2119,6 +2222,127 @@ fn resolve_user_configuration() -> anyhow::Result<()> {
         .env(EnvVars::XDG_CONFIG_HOME, xdg.path()), @""
     );
 
+    Ok(())
+}
+
+/// The project overrides the user's `no-build = false`. The system's rule for
+/// `foo` still matters because `--no-binary foo` in a requirements file can
+/// override a global build ban.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "Configuration tests are not yet supported on Windows"
+)]
+fn resolve_pip_no_build_across_files() -> anyhow::Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.pip_compile())
+            .arg("--show-settings")
+            .arg("requirements.in")
+    );
+
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("no-build = true")?;
+    let system = assert_fs::TempDir::new()?;
+    system
+        .child("uv/uv.toml")
+        .write_str(r#"no-build-package = ["foo"]"#)?;
+
+    let configured = diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.pip_compile())
+        .arg("--show-settings")
+        .arg("requirements.in")
+        .env(EnvVars::XDG_CONFIG_DIRS, system.path())
+        .env_remove(EnvVars::UV_NO_SYSTEM_CONFIG), @r#"
+    ...
+                     packages: [],
+                 },
+                 no_build: NoBuild {
+    -                all: false,
+    -                packages: [],
+    +                all: true,
+    +                packages: [
+    +                    PackageName(
+    +                        "foo",
+    +                    ),
+    +                ],
+                 },
+             },
+             allow_empty_requirements: false,
+    ...
+    "#);
+
+    context
+        .user_config_dir
+        .child("uv/uv.toml")
+        .write_str("no-build = false")?;
+    diff_uv_snapshot!(context.filters(), &configured, add_shared_args(context.pip_compile())
+        .arg("--show-settings")
+        .arg("requirements.in")
+        .env(EnvVars::XDG_CONFIG_DIRS, system.path())
+        .env_remove(EnvVars::UV_NO_SYSTEM_CONFIG), @"");
+    Ok(())
+}
+
+/// A user-level `no-binary = false` cannot clear the system's named wheel ban
+/// when the project sets `no-binary = true`.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "Configuration tests are not yet supported on Windows"
+)]
+fn resolve_pip_no_binary_across_files() -> anyhow::Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.pip_compile())
+            .arg("--show-settings")
+            .arg("requirements.in")
+    );
+
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("no-binary = true")?;
+    let system = assert_fs::TempDir::new()?;
+    system
+        .child("uv/uv.toml")
+        .write_str(r#"no-binary-package = ["foo"]"#)?;
+
+    let configured = diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.pip_compile())
+        .arg("--show-settings")
+        .arg("requirements.in")
+        .env(EnvVars::XDG_CONFIG_DIRS, system.path())
+        .env_remove(EnvVars::UV_NO_SYSTEM_CONFIG), @r#"
+    ...
+             ),
+             build_options: BuildOptions {
+                 no_binary: NoBinary {
+    -                all: false,
+    -                packages: [],
+    +                all: true,
+    +                packages: [
+    +                    PackageName(
+    +                        "foo",
+    +                    ),
+    +                ],
+                 },
+                 no_build: NoBuild {
+                     all: false,
+    ...
+    "#);
+
+    context
+        .user_config_dir
+        .child("uv/uv.toml")
+        .write_str("no-binary = false")?;
+    diff_uv_snapshot!(context.filters(), &configured, add_shared_args(context.pip_compile())
+        .arg("--show-settings")
+        .arg("requirements.in")
+        .env(EnvVars::XDG_CONFIG_DIRS, system.path())
+        .env_remove(EnvVars::UV_NO_SYSTEM_CONFIG), @"");
     Ok(())
 }
 
@@ -5147,6 +5371,219 @@ fn system_certs_env_overrides_config() -> anyhow::Result<()> {
                 .env(EnvVars::UV_SYSTEM_CERTS, "0")
         )
     );
+
+    Ok(())
+}
+
+#[test]
+fn pip_no_sources_package_cli_and_environment() {
+    let context = uv_test::test_context!("3.12");
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.pip_install())
+            .args(["--show-settings", "a", "b"])
+            .args(["--no-sources-package", "a", "--no-sources-package", "b"])
+    );
+
+    diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.pip_install())
+        .args(["--show-settings", "a", "b"])
+        .args(["--no-sources-package", "a"])
+        .env(EnvVars::UV_NO_SOURCES_PACKAGE, "a b"), @"");
+}
+
+#[test]
+fn sync_build_packages_combine_cli_and_environment() {
+    let context = uv_test::test_context!("3.12");
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.sync())
+            .arg("--show-settings")
+            .args(["--no-binary-package", "a", "--no-binary-package", "b"])
+            .args(["--no-build-package", "c", "--no-build-package", "d"])
+    );
+
+    // The CLI decides the format for `a` and `c`. The environment still supplies `b` and `d`.
+    diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.sync())
+        .arg("--show-settings")
+        .args(["--no-binary-package", "a"])
+        .args(["--no-build-package", "c"])
+        .env(EnvVars::UV_NO_BINARY_PACKAGE, "a b c")
+        .env(EnvVars::UV_NO_BUILD_PACKAGE, "a c d"), @"");
+}
+
+/// `--show-settings` runs before the upgrade reads each tool's receipt.
+#[test]
+fn tool_upgrade_package_environment() {
+    let context = uv_test::test_context!("3.12");
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.tool_upgrade()).args(["--show-settings", "demo"])
+    );
+
+    diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.tool_upgrade())
+        .args(["--show-settings", "demo"])
+        .env(EnvVars::UV_NO_BUILD_PACKAGE, "a")
+        .env(EnvVars::UV_NO_BINARY_PACKAGE, "b")
+        .env(EnvVars::UV_NO_SOURCES_PACKAGE, "c"), @r#"
+    ...
+             no_binary_package: None,
+         },
+         environment: PackageEnvironment {
+    -        no_binary_package: None,
+    -        no_build_package: None,
+    -        no_sources_package: None,
+    +        no_binary_package: Some(
+    +            [
+    +                PackageName(
+    +                    "b",
+    +                ),
+    +            ],
+    +        ),
+    +        no_build_package: Some(
+    +            [
+    +                PackageName(
+    +                    "a",
+    +                ),
+    +            ],
+    +        ),
+    +        no_sources_package: Some(
+    +            [
+    +                PackageName(
+    +                    "c",
+    +                ),
+    +            ],
+    +        ),
+         },
+     }
+    ...
+    "#);
+}
+
+/// With `--no-build` on the CLI, a file reset cannot turn the wheel ban
+/// for `dep` into permission to build it from source.
+#[test]
+fn tool_run_cli_build_default() -> anyhow::Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_env(EnvVars::UV_CONFIG_FILE, "uv.toml")
+        .with_env(EnvVars::UV_NO_BUILD_PACKAGE, "other")
+        .with_env(EnvVars::UV_NO_BINARY_PACKAGE, "dep");
+    let config = context.temp_dir.child("uv.toml");
+    config.write_str(r#"no-build-package = ["dep"]"#)?;
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.tool_run()).args(["--show-settings", "--no-build", "anyio"])
+    );
+
+    config.write_str(indoc::indoc! {r#"
+        no-build = false
+        no-build-package = ["dep"]
+    "#})?;
+    diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.tool_run())
+        .args(["--show-settings", "--no-build", "anyio"]), @"");
+
+    Ok(())
+}
+
+/// An explicit `--binary` clears the CLI package list, while a lower-priority setting cannot.
+#[test]
+fn sync_cleared_no_binary_package() -> anyhow::Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.sync())
+            .arg("--show-settings")
+            .args(["--no-build-package", "a"])
+    );
+
+    diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.sync())
+        .args(["--show-settings", "--binary", "--no-binary-package", "a"])
+        .env(EnvVars::UV_NO_BUILD_PACKAGE, "a"), @"");
+
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.sync())
+            .arg("--show-settings")
+            .args(["--no-binary-package", "a", "--no-build-package", "b"])
+    );
+
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str(indoc::indoc! {r#"
+        no-binary = false
+        no-binary-package = ["c"]
+        no-build-package = ["a", "b"]
+    "#})?;
+    diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.sync())
+        .args(["--show-settings", "--no-binary-package", "a"])
+        .env(EnvVars::UV_NO_BUILD_PACKAGE, "a"), @"");
+
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "Configuration tests are not yet supported on Windows"
+)]
+fn pip_build_env_false_overrides_config() -> anyhow::Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.pip_sync()).args(["--show-settings", "requirements.txt"])
+    );
+
+    let config = context.temp_dir.child("uv.toml");
+    config.write_str(indoc::indoc! {r#"
+        no-binary = true
+        no-build = true
+
+        [pip]
+        no-binary = [":all:"]
+        only-binary = [":all:"]
+    "#})?;
+
+    diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.pip_sync())
+        .args(["--show-settings", "requirements.txt"])
+        .env(EnvVars::UV_NO_BINARY, "0")
+        .env(EnvVars::UV_NO_BINARY_PACKAGE, "a")
+        .env(EnvVars::UV_NO_BUILD, "0")
+        .env(EnvVars::UV_NO_BUILD_PACKAGE, "b"), @"");
+
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "Configuration tests are not yet supported on Windows"
+)]
+fn pip_build_cli_overrides_environment() -> anyhow::Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.pip_install()).args(["--show-settings", "-r", "requirements.in"])
+    );
+
+    let config = context.temp_dir.child("uv.toml");
+    config.write_str(indoc::indoc! {r#"
+        no-binary-package = ["a"]
+
+        [pip]
+        only-binary = ["b"]
+    "#})?;
+
+    diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.pip_install())
+        .args(["--show-settings", "-r", "requirements.in"])
+        .args(["--no-binary", ":none:", "--only-binary", ":none:"])
+        .env(EnvVars::UV_NO_BINARY, "1")
+        .env(EnvVars::UV_NO_BUILD, "1"), @"");
+
+    config.write_str("[pip]\nno-build = true\n")?;
+    diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.pip_install())
+        .args(["--show-settings", "-r", "requirements.in", "--build"])
+        .env(EnvVars::UV_NO_BUILD, "invalid")
+        .env(EnvVars::UV_NO_BUILD_PACKAGE, "a"), @"");
 
     Ok(())
 }

@@ -9,6 +9,7 @@ use assert_fs::prelude::*;
 #[cfg(unix)]
 use fs_err::{metadata, set_permissions};
 use indoc::indoc;
+use insta::assert_snapshot;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::time::timeout;
@@ -16,7 +17,7 @@ use uv_cache::{Cache, CacheBucket, WheelCache};
 use uv_pep508::VerbatimUrl;
 use uv_static::EnvVars;
 use uv_test::packse::PackseServer;
-use uv_test::{copy_dir_ignore, uv_snapshot, venv_bin_path};
+use uv_test::{copy_dir_ignore, site_packages_path, uv_snapshot, venv_bin_path};
 
 #[test]
 fn tool_run_args() {
@@ -635,6 +636,1214 @@ fn tool_run_from_install_constraints() {
      + python-dotenv==1.0.1
      + werkzeug==3.0.1
     ");
+}
+
+/// The requested wheel can be installed even if the installed metadata is
+/// unreadable. A repeated flag can normalize to the same settings as the receipt.
+#[test]
+fn tool_run_ignores_incompatible_environment() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .args(["--offline", "--no-build-package", "unused"])
+        .arg(&wheel)
+        .assert()
+        .success();
+
+    let site_packages = site_packages_path(
+        &context.temp_dir.join("tools/simple-launcher"),
+        "python3.12",
+    );
+    fs_err::write(
+        site_packages.join("simple_launcher-0.1.0.dist-info/uv_build.json"),
+        "invalid",
+    )?;
+
+    // Looking up this name again could select a different tool. Report the
+    // metadata error even though the environment adds a restriction.
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--no-build-package", "unused"])
+        .env(EnvVars::UV_NO_BUILD_PACKAGE, "other")
+        .arg("simple_launcher"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to read metadata from: [TEMP_DIR]/tools/simple-launcher/[PYTHON-LIB]/site-packages/simple_launcher-0.1.0.dist-info
+      cause: expected value at line 1 column 1
+    ");
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--link-mode", "copy", "--from"])
+        .arg(&wheel)
+        .arg("simple_launcher"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + simple-launcher==0.1.0 (from file://[WORKSPACE]/test/links/simple_launcher-0.1.0-py3-none-any.whl)
+    ");
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--no-build", "--from"])
+        .arg(&wheel)
+        .arg("simple_launcher"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + simple-launcher==0.1.0 (from file://[WORKSPACE]/test/links/simple_launcher-0.1.0-py3-none-any.whl)
+    ");
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache"])
+        .args(["--no-build-package", "unused", "--no-build-package", "unused"])
+        .arg("--from")
+        .arg(wheel)
+        .arg("simple_launcher"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + simple-launcher==0.1.0 (from file://[WORKSPACE]/test/links/simple_launcher-0.1.0-py3-none-any.whl)
+    ");
+    Ok(())
+}
+
+/// Resolving a private tool by name can select a different distribution.
+/// A project whose dependencies are installed still permits reuse.
+#[test]
+fn tool_run_reuses_local_tool_with_project() -> Result<()> {
+    let context = uv_test::test_context!("3.13").with_tool_dirs();
+    let links = context.workspace_root.join("test/links");
+    context
+        .tool_install()
+        .args(["--offline", "--with"])
+        .arg(links.join("basic_package-0.1.0-py3-none-any.whl"))
+        .arg(links.join("simple_launcher-0.1.0-py3-none-any.whl"))
+        .assert()
+        .success();
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        dependencies = ["basic-package"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--with-requirements", "pyproject.toml"])
+        .arg("simple_launcher"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
+    Ok(())
+}
+
+/// A script can override the tool itself even if it has no dependencies.
+#[test]
+fn tool_run_respects_script_overrides() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .args(["--offline", "--no-build-package", "unused"])
+        .arg(&wheel)
+        .assert()
+        .success();
+    context.temp_dir.child("script.py").write_str(indoc! {r#"
+        # /// script
+        # dependencies = []
+        # [tool.uv]
+        # override-dependencies = ["simple-launcher==99.0.0"]
+        # ///
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--with-requirements", "script.py"])
+        .arg("--from")
+        .arg(wheel)
+        .arg("simple_launcher"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving tool dependencies
+      cause: Because simple-launcher was not found in the cache and you require simple-launcher==99.0.0, we can conclude that your requirements are unsatisfiable.
+
+    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+    ");
+    Ok(())
+}
+
+/// Relaxing a build restriction still requires resolving the dependencies
+/// of a project passed with `--with-requirements`.
+#[test]
+fn tool_run_resolves_project_dependencies() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .args(["--offline", "--no-build-package", "unused"])
+        .arg(&wheel)
+        .assert()
+        .success();
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        dependencies = ["missing-dep"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--with-requirements", "pyproject.toml"])
+        .arg("--from")
+        .arg(wheel)
+        .arg("simple_launcher"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving tool dependencies
+      cause: Because missing-dep was not found in the cache and project depends on missing-dep, we can conclude that your requirements are unsatisfiable.
+
+    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+    ");
+    Ok(())
+}
+
+/// An empty project cannot change the source of a directly installed wheel.
+/// Resolving its name again would require an index.
+#[test]
+fn tool_run_reuses_direct_wheel_with_empty_project() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .args(["--offline", "--no-sources-package", "other"])
+        .arg(wheel)
+        .assert()
+        .success();
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        dependencies = []
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--with-requirements", "pyproject.toml"])
+        .args(["--no-sources-package", "other"])
+        .env(EnvVars::UV_NO_SOURCES_PACKAGE, "simple-launcher")
+        .arg("simple_launcher"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
+    Ok(())
+}
+
+/// A project passed with `--with-requirements` can select the tool via `tool.uv.sources`.
+/// The original direct URL does not pin a later request by name through the project.
+#[test]
+fn tool_run_with_project_source_exclusion() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheel = "simple_launcher-0.1.0-py3-none-any.whl";
+    fs_err::copy(
+        context.workspace_root.join("test/links").join(wheel),
+        context.temp_dir.child(wheel),
+    )?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        dependencies = ["simple-launcher"]
+
+        [tool.uv.sources]
+        simple-launcher = { path = "simple_launcher-0.1.0-py3-none-any.whl" }
+    "#})?;
+    context
+        .tool_install()
+        .arg("--offline")
+        .arg(wheel)
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--with-requirements", "pyproject.toml"])
+        .args(["--no-sources-package", "simple-launcher"])
+        .arg("simple_launcher"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving tool dependencies
+      cause: Because simple-launcher was not found in the cache and project depends on simple-launcher, we can conclude that your requirements are unsatisfiable.
+
+    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+    ");
+    Ok(())
+}
+
+/// The inactive URL remains in the receipt even though the project supplied
+/// the wheel. It cannot justify reuse when the project is omitted.
+#[test]
+fn tool_run_ignores_inactive_archive() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheel = "simple_launcher-0.1.0-py3-none-any.whl";
+    fs_err::copy(
+        context.workspace_root.join("test/links").join(wheel),
+        context.temp_dir.child(wheel),
+    )?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        dependencies = ["simple-launcher"]
+
+        [tool.uv.sources]
+        simple-launcher = { path = "simple_launcher-0.1.0-py3-none-any.whl" }
+    "#})?;
+    context
+        .tool_install()
+        .args(["--offline", "--with-requirements", "pyproject.toml"])
+        // The marker excludes the explicit wheel, so the project supplies the tool.
+        .arg("simple-launcher @ https://example.com/simple_launcher-0.1.0-py3-none-any.whl ; python_version < '1'")
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--no-sources-package", "simple-launcher"])
+        .arg("simple_launcher"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving tool dependencies
+      cause: Because simple-launcher was not found in the cache and you require simple-launcher, we can conclude that your requirements are unsatisfiable.
+
+    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+    ");
+    Ok(())
+}
+
+/// Editable installs are allowed under `--no-build`, so the same flag
+/// must allow `uvx` to run the installed tool offline.
+#[test]
+fn tool_run_reuses_editable_with_no_build() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context
+        .tool_install()
+        .args(["--no-build", "--editable"])
+        .arg(context.workspace_root.join("test/packages/flit_editable"))
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--no-build", "flit-editable"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello world!
+    ");
+}
+
+/// `basic-package` is installed only in the isolated build environment. A
+/// restriction on it can change whether the tool can be built at all.
+#[test]
+fn tool_run_checks_build_dependencies() -> Result<()> {
+    let context = uv_test::test_context!("3.13")
+        .with_tool_dirs()
+        .with_env(EnvVars::UV_NO_SOURCES_PACKAGE, "other")
+        .with_env(EnvVars::UV_CONFIG_FILE, "uv.toml")
+        .with_env(EnvVars::UV_NO_BUILD_PACKAGE, "b");
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        no-build-package = ["c", "b"]
+        no-binary-package = ["c"]
+        no-sources-package = ["second", "other"]
+    "#})?;
+    let project = context.temp_dir.child("tool");
+    project.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "simple-launcher"
+        version = "0.1.0"
+
+        [build-system]
+        requires = ["basic-package"]
+        build-backend = "backend"
+        backend-path = ["."]
+
+        [tool.uv.sources]
+        basic-package = { path = "basic_package-0.1.0-py3-none-any.whl" }
+    "#})?;
+    let links = context.workspace_root.join("test/links");
+    let dependency = "basic_package-0.1.0-py3-none-any.whl";
+    fs_err::copy(links.join(dependency), project.child(dependency))?;
+    let launcher = "simple_launcher-0.1.0-py3-none-any.whl";
+    fs_err::copy(links.join(launcher), project.child(launcher))?;
+    project.child("backend.py").write_str(indoc! {r#"
+        import shutil
+        from pathlib import Path
+
+        def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
+            wheel = Path(__file__).with_name("simple_launcher-0.1.0-py3-none-any.whl")
+            shutil.copy(wheel, wheel_directory)
+            return wheel.name
+    "#})?;
+    context
+        .tool_install()
+        .args(["--offline", "./tool"])
+        .args(["--no-build-package", "a"])
+        .args(["--no-sources-package", "unused"])
+        .assert()
+        .success();
+
+    // An older updater sees only the list in `tool.options`.
+    let mut receipt: toml::Value =
+        toml::from_str(&context.read("tools/simple-launcher/uv-receipt.toml"))?;
+    assert_snapshot!(receipt["tool"]["options"]["no-sources-package"].to_string(), @r#"["unused", "second", "other"]"#);
+
+    // The environment puts `b` first, but the restrictions match the receipt.
+    // Neither policy allows `c`, which the tool doesn't need.
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--no-build-package", "a"])
+        .args(["--no-sources-package", "unused"])
+        .arg("simple_launcher"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
+
+    // Older installers record the source directory in `direct_url.json`
+    // without writing a build record.
+    let site_packages = site_packages_path(
+        &context.temp_dir.join("tools/simple-launcher"),
+        "python3.13",
+    );
+    fs_err::remove_file(site_packages.join("simple_launcher-0.1.0.dist-info/uv_build.json"))?;
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--from", "./tool"])
+        .args(["--no-build-package", "a"])
+        .args(["--no-sources-package", "unused"])
+        .args(["--no-binary-package", "basic-package"])
+        .arg("simple_launcher"), @r"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to build `simple-launcher @ file://[TEMP_DIR]/tool`
+      cause: Failed to install requirements from `build-system.requires`
+      cause: A path dependency points to a wheel which conflicts with `--no-binary`: file://[TEMP_DIR]/tool/basic_package-0.1.0-py3-none-any.whl
+    ");
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--from", "./tool"])
+        .args(["--no-build-package", "a"])
+        .args(["--no-sources-package", "unused", "--no-sources-package", "basic-package"])
+        .arg("simple_launcher"), @r"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to build `simple-launcher @ file://[TEMP_DIR]/tool`
+      cause: Failed to resolve requirements from `build-system.requires`
+      cause: No solution found when resolving: `basic-package`
+      cause: Because basic-package was not found in the cache and you require basic-package, we can conclude that your requirements are unsatisfiable.
+
+    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+    ");
+
+    // A no-op upgrade can record a conflict for a build dependency
+    // without replacing the tool built with that dependency's wheel.
+    let tool = receipt["tool"]
+        .as_table_mut()
+        .context("missing tool table")?;
+    tool.insert(
+        "build-conflicts".to_string(),
+        toml::Value::try_from(["basic-package"])?,
+    );
+    tool["options"]
+        .as_table_mut()
+        .context("missing options table")?
+        .insert("no-binary".to_string(), toml::Value::Boolean(true));
+    context
+        .temp_dir
+        .child("tools/simple-launcher/uv-receipt.toml")
+        .write_str(&toml::to_string(&receipt)?)?;
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--from", "./tool"])
+        .args(["--no-build-package", "a", "--no-binary"])
+        .args(["--no-sources-package", "unused"])
+        .arg("simple_launcher"), @r"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to build `simple-launcher @ file://[TEMP_DIR]/tool`
+      cause: Failed to install requirements from `build-system.requires`
+      cause: A path dependency points to a wheel which conflicts with `--no-binary`: file://[TEMP_DIR]/tool/basic_package-0.1.0-py3-none-any.whl
+    ");
+
+    Ok(())
+}
+
+/// Without installer metadata, even a prebuilt wheel is indistinguishable
+/// from a tool with dependencies that were only installed during a build.
+#[test]
+fn tool_run_without_installer_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_tool_dirs()
+        .with_env(EnvVars::UV_NO_SOURCES_PACKAGE, "other");
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .args(["--offline", "--no-installer-metadata"])
+        .args(["--no-sources-package", "unused"])
+        .arg(wheel)
+        .assert()
+        .success();
+
+    // An older updater sees only the list in `tool.options`.
+    let receipt: toml::Value =
+        toml::from_str(&context.read("tools/simple-launcher/uv-receipt.toml"))?;
+    assert_snapshot!(receipt["tool"]["options"]["no-sources-package"].to_string(), @r#"["unused", "other"]"#);
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--no-binary-package", "basic-package"])
+        .args(["--no-sources-package", "unused"])
+        .arg("simple_launcher"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving tool dependencies
+      cause: Because simple-launcher was not found in the cache and you require simple-launcher, we can conclude that your requirements are unsatisfiable.
+
+    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+    ");
+
+    Ok(())
+}
+
+/// Repeating CLI or config restrictions in the environment still matches the tool's receipt.
+#[test]
+fn tool_run_reuses_matching_package_restrictions() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_tool_dirs()
+        .with_env(EnvVars::UV_CONFIG_FILE, "uv.toml");
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        no-build-package = ["d"]
+        no-binary-package = ["e"]
+        no-sources-package = ["f"]
+    "#})?;
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .arg("--offline")
+        .args(["--no-build-package", "a", "--no-binary-package", "b"])
+        .args(["--no-sources-package", "c"])
+        .arg(wheel)
+        .assert()
+        .success();
+
+    // Without the installed tool, resolving the name requires the cache or network.
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache"])
+        .args(["--no-build-package", "a", "--no-binary-package", "b"])
+        .args(["--no-sources-package", "c"])
+        .env(EnvVars::UV_NO_BUILD_PACKAGE, "a d")
+        .env(EnvVars::UV_NO_BINARY_PACKAGE, "b e")
+        .env(EnvVars::UV_NO_SOURCES_PACKAGE, "c f")
+        .arg("simple_launcher"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
+
+    Ok(())
+}
+
+/// Global flags make the package lists inactive. Extra environment names shouldn't force
+/// `uvx` to look up the installed tool on an index.
+#[test]
+fn tool_run_reuses_inactive_package_restrictions() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .arg("--offline")
+        .args(["--no-build", "--no-build-package", "a"])
+        .args(["--binary", "--no-binary-package", "b"])
+        .arg(wheel)
+        .assert()
+        .success();
+
+    context
+        .tool_upgrade()
+        .args(["--offline", "simple-launcher", "--no-sources"])
+        .env(EnvVars::UV_NO_SOURCES_PACKAGE, "c")
+        .assert()
+        .success();
+
+    let receipt: toml::Value =
+        toml::from_str(&context.read("tools/simple-launcher/uv-receipt.toml"))?;
+    assert_snapshot!(receipt["tool"]["options"]["no-sources-package"].to_string(), @r#"["c"]"#);
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache"])
+        .args(["--no-build", "--no-build-package", "a"])
+        .args(["--binary", "--no-binary-package", "b"])
+        .args(["--no-sources", "--no-sources-package", "c"])
+        .env(EnvVars::UV_NO_BUILD_PACKAGE, "d")
+        .env(EnvVars::UV_NO_BINARY_PACKAGE, "e")
+        .env(EnvVars::UV_NO_SOURCES_PACKAGE, "f")
+        .arg("simple_launcher"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
+
+    Ok(())
+}
+
+/// Only the receipt names `a` as wheel-only. The upgrade makes it an
+/// exception to `--no-build`. Older versions of `uvx` still expect both lists.
+#[test]
+fn tool_run_reuses_receipt_override() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .args(["--offline", "--no-build", "--no-build-package", "a"])
+        .arg(wheel)
+        .assert()
+        .success();
+
+    context
+        .tool_upgrade()
+        .args(["--offline", "simple-launcher", "--no-binary-package", "a"])
+        .assert()
+        .success();
+
+    let receipt: toml::Value =
+        toml::from_str(&context.read("tools/simple-launcher/uv-receipt.toml"))?;
+    let options = &receipt["tool"]["options"];
+    assert!(receipt["tool"].get("build-overrides").is_none());
+    assert_snapshot!(options["no-build-package"].to_string(), @r#"["a"]"#);
+    assert_snapshot!(options["no-binary-package"].to_string(), @r#"["a"]"#);
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--no-build"])
+        .args(["--no-binary-package", "a", "simple_launcher"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
+
+    // The earlier command changed the receipt alone. A new environment
+    // restriction on `a` must still apply on a later upgrade.
+    context
+        .tool_upgrade()
+        .args(["--offline", "simple-launcher"])
+        .env(EnvVars::UV_NO_BUILD_PACKAGE, "a")
+        .assert()
+        .success();
+    let receipt: toml::Value =
+        toml::from_str(&context.read("tools/simple-launcher/uv-receipt.toml"))?;
+    assert_snapshot!(receipt["tool"]["build-conflicts"].to_string(), @r#"["a"]"#);
+
+    Ok(())
+}
+
+/// A no-op upgrade must not duplicate a restriction in the receipt when the environment
+/// repeats it. The order of the flags passed to `uvx` doesn't affect package selection.
+#[test]
+fn tool_run_reuses_package_restrictions_after_upgrade() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .arg("--offline")
+        .args([
+            "--no-build-package",
+            "simple-launcher",
+            "--no-binary-package",
+            "d",
+        ])
+        .args(["--no-sources-package", "f"])
+        .arg(wheel)
+        .assert()
+        .success();
+
+    context
+        .tool_upgrade()
+        .args(["--offline", "simple-launcher"])
+        .args(["--no-build-package", "z", "--no-binary-package", "y"])
+        .args(["--no-sources-package", "x"])
+        .env(EnvVars::UV_NO_BUILD_PACKAGE, "simple-launcher")
+        .env(EnvVars::UV_NO_BINARY_PACKAGE, "d")
+        .env(EnvVars::UV_NO_SOURCES_PACKAGE, "f")
+        .assert()
+        .success();
+
+    let receipt: toml::Value =
+        toml::from_str(&context.read("tools/simple-launcher/uv-receipt.toml"))?;
+    let options = &receipt["tool"]["options"];
+    // Older versions of `uvx` compare the lists in input order.
+    assert_snapshot!(options["no-build-package"].to_string(), @r#"["z", "simple-launcher"]"#);
+    assert_snapshot!(options["no-binary-package"].to_string(), @r#"["y", "d"]"#);
+    assert_snapshot!(options["no-sources-package"].to_string(), @r#"["x", "f"]"#);
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache"])
+        .args(["--no-build-package", "simple-launcher", "--no-build-package", "z"])
+        .args(["--no-binary-package", "d", "--no-binary-package", "y"])
+        .args(["--no-sources-package", "f", "--no-sources-package", "x"])
+        .arg("simple_launcher"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
+    Ok(())
+}
+
+/// Older versions of `uvx` compare the exact upgrade inputs, even when a
+/// global option makes the package list inactive.
+#[test]
+fn tool_run_reuses_upgraded_package_lists() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .args(["--offline", "--no-build-package", "a"])
+        .args(["--no-binary-package", "b"])
+        .args(["--no-sources", "--no-sources-package", "e"])
+        .arg(wheel)
+        .assert()
+        .success();
+
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        no-build-package = ["c"]
+        no-binary-package = ["d"]
+        no-sources-package = ["f"]
+    "#})?;
+    context
+        .tool_upgrade()
+        .args(["--offline", "simple-launcher"])
+        .env(EnvVars::UV_CONFIG_FILE, "uv.toml")
+        .env(EnvVars::UV_NO_BUILD_PACKAGE, "x")
+        .args(["--binary", "--no-binary-package", "y"])
+        .args(["--no-sources-package", "z"])
+        .assert()
+        .success();
+
+    let receipt: toml::Value =
+        toml::from_str(&context.read("tools/simple-launcher/uv-receipt.toml"))?;
+    let options = &receipt["tool"]["options"];
+    assert_snapshot!(options["no-build-package"].to_string(), @r#"["x", "a", "c"]"#);
+    assert_snapshot!(options["no-binary-package"].to_string(), @r#"["y", "b", "d"]"#);
+    assert_snapshot!(options["no-sources-package"].to_string(), @r#"["z", "e", "f"]"#);
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache"])
+        .env(EnvVars::UV_CONFIG_FILE, "uv.toml")
+        .args(["--no-build-package", "x", "--no-build-package", "a"])
+        .args(["--binary", "--no-binary-package", "y", "--no-binary-package", "b"])
+        .args(["--no-sources", "--no-sources-package", "z", "--no-sources-package", "e"])
+        .arg("simple_launcher"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
+
+    Ok(())
+}
+
+/// A configured reset and an absent build ban both permit builds when no named
+/// restrictions remain. `uvx` should reuse the installed tool in either case.
+#[test]
+fn tool_run_reuses_equivalent_build_defaults() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_tool_dirs()
+        .with_env(EnvVars::UV_CONFIG_FILE, "uv.toml");
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("no-build = false")?;
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .args(["--offline", "--no-build-package", "dep"])
+        .arg(wheel)
+        .assert()
+        .success();
+    context
+        .tool_upgrade()
+        .args(["--offline", "simple-launcher", "--no-binary-package", "dep"])
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--no-binary-package", "dep"])
+        .env(EnvVars::UV_NO_BUILD_PACKAGE, "dep")
+        .arg("simple_launcher"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
+
+    Ok(())
+}
+
+/// A no-op upgrade can override a saved reset. With the same package rules, `uvx`
+/// should run the local tool without looking up its name on an index.
+#[test]
+fn tool_run_reuses_package_overrides_after_upgrade() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_tool_dirs()
+        .with_env(EnvVars::UV_CONFIG_FILE, "uv.toml");
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("no-binary = false")?;
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .args(["--offline", "--build"])
+        .arg(wheel)
+        .assert()
+        .success();
+
+    context
+        .tool_upgrade()
+        .args(["--offline", "simple-launcher"])
+        .args(["--no-build-package", "simple-launcher"])
+        .args(["--no-binary-package", "dep"])
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache"])
+        .args(["--no-build-package", "simple-launcher"])
+        .args(["--no-binary-package", "dep"])
+        .arg("simple_launcher"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
+
+    // The next upgrade has no CLI flags to override the saved resets.
+    context
+        .tool_upgrade()
+        .args(["--offline", "simple-launcher"])
+        .assert()
+        .success();
+    let receipt: toml::Value =
+        toml::from_str(&context.read("tools/simple-launcher/uv-receipt.toml"))?;
+    let options = &receipt["tool"]["options"];
+    // Older updaters must still see the resets in `[tool.options]`.
+    assert_eq!(options["no-build"].as_bool(), Some(false));
+    assert_eq!(options["no-binary"].as_bool(), Some(false));
+    assert_eq!(receipt["tool"]["reset-no-build"].as_bool(), Some(true));
+    assert_eq!(receipt["tool"]["reset-no-binary"].as_bool(), Some(true));
+    assert_snapshot!(options["no-build-package"].to_string(), @r#"["simple-launcher"]"#);
+    assert_snapshot!(options["no-binary-package"].to_string(), @r#"["dep"]"#);
+
+    Ok(())
+}
+
+/// Older receipts can name a package under a global wheel ban even when the
+/// user explicitly required a wheel for that package.
+#[test]
+fn tool_run_reuses_legacy_build_exception() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        no-binary = true
+        no-binary-package = ["simple-launcher"]
+    "#})?;
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .env(EnvVars::UV_CONFIG_FILE, "uv.toml")
+        .args(["--offline", "--no-build-package", "simple-launcher"])
+        .arg(wheel)
+        .assert()
+        .success();
+
+    // Receipts written before named overrides have only the original package lists.
+    let mut receipt: toml::Value =
+        toml::from_str(&context.read("tools/simple-launcher/uv-receipt.toml"))?;
+    let tool = receipt["tool"]
+        .as_table_mut()
+        .context("missing tool table")?;
+    tool.remove("build-overrides");
+    tool.remove("explicit-no-build-package");
+    context
+        .temp_dir
+        .child("tools/simple-launcher/uv-receipt.toml")
+        .write_str(&toml::to_string(&receipt)?)?;
+    context
+        .tool_upgrade()
+        .args(["--no-config", "--offline", "simple-launcher"])
+        .assert()
+        .success();
+
+    let receipt: toml::Value =
+        toml::from_str(&context.read("tools/simple-launcher/uv-receipt.toml"))?;
+    let options = &receipt["tool"]["options"];
+    assert_snapshot!(options["no-binary-package"].to_string(), @r#"["simple-launcher"]"#);
+    assert_snapshot!(options["no-build-package"].to_string(), @r#"["simple-launcher"]"#);
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--no-binary"])
+        .args(["--no-build-package", "simple-launcher"])
+        .arg("simple_launcher"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
+
+    // The old receipt can select a wheel without granting an exception to
+    // a new restriction from the environment.
+    context
+        .tool_upgrade()
+        .args(["--no-config", "--offline", "simple-launcher"])
+        .env(EnvVars::UV_NO_BINARY_PACKAGE, "simple-launcher")
+        .assert()
+        .success();
+
+    let receipt: toml::Value =
+        toml::from_str(&context.read("tools/simple-launcher/uv-receipt.toml"))?;
+    assert_snapshot!(receipt["tool"]["build-conflicts"].to_string(), @r#"["simple-launcher"]"#);
+
+    // The upgrade changed the saved rules but left the wheel installed.
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--no-config", "--offline", "--no-cache", "--no-binary", "simple_launcher"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving tool dependencies
+      cause: Because simple-launcher was not found in the cache and you require simple-launcher, we can conclude that your requirements are unsatisfiable.
+
+    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+    ");
+
+    Ok(())
+}
+
+/// The CLI overrides the file's reset, so adding an environment restriction
+/// must leave both bans on `dep` in effect for installation and reuse.
+#[test]
+fn tool_run_reuses_cli_build_default() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_tool_dirs()
+        .with_env(EnvVars::UV_CONFIG_FILE, "uv.toml")
+        .with_env(EnvVars::UV_NO_BUILD_PACKAGE, "other")
+        .with_env(EnvVars::UV_NO_BINARY_PACKAGE, "dep");
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        no-build = false
+        no-build-package = ["dep"]
+    "#})?;
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .args(["--offline", "--no-build", "--no-binary-package", "approved"])
+        .arg(wheel)
+        .assert()
+        .success();
+
+    let receipt: toml::Value =
+        toml::from_str(&context.read("tools/simple-launcher/uv-receipt.toml"))?;
+    assert_snapshot!(receipt["tool"]["build-conflicts"].to_string(), @r#"["dep"]"#);
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--no-build"])
+        .args(["--no-binary-package", "approved", "simple_launcher"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
+
+    Ok(())
+}
+
+/// Older versions of `uvx` distinguish an empty list from a missing option.
+/// With no other options, the empty list is the only reason to write the table.
+#[test]
+fn tool_run_reuses_empty_source_list() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_tool_dirs()
+        .with_env(EnvVars::UV_CONFIG_FILE, "uv.toml");
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("no-sources-package = []")?;
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .arg("--offline")
+        .arg(wheel)
+        .assert()
+        .success();
+
+    let receipt: toml::Value =
+        toml::from_str(&context.read("tools/simple-launcher/uv-receipt.toml"))?;
+    assert_snapshot!(receipt["tool"]["options"]["no-sources-package"].to_string(), @"[]");
+
+    context
+        .tool_upgrade()
+        .args(["--offline", "simple-launcher"])
+        .assert()
+        .success();
+
+    let receipt: toml::Value =
+        toml::from_str(&context.read("tools/simple-launcher/uv-receipt.toml"))?;
+    assert_snapshot!(receipt["tool"]["options"]["no-sources-package"].to_string(), @"[]");
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "simple_launcher"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
+
+    Ok(())
+}
+
+/// Older versions of `uvx` expect the CLI list in `tool.options` even when
+/// the environment excludes other packages. Upgrades still need both lists.
+#[test]
+fn tool_run_reuses_additional_source_exclusions() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .args(["--offline", "--no-sources-package", "a"])
+        .env(EnvVars::UV_NO_SOURCES_PACKAGE, "b simple-launcher")
+        .arg(wheel)
+        .assert()
+        .success();
+
+    context
+        .tool_upgrade()
+        .args(["--offline", "simple-launcher"])
+        .assert()
+        .success();
+
+    let receipt: toml::Value =
+        toml::from_str(&context.read("tools/simple-launcher/uv-receipt.toml"))?;
+    let tool = &receipt["tool"];
+    assert_snapshot!(tool["options"]["no-sources-package"].to_string(), @r#"["a"]"#);
+    assert_snapshot!(tool["additional-source-exclusions"].to_string(), @r#"["b", "simple-launcher"]"#);
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--no-sources-package", "a"])
+        .env(EnvVars::UV_NO_SOURCES_PACKAGE, "b simple-launcher")
+        .arg("simple_launcher"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
+
+    Ok(())
+}
+
+/// Older updaters read only `tool.options`, so an exclusion for an installed
+/// dependency must be visible there even when it came from the environment.
+#[test]
+fn tool_run_reuses_installed_source_exclusion() -> Result<()> {
+    let context = uv_test::test_context!("3.13").with_tool_dirs();
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    let dependency = context
+        .workspace_root
+        .join("test/links/basic_package-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .arg("--with")
+        .arg(dependency)
+        .args(["--offline", "--no-sources-package", "a"])
+        .env(EnvVars::UV_NO_SOURCES_PACKAGE, "basic-package")
+        .arg(wheel)
+        .assert()
+        .success();
+
+    let receipt: toml::Value =
+        toml::from_str(&context.read("tools/simple-launcher/uv-receipt.toml"))?;
+    let options = &receipt["tool"]["options"];
+    assert_snapshot!(options["no-sources-package"].to_string(), @r#"["a", "basic-package"]"#);
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--no-sources-package", "a"])
+        .env(EnvVars::UV_NO_SOURCES_PACKAGE, "basic-package")
+        .arg("simple_launcher"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
+
+    Ok(())
+}
+
+/// Older installers recorded only the CLI list. A ban on source builds still
+/// permits the installed wheel. Resolving its name again could run a different
+/// tool from the registry.
+#[test]
+fn tool_run_reuses_legacy_package_exclusions() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .arg("--offline")
+        .args(["--no-sources-package", "a"])
+        .args(["--no-build-package", "b"])
+        .args(["--no-binary-package", "c"])
+        .arg(wheel)
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache"])
+        .args(["--no-sources-package", "a"])
+        .args(["--no-build-package", "b"])
+        .args(["--no-binary-package", "c"])
+        .env(EnvVars::UV_NO_SOURCES_PACKAGE, "d simple-launcher")
+        .env(EnvVars::UV_NO_BUILD_PACKAGE, "e simple-launcher")
+        .env(EnvVars::UV_NO_BINARY_PACKAGE, "f")
+        .arg("simple_launcher"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
+}
+
+/// Naming a package in both lists closes an exception to the global wheel ban.
+/// A run with that restriction must resolve the tool again.
+#[test]
+fn tool_run_changed_build_exception() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .args([
+            "--offline",
+            "--no-binary",
+            "--no-build-package",
+            "simple-launcher",
+        ])
+        .arg(wheel)
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "--no-binary"])
+        .args(["--no-build-package", "simple-launcher"])
+        .args(["--no-binary-package", "simple-launcher", "simple_launcher"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving tool dependencies
+      cause: Because simple-launcher was not found in the cache and you require simple-launcher, we can conclude that your requirements are unsatisfiable.
+
+    hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
+    ");
+}
+
+/// Older receipts can include empty lists or multiple entries for the same package.
+#[test]
+fn tool_run_reuses_legacy_package_lists() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        no-build-package = []
+        no-binary-package = ["y", "z", "a"]
+        no-sources-package = ["b", "c", "a"]
+    "#})?;
+    let wheel = context
+        .workspace_root
+        .join("test/links/simple_launcher-0.1.0-py3-none-any.whl");
+    context
+        .tool_install()
+        .env(EnvVars::UV_CONFIG_FILE, "uv.toml")
+        .env(EnvVars::UV_NO_BINARY_PACKAGE, "z")
+        .env(EnvVars::UV_NO_SOURCES_PACKAGE, "c")
+        .args(["--offline", "--no-binary-package", "a"])
+        .args(["--no-sources-package", "a"])
+        .arg(wheel)
+        .assert()
+        .success();
+
+    context
+        .tool_upgrade()
+        .args(["--no-config", "--offline", "simple-launcher"])
+        .assert()
+        .success();
+
+    let receipt: toml::Value =
+        toml::from_str(&context.read("tools/simple-launcher/uv-receipt.toml"))?;
+    let options = &receipt["tool"]["options"];
+    assert_snapshot!(options["no-build-package"].to_string(), @"[]");
+    assert_snapshot!(options["no-binary-package"].to_string(), @r#"["a", "y", "z", "a"]"#);
+    assert_snapshot!(options["no-sources-package"].to_string(), @r#"["a", "b", "c", "a"]"#);
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--offline", "--no-cache", "simple_launcher"])
+        .env(EnvVars::UV_NO_BINARY_PACKAGE, "z y a")
+        .env(EnvVars::UV_NO_SOURCES_PACKAGE, "c b a"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+    ");
+
+    Ok(())
 }
 
 /// A migrated `index-url` must match the tool receipt even when the upstream has a name.

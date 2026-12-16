@@ -151,17 +151,29 @@ impl ParsedOptions {
 
 /// The [`Options`] as loaded from a configuration file on disk.
 #[derive(Debug, Clone)]
-pub struct FilesystemOptions(Options);
+pub struct FilesystemOptions {
+    options: Options,
+    /// Build restrictions in descending order of file priority.
+    pip_build: Vec<PipBuildConfig>,
+}
 
 impl FilesystemOptions {
     /// Convert the [`FilesystemOptions`] into [`Options`].
     pub fn into_options(self) -> Options {
-        self.0
+        self.options
+    }
+
+    /// Return the merged options and the build restrictions from each file.
+    pub fn into_pip_options(self) -> (Options, Vec<PipBuildConfig>) {
+        (self.options, self.pip_build)
     }
 
     /// Resolve the [`FilesystemOptions`] relative to the given root directory.
     pub fn relative_to(self, root_dir: &Path) -> Result<Self, IndexUrlError> {
-        Ok(Self(self.0.relative_to(root_dir)?))
+        Ok(Self {
+            options: self.options.relative_to(root_dir)?,
+            ..self
+        })
     }
 }
 
@@ -169,7 +181,7 @@ impl Deref for FilesystemOptions {
     type Target = Options;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.options
     }
 }
 
@@ -187,7 +199,7 @@ impl FilesystemOptions {
             Ok(parsed) => {
                 tracing::debug!("Found user configuration in: {}", file.display());
                 let options = validate_uv_toml(&file, parsed)?;
-                Ok(Some(Self(options.with_origin(Origin::User))))
+                Ok(Some(Self::from(options.with_origin(Origin::User))))
             }
             Err(Error::Io(err))
                 if matches!(
@@ -214,7 +226,7 @@ impl FilesystemOptions {
 
         tracing::debug!("Found system configuration in: {}", file.display());
         let options = validate_uv_toml(&file, read_file(&file)?)?;
-        Ok(Some(Self(options.with_origin(Origin::System))))
+        Ok(Some(Self::from(options.with_origin(Origin::System))))
     }
 
     /// Find the [`FilesystemOptions`] for the given path.
@@ -269,7 +281,7 @@ impl FilesystemOptions {
 
                 tracing::debug!("Found workspace configuration at `{}`", path.display());
                 let options = validate_uv_toml(&path, parsed)?;
-                return Ok(Some(Self(options.with_origin(Origin::Project))));
+                return Ok(Some(Self::from(options.with_origin(Origin::Project))));
             }
             Err(Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => return Err(err),
@@ -312,7 +324,7 @@ impl FilesystemOptions {
                 let options = parsed.options.relative_to(&std::path::absolute(dir)?)?;
 
                 tracing::debug!("Found workspace configuration at `{}`", path.display());
-                return Ok(Some(Self(options)));
+                return Ok(Some(Self::from(options)));
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => return Err(err.into()),
@@ -327,13 +339,19 @@ impl FilesystemOptions {
         tracing::debug!("Reading user configuration from: {}", path.display());
 
         let options = validate_uv_toml(path, read_file(path)?)?;
-        Ok(Self(options))
+        Ok(Self::from(options))
     }
 }
 
 impl From<Options> for FilesystemOptions {
     fn from(options: Options) -> Self {
-        Self(options)
+        let config = PipBuildConfig::from(&options);
+        let pip_build = if config == PipBuildConfig::default() {
+            Vec::new()
+        } else {
+            vec![config]
+        };
+        Self { options, pip_build }
     }
 }
 
@@ -873,6 +891,15 @@ impl EnvFlag {
     }
 }
 
+/// Package restrictions from the environment. Tool upgrades apply them
+/// separately for each installed tool, after reading its receipt.
+#[derive(Debug, Clone)]
+pub struct PackageEnvironment {
+    pub no_binary_package: Option<Vec<PackageName>>,
+    pub no_build_package: Option<Vec<PackageName>>,
+    pub no_sources_package: Option<Vec<PackageName>>,
+}
+
 /// Options loaded from environment variables.
 ///
 /// This is currently a subset of all respected environment variables, most are parsed via Clap at
@@ -933,9 +960,7 @@ pub struct EnvironmentOptions {
     pub overrides: Option<Vec<RequirementsInput>>,
     pub excludes: Option<Vec<RequirementsInput>>,
     pub build_constraints: Option<Vec<RequirementsInput>>,
-    pub no_binary_package: Option<Vec<PackageName>>,
-    pub no_build_package: Option<Vec<PackageName>>,
-    pub no_sources_package: Option<Vec<PackageName>>,
+    pub packages: PackageEnvironment,
     pub venv_seed: EnvFlag,
     pub venv_clear: EnvFlag,
     pub venv_relocatable: EnvFlag,
@@ -1081,11 +1106,17 @@ impl EnvironmentOptions {
             overrides: parse_path_list_environment_variable(EnvVars::UV_OVERRIDE)?,
             excludes: parse_path_list_environment_variable(EnvVars::UV_EXCLUDE)?,
             build_constraints: parse_path_list_environment_variable(EnvVars::UV_BUILD_CONSTRAINT)?,
-            no_binary_package: parse_name_list_environment_variable(EnvVars::UV_NO_BINARY_PACKAGE)?,
-            no_build_package: parse_name_list_environment_variable(EnvVars::UV_NO_BUILD_PACKAGE)?,
-            no_sources_package: parse_name_list_environment_variable(
-                EnvVars::UV_NO_SOURCES_PACKAGE,
-            )?,
+            packages: PackageEnvironment {
+                no_binary_package: parse_name_list_environment_variable(
+                    EnvVars::UV_NO_BINARY_PACKAGE,
+                )?,
+                no_build_package: parse_name_list_environment_variable(
+                    EnvVars::UV_NO_BUILD_PACKAGE,
+                )?,
+                no_sources_package: parse_name_list_environment_variable(
+                    EnvVars::UV_NO_SOURCES_PACKAGE,
+                )?,
+            },
             venv_seed: EnvFlag::new(EnvVars::UV_VENV_SEED)?,
             venv_clear: EnvFlag::new(EnvVars::UV_VENV_CLEAR)?,
             venv_relocatable: EnvFlag::new(EnvVars::UV_VENV_RELOCATABLE)?,

@@ -22,10 +22,10 @@ use uv_configuration::{
     ExcludeDependency, ExcludeNewer, ExcludeNewerPackage, ExportFormat, ExtrasSpecification,
     ForkStrategy, GitLfsSetting, HashCheckingMode, IndexStrategy, InitKind, InitProjectKind,
     InstallOptions, KeyringProviderType, MetadataOutputVersion, Modifications, NoBinary, NoBuild,
-    NoSources, Override, PackageOverride, PipCompileFormat, Prerelease, ProjectBuildBackend,
-    ProxyUrl, PythonUpgrade, PythonUpgradeSource, Reinstall, RequiredVersion, RequirementsInput,
-    ResolutionMode, TargetTriple, ToolRunCommand, TrustedHost, TrustedPublishing, Upgrade,
-    VersionControlSystem,
+    NoSources, Override, PackageNameSpecifier, PackageOverride, PipBuildOptions, PipCompileFormat,
+    Prerelease, ProjectBuildBackend, ProxyUrl, PythonUpgrade, PythonUpgradeSource, Reinstall,
+    RequiredVersion, RequirementsInput, ResolutionMode, TargetTriple, ToolRunCommand, TrustedHost,
+    TrustedPublishing, Upgrade, VersionControlSystem,
 };
 use uv_distribution_types::{
     ConfigSettings, DependencyMetadata, ExcludeNewerOverride, ExtraBuildVariables, Index,
@@ -45,9 +45,10 @@ use uv_redacted::SafeUrl;
 use uv_settings::{
     Combine, EnvFlag, EnvironmentOptions, FilesystemOptions, FrozenFlag, FrozenSource,
     IndexOptions, LockCheck, LockedFlag, LockedSource, MalwareCheckSettings, Options,
-    PipIndexOptions, PipOptions, PreviewFeaturesOption, PreviewOption, PublishOptions,
-    PythonInstallMirrors, PythonListKinds, ResolverInstallerOptions, ResolverInstallerSchema,
-    ResolverInstallerSettings, ResolverSettings, resolve_build_hash_checking, resolve_prerelease,
+    PackageEnvironment, PipIndexOptions, PipOptions, PreviewFeaturesOption, PreviewOption,
+    PublishOptions, PythonInstallMirrors, PythonListKinds, ResolverInstallerOptions,
+    ResolverInstallerSchema, ResolverInstallerSettings, ResolverSettings, ToolBuildDefaults,
+    ToolReceiptLists, normalize_package_names, resolve_build_hash_checking, resolve_prerelease,
 };
 use uv_static::{EnvVars, parse_boolish_environment_variable};
 use uv_torch::{AmdGpuArchitecture, TorchMode};
@@ -775,11 +776,9 @@ impl RunSettings {
             groups: DependencyGroups::from_args(
                 DevMode::from_args(dev.into(), no_dev.into(), only_dev),
                 group,
-                if no_group.is_empty() {
-                    environment.no_group.clone().unwrap_or_default()
-                } else {
-                    no_group
-                },
+                no_group
+                    .combine(environment.no_group.clone())
+                    .unwrap_or_default(),
                 no_default_groups,
                 only_group,
                 all_groups,
@@ -991,6 +990,7 @@ pub struct ToolInstallSettings {
     pub refresh: Refresh,
     pub options: ResolverInstallerOptions,
     pub settings: ResolverInstallerSettings,
+    pub build_defaults: ToolBuildDefaults,
     pub force: bool,
     pub editable: bool,
     pub install_mirrors: PythonInstallMirrors,
@@ -1031,12 +1031,25 @@ impl ToolInstallSettings {
         let filesystem_install_mirrors = filesystem
             .as_ref()
             .map_or_default(|options| options.install_mirrors.clone());
-        let options = combine_resolver_installer_options(
+        let args = apply_resolver_installer_env_defaults(
             resolver_installer_options(installer, build, configured_indexes(filesystem.as_ref()))?,
-            filesystem,
             &environment,
         );
+        let defaults = resolver_installer_build_defaults(&args, filesystem, &environment);
+        let receipt_lists =
+            ToolReceiptLists::from_inputs(&args, &environment.packages, None, &defaults);
+        let defaults = defaults.with_package_environment(&environment.packages);
+        let reset_no_build = defaults.no_build == Some(false);
+        let reset_no_binary = defaults.no_binary == Some(false);
+        let rules = args.build_rules(&defaults);
+        let options = args.combine_with_defaults(defaults);
         let mut settings = ResolverInstallerSettings::try_from(options.clone())?;
+        let build_defaults = ToolBuildDefaults {
+            reset_no_build: reset_no_build && options.no_build.is_none(),
+            reset_no_binary: reset_no_binary && options.no_binary.is_none(),
+            receipt_lists,
+            rules,
+        };
         if torch_backend.is_some() {
             settings.resolver.torch_backend = torch_backend;
         }
@@ -1076,6 +1089,7 @@ impl ToolInstallSettings {
             refresh: Refresh::try_from(refresh)?,
             options,
             settings,
+            build_defaults,
             install_mirrors: environment
                 .install_mirrors
                 .combine(filesystem_install_mirrors),
@@ -1092,13 +1106,14 @@ pub struct ToolUpgradeSettings {
     pub install_mirrors: PythonInstallMirrors,
     pub args: ResolverInstallerOptions,
     pub filesystem: ResolverInstallerOptions,
+    pub environment: PackageEnvironment,
 }
 impl ToolUpgradeSettings {
     /// Resolve the [`ToolUpgradeSettings`] from the CLI and filesystem configuration.
     pub fn resolve(
         args: ToolUpgradeArgs,
         filesystem: Option<FilesystemOptions>,
-        environment: &EnvironmentOptions,
+        environment: EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let ToolUpgradeArgs {
             name,
@@ -1148,10 +1163,10 @@ impl ToolUpgradeSettings {
             sources,
         };
 
-        // Upgrade merges each saved receipt between the CLI and filesystem options.
+        // Keep named CLI restrictions separate until each tool's receipt is available.
         let args = apply_resolver_installer_env_defaults(
             resolver_installer_options(installer, build, configured_indexes(filesystem.as_ref()))?,
-            environment,
+            &environment,
         );
         let filesystem_install_mirrors = filesystem
             .as_ref()
@@ -1162,10 +1177,10 @@ impl ToolUpgradeSettings {
             python: python.and_then(Maybe::into_option),
             python_platform,
             args,
-            filesystem: configured_resolver_installer_options(filesystem, environment),
+            filesystem: filesystem_resolver_installer_options(filesystem, &environment),
+            environment: environment.packages,
             install_mirrors: environment
                 .install_mirrors
-                .clone()
                 .combine(filesystem_install_mirrors),
         })
     }
@@ -1872,11 +1887,9 @@ impl SyncSettings {
             groups: DependencyGroups::from_args(
                 DevMode::from_args(dev.into(), no_dev.into(), only_dev),
                 group,
-                if no_group.is_empty() {
-                    environment.no_group.clone().unwrap_or_default()
-                } else {
-                    no_group
-                },
+                no_group
+                    .combine(environment.no_group.clone())
+                    .unwrap_or_default(),
                 no_default_groups,
                 only_group,
                 all_groups,
@@ -2656,11 +2669,9 @@ impl TreeSettings {
             groups: DependencyGroups::from_args(
                 DevMode::from_args(dev.into(), no_dev.into(), only_dev),
                 group,
-                if no_group.is_empty() {
-                    environment.no_group.clone().unwrap_or_default()
-                } else {
-                    no_group
-                },
+                no_group
+                    .combine(environment.no_group.clone())
+                    .unwrap_or_default(),
                 no_default_groups,
                 only_group,
                 all_groups,
@@ -2825,11 +2836,9 @@ impl ExportSettings {
             groups: DependencyGroups::from_args(
                 DevMode::from_args(dev.into(), no_dev.into(), only_dev),
                 group,
-                if no_group.is_empty() {
-                    environment.no_group.clone().unwrap_or_default()
-                } else {
-                    no_group
-                },
+                no_group
+                    .combine(environment.no_group.clone())
+                    .unwrap_or_default(),
                 no_default_groups,
                 only_group,
                 all_groups,
@@ -3035,11 +3044,9 @@ impl CheckSettings {
             groups: DependencyGroups::from_args(
                 DevMode::from_args(dev.into(), no_dev.into(), only_dev),
                 group,
-                if no_group.is_empty() {
-                    environment.no_group.clone().unwrap_or_default()
-                } else {
-                    no_group
-                },
+                no_group
+                    .combine(environment.no_group.clone())
+                    .unwrap_or_default(),
                 no_default_groups,
                 only_group,
                 all_groups,
@@ -3150,11 +3157,9 @@ impl AuditSettings {
             groups: DependencyGroups::from_args(
                 DevMode::from_args(all_groups, no_dev, only_dev),
                 vec![],
-                if no_group.is_empty() {
-                    environment.no_group.clone().unwrap_or_default()
-                } else {
-                    no_group
-                },
+                no_group
+                    .combine(environment.no_group.clone())
+                    .unwrap_or_default(),
                 no_default_groups,
                 only_group,
                 all_groups,
@@ -4338,6 +4343,32 @@ fn resolve_pip_build_hash_checking(
     )
 }
 
+/// Return whether the CLI sets the default for packages it doesn't name.
+///
+/// For example, `--no-binary foo` leaves `UV_NO_BINARY` in effect for other packages.
+/// `--no-binary :all:` disables wheels by default and `--no-binary :none:` allows them
+/// by default. Only `:none:` also clears earlier entries in the list.
+fn overrides_pip_build_defaults(specifiers: &[PackageNameSpecifier]) -> bool {
+    specifiers.iter().any(|specifier| match specifier {
+        PackageNameSpecifier::All | PackageNameSpecifier::None => true,
+        PackageNameSpecifier::Package(_) => false,
+    })
+}
+
+/// Read `UV_NO_BUILD` or `UV_NO_BINARY` for `uv pip`.
+///
+/// For example, `--no-build` supplies the default, so `UV_NO_BUILD=invalid` can
+/// be ignored. But `UV_NO_BUILD=0` also clears the package names inherited from
+/// `UV_NO_BUILD_PACKAGE` and `no-build-package`. Return `Some(false)` so the caller
+/// applies that reset even when the CLI bans builds by default.
+fn pip_build_environment_default(name: &'static str, overridden: bool) -> Result<Option<bool>> {
+    match parse_boolish_environment_variable(name) {
+        Ok(Some(false)) => Ok(Some(false)),
+        _ if overridden => Ok(None),
+        value => Ok(value?),
+    }
+}
+
 /// Return the indexes from the effective filesystem configuration.
 fn configured_indexes(filesystem: Option<&FilesystemOptions>) -> &[Index] {
     filesystem
@@ -4391,13 +4422,32 @@ fn combine_resolver_installer_options(
     environment: &EnvironmentOptions,
 ) -> ResolverInstallerOptions {
     let args = apply_resolver_installer_env_defaults(args, environment);
-    args.combine(configured_resolver_installer_options(
-        filesystem,
-        environment,
-    ))
+    let defaults = resolver_installer_build_defaults(&args, filesystem, environment);
+    args.combine_with_defaults(defaults.with_package_environment(&environment.packages))
+}
+
+/// A global CLI flag can supersede a file reset. Resolve it before adding
+/// environment lists so the reset cannot discard a configured restriction.
+fn resolver_installer_build_defaults(
+    args: &ResolverInstallerOptions,
+    filesystem: Option<FilesystemOptions>,
+    environment: &EnvironmentOptions,
+) -> ResolverInstallerOptions {
+    let mut defaults = filesystem_resolver_installer_options(filesystem, environment);
+    defaults.no_build = args.no_build.or(defaults.no_build);
+    defaults.no_binary = args.no_binary.or(defaults.no_binary);
+    defaults
 }
 
 fn configured_resolver_installer_options(
+    filesystem: Option<FilesystemOptions>,
+    environment: &EnvironmentOptions,
+) -> ResolverInstallerOptions {
+    filesystem_resolver_installer_options(filesystem, environment)
+        .with_package_environment(&environment.packages)
+}
+
+fn filesystem_resolver_installer_options(
     filesystem: Option<FilesystemOptions>,
     environment: &EnvironmentOptions,
 ) -> ResolverInstallerOptions {
@@ -4421,15 +4471,6 @@ fn apply_resolver_installer_env_defaults(
     options.require_build_hashes = options
         .require_build_hashes
         .or(environment.require_build_hashes);
-    options.no_binary_package = options
-        .no_binary_package
-        .or(environment.no_binary_package.clone());
-    options.no_build_package = options
-        .no_build_package
-        .or(environment.no_build_package.clone());
-    options.no_sources_package = options
-        .no_sources_package
-        .or(environment.no_sources_package.clone());
     options
 }
 
@@ -4456,7 +4497,7 @@ pub struct PipSettings {
     pub build_isolation: BuildIsolation,
     pub extra_build_dependencies: ExtraBuildDependencies,
     pub extra_build_variables: ExtraBuildVariables,
-    pub build_options: BuildOptions,
+    pub build_options: PipBuildOptions,
     pub allow_empty_requirements: bool,
     pub strict: bool,
     pub dependency_mode: DependencyMode,
@@ -4494,20 +4535,21 @@ pub struct PipSettings {
 }
 
 impl PipSettings {
-    /// Resolve the [`PipSettings`] from the CLI and filesystem configuration.
+    /// Resolve the [`PipSettings`] from the CLI, environment, and filesystem configuration.
     fn combine(
         args: PipOptions,
         filesystem: Option<FilesystemOptions>,
         environment: EnvironmentOptions,
     ) -> Result<Self> {
+        let (options, mut build_config) = filesystem
+            .map(FilesystemOptions::into_pip_options)
+            .unwrap_or_default();
         let Options {
             top_level,
             pip,
             install_mirrors: filesystem_install_mirrors,
             ..
-        } = filesystem
-            .map(FilesystemOptions::into_options)
-            .unwrap_or_default();
+        } = options;
 
         let PipOptions {
             python,
@@ -4524,9 +4566,9 @@ impl PipSettings {
             index_strategy,
             torch_backend,
             keyring_provider,
-            no_build,
-            no_binary,
-            only_binary,
+            no_build: _,
+            no_binary: _,
+            only_binary: _,
             no_build_isolation,
             require_build_hashes: _,
             no_build_isolation_package,
@@ -4606,10 +4648,10 @@ impl PipSettings {
             upgrade_package: top_level_upgrade_package,
             reinstall: top_level_reinstall,
             reinstall_package: top_level_reinstall_package,
-            no_build: top_level_no_build,
-            no_build_package: top_level_no_build_package,
-            no_binary: top_level_no_binary,
-            no_binary_package: top_level_no_binary_package,
+            no_build: _,
+            no_build_package: _,
+            no_binary: _,
+            no_binary_package: _,
             exclude_newer_package: top_level_exclude_newer_package,
             torch_backend: top_level_torch_backend,
             require_build_hashes: _,
@@ -4662,9 +4704,6 @@ impl PipSettings {
         let reinstall = reinstall.combine(top_level_reinstall);
         let reinstall_package = reinstall_package.combine(top_level_reinstall_package);
         let torch_backend = torch_backend.combine(top_level_torch_backend);
-        let args_no_sources_package = args
-            .no_sources_package
-            .or(environment.no_sources_package.clone());
 
         // Keep all CLI indexes ahead of file-based indexes, including the legacy URL options.
         let indexes = IndexOptions {
@@ -4683,9 +4722,98 @@ impl PipSettings {
             find_links: args.find_links.combine(find_links),
             no_index: args.no_index.combine(no_index),
         };
+        let index_options = environment.pip_indexes(indexes)?;
+
+        let cli_no_binary = args.no_binary.unwrap_or_default();
+        let cli_only_binary = args.only_binary.unwrap_or_default();
+        let env_no_build = pip_build_environment_default(
+            EnvVars::UV_NO_BUILD,
+            args.no_build.is_some() || overrides_pip_build_defaults(&cli_only_binary),
+        )?;
+        let env_no_binary = pip_build_environment_default(
+            EnvVars::UV_NO_BINARY,
+            overrides_pip_build_defaults(&cli_no_binary),
+        )?;
+
+        // Apply resets before merging layers. For example, `--only-binary :none:`
+        // cancels a `[pip]` build ban before it can mask `no-binary-package`.
+        let mut reset_binary = cli_no_binary.contains(&PackageNameSpecifier::None);
+        let mut reset_build =
+            args.no_build == Some(false) || cli_only_binary.contains(&PackageNameSpecifier::None);
+        let env_binary_packages = environment
+            .packages
+            .no_binary_package
+            .filter(|_| !reset_binary);
+        let env_build_packages = environment
+            .packages
+            .no_build_package
+            .filter(|_| !reset_build);
+        let env = BuildOptions::new(
+            NoBinary::from_args(env_no_binary, env_binary_packages.unwrap_or_default()),
+            NoBuild::from_args(env_no_build, env_build_packages.unwrap_or_default()),
+        );
+        let cli = BuildOptions::new(
+            NoBinary::from_pip_args(cli_no_binary),
+            NoBuild::from_pip_args(cli_only_binary, args.no_build.unwrap_or_default()),
+        );
+        reset_binary |= env_no_binary == Some(false);
+        reset_build |= env_no_build == Some(false);
+
+        // All `[pip]` sections outrank all top-level settings. Within each section
+        // read the project, user and system files in that order. A `:none:` in a
+        // higher-priority file resets that list in all lower-priority settings.
+        let mut pip = Vec::with_capacity(build_config.len());
+        let mut use_no_build = true;
+        for file in &mut build_config {
+            let no_binary = file
+                .no_binary
+                .take()
+                .filter(|_| !reset_binary)
+                .unwrap_or_default();
+            let only_binary = file
+                .only_binary
+                .take()
+                .filter(|_| !reset_build)
+                .unwrap_or_default();
+            // `no-build` is a scalar, so only the first file that sets it counts.
+            let no_build = !reset_build && use_no_build && file.no_build == Some(true);
+            use_no_build &= file.no_build.is_none();
+            reset_binary |= no_binary.contains(&PackageNameSpecifier::None);
+            reset_build |= only_binary.contains(&PackageNameSpecifier::None);
+            pip.push(BuildOptions::new(
+                NoBinary::from_pip_args(no_binary),
+                NoBuild::from_pip_args(only_binary, no_build),
+            ));
+        }
+
+        // The first top-level boolean wins. A lower-priority `false` cannot
+        // clear package lists when a higher-priority file sets `true`.
+        let mut top_level = Vec::with_capacity(build_config.len());
+        let mut no_binary = reset_binary.then_some(false);
+        let mut no_build = reset_build.then_some(false);
+        for file in build_config {
+            no_binary = no_binary.or(file.top_level_no_binary);
+            no_build = no_build.or(file.top_level_no_build);
+            top_level.push(BuildOptions::new(
+                NoBinary::from_args(
+                    no_binary,
+                    file.top_level_no_binary_package.unwrap_or_default(),
+                ),
+                NoBuild::from_args(
+                    no_build,
+                    file.top_level_no_build_package.unwrap_or_default(),
+                ),
+            ));
+        }
+        let build_options = PipBuildOptions {
+            cli,
+            environment: env,
+            pip,
+            top_level,
+        };
 
         Ok(Self {
-            index_options: environment.pip_indexes(indexes)?,
+            index_options,
             extras: ExtrasSpecification::from_args(
                 args.extra.combine(extra).unwrap_or_default(),
                 args.no_extra.combine(no_extra).unwrap_or_default(),
@@ -4827,9 +4955,12 @@ impl PipSettings {
                 .unwrap_or_default(),
             sources: NoSources::from_args(
                 args.no_sources.combine(no_sources),
-                args_no_sources_package
-                    .combine(no_sources_package)
-                    .unwrap_or_default(),
+                normalize_package_names(
+                    args.no_sources_package
+                        .combine(environment.packages.no_sources_package)
+                        .combine(no_sources_package),
+                )
+                .unwrap_or_default(),
             ),
             strict: args.strict.combine(strict).unwrap_or_default(),
             upgrade: Upgrade::from_args(
@@ -4860,21 +4991,7 @@ impl PipSettings {
                 reinstall_package.unwrap_or_default(),
             ))
             .unwrap_or_default(),
-            build_options: BuildOptions::new(
-                NoBinary::from_pip_args(args.no_binary.combine(no_binary).unwrap_or_default())
-                    .combine(NoBinary::from_args(
-                        top_level_no_binary,
-                        top_level_no_binary_package.unwrap_or_default(),
-                    )),
-                NoBuild::from_pip_args(
-                    args.only_binary.combine(only_binary).unwrap_or_default(),
-                    args.no_build.combine(no_build).unwrap_or_default(),
-                )
-                .combine(NoBuild::from_args(
-                    top_level_no_build,
-                    top_level_no_build_package.unwrap_or_default(),
-                )),
-            ),
+            build_options,
             install_mirrors: environment
                 .install_mirrors
                 .combine(filesystem_install_mirrors),
