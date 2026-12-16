@@ -12972,7 +12972,7 @@ fn locked_requested_marker() -> Result<()> {
     ----- stderr -----
     Resolved 3 packages in [TIME]
     error: Failed to update `REQUESTED` for idna==3.6
-      cause: failed to remove file `[SITE_PACKAGES]/idna-3.6.dist-info/REQUESTED`: The process cannot access the file because it is being used by another process. (os error 32)
+      cause: failed to rename file from [SITE_PACKAGES]/idna-3.6.dist-info/REQUESTED to [SITE_PACKAGES]/idna-3.6.dist-info/[TMP] The process cannot access the file because it is being used by another process. (os error 32)
     ");
 
     drop(marker);

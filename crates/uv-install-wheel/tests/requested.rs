@@ -64,3 +64,32 @@ fn update_requested_symlinked_site_packages() -> Result<()> {
 
     Ok(())
 }
+
+/// A read-only marker must stay at its recorded path if Windows won't allow its removal.
+#[cfg(windows)]
+#[test]
+fn update_requested_read_only_marker() -> Result<()> {
+    let temp_dir = assert_fs::TempDir::new()?;
+    let dist_info = temp_dir.child("foo-1.dist-info");
+    let marker = dist_info.child("REQUESTED");
+    marker.touch()?;
+    let record = dist_info.child("RECORD");
+    let contents = "foo-1.dist-info/RECORD,,\nfoo-1.dist-info/REQUESTED,,\n";
+    record.write_str(contents)?;
+
+    let original = fs_err::metadata(&marker)?.permissions();
+    let mut readonly = original.clone();
+    readonly.set_readonly(true);
+    fs_err::set_permissions(&marker, readonly)?;
+
+    let update =
+        PreparedRequestedUpdate::prepare(dist_info.path(), false)?.context("missing demotion")?;
+    assert!(update.apply().is_err());
+
+    assert!(fs_err::metadata(&marker)?.permissions().readonly());
+    fs_err::set_permissions(&marker, original)?;
+    assert_eq!(fs_err::read_to_string(&record)?, contents);
+    assert_eq!(fs_err::read_dir(dist_info.path())?.count(), 2);
+
+    Ok(())
+}
