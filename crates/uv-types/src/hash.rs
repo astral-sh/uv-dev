@@ -13,9 +13,8 @@ use uv_distribution_types::{
 use uv_normalize::PackageName;
 use uv_pep440::{Operator, Version};
 use uv_pypi_types::{
-    HashAlgorithm, HashDigest, HashDigests, HashError, Hashes, ResolverMarkerEnvironment,
+    HashAlgorithm, HashDigest, HashDigests, HashError, Hashes, ParsedUrl, ResolverMarkerEnvironment,
 };
-use uv_redacted::SafeUrl;
 
 /// Hash collection and verification policies for a resolution.
 ///
@@ -148,8 +147,8 @@ impl HashStrategy {
         }
     }
 
-    pub fn expected_for_url(&self, url: &SafeUrl) -> ExpectedHashes<'_> {
-        self.expected_for_id(|| VersionId::from_url(url))
+    pub fn expected_for_url(&self, url: &ParsedUrl) -> ExpectedHashes<'_> {
+        self.expected_for_id(|| VersionId::from_parsed_url(url.clone()))
     }
 
     pub fn expected_for_package(
@@ -229,9 +228,11 @@ impl HashStrategy {
     }
 
     /// Returns `true` if the given direct URL package is allowed.
-    pub fn allows_url(&self, url: &SafeUrl) -> bool {
+    pub fn allows_url(&self, url: &ParsedUrl) -> bool {
         match &self.verification {
-            HashVerification::Required(hashes) => hashes.contains_key(&VersionId::from_url(url)),
+            HashVerification::Required(hashes) => {
+                hashes.contains_key(&VersionId::from_parsed_url(url.clone()))
+            }
             HashVerification::Unspecified | HashVerification::IfPresent(_) => true,
         }
     }
@@ -714,7 +715,7 @@ mod tests {
     };
     use uv_normalize::PackageName;
     use uv_pep440::Version;
-    use uv_pypi_types::HashDigest;
+    use uv_pypi_types::{HashDigest, ParsedUrl};
     use uv_redacted::SafeUrl;
     use uv_redacted::policy::Raw;
 
@@ -778,8 +779,9 @@ mod tests {
             let RequirementSource::Url { url, .. } = &requirement.source else {
                 panic!("expected direct URL requirement");
             };
+            let url = ParsedUrl::try_from(url.to_url()).expect("valid wheel URL");
             assert_eq!(
-                hasher.expected_for_url(url),
+                hasher.expected_for_url(&url),
                 ExpectedHashes::all(expected.as_slice())
             );
         }
@@ -794,14 +796,16 @@ mod tests {
         dependency.marker = "variant_label == 'gpu'".parse()?;
         let hasher = HashStrategy::require(Arc::default())
             .augment_with_requirements(std::iter::once(&dependency))?;
-        assert!(!hasher.allows_url(&url.parse()?));
+        assert!(!hasher.allows_url(&ParsedUrl::try_from(SafeUrl::parse(url)?)?));
         Ok(())
     }
 
     #[test]
     fn collecting_hashes_preserves_expected_hashes() -> Result<(), Box<dyn std::error::Error>> {
-        let url: SafeUrl = "https://example.com/anyio-4.0.0.tar.gz".parse()?;
-        let unknown_url: SafeUrl = "https://example.com/anyio-4.1.0.tar.gz".parse()?;
+        let base = "https://example.com/anyio-4.0.0.tar.gz";
+        let url = ParsedUrl::try_from(SafeUrl::parse(base)?)?;
+        let unknown_url =
+            ParsedUrl::try_from(SafeUrl::parse("https://example.com/anyio-4.1.0.tar.gz")?)?;
         let name: PackageName = "anyio".parse()?;
         let version: Version = "4.0.0".parse()?;
         let unknown_version: Version = "4.1.0".parse()?;
@@ -809,7 +813,10 @@ mod tests {
             "sha256:cfdb2b588b9fc25ede96d8db56ed50848b0b649dca3dd1df0b11f683bb9e0b5f",
         )?;
         let hashes = FxHashMap::from_iter([
-            (VersionId::from_url(&url), vec![digest.clone()]),
+            (
+                VersionId::from_parsed_url(url.clone()),
+                vec![digest.clone()],
+            ),
             (
                 VersionId::from_registry(name.clone(), version.clone()),
                 vec![digest.clone()],
@@ -828,7 +835,7 @@ mod tests {
             "#subdirectory=",
             "#subdirectory=nested/..",
         ] {
-            let root_url = format!("{url}{fragment}").parse()?;
+            let root_url = ParsedUrl::try_from(SafeUrl::parse(&format!("{base}{fragment}"))?)?;
             assert_eq!(
                 strategy.expected_for_url(&root_url),
                 ExpectedHashes::all(slice::from_ref(&digest))
@@ -853,7 +860,7 @@ mod tests {
 
     #[test]
     fn required_hashes_take_precedence_over_collection() -> Result<(), Box<dyn std::error::Error>> {
-        let url: SafeUrl = "https://example.com/anyio-4.0.0.tar.gz".parse()?;
+        let url = ParsedUrl::try_from(SafeUrl::parse("https://example.com/anyio-4.0.0.tar.gz")?)?;
         let name: PackageName = "anyio".parse()?;
         let version: Version = "4.0.0".parse()?;
         let strategy = HashStrategy::collect(HashOutput::All)
@@ -872,7 +879,10 @@ mod tests {
             "sha256:cfdb2b588b9fc25ede96d8db56ed50848b0b649dca3dd1df0b11f683bb9e0b5f",
         )?;
         let constraints = HashStrategy::verify(Arc::new(FxHashMap::from_iter([
-            (VersionId::from_url(&url), vec![digest.clone()]),
+            (
+                VersionId::from_parsed_url(url.clone()),
+                vec![digest.clone()],
+            ),
             (
                 VersionId::from_registry(name.clone(), version.clone()),
                 vec![HashDigest::from_str(

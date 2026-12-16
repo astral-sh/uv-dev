@@ -27,7 +27,6 @@ uv-normalize = { workspace = true }
 uv-once-map = { workspace = true }
 uv-pep440 = { workspace = true }
 uv-pypi-types = { workspace = true }
-uv-redacted = { workspace = true }
 uv-static = { workspace = true }
 uv-workspace = { workspace = true }
 
@@ -35,6 +34,9 @@ anyhow = { workspace = true }
 papaya = { workspace = true }
 rustc-hash = { workspace = true }
 thiserror = { workspace = true }
+
+[dev-dependencies]
+uv-redacted = { workspace = true }
 
 [features]
 default = []
