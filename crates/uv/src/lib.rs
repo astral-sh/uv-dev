@@ -132,7 +132,7 @@ impl uv_errors::Hinted for ExternallyInstalledError {
 #[instrument(skip_all)]
 #[doc(hidden)]
 pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> Result<ExitStatus> {
-    cli.top_level.resolve_environment()?;
+    cli.resolve_environment()?;
     let config_discovery = ConfigDiscovery::from_args(cli.top_level.no_config);
 
     // Configure color before resolving settings so argument errors retain their styling.
