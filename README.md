@@ -20,6 +20,12 @@ The change to add `-NoProfile` to the install command is tracked in axodotdev/ca
 
 The report adds a concrete profile-sensitive installation failure to the same `-NoProfile` change proposed in astral-sh/uv#10299 and tracked in open axodotdev/cargo-dist#1675. A local PowerShell check confirmed that an alias can shadow the installer’s `Download` function and produce the null-array error, while the exact profile entry on the reporter’s machine remains unknown. Both earlier `-NoProfile` PRs closed unmerged, and uv 0.13.15 and 0.13.16 use the same call.
 
+## Fix considerations
+
+A uv maintainer raised a compatibility concern about adding `-NoProfile` to the documented command. Skipping profiles also skips settings users may rely on, such as proxy configuration discussed in astral-sh/uv#10299. The maintainer suggested giving internal installer helpers names less likely to collide with user aliases so the command can still load profiles.
+
+The maintainer pointed to the unqualified `Download` call in the cargo-dist template and gave `Set-Alias download yt-dlp.exe` as an example that could explain the output. The reporter has yet to confirm their profile entry. [cargo-dist template](https://github.com/axodotdev/cargo-dist/blob/v0.32.0/cargo-dist/templates/installer/installer.ps1.j2#L159-L162)
+
 ## Related
 
 - axodotdev/cargo-dist#1675 (open issue) — The installer generator’s open issue tracks adding `-NoProfile` to prevent profile interference. It was filed from the uv discussion about the same install command and explicitly cites profile changes to command aliases.
