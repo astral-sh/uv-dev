@@ -29,6 +29,13 @@ pub enum InstallError {
 }
 
 impl InstallError {
+    fn wheel(wheel: &CachedDist, source: uv_install_wheel::Error) -> Self {
+        Self::Wheel {
+            wheel: Box::new(wheel.clone()),
+            source,
+        }
+    }
+
     /// Return whether this is an expected user-facing failure.
     pub fn is_user_failure(&self) -> bool {
         match self {
@@ -105,6 +112,21 @@ impl<'a> Installer<'a> {
             metadata: installer_metadata,
             ..self
         }
+    }
+
+    /// Check the replacement wheels before removing any installed distributions.
+    pub fn check_wheel_destinations(
+        layout: &Layout,
+        wheels: &[CachedDist],
+    ) -> Result<(), InstallError> {
+        if wheels.is_empty() {
+            return Ok(());
+        }
+        initialize_rayon_once();
+        wheels.par_iter().try_for_each(|wheel| {
+            uv_install_wheel::check_wheel_destinations(layout, wheel.path())
+                .map_err(|source| InstallError::wheel(wheel, source))
+        })
     }
 
     /// Install a set of wheels into a Python virtual environment.
@@ -212,10 +234,7 @@ fn install(
             link_mode,
             &state,
         )
-        .map_err(|source| InstallError::Wheel {
-            wheel: Box::new(wheel.clone()),
-            source,
-        })?;
+        .map_err(|source| InstallError::wheel(wheel, source))?;
 
         if let Some(reporter) = reporter.as_ref() {
             reporter.on_install_progress(wheel);

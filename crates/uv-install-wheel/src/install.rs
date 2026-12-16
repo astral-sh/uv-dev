@@ -1,25 +1,20 @@
 //! Like `wheel.rs`, but for installing wheels that have already been unzipped, rather than
 //! reading from a zip file.
 
-use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use fs_err::File;
-use rustc_hash::FxHashMap;
 use tracing::{instrument, trace};
-use walkdir::WalkDir;
 
 use uv_distribution_filename::WheelFilename;
-use uv_fs::Simplified;
-use uv_normalize::PackageName;
 use uv_pep440::Version;
 use uv_pypi_types::{DirectUrl, Metadata10};
 
 use crate::linker::{InstallState, LinkMode, link_wheel_files};
 use crate::wheel::{
     LibKind, ValidatedWheel, WheelFile, dist_info_metadata, find_dist_info, install_data,
-    parse_scripts, read_record, write_installer_metadata, write_record, write_script_entrypoints,
+    read_record, write_installer_metadata, write_record, write_script_entrypoints,
 };
 use crate::{Error, FormatError, Layout};
 
@@ -47,107 +42,25 @@ fn wheel_destination<'layout>(
     Ok((dist_info_prefix, site_packages))
 }
 
-/// Reject wheel files that would be moved to a destination already occupied by the wheel.
-fn validate_wheel_destinations(
-    layout: &Layout,
-    wheel: &Path,
-    dist_info_prefix: &str,
-    site_packages: &Path,
-    name: &PackageName,
-) -> Result<(), Error> {
-    let data_dir = format!("{dist_info_prefix}.data");
-    if !["purelib", "platlib", "data", "headers", "scripts"]
-        .iter()
-        .any(|scheme| wheel.join(&data_dir).join(scheme).is_dir())
-    {
-        return Ok(());
+fn wheel_metadata(wheel: &Path, dist_info_prefix: &str) -> Result<Metadata10, Error> {
+    let metadata = dist_info_metadata(dist_info_prefix, wheel)?;
+    Metadata10::parse_pkg_info(&metadata)
+        .map_err(|err| FormatError::InvalidMetadata(Box::new(err)).into())
+}
+
+/// Check for data files that would collide before uninstalling the previous version.
+pub fn check_wheel_destinations(layout: &Layout, wheel: &Path) -> Result<(), Error> {
+    let (dist_info_prefix, site_packages) = wheel_destination(layout, wheel)?;
+    if wheel.join(format!("{dist_info_prefix}.data")).is_dir() {
+        let metadata = wheel_metadata(wheel, &dist_info_prefix)?;
+        ValidatedWheel::new(
+            layout,
+            wheel,
+            &dist_info_prefix,
+            site_packages,
+            &metadata.name,
+        )?;
     }
-    let site_packages =
-        fs_err::canonicalize(site_packages).unwrap_or_else(|_| site_packages.to_path_buf());
-    let mut destinations: FxHashMap<Vec<u8>, PathBuf> = FxHashMap::default();
-    let mut directories: FxHashMap<Vec<u8>, PathBuf> = FxHashMap::default();
-    let destination_key = |destination: &Path| {
-        if cfg!(any(windows, target_os = "macos")) {
-            destination
-                .simplified()
-                .to_string_lossy()
-                .to_lowercase()
-                .into_bytes()
-        } else {
-            destination.as_os_str().as_encoded_bytes().to_vec()
-        }
-    };
-    let mut insert_destination = |destination: PathBuf, source: &Path| {
-        let key = destination_key(&destination);
-        if let Some(previous) = destinations.get(&key) {
-            return Err(FormatError::DestinationCollision(
-                previous.clone(),
-                source.to_path_buf(),
-            ));
-        }
-
-        if let Some(previous) = directories.get(&key) {
-            return Err(FormatError::FileDirectoryConflict {
-                child: previous.clone(),
-                file: source.to_path_buf(),
-            });
-        }
-
-        for parent in destination.ancestors().skip(1) {
-            let key = destination_key(parent);
-            if let Some(previous) = destinations.get(&key) {
-                return Err(FormatError::FileDirectoryConflict {
-                    child: source.to_path_buf(),
-                    file: previous.clone(),
-                });
-            }
-            directories
-                .entry(key)
-                .or_insert_with(|| source.to_path_buf());
-        }
-
-        destinations.insert(key, source.to_path_buf());
-        Ok(())
-    };
-
-    for entry in WalkDir::new(wheel).min_depth(1) {
-        let entry = entry?;
-        if entry.file_type().is_dir() {
-            continue;
-        }
-        let source = entry.path().strip_prefix(wheel).map_err(io::Error::other)?;
-        if source.starts_with(Path::new(&data_dir)) {
-            continue;
-        }
-        insert_destination(site_packages.join(source), source)?;
-    }
-
-    for (scheme, destination) in [
-        ("purelib", layout.scheme.purelib.clone()),
-        ("platlib", layout.scheme.platlib.clone()),
-        ("data", layout.scheme.data.clone()),
-        ("headers", layout.scheme.include.join(name.as_str())),
-        ("scripts", layout.scheme.scripts.clone()),
-    ] {
-        let source_root = wheel.join(&data_dir).join(scheme);
-        if !source_root.is_dir() {
-            continue;
-        }
-        let destination = fs_err::canonicalize(&destination).unwrap_or(destination);
-        for entry in WalkDir::new(&source_root).min_depth(1) {
-            let entry = entry?;
-            if entry.file_type().is_dir() {
-                continue;
-            }
-            let relative = entry
-                .path()
-                .strip_prefix(&source_root)
-                .map_err(io::Error::other)?;
-            let source = entry.path().strip_prefix(wheel).map_err(io::Error::other)?;
-            insert_destination(destination.join(relative), source)?;
-        }
-    }
-
     Ok(())
 }
 
@@ -174,10 +87,7 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
 ) -> Result<(), Error> {
     let wheel = wheel.as_ref();
     let (dist_info_prefix, site_packages) = wheel_destination(layout, wheel)?;
-    let metadata = dist_info_metadata(&dist_info_prefix, wheel)?;
-    let Metadata10 { name, version } = Metadata10::parse_pkg_info(&metadata)
-        .map_err(|err| FormatError::InvalidMetadata(Box::new(err)))?;
-
+    let Metadata10 { name, version } = wheel_metadata(wheel, &dist_info_prefix)?;
     let version = Version::from_str(&version).map_err(FormatError::InvalidVersion)?;
 
     // Validate the wheel name and version.
@@ -191,15 +101,14 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
         }
     }
 
-    validate_wheel_destinations(layout, wheel, &dist_info_prefix, site_packages, &name)?;
-
     // We're going step by step though
     // https://packaging.python.org/en/latest/specifications/binary-distribution-format/#installing-a-wheel-distribution-1-0-py32-none-any-whl
     // > 1.a Parse distribution-1.0.dist-info/WHEEL.
     // > 1.b Check that installer is compatible with Wheel-Version. Warn if minor version is greater, abort if major version is greater.
     // > 1.c If Root-Is-Purelib == ‘true’, unpack archive into purelib (site-packages).
     // > 1.d Else unpack archive into platlib (site-packages).
-    let validated_wheel = ValidatedWheel::new(layout, wheel, &dist_info_prefix)?;
+    let validated_wheel =
+        ValidatedWheel::new(layout, wheel, &dist_info_prefix, site_packages, &name)?;
     trace!(?name, "Extracting wheel files");
     link_wheel_files(link_mode, site_packages, &validated_wheel, state, filename)?;
     trace!(?name, "Extracted wheel files");
@@ -208,8 +117,8 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
     let mut record_file = File::open(wheel.join(format!("{dist_info_prefix}.dist-info/RECORD")))?;
     let mut record = read_record(&mut record_file)?;
 
-    let (console_scripts, gui_scripts) =
-        parse_scripts(wheel, &dist_info_prefix, layout.python_version.1)?;
+    let console_scripts = validated_wheel.console_scripts;
+    let gui_scripts = validated_wheel.gui_scripts;
 
     if console_scripts.is_empty() && gui_scripts.is_empty() {
         trace!(?name, "No entrypoints");
