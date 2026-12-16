@@ -1051,7 +1051,8 @@ impl BuildDependencyCheck<'_> {
         sources: NoSources,
     ) -> Result<(), Error> {
         let Some(environment) = builder.shared_environment() else {
-            // Package-specific isolation can still select an isolated environment for this build.
+            // A package-specific rule can isolate this build. Checking the caller's environment
+            // could then report missing dependencies the build never needs from it.
             return Ok(());
         };
         let site_packages =
