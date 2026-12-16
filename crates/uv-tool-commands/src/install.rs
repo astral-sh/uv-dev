@@ -33,7 +33,7 @@ use uv_python_types::{
 };
 use uv_requirements::{RequirementsSource, RequirementsSpecification};
 use uv_settings::{PythonInstallMirrors, ResolverInstallerOptions, ToolOptions};
-use uv_tool::{InstalledTools, Tool};
+use uv_tool::{InstalledTools, Tool, ToolBuildDefaults};
 use uv_types::{HashStrategy, SourceTreeEditablePolicy};
 use uv_warnings::{warn_user, warn_user_once, warn_user_with_chain};
 use uv_workspace::WorkspaceCache;
@@ -45,7 +45,7 @@ use crate::common::{
     tool_environment_spec,
 };
 use crate::error::ToolLockError;
-use crate::requirements::resolve_names;
+use crate::requirements::resolve_requirements;
 use crate::{Target, ToolRequest};
 use uv_command_support::{ExitStatus, Printer, UvError};
 use uv_environment_operations::{
@@ -77,6 +77,7 @@ pub async fn install(
     force: bool,
     options: ResolverInstallerOptions,
     settings: ResolverInstallerSettings,
+    build_defaults: ToolBuildDefaults,
     client_builder: BaseClientBuilder<'_>,
     python_preference: PythonPreference,
     python_arch: Option<PythonArchitecture>,
@@ -195,8 +196,9 @@ pub async fn install(
                 None
             };
 
-            let requirement = resolve_names(
+            let requirement = resolve_requirements(
                 requirements,
+                &[],
                 &interpreter,
                 &settings.resolver,
                 &build_constraints,
@@ -210,6 +212,7 @@ pub async fn install(
                 lfs,
             )
             .await?
+            .requirements
             .pop()
             .unwrap();
 
@@ -388,8 +391,9 @@ pub async fn install(
         let mut requirements = Vec::with_capacity(1 + with.len());
         requirements.push(requirement.clone());
         requirements.extend(
-            resolve_names(
+            resolve_requirements(
                 spec.requirements.clone(),
+                &[],
                 &interpreter,
                 &settings.resolver,
                 &build_constraints,
@@ -402,7 +406,8 @@ pub async fn install(
                 preview,
                 lfs,
             )
-            .await?,
+            .await?
+            .requirements,
         );
         requirements
     };
@@ -445,8 +450,9 @@ pub async fn install(
         .collect::<Vec<_>>();
 
     // Resolve the overrides.
-    let receipt_overrides = resolve_names(
+    let receipt_overrides = resolve_requirements(
         spec.overrides,
+        &[],
         &interpreter,
         &settings.resolver,
         &build_constraints,
@@ -459,7 +465,8 @@ pub async fn install(
         preview,
         lfs,
     )
-    .await?;
+    .await?
+    .requirements;
 
     // Resolve the excludes.
     let receipt_excludes = spec.excludes.clone();
@@ -660,10 +667,13 @@ pub async fn install(
                 );
                 if already_installed {
                     // Then we're done! Though we might need to update the receipt.
-                    if *tool_receipt.options() != options {
+                    if *tool_receipt.options() != options
+                        || *tool_receipt.build_defaults() != build_defaults
+                    {
                         installed_tools.add_tool_receipt(
                             package_name,
-                            tool_receipt.clone().with_options(options),
+                            environment.environment(),
+                            tool_receipt.clone().with_options(options, build_defaults),
                         )?;
                     }
 
@@ -824,6 +834,7 @@ pub async fn install(
                 ToolLock::write(&tool_dir, Some(&tool_lock))?;
                 installed_tools.add_tool_receipt(
                     package_name,
+                    &environment,
                     Tool::new(
                         requirements.clone(),
                         receipt_constraints.clone(),
@@ -833,6 +844,7 @@ pub async fn install(
                         python,
                         existing_tool_receipt.entrypoints().iter().cloned(),
                         options.clone(),
+                        build_defaults,
                     ),
                 )?;
                 writeln!(
@@ -1079,6 +1091,7 @@ pub async fn install(
         entrypoints,
         &installed_tools,
         &options,
+        build_defaults,
         force || invalid_tool_receipt,
         // Only persist the Python request if it was explicitly provided
         if explicit_python_request {

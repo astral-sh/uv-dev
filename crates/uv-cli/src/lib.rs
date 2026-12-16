@@ -4865,7 +4865,7 @@ pub struct AuditArgs {
     ///
     /// May be provided multiple times.
     #[arg(long, value_delimiter = ' ', value_hint = ValueHint::Other)]
-    pub no_group: Vec<GroupName>,
+    pub no_group: Option<Vec<GroupName>>,
 
     /// Don't audit dependency groups unless explicitly requested.
     ///
@@ -6579,7 +6579,7 @@ pub struct ProjectDependencyGroupsArgs<const CHECKS_CONFLICTS: bool = false> {
     ///
     /// May be provided multiple times.
     #[arg(long, value_delimiter = ' ', value_hint = ValueHint::Other)]
-    no_group: Vec<GroupName>,
+    no_group: Option<Vec<GroupName>>,
 
     /// Ignore the default dependency groups.
     ///
@@ -6773,7 +6773,7 @@ pub struct PipBuildOptionsArgs {
     /// with an error. uv may still build editable requirements, and their build backends may run
     /// arbitrary Python code.
     ///
-    /// Multiple packages may be provided. Disable binaries for all packages with `:all:`. Clear
+    /// Multiple packages may be provided. Require wheels for all packages with `:all:`. Clear
     /// previously specified packages with `:none:`.
     #[arg(long, value_delimiter = ',', conflicts_with = "no_build")]
     only_binary: Option<Vec<PackageNameSpecifier>>,

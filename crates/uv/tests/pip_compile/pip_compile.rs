@@ -7678,6 +7678,525 @@ fn emit_build_options() -> Result<()> {
     Ok(())
 }
 
+/// pip reads top-level constraints first, so their resets apply before the requirements.
+#[test]
+fn emit_build_options_constraints_before_requirements() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    context
+        .temp_dir
+        .child("constraints.in")
+        .write_str(indoc! {"
+        --only-binary :none:
+        --no-binary a
+    "})?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str(indoc! {"
+        --only-binary a
+        --no-binary :none:
+        a
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .args(["--constraint", "constraints.in"])
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-header")
+        .arg("--emit-build-options"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --only-binary a
+
+    a==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// A later input can reset both lists and then add new package names.
+#[test]
+fn emit_build_options_resets_across_inputs() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    context.temp_dir.child("first.in").write_str(indoc! {"
+        --no-binary :all:
+        --no-binary a
+        --only-binary old
+        a
+    "})?;
+    context.temp_dir.child("second.in").write_str(indoc! {"
+        --no-binary :none:
+        --only-binary :none:
+        --only-binary new
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .args(["first.in", "second.in"])
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-header")
+        .arg("--emit-build-options"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --only-binary new
+
+    a==1.0.0
+        # via -r first.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// Resetting `--only-binary` cancels the build ban without clearing `no-binary-package`.
+#[test]
+fn emit_build_options_after_only_binary_reset() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/no-wheels.toml");
+    context.temp_dir.child("requirements.in").write_str("a")?;
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        no-binary-package = ["a"]
+
+        [pip]
+        no-build = true
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-header")
+        .arg("--emit-build-options")
+        .args(["--only-binary", ":none:"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --no-binary a
+
+    a==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// A `[pip]` reset clears the top-level default and its packages. Later names still apply.
+#[test]
+fn emit_build_options_pip_config_reset() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    context.temp_dir.child("requirements.in").write_str("a\n")?;
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        no-binary = true
+        no-binary-package = ["a"]
+        no-build = true
+        no-build-package = ["other"]
+
+        [pip]
+        no-build = true
+        no-binary = [":none:", "source"]
+        only-binary = [":none:", "wheel"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-header")
+        .arg("--emit-build-options"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --only-binary :all:
+    --no-binary source
+    --only-binary wheel
+
+    a==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// A reset in an included file clears earlier entries in its parent, and vice versa.
+#[test]
+fn emit_build_options_resets_across_includes() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str(indoc! {"
+        --only-binary parent
+        -r child.in
+        --no-binary :none:
+        a
+    "})?;
+    context.temp_dir.child("child.in").write_str(indoc! {"
+        --only-binary :none:
+        --only-binary child
+        --no-binary :all:
+        --no-binary a
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-header")
+        .arg("--emit-build-options"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --only-binary child
+
+    a==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// Within each section the project takes precedence over the user configuration.
+/// All `[pip]` settings precede the corresponding top-level settings.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "Configuration tests are not yet supported on Windows"
+)]
+fn emit_build_options_from_configuration_files() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    let xdg = assert_fs::TempDir::new()?;
+    xdg.child("uv/uv.toml").write_str(indoc! {r#"
+        no-build-package = ["user"]
+
+        [pip]
+        only-binary = ["user-pip"]
+    "#})?;
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        no-build-package = ["project"]
+
+        [pip]
+        only-binary = ["project-pip"]
+    "#})?;
+    context.temp_dir.child("requirements.in").write_str("a")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-header")
+        .arg("--emit-build-options")
+        .env(EnvVars::XDG_CONFIG_HOME, xdg.path()), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --only-binary project-pip
+    --only-binary user-pip
+    --only-binary project
+    --only-binary user
+
+    a==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// A project reset also clears names from lower-priority files. A reset in a
+/// lower-priority file cannot clear names from the project.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "Configuration tests are not yet supported on Windows"
+)]
+fn emit_build_options_config_file_resets() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    let xdg = assert_fs::TempDir::new()?;
+    xdg.child("uv/uv.toml").write_str(indoc! {r#"
+        [pip]
+        only-binary = ["discarded"]
+        no-binary = [":none:", "user"]
+    "#})?;
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        no-binary-package = ["discarded-global"]
+
+        [pip]
+        only-binary = [":none:", "a"]
+        no-binary = ["project"]
+    "#})?;
+    context.temp_dir.child("requirements.in").write_str("a")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-header")
+        .arg("--emit-build-options")
+        .env(EnvVars::XDG_CONFIG_HOME, xdg.path()), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --no-binary project
+    --no-binary user
+    --only-binary a
+
+    a==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// A CLI rule overrides the opposite setting for that package alone.
+#[test]
+fn emit_build_options_cli_overrides_config() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    context.temp_dir.child("requirements.in").write_str("a")?;
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        no-binary-package = ["a", "b"]
+
+        [pip]
+        only-binary = ["c", "d"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-header")
+        .arg("--emit-build-options")
+        .args(["--only-binary", "a", "--no-binary", "c"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --no-binary c
+    --no-binary b
+    --only-binary a
+    --only-binary d
+
+    a==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// Package lists accumulate across sources until `:none:` starts a new list.
+#[test]
+fn emit_build_options_from_environment() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    context.temp_dir.child("requirements.in").write_str("a")?;
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        no-build-package = ["global"]
+
+        [pip]
+        only-binary = ["pip"]
+        no-binary = ["discarded"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-header")
+        .arg("--emit-build-options")
+        .arg("--only-binary")
+        .arg("cli")
+        .arg("--no-binary")
+        .arg(":none:,kept")
+        .env(EnvVars::UV_NO_BUILD_PACKAGE, "env")
+        .env(EnvVars::UV_NO_BINARY_PACKAGE, "a"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --no-binary kept
+    --only-binary cli
+    --only-binary env
+    --only-binary pip
+    --only-binary global
+
+    a==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn only_binary_package_overrides_global_defaults() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    context.temp_dir.child("requirements.in").write_str("a")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-header")
+        .args(["--no-binary", ":all:", "--only-binary", "a"])
+        .env(EnvVars::UV_NO_BUILD, "1"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    a==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn no_binary_package_overrides_global_defaults() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/no-wheels.toml");
+    context.temp_dir.child("requirements.in").write_str("a")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-header")
+        .args(["--only-binary", ":all:", "--no-binary", "a"])
+        .env(EnvVars::UV_NO_BINARY, "1"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    a==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// `:all:` keeps inherited wheel requirements. Emit it before the exception for `a`
+/// because pip clears earlier `--no-binary` entries when it reads `--only-binary :all:`.
+#[test]
+fn emit_build_options_with_global_and_named_restrictions() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/no-wheels.toml");
+    context.temp_dir.child("requirements.in").write_str("a")?;
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        no-build = true
+        no-build-package = ["global"]
+
+        [pip]
+        only-binary = [":all:", "configured"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-header")
+        .arg("--emit-build-options")
+        .arg("--only-binary")
+        .arg("cli")
+        .arg("--no-binary")
+        .arg("a")
+        .env(EnvVars::UV_NO_BUILD_PACKAGE, "env")
+        .env(EnvVars::UV_NO_BUILD, "1"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --only-binary :all:
+    --no-binary a
+    --only-binary cli
+    --only-binary env
+    --only-binary configured
+    --only-binary global
+
+    a==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// pip only honors the last `:all:` directive, even if the two flags disagree.
+#[test]
+fn emit_build_options_conflicting_defaults() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/no-wheels.toml");
+    context.temp_dir.child("requirements.in").write_str("a")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--emit-build-options")
+        .args(["--only-binary", ":all:", "--no-binary", "a"])
+        .env(EnvVars::UV_NO_BINARY, "1"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Cannot emit both `--no-binary :all:` and `--only-binary :all:` because pip only honors the last one
+    ");
+
+    Ok(())
+}
+
+/// A package omitted by `--no-deps` can still be installed by pip from the output.
+#[test]
+fn emit_build_options_conflicting_packages() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("-c constraints.txt\na\n")?;
+    context
+        .temp_dir
+        .child("constraints.txt")
+        .write_str("--only-binary b\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-deps")
+        .arg("--emit-build-options")
+        .args(["--no-binary", "b"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Cannot emit both `--no-binary b` and `--only-binary b` because pip only honors the last one
+    ");
+
+    Ok(())
+}
+
 /// Respect the `--no-index` flag in a `requirements.txt` file.
 #[test]
 fn no_index_requirements_txt() -> Result<()> {
