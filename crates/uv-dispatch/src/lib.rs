@@ -560,8 +560,12 @@ impl BuildContext for BuildDispatch<'_> {
                 .await?
         };
 
+        let mut wheels = wheels.into_iter().chain(cached).collect::<Vec<_>>();
+
         // Remove any unnecessary packages.
         if !reinstalls.is_empty() {
+            Installer::check_record_widths(&wheels)
+                .map_err(BuildDispatchError::InstallBuildDependencies)?;
             let layout = venv.interpreter().layout();
             for dist_info in &reinstalls {
                 let summary = uv_installer::uninstall(dist_info, &layout)
@@ -579,7 +583,6 @@ impl BuildContext for BuildDispatch<'_> {
         }
 
         // Install the resolved distributions.
-        let mut wheels = wheels.into_iter().chain(cached).collect::<Vec<_>>();
         if !wheels.is_empty() {
             debug!(
                 "Installing build requirement{}: {}",

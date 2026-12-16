@@ -8,7 +8,8 @@ use sha2::{Digest, Sha256};
 
 use uv_fs::Simplified;
 
-use crate::Error;
+use crate::wheel::find_dist_info;
+use crate::{Error, FormatError};
 
 /// Line in a RECORD file
 /// <https://www.python.org/dev/peps/pep-0376/#record>
@@ -37,11 +38,10 @@ impl RecordEntry {
     }
 }
 
-/// Read a wheel's `RECORD` entries, normalizing archive paths.
-pub fn read_record_into_iter(
-    record: impl Read,
+fn archive_entries(
+    reader: csv::Reader<impl Read>,
 ) -> impl Iterator<Item = Result<RecordEntry, Error>> {
-    record_entries(record).map(|entry| {
+    reader.into_deserialize::<RecordEntry>().map(|entry| {
         let entry = entry?;
         Ok(RecordEntry {
             // Some wheels list the archive member `pkg/file.py` as `/pkg/file.py` in `RECORD`.
@@ -51,15 +51,50 @@ pub fn read_record_into_iter(
     })
 }
 
-/// Read entries as written, preserving absolute paths in installed `RECORD` files.
-pub(crate) fn record_entries(
-    record: impl Read,
-) -> impl Iterator<Item = Result<RecordEntry, csv::Error>> {
+fn record_reader<R: Read>(record: R) -> csv::Reader<R> {
     csv::ReaderBuilder::new()
         .has_headers(false)
         .escape(Some(b'"'))
         .from_reader(record)
+}
+
+/// Reject rows with fields we would lose when serializing a [`RecordEntry`].
+fn record_reader_for_rewrite<R: Read>(record: R) -> Result<csv::Reader<R>, Error> {
+    let mut reader = record_reader(record);
+    // Serde ignores trailing fields. The CSV reader checks each row against the first,
+    // which `headers` lets us inspect without consuming it.
+    let first = reader.headers()?;
+    if !first.is_empty() && first.len() != 3 {
+        return Err(FormatError::RecordFieldCount(first.len()).into());
+    }
+    Ok(reader)
+}
+
+/// Check the first row of a cached wheel's `RECORD` without deserializing the whole file.
+pub fn check_wheel_record_width(wheel: &Path) -> Result<(), Error> {
+    let prefix = find_dist_info(wheel)?;
+    let file = File::open(wheel.join(format!("{prefix}.dist-info/RECORD")))?;
+    record_reader_for_rewrite(file)?;
+    Ok(())
+}
+
+/// Read a wheel's `RECORD` for rewriting, normalizing archive paths.
+pub(crate) fn read_wheel_record(record: impl Read) -> Result<Vec<RecordEntry>, Error> {
+    archive_entries(record_reader_for_rewrite(record)?).collect()
+}
+
+/// Read an installed `RECORD` for rewriting, keeping absolute paths intact.
+pub(crate) fn read_installed_record(record: impl Read) -> Result<Vec<RecordEntry>, Error> {
+    Ok(record_reader_for_rewrite(record)?
         .into_deserialize()
+        .collect::<Result<_, _>>()?)
+}
+
+/// Read `RECORD` entries without requiring that we can write them back.
+pub fn read_record_into_iter(
+    record: impl Read,
+) -> impl Iterator<Item = Result<RecordEntry, Error>> {
+    archive_entries(record_reader(record))
 }
 
 pub fn read_record(record: impl Read) -> Result<Vec<RecordEntry>, Error> {
