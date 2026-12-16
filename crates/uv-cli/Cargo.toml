@@ -40,6 +40,7 @@ uv-workspace = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true, features = ["derive", "string"] }
 clap_complete_command = { workspace = true }
+clap_lex = { workspace = true }
 jiff = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true }

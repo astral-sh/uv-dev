@@ -64,56 +64,69 @@ pub struct InvalidEnvironmentVariable {
     pub err: String,
 }
 
-/// Parse a boolean environment variable.
-///
-/// Adapted from Clap's `BoolishValueParser` which is dual licensed under the MIT and Apache-2.0.
+/// Read a boolean environment variable, accepting the same spellings as Clap.
 pub fn parse_boolish_environment_variable(
     name: &'static str,
 ) -> Result<Option<bool>, InvalidEnvironmentVariable> {
-    // See `clap_builder/src/util/str_to_bool.rs`
-    // We want to match Clap's accepted values
-
-    // True values are `y`, `yes`, `t`, `true`, `on`, and `1`.
-    const TRUE_LITERALS: [&str; 6] = ["y", "yes", "t", "true", "on", "1"];
-
-    // False values are `n`, `no`, `f`, `false`, `off`, and `0`.
-    const FALSE_LITERALS: [&str; 6] = ["n", "no", "f", "false", "off", "0"];
-
-    // Converts a string literal representation of truth to true or false.
-    //
-    // `false` values are `n`, `no`, `f`, `false`, `off`, and `0` (case insensitive).
-    //
-    // Any other value will be considered as `true`.
-    fn str_to_bool(val: impl AsRef<str>) -> Option<bool> {
-        let pat: &str = &val.as_ref().to_ascii_lowercase();
-        if TRUE_LITERALS.contains(&pat) {
-            Some(true)
-        } else if FALSE_LITERALS.contains(&pat) {
-            Some(false)
-        } else {
-            None
-        }
-    }
-
     let Some(value) = std::env::var_os(name) else {
         return Ok(None);
     };
+    parse_environment_value(name, &value, |value| {
+        parse_boolish(value).ok_or("expected a boolish value")
+    })
+    .map(Some)
+}
 
-    let Some(value) = value.to_str() else {
+/// Parse a boolean value.
+///
+/// Adapted from Clap's `BoolishValueParser` which is dual licensed under the MIT and Apache-2.0.
+fn parse_boolish(value: &str) -> Option<bool> {
+    // Match the values accepted by Clap. See `clap_builder/src/util/str_to_bool.rs`.
+    match value.to_ascii_lowercase().as_str() {
+        "y" | "yes" | "t" | "true" | "on" | "1" => Some(true),
+        "n" | "no" | "f" | "false" | "off" | "0" => Some(false),
+        _ => None,
+    }
+}
+
+/// Parse a captured environment value, retaining its name in any diagnostic.
+pub fn parse_environment_value<T, E: std::fmt::Display>(
+    name: &'static str,
+    value: &std::ffi::OsStr,
+    parse: impl FnOnce(&str) -> Result<T, E>,
+) -> Result<T, InvalidEnvironmentVariable> {
+    let invalid = |err| InvalidEnvironmentVariable {
+        name: name.to_string(),
+        value: value.to_string_lossy().into_owned(),
+        err,
+    };
+    let value = value
+        .to_str()
+        .ok_or_else(|| invalid("expected a valid UTF-8 string".to_string()))?;
+    parse(value).map_err(|err| invalid(err.to_string()))
+}
+
+/// Read an optional path from the environment.
+pub fn path_from_env(
+    name: &'static str,
+) -> Result<Option<std::path::PathBuf>, InvalidEnvironmentVariable> {
+    std::env::var_os(name)
+        .as_deref()
+        .map(|value| parse_environment_path(name, value))
+        .transpose()
+}
+
+/// Validate a single path in an environment setting without requiring Unicode.
+pub fn parse_environment_path(
+    name: &'static str,
+    value: &std::ffi::OsStr,
+) -> Result<std::path::PathBuf, InvalidEnvironmentVariable> {
+    if value.is_empty() {
         return Err(InvalidEnvironmentVariable {
             name: name.to_string(),
-            value: value.to_string_lossy().to_string(),
-            err: "expected a valid UTF-8 string".to_string(),
+            value: String::new(),
+            err: "expected a non-empty path".to_string(),
         });
-    };
-
-    let Some(value) = str_to_bool(value) else {
-        return Err(InvalidEnvironmentVariable {
-            name: name.to_string(),
-            value: value.to_string(),
-            err: "expected a boolish value".to_string(),
-        });
-    };
-
-    Ok(Some(value))
+    }
+    Ok(value.into())
 }

@@ -879,9 +879,6 @@ impl EnvFlag {
 }
 
 /// Options loaded from environment variables.
-///
-/// This is currently a subset of all respected environment variables, most are parsed via Clap at
-/// the CLI level, however there are limited semantics in that context.
 #[derive(Debug, Clone)]
 pub struct EnvironmentOptions {
     pub indexes: IndexOptions,
@@ -913,7 +910,6 @@ pub struct EnvironmentOptions {
     pub frozen: EnvFlag,
     pub locked: EnvFlag,
     pub offline: EnvFlag,
-    pub no_cache: EnvFlag,
     pub no_sync: EnvFlag,
     pub managed_python: EnvFlag,
     pub no_managed_python: EnvFlag,
@@ -1073,7 +1069,6 @@ impl EnvironmentOptions {
             frozen: EnvFlag::new(EnvVars::UV_FROZEN)?,
             locked: EnvFlag::new(EnvVars::UV_LOCKED)?,
             offline: EnvFlag::new(EnvVars::UV_OFFLINE)?,
-            no_cache: EnvFlag::new(EnvVars::UV_NO_CACHE)?,
             no_sync: EnvFlag::new(EnvVars::UV_NO_SYNC)?,
             managed_python: EnvFlag::new(EnvVars::UV_MANAGED_PYTHON)?,
             no_managed_python: EnvFlag::new(EnvVars::UV_NO_MANAGED_PYTHON)?,

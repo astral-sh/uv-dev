@@ -1,3 +1,7 @@
+#[cfg(unix)]
+use std::ffi::OsStr;
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
 use std::process::Command;
 
 use assert_cmd::assert::OutputAssertExt;
@@ -4264,9 +4268,7 @@ fn preview_features() {
         @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: invalid value '' for '--preview-features <PREVIEW_FEATURES>': preview feature name cannot be empty
-
-    For more information, try '--help'.
+    error: Failed to parse environment variable `UV_PREVIEW_FEATURES` with invalid value ``: preview feature name cannot be empty
     "
     );
 }
@@ -5016,16 +5018,44 @@ fn offline_env_false_overrides_config() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `uv lock` shares resolver settings with `uv sync` but never installs packages.
+/// `uv lock` shares resolver settings with `uv sync`, but never installs bytecode.
 #[test]
 fn lock_ignores_compile_bytecode() {
     let context = uv_test::test_context_with_versions!(&[]);
-    context
-        .lock()
-        .arg("--show-settings")
-        .env(EnvVars::UV_COMPILE_BYTECODE, "invalid")
-        .assert()
-        .success();
+    let mut command = add_shared_args(context.lock());
+    command.arg("--show-settings");
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command.env(EnvVars::UV_COMPILE_BYTECODE, "invalid")
+        )
+    );
+}
+
+/// A space-separated `UV_ENV_FILE` can contain paths that are not valid UTF-8.
+#[cfg(unix)]
+#[test]
+fn tool_run_non_unicode_env_files() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let cli = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.tool_run())
+            .args(["--show-settings", "--env-file", ".file", "--env-file"])
+            .arg(OsStr::from_bytes(b".file-\xff"))
+            .arg("foo")
+    );
+    assert!(cli.starts_with("exit_code: 0 (success)"));
+    assert_eq!(
+        cli,
+        capture_uv_snapshot!(
+            context.filters(),
+            add_shared_args(context.tool_run())
+                .args(["--show-settings", "foo"])
+                .env(EnvVars::UV_ENV_FILE, OsStr::from_bytes(b".file .file-\xff"))
+        )
+    );
 }
 
 #[test]
