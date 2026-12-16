@@ -1,0 +1,67 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 8525,
+        "title": "Python download retrying",
+        "url": "https://github.com/astral-sh/uv/issues/8525",
+        "state": "closed",
+        "reason": "The original report describes a managed Python archive that ends mid-download with an extraction EOF and asks uv to continue from the interruption as wget does. The closing change added full-download retries."
+      },
+      {
+        "kind": "pull_request",
+        "number": 9274,
+        "title": "Add retries for Python downloads",
+        "url": "https://github.com/astral-sh/uv/pull/9274",
+        "state": "merged",
+        "reason": "Closed astral-sh/uv#8525 and shipped in uv 0.5.4. Its retry loop calls the whole download-and-extract operation again, so each attempt starts at byte zero."
+      },
+      {
+        "kind": "issue",
+        "number": 9747,
+        "title": "Downloading python from behind corporate proxy fails to download in `uv` but works with `wget` and `rye`",
+        "url": "https://github.com/astral-sh/uv/issues/9747",
+        "state": "closed",
+        "reason": "Reports a corporate-proxy interruption during streamed Python extraction and successful downloads with other tools. This report led to recognizing tar EOF as retryable."
+      },
+      {
+        "kind": "pull_request",
+        "number": 9753,
+        "title": "Retry on tar extraction errors",
+        "url": "https://github.com/astral-sh/uv/pull/9753",
+        "state": "merged",
+        "reason": "Closed astral-sh/uv#9747 and shipped in uv 0.5.8. It lets a tar extraction error with an underlying unexpected EOF trigger another full attempt."
+      },
+      {
+        "kind": "issue",
+        "number": 12149,
+        "title": "Cannot install python behind company proxy",
+        "url": "https://github.com/astral-sh/uv/issues/12149",
+        "state": "open",
+        "reason": "Links astral-sh/uv#8525 and astral-sh/uv#9747 and reports that full retries still end in an extraction error behind a company proxy. The original reporter later reported success after upgrading, and the discussion does not establish that Range was needed."
+      },
+      {
+        "kind": "issue",
+        "number": 16934,
+        "title": "Support resumable downloads",
+        "url": "https://github.com/astral-sh/uv/issues/16934",
+        "state": "closed",
+        "reason": "Tracks HTTP Range resumption and includes a similar report of a corporate proxy cutting off downloads around 25 MB that curl could resume. That example involves package wheels, and the closing implementation covers wheel downloads."
+      },
+      {
+        "kind": "pull_request",
+        "number": 21570,
+        "title": "Retry failed partial downloads with HTTP Range header when supported",
+        "url": "https://github.com/astral-sh/uv/pull/21570",
+        "state": "merged",
+        "reason": "Closed astral-sh/uv#16934 by implementing Range resumption in the wheel download fallback. Its Python-side change adapted the download catalog callback signature. The interpreter archive path in uv 0.13.15 still issues a fresh GET."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged pull requests in astral-sh/uv with authenticated gh. Literal searches covered `uv python install`, `Failed to extract archive`, `Invalid tar file`, `unexpected end of file`, the exact interpreter request, uv 0.13.15, release 20261211, and Palo Alto/GlobalProtect. Conceptual searches covered interrupted and resumable downloads, HTTP Range, mid-stream retries, timeouts, and managed Python behind a proxy. Followed closing and supersession references and checked the uv 0.13.15 source for interpreter and wheel behavior. Ruled out astral-sh/uv#21349, which concerns wheel metadata reads during resolution, and astral-sh/uv#23576, which concerns error details after a wheel resume request has already been sent."
+  },
+  "type": "duplicate",
+  "type_reason": "astral-sh/uv#8525 reports the same managed Python extraction EOF after an interrupted transfer and explicitly asks uv to continue the download. Its closing change, astral-sh/uv#9274, added full-download retries. uv 0.13.15 still starts a fresh GET for interpreter archives, while the later Range implementation in astral-sh/uv#21570 covers wheels. The requested interpreter resume behavior remains outstanding.",
+  "summary": "astral-sh/uv#8525 is the closest match for resuming an interrupted managed Python download. astral-sh/uv#9274 and astral-sh/uv#9753 added whole-download retries. astral-sh/uv#21570 added HTTP Range resumption for wheels.",
+  "draft_response": "Your `curl -C -` result shows that resuming the archive transfer works on your connection. uv 0.13.15 starts managed Python downloads from byte zero on each retry. The HTTP Range support in astral-sh/uv#21570 applies to wheels.\n\nPlease add the consistent cutoff and the successful `curl -C -` result to astral-sh/uv#8525, which tracks resuming interrupted Python downloads. The cause of the initial stall is still unknown."
+}
