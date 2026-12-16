@@ -42,8 +42,9 @@ with warnings.catch_warnings():
         except AttributeError:
             invalidation_mode = None  # guard against implementation details
 
-    # We can visit every Python file in the environment, so let `compileall` skip
-    # up-to-date timestamp-based bytecode.
+    # `pip` uses `force=True` when compiling just the files it installed. We can visit
+    # the entire environment, so let `compileall` skip up-to-date bytecode when using
+    # timestamp invalidation.
     force = False
     if invalidation_mode != py_compile.PycInvalidationMode.TIMESTAMP:
         # A matching mtime can make `compileall` reuse a timestamp-based `.pyc` even when
