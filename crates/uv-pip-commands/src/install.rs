@@ -513,8 +513,9 @@ pub async fn pip_install(
             pylock_groups.with_defaults(DefaultGroups::from_groups(lock.default_groups.clone()));
         let groups = groups
             .group_names(lock.dependency_groups.iter())
-            // PEP 751 allows synthetic defaults outside `dependency-groups`. Check
-            // `default-groups` too so we include any that are enabled.
+            // PEP 751 allows synthetic defaults that users can't select by name. They can
+            // be missing from `dependency-groups`, so also include enabled groups from
+            // `default-groups`.
             .chain(
                 lock.default_groups
                     .iter()
