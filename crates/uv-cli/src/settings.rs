@@ -1,6 +1,6 @@
 //! Resolve command settings from CLI arguments, environment variables, and configuration files.
 
-use std::env::{VarError, current_dir};
+use std::env::VarError;
 use std::ffi::OsString;
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -4998,11 +4998,11 @@ impl PublishSettings {
                 .combine(keyring_provider)
                 .unwrap_or_default(),
             // `--check-url` and `UV_PUBLISH_CHECK_URL` are parsed before `--directory` takes
-            // effect. Resolve local paths in the selected directory before falling back to
-            // the configured check URL.
+            // effect. Parse local paths again in the new working directory so Windows can
+            // resolve drive-relative paths like `C:simple` too.
             check_url: args
                 .check_url
-                .map(|url| url.relative_to(&current_dir()?))
+                .map(|url| url.resolve_path(None))
                 .transpose()?
                 .combine(check_url),
             index: args.index,
