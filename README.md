@@ -12,7 +12,13 @@ An absolute `UV_PROJECT_ENVIRONMENT` with a directory symlink followed by `..` c
 
 Confirmed a path interpretation discrepancy between creation with `uv venv` and direct CPython startup. The report gives the path layout and Python invocation but leaves the uv command, platform, and versions unspecified. It gives no last known-good version. No regression or duplicate has been established.
 
-The report proposes matching CPython's lexical path interpretation or resolving the path before uv launches Python. Maintainer feedback cautions against mirroring CPython's lexical handling. No fix has been chosen. Direct invocation through the filesystem-resolved absolute path reported the prefix of the environment uv created.
+Maintainer feedback cautions against mirroring CPython's lexical handling and tentatively favors resolving the ambiguity before uv creates or inspects the environment, as proposed in astral-sh/uv#23865. The implementation still needs work; the PR is open and in draft. Direct invocation through the filesystem-resolved absolute path reported the prefix of the environment uv created.
+
+## Proposed Fix
+
+On Unix, the draft compares the filesystem-resolved and lexically normalized paths before creating or inspecting a venv. It uses the filesystem destination if neither path has a venv and reuses the sole existing venv if only one does. If both paths reach distinct venvs, it stops before modifying either and asks the user to select an explicit path. It compares environment roots rather than executable targets because distinct venvs can share the same base Python.
+
+The draft adds tests for repeated `uv sync`, `uv run --no-sync` after creation, and rejection of `uv venv --clear` when both venvs exist. These are proposed behaviors, not additional reproduction results. The change would not affect Python launched directly through the original ambiguous path.
 
 ## Reproduction
 
@@ -59,6 +65,7 @@ With both venvs present, direct startup through the original spelling also repor
 
 ## Related
 
+- astral-sh/uv#23865 (open draft pull request) proposes a fix for this issue by resolving ambiguous environment paths before uv creates a venv or invokes Python.
 - astral-sh/uv#11048 (closed issue) concerns `UV_PROJECT_ENVIRONMENT`, symlink-sensitive interpreter discovery, and console-script shebangs written with the resolved interpreter path.
 - astral-sh/uv#11083 (merged pull request) fixed astral-sh/uv#11048 by preserving the environment root and executable path before querying Python. Its coverage uses a symlink alias without parent traversal.
 - astral-sh/uv#3012 (closed issue) concerns `uv venv --python ../cpython/python` losing a leading `..` during uv's normalization of a relative interpreter argument.
