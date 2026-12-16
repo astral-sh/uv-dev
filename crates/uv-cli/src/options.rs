@@ -11,6 +11,7 @@ use uv_configuration::{
 use uv_distribution_types::{ConfigSettings, Index, PackageConfigSettings, Requirement};
 use uv_normalize::PackageName;
 use uv_settings::{Combine, EnvFlag, IndexOptions, PipOptions, ResolverInstallerOptions};
+use uv_static::{EnvVars, parse_boolish_environment_variable};
 use uv_warnings::owo_colors::OwoColorize;
 
 use crate::{
@@ -53,6 +54,26 @@ pub(crate) fn flag(yes: bool, no: bool, name: &str) -> anyhow::Result<Option<boo
             )));
         }
     }
+}
+
+/// Read an environment boolean only when the CLI did not select a value.
+pub(crate) fn env_flag(cli: Option<bool>, variable: &'static str) -> anyhow::Result<Option<bool>> {
+    if cli.is_some() {
+        Ok(None)
+    } else {
+        Ok(parse_boolish_environment_variable(variable)?)
+    }
+}
+
+/// Resolve a whole CLI flag pair before consulting its environment fallback.
+pub(crate) fn flag_with_env(
+    yes: bool,
+    no: bool,
+    name: &str,
+    variable: &'static str,
+) -> anyhow::Result<Option<bool>> {
+    let cli = flag(yes, no, name)?;
+    Ok(cli.or(env_flag(cli, variable)?))
 }
 
 /// The source of a boolean flag value.
@@ -404,7 +425,12 @@ impl IntoPipOptions for InstallerArgs {
             exclude_newer,
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
             link_mode,
-            compile_bytecode: flag(compile_bytecode, no_compile_bytecode, "compile-bytecode")?,
+            compile_bytecode: flag_with_env(
+                compile_bytecode,
+                no_compile_bytecode,
+                "compile-bytecode",
+                EnvVars::UV_COMPILE_BYTECODE,
+            )?,
             no_sources: if no_sources { Some(true) } else { None },
             no_sources_package: if no_sources_package.is_empty() {
                 None
@@ -507,7 +533,12 @@ impl IntoPipOptions for ResolverInstallerArgs {
             exclude_newer,
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
             link_mode,
-            compile_bytecode: flag(compile_bytecode, no_compile_bytecode, "compile-bytecode")?,
+            compile_bytecode: flag_with_env(
+                compile_bytecode,
+                no_compile_bytecode,
+                "compile-bytecode",
+                EnvVars::UV_COMPILE_BYTECODE,
+            )?,
             no_sources: if no_sources { Some(true) } else { None },
             no_sources_package: if no_sources_package.is_empty() {
                 None
@@ -653,8 +684,22 @@ pub(crate) fn upgrade_options(
     Ok((packages, exclude, options))
 }
 
-/// Construct the [`ResolverInstallerOptions`] from the [`ResolverInstallerArgs`] and [`BuildOptionsArgs`].
+/// Installer commands also read `UV_COMPILE_BYTECODE`. Resolver-only commands ignore it.
 pub(crate) fn resolver_installer_options(
+    args: ResolverInstallerArgs,
+    build: BuildOptionsArgs,
+    configured_indexes: &[Index],
+) -> anyhow::Result<ResolverInstallerOptions> {
+    let mut options = resolver_installer_cli_options(args, build, configured_indexes)?;
+    if options.compile_bytecode.is_none() {
+        options.compile_bytecode =
+            parse_boolish_environment_variable(EnvVars::UV_COMPILE_BYTECODE)?;
+    }
+    Ok(options)
+}
+
+/// Construct the [`ResolverInstallerOptions`] from the [`ResolverInstallerArgs`] and [`BuildOptionsArgs`].
+pub(crate) fn resolver_installer_cli_options(
     resolver_installer_args: ResolverInstallerArgs,
     build_args: BuildOptionsArgs,
     configured_indexes: &[Index],
