@@ -128,7 +128,10 @@ pub async fn sync_from_lock(
                 )
                 .await?
             } else {
-                LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone())
+                LoweredExtraBuildDependencies::from_non_lowered(
+                    extra_build_dependencies.clone(),
+                    &sources,
+                )
             }
         }
         InstallTarget::Script { script, .. } => {

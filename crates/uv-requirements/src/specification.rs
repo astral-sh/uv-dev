@@ -37,8 +37,8 @@ use tracing::instrument;
 use uv_cache_key::CanonicalUrl;
 use uv_client::BaseClientBuilder;
 use uv_configuration::{
-    DependencyGroups, ExcludeDependency, NoBinary, NoBuild, Override, PackageOverride,
-    RequirementsInput,
+    DependencyGroups, ExcludeDependency, GitLfsSetting, NoBinary, NoBuild, Override,
+    PackageOverride, RequirementsInput,
 };
 use uv_distribution_types::{Index, Requirement};
 use uv_distribution_types::{
@@ -683,6 +683,33 @@ impl RequirementsSpecification {
         }
 
         Ok(spec)
+    }
+
+    /// Apply the command's LFS mode to requested packages and the default to constraints.
+    #[must_use]
+    pub fn with_git_lfs(
+        mut self,
+        default: &GitLfsSetting,
+        requested: Option<&GitLfsSetting>,
+    ) -> Self {
+        let lfs = requested.unwrap_or(default);
+        for spec in self.requirements.iter_mut().chain(&mut self.overrides) {
+            lfs.apply_unresolved(&mut spec.requirement);
+        }
+        for spec in &mut self.constraints {
+            default.apply(&mut spec.requirement);
+        }
+        for entry in &mut self.override_dependencies {
+            match entry {
+                Override::Requirement(requirement) => default.apply(requirement),
+                Override::Package(package) => {
+                    for requirement in &mut package.dependencies {
+                        default.apply(requirement);
+                    }
+                }
+            }
+        }
+        self
     }
 
     /// Parse an individual package requirement.

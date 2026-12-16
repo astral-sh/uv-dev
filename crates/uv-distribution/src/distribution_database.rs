@@ -40,7 +40,7 @@ use uv_normalize::PackageName;
 use uv_pep440::Version;
 use uv_platform_tags::Tags;
 use uv_preview::PreviewFeature;
-use uv_pypi_types::{HashAlgorithm, HashDigest, HashDigests, PyProjectToml, ResolutionMetadata};
+use uv_pypi_types::{HashAlgorithm, HashDigest, HashDigests, PyProjectToml};
 use uv_python_types::PythonVariant;
 use uv_redacted::SafeUrl;
 use uv_threads::initialize_rayon_once;
@@ -137,11 +137,16 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
         &self,
         name: &PackageName,
         version: Option<&Version>,
-    ) -> Option<ResolutionMetadata> {
+    ) -> Option<Metadata> {
         if let Some(recorder) = &self.recorder {
             recorder.dependency_metadata(name);
         }
-        self.build_context.dependency_metadata().get(name, version)
+        self.build_context
+            .dependency_metadata()
+            .get(name, version)
+            .map(|metadata| {
+                Metadata::from_dependency_metadata(metadata, self.build_context.sources())
+            })
     }
 
     /// Set the build stack to use for the [`DistributionDatabase`].
@@ -252,14 +257,17 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
     ) -> Result<ArchiveMetadata, Error> {
         // If the metadata was provided by the user directly, prefer it.
         if let Some(metadata) = self.dependency_metadata(dist.name(), Some(dist.version())) {
-            return Ok(Metadata::from_dependency_metadata(metadata).into());
+            return Ok(metadata.into());
         }
 
         let metadata = dist
             .read_metadata()
             .map_err(|err| Error::ReadInstalled(Box::new(dist.clone()), err))?;
 
-        Ok(ArchiveMetadata::from_metadata23(metadata.clone()))
+        Ok(ArchiveMetadata::from_metadata23(
+            metadata.clone(),
+            self.build_context.sources(),
+        ))
     }
 
     /// Retrieve distribution metadata and any hashes requested for resolution.
@@ -707,9 +715,9 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             let metadata = if let Some(metadata) =
                 self.dependency_metadata(dist.name(), Some(dist.version()))
             {
-                Metadata::from_dependency_metadata(metadata)
+                metadata
             } else {
-                Metadata::from_metadata23(wheel.metadata()?)
+                Metadata::from_metadata23(wheel.metadata()?, self.build_context.sources())
             };
             let hashes = wheel.hashes;
             return Ok(ArchiveMetadata { metadata, hashes });
@@ -717,7 +725,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
 
         // If the metadata was provided by the user directly, prefer it.
         if let Some(metadata) = self.dependency_metadata(dist.name(), Some(dist.version())) {
-            return Ok(Metadata::from_dependency_metadata(metadata).into());
+            return Ok(metadata.into());
         }
 
         let result = self
@@ -735,7 +743,12 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             .await;
 
         match result {
-            Ok(metadata) => return Ok(ArchiveMetadata::from_metadata23(metadata)),
+            Ok(metadata) => {
+                return Ok(ArchiveMetadata::from_metadata23(
+                    metadata,
+                    self.build_context.sources(),
+                ));
+            }
             Err(err) if err.is_http_streaming_unsupported() => {
                 warn!(
                     "Streaming unsupported when fetching metadata for `{dist}`; downloading wheel directly ({err})"
@@ -750,7 +763,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
 
         let wheel = Box::pin(self.get_wheel(dist, hashes.expected, None)).await?;
         Ok(ArchiveMetadata {
-            metadata: Metadata::from_metadata23(wheel.metadata()?),
+            metadata: Metadata::from_metadata23(wheel.metadata()?, self.build_context.sources()),
             hashes: wheel.hashes,
         })
     }
@@ -771,7 +784,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
                 // commits.
                 self.builder.resolve_revision(source, &self.client).await?;
 
-                return Ok(Metadata::from_dependency_metadata(metadata).into());
+                return Ok(metadata.into());
             }
         }
 

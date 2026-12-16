@@ -1641,7 +1641,7 @@ pub async fn resolve_environment(
 
     // Lower the extra build dependencies, if any.
     let extra_build_requires =
-        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone())
+        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone(), sources)
             .into_inner();
 
     // Create a build dispatch.
@@ -1792,7 +1792,7 @@ pub async fn sync_environment(
 
     // Lower the extra build dependencies, if any.
     let extra_build_requires =
-        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone())
+        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone(), &sources)
             .into_inner();
 
     // Create a build dispatch.
@@ -1951,6 +1951,7 @@ pub async fn update_environment(
             &override_dependencies,
             &excludes,
             dependency_metadata,
+            &sources.git_lfs,
             DependencyMode::Transitive,
             InstallationStrategy::Permissive,
             &marker_env,

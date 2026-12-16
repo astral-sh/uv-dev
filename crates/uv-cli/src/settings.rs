@@ -24,8 +24,8 @@ use uv_configuration::{
     InstallOptions, KeyringProviderType, MetadataOutputVersion, Modifications, NoBinary, NoBuild,
     NoSources, Override, PackageOverride, PipCompileFormat, Prerelease, ProjectBuildBackend,
     ProxyUrl, PythonUpgrade, PythonUpgradeSource, Reinstall, RequiredVersion, RequirementsInput,
-    ResolutionMode, TargetTriple, ToolRunCommand, TrustedHost, TrustedPublishing, Upgrade,
-    VersionControlSystem,
+    ResolutionMode, SourceSettings, TargetTriple, ToolRunCommand, TrustedHost, TrustedPublishing,
+    Upgrade, VersionControlSystem,
 };
 use uv_distribution_types::{
     ConfigSettings, DependencyMetadata, ExcludeNewerOverride, ExtraBuildVariables, Index,
@@ -984,11 +984,12 @@ impl ToolRunSettings {
             filesystem,
             environment,
         )?;
-        let mut settings = ResolverInstallerSettings::try_from(options.clone())?;
+        let mut settings =
+            ResolverInstallerSettings::from_options(options.clone(), environment.lfs.clone())?;
         if torch_backend.is_some() {
             settings.resolver.torch_backend = torch_backend;
         }
-        let lfs = GitLfsSetting::new(lfs.then_some(true), environment.lfs);
+        let lfs = environment.lfs.with_cli(lfs);
 
         // Resolve flags from CLI and environment variables.
         let isolated = isolated || environment.isolated.is_enabled()?;
@@ -1099,11 +1100,12 @@ impl ToolInstallSettings {
             filesystem,
             environment,
         )?;
-        let mut settings = ResolverInstallerSettings::try_from(options.clone())?;
+        let mut settings =
+            ResolverInstallerSettings::from_options(options.clone(), environment.lfs.clone())?;
         if torch_backend.is_some() {
             settings.resolver.torch_backend = torch_backend;
         }
-        let lfs = GitLfsSetting::new(lfs.then_some(true), environment.lfs);
+        let lfs = environment.lfs.with_cli(lfs);
 
         Ok(Self {
             package,
@@ -2333,7 +2335,7 @@ impl AddSettings {
             .map_or_default(|fs| fs.install_mirrors.clone());
 
         let bounds = bounds.or(filesystem.as_ref().and_then(|fs| fs.add.add_bounds));
-        let lfs = GitLfsSetting::new(lfs.then_some(true), environment.lfs);
+        let lfs = environment.lfs.with_cli(lfs);
 
         // Resolve flags from CLI and environment variables.
         let (locked, frozen) =
@@ -3223,7 +3225,10 @@ impl AuditSettings {
     }
 }
 
-fn workspace_overrides(filesystem: Option<&FilesystemOptions>) -> Vec<Override<Requirement>> {
+fn workspace_overrides(
+    filesystem: Option<&FilesystemOptions>,
+    git_lfs: &GitLfsSetting,
+) -> Vec<Override<Requirement>> {
     let mut overrides = Vec::new();
     for dependency in filesystem
         .and_then(|configuration| configuration.override_dependencies.as_ref())
@@ -3232,11 +3237,13 @@ fn workspace_overrides(filesystem: Option<&FilesystemOptions>) -> Vec<Override<R
     {
         match dependency {
             OverrideDependency::Requirement(requirement) => {
-                overrides.push(Override::Requirement(Requirement::from(
-                    requirement
-                        .clone()
-                        .with_origin(RequirementOrigin::Workspace),
-                )));
+                overrides.push(Override::Requirement(
+                    git_lfs.direct_requirement(
+                        requirement
+                            .clone()
+                            .with_origin(RequirementOrigin::Workspace),
+                    ),
+                ));
             }
             OverrideDependency::Package(package) => {
                 overrides.push(Override::Package(PackageOverride {
@@ -3246,7 +3253,9 @@ fn workspace_overrides(filesystem: Option<&FilesystemOptions>) -> Vec<Override<R
                         .iter()
                         .cloned()
                         .map(|requirement| {
-                            Requirement::from(requirement.with_origin(RequirementOrigin::Workspace))
+                            git_lfs.direct_requirement(
+                                requirement.with_origin(RequirementOrigin::Workspace),
+                            )
                         })
                         .collect(),
                 }));
@@ -3364,14 +3373,16 @@ impl PipCompileSettings {
                 .unwrap_or_default()
                 .into_iter()
                 .map(|requirement| {
-                    Requirement::from(requirement.with_origin(RequirementOrigin::Workspace))
+                    environment
+                        .lfs
+                        .direct_requirement(requirement.with_origin(RequirementOrigin::Workspace))
                 })
                 .collect()
         } else {
             Vec::new()
         };
 
-        let overrides_from_workspace = workspace_overrides(filesystem.as_ref());
+        let overrides_from_workspace = workspace_overrides(filesystem.as_ref(), &environment.lfs);
 
         let excludes_from_workspace = if let Some(configuration) = &filesystem {
             configuration
@@ -3391,7 +3402,7 @@ impl PipCompileSettings {
                 .map(|requirement| {
                     let (requirement, hashes) = requirement.into_parts();
                     NameRequirementSpecification {
-                        requirement: Requirement::from(
+                        requirement: environment.lfs.direct_requirement(
                             requirement.with_origin(RequirementOrigin::Workspace),
                         ),
                         hashes,
@@ -3696,14 +3707,16 @@ impl PipInstallSettings {
                 .unwrap_or_default()
                 .into_iter()
                 .map(|requirement| {
-                    Requirement::from(requirement.with_origin(RequirementOrigin::Workspace))
+                    environment
+                        .lfs
+                        .direct_requirement(requirement.with_origin(RequirementOrigin::Workspace))
                 })
                 .collect()
         } else {
             Vec::new()
         };
 
-        let overrides_from_workspace = workspace_overrides(filesystem.as_ref());
+        let overrides_from_workspace = workspace_overrides(filesystem.as_ref(), &environment.lfs);
 
         let excludes_from_workspace = if let Some(configuration) = &filesystem {
             configuration
@@ -3723,7 +3736,7 @@ impl PipInstallSettings {
                 .map(|requirement| {
                     let (requirement, hashes) = requirement.into_parts();
                     NameRequirementSpecification {
-                        requirement: Requirement::from(
+                        requirement: environment.lfs.direct_requirement(
                             requirement.with_origin(RequirementOrigin::Workspace),
                         ),
                         hashes,
@@ -4176,7 +4189,7 @@ impl BuildSettings {
                 .map(|requirement| {
                     let (requirement, hashes) = requirement.into_parts();
                     NameRequirementSpecification {
-                        requirement: Requirement::from(
+                        requirement: environment.lfs.direct_requirement(
                             requirement.with_origin(RequirementOrigin::Workspace),
                         ),
                         hashes,
@@ -4399,7 +4412,7 @@ fn combine_resolver_installer_settings(
     environment: &EnvironmentOptions,
 ) -> Result<ResolverInstallerSettings> {
     let options = combine_resolver_installer_options(args, filesystem, environment)?;
-    let base = ResolverInstallerSettings::try_from(options)?;
+    let base = ResolverInstallerSettings::from_options(options, environment.lfs.clone())?;
     Ok(ResolverInstallerSettings {
         resolver: ResolverSettings {
             cuda_driver_version: environment.cuda_driver_version.value()?,
@@ -4512,7 +4525,7 @@ pub struct PipSettings {
     pub annotation_style: AnnotationStyle,
     pub link_mode: LinkMode,
     pub compile_bytecode: bool,
-    pub sources: NoSources,
+    pub sources: SourceSettings,
     pub hash_checking: Option<HashCheckingMode>,
     pub upgrade: Upgrade,
     pub reinstall: Reinstall,
@@ -4850,12 +4863,15 @@ impl PipSettings {
                 .compile_bytecode
                 .combine(compile_bytecode)
                 .unwrap_or_default(),
-            sources: NoSources::from_args(
-                args.no_sources.combine(no_sources),
-                args_no_sources_package
-                    .combine(no_sources_package)
-                    .unwrap_or_default(),
-            ),
+            sources: SourceSettings {
+                no_sources: NoSources::from_args(
+                    args.no_sources.combine(no_sources),
+                    args_no_sources_package
+                        .combine(no_sources_package)
+                        .unwrap_or_default(),
+                ),
+                git_lfs: environment.lfs.clone(),
+            },
             strict: args.strict.combine(strict).unwrap_or_default(),
             upgrade: Upgrade::from_args(
                 args.upgrade,
