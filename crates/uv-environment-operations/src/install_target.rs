@@ -691,9 +691,11 @@ impl<'lock> InstallTarget<'lock> {
         }
 
         match self {
-            Self::Lockfile {
-                lock, selection, ..
-            } => {
+            Self::Project { lock, .. }
+            | Self::Projects { lock, .. }
+            | Self::Workspace { lock, .. }
+            | Self::NonProjectWorkspace { lock, .. }
+            | Self::Lockfile { lock, .. } => {
                 // Only a single selected project inherits groups from the workspace root.
                 let workspace_root = self
                     .selected_project()
@@ -710,6 +712,8 @@ impl<'lock> InstallTarget<'lock> {
                             .keys()
                             .chain(package.resolved_dependency_groups().keys())
                     })
+                    // Non-project root groups belong to the lockfile manifest. Under
+                    // `--frozen`, the groups in `pyproject.toml` can differ from this set.
                     .chain(lock.dependency_groups().keys())
                     .collect::<FxHashSet<_>>();
                 for (flag, group) in groups.explicit_names_with_flags() {
@@ -720,75 +724,10 @@ impl<'lock> InstallTarget<'lock> {
                             group.as_str(),
                             known_groups.iter().map(|name| name.as_str()),
                         );
-                        return match selection {
-                            PackageSelection::Projects([_]) => {
-                                Err(EnvironmentError::MissingGroupProject(group.clone(), hint))
-                            }
-                            PackageSelection::Projects(_)
-                            | PackageSelection::Workspace
-                            | PackageSelection::NonProjectWorkspace => {
-                                Err(EnvironmentError::MissingGroupProjects(group.clone(), hint))
-                            }
-                        };
-                    }
-                }
-            }
-            Self::Project {
-                lock, workspace, ..
-            }
-            | Self::Projects {
-                lock, workspace, ..
-            }
-            | Self::Workspace {
-                lock, workspace, ..
-            }
-            | Self::NonProjectWorkspace { lock, workspace } => {
-                // Validate inherited root groups even when `--no-group` excludes them from
-                // installation and therefore omits the root from the selected group roots.
-                let workspace_root = matches!(self, Self::Project { .. })
-                    .then(|| lock.root())
-                    .flatten()
-                    .map(Package::name);
-                let roots = self.roots().chain(workspace_root).collect::<FxHashSet<_>>();
-                let member_groups = lock
-                    .packages()
-                    .iter()
-                    .filter(|package| roots.contains(package.name()))
-                    .flat_map(|package| {
-                        // Reject groups added to the workspace after the lock was written.
-                        package
-                            .dependency_groups()
-                            .keys()
-                            .chain(package.resolved_dependency_groups().keys())
-                    })
-                    .collect::<FxHashSet<_>>();
-
-                // Groups defined directly on a non-project workspace root are not members.
-                let workspace_groups = workspace
-                    .is_non_project()
-                    .then(|| workspace.workspace_dependency_groups().ok())
-                    .flatten()
-                    .unwrap_or_default();
-
-                for (flag, group) in groups.explicit_names_with_flags() {
-                    if !member_groups.contains(group) && !workspace_groups.contains_key(group) {
-                        // Only suggest groups with a recorded resolution. Under `--frozen` the
-                        // workspace manifest can include groups added since the last lock.
-                        let hint = uv_errors::NameHint::new(
-                            "groups",
-                            flag,
-                            group.as_str(),
-                            member_groups
-                                .iter()
-                                .copied()
-                                .chain(lock.dependency_groups().keys())
-                                .map(GroupName::as_str),
-                        );
-                        return match self {
-                            Self::Project { .. } => {
-                                Err(EnvironmentError::MissingGroupProject(group.clone(), hint))
-                            }
-                            _ => Err(EnvironmentError::MissingGroupProjects(group.clone(), hint)),
+                        return if self.selected_project().is_some() {
+                            Err(EnvironmentError::MissingGroupProject(group.clone(), hint))
+                        } else {
+                            Err(EnvironmentError::MissingGroupProjects(group.clone(), hint))
                         };
                     }
                 }

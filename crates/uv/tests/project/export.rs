@@ -3007,6 +3007,14 @@ fn virtual_dependency_group() -> Result<()> {
     - foo
     ");
 
+    // A suggested group is usable even after it has been removed from the manifest.
+    uv_snapshot!(context.filters(), context.export()
+        .args(["--frozen", "--only-group", "bar", "--no-hashes", "--no-header"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    iniconfig==2.0.0
+    ");
+
     Ok(())
 }
 
