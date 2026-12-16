@@ -338,7 +338,7 @@ impl Error {
             | Self::MissingExpectedHashes { .. }
             | Self::HashesNotSupportedSourceTree(_)
             | Self::HashesNotSupportedGit(_) => true,
-            Self::Extract(_, error) => !uv_extract::is_transport_error(error),
+            Self::Extract(_, error) => error.is_user_failure(),
             Self::Build(error) => error.is_user_failure(),
             Self::InstallWheelError(error) => error.is_user_failure(),
             Self::Git(error) => error.is_user_failure(),

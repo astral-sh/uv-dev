@@ -269,6 +269,7 @@ async fn unzip_inner<R: tokio::io::AsyncRead + Unpin>(
                 .write(true)
                 .create_new(true)
                 .open(&path)
+                .map_err(|error| Error::zip_create(error, &path, relpath.as_path()))
             {
                 Ok(file) => {
                     // Write the file to disk.
@@ -307,7 +308,7 @@ async fn unzip_inner<R: tokio::io::AsyncRead + Unpin>(
                         (bytes_read, None)
                     }
                 }
-                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(Error::Io(err)) if err.kind() == std::io::ErrorKind::AlreadyExists => {
                     debug!(
                         "Found duplicate local file header for: {}",
                         relpath.as_path().display()
@@ -336,7 +337,7 @@ async fn unzip_inner<R: tokio::io::AsyncRead + Unpin>(
                     let digest = hash_contents.then(|| blake3::hash(&expected_contents));
                     (bytes_read as u64, digest)
                 }
-                Err(err) => return Err(Error::Io(err)),
+                Err(err) => return Err(err),
             };
 
             // Validate the uncompressed size.
@@ -837,7 +838,7 @@ fn tar_extract_policy() -> ExtractPolicy {
 async fn untar_in_tokio_tar(
     mut archive: tokio_tar::Archive<&'_ mut (dyn tokio::io::AsyncRead + Unpin)>,
     dst: &Path,
-) -> std::io::Result<Vec<UnhashedFile>> {
+) -> Result<Vec<UnhashedFile>, Error> {
     // Like `tokio-tar`, canonicalize the destination prior to unpacking.
     let dst = fs_err::tokio::canonicalize(dst).await?;
 
@@ -846,11 +847,11 @@ async fn untar_in_tokio_tar(
 
     let mut files = Vec::new();
 
-    let mut entries = archive.entries()?;
+    let mut entries = archive.entries().map_err(Error::io_or_tar)?;
     let mut pinned = Pin::new(&mut entries);
     while let Some(entry) = pinned.next().await {
         // Unpack the file into the destination directory.
-        let mut file = entry?;
+        let mut file = entry.map_err(Error::io_or_tar)?;
 
         // On Windows, skip symlink entries, as they're not supported. pip recursively copies the
         // symlink target instead.
@@ -864,8 +865,24 @@ async fn untar_in_tokio_tar(
 
         let entry_type = file.header().entry_type();
 
-        // Unpack the file into the destination directory.
-        let unpacked_at = file.unpack_in_raw(&dst, &mut memo).await?;
+        let unpacked_at = match file.unpack_in_raw(&dst, &mut memo).await {
+            Ok(path) => path,
+            // A directory is an invalid hard-link target, but the OS can report
+            // the same permission error as for a protected regular file.
+            Err(error)
+                if entry_type.is_hard_link()
+                    && let Some(target) = file.link_name()?
+                    && (error.kind() == io::ErrorKind::NotFound
+                        || (error.kind() == io::ErrorKind::PermissionDenied
+                            && dst.join(&target).is_dir())) =>
+            {
+                return Err(Error::InvalidHardLinkTarget {
+                    path: file.path()?.into_owned(),
+                    target: target.into_owned(),
+                });
+            }
+            Err(error) => return Err(Error::io_or_tar(error)),
+        };
 
         // Collect file paths (excluding directories) that were unpacked successfully.
         if unpacked_at.is_some() && (entry_type.is_file() || entry_type.is_hard_link()) {
@@ -918,9 +935,7 @@ async fn untar_in<R: tokio::io::AsyncRead + Unpin>(
             .set_preserve_permissions(false)
             .set_allow_external_symlinks(false)
             .build();
-            untar_in_tokio_tar(archive, dst)
-                .await
-                .map_err(Error::io_or_tar)
+            untar_in_tokio_tar(archive, dst).await
         }
     }
 }
