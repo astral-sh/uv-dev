@@ -4098,17 +4098,17 @@ impl Lock {
         provides_extra: &[ExtraName],
         dependency_groups: BTreeMap<GroupName, Box<[Requirement]>>,
         source_requirements: &DependencySources<'_>,
-        modifiers: &DependencyModifiers,
+        versions: Option<&VersionChecker<'_, '_>>,
         package_requires_python: Option<&VersionSpecifiers>,
         package_version: Option<&Version>,
-        package: &Package,
+        package_index: PackageIndex,
         activated_extras: &mut FxHashMap<PackageId, BTreeMap<ExtraName, UniversalMarker>>,
         remotes: &mut Option<BTreeSet<UrlString>>,
         locals: &mut Option<BTreeSet<Box<Path>>>,
         root: &Path,
-        allow_missing_package_metadata: bool,
     ) -> Result<LockSatisfaction, LockError> {
-        let missing_metadata = allow_missing_package_metadata && !package.has_metadata();
+        let package = self.package(package_index);
+        let missing_metadata = versions.is_some() && !package.has_metadata();
         let indexes = requires_dist
             .iter()
             .chain(dependency_groups.values().flatten())
@@ -4122,21 +4122,24 @@ impl Lock {
 
         let normalizer = RequirementNormalizer::new(root, &self.requires_python);
 
-        // Dynamic metadata may contain flattened recursive extras.
-        let flattened = if package.is_dynamic() || missing_metadata {
-            let requirements = if missing_metadata {
-                Self::preprocess_requirements(
-                    &package.id.name,
-                    package_version,
-                    &requires_dist,
-                    DependencyContext::Production,
-                    modifiers,
-                )
-            } else {
-                FlatRequiresDist::from_requirements(requires_dist.clone(), &package.id.name)
-                    .into_iter()
-                    .collect()
-            };
+        let flattened = if let Some(versions) = versions.filter(|_| missing_metadata) {
+            if let Some(mismatch) =
+                versions.check_extra_constraints(package_index, package_version, &requires_dist)
+            {
+                return Ok(LockSatisfaction::Mismatch(mismatch));
+            }
+            let requirements = Self::preprocess_requirements(
+                &package.id.name,
+                package_version,
+                &requires_dist,
+                DependencyContext::Production,
+                versions.modifiers(),
+            );
+            Some(normalizer.requirements(requirements)?)
+        } else if package.is_dynamic() {
+            // Dynamic metadata may contain flattened recursive extras.
+            let requirements =
+                FlatRequiresDist::from_requirements(requires_dist.clone(), &package.id.name);
             Some(normalizer.requirements(requirements)?)
         } else {
             None
@@ -4193,7 +4196,7 @@ impl Lock {
                 ),
             ));
         }
-        if allow_missing_package_metadata {
+        if let Some(versions) = versions {
             let expected_requirements = expected_requirements.into_iter().collect();
             let flattened = flattened.map(|requirements| requirements.into_iter().collect());
             let expected_groups = expected_groups
@@ -4211,7 +4214,7 @@ impl Lock {
                 provides_extra,
                 &expected_groups,
                 source_requirements,
-                modifiers,
+                versions.modifiers(),
                 package_requires_python,
                 package_version,
                 package,
@@ -4845,30 +4848,37 @@ impl Lock {
         let mut validated_extras: FxHashMap<PackageIndex, BTreeMap<ExtraName, UniversalMarker>> =
             FxHashMap::default();
 
-        let modifiers = Overrides::from_entries(normalized_overrides.to_vec()).map(|overrides| {
-            DependencyModifiers::new(overrides, Excludes::from_entries(excludes.iter().cloned()))
-        });
         // Skip the version check if a package-scoped override uses an unsupported source, such as
         // a direct URL or a named index. Standard validation can still compare the package's
         // current requirements with those saved in the lockfile. Metadata-free validation
         // needs the overrides to check resolved dependencies, so return the error below.
-        if let Ok(modifiers) = &modifiers
-            && let Some(mismatch) = VersionChecker::check(
+        let versions = Overrides::from_entries(normalized_overrides.to_vec()).map(|overrides| {
+            VersionChecker::new(
                 self,
                 packages,
                 dependency_metadata,
                 Constraints::from_requirements(normalized_constraints.iter().cloned()),
-                modifiers,
+                DependencyModifiers::new(
+                    overrides,
+                    Excludes::from_entries(excludes.iter().cloned()),
+                ),
             )
+        });
+        if let Ok(versions) = &versions
+            && let Some(mismatch) = versions.check()
         {
             return Ok(LockSatisfaction::Mismatch(mismatch));
         }
 
-        let dependency_modifiers = if allow_missing_package_metadata {
-            modifiers.map_err(LockErrorKind::InvalidScopedOverride)?
+        let versions = if allow_missing_package_metadata {
+            Some(versions.map_err(LockErrorKind::InvalidScopedOverride)?)
         } else {
-            DependencyModifiers::default()
+            None
         };
+        let default_modifiers = DependencyModifiers::default();
+        let dependency_modifiers = versions
+            .as_ref()
+            .map_or(&default_modifiers, VersionChecker::modifiers);
         // Projectless workspace groups and scripts are root declarations, so apply only
         // global overrides and exclusions before using them for sources or validation.
         let root_requirements = dependency_modifiers
@@ -4884,7 +4894,7 @@ impl Lock {
                 normalized_constraints.clone(),
                 &root_requirements,
                 dependency_metadata,
-                &dependency_modifiers,
+                dependency_modifiers,
                 root,
                 tags,
                 markers,
@@ -5149,15 +5159,14 @@ impl Lock {
                             &metadata.provides_extra,
                             metadata.dependency_groups,
                             &dependency_sources,
-                            &dependency_modifiers,
+                            versions.as_ref(),
                             requires_python.as_ref(),
                             Some(version),
-                            package,
+                            package_index,
                             &mut activated_extras,
                             &mut remotes,
                             &mut locals,
                             root,
-                            allow_missing_package_metadata,
                         )? {
                             return Ok(LockSatisfaction::Mismatch(mismatch));
                         }
@@ -5218,15 +5227,14 @@ impl Lock {
                         &metadata.provides_extra,
                         metadata.dependency_groups,
                         &dependency_sources,
-                        &dependency_modifiers,
+                        versions.as_ref(),
                         metadata.requires_python.as_ref(),
                         Some(&metadata.version),
-                        package,
+                        package_index,
                         &mut activated_extras,
                         &mut remotes,
                         &mut locals,
                         root,
-                        allow_missing_package_metadata,
                     )? {
                         return Ok(LockSatisfaction::Mismatch(mismatch));
                     }
@@ -5285,15 +5293,14 @@ impl Lock {
                         &metadata.provides_extra,
                         metadata.dependency_groups,
                         &dependency_sources,
-                        &dependency_modifiers,
+                        versions.as_ref(),
                         requires_python.as_ref(),
                         None,
-                        package,
+                        package_index,
                         &mut activated_extras,
                         &mut remotes,
                         &mut locals,
                         root,
-                        allow_missing_package_metadata,
                     ) {
                         Ok(LockSatisfaction::Satisfied) => {
                             debug!("Static `requires-dist` for `{}` is up-to-date", package.id);
@@ -5351,15 +5358,14 @@ impl Lock {
                         &metadata.provides_extra,
                         metadata.dependency_groups,
                         &dependency_sources,
-                        &dependency_modifiers,
+                        versions.as_ref(),
                         metadata.requires_python.as_ref(),
                         Some(&metadata.version),
-                        package,
+                        package_index,
                         &mut activated_extras,
                         &mut remotes,
                         &mut locals,
                         root,
-                        allow_missing_package_metadata,
                     )? {
                         return Ok(LockSatisfaction::Mismatch(mismatch));
                     }
@@ -11452,13 +11458,14 @@ source = { registry = "https://example.org/simple?token=two" }
 "#,
         )?;
         let Some(LockSatisfactionError::ConflictingDependencySelections(conflict)) =
-            VersionChecker::check(
+            VersionChecker::new(
                 &lock,
                 &BTreeMap::new(),
                 &DependencyMetadata::default(),
                 Constraints::default(),
-                &DependencyModifiers::default(),
+                DependencyModifiers::default(),
             )
+            .check()
         else {
             return Err("expected conflicting selections".into());
         };
