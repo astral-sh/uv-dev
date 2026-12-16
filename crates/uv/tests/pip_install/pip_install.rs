@@ -670,36 +670,43 @@ fn reject_wheel_data_destination_shared_by_data_and_scripts() -> Result<()> {
     Ok(())
 }
 
-/// A directory symlink can occur below the scheme root, with new directories below it.
+/// Linking the wheel can create the target of a dangling directory symlink.
 #[cfg(unix)]
 #[test]
 fn reject_wheel_data_destination_through_symlink() -> Result<()> {
-    let context = uv_test::test_context!("3.12")
-        .with_filtered_python_names()
-        .with_filtered_virtualenv_bin();
-    let target = context.temp_dir.child("target");
-    target.child("real").create_dir_all()?;
-    symlink("real", target.join("alias"))?;
-    let (filename, wheel) = WheelBuilder::new(&"nested".parse()?, &"1.0.0".parse()?)
-        .files(&[
-            ("real/new/module.py", "root"),
-            ("nested-1.0.0.data/data/alias/new/module.py", "data"),
-        ])
-        .build();
-    fs::write(context.temp_dir.join(&filename), wheel)?;
+    allow_duplicates! {
+        for existing in [true, false] {
+            let context = uv_test::test_context!("3.12")
+                .with_filtered_python_names()
+                .with_filtered_virtualenv_bin();
+            let target = context.temp_dir.child("target");
+            target.create_dir_all()?;
+            if existing {
+                target.child("real").create_dir_all()?;
+            }
+            symlink("real", target.join("alias"))?;
+            let (filename, wheel) = WheelBuilder::new(&"nested".parse()?, &"1.0.0".parse()?)
+                .files(&[
+                    ("real/new/module.py", "root"),
+                    ("nested-1.0.0.data/data/alias/new/module.py", "data"),
+                ])
+                .build();
+            fs::write(context.temp_dir.join(&filename), wheel)?;
 
-    uv_snapshot!(context.filters(), context.pip_install().arg(&filename).arg("--target").arg(target.path()), @"
-    exit_code: 1 (failure)
-    ----- stderr -----
-    Using CPython 3.12.[X] interpreter at: .venv/[BIN]/[PYTHON]
-    Resolved 1 package in [TIME]
-    Prepared 1 package in [TIME]
-    error: Failed to install: nested-1.0.0-py3-none-any.whl (nested==1.0.0 (from file://[TEMP_DIR]/nested-1.0.0-py3-none-any.whl))
-      cause: The wheel is invalid: Wheel files `real/new/module.py` and `nested-1.0.0.data/data/alias/new/module.py` install to the same destination
-    ");
-    assert!(!target.child("real/new").try_exists()?);
-    assert!(!target.child("nested").try_exists()?);
-    Ok(())
+            uv_snapshot!(context.filters(), context.pip_install().arg(&filename).arg("--target").arg(target.path()), @"
+            exit_code: 1 (failure)
+            ----- stderr -----
+            Using CPython 3.12.[X] interpreter at: .venv/[BIN]/[PYTHON]
+            Resolved 1 package in [TIME]
+            Prepared 1 package in [TIME]
+            error: Failed to install: nested-1.0.0-py3-none-any.whl (nested==1.0.0 (from file://[TEMP_DIR]/nested-1.0.0-py3-none-any.whl))
+              cause: The wheel is invalid: Wheel files `real/new/module.py` and `nested-1.0.0.data/data/alias/new/module.py` install to the same destination
+            ");
+            assert!(!target.child("real/new").try_exists()?);
+            assert!(!target.child("nested").try_exists()?);
+        }
+        Ok::<(), anyhow::Error>(())
+    }
 }
 
 #[test]

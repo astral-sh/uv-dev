@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 
 use fs_err as fs;
 use rustc_hash::FxHashMap;
-use uv_fs::Simplified;
 
 use crate::{Error, FormatError};
 
@@ -33,29 +32,35 @@ impl Destinations {
     /// Resolve symlinks below the scheme root, even if the last directories do
     /// not exist yet. Files that share a parent reuse the same resolution.
     fn resolve_parent(&mut self, parent: &Path) -> io::Result<PathBuf> {
-        let mut ancestor = parent;
-        let resolved = loop {
-            if let Some(resolved) = self.parents.get(ancestor) {
-                if ancestor == parent {
-                    return Ok(resolved.clone());
-                }
+        if let Some(resolved) = self.parents.get(parent) {
+            return Ok(resolved.clone());
+        }
+        let mut ancestor = parent.to_owned();
+        let mut missing = Vec::new();
+        let mut resolved = loop {
+            if let Some(resolved) = self.parents.get(&ancestor) {
                 break resolved.clone();
             }
-            match fs::canonicalize(ancestor) {
-                Ok(path) => break path.simplified().to_path_buf(),
+            match fs::canonicalize(&ancestor) {
+                Ok(path) => break path,
+                // A dangling link can become live as soon as the wheel's root files
+                // are linked. Follow its target before appending the missing suffix.
+                Err(err) if err.kind() == io::ErrorKind::NotFound && ancestor.is_symlink() => {
+                    ancestor = ancestor.with_file_name(fs::read_link(&ancestor)?);
+                }
                 Err(err)
                     if matches!(
                         err.kind(),
                         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
                     ) =>
                 {
-                    ancestor = ancestor.parent().ok_or(err)?;
+                    missing.push(ancestor.file_name().ok_or(err)?.to_owned());
+                    ancestor.pop();
                 }
                 Err(err) => return Err(err),
             }
         };
-        let suffix = parent.strip_prefix(ancestor).map_err(io::Error::other)?;
-        let resolved = resolved.join(suffix);
+        resolved.extend(missing.into_iter().rev());
         #[cfg(any(windows, target_os = "macos"))]
         let resolved = self.key(&resolved)?;
         self.parents.insert(parent.to_path_buf(), resolved.clone());
