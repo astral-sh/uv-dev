@@ -418,7 +418,8 @@ fn run_pep723_script() -> Result<()> {
     Hello, world!
 
     ----- stderr -----
-    warning: No lockfile found for Python script (ignoring `UV_LOCKED=1`); run `uv lock --script` to generate a lockfile
+    warning: No lockfile found for Python script (ignoring `UV_LOCKED=1`)
+      hint: Run `uv lock --script` to generate a lockfile.
     ");
 
     // If the script can't be resolved, we should reference the script.
