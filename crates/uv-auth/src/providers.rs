@@ -236,6 +236,13 @@ impl AzureEndpointProvider {
     }
 }
 
+/// Whether a cloud endpoint is configured for request signing.
+pub fn has_cloud_endpoints() -> bool {
+    [&S3_ENDPOINT_URL, &GCS_ENDPOINT_URL, &AZURE_ENDPOINT_URL]
+        .into_iter()
+        .any(|endpoint| endpoint.as_ref().is_ok_and(Option::is_some))
+}
+
 /// Returns the configured endpoint [`SafeUrl`], if set and valid.
 fn endpoint_url(env_var: &str) -> Result<Option<SafeUrl>, ParseError> {
     let Some(endpoint_url) = std::env::var(env_var).ok() else {

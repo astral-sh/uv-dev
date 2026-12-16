@@ -497,22 +497,26 @@ impl<'a> BaseClientBuilder<'a> {
             );
         }
 
-        // Use the custom client if provided, otherwise create a new one
-        let (raw_client, raw_dangerous_client, certificate_source) = match &self.custom_client {
-            Some(client) => (client.clone(), client.clone(), CertificateSource::Unknown),
-            None => {
-                self.create_secure_and_insecure_clients(self.read_timeout, self.connect_timeout)?
-            }
+        let (raw, certificate_source) = match &self.custom_client {
+            Some(client) => (
+                RawClients {
+                    secure: client.clone(),
+                    insecure: client.clone(),
+                    credentials: client.clone(),
+                },
+                CertificateSource::Unknown,
+            ),
+            None => self.create_clients(self.read_timeout, self.connect_timeout)?,
         };
 
         // Wrap in any relevant middleware and handle connectivity.
         let client = RedirectClientWithMiddleware {
-            client: self.apply_middleware(raw_client.clone(), &raw_client),
+            client: self.apply_middleware(raw.secure.clone(), &raw.credentials),
             redirect_policy: self.redirect_policy,
             cross_origin_credentials_policy: self.cross_origin_credential_policy,
         };
         let dangerous_client = RedirectClientWithMiddleware {
-            client: self.apply_middleware(raw_dangerous_client.clone(), &raw_client),
+            client: self.apply_middleware(raw.insecure.clone(), &raw.credentials),
             redirect_policy: self.redirect_policy,
             cross_origin_credentials_policy: self.cross_origin_credential_policy,
         };
@@ -523,9 +527,8 @@ impl<'a> BaseClientBuilder<'a> {
             retries: self.retries,
             no_retry_delay: self.no_retry_delay,
             client,
-            raw_client,
             dangerous_client,
-            raw_dangerous_client,
+            raw,
             read_timeout: self.read_timeout,
             connect_timeout: self.connect_timeout,
             credentials_cache: self.credentials_cache.clone(),
@@ -538,13 +541,12 @@ impl<'a> BaseClientBuilder<'a> {
     pub(crate) fn wrap_existing(&self, existing: &BaseClient) -> BaseClient {
         // Wrap in any relevant middleware and handle connectivity.
         let client = RedirectClientWithMiddleware {
-            client: self.apply_middleware(existing.raw_client.clone(), &existing.raw_client),
+            client: self.apply_middleware(existing.raw.secure.clone(), &existing.raw.credentials),
             redirect_policy: self.redirect_policy,
             cross_origin_credentials_policy: self.cross_origin_credential_policy,
         };
         let dangerous_client = RedirectClientWithMiddleware {
-            client: self
-                .apply_middleware(existing.raw_dangerous_client.clone(), &existing.raw_client),
+            client: self.apply_middleware(existing.raw.insecure.clone(), &existing.raw.credentials),
             redirect_policy: self.redirect_policy,
             cross_origin_credentials_policy: self.cross_origin_credential_policy,
         };
@@ -556,8 +558,7 @@ impl<'a> BaseClientBuilder<'a> {
             no_retry_delay: self.no_retry_delay,
             client,
             dangerous_client,
-            raw_client: existing.raw_client.clone(),
-            raw_dangerous_client: existing.raw_dangerous_client.clone(),
+            raw: existing.raw.clone(),
             read_timeout: existing.read_timeout,
             connect_timeout: existing.connect_timeout,
             credentials_cache: existing.credentials_cache.clone(),
@@ -566,11 +567,11 @@ impl<'a> BaseClientBuilder<'a> {
         }
     }
 
-    fn create_secure_and_insecure_clients(
+    fn create_clients(
         &self,
         read_timeout: Duration,
         connect_timeout: Duration,
-    ) -> Result<(Client, Client, CertificateSource), ClientBuildError> {
+    ) -> Result<(RawClients, CertificateSource), ClientBuildError> {
         // Create user agent.
         let mut user_agent_string = format!("uv/{}", version());
 
@@ -591,7 +592,7 @@ impl<'a> BaseClientBuilder<'a> {
         };
 
         // Create a secure client that validates certificates.
-        let raw_client = self.create_client(
+        let secure = self.create_client(
             &user_agent_string,
             read_timeout,
             connect_timeout,
@@ -600,8 +601,25 @@ impl<'a> BaseClientBuilder<'a> {
             self.redirect_policy,
         )?;
 
+        // Credential requests bypass the registry and upload middleware, so reqwest must
+        // follow their redirects even when the package client handles redirects itself.
+        let credentials = if matches!(self.redirect_policy, RedirectPolicy::BypassMiddleware)
+            || !uv_auth::has_cloud_endpoints()
+        {
+            secure.clone()
+        } else {
+            self.create_client(
+                &user_agent_string,
+                read_timeout,
+                connect_timeout,
+                custom_certs.clone(),
+                Security::Secure,
+                RedirectPolicy::BypassMiddleware,
+            )?
+        };
+
         // Create an insecure client that accepts invalid certificates.
-        let raw_dangerous_client = self.create_client(
+        let insecure = self.create_client(
             &user_agent_string,
             read_timeout,
             connect_timeout,
@@ -610,7 +628,14 @@ impl<'a> BaseClientBuilder<'a> {
             self.redirect_policy,
         )?;
 
-        Ok((raw_client, raw_dangerous_client, certificate_source))
+        Ok((
+            RawClients {
+                secure,
+                insecure,
+                credentials,
+            },
+            certificate_source,
+        ))
     }
 
     fn create_client(
@@ -709,7 +734,7 @@ impl<'a> BaseClientBuilder<'a> {
         client_builder.build().map_err(Into::into)
     }
 
-    fn apply_middleware(&self, client: Client, secure_client: &Client) -> ClientWithMiddleware {
+    fn apply_middleware(&self, client: Client, credential_client: &Client) -> ClientWithMiddleware {
         match self.connectivity {
             Connectivity::Online => {
                 let mut client = reqwest_middleware::ClientBuilder::new(client);
@@ -733,10 +758,8 @@ impl<'a> BaseClientBuilder<'a> {
                 // Initialize the authentication middleware to set headers.
                 match self.auth_integration {
                     AuthIntegration::Default | AuthIntegration::OnlyAuthenticated => {
-                        // Even when the package host allows insecure connections, use the secure
-                        // client to verify the endpoints that issue cloud credentials.
                         let auth_middleware = AuthMiddleware::new()
-                            .with_cloud_client(secure_client.clone())
+                            .with_cloud_client(credential_client.clone())
                             .with_cache_arc(self.credentials_cache.clone())
                             .with_indexes(self.indexes.clone())
                             .with_keyring(self.keyring.to_provider())
@@ -763,6 +786,16 @@ impl<'a> BaseClientBuilder<'a> {
     }
 }
 
+/// HTTP clients shared across middleware configurations.
+#[derive(Debug, Clone)]
+struct RawClients {
+    secure: Client,
+    insecure: Client,
+    /// Credential endpoints require certificate verification even when the package
+    /// host allows insecure connections.
+    credentials: Client,
+}
+
 /// A base client for HTTP requests
 #[derive(Debug, Clone)]
 pub struct BaseClient {
@@ -770,10 +803,8 @@ pub struct BaseClient {
     client: RedirectClientWithMiddleware,
     /// The underlying HTTP client that accepts invalid certificates.
     dangerous_client: RedirectClientWithMiddleware,
-    /// The HTTP client without middleware.
-    raw_client: Client,
-    /// The HTTP client that accepts invalid certificates without middleware.
-    raw_dangerous_client: Client,
+    /// The HTTP clients without middleware.
+    raw: RawClients,
     /// The connectivity mode to use.
     connectivity: Connectivity,
     /// Configured client read timeout.
@@ -841,7 +872,7 @@ impl BaseClient {
         if self.allow_insecure_host.is_empty() {
             return self.client.raw_client().clone();
         }
-        reqwest_middleware::ClientBuilder::new(self.raw_client.clone())
+        reqwest_middleware::ClientBuilder::new(self.raw.secure.clone())
             .with(PerHostClient(self.clone()))
             .build()
     }
@@ -903,7 +934,7 @@ impl BaseClient {
     /// This strips important features such as retries and authenticating. Only use when passing
     /// a middleware-enabled client isn't possible.
     pub fn raw_client(&self) -> &Client {
-        &self.raw_client
+        &self.raw.secure
     }
 }
 

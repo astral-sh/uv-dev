@@ -1,18 +1,26 @@
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(feature = "test-python")]
 use std::sync::Arc;
 
 use anyhow::Result;
 use assert_cmd::assert::OutputAssertExt;
 use assert_fs::{fixture::PathChild, prelude::FileWriteStr};
 use insta::allow_duplicates;
+#[cfg(feature = "test-python")]
 use serde_json::json;
+#[cfg(feature = "test-python")]
 use tokio::net::{TcpListener, TcpStream};
-use tokio_rustls::TlsAcceptor;
-use tokio_rustls::rustls::ServerConfig;
-use tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer;
-use wiremock::matchers::{header, method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+#[cfg(feature = "test-python")]
+use tokio_rustls::{
+    TlsAcceptor,
+    rustls::{ServerConfig, pki_types::PrivatePkcs8KeyDer},
+};
+#[cfg(feature = "test-python")]
+use wiremock::{
+    Mock, MockServer, ResponseTemplate,
+    matchers::{body_string_contains, header, method, path},
+};
 
 use uv_static::EnvVars;
 use uv_test::uv_snapshot;
@@ -46,19 +54,23 @@ async fn invalid_cloud_endpoint_urls() {
     }
 }
 
-/// The package host allows insecure connections, but its credential exchange must still
-/// verify the token endpoint with the CA configured for uv.
+/// The index allows insecure connections. Its credential exchange must still verify
+/// the token endpoint and follow redirects independently of the index middleware.
+#[cfg(feature = "test-python")]
 #[tokio::test]
 async fn cloud_credentials_use_configured_ca() -> Result<()> {
-    let context = uv_test::test_context!("3.12");
+    let context = uv_test::test_context!("3.12").with_filtered_http_retries();
     let storage = MockServer::start().await;
-    Mock::given(path("/requirements.txt"))
+    Mock::given(path("/simple/demo/"))
         .and(header("authorization", "Bearer test-token"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("# Empty requirements"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"<a href="demo-1.0.0-py3-none-any.whl">demo-1.0.0-py3-none-any.whl</a>"#,
+            "text/html",
+        ))
         .expect(1)
         .mount(&storage)
         .await;
-    Mock::given(path("/requirements.txt"))
+    Mock::given(path("/simple/demo/"))
         .respond_with(ResponseTemplate::new(401))
         .mount(&storage)
         .await;
@@ -67,6 +79,13 @@ async fn cloud_credentials_use_configured_ca() -> Result<()> {
     let token_server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/token"))
+        .respond_with(ResponseTemplate::new(307).insert_header("Location", "/exchange"))
+        .expect(1)
+        .mount(&token_server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/exchange"))
+        .and(body_string_contains("subject_token=test-subject"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "access_token": "test-token", "token_type": "Bearer", "expires_in": 3600
         })))
@@ -112,31 +131,35 @@ async fn cloud_credentials_use_configured_ca() -> Result<()> {
         .to_string(),
     )?;
 
-    let mut compile = context.pip_compile();
-    compile
-        .arg("--no-index")
-        .arg("--no-header")
+    let mut install = context.pip_install();
+    install
+        .arg("--dry-run")
+        .arg("--no-deps")
+        .arg("--default-index")
+        .arg(format!("{}/simple", storage.uri()))
         .arg("--allow-insecure-host")
         .arg(storage.address().to_string())
-        .arg(format!("{}/requirements.txt", storage.uri()))
+        .arg("demo")
         .env(EnvVars::UV_PREVIEW_FEATURES, "gcs-endpoint")
         .env(EnvVars::UV_GCS_ENDPOINT_URL, storage.uri())
         .env("GOOGLE_APPLICATION_CREDENTIALS", credentials.path())
         // Keep the metadata fallback local if token acquisition fails.
         .env("GCE_METADATA_HOST", storage.address().to_string())
         .env(EnvVars::NO_PROXY, "127.0.0.1")
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
         .env_remove(EnvVars::SSL_CERT_FILE)
         .env_remove(EnvVars::SSL_CERT_DIR);
 
     tokio::task::spawn_blocking(move || {
-        uv_snapshot!(context.filters(), &mut compile, @"
+        uv_snapshot!(context.filters(), &mut install, @"
         exit_code: 2 (failure)
         ----- stderr -----
-        error: Error while accessing remote requirements file: http://[LOCALHOST]/requirements.txt
+        error: Failed to fetch: http://[LOCALHOST]/simple/demo/
+          cause: Failed to sign request with GCS credentials
           cause: failed to load signing credential
         ");
 
-        compile.arg("--cert").arg("ca.pem").assert().success();
+        install.arg("--cert").arg("ca.pem").assert().success();
     })
     .await?;
     proxy.abort();
