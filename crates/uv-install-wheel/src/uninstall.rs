@@ -8,7 +8,7 @@ use std::sync::{LazyLock, Mutex, OnceLock};
 
 use tracing::trace;
 
-use uv_fs::{Simplified, write_atomic_sync};
+use uv_fs::write_atomic_sync;
 use uv_pypi_types::Identifier;
 use uv_warnings::warn_user;
 
@@ -46,6 +46,8 @@ pub fn uninstall_wheel(
     #[cfg(windows)]
     let itself = std::env::current_exe().ok();
 
+    // Use the same canonical form throughout. On Windows, simplifying only short paths
+    // would make a long path appear to be outside its installation directory.
     let schemes = [
         layout.scheme.data.as_path(),
         layout.scheme.purelib.as_path(),
@@ -53,9 +55,8 @@ pub fn uninstall_wheel(
         layout.scheme.scripts.as_path(),
         layout.scheme.include.as_path(),
     ]
-    .map(|path| (path, path.simple_canonicalize().ok()));
+    .map(|path| (path, fs_err::canonicalize(path).ok()));
     let resolved_site_packages = fs_err::canonicalize(site_packages)?;
-    let resolved_site_packages = resolved_site_packages.simplified();
     let mut resolved_parents = HashMap::new();
 
     // Uninstall the files, keeping track of any directories that are left empty.
@@ -126,7 +127,7 @@ pub fn uninstall_wheel(
     // the deepest directories first.
     for path in visited.iter().rev() {
         // No need to look at directories outside of `site-packages` (like `bin`).
-        if !path.starts_with(resolved_site_packages) {
+        if !path.starts_with(&resolved_site_packages) {
             continue;
         }
 
@@ -225,7 +226,6 @@ fn resolve_record_path(
         Entry::Occupied(entry) => entry.into_mut(),
         Entry::Vacant(entry) => entry.insert(fs_err::canonicalize(parent)?),
     };
-    let resolved = resolved.simplified();
     Ok(schemes
         .iter()
         .filter_map(|(_, scheme)| scheme.as_ref())
