@@ -1035,7 +1035,8 @@ struct InitModuleName<'a> {
 impl<'a> InitModuleName<'a> {
     fn from_package(package: &'a PackageName) -> Self {
         let inferred = package.as_dist_info_name();
-        // Distribution names can start with a digit, but Python identifiers cannot.
+        // Python identifiers cannot start with a digit, so prefix the module name with `_` and
+        // keep the distribution name unchanged.
         let explicit = inferred
             .starts_with(|c: char| c.is_ascii_digit())
             .then(|| format!("_{inferred}"));
