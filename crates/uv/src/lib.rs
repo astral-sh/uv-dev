@@ -54,7 +54,7 @@ use uv_requirements::{GroupsSpecification, RequirementsSource};
 use uv_requirements_txt::RequirementsTxtRequirement;
 use uv_scripts::{Pep723Error, Pep723Item, Pep723Script};
 use uv_settings::{Combine, EnvironmentOptions, FilesystemOptions, Options};
-use uv_static::EnvVars;
+use uv_static::{EnvVars, InvalidEnvironmentVariable};
 use uv_threads::{RAYON_PARALLELISM, min_stack_size};
 use uv_warnings::warn_user;
 use uv_workspace::{DiscoveryOptions, Workspace, WorkspaceCache};
@@ -175,7 +175,7 @@ pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> R
     };
 
     // Load settings after switching to the requested working directory.
-    let mut environment = EnvironmentOptions::new()?;
+    let mut environment = EnvironmentOptions::new().map_err(map_settings_error)?;
 
     // Resolve preview flags before config discovery for decisions that affect the discovery root.
     let early_preview = settings::resolve_preview(&cli.top_level.global_args, None, &environment)?;
@@ -306,11 +306,7 @@ pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> R
     //    starting from the current directory.
 
     // Pass the (possibly non-existent) cache dir path to the initial workspace discovery.
-    let (no_cache, cache_dir) = cli
-        .top_level
-        .cache_args
-        .resolve_environment()
-        .map_err(ArgumentError::from)?;
+    let (no_cache, cache_dir) = cli.top_level.cache_args.resolve_environment()?;
     let discovery_cache = Cache::from_settings(no_cache.unwrap_or_default(), cache_dir.clone())?;
     let workspace_cache = WorkspaceCache::default();
     let filesystem = if let Some(config_file) = cli.top_level.config_file.as_ref() {
@@ -2217,6 +2213,8 @@ pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> R
 
 fn map_settings_error(err: uv_settings::Error) -> anyhow::Error {
     match err {
+        // The CLI checks for `InvalidEnvironmentVariable` to report bad defaults even under `-qq`.
+        uv_settings::Error::InvalidEnvironmentVariable(err) => err.into(),
         uv_settings::Error::RequiredVersion {
             required_version,
             package_version,
@@ -3153,7 +3151,9 @@ where
         Err(err) => {
             let error = match err.downcast::<UvError>() {
                 Ok(error) => error,
-                Err(err) if err.is::<ArgumentError>() => UvError::argument(err),
+                Err(err) if err.is::<ArgumentError>() || err.is::<InvalidEnvironmentVariable>() => {
+                    UvError::argument(err)
+                }
                 Err(err) => UvError::unexpected(err),
             };
             diagnostics::write_command_error(

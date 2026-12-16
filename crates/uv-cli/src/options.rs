@@ -12,7 +12,7 @@ use uv_distribution_types::{ConfigSettings, Index, PackageConfigSettings, Requir
 use uv_normalize::PackageName;
 use uv_python_types::SystemPythonRequest;
 use uv_settings::{Combine, EnvFlag, IndexOptions, PipOptions, ResolverInstallerOptions};
-use uv_static::{EnvVars, InvalidEnvironmentVariable};
+use uv_static::EnvVars;
 use uv_warnings::owo_colors::OwoColorize;
 
 use crate::environment;
@@ -23,15 +23,9 @@ use crate::{
     ResolverInstallerArgs, SourcesArgs, UpgradeArgs, VersionSelectionArgs,
 };
 
-/// An error caused by command-line arguments or their environment defaults.
+/// An error caused by an invalid combination of command-line arguments or environment defaults.
 #[derive(Debug)]
 pub struct ArgumentError(pub(crate) String);
-
-impl From<InvalidEnvironmentVariable> for ArgumentError {
-    fn from(error: InvalidEnvironmentVariable) -> Self {
-        Self(error.to_string())
-    }
-}
 
 impl fmt::Display for ArgumentError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
