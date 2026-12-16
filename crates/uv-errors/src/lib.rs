@@ -21,6 +21,36 @@ pub trait Hinted {
     }
 }
 
+/// An ad hoc error with a single actionable suggestion.
+#[derive(Debug)]
+pub struct MessageWithHint {
+    message: Cow<'static, str>,
+    hint: Cow<'static, str>,
+}
+
+impl MessageWithHint {
+    pub fn new(message: impl Into<Cow<'static, str>>, hint: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            message: message.into(),
+            hint: hint.into(),
+        }
+    }
+}
+
+impl fmt::Display for MessageWithHint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl Error for MessageWithHint {}
+
+impl Hinted for MessageWithHint {
+    fn hints(&self) -> Hints<'_> {
+        Hints::from(self.hint.as_ref())
+    }
+}
+
 /// The display order of a user-facing hint.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum HintOrdering {
