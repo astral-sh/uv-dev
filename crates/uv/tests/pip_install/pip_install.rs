@@ -9360,6 +9360,90 @@ fn install_without_record() -> Result<()> {
     Ok(())
 }
 
+/// Even without installer metadata, installing a wheel rewrites its `RECORD`.
+#[test]
+fn reject_wheel_with_extra_record_fields() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let wheel = context.temp_dir.child("foo-0.1.0-py3-none-any.whl");
+    let mut writer = ZipFileWriter::new(Vec::new());
+    for (name, contents) in [
+        (
+            "foo-0.1.0.dist-info/METADATA",
+            indoc! {"
+                Metadata-Version: 2.1
+                Name: foo
+                Version: 0.1.0
+            "},
+        ),
+        (
+            "foo-0.1.0.dist-info/WHEEL",
+            indoc! {"
+                Wheel-Version: 1.0
+                Root-Is-Purelib: true
+                Tag: py3-none-any
+            "},
+        ),
+        (
+            "foo-0.1.0.dist-info/RECORD",
+            indoc! {"
+                foo-0.1.0.dist-info/METADATA,,,extra
+                foo-0.1.0.dist-info/WHEEL,,,extra
+                foo-0.1.0.dist-info/RECORD,,,extra
+            "},
+        ),
+    ] {
+        let entry = ZipEntryBuilder::new(name.into(), Compression::Stored);
+        block_on(writer.write_entry_whole(entry, contents.as_bytes()))?;
+    }
+    wheel.write_binary(&block_on(writer.close())?)?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg(wheel.path())
+        .env(EnvVars::UV_NO_INSTALLER_METADATA, "1"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to read `foo @ file://[TEMP_DIR]/foo-0.1.0-py3-none-any.whl`
+      cause: `RECORD` file is invalid: expected 3 fields per row, found 4
+    ");
+
+    assert!(!context.site_packages().join("foo-0.1.0.dist-info").exists());
+    Ok(())
+}
+
+/// An older uv can cache a wheel whose `RECORD` has a fourth field in every row.
+#[test]
+fn reject_cached_wheel_before_uninstall() -> Result<()> {
+    let index = PackseServer::new("indexes/default.toml");
+    let context =
+        uv_test::test_context!("3.12").with_env(EnvVars::UV_DEFAULT_INDEX, index.index_url());
+
+    context.pip_install().arg("anyio==4.3.0").assert().success();
+    context.pip_install().arg("anyio==1.0.0").assert().success();
+
+    let record = context
+        .cache_files(CacheBucket::Archive)?
+        .into_iter()
+        .find(|path| path.ends_with("anyio-4.3.0.dist-info/RECORD"))
+        .context("missing cached RECORD")?;
+    fs::write(&record, context.read(&record).replace('\n', ",extra\n"))?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--offline")
+        .arg("anyio==4.3.0"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to install: anyio-4.3.0-py3-none-any.whl (anyio==4.3.0)
+      cause: `RECORD` file is invalid: expected 3 fields per row, found 4
+    ");
+
+    context
+        .assert_command("import anyio; assert anyio.__version__ == '1.0.0'")
+        .success();
+    Ok(())
+}
+
 /// Reject a wheel with multiple `.dist-info` directories when PEP 658 metadata bypasses
 /// reading metadata from the wheel archive.
 #[tokio::test]

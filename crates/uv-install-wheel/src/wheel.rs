@@ -25,7 +25,7 @@ use uv_shell::escape_posix_for_single_quotes;
 use uv_trampoline_builder::windows_script_launcher;
 use uv_warnings::warn_user_once;
 
-use crate::record::{RecordEntry, read_record, write_record};
+use crate::record::{RecordEntry, read_wheel_record, write_record};
 use crate::requested::remove_requested_entries;
 use crate::script::{EntryPoints, Script};
 use crate::{Error, FormatError, Layout};
@@ -1003,7 +1003,7 @@ pub fn validate_and_heal_record<'a>(
     // Generate a missing archive member, but propagate I/O errors opening an extracted file.
     let has_record_file = files.contains_key(record_path.as_path());
     let mut record = if has_record_file {
-        read_record(File::open(wheel_dir.join(&record_path))?)?
+        read_wheel_record(File::open(wheel_dir.join(&record_path))?)?
     } else {
         fs::OpenOptions::new()
             .write(true)

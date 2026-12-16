@@ -9,7 +9,7 @@ use tracing::warn;
 
 use uv_fs::{TempPath, persist_path_with_retry_sync};
 
-use crate::record::{RecordEntry, record_entries, write_record_entries};
+use crate::record::{RecordEntry, read_installed_record, write_record_entries};
 use crate::{Error, FormatError};
 
 /// Return whether the installed wheel's `REQUESTED` marker needs to change.
@@ -52,10 +52,9 @@ impl PreparedRequestedUpdate {
             return Err(FormatError::MissingDistInfo.into());
         };
         let relative = Path::new(name).join("REQUESTED");
-        // An installed RECORD can contain absolute paths. Keep them intact when rewriting it.
         let file = File::open(dist_info.join("RECORD"))?;
         let permissions = file.metadata()?.permissions();
-        let mut record = record_entries(file).collect::<Result<Vec<_>, _>>()?;
+        let mut record = read_installed_record(file)?;
         remove_requested_entries(&mut record, site_packages, &relative);
         if requested {
             record.push(RecordEntry::from_bytes(&relative, b""));

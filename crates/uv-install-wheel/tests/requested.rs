@@ -4,6 +4,27 @@ use indoc::formatdoc;
 
 use uv_install_wheel::PreparedRequestedUpdate;
 
+/// A consistent fourth column passes the CSV reader's row length check.
+#[test]
+fn update_requested_extra_record_fields() -> Result<()> {
+    let temp_dir = assert_fs::TempDir::new()?;
+    let dist_info = temp_dir.child("foo-1.dist-info");
+    let record = dist_info.child("RECORD");
+    let contents = "foo.py,,,extra\nfoo-1.dist-info/RECORD,,,extra\n";
+    record.write_str(contents)?;
+
+    let err = PreparedRequestedUpdate::prepare(dist_info.path(), true)
+        .expect_err("an update would discard the fourth column");
+    assert_eq!(
+        err.to_string(),
+        "`RECORD` file is invalid: expected 3 fields per row, found 4"
+    );
+    assert_eq!(fs_err::read_to_string(&record)?, contents);
+    assert!(!dist_info.child("REQUESTED").exists());
+
+    Ok(())
+}
+
 #[test]
 fn update_requested_normalized_paths() -> Result<()> {
     let temp_dir = assert_fs::TempDir::new()?;

@@ -12,7 +12,7 @@ use uv_pep440::Version;
 use uv_pypi_types::{DirectUrl, Metadata10};
 
 use crate::linker::{InstallState, LinkMode, link_wheel_files};
-use crate::record::{read_record, write_record};
+use crate::record::{read_wheel_record, write_record};
 use crate::script::EntryPoints;
 use crate::wheel::{
     LibKind, ValidatedWheel, WheelFile, dist_info_metadata, find_dist_info, install_data,
@@ -107,13 +107,13 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
         layout.python_version.1,
     )?;
 
+    // Cached wheels skip extraction, so validate `RECORD` before linking any files.
+    let record_file = File::open(wheel.join(format!("{dist_info_prefix}.dist-info/RECORD")))?;
+    let mut record = read_wheel_record(record_file)?;
+
     trace!(?name, "Extracting wheel files");
     link_wheel_files(link_mode, site_packages, &validated_wheel, state, filename)?;
     trace!(?name, "Extracted wheel files");
-
-    // Read the RECORD file.
-    let mut record_file = File::open(wheel.join(format!("{dist_info_prefix}.dist-info/RECORD")))?;
-    let mut record = read_record(&mut record_file)?;
 
     if entry_points.is_empty() {
         trace!(?name, "No entrypoints");

@@ -31,6 +31,13 @@ pub enum InstallError {
 }
 
 impl InstallError {
+    fn wheel(wheel: &CachedDist, source: uv_install_wheel::Error) -> Self {
+        Self::Wheel {
+            wheel: Box::new(wheel.clone()),
+            source,
+        }
+    }
+
     /// Return whether this is an expected user-facing failure.
     pub fn is_user_failure(&self) -> bool {
         match self {
@@ -129,6 +136,19 @@ impl<'a> Installer<'a> {
             name: installer_name,
             ..self
         }
+    }
+
+    /// Older versions of uv could cache wheels with extra `RECORD` fields. Check for those
+    /// before uninstalling any packages, when we can still leave the environment intact.
+    pub fn check_record_widths(wheels: &[CachedDist]) -> Result<(), InstallError> {
+        if wheels.is_empty() {
+            return Ok(());
+        }
+        initialize_rayon_once();
+        wheels.par_iter().try_for_each(|wheel| {
+            uv_install_wheel::check_wheel_record_width(wheel.path())
+                .map_err(|source| InstallError::wheel(wheel, source))
+        })
     }
 
     /// Install a set of wheels into a Python virtual environment.
@@ -240,10 +260,7 @@ fn install(
             link_mode,
             &state,
         )
-        .map_err(|source| InstallError::Wheel {
-            wheel: Box::new(wheel.clone()),
-            source,
-        })?;
+        .map_err(|source| InstallError::wheel(wheel, source))?;
 
         if let Some(reporter) = reporter.as_ref() {
             reporter.on_install_progress(wheel);
