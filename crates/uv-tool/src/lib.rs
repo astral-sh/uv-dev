@@ -9,6 +9,7 @@ use thiserror::Error;
 use tracing::{debug, warn};
 
 use uv_cache::Cache;
+use uv_configuration::GitLfsSetting;
 use uv_dirs::user_executable_directory;
 use uv_fs::{LockedFile, LockedFileError, LockedFileMode, Simplified};
 use uv_install_wheel::read_record;
@@ -115,12 +116,23 @@ impl Error {
 pub struct InstalledTools {
     /// The path to the top-level directory of the tools.
     root: PathBuf,
+    git_lfs: GitLfsSetting,
 }
 
 impl InstalledTools {
     /// A directory for tools at `root`.
     fn from_path(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            git_lfs: GitLfsSetting::default(),
+        }
+    }
+
+    /// Use the given Git LFS mode for legacy tool requirements.
+    #[must_use]
+    pub fn with_git_lfs(mut self, git_lfs: GitLfsSetting) -> Self {
+        self.git_lfs = git_lfs;
+        self
     }
 
     /// Create a new [`InstalledTools`] from settings.
@@ -180,7 +192,7 @@ impl InstalledTools {
                 }
                 Err(err) => return Err(err.into()),
             };
-            match ToolReceipt::from_string(contents) {
+            match ToolReceipt::from_string(&contents, &self.git_lfs) {
                 Ok(tool_receipt) => tools.push((name, Ok(tool_receipt.tool))),
                 Err(err) => {
                     let err = Error::ReceiptRead(path, Box::new(err));
@@ -199,7 +211,7 @@ impl InstalledTools {
     /// Note it is generally incorrect to use this without [`Self::acquire_lock`].
     pub fn get_tool_receipt(&self, name: &PackageName) -> Result<Option<Tool>, Error> {
         let path = self.tool_dir(name).join("uv-receipt.toml");
-        match ToolReceipt::from_path(&path) {
+        match ToolReceipt::from_path(&path, &self.git_lfs) {
             Ok(tool_receipt) => Ok(Some(tool_receipt.tool)),
             Err(Error::Io(err)) if err.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err),

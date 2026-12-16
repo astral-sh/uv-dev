@@ -16,7 +16,7 @@ use toml_edit::{Array, ArrayOfTables, Item, Table, Value, value};
 use uv_client::{FileHashError, RegistryClient};
 use uv_configuration::{
     BuildOptions, DependencyGroupsWithDefaults, EditableMode, ExtrasSpecificationWithDefaults,
-    InstallOptions,
+    GitLfsSetting, InstallOptions,
 };
 use uv_distribution_filename::{
     BuildTag, DistExtension, ExtensionError, SourceDistExtension, SourceDistFilename,
@@ -1178,6 +1178,7 @@ impl<'lock> PylockToml {
         groups: &[GroupName],
         tags: &Tags,
         build_options: &BuildOptions,
+        git_lfs: &GitLfsSetting,
     ) -> Result<Resolution, PylockTomlError> {
         if let Some(environments) = &self.environments
             && !environments
@@ -1328,9 +1329,11 @@ impl<'lock> PylockToml {
                 Node::Dist { dist, hashes }
             } else if let Some(sdist) = package.vcs.as_ref().filter(|_| !no_build) {
                 let hashes = HashDigests::empty();
-                let sdist = Dist::Source(SourceDist::GitDirectory(
-                    sdist.to_sdist(install_path, &package.name)?,
-                ));
+                let sdist = Dist::Source(SourceDist::GitDirectory(sdist.to_sdist(
+                    install_path,
+                    &package.name,
+                    git_lfs,
+                )?));
                 let dist = ResolvedDist::Installable {
                     dist: Arc::new(sdist),
                     version: package.version,
@@ -1683,6 +1686,7 @@ impl PylockTomlVcs {
         &self,
         install_path: &Path,
         name: &PackageName,
+        git_lfs: &GitLfsSetting,
     ) -> Result<GitDirectorySourceDist, PylockTomlErrorKind> {
         let subdirectory = self.subdirectory.clone().map(Box::<Path>::from);
 
@@ -1706,8 +1710,8 @@ impl PylockTomlVcs {
                 .unwrap_or(GitReference::Commit(self.commit_id));
             let precise = self.commit_id;
 
-            // TODO(samypr100): GitLfs::from_env() as pylock.toml spec doesn't specify how to label LFS support
-            GitUrl::from_commit(url, reference, precise, GitLfs::from_env())?
+            // PEP 751 does not record whether Git LFS is enabled.
+            GitUrl::from_commit(url, reference, precise, git_lfs.resolve(None).into())?
         };
 
         // Reconstruct the PEP 508-compatible URL from the `GitSource`.

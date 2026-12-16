@@ -11,7 +11,8 @@ use uv_cache::Cache;
 use uv_cache_key::CanonicalUrl;
 use uv_client::BaseClientBuilder;
 use uv_configuration::{
-    Concurrency, Constraints, DryRun, HashCheckingMode, Modifications, Override, TargetTriple,
+    Concurrency, Constraints, DryRun, GitLfsSetting, HashCheckingMode, Modifications, Override,
+    TargetTriple,
 };
 use uv_dispatch::PlatformState;
 use uv_distribution::LoweredExtraBuildDependencies;
@@ -51,6 +52,7 @@ pub async fn upgrade(
     python: Option<String>,
     python_platform: Option<TargetTriple>,
     install_mirrors: PythonInstallMirrors,
+    git_lfs: GitLfsSetting,
     args: ResolverInstallerOptions,
     filesystem: ResolverInstallerOptions,
     client_builder: BaseClientBuilder<'_>,
@@ -64,7 +66,9 @@ pub async fn upgrade(
     printer: Printer,
     preview: Preview,
 ) -> Result<ExitStatus> {
-    let installed_tools = InstalledTools::from_settings()?.init()?;
+    let installed_tools = InstalledTools::from_settings()?
+        .with_git_lfs(git_lfs.clone())
+        .init()?;
     let _lock = installed_tools.lock().await?;
 
     // Collect the tools to upgrade, along with any constraints.
@@ -84,7 +88,9 @@ pub async fn upgrade(
         } else {
             let mut map = BTreeMap::new();
             for name in names {
-                let requirement = Requirement::from(uv_pep508::Requirement::parse(&name, &*CWD)?);
+                let mut requirement =
+                    Requirement::from(uv_pep508::Requirement::parse(&name, &*CWD)?);
+                git_lfs.apply(&mut requirement);
                 map.entry(requirement.name.clone())
                     .or_insert_with(Vec::new)
                     .push(requirement);
@@ -142,6 +148,7 @@ pub async fn upgrade(
             python_platform.as_ref(),
             printer,
             &installed_tools,
+            &git_lfs,
             &args,
             &client_builder,
             cache,
@@ -293,6 +300,7 @@ async fn upgrade_tool(
     python_platform: Option<&TargetTriple>,
     printer: Printer,
     installed_tools: &InstalledTools,
+    git_lfs: &GitLfsSetting,
     args: &ResolverInstallerOptions,
     client_builder: &BaseClientBuilder<'_>,
     cache: &Cache,
@@ -336,7 +344,7 @@ async fn upgrade_tool(
     }
 
     let options = args.clone().combine(receipt.combine(filesystem.clone()));
-    let settings = ResolverInstallerSettings::try_from(options.clone())?;
+    let settings = ResolverInstallerSettings::from_options(options.clone(), git_lfs.clone())?;
 
     let build_constraints = existing_tool_receipt.build_constraints().to_vec();
     let manifest_constraints = existing_tool_receipt
@@ -450,9 +458,11 @@ async fn upgrade_tool(
                     },
                 ..
             } = &settings;
-            let extra_build_requires =
-                LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone())
-                    .into_inner();
+            let extra_build_requires = LoweredExtraBuildDependencies::from_non_lowered(
+                extra_build_dependencies.clone(),
+                &settings.resolver.sources,
+            )
+            .into_inner();
             let tags = resolution_tags(
                 None,
                 python_platform,

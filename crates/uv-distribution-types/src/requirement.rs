@@ -654,6 +654,14 @@ pub enum RequirementSource {
 }
 
 impl RequirementSource {
+    /// Return the Git URL for a repository or a file within a repository.
+    pub fn git_mut(&mut self) -> Option<&mut GitUrl> {
+        match self {
+            Self::GitDirectory { git, .. } | Self::GitPath { git, .. } => Some(git),
+            _ => None,
+        }
+    }
+
     /// Return the extra or group that selects this index.
     pub fn index_selector(&self) -> Option<&ConflictItem> {
         match self {

@@ -9,8 +9,8 @@ use uv_cache::Cache;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::{
     BuildIsolation, BuildOptions, Concurrency, Constraints, DryRun, ExtrasSpecification,
-    HashCheckingMode, IndexStrategy, KeyringProviderType, Modifications, NoSources,
-    PipInstallFormat, Reinstall, TargetTriple, Upgrade,
+    HashCheckingMode, IndexStrategy, KeyringProviderType, Modifications, PipInstallFormat,
+    Reinstall, SourceSettings, TargetTriple, Upgrade,
 };
 use uv_dispatch::{BuildDispatch, SharedState};
 use uv_distribution::LoweredExtraBuildDependencies;
@@ -97,7 +97,7 @@ pub async fn pip_sync(
     break_system_packages: bool,
     target: Option<Target>,
     prefix: Option<Prefix>,
-    sources: NoSources,
+    sources: SourceSettings,
     python_preference: PythonPreference,
     python_arch: Option<PythonArchitecture>,
     concurrency: Concurrency,
@@ -145,6 +145,7 @@ pub async fn pip_sync(
         excludes,
         extras,
         Some(groups),
+        &sources.git_lfs,
         &client_builder,
     )
     .await?;
@@ -163,7 +164,12 @@ pub async fn pip_sync(
 
     // Read build constraints.
     let build_constraints = Constraints::from_specifications(
-        uv_resolve_operations::read_constraints(build_constraints, &client_builder).await?,
+        uv_resolve_operations::read_constraints(
+            build_constraints,
+            &sources.git_lfs,
+            &client_builder,
+        )
+        .await?,
     );
 
     // Validate that the requirements are non-empty.
@@ -351,7 +357,7 @@ pub async fn pip_sync(
 
     // Lower the extra build dependencies, if any.
     let extra_build_requires =
-        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone())
+        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone(), &sources)
             .into_inner();
 
     // Create a build dispatch.
@@ -418,6 +424,7 @@ pub async fn pip_sync(
             &extras,
             &groups,
             &build_options,
+            &sources.git_lfs,
             hash_checking,
         )?
     } else {

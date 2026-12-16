@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use uv_auth::CredentialsCache;
 use uv_cache::Cache;
-use uv_configuration::{NoSources, Override, PackageOverride};
+use uv_configuration::{Override, PackageOverride, SourceSettings};
 use uv_distribution::{LoweredExtraBuildDependencies, LoweredRequirement, LoweringError};
 use uv_distribution_types::{
     ExtraBuildRequirement, ExtraBuildRequires, IndexLocations, IndexUrlError,
@@ -45,7 +45,7 @@ impl From<LoweringError> for ScriptRequirementsError {
 /// Determine the [`RequirementsSpecification`] for a script.
 pub async fn script_specification(
     script: Pep723ItemRef<'_>,
-    sources: &NoSources,
+    sources: &SourceSettings,
     index_locations: &IndexLocations,
     cache: &Cache,
     workspace_cache: &WorkspaceCache,
@@ -53,18 +53,19 @@ pub async fn script_specification(
 ) -> Result<RequirementsSpecification, ScriptRequirementsError> {
     let script_dir = script.directory()?;
     let script_indexes = script
-        .indexes(sources)
+        .indexes(&sources.no_sources)
         .iter()
         .cloned()
         .map(|index| index.relative_to(&script_dir))
         .collect::<Result<Vec<_>, _>>()?;
-    let script_sources = script.sources(sources);
+    let script_sources = script.sources(&sources.no_sources);
 
     let mut requirements = Vec::new();
     for requirement in script.metadata().dependencies.iter().cloned() {
         requirements.extend(
             LoweredRequirement::from_non_workspace_requirement(
                 requirement,
+                sources,
                 script_dir.as_ref(),
                 script_sources.as_ref(),
                 &script_indexes,
@@ -92,6 +93,7 @@ pub async fn script_specification(
         constraints.extend(
             LoweredRequirement::from_non_workspace_requirement(
                 requirement,
+                sources,
                 script_dir.as_ref(),
                 script_sources.as_ref(),
                 &script_indexes,
@@ -122,6 +124,7 @@ pub async fn script_specification(
                     overrides.extend(
                         LoweredRequirement::from_non_workspace_requirement(
                             requirement,
+                            sources,
                             script_dir.as_ref(),
                             script_sources.as_ref(),
                             &script_indexes,
@@ -144,6 +147,7 @@ pub async fn script_specification(
                         dependencies.extend(
                             LoweredRequirement::from_non_workspace_requirement(
                                 requirement,
+                                sources,
                                 script_dir.as_ref(),
                                 script_sources.as_ref(),
                                 &script_indexes,
@@ -187,7 +191,7 @@ pub async fn script_specification(
 /// Determine the extra build requires for a script.
 pub async fn script_extra_build_requires(
     script: Pep723ItemRef<'_>,
-    sources: &NoSources,
+    sources: &SourceSettings,
     index_locations: &IndexLocations,
     cache: &Cache,
     workspace_cache: &WorkspaceCache,
@@ -195,12 +199,12 @@ pub async fn script_extra_build_requires(
 ) -> Result<LoweredExtraBuildDependencies, ScriptRequirementsError> {
     let script_dir = script.directory()?;
     let script_indexes = script
-        .indexes(sources)
+        .indexes(&sources.no_sources)
         .iter()
         .cloned()
         .map(|index| index.relative_to(&script_dir))
         .collect::<Result<Vec<_>, _>>()?;
-    let script_sources = script.sources(sources);
+    let script_sources = script.sources(&sources.no_sources);
 
     // Collect any `tool.uv.extra-build-dependencies` from the script.
     let empty = BTreeMap::default();
@@ -224,6 +228,7 @@ pub async fn script_extra_build_requires(
             lowered_requirements.extend(
                 LoweredRequirement::from_non_workspace_requirement(
                     requirement,
+                    sources,
                     script_dir.as_ref(),
                     script_sources.as_ref(),
                     &script_indexes,

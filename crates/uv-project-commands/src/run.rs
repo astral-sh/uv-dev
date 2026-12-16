@@ -875,8 +875,9 @@ pub async fn run(
     let spec = if requirements.is_empty() {
         None
     } else {
-        let spec =
-            RequirementsSpecification::from_simple_sources(&requirements, &client_builder).await?;
+        let spec = RequirementsSpecification::from_simple_sources(&requirements, &client_builder)
+            .await?
+            .with_git_lfs(&settings.resolver.sources.git_lfs, None);
 
         Some(spec)
     };
@@ -1318,9 +1319,11 @@ fn can_skip_ephemeral(
     };
 
     // Lower the extra build dependencies, if any.
-    let extra_build_requires =
-        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone())
-            .into_inner();
+    let extra_build_requires = LoweredExtraBuildDependencies::from_non_lowered(
+        extra_build_dependencies.clone(),
+        &settings.resolver.sources,
+    )
+    .into_inner();
 
     match site_packages.satisfies_spec(
         &spec.requirements,
@@ -1329,6 +1332,7 @@ fn can_skip_ephemeral(
         &spec.override_dependencies,
         &spec.excludes,
         dependency_metadata,
+        &settings.resolver.sources.git_lfs,
         DependencyMode::Transitive,
         InstallationStrategy::Permissive,
         &markers,

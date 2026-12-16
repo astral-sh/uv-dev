@@ -10,7 +10,7 @@ use uv_client::{BaseClientBuilder, RegistryClient};
 use uv_command_support::Printer;
 use uv_configuration::{
     Concurrency, Constraints, DependencyGroups, DependencyModifiers, ExcludeDependency, Excludes,
-    ExtrasSpecification, Override, Overrides, Reinstall, Upgrade,
+    ExtrasSpecification, GitLfsSetting, Override, Overrides, Reinstall, Upgrade,
 };
 use uv_dispatch::BuildDispatch;
 use uv_distribution::{DistributionDatabase, SourcedDependencyGroups};
@@ -55,6 +55,7 @@ pub async fn read_requirements(
     excludes: &[RequirementsSource],
     extras: &ExtrasSpecification,
     groups: Option<&GroupsSpecification>,
+    git_lfs: &GitLfsSetting,
     client_builder: &BaseClientBuilder<'_>,
 ) -> Result<RequirementsSpecification, Error> {
     // If the user requests `extras` but does not provide a valid source (e.g., a `pyproject.toml`),
@@ -75,17 +76,20 @@ pub async fn read_requirements(
         groups,
         client_builder,
     )
-    .await?)
+    .await?
+    .with_git_lfs(git_lfs, None))
 }
 
 /// Resolve a set of constraints.
 pub async fn read_constraints(
     constraints: &[RequirementsSource],
+    git_lfs: &GitLfsSetting,
     client_builder: &BaseClientBuilder<'_>,
 ) -> Result<Vec<NameRequirementSpecification>, Error> {
     Ok(
         RequirementsSpecification::from_sources(&[], constraints, &[], &[], None, client_builder)
             .await?
+            .with_git_lfs(git_lfs, None)
             .constraints,
     )
 }
@@ -268,7 +272,10 @@ pub async fn resolve(
         constraints
             .into_iter()
             .map(|constraint| constraint.requirement)
-            .chain(upgrade.constraints().cloned()),
+            .chain(upgrade.constraints().cloned().map(|mut requirement| {
+                build_dispatch.sources().git_lfs.apply(&mut requirement);
+                requirement
+            })),
     );
     let overrides = Overrides::from_entries(
         lowered_overrides

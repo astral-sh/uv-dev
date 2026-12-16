@@ -1825,6 +1825,7 @@ pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> R
                 args.python,
                 args.python_platform,
                 args.install_mirrors,
+                environment.lfs,
                 args.args,
                 args.filesystem,
                 client_builder.subcommand(vec!["tool".to_owned(), "upgrade".to_owned()]),

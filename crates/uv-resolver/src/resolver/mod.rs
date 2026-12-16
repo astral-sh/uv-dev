@@ -21,7 +21,7 @@ use tokio::sync::oneshot;
 use tokio_stream::wrappers::ReceiverStream;
 use tracing::{Level, debug, info, instrument, trace, warn};
 
-use uv_configuration::{Constraints, DependencyModifiers, IndexStrategy};
+use uv_configuration::{Constraints, DependencyModifiers, IndexStrategy, SourceSettings};
 use uv_distribution::{
     ArchiveMetadata, DistributionDatabase, Metadata, supported_variant_properties,
 };
@@ -136,6 +136,7 @@ struct ResolverState<InstalledPackages: InstalledPackagesProvider> {
     git: GitResolver,
     capabilities: IndexCapabilities,
     locations: IndexLocations,
+    sources: SourceSettings,
     exclusions: Exclusions,
     urls: Urls,
     indexes: Indexes,
@@ -236,6 +237,7 @@ impl<'a, Context: BuildContext, InstalledPackages: InstalledPackagesProvider>
             build_context.git(),
             build_context.capabilities(),
             build_context.locations(),
+            build_context.sources(),
             provider,
             installed_packages,
         ))
@@ -260,12 +262,14 @@ impl<Provider: ResolverProvider, InstalledPackages: InstalledPackagesProvider>
         git: &GitResolver,
         capabilities: &IndexCapabilities,
         locations: &IndexLocations,
+        sources: &SourceSettings,
         provider: Provider,
         installed_packages: InstalledPackages,
     ) -> Self {
         let state = ResolverState {
             index: index.clone(),
             git: git.clone(),
+            sources: sources.clone(),
             capabilities: capabilities.clone(),
             selector: CandidateSelector::for_resolution(&options, &manifest, &env),
             dependency_mode: options.dependency_mode,
@@ -2442,7 +2446,10 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                     return Ok(Some(Response::Dist {
                                         dist,
                                         metadata: MetadataResponse::Found(
-                                            ArchiveMetadata::from_metadata23(metadata),
+                                            ArchiveMetadata::from_metadata23(
+                                                metadata,
+                                                &self.sources,
+                                            ),
                                         ),
                                     }));
                                 }
@@ -2465,7 +2472,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 return Ok(Some(Response::Dist {
                                     dist,
                                     metadata: MetadataResponse::Found(
-                                        ArchiveMetadata::from_metadata23(metadata),
+                                        ArchiveMetadata::from_metadata23(metadata, &self.sources),
                                     ),
                                 }));
                             }
@@ -2578,8 +2585,9 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         if version_map.index() == dist.index() {
                             debug!("Found registry-provided metadata for: {dist}");
 
-                            let metadata =
-                                MetadataResponse::Found(ArchiveMetadata::from_metadata23(metadata));
+                            let metadata = MetadataResponse::Found(
+                                ArchiveMetadata::from_metadata23(metadata, &self.sources),
+                            );
 
                             let dist = dist.to_owned();
                             if &package_name != dist.name() {

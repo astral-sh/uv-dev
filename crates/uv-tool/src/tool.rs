@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use toml_edit::{Array, Item, Table, Value, value};
 
-use uv_configuration::ExcludeDependency;
+use uv_configuration::{ExcludeDependency, GitLfsSetting};
 use uv_distribution_types::{NameRequirementSpecification, Requirement};
 use uv_fs::{PortablePath, Simplified};
 use uv_macros::DeserializeUntagged;
@@ -13,8 +13,7 @@ use uv_python_types::PythonRequest;
 use uv_settings::{ToolOptions, ToolOptionsWire};
 
 /// A tool entry.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(try_from = "ToolWire", into = "ToolWire")]
+#[derive(Debug, Clone)]
 pub struct Tool {
     /// The requirements requested by the user during installation.
     ///
@@ -39,7 +38,7 @@ pub struct Tool {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-struct ToolWire {
+pub(crate) struct ToolWire {
     #[serde(default)]
     requirements: Vec<RequirementWire>,
     #[serde(default)]
@@ -67,36 +66,17 @@ enum RequirementWire {
     Deprecated(uv_pep508::Requirement<VerbatimParsedUrl>),
 }
 
-impl From<Tool> for ToolWire {
-    fn from(tool: Tool) -> Self {
+impl Tool {
+    pub(crate) fn from_wire(tool: ToolWire, git_lfs: &GitLfsSetting) -> Self {
         Self {
-            requirements: tool
-                .requirements
-                .into_iter()
-                .map(RequirementWire::Requirement)
-                .collect(),
-            constraints: tool.constraints,
-            overrides: tool.overrides,
-            excludes: tool.excludes,
-            build_constraint_dependencies: tool.build_constraints,
-            python: tool.python,
-            entrypoints: tool.entrypoints,
-            options: tool.options.into(),
-        }
-    }
-}
-
-impl TryFrom<ToolWire> for Tool {
-    type Error = serde::de::value::Error;
-
-    fn try_from(tool: ToolWire) -> Result<Self, Self::Error> {
-        Ok(Self {
             requirements: tool
                 .requirements
                 .into_iter()
                 .map(|req| match req {
                     RequirementWire::Requirement(requirements) => requirements,
-                    RequirementWire::Deprecated(requirement) => Requirement::from(requirement),
+                    RequirementWire::Deprecated(requirement) => {
+                        git_lfs.direct_requirement(requirement)
+                    }
                 })
                 .collect(),
             constraints: tool.constraints,
@@ -106,7 +86,7 @@ impl TryFrom<ToolWire> for Tool {
             python: tool.python,
             entrypoints: tool.entrypoints,
             options: tool.options.into(),
-        })
+        }
     }
 }
 

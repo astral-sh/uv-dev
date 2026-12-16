@@ -13,7 +13,7 @@ use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_command_support::{ExitStatus, Printer};
 use uv_configuration::{
     BuildOptions, Concurrency, Constraints, DependencyGroups, DryRun, IndexStrategy,
-    KeyringProviderType, NoBinary, NoBuild, NoSources,
+    KeyringProviderType, NoBinary, NoBuild, NoSources, SourceSettings,
 };
 use uv_dispatch::{BuildDispatch, SharedState};
 use uv_distribution_types::{
@@ -309,7 +309,10 @@ pub(crate) async fn venv(
         let build_hasher = HashStrategy::default();
         let config_settings = ConfigSettings::default();
         let config_settings_package = PackageConfigSettings::default();
-        let sources = NoSources::All;
+        let sources = SourceSettings {
+            no_sources: NoSources::All,
+            ..SourceSettings::default()
+        };
 
         // Do not allow builds
         let build_options = BuildOptions::new(NoBinary::None, NoBuild::All);

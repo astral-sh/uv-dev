@@ -16,7 +16,7 @@ use uv_command_support::{ExitStatus, Printer, UvError};
 use uv_configuration::{
     ActiveEnvironment, AddBoundsKind, Concurrency, DependencyGroups, DependencyGroupsWithDefaults,
     DevMode, DryRun, EditableMode, ExtrasSpecification, ExtrasSpecificationWithDefaults,
-    GitLfsSetting, InstallOptions, Modifications, NoSources,
+    GitLfsSetting, InstallOptions, Modifications,
 };
 use uv_dispatch::{BuildDispatch, PlatformState, UniversalState};
 use uv_distribution::{DistributionDatabase, LoweredExtraBuildDependencies};
@@ -401,7 +401,8 @@ pub async fn add(
         None,
         &client_builder,
     )
-    .await?;
+    .await?
+    .with_git_lfs(&settings.resolver.sources.git_lfs, Some(&lfs));
 
     // Initialize any shared state.
     let state = PlatformState::default();
@@ -415,7 +416,6 @@ pub async fn add(
                     rev.as_deref(),
                     tag.as_deref(),
                     branch.as_deref(),
-                    lfs.into(),
                     marker,
                 );
                 spec
@@ -484,6 +484,7 @@ pub async fn add(
             } else {
                 LoweredExtraBuildDependencies::from_non_lowered(
                     settings.resolver.extra_build_dependencies.clone(),
+                    &settings.resolver.sources,
                 )
             }
             .into_inner();
@@ -510,7 +511,7 @@ pub async fn add(
                 &settings.resolver.build_options,
                 &build_hasher,
                 settings.resolver.exclude_newer.clone(),
-                NoSources::None,
+                settings.resolver.sources.with_all_sources(),
                 SourceTreeEditablePolicy::Project,
                 // No workspace caching since `uv add` changes the workspace definition.
                 WorkspaceCache::default(),
@@ -700,7 +701,7 @@ pub async fn add(
         rev.as_deref(),
         tag.as_deref(),
         branch.as_deref(),
-        lfs,
+        &lfs,
         &extras_of_dependency,
         index,
         &mut toml,
@@ -887,7 +888,7 @@ fn edits(
     rev: Option<&str>,
     tag: Option<&str>,
     branch: Option<&str>,
-    lfs: GitLfsSetting,
+    lfs: &GitLfsSetting,
     extras: &[ExtraName],
     index: Option<&IndexName>,
     toml: &mut PyProjectTomlMut,
@@ -1341,7 +1342,7 @@ fn resolve_requirement(
     rev: Option<String>,
     tag: Option<String>,
     branch: Option<String>,
-    lfs: GitLfsSetting,
+    lfs: &GitLfsSetting,
     root: &Path,
     existing_sources: Option<&BTreeMap<PackageName, Sources>>,
 ) -> Result<(uv_pep508::Requirement, Option<Source>), anyhow::Error> {
