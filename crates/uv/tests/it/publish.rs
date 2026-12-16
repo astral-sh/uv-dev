@@ -78,6 +78,17 @@ fn username_password_error() -> ResponseTemplate {
 }
 
 #[test]
+fn publish_invalid_upload_timeout() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.publish()
+        .env(EnvVars::UV_UPLOAD_HTTP_TIMEOUT, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_UPLOAD_HTTP_TIMEOUT` with invalid value `invalid`: invalid digit found in string; value should be an integer number of seconds
+    ");
+}
+
+#[test]
 fn publish_conflicting_env_credentials() {
     let context = uv_test::test_context_with_versions!(&[]);
     uv_snapshot!(context.filters(), context.publish()

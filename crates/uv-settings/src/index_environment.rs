@@ -58,10 +58,7 @@ fn parse_url(key: &str, value: &str) -> Result<SafeUrl<Stripped>, IndexSettingsE
 }
 
 /// Parse proxy declarations and their companions before upstream indexes are known.
-pub(super) fn proxy_indexes_from_env() -> Result<Option<Vec<ProxyIndex>>, IndexSettingsError> {
-    let Some(value) = index_env_var(EnvVars::UV_PROXY_INDEX)? else {
-        return Ok(None);
-    };
+fn proxy_indexes_from_env(value: &str) -> Result<Vec<ProxyIndex>, IndexSettingsError> {
     let mut proxies = Vec::new();
     for entry in value.split_whitespace() {
         let (name, url) = entry
@@ -87,7 +84,7 @@ pub(super) fn proxy_indexes_from_env() -> Result<Option<Vec<ProxyIndex>>, IndexS
         proxy.name = Some(name);
         proxies.push(proxy);
     }
-    Ok(Some(proxies))
+    Ok(proxies)
 }
 
 /// Whether a bare default index may name a proxy for its upstream.
@@ -150,12 +147,27 @@ impl std::fmt::Debug for PipIndexOptions {
 }
 
 impl EnvironmentOptions {
+    /// Read proxy declarations and their companion variables only for commands that use indexes.
+    pub fn indexes(&self) -> Result<IndexOptions, IndexSettingsError> {
+        let proxy_index = self
+            .proxy_index
+            .value()
+            .map_err(|_| IndexSettingsError::NotUnicode(EnvVars::UV_PROXY_INDEX.to_owned()))?;
+        Ok(IndexOptions {
+            proxy_index: proxy_index
+                .as_deref()
+                .map(proxy_indexes_from_env)
+                .transpose()?,
+            ..IndexOptions::default()
+        })
+    }
+
     /// Validate the command settings, retaining the declarations for requirements files.
     pub fn pip_indexes(
         &self,
         indexes: IndexOptions,
     ) -> Result<PipIndexOptions, IndexSettingsError> {
-        let options = self.indexes.clone().combine(indexes);
+        let options = self.indexes()?.combine(indexes);
         let declarations = if default_index_is_proxy()? && options.proxy_index.is_some() {
             Some(options.clone())
         } else {
@@ -172,7 +184,7 @@ impl EnvironmentOptions {
         &self,
         indexes: IndexOptions,
     ) -> Result<IndexLocations, IndexSettingsError> {
-        self.indexes.clone().combine(indexes).try_into()
+        self.indexes()?.combine(indexes).try_into()
     }
 }
 
