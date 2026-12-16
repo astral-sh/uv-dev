@@ -5031,6 +5031,22 @@ fn lock_ignores_compile_bytecode() {
         .success();
 }
 
+/// An alias for the opposite flag also overrides the environment default.
+#[test]
+fn no_compile_overrides_invalid_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.sync());
+    command.args(["--no-compile", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command.env(EnvVars::UV_COMPILE_BYTECODE, "invalid")
+        )
+    );
+}
+
 /// A space-separated `UV_ENV_FILE` can contain paths that are not valid UTF-8.
 #[cfg(unix)]
 #[test]
