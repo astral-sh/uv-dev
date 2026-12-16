@@ -13,9 +13,9 @@ use uv_static::{EnvVars, InvalidEnvironmentVariable, parse_environment_path};
 use crate::SelfUpdateArgs;
 use crate::options::{ArgumentError, flag as cli_flag};
 use crate::{
-    BreakSystemPackagesArgs, HashCheckingArgs, IndexArgs, Maybe, PublishArgs, RegistryClientArgs,
-    TopLevelArgs, parse_default_index, parse_extra_index_url, parse_find_links, parse_index_url,
-    parse_indices, parse_insecure_host,
+    BreakSystemPackagesArgs, CompileBytecodeArgs, HashCheckingArgs, IndexArgs, Maybe, PublishArgs,
+    PythonInstallCompileBytecodeArgs, RegistryClientArgs, TopLevelArgs, parse_default_index,
+    parse_extra_index_url, parse_find_links, parse_index_url, parse_indices, parse_insecure_host,
 };
 
 type Result<T, E = ArgumentError> = std::result::Result<T, E>;
@@ -119,13 +119,38 @@ impl BreakSystemPackages {
     }
 }
 
-pub(crate) fn compile_bytecode(
-    compile: bool,
-    no_compile: bool,
-    environment: &EnvironmentOptions,
-) -> Result<Option<bool>> {
-    let explicit = cli_flag(compile, no_compile, "compile-bytecode")?;
-    Ok(environment.compile_bytecode.resolve(explicit)?)
+impl From<PythonInstallCompileBytecodeArgs> for CompileBytecodeArgs {
+    fn from(args: PythonInstallCompileBytecodeArgs) -> Self {
+        Self {
+            compile_bytecode: args.compile_bytecode,
+            no_compile_bytecode: args.no_compile_bytecode,
+        }
+    }
+}
+
+impl CompileBytecodeArgs {
+    /// Resolve the command-line flags and `UV_COMPILE_BYTECODE`.
+    pub(crate) fn resolve(&self, environment: &EnvironmentOptions) -> Result<CompileBytecode> {
+        let explicit = cli_flag(
+            self.compile_bytecode,
+            self.no_compile_bytecode,
+            "compile-bytecode",
+        )?;
+        Ok(CompileBytecode(
+            environment.compile_bytecode.resolve(explicit)?,
+        ))
+    }
+}
+
+/// Whether to compile Python files to bytecode after installation.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CompileBytecode(Option<bool>);
+
+impl CompileBytecode {
+    /// Return `None` if neither the command line nor the environment specifies a value.
+    pub(crate) fn is_enabled(self) -> Option<bool> {
+        self.0
+    }
 }
 
 impl HashCheckingArgs {
