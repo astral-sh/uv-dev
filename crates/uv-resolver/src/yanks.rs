@@ -43,7 +43,7 @@ impl AllowedYanks {
             }
         }
 
-        // Allow yanks for any packages that are already pinned in the lockfile.
+        // Allow each locked version even if it was yanked after the lockfile was written.
         for (name, preferences) in manifest.preferences.iter() {
             allowed_yanks
                 .entry(name.clone())
