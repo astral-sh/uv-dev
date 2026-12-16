@@ -8,8 +8,10 @@ use uv_configuration::{
     BuildIsolation, ExcludeNewerPackage, PrereleaseMode, PrereleasePackage, Reinstall, Upgrade,
 };
 use uv_distribution_types::{ConfigSettings, Index, PackageConfigSettings, Requirement};
+use uv_errors::{Hinted, Hints};
 use uv_normalize::PackageName;
 use uv_settings::{Combine, EnvFlag, IndexOptions, PipOptions, ResolverInstallerOptions};
+use uv_shell::Shell;
 use uv_static::{EnvVars, InvalidEnvironmentVariable};
 use uv_warnings::owo_colors::OwoColorize;
 
@@ -28,6 +30,31 @@ pub enum ArgumentError {
     Message(String),
     #[error(transparent)]
     InvalidEnvironmentVariable(#[from] InvalidEnvironmentVariable),
+    #[error("Failed to parse environment variable `{name}`")]
+    InvalidEnvironmentUrl { name: &'static str },
+}
+
+impl Hinted for ArgumentError {
+    fn hints(&self) -> Hints<'_> {
+        let Self::InvalidEnvironmentUrl { name } = self else {
+            return Hints::none();
+        };
+
+        let command = match Shell::from_env() {
+            Some(Shell::Powershell) => format!("$env:{name}"),
+            Some(Shell::Nushell) => format!("$env.{name}"),
+            // Expanding `%VAR%` lets cmd.exe interpret metacharacters in the URL. Filter
+            // the prefix matches from `set` so we only print the requested variable.
+            Some(Shell::Cmd) => format!(r#"set {name}| findstr /i /b "{name}=""#),
+            Some(Shell::Bash | Shell::Csh | Shell::Fish | Shell::Ksh | Shell::Zsh) | None => {
+                format!("printenv {name}")
+            }
+        };
+        Hints::from(format!(
+            "The value is omitted because it may contain credentials. To view it in your shell, run `{}`.",
+            command.green()
+        ))
+    }
 }
 
 /// Given a boolean flag pair (like `--upgrade` and `--no-upgrade`), resolve the value of the flag.

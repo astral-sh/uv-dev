@@ -82,10 +82,27 @@ fn username_password_error() -> ResponseTemplate {
 fn publish_invalid_env_url_redacts_credentials() {
     let context = uv_test::test_context_with_versions!(&[]);
     uv_snapshot!(context.filters(), context.publish()
+        .env(EnvVars::SHELL, "bash")
         .env(EnvVars::UV_PUBLISH_URL, "https://username:secret@["), @"
     exit_code: 2 (failure)
     ----- stderr -----
     error: Failed to parse environment variable `UV_PUBLISH_URL`
+
+    hint: The value is omitted because it may contain credentials. To view it in your shell, run `printenv UV_PUBLISH_URL`.
+    ");
+}
+
+#[test]
+fn publish_invalid_check_url_powershell_hint() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.publish()
+        .env(EnvVars::SHELL, "pwsh")
+        .env(EnvVars::UV_PUBLISH_CHECK_URL, "https://username:secret@["), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_PUBLISH_CHECK_URL`
+
+    hint: The value is omitted because it may contain credentials. To view it in your shell, run `$env:UV_PUBLISH_CHECK_URL`.
     ");
 }
 

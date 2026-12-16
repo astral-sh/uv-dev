@@ -65,6 +65,7 @@ fn write_error_chain(err: &anyhow::Error, stream: impl fmt::Write) -> fmt::Resul
 pub(crate) fn hints_for_error(err: &anyhow::Error) -> Hints<'static> {
     let mut hints = Hints::none();
     for cause in err.chain() {
+        collect_hint::<uv_cli::options::ArgumentError>(cause, &mut hints);
         collect_hint::<AddDependencyError>(cause, &mut hints);
         collect_hint::<ToolRunUsageError>(cause, &mut hints);
         collect_hint::<ToolUpgradeError>(cause, &mut hints);
