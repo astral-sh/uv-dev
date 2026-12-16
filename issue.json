@@ -1,0 +1,1 @@
+{"author":{"id":"U_kgDODE_rWg","is_bot":false,"login":"sarasklenka","name":""},"body":"After a full preview cycle, switch uv's default ZIP backend from `async-zip` to `zip-codec`. Requires [#23467](https://github.com/astral-sh/uv/pull/23467).","number":23959,"title":"Make `zip-codec` the default ZIP backend","url":"https://github.com/astral-sh/uv/issues/23959"}
