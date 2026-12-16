@@ -14,6 +14,8 @@ use uv_static::EnvVars;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
+#[cfg(unix)]
+use uv_test::ReadOnlyDirectoryGuard;
 use uv_test::{TestContext, copy_dir_ignore, packse::PackseServer, uv_snapshot};
 
 #[test]
@@ -5883,6 +5885,73 @@ fn exit_status_signal() -> Result<()> {
     "})?;
     let status = context.run().arg(script.path()).status()?;
     assert_eq!(status.code().expect("a status code"), 139);
+    Ok(())
+}
+
+/// Enabling an extra can make an installed dependency direct in a read-only environment.
+#[cfg(unix)]
+#[test]
+fn run_read_only_requested_metadata() -> Result<()> {
+    let index = PackseServer::new("indexes/default.toml");
+    let context =
+        uv_test::test_context!("3.12").with_env(EnvVars::UV_DEFAULT_INDEX, index.index_url());
+
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "1"
+        requires-python = ">=3.12"
+        dependencies = ["anyio==3.0.0"]
+
+        [project.optional-dependencies]
+        network = ["idna"]
+        http = ["idna", "requests"]
+    "#})?;
+    context.sync().assert().success();
+
+    let idna = context.site_packages().join("idna-3.6.dist-info");
+    let record = idna.join("RECORD");
+    let original = context.read(&record);
+    let _guard = ReadOnlyDirectoryGuard::new(&idna)?;
+
+    uv_snapshot!(context.filters(), context.run()
+        .args(["--frozen", "--extra", "network"])
+        .args(["python", "-c", "import idna; print(idna.__version__)"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    3.6
+    ");
+
+    assert!(!idna.join("REQUESTED").exists());
+    assert_eq!(context.read(&record), original);
+
+    // An explicit sync still needs to write the marker.
+    uv_snapshot!(context.filters(), context.sync()
+        .args(["--frozen", "--inexact", "--extra", "network"]), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to update `REQUESTED` for idna==3.6
+      cause: Permission denied (os error 13) at path "[SITE_PACKAGES]/idna-3.6.dist-info/[TMP]"
+    "#);
+
+    // With a package to install, a staging error must stop the sync before running Python.
+    uv_snapshot!(context.filters(), context.run()
+        .args(["--frozen", "--extra", "http"])
+        .args(["python", "-c", "import requests"]), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to update `REQUESTED` for idna==3.6
+      cause: Permission denied (os error 13) at path "[SITE_PACKAGES]/idna-3.6.dist-info/[TMP]"
+    "#);
+
+    assert!(
+        !context
+            .site_packages()
+            .join("requests-2.31.0.dist-info")
+            .exists()
+    );
+
     Ok(())
 }
 

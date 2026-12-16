@@ -39,6 +39,7 @@ use uv_environment_operations::{
 };
 use uv_fs::which::is_executable;
 use uv_fs::{PythonExt, Simplified, create_symlink};
+use uv_install_operations::Error as InstallError;
 use uv_install_operations::loggers::{DefaultInstallLogger, SummaryInstallLogger};
 use uv_installer::{InstallationStrategy, SatisfiesResult, SitePackages};
 use uv_lock::{Installable, Lock};
@@ -314,7 +315,7 @@ pub async fn run(
                     let err = *err;
                     return Err(UvError::from(err.with_resolution_context("script")).into());
                 }
-                Err(err) => return Err(UvError::from(err).into()),
+                Err(err) => handle_sync_error(err)?,
             }
 
             // Respect any locked preferences when resolving `--with` dependencies downstream.
@@ -398,7 +399,7 @@ pub async fn run(
                 .ok();
 
             match update_environment(
-                environment,
+                environment.clone(),
                 spec,
                 modifications,
                 python_platform.as_ref(),
@@ -428,13 +429,15 @@ pub async fn run(
             )
             .await
             {
-                Ok(update) => Some(update.environment.into_interpreter()),
+                Ok(_) => {}
                 Err(EnvironmentError::Resolve(err)) => {
                     let err = *err;
                     return Err(UvError::from(err.with_resolution_context("script")).into());
                 }
-                Err(err) => return Err(UvError::from(err).into()),
+                Err(err) => handle_sync_error(err)?,
             }
+
+            Some(environment.into_interpreter())
         }
     } else {
         None
@@ -738,7 +741,7 @@ pub async fn run(
                 target.validate_extras(&extras)?;
                 target.validate_groups(&groups)?;
 
-                match sync_from_lock(
+                if let Err(err) = sync_from_lock(
                     target,
                     &venv,
                     &extras,
@@ -766,8 +769,7 @@ pub async fn run(
                 )
                 .await
                 {
-                    Ok(_) => {}
-                    Err(err) => return Err(UvError::from(err).into()),
+                    handle_sync_error(err)?;
                 }
 
                 base_lock = Some((
@@ -1220,6 +1222,17 @@ pub async fn run(
         .with_context(|| format!("Failed to spawn: {}", command.display_executable()))?;
 
     run_to_completion(handle).await
+}
+
+/// An implicit sync can run the command without updating `REQUESTED` in a read-only environment.
+fn handle_sync_error(error: EnvironmentError) -> Result<(), UvError> {
+    if let EnvironmentError::Install(install) = &error
+        && let InstallError::ReadOnlyMetadata(source) = install.as_ref()
+    {
+        debug!("Skipping installer metadata updates in a read-only environment: {source:#}");
+        return Ok(());
+    }
+    Err(error.into())
 }
 
 /// Add the parent environments' site packages to an ephemeral environment.

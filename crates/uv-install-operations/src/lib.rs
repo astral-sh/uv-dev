@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::fmt::Write;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -698,13 +699,26 @@ impl InstallPhase {
 
 /// Apply marker changes when no packages need to be installed or removed.
 pub fn update_requested(updates: &[RequestedUpdate]) -> Result<(), Error> {
-    PreparedMetadata::prepare(updates)?.apply()
+    // A read-only environment is still usable if all packages are installed and
+    // no marker has changed. Once we start applying updates, any failure is fatal.
+    let prepared = PreparedMetadata::prepare(updates).map_err(|err| {
+        if let Some(uv_install_wheel::Error::Io(source)) = err.downcast_ref()
+            && matches!(
+                source.kind(),
+                ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
+            )
+        {
+            return Error::ReadOnlyMetadata(err);
+        }
+        Error::Anyhow(err)
+    })?;
+    prepared.apply()
 }
 
 struct PreparedMetadata<'a>(Vec<(&'a InstalledDist, PreparedRequestedUpdate)>);
 
 impl<'a> PreparedMetadata<'a> {
-    fn prepare(updates: &'a [RequestedUpdate]) -> Result<Self, Error> {
+    fn prepare(updates: &'a [RequestedUpdate]) -> anyhow::Result<Self> {
         let mut prepared = Vec::with_capacity(updates.len());
         for update in updates {
             if let Some(record) =
