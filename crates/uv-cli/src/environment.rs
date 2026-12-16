@@ -5,6 +5,7 @@ use std::fmt::Display;
 use std::path::PathBuf;
 
 use clap_lex::OsStrExt;
+use uv_configuration::BreakSystemPackages;
 use uv_normalize::PackageName;
 use uv_python_types::SystemPython;
 use uv_settings::{EnvFlag, EnvVar, EnvironmentOptions, parse_argument};
@@ -14,9 +15,9 @@ use uv_static::{EnvVars, InvalidEnvironmentVariable, parse_environment_path};
 use crate::SelfUpdateArgs;
 use crate::options::{self, ArgumentError};
 use crate::{
-    HashCheckingArgs, IndexArgs, Maybe, PublishArgs, RegistryClientArgs, TopLevelArgs,
-    parse_default_index, parse_extra_index_url, parse_find_links, parse_index_url, parse_indices,
-    parse_insecure_host,
+    BreakSystemPackagesArgs, HashCheckingArgs, IndexArgs, Maybe, PublishArgs, RegistryClientArgs,
+    TopLevelArgs, parse_default_index, parse_extra_index_url, parse_find_links, parse_index_url,
+    parse_indices, parse_insecure_host,
 };
 
 type Result<T, E = ArgumentError> = std::result::Result<T, E>;
@@ -99,17 +100,19 @@ impl SystemPythonArgs {
     }
 }
 
-pub(crate) fn break_system_packages(
-    allow: bool,
-    disallow: bool,
-    environment: &EnvironmentOptions,
-) -> Result<Option<bool>> {
-    flag_with_env(
-        allow,
-        disallow,
-        "break-system-packages",
-        &environment.break_system_packages,
-    )
+impl BreakSystemPackagesArgs {
+    /// Resolve the command-line flags and `UV_BREAK_SYSTEM_PACKAGES`.
+    pub(crate) fn resolve(
+        self,
+        environment: &EnvironmentOptions,
+    ) -> Result<Option<BreakSystemPackages>> {
+        flag_with_env(
+            self.break_system_packages,
+            self.no_break_system_packages,
+            "break-system-packages",
+            &environment.break_system_packages,
+        )
+    }
 }
 
 pub(crate) fn compile_bytecode(

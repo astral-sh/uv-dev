@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use uv_cache_info::CacheKey;
 use uv_configuration::{
-    AddBoundsKind, AnnotationStyle, Attestations, BuildIsolation, ExcludeDependency,
-    ExcludeNewerPackage, ForkStrategy, IndexStrategy, KeyringProviderType, PackageNameSpecifier,
-    PrereleaseMode, PrereleasePackage, ProxyUrl, Reinstall, RequiredVersion, ResolutionMode,
-    TargetTriple, TrustedHost, TrustedPublishing, Upgrade,
+    AddBoundsKind, AnnotationStyle, Attestations, BreakSystemPackages, BuildIsolation,
+    ExcludeDependency, ExcludeNewerPackage, ForkStrategy, IndexStrategy, KeyringProviderType,
+    PackageNameSpecifier, PrereleaseMode, PrereleasePackage, ProxyUrl, Reinstall, RequiredVersion,
+    ResolutionMode, TargetTriple, TrustedHost, TrustedPublishing, Upgrade,
     serialize_exclude_newer_package_with_spans,
 };
 use uv_distribution_types::{
@@ -1528,7 +1528,7 @@ pub struct PipOptions {
             break-system-packages = true
         "#
     )]
-    pub break_system_packages: Option<bool>,
+    pub break_system_packages: Option<BreakSystemPackages>,
     /// Install packages into the specified directory, rather than into the virtual or system Python
     /// environment. The packages will be installed at the top-level of the directory.
     #[option(
