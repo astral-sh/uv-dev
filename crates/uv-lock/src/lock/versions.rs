@@ -91,7 +91,7 @@ impl<'lock, 'settings> VersionChecker<'lock, 'settings> {
     }
 
     fn find_mismatch(&self) -> Option<LockSatisfactionError> {
-        for (requirement, index, marker) in self.root_selections() {
+        for (requirement, index, marker) in self.roots().root_selections() {
             let package = self.lock.package(index);
             if let Some(mismatch) = self
                 .check_requirement(package, &requirement, || marker)
@@ -115,7 +115,8 @@ impl<'lock, 'settings> VersionChecker<'lock, 'settings> {
                     && !self.modifiers.is_excluded(name)
                     && let Some(mismatch) =
                         self.check_constraints(self.lock.package(index), |constraint| {
-                            self.workspace_member_marker(name)
+                            self.roots()
+                                .workspace_member_marker(name)
                                 .and(constraint.resolve_extras([]))
                         })
                 {
@@ -497,6 +498,53 @@ impl<'lock, 'settings> VersionChecker<'lock, 'settings> {
         !marker_is_unreachable(&self.lock.requires_python, marker)
     }
 
+    /// Return the conditions under which a requirement or constraint's `marker` applies to
+    /// the locked edge `dependency`. The parent package at `index` in `self.lock` records
+    /// this edge in its production, extra, or group section identified by `context`.
+    /// Intersect `marker` with the edge's marker and the conditions under which that section
+    /// is reachable from a root. An unreachable section yields [`MarkerTree::FALSE`].
+    fn edge_marker(
+        &self,
+        index: PackageIndex,
+        context: DependencyContext<'lock>,
+        dependency: &Dependency,
+        marker: MarkerTree,
+    ) -> MarkerTree {
+        let marker = marker.and(dependency.complexified_marker.combined());
+        if marker.is_false() {
+            return marker;
+        }
+        self.reachability()
+            .get(&(index, context))
+            .copied()
+            .unwrap_or(MarkerTree::FALSE)
+            .and(marker)
+    }
+
+    fn roots(&self) -> LockRoots<'lock, '_> {
+        LockRoots {
+            lock: self.lock,
+            modifiers: self.modifiers,
+        }
+    }
+
+    fn reachability(&self) -> &Reachability<'lock> {
+        self.reachability.get_or_init(|| {
+            let members = self
+                .workspace_members
+                .keys()
+                .filter_map(|name| self.lock.workspace_members.get(name).copied());
+            self.roots().compute_reachability(members)
+        })
+    }
+}
+
+struct LockRoots<'lock, 'settings> {
+    lock: &'lock Lock,
+    modifiers: &'settings DependencyModifiers,
+}
+
+impl<'lock> LockRoots<'lock, '_> {
     /// A workspace member is requested in every supported environment unless a global
     /// override or project conflict restricts where the root requirement applies.
     fn workspace_member_marker(&self, name: &PackageName) -> MarkerTree {
@@ -581,36 +629,11 @@ impl<'lock, 'settings> VersionChecker<'lock, 'settings> {
             })
     }
 
-    /// Return the conditions under which a requirement or constraint's `marker` applies to
-    /// the locked edge `dependency`. The parent package at `index` in `self.lock` records
-    /// this edge in its production, extra, or group section identified by `context`.
-    /// Intersect `marker` with the edge's marker and the conditions under which that section
-    /// is reachable from a root. An unreachable section yields [`MarkerTree::FALSE`].
-    fn edge_marker(
-        &self,
-        index: PackageIndex,
-        context: DependencyContext<'lock>,
-        dependency: &Dependency,
-        marker: MarkerTree,
-    ) -> MarkerTree {
-        let marker = marker.and(dependency.complexified_marker.combined());
-        if marker.is_false() {
-            return marker;
-        }
-        self.reachability()
-            .get(&(index, context))
-            .copied()
-            .unwrap_or(MarkerTree::FALSE)
-            .and(marker)
-    }
-
-    fn reachability(&self) -> &Reachability<'lock> {
-        self.reachability
-            .get_or_init(|| self.compute_reachability())
-    }
-
     /// Restore the parent context removed from locked edge markers during serialization.
-    fn compute_reachability(&self) -> Reachability<'lock> {
+    fn compute_reachability(
+        &self,
+        members: impl Iterator<Item = PackageIndex>,
+    ) -> Reachability<'lock> {
         // Record which projects, extras, and groups a path selects when a lockfile marker
         // or declared conflict refers to them. For example, a marker can test
         // `extra == 'extra-7-project-legacy'` for an index scoped to `project[legacy]`,
@@ -640,11 +663,7 @@ impl<'lock, 'settings> VersionChecker<'lock, 'settings> {
 
         let mut queue = VecDeque::new();
         let environment = self.environment();
-        for &index in self
-            .workspace_members
-            .keys()
-            .filter_map(|name| self.lock.workspace_members.get(name))
-        {
+        for index in members {
             let package = self.lock.package(index);
             let marker = environment.and(self.workspace_override_marker(&package.id.name, None));
             queue.push_back((index, DependencyContext::Production, marker));
