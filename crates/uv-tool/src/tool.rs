@@ -67,18 +67,21 @@ enum RequirementWire {
 }
 
 impl Tool {
-    pub(crate) fn from_wire(tool: ToolWire, git_lfs: &GitLfsSetting) -> Self {
-        Self {
+    pub(crate) fn from_wire(
+        tool: ToolWire,
+        git_lfs: &GitLfsSetting,
+    ) -> Result<Self, uv_configuration::GitLfsError> {
+        Ok(Self {
             requirements: tool
                 .requirements
                 .into_iter()
                 .map(|req| match req {
-                    RequirementWire::Requirement(requirements) => requirements,
+                    RequirementWire::Requirement(requirements) => Ok(requirements),
                     RequirementWire::Deprecated(requirement) => {
                         git_lfs.direct_requirement(requirement)
                     }
                 })
-                .collect(),
+                .collect::<Result<_, _>>()?,
             constraints: tool.constraints,
             overrides: tool.overrides,
             excludes: tool.excludes,
@@ -86,7 +89,7 @@ impl Tool {
             python: tool.python,
             entrypoints: tool.entrypoints,
             options: tool.options.into(),
-        }
+        })
     }
 }
 

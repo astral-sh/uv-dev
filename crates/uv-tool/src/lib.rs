@@ -66,6 +66,8 @@ impl ToolEnvironment {
 #[derive(Error, Debug)]
 pub enum Error {
     #[error(transparent)]
+    GitLfs(#[from] uv_configuration::GitLfsError),
+    #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
     LockedFile(#[from] LockedFileError),
@@ -98,6 +100,7 @@ impl Error {
             Self::LockedFile(err) => err.as_io_error(),
             Self::VirtualEnvError(uv_virtualenv::Error::Io(err)) => Some(err),
             Self::ReceiptWrite(_, _)
+            | Self::GitLfs(_)
             | Self::ReceiptRead(_, _)
             | Self::VirtualEnvError(_)
             | Self::EntrypointRead(_)
@@ -192,10 +195,9 @@ impl InstalledTools {
                 }
                 Err(err) => return Err(err.into()),
             };
-            match ToolReceipt::from_string(&contents, &self.git_lfs) {
+            match ToolReceipt::from_string(&contents, &path, &self.git_lfs) {
                 Ok(tool_receipt) => tools.push((name, Ok(tool_receipt.tool))),
                 Err(err) => {
-                    let err = Error::ReceiptRead(path, Box::new(err));
                     tools.push((name, Err(err)));
                 }
             }

@@ -3210,7 +3210,7 @@ impl AuditSettings {
 fn workspace_overrides(
     filesystem: Option<&FilesystemOptions>,
     git_lfs: &GitLfsSetting,
-) -> Vec<Override<Requirement>> {
+) -> Result<Vec<Override<Requirement>>> {
     let mut overrides = Vec::new();
     for dependency in filesystem
         .and_then(|configuration| configuration.override_dependencies.as_ref())
@@ -3224,7 +3224,7 @@ fn workspace_overrides(
                         requirement
                             .clone()
                             .with_origin(RequirementOrigin::Workspace),
-                    ),
+                    )?,
                 ));
             }
             OverrideDependency::Package(package) => {
@@ -3239,12 +3239,12 @@ fn workspace_overrides(
                                 requirement.with_origin(RequirementOrigin::Workspace),
                             )
                         })
-                        .collect(),
+                        .collect::<Result<_, _>>()?,
                 }));
             }
         }
     }
-    overrides
+    Ok(overrides)
 }
 
 /// Resolve requirements-file arguments, using environment values only when the CLI did not
@@ -3359,12 +3359,12 @@ impl PipCompileSettings {
                         .lfs
                         .direct_requirement(requirement.with_origin(RequirementOrigin::Workspace))
                 })
-                .collect()
+                .collect::<Result<_, _>>()?
         } else {
             Vec::new()
         };
 
-        let overrides_from_workspace = workspace_overrides(filesystem.as_ref(), &environment.lfs);
+        let overrides_from_workspace = workspace_overrides(filesystem.as_ref(), &environment.lfs)?;
 
         let excludes_from_workspace = if let Some(configuration) = &filesystem {
             configuration
@@ -3383,14 +3383,14 @@ impl PipCompileSettings {
                 .into_iter()
                 .map(|requirement| {
                     let (requirement, hashes) = requirement.into_parts();
-                    NameRequirementSpecification {
+                    Ok(NameRequirementSpecification {
                         requirement: environment.lfs.direct_requirement(
                             requirement.with_origin(RequirementOrigin::Workspace),
-                        ),
+                        )?,
                         hashes,
-                    }
+                    })
                 })
-                .collect()
+                .collect::<Result<_, uv_configuration::GitLfsError>>()?
         } else {
             Vec::new()
         };
@@ -3693,12 +3693,12 @@ impl PipInstallSettings {
                         .lfs
                         .direct_requirement(requirement.with_origin(RequirementOrigin::Workspace))
                 })
-                .collect()
+                .collect::<Result<_, _>>()?
         } else {
             Vec::new()
         };
 
-        let overrides_from_workspace = workspace_overrides(filesystem.as_ref(), &environment.lfs);
+        let overrides_from_workspace = workspace_overrides(filesystem.as_ref(), &environment.lfs)?;
 
         let excludes_from_workspace = if let Some(configuration) = &filesystem {
             configuration
@@ -3717,14 +3717,14 @@ impl PipInstallSettings {
                 .into_iter()
                 .map(|requirement| {
                     let (requirement, hashes) = requirement.into_parts();
-                    NameRequirementSpecification {
+                    Ok(NameRequirementSpecification {
                         requirement: environment.lfs.direct_requirement(
                             requirement.with_origin(RequirementOrigin::Workspace),
-                        ),
+                        )?,
                         hashes,
-                    }
+                    })
                 })
-                .collect()
+                .collect::<Result<_, uv_configuration::GitLfsError>>()?
         } else {
             Vec::new()
         };
@@ -4170,14 +4170,14 @@ impl BuildSettings {
                 .into_iter()
                 .map(|requirement| {
                     let (requirement, hashes) = requirement.into_parts();
-                    NameRequirementSpecification {
+                    Ok(NameRequirementSpecification {
                         requirement: environment.lfs.direct_requirement(
                             requirement.with_origin(RequirementOrigin::Workspace),
-                        ),
+                        )?,
                         hashes,
-                    }
+                    })
                 })
-                .collect()
+                .collect::<Result<_, uv_configuration::GitLfsError>>()?
         } else {
             Vec::new()
         };

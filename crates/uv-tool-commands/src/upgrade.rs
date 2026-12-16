@@ -90,7 +90,7 @@ pub async fn upgrade(
             for name in names {
                 let mut requirement =
                     Requirement::from(uv_pep508::Requirement::parse(&name, &*CWD)?);
-                git_lfs.apply(&mut requirement);
+                git_lfs.apply(&mut requirement)?;
                 map.entry(requirement.name.clone())
                     .or_insert_with(Vec::new)
                     .push(requirement);
@@ -314,7 +314,10 @@ async fn upgrade_tool(
     // Ensure the tool is installed.
     let existing_tool_receipt = installed_tools
         .get_tool_receipt(name)
-        .map_err(|_| ToolUpgradeError::InvalidReceipt(name.clone()))?
+        .map_err(|err| match err {
+            uv_tool::Error::GitLfs(err) => ToolError::Anyhow(err.into()),
+            _ => ToolUpgradeError::InvalidReceipt(name.clone()).into(),
+        })?
         .ok_or_else(|| ToolUpgradeError::NotInstalled(name.clone()))?;
 
     let environment = installed_tools
@@ -461,7 +464,7 @@ async fn upgrade_tool(
             let extra_build_requires = LoweredExtraBuildDependencies::from_non_lowered(
                 extra_build_dependencies.clone(),
                 &settings.resolver.sources,
-            )
+            )?
             .into_inner();
             let tags = resolution_tags(
                 None,

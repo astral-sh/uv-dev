@@ -234,7 +234,7 @@ pub async fn pip_compile(
         &client_builder,
     )
     .await?
-    .with_git_lfs(&sources.git_lfs, None);
+    .with_git_lfs(&sources.git_lfs, None, None)?;
 
     override_dependencies.extend(overrides_from_workspace);
 
@@ -504,9 +504,11 @@ pub async fn pip_compile(
         build_hash_checking,
     )?;
     // Lower the extra build dependencies, if any.
-    let extra_build_requires =
-        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone(), &sources)
-            .into_inner();
+    let extra_build_requires = LoweredExtraBuildDependencies::from_non_lowered(
+        extra_build_dependencies.clone(),
+        &sources,
+    )?
+    .into_inner();
 
     // Create a build dispatch.
     let build_dispatch = BuildDispatch::new(

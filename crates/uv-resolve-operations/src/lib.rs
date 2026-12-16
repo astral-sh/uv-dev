@@ -55,7 +55,6 @@ pub async fn read_requirements(
     excludes: &[RequirementsSource],
     extras: &ExtrasSpecification,
     groups: Option<&GroupsSpecification>,
-    git_lfs: &GitLfsSetting,
     client_builder: &BaseClientBuilder<'_>,
 ) -> Result<RequirementsSpecification, Error> {
     // If the user requests `extras` but does not provide a valid source (e.g., a `pyproject.toml`),
@@ -76,8 +75,7 @@ pub async fn read_requirements(
         groups,
         client_builder,
     )
-    .await?
-    .with_git_lfs(git_lfs, None))
+    .await?)
 }
 
 /// Resolve a set of constraints.
@@ -89,7 +87,7 @@ pub async fn read_constraints(
     Ok(
         RequirementsSpecification::from_sources(&[], constraints, &[], &[], None, client_builder)
             .await?
-            .with_git_lfs(git_lfs, None)
+            .with_git_lfs(git_lfs, None, None)?
             .constraints,
     )
 }
@@ -268,15 +266,19 @@ pub async fn resolve(
     };
 
     // Collect constraints, overrides, and excludes.
-    let constraints = Constraints::from_requirements(
-        constraints
-            .into_iter()
-            .map(|constraint| constraint.requirement)
-            .chain(upgrade.constraints().cloned().map(|mut requirement| {
-                build_dispatch.sources().git_lfs.apply(&mut requirement);
-                requirement
-            })),
-    );
+    let mut constraints = constraints
+        .into_iter()
+        .map(|constraint| constraint.requirement)
+        .collect::<Vec<_>>();
+    for mut requirement in upgrade.constraints().cloned() {
+        build_dispatch
+            .sources()
+            .git_lfs
+            .apply(&mut requirement)
+            .map_err(anyhow::Error::from)?;
+        constraints.push(requirement);
+    }
+    let constraints = Constraints::from_requirements(constraints.into_iter());
     let overrides = Overrides::from_entries(
         lowered_overrides
             .into_iter()

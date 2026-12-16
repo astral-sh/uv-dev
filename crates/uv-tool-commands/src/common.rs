@@ -483,7 +483,7 @@ impl ToolLock {
         let extra_build_requires = LoweredExtraBuildDependencies::from_non_lowered(
             extra_build_dependencies.clone(),
             sources,
-        )
+        )?
         .into_inner();
         let build_dispatch = BuildDispatch::new(
             &client,

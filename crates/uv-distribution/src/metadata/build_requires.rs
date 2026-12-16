@@ -26,15 +26,18 @@ pub struct BuildRequires {
 impl BuildRequires {
     /// Lower without considering `tool.uv` in `pyproject.toml`, used for index and other archive
     /// dependencies.
-    fn from_metadata23(metadata: uv_pypi_types::BuildRequires, sources: &SourceSettings) -> Self {
-        Self {
+    fn from_metadata23(
+        metadata: uv_pypi_types::BuildRequires,
+        sources: &SourceSettings,
+    ) -> Result<Self, MetadataError> {
+        Ok(Self {
             name: metadata.name,
             requires_dist: metadata
                 .requires_dist
                 .into_iter()
                 .map(|requirement| sources.git_lfs.direct_requirement(requirement))
-                .collect(),
-        }
+                .collect::<Result<_, _>>()?,
+        })
     }
 
     /// Lower by considering `tool.uv` in `pyproject.toml` if present, used for Git and directory
@@ -66,7 +69,7 @@ impl BuildRequires {
         )
         .await?
         else {
-            return Ok(Self::from_metadata23(metadata, sources));
+            return Self::from_metadata23(metadata, sources);
         };
 
         Self::from_project_workspace(
@@ -119,7 +122,7 @@ impl BuildRequires {
         let mut requires_dist = Vec::new();
         for requirement in metadata.requires_dist {
             if sources.no_sources.for_package(&requirement.name) {
-                requires_dist.push(sources.git_lfs.direct_requirement(requirement));
+                requires_dist.push(sources.git_lfs.direct_requirement(requirement)?);
                 continue;
             }
 
@@ -187,7 +190,7 @@ impl BuildRequires {
         let mut requires_dist = Vec::new();
         for requirement in metadata.requires_dist {
             if sources.no_sources.for_package(&requirement.name) {
-                requires_dist.push(sources.git_lfs.direct_requirement(requirement));
+                requires_dist.push(sources.git_lfs.direct_requirement(requirement)?);
                 continue;
             }
 
@@ -318,10 +321,7 @@ impl LoweredExtraBuildDependencies {
             }
             NoSources::All | NoSources::Packages(_) => {
                 // Without source resolution, just return the dependencies as-is
-                Ok(Self::from_non_lowered(
-                    extra_build_dependencies,
-                    source_strategy,
-                ))
+                Self::from_non_lowered(extra_build_dependencies, source_strategy)
             }
         }
     }
@@ -335,32 +335,22 @@ impl LoweredExtraBuildDependencies {
     pub fn from_non_lowered(
         extra_build_dependencies: ExtraBuildDependencies,
         sources: &SourceSettings,
-    ) -> Self {
-        Self(
-            extra_build_dependencies
-                .into_iter()
-                .map(|(name, requirements)| {
-                    (
-                        name,
-                        requirements
-                            .into_iter()
-                            .map(
-                                |ExtraBuildDependency {
-                                     requirement,
-                                     match_runtime,
-                                 }| {
-                                    ExtraBuildRequirement {
-                                        requirement: sources
-                                            .git_lfs
-                                            .direct_requirement(requirement),
-                                        match_runtime,
-                                    }
-                                },
-                            )
-                            .collect::<Vec<_>>(),
-                    )
-                })
-                .collect(),
-        )
+    ) -> Result<Self, MetadataError> {
+        let mut build_requires = ExtraBuildRequires::default();
+        for (name, dependencies) in extra_build_dependencies {
+            let mut requirements = Vec::with_capacity(dependencies.len());
+            for ExtraBuildDependency {
+                requirement,
+                match_runtime,
+            } in dependencies
+            {
+                requirements.push(ExtraBuildRequirement {
+                    requirement: sources.git_lfs.direct_requirement(requirement)?,
+                    match_runtime,
+                });
+            }
+            build_requires.insert(name, requirements);
+        }
+        Ok(Self(build_requires))
     }
 }

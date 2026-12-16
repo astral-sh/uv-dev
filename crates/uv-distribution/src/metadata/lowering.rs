@@ -210,9 +210,10 @@ impl LoweredRequirement {
             let mut remaining = total.negate();
             remaining = remaining.and(requirement.marker);
 
-            Self(Requirement {
-                marker: remaining,
-                ..settings.git_lfs.direct_requirement(requirement.clone())
+            (!remaining.is_false()).then(|| {
+                let mut requirement = requirement.clone();
+                requirement.marker = remaining;
+                Self::preserve_git_source(requirement, settings, None)
             })
         };
 
@@ -239,7 +240,7 @@ impl LoweredRequirement {
                                 rev,
                                 tag,
                                 branch,
-                                settings.git_lfs.resolve(lfs),
+                                settings.git_lfs.resolve(lfs)?,
                             )?;
                             (source, marker)
                         }
@@ -345,7 +346,7 @@ impl LoweredRequirement {
             }))
             .await
             .into_iter()
-            .chain(std::iter::once(Ok(remaining)))
+            .chain(remaining)
             .filter(|requirement| match requirement {
                 Ok(requirement) => !requirement.0.marker.is_false(),
                 Err(_) => true,
@@ -369,9 +370,11 @@ impl LoweredRequirement {
         let source = sources.get(&requirement.name).cloned();
 
         let Some(source) = source else {
-            return Either::Left(std::iter::once(Ok(Self(
-                settings.git_lfs.direct_requirement(requirement),
-            ))));
+            return Either::Left(std::iter::once(Self::preserve_git_source(
+                requirement,
+                settings,
+                None,
+            )));
         };
 
         // If the source only applies to a given extra, filter it out.
@@ -401,9 +404,10 @@ impl LoweredRequirement {
             let mut remaining = total.negate();
             remaining = remaining.and(requirement.marker);
 
-            Self(Requirement {
-                marker: remaining,
-                ..settings.git_lfs.direct_requirement(requirement.clone())
+            (!remaining.is_false()).then(|| {
+                let mut requirement = requirement.clone();
+                requirement.marker = remaining;
+                Self::preserve_git_source(requirement, settings, None)
             })
         };
 
@@ -430,7 +434,7 @@ impl LoweredRequirement {
                                 rev,
                                 tag,
                                 branch,
-                                settings.git_lfs.resolve(lfs),
+                                settings.git_lfs.resolve(lfs)?,
                             )?;
                             (source, marker)
                         }
@@ -515,7 +519,7 @@ impl LoweredRequirement {
             }))
             .await
             .into_iter()
-            .chain(std::iter::once(Ok(remaining)))
+            .chain(remaining)
             .filter(|requirement| match requirement {
                 Ok(requirement) => !requirement.0.marker.is_false(),
                 Err(_) => true,
@@ -531,23 +535,23 @@ impl LoweredRequirement {
         git_member: Option<&GitWorkspaceMember>,
     ) -> Result<Self, LoweringError> {
         let Some(git_member) = git_member else {
-            return Ok(Self(settings.git_lfs.direct_requirement(requirement)));
+            return Ok(Self(settings.git_lfs.direct_requirement(requirement)?));
         };
 
         let Some(VersionOrUrl::Url(url)) = &requirement.version_or_url else {
-            return Ok(Self(settings.git_lfs.direct_requirement(requirement)));
+            return Ok(Self(settings.git_lfs.direct_requirement(requirement)?));
         };
 
         let (install_path, is_archive) = match &url.parsed_url {
             ParsedUrl::Directory(directory) => (directory.install_path.as_ref(), false),
             ParsedUrl::Path(path) => (path.install_path.as_ref(), true),
-            _ => return Ok(Self(settings.git_lfs.direct_requirement(requirement))),
+            _ => return Ok(Self(settings.git_lfs.direct_requirement(requirement)?)),
         };
 
         let install_path = git_path(install_path)?;
         let fetch_root = git_path(git_member.fetch_root)?;
         if !install_path.starts_with(&fetch_root) {
-            return Ok(Self(settings.git_lfs.direct_requirement(requirement)));
+            return Ok(Self(settings.git_lfs.direct_requirement(requirement)?));
         }
 
         Ok(Self(Requirement {
@@ -575,6 +579,8 @@ impl LoweredRequirement {
 /// `project.{dependencies,optional-dependencies}`.
 #[derive(DebugNoInline, Error)]
 pub enum LoweringError {
+    #[error(transparent)]
+    GitLfs(#[from] uv_configuration::GitLfsError),
     #[error(
         "`{0}` is included as a workspace member, but is missing an entry in `tool.uv.sources` (e.g., `{0} = {{ workspace = true }}`)"
     )]

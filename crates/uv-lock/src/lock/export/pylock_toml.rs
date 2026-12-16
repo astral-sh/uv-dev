@@ -63,6 +63,8 @@ fn each_element_on_its_line_array(elements: impl Iterator<Item = impl Into<Value
 
 #[derive(Debug, thiserror::Error)]
 pub enum PylockTomlErrorKind {
+    #[error(transparent)]
+    GitLfs(#[from] uv_configuration::GitLfsError),
     #[error("The target environment is not supported by the lockfile")]
     IncompatibleEnvironment,
     #[error("Multiple active package entries found for `{0}`")]
@@ -1711,7 +1713,7 @@ impl PylockTomlVcs {
             let precise = self.commit_id;
 
             // PEP 751 does not record whether Git LFS is enabled.
-            GitUrl::from_commit(url, reference, precise, git_lfs.resolve(None).into())?
+            GitUrl::from_commit(url, reference, precise, git_lfs.resolve(None)?.into())?
         };
 
         // Reconstruct the PEP 508-compatible URL from the `GitSource`.

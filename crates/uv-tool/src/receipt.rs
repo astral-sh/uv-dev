@@ -15,22 +15,26 @@ pub(crate) struct ToolReceipt {
 
 impl ToolReceipt {
     /// Parse the receipt, applying the Git default only to legacy PEP 508 requirements.
-    pub(crate) fn from_string(raw: &str, git_lfs: &GitLfsSetting) -> Result<Self, toml::de::Error> {
+    pub(crate) fn from_string(
+        raw: &str,
+        path: &Path,
+        git_lfs: &GitLfsSetting,
+    ) -> Result<Self, crate::Error> {
         #[derive(Deserialize)]
         struct Receipt {
             tool: ToolWire,
         }
-        let receipt: Receipt = toml::from_str(raw)?;
+        let receipt: Receipt = toml::from_str(raw)
+            .map_err(|err| crate::Error::ReceiptRead(path.to_owned(), Box::new(err)))?;
         Ok(Self {
-            tool: Tool::from_wire(receipt.tool, git_lfs),
+            tool: Tool::from_wire(receipt.tool, git_lfs)?,
         })
     }
 
     /// Read a [`ToolReceipt`] from the given path.
     pub(crate) fn from_path(path: &Path, git_lfs: &GitLfsSetting) -> Result<Self, crate::Error> {
         let contents = fs_err::read_to_string(path)?;
-        Self::from_string(&contents, git_lfs)
-            .map_err(|err| crate::Error::ReceiptRead(path.to_owned(), Box::new(err)))
+        Self::from_string(&contents, path, git_lfs)
     }
 
     /// Returns the TOML representation of this receipt.

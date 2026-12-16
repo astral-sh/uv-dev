@@ -146,43 +146,21 @@ pub async fn pip_install(
     let client_builder = client_builder.clone().keyring(keyring_provider);
 
     // Read all requirements from the provided sources.
-    let RequirementsSpecification {
-        project,
-        requirements,
-        constraints,
-        overrides,
-        mut override_dependencies,
-        excludes,
-        pylock,
-        pylock_groups,
-        source_trees,
-        groups,
-        index_url,
-        extra_index_urls,
-        no_index,
-        require_hashes,
-        find_links,
-        no_binary,
-        no_build,
-        extras: _,
-    } = uv_resolve_operations::read_requirements(
+    let spec = uv_resolve_operations::read_requirements(
         requirements,
         constraints,
         overrides,
         excludes,
         extras,
         Some(groups),
-        &sources.git_lfs,
         &client_builder,
     )
     .await?;
 
-    override_dependencies.extend(overrides_from_workspace);
-
-    let hash_checking = HashCheckingMode::from_requirements_txt(hash_checking, require_hashes);
+    let hash_checking = HashCheckingMode::from_requirements_txt(hash_checking, spec.require_hashes);
     let build_hash_checking = resolve_build_hash_checking(hash_checking, build_hash_checking);
 
-    if pylock.is_some() {
+    if spec.pylock.is_some() {
         if !preview.is_enabled(PreviewFeature::Pylock) {
             warn_user!(
                 "The `--pylock` option is experimental and may change without warning. Pass `--preview-features {}` to disable this warning.",
@@ -190,21 +168,6 @@ pub async fn pip_install(
             );
         }
     }
-
-    let constraints: Vec<NameRequirementSpecification> = constraints
-        .iter()
-        .cloned()
-        .chain(
-            constraints_from_workspace
-                .into_iter()
-                .map(NameRequirementSpecification::from),
-        )
-        .collect();
-
-    let excludes: Vec<ExcludeDependency> = excludes
-        .into_iter()
-        .chain(excludes_from_workspace)
-        .collect();
 
     // Read build constraints.
     let build_constraints = Constraints::from_specifications(
@@ -254,9 +217,11 @@ pub async fn pip_install(
     };
 
     // Lower the extra build dependencies, if any.
-    let extra_build_requires =
-        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone(), &sources)
-            .into_inner();
+    let extra_build_requires = LoweredExtraBuildDependencies::from_non_lowered(
+        extra_build_dependencies.clone(),
+        &sources,
+    )?
+    .into_inner();
 
     // Apply any `--target` or `--prefix` directories.
     let environment = if let Some(target) = target {
@@ -321,6 +286,44 @@ pub async fn pip_install(
         python_platform.as_ref(),
         interpreter,
     )?;
+
+    let RequirementsSpecification {
+        project,
+        requirements,
+        constraints,
+        overrides,
+        mut override_dependencies,
+        excludes,
+        pylock,
+        pylock_groups,
+        source_trees,
+        groups,
+        index_url,
+        extra_index_urls,
+        no_index,
+        require_hashes: _,
+        find_links,
+        no_binary,
+        no_build,
+        extras: _,
+    } = spec.with_git_lfs(&sources.git_lfs, None, Some(&marker_env))?;
+
+    override_dependencies.extend(overrides_from_workspace);
+
+    let constraints: Vec<NameRequirementSpecification> = constraints
+        .iter()
+        .cloned()
+        .chain(
+            constraints_from_workspace
+                .into_iter()
+                .map(NameRequirementSpecification::from),
+        )
+        .collect();
+
+    let excludes: Vec<ExcludeDependency> = excludes
+        .into_iter()
+        .chain(excludes_from_workspace)
+        .collect();
 
     // With sufficient modifications, installation only needs installed distributions selected by
     // the resolution. A `pylock.toml` resolution never consults the environment, while reinstalling
