@@ -124,6 +124,10 @@ pub async fn resolve(
 ) -> Result<(ResolverOutput, HashStrategy), Error> {
     let start = std::time::Instant::now();
 
+    // Inferring the name of a bare URL can invoke the build backend. Skip it if
+    // the requirement does not apply to the target environment.
+    let marker_environment = resolver_env.marker_environment();
+
     // Resolve the requirements from the provided sources.
     let requirements = {
         // Partition the requirements into named and unnamed requirements.
@@ -143,7 +147,9 @@ pub async fn resolve(
                     .with_recorder(recorder.clone()),
                 )
                 .with_reporter(Arc::new(ResolverReporter::from(printer)))
-                .resolve(unnamed.into_iter())
+                .resolve(unnamed.into_iter().filter(|requirement| {
+                    requirement.evaluate_optional_environment(marker_environment, &[])
+                }))
                 .await?,
             );
         }
@@ -277,7 +283,9 @@ pub async fn resolve(
                     .with_recorder(recorder.clone()),
                 )
                 .with_reporter(Arc::new(ResolverReporter::from(printer)))
-                .resolve(unnamed.into_iter())
+                .resolve(unnamed.into_iter().filter(|requirement| {
+                    requirement.evaluate_optional_environment(marker_environment, &[])
+                }))
                 .await?,
             );
         }
