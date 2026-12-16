@@ -2297,22 +2297,22 @@ impl AddSettings {
             DependencyType::Production
         };
 
-        // If the user passed an `--index-url` or `--extra-index-url`, warn.
+        // Index URL options only apply to this invocation.
+        let index_target = if script.is_some() {
+            "the script"
+        } else {
+            "the `pyproject.toml` file"
+        };
         if installer
             .index_args
             .index_url
             .as_ref()
             .is_some_and(Maybe::is_some)
         {
-            if script.is_some() {
-                warn_user_once!(
-                    "Indexes specified via `--index-url` will not be persisted to the script; use `--default-index` instead."
-                );
-            } else {
-                warn_user_once!(
-                    "Indexes specified via `--index-url` will not be persisted to the `pyproject.toml` file; use `--default-index` instead."
-                );
-            }
+            warn_user_once!(
+                "Indexes specified via `--index-url` will not be persisted to {index_target}";
+                hint: "Use `--default-index` instead"
+            );
         }
 
         if installer
@@ -2321,15 +2321,10 @@ impl AddSettings {
             .as_ref()
             .is_some_and(|extra_index_url| extra_index_url.iter().any(Maybe::is_some))
         {
-            if script.is_some() {
-                warn_user_once!(
-                    "Indexes specified via `--extra-index-url` will not be persisted to the script; use `--index` instead."
-                );
-            } else {
-                warn_user_once!(
-                    "Indexes specified via `--extra-index-url` will not be persisted to the `pyproject.toml` file; use `--index` instead."
-                );
-            }
+            warn_user_once!(
+                "Indexes specified via `--extra-index-url` will not be persisted to {index_target}";
+                hint: "Use `--index` instead"
+            );
         }
 
         let filesystem_install_mirrors = filesystem
