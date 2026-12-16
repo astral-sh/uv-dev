@@ -324,17 +324,20 @@ impl IntoPipOptions for ResolverArgs {
                     .into_iter()
                     .collect::<PackageConfigSettings>()
             }),
-            no_build_isolation: environment::flag_with_env(
-                no_build_isolation,
-                build_isolation,
-                "build-isolation",
+            no_build_isolation: environment::package_flag(
+                flag(no_build_isolation, build_isolation, "build-isolation")?,
                 EnvVars::UV_NO_BUILD_ISOLATION,
+                &no_build_isolation_package,
             )?,
             no_build_isolation_package: Some(no_build_isolation_package),
             exclude_newer: environment::value(exclude_newer, EnvVars::UV_EXCLUDE_NEWER)?,
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
             link_mode: environment::value_enum(link_mode, EnvVars::UV_LINK_MODE)?,
-            no_sources: environment::flag(no_sources, EnvVars::UV_NO_SOURCES)?.then_some(true),
+            no_sources: environment::package_flag(
+                no_sources.then_some(true),
+                EnvVars::UV_NO_SOURCES,
+                &no_sources_package,
+            )?,
             no_sources_package: if no_sources_package.is_empty() {
                 None
             } else {
@@ -407,7 +410,11 @@ impl IntoPipOptions for InstallerArgs {
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
             link_mode: environment::value_enum(link_mode, EnvVars::UV_LINK_MODE)?,
             compile_bytecode: compile_bytecode.resolve()?,
-            no_sources: environment::flag(no_sources, EnvVars::UV_NO_SOURCES)?.then_some(true),
+            no_sources: environment::package_flag(
+                no_sources.then_some(true),
+                EnvVars::UV_NO_SOURCES,
+                &no_sources_package,
+            )?,
             no_sources_package: if no_sources_package.is_empty() {
                 None
             } else {
@@ -503,18 +510,21 @@ impl IntoPipOptions for ResolverInstallerArgs {
                     .into_iter()
                     .collect::<PackageConfigSettings>()
             }),
-            no_build_isolation: environment::flag_with_env(
-                no_build_isolation,
-                build_isolation,
-                "build-isolation",
+            no_build_isolation: environment::package_flag(
+                flag(no_build_isolation, build_isolation, "build-isolation")?,
                 EnvVars::UV_NO_BUILD_ISOLATION,
+                &no_build_isolation_package,
             )?,
             no_build_isolation_package: Some(no_build_isolation_package),
             exclude_newer: environment::value(exclude_newer, EnvVars::UV_EXCLUDE_NEWER)?,
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
             link_mode: environment::value_enum(link_mode, EnvVars::UV_LINK_MODE)?,
             compile_bytecode: compile_bytecode.resolve()?,
-            no_sources: environment::flag(no_sources, EnvVars::UV_NO_SOURCES)?.then_some(true),
+            no_sources: environment::package_flag(
+                no_sources.then_some(true),
+                EnvVars::UV_NO_SOURCES,
+                &no_sources_package,
+            )?,
             no_sources_package: if no_sources_package.is_empty() {
                 None
             } else {
@@ -780,11 +790,10 @@ pub(crate) fn resolver_options(
                 .collect::<PackageConfigSettings>()
         }),
         build_isolation: BuildIsolation::from_args(
-            environment::flag_with_env(
-                no_build_isolation,
-                build_isolation,
-                "build-isolation",
+            environment::package_flag(
+                flag(no_build_isolation, build_isolation, "build-isolation")?,
                 EnvVars::UV_NO_BUILD_ISOLATION,
+                &no_build_isolation_package,
             )?,
             no_build_isolation_package,
         ),
@@ -799,19 +808,31 @@ pub(crate) fn resolver_options(
         exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
         link_mode: environment::value_enum(link_mode, EnvVars::UV_LINK_MODE)?,
         compile_bytecode,
-        no_build: environment::flag_with_env(no_build, build, "build", EnvVars::UV_NO_BUILD)?,
+        no_build: environment::package_flag(
+            flag(no_build, build, "build")?,
+            EnvVars::UV_NO_BUILD,
+            &no_build_package,
+        )?,
         no_build_package: if no_build_package.is_empty() {
             None
         } else {
             Some(no_build_package)
         },
-        no_binary: environment::flag_with_env(no_binary, binary, "binary", EnvVars::UV_NO_BINARY)?,
+        no_binary: environment::package_flag(
+            flag(no_binary, binary, "binary")?,
+            EnvVars::UV_NO_BINARY,
+            &no_binary_package,
+        )?,
         no_binary_package: if no_binary_package.is_empty() {
             None
         } else {
             Some(no_binary_package)
         },
-        no_sources: environment::flag(no_sources, EnvVars::UV_NO_SOURCES)?.then_some(true),
+        no_sources: environment::package_flag(
+            no_sources.then_some(true),
+            EnvVars::UV_NO_SOURCES,
+            &no_sources_package,
+        )?,
         no_sources_package: if no_sources_package.is_empty() {
             None
         } else {
