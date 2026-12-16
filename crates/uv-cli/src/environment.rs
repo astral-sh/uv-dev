@@ -244,29 +244,41 @@ pub(crate) fn tool_env_files(cli: Vec<PathBuf>, disabled: bool) -> Result<Vec<Pa
         .collect()
 }
 
+fn invalid_url(
+    InvalidEnvironmentVariable { name, .. }: InvalidEnvironmentVariable,
+) -> ArgumentError {
+    // Both the input and the URL parser's error can contain credentials.
+    ArgumentError(format!("Failed to parse environment variable `{name}`"))
+}
+
 impl IndexArgs {
     pub(crate) fn with_environment(mut self) -> Result<Self> {
         self.index = resolve(self.index, EnvVars::UV_INDEX, |value| {
             parse_indices(value).map(|indices| vec![indices])
-        })?;
+        })
+        .map_err(invalid_url)?;
         self.default_index = resolve(
             self.default_index,
             EnvVars::UV_DEFAULT_INDEX,
             parse_default_index,
-        )?;
-        self.index_url = resolve(self.index_url, EnvVars::UV_INDEX_URL, parse_index_url)?;
+        )
+        .map_err(invalid_url)?;
+        self.index_url =
+            resolve(self.index_url, EnvVars::UV_INDEX_URL, parse_index_url).map_err(invalid_url)?;
         self.extra_index_url = delimited(
             self.extra_index_url,
             EnvVars::UV_EXTRA_INDEX_URL,
             " ",
             parse_extra_index_url,
-        )?;
+        )
+        .map_err(invalid_url)?;
         self.find_links = delimited(
             self.find_links,
             EnvVars::UV_FIND_LINKS,
             ",",
             parse_find_links,
-        )?;
+        )
+        .map_err(invalid_url)?;
         Ok(self)
     }
 }
@@ -277,8 +289,10 @@ impl PublishArgs {
         self.username = value(self.username, EnvVars::UV_PUBLISH_USERNAME)?;
         self.password = value(self.password, EnvVars::UV_PUBLISH_PASSWORD)?;
         self.index = value(self.index, EnvVars::UV_PUBLISH_INDEX)?;
-        self.publish_url = value(self.publish_url, EnvVars::UV_PUBLISH_URL)?;
-        self.check_url = value(self.check_url, EnvVars::UV_PUBLISH_CHECK_URL)?;
+        self.publish_url =
+            resolve(self.publish_url, EnvVars::UV_PUBLISH_URL, str::parse).map_err(invalid_url)?;
+        self.check_url = resolve(self.check_url, EnvVars::UV_PUBLISH_CHECK_URL, str::parse)
+            .map_err(invalid_url)?;
         // Different credential types and upload destinations are mutually exclusive across
         // all sources. Silently dropping one could send credentials to an unintended host.
         if self.token.is_some() && (self.username.is_some() || self.password.is_some()) {

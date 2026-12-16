@@ -77,6 +77,18 @@ fn username_password_error() -> ResponseTemplate {
     }))
 }
 
+/// A malformed URL can still contain valid credentials.
+#[test]
+fn publish_invalid_env_url_redacts_credentials() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.publish()
+        .env(EnvVars::UV_PUBLISH_URL, "https://username:secret@["), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_PUBLISH_URL`
+    ");
+}
+
 #[test]
 fn publish_invalid_upload_timeout() {
     let context = uv_test::test_context_with_versions!(&[]);
