@@ -22,9 +22,11 @@ The report adds a concrete profile-sensitive installation failure to the same `-
 
 ## Fix considerations
 
-A uv maintainer raised a compatibility concern about adding `-NoProfile` to the documented command. Skipping profiles also skips settings users may rely on, such as proxy configuration discussed in astral-sh/uv#10299. The maintainer suggested giving internal installer helpers names less likely to collide with user aliases so the command can still load profiles.
+A uv maintainer raised a compatibility concern about adding `-NoProfile` to the documented command. The reporter gave two examples of what the child PowerShell can lose when it skips its startup profiles. A profile that calls `Start-Transcript` would no longer start a transcript for that session, and a profile that sets or overrides environment variables would no longer apply those assignments. The child still inherits environment variables already set in the parent process. Proxy configuration is one setting discussed in astral-sh/uv#10299. [Windows PowerShell options](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_powershell_exe?view=powershell-5.1#-noprofile) · [Start-Transcript](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.host/start-transcript?view=powershell-5.1) · [PowerShell environment variables](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_environment_variables?view=powershell-5.1)
 
 The maintainer pointed to the unqualified `Download` call in the cargo-dist template and gave `Set-Alias download yt-dlp.exe` as an example that could explain the output. The reporter has yet to confirm their profile entry. [cargo-dist template](https://github.com/axodotdev/cargo-dist/blob/v0.32.0/cargo-dist/templates/installer/installer.ps1.j2#L159-L162)
+
+The maintainer suggested renaming internal helpers or invoking the function explicitly with `& ${function:Download}` to avoid alias lookup while keeping profiles enabled. That change would be in the upstream cargo-dist template. The maintainer also flagged the issue for consideration when evaluating a cargo-dist replacement. [PowerShell command precedence](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_command_precedence?view=powershell-5.1#find-hidden-commands)
 
 ## Related
 
