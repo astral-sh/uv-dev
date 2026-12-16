@@ -2878,7 +2878,7 @@ fn tool_run_verbatim_name() {
     The following executables are available:
     - change_wheel_version
 
-    Use `uv tool run --from change-wheel-version change_wheel_version` instead.
+    hint: Use `uv tool run --from change-wheel-version change_wheel_version` instead
     ");
 
     uv_snapshot!(context.filters(), context.tool_run()

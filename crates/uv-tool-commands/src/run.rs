@@ -667,7 +667,14 @@ impl std::fmt::Display for ExecutableProviderHints<'_> {
                 if *executable == from.name.as_str() {
                     let suggested_command =
                         format!("{} --from {} {name}", invocation_source, from.name);
-                    writeln!(f, "\nUse `{}` instead.", suggested_command.green().bold())?;
+                    writeln!(
+                        f,
+                        "{}",
+                        Hints::from(format!(
+                            "Use `{}` instead",
+                            suggested_command.green().bold()
+                        ))
+                    )?;
                 }
             }
             [package] if package.name() == &from.name => {

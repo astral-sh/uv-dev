@@ -9,6 +9,7 @@ use uv_cache::Cache;
 use uv_client::BaseClientBuilder;
 use uv_configuration::AuditOutputFormat;
 use uv_configuration::{Concurrency, DependencyGroupsWithDefaults, ExtrasSpecification};
+use uv_errors::MessageWithHint;
 use uv_fs::Simplified;
 use uv_lock::{Lock, LockParseError};
 use uv_normalize::{DefaultExtras, PackageName};
@@ -74,7 +75,7 @@ pub async fn audit(
                 .is_some_and(|error| error.kind() == io::ErrorKind::NotFound) =>
         {
             if let Some(name) = names.first() {
-                bail!("`{name}` is not installed; run `uv tool install {name}` to install");
+                bail!(missing_tool(name));
             }
             if matches!(output_format, AuditOutputFormat::Text) {
                 writeln!(printer.stderr(), "No tools installed")?;
@@ -94,7 +95,7 @@ pub async fn audit(
             match installed_tools.get_tool_receipt(&name) {
                 Ok(Some(tool)) => tools.push((name, Ok(tool))),
                 Ok(None) => {
-                    bail!("`{name}` is not installed; run `uv tool install {name}` to install");
+                    bail!(missing_tool(&name));
                 }
                 Err(error) => {
                     bail!("Tool `{name}` has an invalid receipt: {error}");
@@ -136,13 +137,16 @@ pub async fn audit(
         let contents = match fs_err::read_to_string(&lock_path) {
             Ok(contents) => contents,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let hint = "Reinstall it with `--preview-features tool-install-locks` to audit it";
                 if explicit_tool {
-                    bail!(
-                        "Tool `{name}` does not have a lockfile; reinstall it with `--preview-features tool-install-locks` to audit it"
-                    );
+                    bail!(MessageWithHint::new(
+                        format!("Tool `{name}` does not have a lockfile"),
+                        hint
+                    ));
                 }
                 warn_user!(
-                    "Skipping tool `{name}` because it does not have a lockfile; reinstall it with `--preview-features tool-install-locks` to audit it"
+                    "Skipping tool `{name}` because it does not have a lockfile";
+                    hint: hint
                 );
                 continue;
             }
@@ -280,5 +284,12 @@ fn render_audits(
         } else {
             ExitStatus::Success
         },
+    )
+}
+
+fn missing_tool(name: &PackageName) -> MessageWithHint {
+    MessageWithHint::new(
+        format!("`{name}` is not installed"),
+        format!("Run `uv tool install {name}` to install it"),
     )
 }

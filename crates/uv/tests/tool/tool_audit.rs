@@ -195,7 +195,9 @@ fn tool_audit_unknown_tool() {
         , @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: `simple-launcher` is not installed; run `uv tool install simple-launcher` to install
+    error: `simple-launcher` is not installed
+
+    hint: Run `uv tool install simple-launcher` to install it
     ");
 }
 
@@ -210,7 +212,8 @@ fn tool_audit_missing_lockfile() {
         , @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: Skipping tool `simple-launcher` because it does not have a lockfile; reinstall it with `--preview-features tool-install-locks` to audit it
+    warning: Skipping tool `simple-launcher` because it does not have a lockfile
+      hint: Reinstall it with `--preview-features tool-install-locks` to audit it
     No auditable tools installed
     ");
 
@@ -220,7 +223,9 @@ fn tool_audit_missing_lockfile() {
         , @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Tool `simple-launcher` does not have a lockfile; reinstall it with `--preview-features tool-install-locks` to audit it
+    error: Tool `simple-launcher` does not have a lockfile
+
+    hint: Reinstall it with `--preview-features tool-install-locks` to audit it
     ");
 }
 
@@ -445,7 +450,8 @@ async fn tool_audit_mixed_lockfiles() {
         , @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: Skipping tool `basic-app` because it does not have a lockfile; reinstall it with `--preview-features tool-install-locks` to audit it
+    warning: Skipping tool `basic-app` because it does not have a lockfile
+      hint: Reinstall it with `--preview-features tool-install-locks` to audit it
     Auditing `simple-launcher`
     Found no known vulnerabilities and no adverse project statuses in 1 package
     ");
@@ -797,7 +803,8 @@ fn tool_audit_sarif_no_auditable_tools() {
     }
 
     ----- stderr -----
-    warning: Skipping tool `simple-launcher` because it does not have a lockfile; reinstall it with `--preview-features tool-install-locks` to audit it
+    warning: Skipping tool `simple-launcher` because it does not have a lockfile
+      hint: Reinstall it with `--preview-features tool-install-locks` to audit it
     "#);
 }
 
