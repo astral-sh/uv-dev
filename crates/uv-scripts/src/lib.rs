@@ -412,7 +412,7 @@ impl FromStr for Pep723Metadata {
         let dependencies = document
             .get_ref()
             .get("dependencies")
-            .map(|value| value.span());
+            .map(toml::Spanned::span);
         let metadata =
             Self::deserialize(toml::Deserializer::from(document)).map_err(|mut err| {
                 // A single line can contain credentials for another dependency. Let TOML
