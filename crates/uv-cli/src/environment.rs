@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use clap_lex::OsStrExt;
 use uv_normalize::PackageName;
+use uv_python_types::SystemPython;
 use uv_settings::{EnvFlag, EnvVar, EnvironmentOptions, parse_argument};
 use uv_static::{EnvVars, InvalidEnvironmentVariable, parse_environment_path};
 
@@ -52,13 +53,14 @@ pub(crate) fn check_conflict(flag: &str, variable: &EnvFlag) -> Result<()> {
 }
 
 /// Resolve a pair of opposite CLI flags with a shared environment default.
-pub(crate) fn flag_with_env(
+pub(crate) fn flag_with_env<T: From<bool>>(
     yes: bool,
     no: bool,
     name: &str,
     variable: &EnvFlag,
-) -> Result<Option<bool>> {
-    Ok(variable.resolve(options::flag(yes, no, name)?)?)
+) -> Result<Option<T>> {
+    let explicit = options::flag(yes, no, name)?;
+    Ok(variable.resolve(explicit)?.map(T::from))
 }
 
 /// Resolve a flag that applies to all packages and has a per-package counterpart.
@@ -79,12 +81,22 @@ pub(crate) fn package_flag(
     Ok(value)
 }
 
-pub(crate) fn system(
-    system: bool,
-    no_system: bool,
-    environment: &EnvironmentOptions,
-) -> Result<Option<bool>> {
-    flag_with_env(system, no_system, "system", &environment.system_python)
+/// The `--system` and `--no-system` flags, which have command-specific help and conflicts.
+pub(crate) struct SystemPythonArgs {
+    pub(crate) system: bool,
+    pub(crate) no_system: bool,
+}
+
+impl SystemPythonArgs {
+    /// Resolve the command-line flags and `UV_SYSTEM_PYTHON` before applying workspace settings.
+    pub(crate) fn resolve(self, environment: &EnvironmentOptions) -> Result<Option<SystemPython>> {
+        flag_with_env(
+            self.system,
+            self.no_system,
+            "system",
+            &environment.system_python,
+        )
+    }
 }
 
 pub(crate) fn break_system_packages(
@@ -124,7 +136,7 @@ impl HashCheckingArgs {
     }
 
     pub(crate) fn verify_hashes(&self, environment: &EnvironmentOptions) -> Result<Option<bool>> {
-        let disabled = flag_with_env(
+        let disabled: Option<bool> = flag_with_env(
             self.no_verify_hashes,
             self.verify_hashes,
             "verify-hashes",
