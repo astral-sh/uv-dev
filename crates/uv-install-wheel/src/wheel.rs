@@ -1329,20 +1329,17 @@ impl RenameOrCopy {
     /// Usually, source and target are on the same device, so we can rename, but if that fails, we
     /// have to copy. If renaming failed once, we switch to copy permanently.
     fn rename_or_copy(&mut self, from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
-        match self {
-            Self::Rename => match fs_err::rename(from.as_ref(), to.as_ref()) {
-                Ok(()) => {}
+        if let Self::Rename = self {
+            match fs_err::rename(from.as_ref(), to.as_ref()) {
+                Ok(()) => return Ok(()),
                 Err(err) => {
                     *self = Self::Copy;
                     debug!("Failed to rename, falling back to copy: {err}");
-                    fs_err::copy(from.as_ref(), to.as_ref())?;
                 }
-            },
-            Self::Copy => {
-                fs_err::copy(from.as_ref(), to.as_ref())?;
             }
         }
-        Ok(())
+        // Like rename, replace a destination symlink without writing through it.
+        uv_fs::copy_atomic_sync(from, to)
     }
 }
 
@@ -1361,6 +1358,24 @@ mod test {
         get_script_executable, parse_email_message_file, parse_scripts, read_record,
         write_installer_metadata,
     };
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_fallback_replaces_symlink_to_launcher() -> Result<()> {
+        let directory = assert_fs::TempDir::new()?;
+        let launcher = directory.child("tool");
+        launcher.write_str("launcher")?;
+        let target = directory.child("helper");
+        target.symlink_to_file(&launcher)?;
+        let payload = directory.child("payload");
+        payload.write_str("payload")?;
+
+        super::RenameOrCopy::Copy.rename_or_copy(&payload, &target)?;
+
+        assert_eq!(fs_err::read_to_string(&launcher)?, "launcher");
+        assert_eq!(fs_err::read_to_string(&target)?, "payload");
+        Ok(())
+    }
 
     #[test]
     fn test_parse_email_message_file() {
