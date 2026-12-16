@@ -25,8 +25,7 @@ use uv_shell::escape_posix_for_single_quotes;
 use uv_trampoline_builder::windows_script_launcher;
 use uv_warnings::warn_user_once;
 
-use crate::record::{RecordEntry, read_wheel_record, write_record};
-use crate::requested::remove_requested_entries;
+use crate::record::{RecordEntry, read_wheel_record, remove_dist_info_entries, write_record};
 use crate::script::{EntryPoints, Script};
 use crate::{Error, FormatError, Layout};
 
@@ -905,9 +904,30 @@ pub(crate) fn write_installer_metadata<Cache: serde::Serialize, Build: serde::Se
     record: &mut Vec<RecordEntry>,
 ) -> Result<(), Error> {
     let dist_info_dir = PathBuf::from(format!("{dist_info_prefix}.dist-info"));
+    let direct_url = direct_url.map(serde_json::to_string).transpose()?;
+    let cache_info = cache_info.map(serde_json::to_string).transpose()?;
+    let build_info = build_info.map(serde_json::to_string).transpose()?;
+    let metadata = [
+        ("direct_url.json", direct_url.as_deref()),
+        ("uv_cache.json", cache_info.as_deref()),
+        ("uv_build.json", build_info.as_deref()),
+        ("INSTALLER", installer),
+    ];
+
+    remove_dist_info_entries(
+        record,
+        site_packages,
+        &site_packages.join(&dist_info_dir),
+        |name| {
+            name == "REQUESTED"
+                || metadata
+                    .iter()
+                    .any(|&(file, content)| name == file && content.is_some())
+        },
+    );
+
     // A marker can come from the wheel or an earlier installation into the same directory.
     let relative = dist_info_dir.join("REQUESTED");
-    remove_requested_entries(record, site_packages, &site_packages.join(&dist_info_dir));
     if requested {
         write_file_recorded(site_packages, &relative, "", record)?;
     } else if let Err(err) = fs::remove_file(site_packages.join(relative))
@@ -915,37 +935,10 @@ pub(crate) fn write_installer_metadata<Cache: serde::Serialize, Build: serde::Se
     {
         return Err(err.into());
     }
-    if let Some(direct_url) = direct_url {
-        write_file_recorded(
-            site_packages,
-            &dist_info_dir.join("direct_url.json"),
-            serde_json::to_string(direct_url)?.as_bytes(),
-            record,
-        )?;
-    }
-    if let Some(cache_info) = cache_info {
-        write_file_recorded(
-            site_packages,
-            &dist_info_dir.join("uv_cache.json"),
-            serde_json::to_string(cache_info)?.as_bytes(),
-            record,
-        )?;
-    }
-    if let Some(build_info) = build_info {
-        write_file_recorded(
-            site_packages,
-            &dist_info_dir.join("uv_build.json"),
-            serde_json::to_string(build_info)?.as_bytes(),
-            record,
-        )?;
-    }
-    if let Some(installer) = installer {
-        write_file_recorded(
-            site_packages,
-            &dist_info_dir.join("INSTALLER"),
-            installer,
-            record,
-        )?;
+    for (name, content) in metadata {
+        if let Some(content) = content {
+            write_file_recorded(site_packages, &dist_info_dir.join(name), content, record)?;
+        }
     }
     Ok(())
 }

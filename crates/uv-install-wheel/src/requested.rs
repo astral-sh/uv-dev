@@ -9,7 +9,9 @@ use tracing::warn;
 
 use uv_fs::{TempPath, persist_path_with_retry_sync};
 
-use crate::record::{RecordEntry, read_installed_record, write_record_entries};
+use crate::record::{
+    RecordEntry, read_installed_record, remove_dist_info_entries, write_record_entries,
+};
 use crate::{Error, FormatError};
 
 /// Return whether the installed wheel's `REQUESTED` marker needs to change.
@@ -54,7 +56,9 @@ impl PreparedRequestedUpdate {
         let file = File::open(dist_info.join("RECORD"))?;
         let permissions = file.metadata()?.permissions();
         let mut record = read_installed_record(file)?;
-        remove_requested_entries(&mut record, site_packages, dist_info);
+        remove_dist_info_entries(&mut record, site_packages, dist_info, |file| {
+            file == "REQUESTED"
+        });
         if requested {
             let relative = Path::new(name).join("REQUESTED");
             record.push(RecordEntry::from_bytes(&relative, b""));
@@ -118,26 +122,6 @@ impl PreparedRequestedUpdate {
         }
         Ok(())
     }
-}
-
-/// Remove all entries for this distribution's `REQUESTED` marker, including absolute paths.
-pub(crate) fn remove_requested_entries(
-    record: &mut Vec<RecordEntry>,
-    site_packages: &Path,
-    dist_info: &Path,
-) {
-    record.retain(|entry| {
-        let path = Path::new(&entry.path);
-        if !path.ends_with("REQUESTED") {
-            return true;
-        }
-        let Some(parent) = path.parent() else {
-            return true;
-        };
-        // Let the filesystem resolve symlinks before `..`. Compare the parent directories
-        // because unrelated files with the same name can be hardlinked.
-        uv_fs::is_same_file_allow_missing(&site_packages.join(parent), dist_info) != Some(true)
-    });
 }
 
 #[cfg(test)]
