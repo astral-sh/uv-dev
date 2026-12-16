@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use serde::Deserialize;
+use uv_distribution_types::{Requirement, UnresolvedRequirement};
 use uv_git::GIT;
+use uv_pypi_types::VerbatimParsedUrl;
 
 #[derive(Debug, thiserror::Error)]
 pub enum VersionControlError {
@@ -97,7 +99,7 @@ wheels/
 ";
 
 /// Setting for Git LFS (Large File Storage) support.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum GitLfsSetting {
     /// Git LFS is disabled (default).
     #[default]
@@ -107,20 +109,50 @@ pub enum GitLfsSetting {
 }
 
 impl GitLfsSetting {
-    pub fn new(from_arg: Option<bool>, from_env: Option<bool>) -> Self {
-        match (from_arg, from_env) {
-            (Some(true), _) => Self::Enabled { from_env: false },
-            (_, Some(true)) => Self::Enabled { from_env: true },
-            _ => Self::Disabled,
+    pub fn from_environment(value: Option<bool>) -> Self {
+        if value == Some(true) {
+            Self::Enabled { from_env: true }
+        } else {
+            Self::Disabled
         }
     }
-}
 
-impl From<GitLfsSetting> for Option<bool> {
-    fn from(setting: GitLfsSetting) -> Self {
-        match setting {
-            GitLfsSetting::Enabled { .. } => Some(true),
-            GitLfsSetting::Disabled => None,
+    /// An explicit `--lfs` only applies to the requested packages.
+    #[must_use]
+    pub fn with_cli(&self, lfs: bool) -> Self {
+        if lfs {
+            Self::Enabled { from_env: false }
+        } else {
+            self.clone()
         }
+    }
+
+    /// Resolve the LFS mode for a Git source with an optional per-source override.
+    pub fn resolve(&self, explicit: Option<bool>) -> bool {
+        explicit.unwrap_or(matches!(self, Self::Enabled { .. }))
+    }
+
+    /// Apply the default only to Git requirements.
+    pub fn apply(&self, requirement: &mut Requirement) {
+        if let Some(git) = requirement.source.git_mut() {
+            git.set_lfs(self.resolve(None).into());
+        }
+    }
+
+    /// Apply the default before looking up the name of a Git requirement.
+    pub fn apply_unresolved(&self, requirement: &mut UnresolvedRequirement) {
+        if let Some(git) = requirement.git_mut() {
+            git.set_lfs(self.resolve(None).into());
+        }
+    }
+
+    /// Lower a PEP 508 requirement without consulting `tool.uv.sources`.
+    pub fn direct_requirement(
+        &self,
+        requirement: uv_pep508::Requirement<VerbatimParsedUrl>,
+    ) -> Requirement {
+        let mut requirement = Requirement::from(requirement);
+        self.apply(&mut requirement);
+        requirement
     }
 }

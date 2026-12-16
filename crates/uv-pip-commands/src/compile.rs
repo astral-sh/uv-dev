@@ -13,8 +13,8 @@ use uv_cache::Cache;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::{
     BuildIsolation, BuildOptions, Concurrency, Constraints, ExcludeDependency, ExtrasSpecification,
-    HashCheckingMode, IndexStrategy, NoBinary, NoBuild, NoSources, Override, PipCompileFormat,
-    Reinstall, Upgrade,
+    HashCheckingMode, IndexStrategy, NoBinary, NoBuild, Override, PipCompileFormat, Reinstall,
+    SourceSettings, Upgrade,
 };
 use uv_configuration::{KeyringProviderType, TargetTriple};
 use uv_dispatch::{BuildDispatch, SharedState};
@@ -121,7 +121,7 @@ pub async fn pip_compile(
     python_downloads: PythonDownloads,
     universal: bool,
     exclude_newer: ExcludeNewer,
-    sources: NoSources,
+    sources: SourceSettings,
     annotation_style: AnnotationStyle,
     link_mode: LinkMode,
     mut python: Option<String>,
@@ -233,7 +233,8 @@ pub async fn pip_compile(
         Some(&groups),
         &client_builder,
     )
-    .await?;
+    .await?
+    .with_git_lfs(&sources.git_lfs, None);
 
     override_dependencies.extend(overrides_from_workspace);
 
@@ -261,10 +262,14 @@ pub async fn pip_compile(
 
     // Read build constraints.
     let build_constraints = Constraints::from_specifications(
-        uv_resolve_operations::read_constraints(build_constraints, &client_builder)
-            .await?
-            .into_iter()
-            .chain(build_constraints_from_workspace),
+        uv_resolve_operations::read_constraints(
+            build_constraints,
+            &sources.git_lfs,
+            &client_builder,
+        )
+        .await?
+        .into_iter()
+        .chain(build_constraints_from_workspace),
     );
 
     // If all the metadata could be statically resolved, validate that every extra was used. If we
@@ -500,7 +505,7 @@ pub async fn pip_compile(
     )?;
     // Lower the extra build dependencies, if any.
     let extra_build_requires =
-        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone())
+        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone(), &sources)
             .into_inner();
 
     // Create a build dispatch.

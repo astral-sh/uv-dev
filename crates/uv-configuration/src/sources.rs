@@ -1,5 +1,33 @@
 use uv_normalize::PackageName;
 
+use crate::GitLfsSetting;
+
+/// Settings used to turn dependency declarations into concrete sources.
+#[derive(Default, Clone)]
+pub struct SourceSettings {
+    pub no_sources: NoSources,
+    pub git_lfs: GitLfsSetting,
+}
+
+impl SourceSettings {
+    /// Use the default source policy when building a dependency outside the workspace.
+    #[must_use]
+    pub fn with_all_sources(&self) -> Self {
+        Self {
+            no_sources: NoSources::None,
+            git_lfs: self.git_lfs.clone(),
+        }
+    }
+}
+
+// `--show-settings` displays the `--no-sources` policy here. Commands with an
+// explicit `--lfs` option display its value separately.
+impl std::fmt::Debug for SourceSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.no_sources.fmt(f)
+    }
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum NoSources {

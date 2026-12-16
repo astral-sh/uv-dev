@@ -8,7 +8,9 @@ use uv_audit::{VulnerabilityID, VulnerabilityServiceFormat};
 use uv_cache::Cache;
 use uv_client::BaseClientBuilder;
 use uv_configuration::AuditOutputFormat;
-use uv_configuration::{Concurrency, DependencyGroupsWithDefaults, ExtrasSpecification};
+use uv_configuration::{
+    Concurrency, DependencyGroupsWithDefaults, ExtrasSpecification, GitLfsSetting,
+};
 use uv_fs::Simplified;
 use uv_lock::{Lock, LockParseError};
 use uv_normalize::{DefaultExtras, PackageName};
@@ -199,7 +201,10 @@ pub async fn audit(
         };
 
         let receipt = ResolverInstallerOptions::from(tool.options().clone());
-        let settings = ResolverInstallerSettings::try_from(receipt.combine(filesystem.clone()))?;
+        let settings = ResolverInstallerSettings::from_options(
+            receipt.combine(filesystem.clone()),
+            GitLfsSetting::default(),
+        )?;
         let outcome = audit_lock(
             &lock,
             &root,
