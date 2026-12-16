@@ -5,7 +5,7 @@ use anyhow::Result;
 use assert_cmd::prelude::*;
 use assert_fs::fixture::ChildPath;
 use assert_fs::prelude::*;
-#[cfg(unix)]
+#[cfg(all(unix, feature = "test-python"))]
 use fs_err::os::unix::fs::symlink;
 use indoc::{formatdoc, indoc};
 
@@ -581,8 +581,8 @@ fn uninstall_record_path_traversal() -> Result<()> {
     Ok(())
 }
 
-/// Uninstall must not follow a RECORD entry through a directory symlink outside the environment.
-#[cfg(unix)]
+/// Uninstall must not follow a `RECORD` entry through a directory symlink outside the environment.
+#[cfg(all(unix, feature = "test-python"))]
 #[test]
 fn uninstall_record_symlink_path_traversal() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -634,7 +634,7 @@ fn uninstall_record_symlink_path_traversal() -> Result<()> {
 }
 
 /// A trailing separator or dot makes the OS follow a directory symlink during removal.
-#[cfg(unix)]
+#[cfg(all(unix, feature = "test-python"))]
 #[test]
 fn uninstall_record_directory_symlink() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -673,7 +673,7 @@ fn uninstall_record_directory_symlink() -> Result<()> {
 }
 
 /// Removing `..` lexically would direct bytecode cleanup through a different symlink.
-#[cfg(unix)]
+#[cfg(all(unix, feature = "test-python"))]
 #[test]
 fn uninstall_record_resolved_parent_cleanup() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -710,6 +710,7 @@ fn uninstall_record_resolved_parent_cleanup() -> Result<()> {
 }
 
 /// Another distribution can already have removed the parent of a shared file.
+#[cfg(feature = "test-python")]
 #[test]
 fn uninstall_record_missing_parent() -> Result<()> {
     let context = uv_test::test_context!("3.12");
