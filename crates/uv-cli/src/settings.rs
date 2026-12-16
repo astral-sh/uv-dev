@@ -3554,7 +3554,6 @@ impl PipSyncSettings {
             system,
             no_system,
             break_system_packages,
-            no_break_system_packages,
             target,
             prefix,
             allow_empty_requirements,
@@ -3598,11 +3597,7 @@ impl PipSyncSettings {
                 PipOptions {
                     python: python.and_then(Maybe::into_option),
                     system: flag(system, no_system, "system")?,
-                    break_system_packages: flag(
-                        break_system_packages,
-                        no_break_system_packages,
-                        "break-system-packages",
-                    )?,
+                    break_system_packages: break_system_packages.resolve()?.is_enabled(),
                     target,
                     prefix,
                     require_hashes: flag(require_hashes, no_require_hashes, "require-hashes")?,
@@ -3693,7 +3688,6 @@ impl PipInstallSettings {
             system,
             no_system,
             break_system_packages,
-            no_break_system_packages,
             target,
             prefix,
             build,
@@ -3803,11 +3797,7 @@ impl PipInstallSettings {
                 PipOptions {
                     python: python.and_then(Maybe::into_option),
                     system: flag(system, no_system, "system")?,
-                    break_system_packages: flag(
-                        break_system_packages,
-                        no_break_system_packages,
-                        "break-system-packages",
-                    )?,
+                    break_system_packages: break_system_packages.resolve()?.is_enabled(),
                     target,
                     prefix,
                     strict: flag(strict, no_strict, "strict")?,
@@ -3854,7 +3844,6 @@ impl PipUninstallSettings {
             system,
             no_system,
             break_system_packages,
-            no_break_system_packages,
             target,
             prefix,
             dry_run,
@@ -3869,11 +3858,7 @@ impl PipUninstallSettings {
                 PipOptions {
                     python: python.and_then(Maybe::into_option),
                     system: flag(system, no_system, "system")?,
-                    break_system_packages: flag(
-                        break_system_packages,
-                        no_break_system_packages,
-                        "break-system-packages",
-                    )?,
+                    break_system_packages: break_system_packages.resolve()?.is_enabled(),
                     target,
                     prefix,
                     keyring_provider,

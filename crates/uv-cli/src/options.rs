@@ -14,10 +14,10 @@ use uv_settings::{Combine, EnvFlag, IndexOptions, PipOptions, ResolverInstallerO
 use uv_warnings::owo_colors::OwoColorize;
 
 use crate::{
-    BuildIsolationArgs, BuildOptionsArgs, CompileBytecodeArgs, ExcludeNewerArgs, FetchArgs,
-    IndexArgs, InstallerArgs, Maybe, PackageBuildIsolationArgs, PackageExcludeNewerArgs,
-    PipBuildOptionsArgs, RefreshArgs, RegistryClientArgs, ReinstallArgs, ResolverArgs,
-    ResolverInstallerArgs, SourcesArgs, UpgradeArgs, VersionSelectionArgs,
+    BreakSystemPackagesArgs, BuildIsolationArgs, BuildOptionsArgs, CompileBytecodeArgs,
+    ExcludeNewerArgs, FetchArgs, IndexArgs, InstallerArgs, Maybe, PackageBuildIsolationArgs,
+    PackageExcludeNewerArgs, PipBuildOptionsArgs, RefreshArgs, RegistryClientArgs, ReinstallArgs,
+    ResolverArgs, ResolverInstallerArgs, SourcesArgs, UpgradeArgs, VersionSelectionArgs,
 };
 
 /// An error caused by an invalid combination of command-line arguments.
@@ -249,6 +249,28 @@ impl TryFrom<PipBuildOptionsArgs> for PipOptions {
             only_binary,
             ..Self::default()
         })
+    }
+}
+
+impl BreakSystemPackagesArgs {
+    pub(crate) fn resolve(self) -> anyhow::Result<BreakSystemPackages> {
+        flag(
+            self.break_system_packages,
+            self.no_break_system_packages,
+            "break-system-packages",
+        )
+        .map(BreakSystemPackages)
+    }
+}
+
+/// Whether uv may modify an externally managed Python installation.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BreakSystemPackages(Option<bool>);
+
+impl BreakSystemPackages {
+    /// Return `None` to inherit `pip.break-system-packages` from the workspace.
+    pub(crate) fn is_enabled(self) -> Option<bool> {
+        self.0
     }
 }
 
