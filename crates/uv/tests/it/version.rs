@@ -437,7 +437,9 @@ requires-python = ">=3.12"
         .arg("--bump").arg("patch=11"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: 0.0.12 => 0.0.11 didn't increase the version; provide the exact version to force an update
+    error: 0.0.12 => 0.0.11 didn't increase the version
+
+    hint: Provide the exact version to force an update
     ");
 
     let pyproject = context.read("pyproject.toml");
@@ -1497,7 +1499,9 @@ requires-python = ">=3.12"
         .arg("--bump").arg("stable"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: 2.3.4.post6 => 2.3.4 didn't increase the version; provide the exact version to force an update
+    error: 2.3.4.post6 => 2.3.4 didn't increase the version
+
+    hint: Provide the exact version to force an update
     ");
     Ok(())
 }
@@ -1521,7 +1525,9 @@ requires-python = ">=3.12"
         .arg("--bump").arg("alpha"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: 2.3.4b5 => 2.3.4a1 didn't increase the version; provide the exact version to force an update
+    error: 2.3.4b5 => 2.3.4a1 didn't increase the version
+
+    hint: Provide the exact version to force an update
     ");
     Ok(())
 }
@@ -1545,7 +1551,9 @@ requires-python = ">=3.12"
         .arg("--bump").arg("alpha"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: 2.3.4 => 2.3.4a1 didn't increase the version; when bumping to a pre-release version you also need to increase a release version component, e.g., with `--bump <major|minor|patch>`
+    error: 2.3.4 => 2.3.4a1 didn't increase the version
+
+    hint: For a pre-release, also increase a release component with `--bump <major|minor|patch>`
     ");
     Ok(())
 }
@@ -1569,7 +1577,9 @@ requires-python = ">=3.12"
         .arg("--bump").arg("dev"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: 2.3.4 => 2.3.4.dev1 didn't increase the version; when bumping to a dev version you also need to increase another version component, e.g., with `--bump <major|minor|patch|alpha|beta|rc>`
+    error: 2.3.4 => 2.3.4.dev1 didn't increase the version
+
+    hint: For a dev release, also increase another component with `--bump <major|minor|patch|alpha|beta|rc>`
     ");
     Ok(())
 }
@@ -1593,7 +1603,9 @@ requires-python = ">=3.12"
         .arg("--bump").arg("dev"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: 2.3.4a1 => 2.3.4a1.dev1 didn't increase the version; when bumping to a dev version you also need to increase another version component, e.g., with `--bump <major|minor|patch|alpha|beta|rc>`
+    error: 2.3.4a1 => 2.3.4a1.dev1 didn't increase the version
+
+    hint: For a dev release, also increase another component with `--bump <major|minor|patch|alpha|beta|rc>`
     ");
     Ok(())
 }

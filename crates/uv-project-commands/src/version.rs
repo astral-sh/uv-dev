@@ -20,6 +20,7 @@ use uv_environment_operations::{
     LinkErrorReporting, ProjectEnvironment, ProjectEnvironmentPolicy, ProjectEnvironmentTarget,
     ProjectInterpreter, sync_from_lock,
 };
+use uv_errors::MessageWithHint;
 use uv_fs::Simplified;
 use uv_install_operations::loggers::DefaultInstallLogger;
 use uv_lock_operations::{LockMode, LockOperation, LockTarget};
@@ -306,19 +307,18 @@ pub async fn project_version(
         }
 
         if new_version <= old_version {
-            if old_version.is_stable() && new_version.is_pre() {
-                return Err(anyhow!(
-                    "{old_version} => {new_version} didn't increase the version; when bumping to a pre-release version you also need to increase a release version component, e.g., with `--bump <major|minor|patch>`"
-                ));
-            }
-            if new_version.is_dev() && !old_version.is_dev() {
-                return Err(anyhow!(
-                    "{old_version} => {new_version} didn't increase the version; when bumping to a dev version you also need to increase another version component, e.g., with `--bump <major|minor|patch|alpha|beta|rc>`"
-                ));
-            }
-            return Err(anyhow!(
-                "{old_version} => {new_version} didn't increase the version; provide the exact version to force an update"
-            ));
+            let hint = if old_version.is_stable() && new_version.is_pre() {
+                "For a pre-release, also increase a release component with `--bump <major|minor|patch>`"
+            } else if new_version.is_dev() && !old_version.is_dev() {
+                "For a dev release, also increase another component with `--bump <major|minor|patch|alpha|beta|rc>`"
+            } else {
+                "Provide the exact version to force an update"
+            };
+            return Err(MessageWithHint::new(
+                format!("{old_version} => {new_version} didn't increase the version"),
+                hint,
+            )
+            .into());
         }
 
         Some(new_version)

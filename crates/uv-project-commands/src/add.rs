@@ -30,7 +30,7 @@ use uv_environment_operations::{
     EnvironmentError, LinkErrorReporting, ProjectEnvironment, ProjectEnvironmentPolicy,
     ProjectEnvironmentTarget, ProjectInterpreter, sync_from_lock,
 };
-use uv_errors::HintOrdering;
+use uv_errors::{HintOrdering, MessageWithHint};
 use uv_fs::Simplified;
 use uv_git::store_credentials;
 use uv_install_operations::loggers::DefaultInstallLogger;
@@ -293,21 +293,19 @@ pub async fn add(
         // For non-project workspace roots, allow dev dependencies, but nothing else.
         // TODO(charlie): Automatically "upgrade" the project by adding a `[project]` table.
         if project.is_non_project() {
-            match dependency_type {
-                DependencyType::Production => {
-                    bail!(
-                        "Project is missing a `[project]` table; add a `[project]` table to use production dependencies, or run `{}` instead",
+            let kind = match dependency_type {
+                DependencyType::Production => Some("production"),
+                DependencyType::Optional(_) => Some("optional"),
+                DependencyType::Group(_) | DependencyType::Dev => None,
+            };
+            if let Some(kind) = kind {
+                bail!(MessageWithHint::new(
+                    format!("A `[project]` table is required for {kind} dependencies"),
+                    format!(
+                        "If this is a development dependency, run `{}` instead",
                         "uv add --dev".green()
-                    )
-                }
-                DependencyType::Optional(_) => {
-                    bail!(
-                        "Project is missing a `[project]` table; add a `[project]` table to use optional dependencies, or run `{}` instead",
-                        "uv add --dev".green()
-                    )
-                }
-                DependencyType::Group(_) => {}
-                DependencyType::Dev => (),
+                    ),
+                ));
             }
         }
 
