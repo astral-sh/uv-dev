@@ -1023,6 +1023,7 @@ fn sync_lock_flags_override_environment() -> Result<()> {
 
     uv_snapshot!(context.filters(), context.sync()
         .arg("--locked")
+        .env(EnvVars::UV_LOCKED, "invalid")
         .env(EnvVars::UV_FROZEN, "1"), @"
     exit_code: 1 (failure)
     ----- stderr -----
@@ -1084,7 +1085,7 @@ fn sync_no_lock_flags_override_environment() -> Result<()> {
     // Negating locked mode preserves `UV_FROZEN` and reuses the stale lockfile.
     uv_snapshot!(context.filters(), context.sync()
         .arg("--no-locked")
-        .env(EnvVars::UV_LOCKED, "1")
+        .env(EnvVars::UV_LOCKED, "invalid")
         .env(EnvVars::UV_FROZEN, "1"), @"
     exit_code: 0 (success)
     ----- stderr -----
@@ -1121,6 +1122,18 @@ fn sync_no_lock_flags_override_environment() -> Result<()> {
     assert_ne!(context.read("uv.lock"), lock);
 
     Ok(())
+}
+
+/// Negating one mode still requires a valid value for the other.
+#[test]
+fn sync_invalid_lock_environment() {
+    let context = uv_test::test_context_with_versions!(&[]);
+
+    uv_snapshot!(context.filters(), context.sync().arg("--no-frozen").env(EnvVars::UV_LOCKED, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_LOCKED` with invalid value `invalid`: expected a boolish value
+    ");
 }
 
 /// Conflicting lock modes from the same source still fail.
@@ -5716,14 +5729,13 @@ fn sync_exclude_group_with_environment_variable() -> Result<()> {
     Checked 4 packages in [TIME]
     ");
 
-    // Test that CLI flag takes precedence over environment variable
-    // When --no-group is used on CLI, it overrides UV_NO_GROUP env var
+    // The explicit list replaces the entire environment value, including the invalid group name.
     uv_snapshot!(context.filters(), context.sync()
         .arg("--group").arg("foo")
         .arg("--group").arg("bar")
         .arg("--group").arg("baz")
         .arg("--no-group").arg("bar")
-        .env(EnvVars::UV_NO_GROUP, "baz"), @"
+        .env(EnvVars::UV_NO_GROUP, "baz !"), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 7 packages in [TIME]

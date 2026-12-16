@@ -43,11 +43,11 @@ use uv_python_types::{
 };
 use uv_redacted::SafeUrl;
 use uv_settings::{
-    Combine, EnvFlag, EnvironmentOptions, FilesystemOptions, FrozenFlag, FrozenSource,
-    IndexOptions, LockCheck, LockedFlag, LockedSource, MalwareCheckSettings, Options,
-    PipIndexOptions, PipOptions, PreviewFeaturesOption, PreviewOption, PublishOptions,
-    PythonInstallMirrors, PythonListKinds, ResolverInstallerOptions, ResolverInstallerSchema,
-    ResolverInstallerSettings, ResolverSettings, resolve_build_hash_checking, resolve_prerelease,
+    Combine, EnvVar, EnvironmentOptions, FilesystemOptions, FrozenFlag, FrozenSource, IndexOptions,
+    LockCheck, LockedFlag, LockedSource, MalwareCheckSettings, Options, PipIndexOptions,
+    PipOptions, PreviewFeaturesOption, PreviewOption, PublishOptions, PythonInstallMirrors,
+    PythonListKinds, ResolverInstallerOptions, ResolverInstallerSchema, ResolverInstallerSettings,
+    ResolverSettings, resolve_build_hash_checking, resolve_prerelease,
 };
 use uv_static::EnvVars;
 use uv_torch::{AmdGpuArchitecture, TorchMode};
@@ -152,20 +152,16 @@ impl GlobalSettings {
                 "python-downloads",
             )?
             .map(PythonDownloads::from)
-            .combine(env(env::UV_PYTHON_DOWNLOADS))
+            .or_else(|| env(env::UV_PYTHON_DOWNLOADS))
             .combine(workspace.and_then(|workspace| workspace.globals.python_downloads))
             .unwrap_or_default(),
             // Disable the progress bar with `RUST_LOG` to avoid progress fragments interleaving
             // with log messages.
-            no_progress: resolve_flag(args.no_progress, "no-progress", environment.no_progress)
-                .is_enabled()
+            no_progress: args.no_progress
+                || environment.no_progress.is_enabled()?
                 || std::env::var_os(EnvVars::RUST_LOG).is_some(),
-            installer_metadata: !resolve_flag(
-                args.no_installer_metadata,
-                "no-installer-metadata",
-                environment.no_installer_metadata,
-            )
-            .is_enabled(),
+            installer_metadata: !(args.no_installer_metadata
+                || environment.no_installer_metadata.is_enabled()?),
         })
     }
 }
@@ -209,9 +205,9 @@ fn resolve_python_preference(
         args.no_managed_python,
         "managed-python",
         "no-managed-python",
-        Some(environment.managed_python),
-        Some(environment.no_managed_python),
-    );
+        Some(&environment.managed_python),
+        Some(&environment.no_managed_python),
+    )?;
 
     // Check for conflicts between managed_python and python_preference.
     if managed_python.is_enabled() && args.python_preference.is_some() {
@@ -250,7 +246,7 @@ pub fn resolve_preview(
     }
 
     // `UV_PREVIEW=true` enables all preview features.
-    if environment.preview.value == Some(true) {
+    if environment.preview.is_enabled()? {
         return Ok(Preview::all());
     }
 
@@ -306,21 +302,16 @@ impl NetworkSettings {
         let offline = match flag(args.offline, args.no_offline, "offline")? {
             Some(true) => Flag::from_cli("offline"),
             Some(false) => Flag::disabled(),
-            None => {
-                // CLI didn't provide a value, check environment variable.
-                let env_flag = resolve_flag(false, "offline", environment.offline);
-                if environment.offline.value.is_some() {
-                    env_flag
-                } else if workspace
-                    .and_then(|workspace| workspace.globals.offline)
-                    .unwrap_or(false)
-                {
-                    // Workspace config enabled offline mode.
-                    Flag::from_config("offline")
-                } else {
-                    Flag::disabled()
-                }
+            None if environment.offline.is_set() => {
+                resolve_flag(false, "offline", &environment.offline)?
             }
+            None if workspace
+                .and_then(|workspace| workspace.globals.offline)
+                .unwrap_or(false) =>
+            {
+                Flag::from_config("offline")
+            }
+            None => Flag::disabled(),
         };
 
         let connectivity = if offline.is_enabled() {
@@ -339,7 +330,7 @@ impl NetworkSettings {
                 "The `--no-native-tls` flag is deprecated and will be removed in a future release. Use `--no-system-certs` instead."
             );
         }
-        if environment.native_tls.value.is_some() && environment.system_certs.value.is_none() {
+        if environment.native_tls.is_set() && !environment.system_certs.is_set() {
             warn_user_once!(
                 "The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead."
             );
@@ -364,9 +355,9 @@ impl NetworkSettings {
                 value
             } else if let Some(value) = flag(args.native_tls, args.no_native_tls, "native-tls")? {
                 value
-            } else if let Some(value) = environment.system_certs.value {
+            } else if let Some(value) = environment.system_certs.value()? {
                 value
-            } else if let Some(value) = environment.native_tls.value {
+            } else if let Some(value) = environment.native_tls.value()? {
                 value
             } else {
                 workspace
@@ -488,7 +479,7 @@ impl InitSettings {
     pub fn resolve(
         args: InitArgs,
         filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
+        environment: &EnvironmentOptions,
     ) -> Result<Self> {
         let InitArgs {
             path,
@@ -513,7 +504,7 @@ impl InitSettings {
             ..
         } = args;
 
-        let bare = resolve_flag(bare, "bare", environment.init_bare).is_enabled();
+        let bare = bare || environment.init_bare.is_enabled()?;
 
         let filesystem_install_mirrors = filesystem.map_or_default(|fs| fs.install_mirrors.clone());
 
@@ -524,7 +515,7 @@ impl InitSettings {
         let build_backend = match build_backend {
             Some(build_backend) => Some(build_backend),
             None if script || no_package || r#virtual => None,
-            None => environment.init_build_backend,
+            None => environment.init_build_backend.value()?,
         };
 
         if r#virtual && lib {
@@ -600,6 +591,7 @@ impl InitSettings {
             python: environment::python(python)?,
             install_mirrors: environment
                 .install_mirrors
+                .value()?
                 .combine(filesystem_install_mirrors),
         })
     }
@@ -631,69 +623,66 @@ impl From<FrozenSource> for Flag {
 }
 
 fn resolve_project_lock_flags(
-    locked: LockCheck,
-    frozen: Option<FrozenSource>,
-) -> anyhow::Result<(LockCheck, Option<FrozenSource>)> {
-    if let Some(FrozenSource::Cli(flag)) = frozen {
-        environment::check_conflict(flag.name(), EnvVars::UV_NO_SOURCES)?;
+    locked: (bool, bool),
+    (frozen, no_frozen): (bool, bool),
+    environment: &EnvironmentOptions,
+) -> Result<(LockCheck, Option<FrozenSource>)> {
+    if frozen {
+        environment::check_conflict("frozen", EnvVars::UV_NO_SOURCES)?;
     }
-    resolve_lock_flags(locked, frozen)
+    resolve_lock_flags(locked, (frozen, no_frozen), environment)
 }
 
-/// Resolve conflicting lock flags, letting CLI arguments override environment variables.
 fn resolve_lock_flags(
-    locked: LockCheck,
-    frozen: Option<FrozenSource>,
+    (locked, no_locked): (bool, bool),
+    (frozen, no_frozen): (bool, bool),
+    environment: &EnvironmentOptions,
+) -> Result<(LockCheck, Option<FrozenSource>)> {
+    resolve_lock_flags_with_aliases(
+        locked.then_some(LockedFlag::Locked),
+        no_locked,
+        frozen.then_some(FrozenFlag::Frozen),
+        no_frozen,
+        environment,
+    )
+}
+
+fn resolve_lock_flags_with_aliases(
+    locked: Option<LockedFlag>,
+    no_locked: bool,
+    frozen: Option<FrozenFlag>,
+    no_frozen: bool,
+    environment: &EnvironmentOptions,
 ) -> anyhow::Result<(LockCheck, Option<FrozenSource>)> {
-    match (locked, frozen) {
-        (LockCheck::Enabled(LockedSource::Cli(flag)), Some(FrozenSource::Env)) => {
+    // An explicit lock mode overrides both environment defaults.
+    if let Some(flag) = locked {
+        let locked = LockCheck::Enabled(LockedSource::Cli(flag));
+        if let Some(frozen) = frozen {
+            check_conflicts(Flag::from(locked), Flag::from(FrozenSource::Cli(frozen)))?;
+        } else if !no_frozen && environment.frozen.is_enabled_for_warning() {
             warn_user_once!("Ignoring `UV_FROZEN` because `{flag}` was provided");
-            Ok((locked, None))
         }
-        (LockCheck::Enabled(LockedSource::Env), Some(FrozenSource::Cli(flag))) => {
+        return Ok((locked, None));
+    }
+    if let Some(flag) = frozen {
+        if !no_locked && environment.locked.is_enabled_for_warning() {
             warn_user_once!("Ignoring `UV_LOCKED` because `{flag}` was provided");
-            Ok((LockCheck::Disabled, frozen))
         }
-        _ => {
-            check_conflicts(
-                Flag::from(locked),
-                frozen.map_or(Flag::Disabled, Flag::from),
-            )?;
-            Ok((locked, frozen))
-        }
+        return Ok((LockCheck::Disabled, Some(FrozenSource::Cli(flag))));
     }
-}
 
-/// Resolve frozen mode and its source from CLI arguments and the environment.
-fn resolve_frozen(
-    enabled: bool,
-    disabled: bool,
-    cli_flag: FrozenFlag,
-    environment: EnvFlag,
-) -> Option<FrozenSource> {
-    if enabled {
-        Some(FrozenSource::Cli(cli_flag))
-    } else if !disabled && environment.value == Some(true) {
-        Some(FrozenSource::Env)
-    } else {
-        None
-    }
-}
-
-/// Resolve a lock check and its source from CLI arguments and the environment.
-fn resolve_lock_check(
-    enabled: bool,
-    disabled: bool,
-    cli_flag: LockedFlag,
-    environment: EnvFlag,
-) -> LockCheck {
-    if enabled {
-        LockCheck::Enabled(LockedSource::Cli(cli_flag))
-    } else if !disabled && environment.value == Some(true) {
+    // A negated flag only disables its own mode.
+    let locked = if !no_locked && environment.locked.is_enabled()? {
         LockCheck::Enabled(LockedSource::Env)
     } else {
         LockCheck::Disabled
-    }
+    };
+    let frozen = (!no_frozen && environment.frozen.is_enabled()?).then_some(FrozenSource::Env);
+    check_conflicts(
+        Flag::from(locked),
+        frozen.map_or(Flag::Disabled, Flag::from),
+    )?;
+    Ok((locked, frozen))
 }
 
 /// The resolved settings to use for a `run` invocation.
@@ -739,7 +728,7 @@ impl RunSettings {
     pub fn resolve(
         args: RunArgs,
         filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
+        environment: &EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let RunArgs {
             extra,
@@ -802,20 +791,18 @@ impl RunSettings {
             .map_or_default(|fs| fs.install_mirrors.clone());
 
         // Resolve flags from CLI and environment variables.
-        let locked = resolve_lock_check(locked, no_locked, LockedFlag::Locked, environment.locked);
-        let frozen = resolve_frozen(frozen, no_frozen, FrozenFlag::Frozen, environment.frozen);
-        let no_sync = resolve_flag(no_sync, "no-sync", environment.no_sync);
-
-        let (locked, frozen) = resolve_project_lock_flags(locked, frozen)?;
+        let (locked, frozen) =
+            resolve_project_lock_flags((locked, no_locked), (frozen, no_frozen), environment)?;
+        let no_sync = resolve_flag(no_sync, "no-sync", &environment.no_sync)?;
 
         let (dev, no_dev) = resolve_flag_pair(
             dev,
             no_dev,
             "dev",
             "no-dev",
-            Some(environment.dev),
-            Some(environment.no_dev),
-        );
+            Some(&environment.dev),
+            Some(&environment.no_dev),
+        )?;
 
         let (editable, no_editable) = resolve_flag_pair(
             editable,
@@ -823,13 +810,13 @@ impl RunSettings {
             "editable",
             "no-editable",
             None,
-            Some(environment.no_editable),
-        );
-        let isolated = isolated || environment.isolated.value == Some(true);
-        let show_resolution = show_resolution || environment.show_resolution.value == Some(true);
-        let no_env_file = no_env_file || environment.no_env_file.value == Some(true);
+            Some(&environment.no_editable),
+        )?;
+        let isolated = isolated || environment.isolated.is_enabled()?;
+        let show_resolution = show_resolution || environment.show_resolution.is_enabled()?;
+        let no_env_file = no_env_file || environment.no_env_file.is_enabled()?;
 
-        let malware_settings = MalwareCheckSettings::resolve(filesystem.as_ref(), &environment);
+        let malware_settings = MalwareCheckSettings::resolve(filesystem.as_ref(), environment)?;
 
         Ok(Self {
             lock_check: locked,
@@ -846,11 +833,7 @@ impl RunSettings {
             groups: DependencyGroups::from_args(
                 DevMode::from_args(dev.into(), no_dev.into(), only_dev),
                 group,
-                if no_group.is_empty() {
-                    environment.no_group.clone().unwrap_or_default()
-                } else {
-                    no_group
-                },
+                environment.no_group.resolve_list(no_group)?,
                 no_default_groups,
                 only_group,
                 all_groups,
@@ -890,13 +873,14 @@ impl RunSettings {
                 installer,
                 build,
                 filesystem,
-                &environment,
+                environment,
             )?,
             env_file: EnvFile::from_args(environment::env_files(env_file)?, no_env_file),
             install_mirrors: environment
                 .install_mirrors
+                .value()?
                 .combine(filesystem_install_mirrors),
-            recursion_depth: environment.run_recursion_depth.unwrap_or_default(),
+            recursion_depth: environment.run_recursion_depth.value()?.unwrap_or_default(),
             max_recursion_depth: environment::value(
                 max_recursion_depth,
                 EnvVars::UV_RUN_MAX_RECURSION_DEPTH,
@@ -904,7 +888,7 @@ impl RunSettings {
             .unwrap_or(Self::DEFAULT_MAX_RECURSION_DEPTH),
             malware_settings,
             #[cfg(unix)]
-            run_rlimit_nofile: environment.run_rlimit_nofile,
+            run_rlimit_nofile: environment.run_rlimit_nofile.value()?,
         })
     }
 }
@@ -939,7 +923,7 @@ impl ToolRunSettings {
         args: ToolRunArgs,
         filesystem: Option<FilesystemOptions>,
         invocation_source: ToolRunCommand,
-        environment: EnvironmentOptions,
+        environment: &EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let ToolRunArgs {
             command,
@@ -997,8 +981,8 @@ impl ToolRunSettings {
         let options = combine_resolver_installer_options(
             resolver_installer_options(installer, build, configured_indexes(filesystem.as_ref()))?,
             filesystem,
-            &environment,
-        );
+            environment,
+        )?;
         let mut settings = ResolverInstallerSettings::try_from(options.clone())?;
         if torch_backend.is_some() {
             settings.resolver.torch_backend = torch_backend;
@@ -1006,9 +990,9 @@ impl ToolRunSettings {
         let lfs = GitLfsSetting::new(lfs.then_some(true), environment.lfs);
 
         // Resolve flags from CLI and environment variables.
-        let isolated = isolated || environment.isolated.value == Some(true);
-        let show_resolution = show_resolution || environment.show_resolution.value == Some(true);
-        let no_env_file = no_env_file || environment.no_env_file.value == Some(true);
+        let isolated = isolated || environment.isolated.is_enabled()?;
+        let show_resolution = show_resolution || environment.show_resolution.is_enabled()?;
+        let no_env_file = no_env_file || environment.no_env_file.is_enabled()?;
 
         Ok(Self {
             command: command.map(|ExternalCommand::Cmd(command)| command),
@@ -1025,12 +1009,12 @@ impl ToolRunSettings {
                 .into_iter()
                 .filter_map(Maybe::into_option)
                 .collect(),
-            constraints: requirement_files(constraints, environment.constraints.clone()),
-            overrides: requirement_files(overrides, environment.overrides.clone()),
+            constraints: requirement_files(constraints, &environment.constraints)?,
+            overrides: requirement_files(overrides, &environment.overrides)?,
             build_constraints: requirement_files(
                 build_constraints,
-                environment.build_constraints.clone(),
-            ),
+                &environment.build_constraints,
+            )?,
             isolated,
             show_resolution,
             lfs,
@@ -1041,6 +1025,7 @@ impl ToolRunSettings {
             options,
             install_mirrors: environment
                 .install_mirrors
+                .value()?
                 .combine(filesystem_install_mirrors),
             env_file: environment::tool_env_files(env_file)?,
             no_env_file,
@@ -1077,7 +1062,7 @@ impl ToolInstallSettings {
     pub fn resolve(
         args: ToolInstallArgs,
         filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
+        environment: &EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let ToolInstallArgs {
             package,
@@ -1111,8 +1096,8 @@ impl ToolInstallSettings {
         let options = combine_resolver_installer_options(
             resolver_installer_options(installer, build, configured_indexes(filesystem.as_ref()))?,
             filesystem,
-            &environment,
-        );
+            environment,
+        )?;
         let mut settings = ResolverInstallerSettings::try_from(options.clone())?;
         if torch_backend.is_some() {
             settings.resolver.torch_backend = torch_backend;
@@ -1138,13 +1123,13 @@ impl ToolInstallSettings {
                 .into_iter()
                 .flat_map(CommaSeparatedRequirements::into_iter)
                 .collect(),
-            constraints: requirement_files(constraints, environment.constraints.clone()),
-            overrides: requirement_files(overrides, environment.overrides.clone()),
-            excludes: requirement_files(excludes, environment.excludes.clone()),
+            constraints: requirement_files(constraints, &environment.constraints)?,
+            overrides: requirement_files(overrides, &environment.overrides)?,
+            excludes: requirement_files(excludes, &environment.excludes)?,
             build_constraints: requirement_files(
                 build_constraints,
-                environment.build_constraints.clone(),
-            ),
+                &environment.build_constraints,
+            )?,
             lfs,
             python: environment::python(python)?,
             python_platform,
@@ -1155,6 +1140,7 @@ impl ToolInstallSettings {
             settings,
             install_mirrors: environment
                 .install_mirrors
+                .value()?
                 .combine(filesystem_install_mirrors),
         })
     }
@@ -1229,7 +1215,7 @@ impl ToolUpgradeSettings {
         let args = apply_resolver_installer_env_defaults(
             resolver_installer_options(installer, build, configured_indexes(filesystem.as_ref()))?,
             environment,
-        );
+        )?;
         let filesystem_install_mirrors = filesystem
             .as_ref()
             .map_or_default(|options| options.install_mirrors.clone());
@@ -1239,10 +1225,10 @@ impl ToolUpgradeSettings {
             python: environment::python(python)?,
             python_platform,
             args,
-            filesystem: configured_resolver_installer_options(filesystem, environment),
+            filesystem: configured_resolver_installer_options(filesystem, environment)?,
             install_mirrors: environment
                 .install_mirrors
-                .clone()
+                .value()?
                 .combine(filesystem_install_mirrors),
         })
     }
@@ -1285,7 +1271,7 @@ impl ToolListSettings {
             no_python_downloads: _,
         } = args;
 
-        let configured = configured_resolver_installer_options(filesystem, environment);
+        let configured = configured_resolver_installer_options(filesystem, environment)?;
         let filesystem = ResolverInstallerOptions {
             indexes: IndexOptions {
                 index: configured.indexes.index,
@@ -1332,7 +1318,7 @@ impl ToolAuditSettings {
         args: ToolAuditArgs,
         filesystem: Option<FilesystemOptions>,
         environment: &EnvironmentOptions,
-    ) -> Self {
+    ) -> anyhow::Result<Self> {
         let ToolAuditArgs {
             name,
             all,
@@ -1363,15 +1349,15 @@ impl ToolAuditSettings {
             .map(VulnerabilityID::new)
             .collect();
 
-        Self {
+        Ok(Self {
             names: if all { vec![] } else { name },
             output_format,
             service_format,
             service_url,
             ignore,
             ignore_until_fixed,
-            filesystem: configured_resolver_installer_options(filesystem, environment),
-        }
+            filesystem: configured_resolver_installer_options(filesystem, environment)?,
+        })
     }
 }
 
@@ -1408,7 +1394,7 @@ impl ToolDirSettings {
     }
 }
 
-/// The resolved settings to use for a `tool run` invocation.
+/// The resolved settings to use for a `python list` invocation.
 #[derive(Debug, Clone)]
 pub struct PythonListSettings {
     pub request: Option<String>,
@@ -1426,8 +1412,8 @@ impl PythonListSettings {
     pub fn resolve(
         args: PythonListArgs,
         filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
-    ) -> Self {
+        environment: &EnvironmentOptions,
+    ) -> anyhow::Result<Self> {
         let PythonListArgs {
             request,
             all_versions,
@@ -1442,12 +1428,13 @@ impl PythonListSettings {
 
         let filesystem_install_mirrors = filesystem.map_or_default(|fs| fs.install_mirrors.clone());
 
-        let install_mirrors = PythonInstallMirrors {
-            python_downloads_json_url: python_downloads_json_url_arg,
-            ..Default::default()
-        }
-        .combine(environment.install_mirrors)
-        .combine(filesystem_install_mirrors);
+        let install_mirrors = environment
+            .install_mirrors
+            .resolve(PythonInstallMirrors {
+                python_downloads_json_url: python_downloads_json_url_arg,
+                ..Default::default()
+            })?
+            .combine(filesystem_install_mirrors);
 
         let kinds = if only_installed {
             PythonListKinds::Installed
@@ -1457,7 +1444,7 @@ impl PythonListSettings {
             PythonListKinds::default()
         };
 
-        Self {
+        Ok(Self {
             request,
             kinds,
             all_platforms,
@@ -1466,7 +1453,7 @@ impl PythonListSettings {
             show_urls,
             output_format,
             install_mirrors,
-        }
+        })
     }
 }
 
@@ -1484,6 +1471,19 @@ impl PythonDirSettings {
 
         Self { bin }
     }
+}
+
+fn resolve_python_registry(
+    registry: Option<bool>,
+    environment: &EnvironmentOptions,
+) -> Result<Option<bool>> {
+    if let Some(value) = environment.python_install_registry.resolve(registry)? {
+        return Ok(Some(value));
+    }
+    Ok(environment
+        .python_no_registry
+        .is_enabled()?
+        .then_some(false))
 }
 
 /// The resolved settings to use for a `python install` invocation.
@@ -1506,13 +1506,13 @@ impl PythonInstallSettings {
     pub fn resolve(
         args: PythonInstallArgs,
         filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
+        environment: &EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let filesystem_install_mirrors = filesystem.map_or_default(|fs| fs.install_mirrors.clone());
 
-        let install_mirrors = args
-            .install_mirrors()
-            .combine(environment.install_mirrors)
+        let install_mirrors = environment
+            .install_mirrors
+            .resolve(args.install_mirrors())?
             .combine(filesystem_install_mirrors);
 
         let PythonInstallArgs {
@@ -1545,17 +1545,13 @@ impl PythonInstallSettings {
             } else {
                 PythonUpgrade::Disabled
             },
-            bin: flag(bin, no_bin, "bin")?.or(environment.python_install_bin),
-            registry: match flag(registry, no_registry, "registry")? {
-                Some(registry) => Some(registry),
-                None => environment.python_install_registry.or(
-                    if environment.python_no_registry.value == Some(true) {
-                        Some(false)
-                    } else {
-                        None
-                    },
-                ),
-            },
+            bin: environment
+                .python_install_bin
+                .resolve(flag(bin, no_bin, "bin")?)?,
+            registry: resolve_python_registry(
+                flag(registry, no_registry, "registry")?,
+                environment,
+            )?,
             install_mirrors,
             default,
             compile_bytecode: environment::compile_bytecode(
@@ -1587,25 +1583,19 @@ impl PythonUpgradeSettings {
     pub fn resolve(
         args: PythonUpgradeArgs,
         filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
+        environment: &EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let filesystem_install_mirrors = filesystem.map_or_default(|fs| fs.install_mirrors.clone());
 
-        let install_mirrors = args
-            .install_mirrors()
-            .combine(environment.install_mirrors)
+        let install_mirrors = environment
+            .install_mirrors
+            .resolve(args.install_mirrors())?
             .combine(filesystem_install_mirrors);
 
         let force = false;
         let default = false;
         let bin = None;
-        let registry = environment.python_install_registry.or(
-            if environment.python_no_registry.value == Some(true) {
-                Some(false)
-            } else {
-                None
-            },
-        );
+        let registry = resolve_python_registry(None, environment)?;
 
         let PythonUpgradeArgs {
             install_dir,
@@ -1683,7 +1673,7 @@ impl PythonFindSettings {
     pub fn resolve(
         args: PythonFindArgs,
         filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
+        environment: &EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let PythonFindArgs {
             request,
@@ -1701,22 +1691,13 @@ impl PythonFindSettings {
         }
         let no_project = environment::flag(no_project, EnvVars::UV_NO_PROJECT)?;
 
-        let filesystem_install_mirrors = filesystem.map_or_default(|fs| fs.install_mirrors.clone());
-
-        let install_mirrors = PythonInstallMirrors {
-            python_downloads_json_url,
-            ..Default::default()
-        }
-        .combine(environment.install_mirrors)
-        .combine(filesystem_install_mirrors);
-
-        let PythonInstallMirrors {
-            python_install_mirror: _,
-            pypy_install_mirror: _,
-            graalpy_install_mirror: _,
-            pyodide_install_mirror: _,
-            python_downloads_json_url,
-        } = install_mirrors;
+        let python_downloads_json_url = environment
+            .install_mirrors
+            .python_downloads_json_url
+            .resolve(python_downloads_json_url)?
+            .or_else(|| {
+                filesystem.and_then(|fs| fs.install_mirrors.python_downloads_json_url.clone())
+            });
 
         Ok(Self {
             request,
@@ -1745,7 +1726,7 @@ impl PythonPinSettings {
     pub fn resolve(
         args: PythonPinArgs,
         filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
+        environment: &EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let PythonPinArgs {
             request,
@@ -1760,12 +1741,13 @@ impl PythonPinSettings {
 
         let filesystem_install_mirrors = filesystem.map_or_default(|fs| fs.install_mirrors.clone());
 
-        let install_mirrors = PythonInstallMirrors {
-            python_downloads_json_url,
-            ..Default::default()
-        }
-        .combine(environment.install_mirrors)
-        .combine(filesystem_install_mirrors);
+        let install_mirrors = environment
+            .install_mirrors
+            .resolve(PythonInstallMirrors {
+                python_downloads_json_url,
+                ..Default::default()
+            })?
+            .combine(filesystem_install_mirrors);
 
         Ok(Self {
             request,
@@ -1807,7 +1789,7 @@ impl SyncSettings {
     pub fn resolve(
         args: SyncArgs,
         filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
+        environment: &EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let SyncArgs {
             extra,
@@ -1866,9 +1848,9 @@ impl SyncSettings {
             .as_ref()
             .map_or_default(|fs| fs.install_mirrors.clone());
 
-        let malware_settings = MalwareCheckSettings::resolve(filesystem.as_ref(), &environment);
+        let malware_settings = MalwareCheckSettings::resolve(filesystem.as_ref(), environment)?;
         let settings =
-            resolve_resolver_installer_settings(installer, build, filesystem, &environment)?;
+            resolve_resolver_installer_settings(installer, build, filesystem, environment)?;
 
         let check = flag(check, no_check, "check")?.unwrap_or_default();
         let dry_run = if check {
@@ -1878,52 +1860,50 @@ impl SyncSettings {
         };
 
         // Resolve flags from CLI and environment variables.
-        let locked = resolve_lock_check(locked, no_locked, LockedFlag::Locked, environment.locked);
-        let frozen = resolve_frozen(frozen, no_frozen, FrozenFlag::Frozen, environment.frozen);
-
-        let (locked, frozen) = resolve_project_lock_flags(locked, frozen)?;
+        let (locked, frozen) =
+            resolve_project_lock_flags((locked, no_locked), (frozen, no_frozen), environment)?;
 
         let (dev, no_dev) = resolve_flag_pair(
             dev,
             no_dev,
             "dev",
             "no-dev",
-            Some(environment.dev),
-            Some(environment.no_dev),
-        );
+            Some(&environment.dev),
+            Some(&environment.no_dev),
+        )?;
         let (editable, no_editable) = resolve_flag_pair(
             editable,
             no_editable,
             "editable",
             "no-editable",
             None,
-            Some(environment.no_editable),
-        );
+            Some(&environment.no_editable),
+        )?;
 
         let (no_install_project, only_install_project) = resolve_flag_pair(
             no_install_project,
             only_install_project,
             "no-install-project",
             "only-install-project",
-            Some(environment.no_install_project),
-            Some(environment.only_install_project),
-        );
+            Some(&environment.no_install_project),
+            Some(&environment.only_install_project),
+        )?;
         let (no_install_workspace, only_install_workspace) = resolve_flag_pair(
             no_install_workspace,
             only_install_workspace,
             "no-install-workspace",
             "only-install-workspace",
-            Some(environment.no_install_workspace),
-            Some(environment.only_install_workspace),
-        );
+            Some(&environment.no_install_workspace),
+            Some(&environment.only_install_workspace),
+        )?;
         let (no_install_local, only_install_local) = resolve_flag_pair(
             no_install_local,
             only_install_local,
             "no-install-local",
             "only-install-local",
-            Some(environment.no_install_local),
-            Some(environment.only_install_local),
-        );
+            Some(&environment.no_install_local),
+            Some(&environment.only_install_local),
+        )?;
         check_conflicts(no_install_project, only_install_project)?;
         check_conflicts(no_install_workspace, only_install_workspace)?;
         check_conflicts(no_install_local, only_install_local)?;
@@ -1959,11 +1939,7 @@ impl SyncSettings {
             groups: DependencyGroups::from_args(
                 DevMode::from_args(dev.into(), no_dev.into(), only_dev),
                 group,
-                if no_group.is_empty() {
-                    environment.no_group.clone().unwrap_or_default()
-                } else {
-                    no_group
-                },
+                environment.no_group.resolve_list(no_group)?,
                 no_default_groups,
                 only_group,
                 all_groups,
@@ -1995,6 +1971,7 @@ impl SyncSettings {
             settings,
             install_mirrors: environment
                 .install_mirrors
+                .value()?
                 .combine(filesystem_install_mirrors),
             malware_settings,
         })
@@ -2019,7 +1996,7 @@ impl LockSettings {
     pub fn resolve(
         args: LockArgs,
         filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
+        environment: &EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let LockArgs {
             check,
@@ -2041,28 +2018,21 @@ impl LockSettings {
             .map_or_default(|fs| fs.install_mirrors.clone());
 
         // Resolve flags from CLI and environment variables.
-        let locked = resolve_lock_check(
-            locked || check,
-            no_locked,
+        let (locked, frozen) = resolve_lock_flags_with_aliases(
             if check {
-                LockedFlag::Check
+                Some(LockedFlag::Check)
             } else {
-                LockedFlag::Locked
+                locked.then_some(LockedFlag::Locked)
             },
-            environment.locked,
-        );
-        let frozen = resolve_frozen(
-            frozen || check_exists,
-            no_frozen,
+            no_locked,
             if check_exists {
-                FrozenFlag::CheckExists
+                Some(FrozenFlag::CheckExists)
             } else {
-                FrozenFlag::Frozen
+                frozen.then_some(FrozenFlag::Frozen)
             },
-            environment.frozen,
-        );
-
-        let (locked, frozen) = resolve_lock_flags(locked, frozen)?;
+            no_frozen,
+            environment,
+        )?;
 
         Ok(Self {
             lock_check: locked,
@@ -2071,9 +2041,10 @@ impl LockSettings {
             script,
             python: environment::python(python)?,
             refresh: Refresh::try_from(refresh)?,
-            settings: resolve_resolver_settings(resolver, build, filesystem, &environment)?,
+            settings: resolve_resolver_settings(resolver, build, filesystem, environment)?,
             install_mirrors: environment
                 .install_mirrors
+                .value()?
                 .combine(filesystem_install_mirrors),
         })
     }
@@ -2093,7 +2064,7 @@ impl UpgradeSettings {
     pub fn resolve(
         args: UpgradeArgs,
         filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
+        environment: &EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let filesystem_install_mirrors = filesystem
             .as_ref()
@@ -2101,7 +2072,7 @@ impl UpgradeSettings {
         let (packages, exclude, options) =
             upgrade_options(args, configured_indexes(filesystem.as_ref()))?;
         let mut settings =
-            combine_resolver_installer_settings(options, filesystem, &environment)?.resolver;
+            combine_resolver_installer_settings(options, filesystem, environment)?.resolver;
         settings.upgrade = if packages.is_empty() {
             Upgrade::default()
         } else {
@@ -2113,6 +2084,7 @@ impl UpgradeSettings {
             exclude,
             install_mirrors: environment
                 .install_mirrors
+                .value()?
                 .combine(filesystem_install_mirrors),
             settings,
         })
@@ -2141,7 +2113,7 @@ impl MetadataSettings {
     pub fn resolve(
         args: Box<MetadataArgs>,
         filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
+        environment: &EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let MetadataArgs {
             output_version,
@@ -2164,12 +2136,10 @@ impl MetadataSettings {
             .map_or_default(|fs| fs.install_mirrors.clone());
 
         // Resolve flags from CLI and environment variables.
-        let locked = resolve_lock_check(locked, no_locked, LockedFlag::Locked, environment.locked);
-        let frozen = resolve_frozen(frozen, no_frozen, FrozenFlag::Frozen, environment.frozen);
+        let (locked, frozen) =
+            resolve_lock_flags((locked, no_locked), (frozen, no_frozen), environment)?;
 
-        let (locked, frozen) = resolve_lock_flags(locked, frozen)?;
-
-        let malware_settings = MalwareCheckSettings::resolve(filesystem.as_ref(), &environment);
+        let malware_settings = MalwareCheckSettings::resolve(filesystem.as_ref(), environment)?;
 
         Ok(Self {
             output_version: output_version.unwrap_or_default(),
@@ -2184,9 +2154,10 @@ impl MetadataSettings {
             active: Some(active).into(),
             python: environment::python(python)?,
             refresh: Refresh::try_from(refresh)?,
-            settings: resolve_resolver_settings(resolver, build, filesystem, &environment)?,
+            settings: resolve_resolver_settings(resolver, build, filesystem, environment)?,
             install_mirrors: environment
                 .install_mirrors
+                .value()?
                 .combine(filesystem_install_mirrors),
             malware_settings,
         })
@@ -2238,7 +2209,7 @@ impl AddSettings {
     pub fn resolve(
         args: AddArgs,
         filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
+        environment: &EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let AddArgs {
             packages,
@@ -2284,40 +2255,40 @@ impl AddSettings {
         } = args;
 
         // Resolve flags from CLI and environment variables.
-        let dev = dev || environment.dev.value == Some(true);
+        let dev = dev || environment.dev.is_enabled()?;
         let (editable, no_editable) = resolve_flag_pair(
             editable,
             no_editable,
             "editable",
             "no-editable",
             None,
-            Some(environment.no_editable),
-        );
+            Some(&environment.no_editable),
+        )?;
 
         let (no_install_project, only_install_project) = resolve_flag_pair(
             no_install_project,
             only_install_project,
             "no-install-project",
             "only-install-project",
-            Some(environment.no_install_project),
-            Some(environment.only_install_project),
-        );
+            Some(&environment.no_install_project),
+            Some(&environment.only_install_project),
+        )?;
         let (no_install_workspace, only_install_workspace) = resolve_flag_pair(
             no_install_workspace,
             only_install_workspace,
             "no-install-workspace",
             "only-install-workspace",
-            Some(environment.no_install_workspace),
-            Some(environment.only_install_workspace),
-        );
+            Some(&environment.no_install_workspace),
+            Some(&environment.only_install_workspace),
+        )?;
         let (no_install_local, only_install_local) = resolve_flag_pair(
             no_install_local,
             only_install_local,
             "no-install-local",
             "only-install-local",
-            Some(environment.no_install_local),
-            Some(environment.only_install_local),
-        );
+            Some(&environment.no_install_local),
+            Some(&environment.only_install_local),
+        )?;
         check_conflicts(no_install_project, only_install_project)?;
         check_conflicts(no_install_workspace, only_install_workspace)?;
         check_conflicts(no_install_local, only_install_local)?;
@@ -2371,11 +2342,9 @@ impl AddSettings {
         let lfs = GitLfsSetting::new(lfs.then_some(true), environment.lfs);
 
         // Resolve flags from CLI and environment variables.
-        let locked = resolve_lock_check(locked, no_locked, LockedFlag::Locked, environment.locked);
-        let frozen = resolve_frozen(frozen, no_frozen, FrozenFlag::Frozen, environment.frozen);
-        let no_sync = resolve_flag(no_sync, "no-sync", environment.no_sync);
-
-        let (locked, frozen) = resolve_project_lock_flags(locked, frozen)?;
+        let (locked, frozen) =
+            resolve_project_lock_flags((locked, no_locked), (frozen, no_frozen), environment)?;
+        let no_sync = resolve_flag(no_sync, "no-sync", &environment.no_sync)?;
 
         // Check for conflicts between no_sync and frozen.
         check_conflicts(no_sync, frozen.map_or(Flag::Disabled, Flag::from))?;
@@ -2412,7 +2381,7 @@ impl AddSettings {
         let no_install_local = no_install_local.is_enabled();
         let only_install_local = only_install_local.is_enabled();
 
-        let malware_settings = MalwareCheckSettings::resolve(filesystem.as_ref(), &environment);
+        let malware_settings = MalwareCheckSettings::resolve(filesystem.as_ref(), environment)?;
         let active = flag(active, no_active, "active")?.into();
         let workspace = flag(workspace, no_workspace, "workspace")?;
         let editable = EditableMode::from_args(
@@ -2429,7 +2398,7 @@ impl AddSettings {
             no_sync: no_sync.is_enabled(),
             packages,
             requirements,
-            constraints: requirement_files(constraints, environment.constraints.clone()),
+            constraints: requirement_files(constraints, &environment.constraints)?,
             marker,
             dependency_type,
             raw,
@@ -2454,9 +2423,10 @@ impl AddSettings {
             extras: extra.unwrap_or_default(),
             refresh,
             indexes,
-            settings: combine_resolver_installer_settings(options, filesystem, &environment)?,
+            settings: combine_resolver_installer_settings(options, filesystem, environment)?,
             install_mirrors: environment
                 .install_mirrors
+                .value()?
                 .combine(filesystem_install_mirrors),
             malware_settings,
         })
@@ -2486,7 +2456,7 @@ impl RemoveSettings {
     pub fn resolve(
         args: RemoveArgs,
         filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
+        environment: &EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let RemoveArgs {
             dev,
@@ -2509,7 +2479,7 @@ impl RemoveSettings {
         } = args;
 
         // Resolve flags from CLI and environment variables.
-        let dev = dev || environment.dev.value == Some(true);
+        let dev = dev || environment.dev.is_enabled()?;
 
         let dependency_type = if let Some(extra) = optional {
             DependencyType::Optional(extra)
@@ -2531,16 +2501,14 @@ impl RemoveSettings {
             .collect();
 
         // Resolve flags from CLI and environment variables.
-        let locked = resolve_lock_check(locked, no_locked, LockedFlag::Locked, environment.locked);
-        let frozen = resolve_frozen(frozen, no_frozen, FrozenFlag::Frozen, environment.frozen);
-        let no_sync = resolve_flag(no_sync, "no-sync", environment.no_sync);
-
-        let (locked, frozen) = resolve_project_lock_flags(locked, frozen)?;
+        let (locked, frozen) =
+            resolve_project_lock_flags((locked, no_locked), (frozen, no_frozen), environment)?;
+        let no_sync = resolve_flag(no_sync, "no-sync", &environment.no_sync)?;
 
         // Check for conflicts between no_sync and frozen.
         check_conflicts(no_sync, frozen.map_or(Flag::Disabled, Flag::from))?;
 
-        let malware_settings = MalwareCheckSettings::resolve(filesystem.as_ref(), &environment);
+        let malware_settings = MalwareCheckSettings::resolve(filesystem.as_ref(), environment)?;
 
         Ok(Self {
             lock_check: locked,
@@ -2557,10 +2525,11 @@ impl RemoveSettings {
                 installer,
                 build,
                 filesystem,
-                &environment,
+                environment,
             )?,
             install_mirrors: environment
                 .install_mirrors
+                .value()?
                 .combine(filesystem_install_mirrors),
             malware_settings,
         })
@@ -2592,7 +2561,7 @@ impl VersionSettings {
     pub fn resolve(
         args: VersionArgs,
         filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
+        environment: &EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let VersionArgs {
             value,
@@ -2619,16 +2588,14 @@ impl VersionSettings {
             .map_or_default(|fs| fs.install_mirrors.clone());
 
         // Resolve flags from CLI and environment variables.
-        let locked = resolve_lock_check(locked, no_locked, LockedFlag::Locked, environment.locked);
-        let frozen = resolve_frozen(frozen, no_frozen, FrozenFlag::Frozen, environment.frozen);
-        let no_sync = resolve_flag(no_sync, "no-sync", environment.no_sync);
-
-        let (locked, frozen) = resolve_project_lock_flags(locked, frozen)?;
+        let (locked, frozen) =
+            resolve_project_lock_flags((locked, no_locked), (frozen, no_frozen), environment)?;
+        let no_sync = resolve_flag(no_sync, "no-sync", &environment.no_sync)?;
 
         // Check for conflicts between no_sync and frozen.
         check_conflicts(no_sync, frozen.map_or(Flag::Disabled, Flag::from))?;
 
-        let malware_settings = MalwareCheckSettings::resolve(filesystem.as_ref(), &environment);
+        let malware_settings = MalwareCheckSettings::resolve(filesystem.as_ref(), environment)?;
 
         Ok(Self {
             value,
@@ -2647,10 +2614,11 @@ impl VersionSettings {
                 installer,
                 build,
                 filesystem,
-                &environment,
+                environment,
             )?,
             install_mirrors: environment
                 .install_mirrors
+                .value()?
                 .combine(filesystem_install_mirrors),
             malware_settings,
         })
@@ -2685,7 +2653,7 @@ impl TreeSettings {
     pub fn resolve(
         args: TreeArgs,
         filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
+        environment: &EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let TreeArgs {
             tree,
@@ -2721,29 +2689,23 @@ impl TreeSettings {
             .map_or_default(|fs| fs.install_mirrors.clone());
 
         // Resolve flags from CLI and environment variables.
-        let locked = resolve_lock_check(locked, no_locked, LockedFlag::Locked, environment.locked);
-        let frozen = resolve_frozen(frozen, no_frozen, FrozenFlag::Frozen, environment.frozen);
-
-        let (locked, frozen) = resolve_project_lock_flags(locked, frozen)?;
+        let (locked, frozen) =
+            resolve_project_lock_flags((locked, no_locked), (frozen, no_frozen), environment)?;
 
         let (dev, no_dev) = resolve_flag_pair(
             dev,
             no_dev,
             "dev",
             "no-dev",
-            Some(environment.dev),
-            Some(environment.no_dev),
-        );
+            Some(&environment.dev),
+            Some(&environment.no_dev),
+        )?;
 
         Ok(Self {
             groups: DependencyGroups::from_args(
                 DevMode::from_args(dev.into(), no_dev.into(), only_dev),
                 group,
-                if no_group.is_empty() {
-                    environment.no_group.clone().unwrap_or_default()
-                } else {
-                    no_group
-                },
+                environment.no_group.resolve_list(no_group)?,
                 no_default_groups,
                 only_group,
                 all_groups,
@@ -2763,9 +2725,10 @@ impl TreeSettings {
             python_version,
             python_platform,
             python: environment::python(python)?,
-            resolver: resolve_resolver_settings(resolver, build, filesystem, &environment)?,
+            resolver: resolve_resolver_settings(resolver, build, filesystem, environment)?,
             install_mirrors: environment
                 .install_mirrors
+                .value()?
                 .combine(filesystem_install_mirrors),
         })
     }
@@ -2804,7 +2767,7 @@ impl ExportSettings {
     pub fn resolve(
         args: ExportArgs,
         filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
+        environment: &EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let ExportArgs {
             format,
@@ -2869,32 +2832,25 @@ impl ExportSettings {
             .map_or_default(|fs| fs.install_mirrors.clone());
 
         // Resolve flags from CLI and environment variables.
-        let locked = resolve_lock_check(locked, no_locked, LockedFlag::Locked, environment.locked);
-        let frozen = resolve_frozen(
-            frozen_cli,
-            no_frozen,
-            FrozenFlag::Frozen,
-            environment.frozen,
-        );
-
-        let (locked, frozen) = resolve_project_lock_flags(locked, frozen)?;
+        let (locked, frozen) =
+            resolve_project_lock_flags((locked, no_locked), (frozen_cli, no_frozen), environment)?;
 
         let (dev, no_dev) = resolve_flag_pair(
             dev,
             no_dev,
             "dev",
             "no-dev",
-            Some(environment.dev),
-            Some(environment.no_dev),
-        );
+            Some(&environment.dev),
+            Some(&environment.no_dev),
+        )?;
         let (editable, no_editable) = resolve_flag_pair(
             editable,
             no_editable,
             "editable",
             "no-editable",
             None,
-            Some(environment.no_editable),
-        );
+            Some(&environment.no_editable),
+        )?;
 
         Ok(Self {
             format,
@@ -2913,11 +2869,7 @@ impl ExportSettings {
             groups: DependencyGroups::from_args(
                 DevMode::from_args(dev.into(), no_dev.into(), only_dev),
                 group,
-                if no_group.is_empty() {
-                    environment.no_group.clone().unwrap_or_default()
-                } else {
-                    no_group
-                },
+                environment.no_group.resolve_list(no_group)?,
                 no_default_groups,
                 only_group,
                 all_groups,
@@ -2950,9 +2902,10 @@ impl ExportSettings {
             script,
             python: environment::python(python)?,
             refresh: Refresh::try_from(refresh)?,
-            settings: resolve_resolver_settings(resolver, build, filesystem, &environment)?,
+            settings: resolve_resolver_settings(resolver, build, filesystem, environment)?,
             install_mirrors: environment
                 .install_mirrors
+                .value()?
                 .combine(filesystem_install_mirrors),
         })
     }
@@ -3095,16 +3048,15 @@ impl CheckSettings {
             .as_ref()
             .map_or_default(|fs| fs.install_mirrors.clone());
 
-        let locked = resolve_lock_check(locked, no_locked, LockedFlag::Locked, environment.locked);
-        let frozen = resolve_frozen(frozen, no_frozen, FrozenFlag::Frozen, environment.frozen);
-        let no_sync = resolve_flag(no_sync, "no-sync", environment.no_sync);
+        let (locked, frozen) =
+            resolve_project_lock_flags((locked, no_locked), (frozen, no_frozen), &environment)?;
+        let no_sync = resolve_flag(no_sync, "no-sync", &environment.no_sync)?;
         let no_install_project = resolve_flag(
             no_install_project,
             "no-install-project",
-            environment.no_install_project,
-        );
-        let isolated = resolve_flag(isolated, "isolated", environment.isolated).is_enabled();
-        let (locked, frozen) = resolve_project_lock_flags(locked, frozen)?;
+            &environment.no_install_project,
+        )?;
+        let isolated = isolated || environment.isolated.is_enabled()?;
         check_conflicts(no_install_project, no_sync)?;
         if script.is_some() {
             check_conflicts(no_install_project, Flag::from_cli("script"))?;
@@ -3118,10 +3070,10 @@ impl CheckSettings {
             no_dev,
             "dev",
             "no-dev",
-            Some(environment.dev),
-            Some(environment.no_dev),
-        );
-        let malware_settings = MalwareCheckSettings::resolve(filesystem.as_ref(), &environment);
+            Some(&environment.dev),
+            Some(&environment.no_dev),
+        )?;
+        let malware_settings = MalwareCheckSettings::resolve(filesystem.as_ref(), &environment)?;
         let settings =
             resolve_resolver_installer_settings(installer, build, filesystem, &environment)?;
         Ok(Self {
@@ -3140,11 +3092,7 @@ impl CheckSettings {
             groups: DependencyGroups::from_args(
                 DevMode::from_args(dev.into(), no_dev.into(), only_dev),
                 group,
-                if no_group.is_empty() {
-                    environment.no_group.clone().unwrap_or_default()
-                } else {
-                    no_group
-                },
+                environment.no_group.resolve_list(no_group)?,
                 no_default_groups,
                 only_group,
                 all_groups,
@@ -3157,6 +3105,7 @@ impl CheckSettings {
             python: environment::python(python)?,
             install_mirrors: environment
                 .install_mirrors
+                .value()?
                 .combine(filesystem_install_mirrors),
             refresh: Refresh::try_from(refresh)?,
             settings,
@@ -3192,7 +3141,7 @@ impl AuditSettings {
     pub fn resolve(
         args: AuditArgs,
         filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
+        environment: &EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let AuditArgs {
             no_extra,
@@ -3232,13 +3181,11 @@ impl AuditSettings {
             .and_then(|fs| fs.audit.clone())
             .unwrap_or_default();
 
-        let no_dev = no_dev || environment.no_dev.value == Some(true);
+        let no_dev = no_dev || environment.no_dev.is_enabled()?;
 
         // Resolve flags from CLI and environment variables.
-        let locked = resolve_lock_check(locked, no_locked, LockedFlag::Locked, environment.locked);
-        let frozen = resolve_frozen(frozen, no_frozen, FrozenFlag::Frozen, environment.frozen);
-
-        let (locked, frozen) = resolve_project_lock_flags(locked, frozen)?;
+        let (locked, frozen) =
+            resolve_project_lock_flags((locked, no_locked), (frozen, no_frozen), environment)?;
 
         // Audit includes all groups by default, regardless of `tool.uv.default-groups`.
         // `--no-default-groups` disables that implicit selection.
@@ -3257,11 +3204,7 @@ impl AuditSettings {
             groups: DependencyGroups::from_args(
                 DevMode::from_args(all_groups, no_dev, only_dev),
                 vec![],
-                if no_group.is_empty() {
-                    environment.no_group.clone().unwrap_or_default()
-                } else {
-                    no_group
-                },
+                environment.no_group.resolve_list(no_group)?,
                 no_default_groups,
                 only_group,
                 all_groups,
@@ -3270,9 +3213,10 @@ impl AuditSettings {
             frozen,
             python_version,
             python_platform,
-            settings: resolve_resolver_settings(resolver, build, filesystem, &environment)?,
+            settings: resolve_resolver_settings(resolver, build, filesystem, environment)?,
             install_mirrors: environment
                 .install_mirrors
+                .value()?
                 .combine(filesystem_install_mirrors),
             output_format,
             service_format,
@@ -3331,15 +3275,15 @@ fn workspace_overrides(filesystem: Option<&FilesystemOptions>) -> Vec<Override<R
 /// provide the corresponding option.
 fn requirement_files(
     arguments: Vec<Maybe<RequirementsInput>>,
-    environment: Option<Vec<RequirementsInput>>,
-) -> Vec<RequirementsInput> {
+    environment: &EnvVar<Vec<RequirementsInput>>,
+) -> Result<Vec<RequirementsInput>> {
     if arguments.is_empty() {
-        environment.unwrap_or_default()
+        Ok(environment.value()?.unwrap_or_default())
     } else {
-        arguments
+        Ok(arguments
             .into_iter()
             .filter_map(Maybe::into_option)
-            .collect()
+            .collect())
     }
 }
 
@@ -3495,11 +3439,11 @@ impl PipCompileSettings {
         Ok(Self {
             format,
             src_file,
-            constraints: requirement_files(constraints, environment.constraints.clone()),
+            constraints: requirement_files(constraints, &environment.constraints)?,
             build_constraints: requirement_files(
                 build_constraints,
-                environment.build_constraints.clone(),
-            ),
+                &environment.build_constraints,
+            )?,
             build_hash_checking: resolve_pip_build_hash_checking(
                 flag(
                     require_build_hashes,
@@ -3508,9 +3452,9 @@ impl PipCompileSettings {
                 )?,
                 filesystem.as_ref(),
                 &environment,
-            ),
-            overrides: requirement_files(overrides, environment.overrides.clone()),
-            excludes: requirement_files(excludes, environment.excludes.clone()),
+            )?,
+            overrides: requirement_files(overrides, &environment.overrides)?,
+            excludes: requirement_files(excludes, &environment.excludes)?,
             constraints_from_workspace,
             overrides_from_workspace,
             excludes_from_workspace,
@@ -3626,11 +3570,11 @@ impl PipSyncSettings {
 
         Ok(Self {
             src_file,
-            constraints: requirement_files(constraints, environment.constraints.clone()),
+            constraints: requirement_files(constraints, &environment.constraints)?,
             build_constraints: requirement_files(
                 build_constraints,
-                environment.build_constraints.clone(),
-            ),
+                &environment.build_constraints,
+            )?,
             build_hash_checking: resolve_pip_build_hash_checking(
                 flag(
                     require_build_hashes,
@@ -3639,7 +3583,7 @@ impl PipSyncSettings {
                 )?,
                 filesystem.as_ref(),
                 &environment,
-            ),
+            )?,
             dry_run: if check {
                 DryRun::Check
             } else {
@@ -3809,13 +3753,13 @@ impl PipInstallSettings {
             package,
             requirements,
             editables: editable,
-            constraints: requirement_files(constraints, environment.constraints.clone()),
-            overrides: requirement_files(overrides, environment.overrides.clone()),
-            excludes: requirement_files(excludes, environment.excludes.clone()),
+            constraints: requirement_files(constraints, &environment.constraints)?,
+            overrides: requirement_files(overrides, &environment.overrides)?,
+            excludes: requirement_files(excludes, &environment.excludes)?,
             build_constraints: requirement_files(
                 build_constraints,
-                environment.build_constraints.clone(),
-            ),
+                &environment.build_constraints,
+            )?,
             build_hash_checking: resolve_pip_build_hash_checking(
                 flag(
                     require_build_hashes,
@@ -3824,7 +3768,7 @@ impl PipInstallSettings {
                 )?,
                 filesystem.as_ref(),
                 &environment,
-            ),
+            )?,
             dry_run: if check {
                 DryRun::Check
             } else {
@@ -3841,7 +3785,7 @@ impl PipInstallSettings {
                 Modifications::Sufficient
             },
             editable: EditableMode::from_args(
-                if no_editable || environment.no_editable.value == Some(true) {
+                if no_editable || environment.no_editable.is_enabled()? {
                     Some(false)
                 } else {
                     None
@@ -4210,7 +4154,7 @@ impl BuildSettings {
     pub fn resolve(
         args: BuildArgs,
         filesystem: Option<FilesystemOptions>,
-        environment: EnvironmentOptions,
+        environment: &EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let BuildArgs {
             skip_dependency_check,
@@ -4274,8 +4218,8 @@ impl BuildSettings {
                 .unwrap_or(true),
             build_constraints: requirement_files(
                 build_constraints,
-                environment.build_constraints.clone(),
-            ),
+                &environment.build_constraints,
+            )?,
             build_constraints_from_workspace,
             hash_checking: HashCheckingMode::from_args(
                 hash_checking.require_hashes()?,
@@ -4283,9 +4227,10 @@ impl BuildSettings {
             ),
             python: environment::python(python)?,
             refresh: Refresh::try_from(refresh)?,
-            settings: resolve_resolver_settings(resolver, build, filesystem, &environment)?,
+            settings: resolve_resolver_settings(resolver, build, filesystem, environment)?,
             install_mirrors: environment
                 .install_mirrors
+                .value()?
                 .combine(filesystem_install_mirrors),
         })
     }
@@ -4355,23 +4300,23 @@ impl VenvSettings {
         }
 
         // Resolve flags from CLI and environment variables.
-        let seed = seed || environment.venv_seed.value == Some(true);
+        let seed = seed || environment.venv_seed.is_enabled()?;
         let (clear, no_clear) = resolve_flag_pair(
             clear,
             no_clear,
             "clear",
             "no-clear",
-            Some(environment.venv_clear),
+            Some(&environment.venv_clear),
             None,
-        );
+        )?;
         let (relocatable, no_relocatable) = resolve_flag_pair(
             relocatable,
             no_relocatable,
             "relocatable",
             "no-relocatable",
-            Some(environment.venv_relocatable),
+            Some(&environment.venv_relocatable),
             None,
-        );
+        )?;
 
         Ok(Self {
             seed,
@@ -4416,7 +4361,7 @@ fn resolve_pip_build_hash_checking(
     require_build_hashes: Option<bool>,
     filesystem: Option<&FilesystemOptions>,
     environment: &EnvironmentOptions,
-) -> HashCheckingMode {
+) -> Result<HashCheckingMode> {
     let configured = filesystem.and_then(|filesystem| {
         filesystem
             .pip
@@ -4424,11 +4369,12 @@ fn resolve_pip_build_hash_checking(
             .and_then(|pip| pip.require_build_hashes)
             .or(filesystem.top_level.require_build_hashes)
     });
-    resolve_build_hash_checking(
-        require_build_hashes
-            .or(environment.require_build_hashes)
+    Ok(resolve_build_hash_checking(
+        environment
+            .require_build_hashes
+            .resolve(require_build_hashes)?
             .or(configured),
-    )
+    ))
 }
 
 /// Return the indexes from the effective filesystem configuration.
@@ -4473,12 +4419,12 @@ fn combine_resolver_installer_settings(
     filesystem: Option<FilesystemOptions>,
     environment: &EnvironmentOptions,
 ) -> Result<ResolverInstallerSettings> {
-    let options = combine_resolver_installer_options(args, filesystem, environment);
+    let options = combine_resolver_installer_options(args, filesystem, environment)?;
     let base = ResolverInstallerSettings::try_from(options)?;
     Ok(ResolverInstallerSettings {
         resolver: ResolverSettings {
-            cuda_driver_version: environment.cuda_driver_version.clone(),
-            amd_gpu_architecture: environment.amd_gpu_architecture,
+            cuda_driver_version: environment.cuda_driver_version.value()?,
+            amd_gpu_architecture: environment.amd_gpu_architecture.value()?,
             ..base.resolver
         },
         ..base
@@ -4489,48 +4435,48 @@ fn combine_resolver_installer_options(
     args: ResolverInstallerOptions,
     filesystem: Option<FilesystemOptions>,
     environment: &EnvironmentOptions,
-) -> ResolverInstallerOptions {
-    let args = apply_resolver_installer_env_defaults(args, environment);
-    args.combine(configured_resolver_installer_options(
+) -> Result<ResolverInstallerOptions> {
+    let args = apply_resolver_installer_env_defaults(args, environment)?;
+    Ok(args.combine(configured_resolver_installer_options(
         filesystem,
         environment,
-    ))
+    )?))
 }
 
 fn configured_resolver_installer_options(
     filesystem: Option<FilesystemOptions>,
     environment: &EnvironmentOptions,
-) -> ResolverInstallerOptions {
+) -> Result<ResolverInstallerOptions> {
     let options = filesystem
         .map(FilesystemOptions::into_options)
         .map(|options| ResolverInstallerOptions::from(options.top_level))
         .unwrap_or_default();
-    ResolverInstallerOptions {
-        indexes: environment.indexes.clone().combine(options.indexes),
+    Ok(ResolverInstallerOptions {
+        indexes: environment.indexes()?.combine(options.indexes),
         ..options
-    }
+    })
 }
 
 fn apply_resolver_installer_env_defaults(
     mut options: ResolverInstallerOptions,
     environment: &EnvironmentOptions,
-) -> ResolverInstallerOptions {
+) -> Result<ResolverInstallerOptions> {
     options.variants_target = options
         .variants_target
         .or_else(|| environment.variants_target.clone());
-    options.require_build_hashes = options
+    options.require_build_hashes = environment
         .require_build_hashes
-        .or(environment.require_build_hashes);
-    options.no_binary_package = options
+        .resolve(options.require_build_hashes)?;
+    options.no_binary_package = environment
         .no_binary_package
-        .or(environment.no_binary_package.clone());
-    options.no_build_package = options
+        .resolve_packages(options.no_binary, options.no_binary_package)?;
+    options.no_build_package = environment
         .no_build_package
-        .or(environment.no_build_package.clone());
-    options.no_sources_package = options
+        .resolve_packages(options.no_build, options.no_build_package)?;
+    options.no_sources_package = environment
         .no_sources_package
-        .or(environment.no_sources_package.clone());
-    options
+        .resolve_packages(options.no_sources, options.no_sources_package)?;
+    Ok(options)
 }
 
 /// The resolved settings to use for an invocation of the `pip` CLI.
@@ -4762,9 +4708,9 @@ impl PipSettings {
         let reinstall = reinstall.combine(top_level_reinstall);
         let reinstall_package = reinstall_package.combine(top_level_reinstall_package);
         let torch_backend = torch_backend.combine(top_level_torch_backend);
-        let args_no_sources_package = args
+        let args_no_sources_package = environment
             .no_sources_package
-            .or(environment.no_sources_package.clone());
+            .resolve_packages(args.no_sources, args.no_sources_package)?;
 
         // Keep all CLI indexes ahead of file-based indexes, including the legacy URL options.
         let indexes = IndexOptions {
@@ -4875,8 +4821,8 @@ impl PipSettings {
                 .combine(config_settings_package)
                 .unwrap_or_default(),
             torch_backend: args.torch_backend.combine(torch_backend),
-            cuda_driver_version: environment.cuda_driver_version.clone(),
-            amd_gpu_architecture: environment.amd_gpu_architecture,
+            cuda_driver_version: environment.cuda_driver_version.value()?,
+            amd_gpu_architecture: environment.amd_gpu_architecture.value()?,
             python_version: args.python_version.combine(python_version),
             python_platform: args.python_platform.combine(python_platform),
             universal: args.universal.combine(universal).unwrap_or_default(),
@@ -4977,6 +4923,7 @@ impl PipSettings {
             ),
             install_mirrors: environment
                 .install_mirrors
+                .value()?
                 .combine(filesystem_install_mirrors),
         })
     }
@@ -5000,6 +4947,9 @@ pub struct PublishSettings {
     pub keyring_provider: KeyringProviderType,
     pub check_url: Option<IndexUrl>,
 
+    // Environment only
+    pub upload_timeout: Duration,
+
     // Configuration only
     pub index_locations: IndexLocations,
 }
@@ -5018,6 +4968,7 @@ impl fmt::Debug for PublishSettings {
             .field("attestations", &self.attestations)
             .field("keyring_provider", &self.keyring_provider)
             .field("check_url", &self.check_url)
+            .field("upload_timeout", &self.upload_timeout)
             .field("index_locations", &self.index_locations)
             .finish()
     }
@@ -5100,6 +5051,7 @@ impl PublishSettings {
                 .unwrap_or_default(),
             check_url: args.check_url.combine(check_url),
             index: args.index,
+            upload_timeout: environment.http_read_timeout_upload()?,
             index_locations: environment.resolve_index_locations(indexes)?,
         })
     }
@@ -5224,7 +5176,7 @@ mod tests {
                 no_require_build_hashes: false,
             },
             None,
-            EnvironmentOptions::new()?,
+            &EnvironmentOptions::new()?,
         )?;
         let expected = FxHashSet::from_iter([package]);
 

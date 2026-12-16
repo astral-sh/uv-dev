@@ -4,6 +4,7 @@ mod reporters;
 
 use std::fmt::Write;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use console::Term;
@@ -24,7 +25,6 @@ use uv_publish::{
     check_trusted_publishing,
 };
 use uv_redacted::SafeUrl;
-use uv_settings::EnvironmentOptions;
 use uv_static::TarBackend;
 use uv_warnings::{warn_user, warn_user_once};
 
@@ -36,7 +36,8 @@ pub async fn publish(
     publish_url: SafeUrl,
     trusted_publishing: TrustedPublishing,
     keyring_provider: KeyringProviderType,
-    environment: &EnvironmentOptions,
+    upload_timeout: Duration,
+    connect_timeout: Duration,
     client_builder: &BaseClientBuilder<'_>,
     username: Option<String>,
     password: Option<String>,
@@ -130,8 +131,8 @@ pub async fn publish(
         // Disable automatic redirect, as the streaming publish request is not cloneable.
         // Rely on custom redirect logic instead.
         .redirect(RedirectPolicy::NoRedirect)
-        .read_timeout(environment.http_read_timeout_upload)
-        .connect_timeout(environment.http_connect_timeout)
+        .read_timeout(upload_timeout)
+        .connect_timeout(connect_timeout)
         .client_name("upload")
         .build()?;
     // For OIDC (trusted publishing), we need retries (GitHub's networking is unreliable)
