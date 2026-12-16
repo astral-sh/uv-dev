@@ -1135,7 +1135,7 @@ fn sync_lock_flags_conflict() {
     ----- stderr -----
     error: the argument '--locked' cannot be used with '--frozen'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --locked --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --locked
 
     For more information, try '--help'.
     ");
@@ -5897,7 +5897,7 @@ fn sync_corner_groups() -> Result<()> {
     ----- stderr -----
     error: the argument '--no-dev' cannot be used with '--only-dev'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --no-dev --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --no-dev
 
     For more information, try '--help'.
     ");
@@ -5910,7 +5910,7 @@ fn sync_corner_groups() -> Result<()> {
     ----- stderr -----
     error: the argument '--dev' cannot be used with '--only-group <ONLY_GROUP>'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR]
 
     For more information, try '--help'.
     ");
@@ -5924,7 +5924,7 @@ fn sync_corner_groups() -> Result<()> {
     ----- stderr -----
     error: the argument '--dev' cannot be used with '--only-group <ONLY_GROUP>'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR]
 
     For more information, try '--help'.
     ");
@@ -5938,7 +5938,7 @@ fn sync_corner_groups() -> Result<()> {
     ----- stderr -----
     error: the argument '--only-dev' cannot be used with '--group <GROUP>'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --only-dev --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --only-dev
 
     For more information, try '--help'.
     ");
@@ -5952,7 +5952,7 @@ fn sync_corner_groups() -> Result<()> {
     ----- stderr -----
     error: the argument '--only-dev' cannot be used with '--group <GROUP>'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --only-dev --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --only-dev
 
     For more information, try '--help'.
     ");
@@ -5965,7 +5965,7 @@ fn sync_corner_groups() -> Result<()> {
     ----- stderr -----
     error: the argument '--all-groups' cannot be used with '--only-dev'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --all-groups --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --all-groups
 
     For more information, try '--help'.
     ");
@@ -5978,7 +5978,7 @@ fn sync_corner_groups() -> Result<()> {
     ----- stderr -----
     error: the argument '--all-groups' cannot be used with '--only-group <ONLY_GROUP>'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --all-groups --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --all-groups
 
     For more information, try '--help'.
     ");
@@ -5991,7 +5991,7 @@ fn sync_corner_groups() -> Result<()> {
     ----- stderr -----
     error: the argument '--group <GROUP>' cannot be used with '--only-group <ONLY_GROUP>'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --group <GROUP> --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --group <GROUP>
 
     For more information, try '--help'.
     ");
@@ -6005,7 +6005,7 @@ fn sync_corner_groups() -> Result<()> {
     ----- stderr -----
     error: the argument '--group <GROUP>' cannot be used with '--only-group <ONLY_GROUP>'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --group <GROUP> --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --group <GROUP>
 
     For more information, try '--help'.
     ");
@@ -10159,9 +10159,7 @@ fn no_binary() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync().arg("--reinstall").env(EnvVars::UV_NO_BINARY, "iniconfig"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: invalid value 'iniconfig' for '--no-binary': value was not a boolean
-
-    For more information, try '--help'.
+    error: Failed to parse environment variable `UV_NO_BINARY` with invalid value `iniconfig`: expected a boolish value
     ");
 
     Ok(())
@@ -10320,9 +10318,7 @@ fn no_build_error() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync().arg("--index-url").arg(server.index_url()).arg("--reinstall").env(EnvVars::UV_NO_BUILD, "a"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: invalid value 'a' for '--no-build': value was not a boolean
-
-    For more information, try '--help'.
+    error: Failed to parse environment variable `UV_NO_BUILD` with invalid value `a`: expected a boolish value
     ");
 
     assert!(context.temp_dir.child("uv.lock").exists());
@@ -18599,7 +18595,7 @@ fn only_group_and_extra_conflict() -> Result<()> {
     ----- stderr -----
     error: the argument '--only-group <ONLY_GROUP>' cannot be used with '--extra <EXTRA>'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --only-group <ONLY_GROUP> --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --only-group <ONLY_GROUP>
 
     For more information, try '--help'.
     ");
@@ -18610,7 +18606,7 @@ fn only_group_and_extra_conflict() -> Result<()> {
     ----- stderr -----
     error: the argument '--only-group <ONLY_GROUP>' cannot be used with '--all-extras'
 
-    Usage: uv sync --cache-dir [CACHE_DIR] --only-group <ONLY_GROUP> --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv sync --cache-dir [CACHE_DIR] --only-group <ONLY_GROUP>
 
     For more information, try '--help'.
     ");

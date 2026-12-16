@@ -145,6 +145,20 @@ fn run_with_python_version() -> Result<()> {
     Ok(())
 }
 
+/// Flags forwarded to the child command cannot override uv's own environment defaults.
+#[test]
+fn run_child_args_do_not_override_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+
+    uv_snapshot!(context.filters(), context.run()
+        .args(["--", "python", "--python-preference", "system"])
+        .env(EnvVars::UV_PYTHON_PREFERENCE, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_PYTHON_PREFERENCE` with invalid value `invalid`: expected one of: only-managed, managed, system, only-system
+    ");
+}
+
 #[test]
 fn run_args() -> Result<()> {
     let context = uv_test::test_context!("3.12")
@@ -6667,7 +6681,7 @@ fn run_only_group_and_extra_conflict() -> Result<()> {
     ----- stderr -----
     error: the argument '--only-group <ONLY_GROUP>' cannot be used with '--extra <EXTRA>'
 
-    Usage: uv run --cache-dir [CACHE_DIR] --only-group <ONLY_GROUP> --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv run --cache-dir [CACHE_DIR] --only-group <ONLY_GROUP>
 
     For more information, try '--help'.
     ");
@@ -6678,7 +6692,7 @@ fn run_only_group_and_extra_conflict() -> Result<()> {
     ----- stderr -----
     error: the argument '--only-group <ONLY_GROUP>' cannot be used with '--all-extras'
 
-    Usage: uv run --cache-dir [CACHE_DIR] --only-group <ONLY_GROUP> --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv run --cache-dir [CACHE_DIR] --only-group <ONLY_GROUP>
 
     For more information, try '--help'.
     ");
