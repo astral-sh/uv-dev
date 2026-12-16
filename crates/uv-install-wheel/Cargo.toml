@@ -45,6 +45,7 @@ rustc-hash = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+tempfile = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 walkdir = { workspace = true }
@@ -52,9 +53,6 @@ walkdir = { workspace = true }
 [target.'cfg(target_os = "windows")'.dependencies]
 same-file = { workspace = true }
 self-replace = { workspace = true }
-
-[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-tempfile = { workspace = true }
 
 [features]
 clap = ["uv-fs/clap"]

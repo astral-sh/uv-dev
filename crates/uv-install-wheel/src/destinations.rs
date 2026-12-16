@@ -1,14 +1,9 @@
 //! Index the paths a wheel will occupy after its data directories are moved.
 
 use std::collections::hash_map::Entry;
-#[cfg(any(windows, target_os = "macos"))]
 use std::ffi::{OsStr, OsString};
-use std::io;
-#[cfg(any(windows, target_os = "macos"))]
-use std::io::Write;
-#[cfg(any(windows, target_os = "macos"))]
-use std::path::Component;
-use std::path::{Path, PathBuf};
+use std::io::{self, Write};
+use std::path::{Component, Path, PathBuf};
 
 use fs_err as fs;
 use rustc_hash::FxHashMap;
@@ -19,7 +14,6 @@ use crate::{Error, FormatError};
 pub(crate) struct Destinations {
     parents: FxHashMap<PathBuf, PathBuf>,
     entries: FxHashMap<PathBuf, Destination>,
-    #[cfg(any(windows, target_os = "macos"))]
     names: FxHashMap<PathBuf, FileNames>,
 }
 
@@ -31,7 +25,7 @@ enum Destination {
 impl Destinations {
     /// Resolve symlinks below the scheme root, even if the last directories do
     /// not exist yet. Files that share a parent reuse the same resolution.
-    fn resolve_parent(&mut self, parent: &Path) -> io::Result<PathBuf> {
+    fn resolve_directory(&mut self, parent: &Path) -> io::Result<PathBuf> {
         if let Some(resolved) = self.parents.get(parent) {
             return Ok(resolved.clone());
         }
@@ -61,7 +55,6 @@ impl Destinations {
             }
         };
         resolved.extend(missing.into_iter().rev());
-        #[cfg(any(windows, target_os = "macos"))]
         let resolved = self.key(&resolved)?;
         self.parents.insert(parent.to_path_buf(), resolved.clone());
         Ok(resolved)
@@ -77,40 +70,46 @@ impl Destinations {
             // The filesystem root can only be a directory.
             return Ok(());
         };
-        let parent = self.resolve_parent(parent)?;
-        #[cfg(any(windows, target_os = "macos"))]
+        let parent = self.resolve_directory(parent)?;
         let name = self
             .names
             .entry(parent.clone())
             .or_default()
             .key(&parent, name)?;
         let path = parent.join(name);
-        let required = if directory {
-            path
-        } else {
-            match self.entries.entry(path) {
-                Entry::Vacant(entry) => {
-                    entry.insert(Destination::File(source.to_path_buf()));
-                }
-                Entry::Occupied(entry) => {
-                    return Err(match entry.get() {
-                        Destination::File(previous) => FormatError::DestinationCollision(
-                            previous.clone(),
-                            source.to_path_buf(),
-                        ),
-                        Destination::Directory(child) => FormatError::FileDirectoryConflict {
-                            child: child.clone(),
-                            file: source.to_path_buf(),
-                        },
-                    }
-                    .into());
-                }
+        if directory {
+            // A directory symlink requires both the link and its target to remain
+            // usable as directories, even if the wheel adds no files beneath it.
+            let resolved = self.resolve_directory(destination)?;
+            if resolved != path {
+                self.require_directory(&resolved, source)?;
             }
-            parent
-        };
+            return self.require_directory(&path, source);
+        }
 
+        match self.entries.entry(path) {
+            Entry::Vacant(entry) => {
+                entry.insert(Destination::File(source.to_path_buf()));
+            }
+            Entry::Occupied(entry) => {
+                return Err(match entry.get() {
+                    Destination::File(previous) => {
+                        FormatError::DestinationCollision(previous.clone(), source.to_path_buf())
+                    }
+                    Destination::Directory(child) => FormatError::FileDirectoryConflict {
+                        child: child.clone(),
+                        file: source.to_path_buf(),
+                    },
+                }
+                .into());
+            }
+        }
+        self.require_directory(&parent, source)
+    }
+
+    fn require_directory(&mut self, directory: &Path, source: &Path) -> Result<(), Error> {
         // Once a directory has been seen, all its ancestors have been registered too.
-        for parent in required.ancestors() {
+        for parent in directory.ancestors() {
             match self.entries.entry(parent.to_path_buf()) {
                 Entry::Vacant(entry) => {
                     entry.insert(Destination::Directory(source.to_path_buf()));
@@ -132,7 +131,6 @@ impl Destinations {
 
     // Compare directory names as well as leaves. Two absent directories that differ in
     // case may become the same directory when the wheel is installed.
-    #[cfg(any(windows, target_os = "macos"))]
     fn key(&mut self, path: &Path) -> io::Result<PathBuf> {
         let mut key = PathBuf::new();
         for component in path.components() {
@@ -149,7 +147,6 @@ impl Destinations {
 
 /// Compare sibling names in memory when they are unambiguous. For case variants
 /// and Unicode, use a private directory on the target filesystem.
-#[cfg(any(windows, target_os = "macos"))]
 #[derive(Default)]
 struct FileNames {
     indexed: FxHashMap<OsString, OsString>,
@@ -157,7 +154,6 @@ struct FileNames {
     probe: Option<tempfile::TempDir>,
 }
 
-#[cfg(any(windows, target_os = "macos"))]
 impl FileNames {
     fn key(&mut self, parent: &Path, name: &OsStr) -> io::Result<OsString> {
         if let Some(directory) = &self.probe {

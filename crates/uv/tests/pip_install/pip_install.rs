@@ -670,43 +670,89 @@ fn reject_wheel_data_destination_shared_by_data_and_scripts() -> Result<()> {
     Ok(())
 }
 
-/// Linking the wheel can create the target of a dangling directory symlink.
+/// A directory symlink can occur below the scheme root, with new directories below it.
 #[cfg(unix)]
 #[test]
 fn reject_wheel_data_destination_through_symlink() -> Result<()> {
-    allow_duplicates! {
-        for existing in [true, false] {
-            let context = uv_test::test_context!("3.12")
-                .with_filtered_python_names()
-                .with_filtered_virtualenv_bin();
-            let target = context.temp_dir.child("target");
-            target.create_dir_all()?;
-            if existing {
-                target.child("real").create_dir_all()?;
-            }
-            symlink("real", target.join("alias"))?;
-            let (filename, wheel) = WheelBuilder::new(&"nested".parse()?, &"1.0.0".parse()?)
-                .files(&[
-                    ("real/new/module.py", "root"),
-                    ("nested-1.0.0.data/data/alias/new/module.py", "data"),
-                ])
-                .build();
-            fs::write(context.temp_dir.join(&filename), wheel)?;
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let target = context.temp_dir.child("target");
+    target.child("real").create_dir_all()?;
+    symlink("real", target.join("alias"))?;
+    let (filename, wheel) = WheelBuilder::new(&"nested".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("real/new/module.py", "root"),
+            ("nested-1.0.0.data/data/alias/new/module.py", "data"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
 
-            uv_snapshot!(context.filters(), context.pip_install().arg(&filename).arg("--target").arg(target.path()), @"
-            exit_code: 1 (failure)
-            ----- stderr -----
-            Using CPython 3.12.[X] interpreter at: .venv/[BIN]/[PYTHON]
-            Resolved 1 package in [TIME]
-            Prepared 1 package in [TIME]
-            error: Failed to install: nested-1.0.0-py3-none-any.whl (nested==1.0.0 (from file://[TEMP_DIR]/nested-1.0.0-py3-none-any.whl))
-              cause: The wheel is invalid: Wheel files `real/new/module.py` and `nested-1.0.0.data/data/alias/new/module.py` install to the same destination
-            ");
-            assert!(!target.child("real/new").try_exists()?);
-            assert!(!target.child("nested").try_exists()?);
-        }
-        Ok::<(), anyhow::Error>(())
-    }
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename).arg("--target").arg(target.path()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: .venv/[BIN]/[PYTHON]
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: nested-1.0.0-py3-none-any.whl (nested==1.0.0 (from file://[TEMP_DIR]/nested-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel files `real/new/module.py` and `nested-1.0.0.data/data/alias/new/module.py` install to the same destination
+    ");
+    assert!(!target.child("real/new").try_exists()?);
+    assert!(!target.child("nested").try_exists()?);
+    Ok(())
+}
+
+/// Linking the root package creates the target of a dangling directory symlink.
+#[cfg(unix)]
+#[test]
+fn reject_wheel_data_destination_through_dangling_symlink() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let site_packages = context.site_packages();
+    symlink("linked", site_packages.join("alias"))?;
+    let (filename, wheel) = WheelBuilder::new(&"linked".parse()?, &"1.0.0".parse()?)
+        .files(&[("linked-1.0.0.data/purelib/alias/__init__.py", "data")])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: linked-1.0.0-py3-none-any.whl (linked==1.0.0 (from file://[TEMP_DIR]/linked-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel files `linked/__init__.py` and `linked-1.0.0.data/purelib/alias/__init__.py` install to the same destination
+    ");
+    assert!(!site_packages.join("linked").try_exists()?);
+    assert!(site_packages.join("alias").is_symlink());
+    Ok(())
+}
+
+/// An empty directory still requires the target of its symlink to be a directory.
+#[cfg(unix)]
+#[test]
+fn reject_wheel_data_destination_symlink_to_file() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let site_packages = context.site_packages();
+    symlink("collision", site_packages.join("alias"))?;
+    let (filename, wheel) = WheelBuilder::new(&"empty".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("collision", "file"),
+            ("empty-1.0.0.data/purelib/alias/", ""),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: empty-1.0.0-py3-none-any.whl (empty==1.0.0 (from file://[TEMP_DIR]/empty-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel file `empty-1.0.0.data/purelib/alias` requires the destination of `collision` to be a directory
+    ");
+    assert!(!site_packages.join("collision").try_exists()?);
+    assert!(!site_packages.join("empty").try_exists()?);
+    Ok(())
 }
 
 #[test]
