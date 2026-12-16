@@ -4579,6 +4579,8 @@ fn lock_check_with_scoped_override_url() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--check"), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: Failed to validate the lockfile without package metadata
+      cause: Scoped override for `anyio` cannot use a URL or path source for `idna`; scoped overrides currently support version specifiers only
     Resolved 1 package in [TIME]
     ");
 
@@ -5940,6 +5942,7 @@ fn lock_dependency_non_existent_extra() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked"), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: The regular check found the lockfile up to date, but the metadata-free check did not: Resolved dependencies for `project==0.1.0` differ; removed: flask==3.0.2
     Resolved 9 packages in [TIME]
     ");
 
@@ -20930,6 +20933,7 @@ fn check_locked_version_script_conditional_editable_root() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().args(["--script", "script.py", "--check"]), @"
     exit_code: 1 (failure)
     ----- stderr -----
+    warning: The metadata-free check found the lockfile up to date, but the regular check did not: Locked `iniconfig==2.0.0` does not satisfy `==1.1.1`.
     error: The lockfile at `script.py.lock` needs to be updated, but `--check` was provided.
       cause: Locked `iniconfig==2.0.0` does not satisfy `==1.1.1`.
 
@@ -21518,6 +21522,7 @@ fn check_locked_version_accepts_mutually_exclusive_selections() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().args(["--check", "--offline"]), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: The regular check found the lockfile up to date, but the metadata-free check did not: Resolved dependencies for `project==0.1.0` differ; added: `example==1.0.0`; changed: example[legacy]==1.0.0
     Resolved 3 packages in [TIME]
     ");
 
@@ -21913,9 +21918,13 @@ fn check_locked_version_respects_index_scope() -> Result<()> {
     );
     context.temp_dir.child("uv.lock").write_str(&lock)?;
 
+    // TODO(konsti): Fix the pre-existing sync bug exposed by this warning. Without declared
+    // conflicts, `uv sync --frozen --extra legacy` ignores the selected extra on the added edge
+    // and selects both versions of iniconfig off Windows, even though regular validation passes.
     uv_snapshot!(context.filters(), context.lock().arg("--check"), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: The regular check found the lockfile up to date, but the metadata-free check did not: Resolved dependencies for `project==0.1.0` differ; removed: iniconfig==2.0.0
     Resolved 3 packages in [TIME]
     ");
 
@@ -21978,6 +21987,7 @@ fn check_locked_version_violates_constraint_for_active_extra() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--check"), @"
     exit_code: 1 (failure)
     ----- stderr -----
+    warning: The metadata-free check found the lockfile up to date, but the regular check did not: Locked `iniconfig==2.0.0` does not satisfy `<2`.
     error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
       cause: Locked `iniconfig==2.0.0` does not satisfy `<2`.
 
@@ -22028,6 +22038,7 @@ fn check_locked_version_violates_direct_constraint_with_recursive_extra() -> Res
     uv_snapshot!(context.filters(), context.lock().arg("--check"), @"
     exit_code: 1 (failure)
     ----- stderr -----
+    warning: The metadata-free check found the lockfile up to date, but the regular check did not: Locked `idna==3.6` does not satisfy `<3`.
     error: The lockfile at `uv.lock` needs to be updated, but `--check` was provided.
       cause: Locked `idna==3.6` does not satisfy `<3`.
 
@@ -24330,6 +24341,120 @@ fn lock_rename_project() -> Result<()> {
         );
     });
 
+    Ok(())
+}
+
+/// Removing an inactive requirement refreshes the saved declarations. Recording the
+/// group settings omitted by revision 3 does not change the dependency graph.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_validation_changed_declarations() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let lock = indoc! {r#"
+        version = 1
+        revision = 3
+        requires-python = ">=3.12"
+
+        [options]
+        exclude-newer = "2024-03-25T00:00:00Z"
+
+        [[package]]
+        name = "project"
+        version = "0.1.0"
+        source = { virtual = "." }
+
+        [package.metadata]
+        requires-dist = [{ name = "anyio", marker = "python_full_version < '3.10'" }]
+
+        [package.metadata.requires-dev]
+        docs = []
+    "#};
+    context.temp_dir.child("uv.lock").write_str(lock)?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+
+        [dependency-groups]
+        docs = []
+
+        [tool.uv]
+        default-groups = ["docs"]
+
+        [tool.uv.dependency-groups]
+        docs = { requires-python = ">=3.13" }
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--offline", "--preview-features", "lock-without-metadata"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+    assert_ne!(context.read("uv.lock"), lock);
+
+    context.temp_dir.child("uv.lock").write_str(lock)?;
+    uv_snapshot!(context.filters(), context.lock().arg("--offline"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+    assert_ne!(context.read("uv.lock"), lock);
+    Ok(())
+}
+
+/// Metadata-free validation should catch a missing edge even when the regular
+/// check accepts the saved declarations.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_validation_missing_edge() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["child"]
+
+        [tool.uv.sources]
+        child = { path = "child" }
+    "#})?;
+    let child = context.temp_dir.child("child");
+    child.create_dir_all()?;
+    child.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "child"
+        version = "1.0.0"
+    "#})?;
+    context.lock().arg("--offline").assert().success();
+
+    let mut lock = context.read("uv.lock").parse::<toml_edit::DocumentMut>()?;
+    let Some(project) = lock["package"][1].as_table_mut() else {
+        anyhow::bail!("missing project package");
+    };
+    assert!(project.remove("dependencies").is_some());
+    let lock = lock.to_string();
+    context.temp_dir.child("uv.lock").write_str(&lock)?;
+
+    uv_snapshot!(context.filters(), context.lock().args(["--offline", "--check"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    warning: The regular check found the lockfile up to date, but the metadata-free check did not: Resolved dependencies for `project==0.1.0` differ; added: child==1.0.0
+    Resolved 2 packages in [TIME]
+    ");
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--offline", "--check", "--preview-features", "lock-without-metadata"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: The regular check found the lockfile up to date, but the metadata-free check did not: Resolved dependencies for `project==0.1.0` differ; added: child==1.0.0
+    ");
+    assert_eq!(context.read("uv.lock"), lock);
     Ok(())
 }
 
@@ -29827,6 +29952,7 @@ fn lock_dropped_dev_extra() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked"), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: The regular check found the lockfile up to date, but the metadata-free check did not: Resolved dependencies for `project==0.1.0` differ; removed: coverage==7.4.4
     Resolved 2 packages in [TIME]
     ");
 
@@ -29835,6 +29961,7 @@ fn lock_dropped_dev_extra() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked").arg("--offline").arg("--no-cache"), @"
     exit_code: 0 (success)
     ----- stderr -----
+    warning: The regular check found the lockfile up to date, but the metadata-free check did not: Resolved dependencies for `project==0.1.0` differ; removed: coverage==7.4.4
     Resolved 2 packages in [TIME]
     ");
 

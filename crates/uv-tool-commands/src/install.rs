@@ -566,7 +566,7 @@ pub async fn install(
                 Err(ToolLockError::Validation(LockValidationError::Lock(err)))
                     if err.is_resolution()
                         || err.is_no_build()
-                        || err.is_dynamic_version_scope() =>
+                        || err.is_validation_policy_error() =>
                 {
                     return Err(err.into());
                 }
