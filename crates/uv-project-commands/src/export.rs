@@ -386,7 +386,9 @@ pub async fn export(
                     workspace,
                     project_name,
                 } => {
-                    workspace.validate_packages(&entry.package)?;
+                    workspace.validate_packages_with_hint(&entry.package, |name| {
+                        format!(r#"Did you mean `"{name}"` in the `package` list?"#)
+                    })?;
                     resolve_lockfile_groups(
                         &groups,
                         workspace,

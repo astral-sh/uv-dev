@@ -310,11 +310,11 @@ impl Error for WorkspaceError {
 impl uv_errors::Hinted for WorkspaceError {
     fn hints(&self) -> uv_errors::Hints<'_> {
         match self.as_ref() {
-            WorkspaceErrorKind::NoSuchMember(_, _, Some(name))
+            WorkspaceErrorKind::NoSuchMember(_, _, Some(hint))
             | WorkspaceErrorKind::UnknownPackage {
-                suggestion: Some(name),
+                suggestion: Some(hint),
                 ..
-            } => uv_errors::Hints::from(format!("Did you mean `--package {name}`?")),
+            } => uv_errors::Hints::from(hint.as_str()),
             WorkspaceErrorKind::MissingPyprojectToml => {
                 uv_errors::Hints::from("To create a project, run `uv init`.")
             }
@@ -1096,7 +1096,7 @@ impl Workspace {
 
     fn suggest_package(&self, name: &PackageName) -> Option<String> {
         uv_errors::similar_name(name.as_str(), self.packages.keys().map(PackageName::as_str))
-            .map(str::to_string)
+            .map(|name| format!("Did you mean `--package {name}`?"))
     }
 
     /// Report a package selection that is absent from this workspace.

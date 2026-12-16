@@ -145,6 +145,15 @@ impl FrozenWorkspace {
 
     /// Validate the selected packages against the workspace recorded in the lockfile.
     pub fn validate_packages(&self, names: &[PackageName]) -> Result<()> {
+        self.validate_packages_with_hint(names, |name| format!("Did you mean `--package {name}`?"))
+    }
+
+    /// Format a correction using the syntax of the input that supplied the package names.
+    pub fn validate_packages_with_hint(
+        &self,
+        names: &[PackageName],
+        hint: impl Fn(&str) -> String,
+    ) -> Result<()> {
         for name in names {
             if !(self.lock.members().contains(name)
                 || self.lock.members().is_empty()
@@ -165,7 +174,7 @@ impl FrozenWorkspace {
                     uv_workspace::WorkspaceErrorKind::UnknownPackage {
                         name: name.clone(),
                         workspace: "lockfile workspace",
-                        suggestion: suggestion.map(str::to_string),
+                        suggestion: suggestion.map(hint),
                     },
                 )
                 .into());
