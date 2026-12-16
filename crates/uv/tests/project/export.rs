@@ -2991,6 +2991,22 @@ fn virtual_dependency_group() -> Result<()> {
     Resolved 3 packages in [TIME]
     ");
 
+    // A group added to the manifest after locking has no frozen resolution.
+    pyproject_toml.write_str(indoc! {r#"
+        [dependency-groups]
+        docs = ["iniconfig"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.export().args(["--frozen", "--only-group", "doc"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Group `doc` is not defined in any project's `dependency-groups` table
+
+    hint: The following groups are available:
+    - bar
+    - dev
+    - foo
+    ");
+
     Ok(())
 }
 
@@ -4540,6 +4556,8 @@ fn requirements_txt_export_group() -> Result<()> {
     ----- stderr -----
     Resolved 6 packages in [TIME]
     error: Group `baz` is not defined in the project's `dependency-groups` table
+
+    hint: Did you mean `--no-group bar`?
     ");
 
     Ok(())
@@ -12678,6 +12696,10 @@ fn frozen_lockfile_without_manifests() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Group `dev` is not defined in any project's `dependency-groups` table
+
+    hint: The following groups are available:
+    - empty
+    - shared
     ");
 
     // Remove every manifest so package, extra, and group selection must come from the lockfile.
@@ -12738,6 +12760,10 @@ fn frozen_lockfile_without_manifests() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Group `dev` is not defined in any project's `dependency-groups` table
+
+    hint: The following groups are available:
+    - empty
+    - shared
     ");
 
     // Excluded groups are validated against the same selected members.
@@ -12746,6 +12772,10 @@ fn frozen_lockfile_without_manifests() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Group `dev` is not defined in any project's `dependency-groups` table
+
+    hint: The following groups are available:
+    - empty
+    - shared
     ");
 
     // A group defined by one of the selected members is valid.
@@ -12783,6 +12813,11 @@ fn frozen_lockfile_without_manifests() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Group `missing` is not defined in the project's `dependency-groups` table
+
+    hint: The following groups are available:
+    - dev
+    - empty
+    - shared
     ");
 
     // A missing extra is an error.
@@ -12791,6 +12826,9 @@ fn frozen_lockfile_without_manifests() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Extra `missing` is not defined in any project's `optional-dependencies` table
+
+    hint: The following extras are available:
+    - feature
     ");
 
     // A missing package is an error.

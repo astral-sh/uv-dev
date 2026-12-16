@@ -1093,12 +1093,18 @@ fn legacy_metadata_free_lockfile() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Extra `missing` is not defined in the `optional-dependencies` table for `root`
+
+    hint: The following extras are available:
+    - feature
     ");
     uv_snapshot!(context.filters(), context.export()
         .args(["--offline", "--frozen", "--only-group", "missing"]), @"
     exit_code: 2 (failure)
     ----- stderr -----
     error: Group `missing` is not defined in the project's `dependency-groups` table
+
+    hint: The following groups are available:
+    - docs
     ");
     assert_eq!(context.read("uv.lock"), legacy);
     Ok(())

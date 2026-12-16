@@ -162,10 +162,16 @@ impl<'lock> LockTarget<'lock> {
 
                 for group in groups {
                     if !known_groups.contains(group) {
+                        let hint = uv_errors::NameHint::new(
+                            "groups",
+                            "--upgrade-group",
+                            group.as_str(),
+                            known_groups.iter().map(GroupName::as_str),
+                        );
                         return if workspace.packages().len() == 1 && !workspace.is_non_project() {
-                            Err(LockError::MissingGroupProject(group.clone()))
+                            Err(LockError::MissingGroupProject(group.clone(), hint))
                         } else {
-                            Err(LockError::MissingGroupProjects(group.clone()))
+                            Err(LockError::MissingGroupProjects(group.clone(), hint))
                         };
                     }
                 }

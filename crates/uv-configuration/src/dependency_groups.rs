@@ -185,6 +185,11 @@ impl DependencyGroupsInner {
 
     /// Iterate over all groups the user explicitly asked for on the CLI
     pub fn explicit_names(&self) -> impl Iterator<Item = &GroupName> {
+        self.explicit_names_with_flags().map(|(_, name)| name)
+    }
+
+    /// Pair each explicit name with the flag that selected or excluded it.
+    pub fn explicit_names_with_flags(&self) -> impl Iterator<Item = (&'static str, &GroupName)> {
         let DependencyGroupsHistory {
             // Strictly speaking this is an explicit reference to "dev"
             // but we're currently tolerant of dev not existing when referenced with
@@ -202,7 +207,11 @@ impl DependencyGroupsInner {
             defaults: _,
         } = self.history();
 
-        group.iter().chain(no_group).chain(only_group)
+        group
+            .iter()
+            .map(|name| ("--group", name))
+            .chain(no_group.iter().map(|name| ("--no-group", name)))
+            .chain(only_group.iter().map(|name| ("--only-group", name)))
     }
 
     /// Get the raw history for diagnostics

@@ -21,19 +21,19 @@ pub enum EnvironmentError {
     Conflict(#[from] ConflictError),
 
     #[error("Group `{0}` is not defined in the project's `dependency-groups` table")]
-    MissingGroupProject(GroupName),
+    MissingGroupProject(GroupName, uv_errors::NameHint),
 
     #[error("Group `{0}` is not defined in any project's `dependency-groups` table")]
-    MissingGroupProjects(GroupName),
+    MissingGroupProjects(GroupName, uv_errors::NameHint),
 
     #[error("PEP 723 scripts do not support dependency groups, but group `{0}` was specified")]
     MissingGroupScript(GroupName),
 
     #[error("Extra `{0}` is not defined in the `optional-dependencies` table for `{1}`")]
-    MissingExtraProject(ExtraName, PackageName),
+    MissingExtraProject(ExtraName, PackageName, uv_errors::NameHint),
 
     #[error("Extra `{0}` is not defined in any project's `optional-dependencies` table")]
-    MissingExtraProjects(ExtraName),
+    MissingExtraProjects(ExtraName, uv_errors::NameHint),
 
     #[error("PEP 723 scripts do not support optional dependencies, but extra `{0}` was specified")]
     MissingExtraScript(ExtraName),
@@ -274,12 +274,12 @@ impl uv_errors::Hinted for EnvironmentError {
             Self::Client(error) => error.hints(),
             Self::Lowering(error) => error.hints(),
             Self::Metadata(error) => error.hints(),
+            Self::MissingGroupProject(.., hint)
+            | Self::MissingGroupProjects(.., hint)
+            | Self::MissingExtraProject(.., hint)
+            | Self::MissingExtraProjects(.., hint) => hint.hints(),
             Self::Conflict(..)
-            | Self::MissingGroupProject(..)
-            | Self::MissingGroupProjects(..)
             | Self::MissingGroupScript(..)
-            | Self::MissingExtraProject(..)
-            | Self::MissingExtraProjects(..)
             | Self::MissingExtraScript(..)
             | Self::DisjointLockedRequiresPython { .. }
             | Self::LockedPythonIncompatibility(..)

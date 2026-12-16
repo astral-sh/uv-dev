@@ -642,16 +642,26 @@ impl<'lock> InstallTarget<'lock> {
                     })
                     .collect::<FxHashSet<_>>();
 
-                for extra in extras.explicit_names() {
+                for (flag, extra) in extras.explicit_names_with_flags() {
                     if !known_extras.contains(extra) {
+                        let hint = uv_errors::NameHint::new(
+                            "extras",
+                            flag,
+                            extra.as_str(),
+                            known_extras.iter().map(|name| name.as_str()),
+                        );
                         return match self {
-                            Self::Project { name, .. } => Err(
-                                EnvironmentError::MissingExtraProject(extra.clone(), name.clone()),
-                            ),
-                            Self::Projects { .. } => {
-                                Err(EnvironmentError::MissingExtraProjects(extra.clone()))
+                            Self::Project { name, .. } => {
+                                Err(EnvironmentError::MissingExtraProject(
+                                    extra.clone(),
+                                    name.clone(),
+                                    hint,
+                                ))
                             }
-                            _ => Err(EnvironmentError::MissingExtraProjects(extra.clone())),
+                            Self::Projects { .. } => {
+                                Err(EnvironmentError::MissingExtraProjects(extra.clone(), hint))
+                            }
+                            _ => Err(EnvironmentError::MissingExtraProjects(extra.clone(), hint)),
                         };
                     }
                 }
@@ -702,16 +712,22 @@ impl<'lock> InstallTarget<'lock> {
                     })
                     .chain(lock.dependency_groups().keys())
                     .collect::<FxHashSet<_>>();
-                for group in groups.explicit_names() {
+                for (flag, group) in groups.explicit_names_with_flags() {
                     if !known_groups.contains(group) {
+                        let hint = uv_errors::NameHint::new(
+                            "groups",
+                            flag,
+                            group.as_str(),
+                            known_groups.iter().map(|name| name.as_str()),
+                        );
                         return match selection {
                             PackageSelection::Projects([_]) => {
-                                Err(EnvironmentError::MissingGroupProject(group.clone()))
+                                Err(EnvironmentError::MissingGroupProject(group.clone(), hint))
                             }
                             PackageSelection::Projects(_)
                             | PackageSelection::Workspace
                             | PackageSelection::NonProjectWorkspace => {
-                                Err(EnvironmentError::MissingGroupProjects(group.clone()))
+                                Err(EnvironmentError::MissingGroupProjects(group.clone(), hint))
                             }
                         };
                     }
@@ -744,28 +760,35 @@ impl<'lock> InstallTarget<'lock> {
                             .dependency_groups()
                             .keys()
                             .chain(package.resolved_dependency_groups().keys())
-                            .map(Cow::Borrowed)
-                    });
+                    })
+                    .collect::<FxHashSet<_>>();
 
                 // Groups defined directly on a non-project workspace root are not members.
                 let workspace_groups = workspace
                     .is_non_project()
                     .then(|| workspace.workspace_dependency_groups().ok())
                     .flatten()
-                    .into_iter()
-                    .flat_map(|dependency_groups| dependency_groups.into_keys().map(Cow::Owned));
+                    .unwrap_or_default();
 
-                let known_groups = member_groups
-                    .chain(workspace_groups)
-                    .collect::<FxHashSet<_>>();
-
-                for group in groups.explicit_names() {
-                    if !known_groups.contains(group) {
+                for (flag, group) in groups.explicit_names_with_flags() {
+                    if !member_groups.contains(group) && !workspace_groups.contains_key(group) {
+                        // Only suggest groups with a recorded resolution. Under `--frozen` the
+                        // workspace manifest can include groups added since the last lock.
+                        let hint = uv_errors::NameHint::new(
+                            "groups",
+                            flag,
+                            group.as_str(),
+                            member_groups
+                                .iter()
+                                .copied()
+                                .chain(lock.dependency_groups().keys())
+                                .map(GroupName::as_str),
+                        );
                         return match self {
                             Self::Project { .. } => {
-                                Err(EnvironmentError::MissingGroupProject(group.clone()))
+                                Err(EnvironmentError::MissingGroupProject(group.clone(), hint))
                             }
-                            _ => Err(EnvironmentError::MissingGroupProjects(group.clone())),
+                            _ => Err(EnvironmentError::MissingGroupProjects(group.clone(), hint)),
                         };
                     }
                 }
