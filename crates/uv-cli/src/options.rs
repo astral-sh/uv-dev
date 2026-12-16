@@ -6,7 +6,8 @@ use anyhow::bail;
 
 use uv_cache::Refresh;
 use uv_configuration::{
-    BuildIsolation, ExcludeNewerPackage, PrereleaseMode, PrereleasePackage, Reinstall, Upgrade,
+    BuildIsolation, CompileBytecodeRequest, ExcludeNewerPackage, PrereleaseMode, PrereleasePackage,
+    Reinstall, Upgrade,
 };
 use uv_distribution_types::{ConfigSettings, Index, PackageConfigSettings, Requirement};
 use uv_normalize::PackageName;
@@ -400,7 +401,7 @@ impl IntoPipOptions for InstallerArgs {
             exclude_newer,
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
             link_mode,
-            compile_bytecode: compile_bytecode.resolve()?.is_enabled(),
+            compile_bytecode: compile_bytecode.resolve()?,
             no_sources: if no_sources { Some(true) } else { None },
             no_sources_package: if no_sources_package.is_empty() {
                 None
@@ -419,7 +420,7 @@ impl IntoPipOptions for ResolverInstallerArgs {
         Ok(PipOptions {
             reinstall: flag(reinstall.reinstall, reinstall.no_reinstall, "reinstall")?,
             reinstall_package: Some(reinstall.reinstall_package),
-            compile_bytecode: compile_bytecode.resolve()?.is_enabled(),
+            compile_bytecode: compile_bytecode.resolve()?,
             ..resolver.into_pip_options(configured_indexes)?
         })
     }
@@ -570,30 +571,19 @@ pub(crate) fn resolver_installer_options(
             flag(reinstall.reinstall, reinstall.no_reinstall, "reinstall")?,
             reinstall.reinstall_package,
         ),
-        compile_bytecode: compile_bytecode.resolve()?.is_enabled(),
+        compile_bytecode: compile_bytecode.resolve()?,
         ..resolver_options(resolver, build_args, configured_indexes)?
     })
 }
 
 impl CompileBytecodeArgs {
-    pub(crate) fn resolve(self) -> anyhow::Result<CompileBytecode> {
-        flag(
+    pub(crate) fn resolve(self) -> anyhow::Result<Option<CompileBytecodeRequest>> {
+        let enabled = flag(
             self.compile_bytecode,
             self.no_compile_bytecode,
             "compile-bytecode",
-        )
-        .map(CompileBytecode)
-    }
-}
-
-/// Whether to compile Python files to bytecode after installation.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct CompileBytecode(Option<bool>);
-
-impl CompileBytecode {
-    /// Return `None` to let package installation inherit the configured value.
-    pub(crate) fn is_enabled(self) -> Option<bool> {
-        self.0
+        )?;
+        Ok(enabled.map(CompileBytecodeRequest::from))
     }
 }
 
