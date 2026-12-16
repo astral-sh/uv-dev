@@ -11343,13 +11343,19 @@ wheels = [{ filename = "local-1.0.0-py3-none-any.whl", hash = "sha256:53a42340ae
         )
         .expect("valid digest");
         let remote = "https://example.com/remote-1.0.0-py3-none-any.whl"
-            .parse()
-            .expect("valid URL");
+            .parse::<SafeUrl>()
+            .expect("valid URL")
+            .try_into()
+            .expect("valid wheel URL");
         let local = SafeUrl::from_file_path(root.join("local-1.0.0-py3-none-any.whl"))
-            .expect("valid file URL");
+            .expect("valid file URL")
+            .try_into()
+            .expect("valid wheel URL");
         let unknown = "https://example.com/unknown-1.0.0-py3-none-any.whl"
-            .parse()
-            .expect("valid URL");
+            .parse::<SafeUrl>()
+            .expect("valid URL")
+            .try_into()
+            .expect("valid wheel URL");
         assert_eq!(hasher.output(), HashOutput::None);
         assert_eq!(
             hasher.expected_for_url(&remote),

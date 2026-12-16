@@ -1091,7 +1091,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         match source {
             PackageSource::Url(url) => {
                 // Verify that the package is allowed under the hash-checking policy.
-                if !self.hasher.allows_url(&url.verbatim) {
+                if !self.hasher.allows_url(&url.parsed_url) {
                     return Err(ResolveError::UnhashedPackage(name.clone()));
                 }
 
