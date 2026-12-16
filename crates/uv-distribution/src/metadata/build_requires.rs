@@ -3,7 +3,7 @@ use std::path::Path;
 
 use uv_auth::CredentialsCache;
 use uv_cache::Cache;
-use uv_configuration::NoSources;
+use uv_configuration::{NoSources, SourceSettings};
 use uv_distribution_types::{
     ExtraBuildRequirement, ExtraBuildRequires, IndexLocations, Requirement,
 };
@@ -26,15 +26,18 @@ pub struct BuildRequires {
 impl BuildRequires {
     /// Lower without considering `tool.uv` in `pyproject.toml`, used for index and other archive
     /// dependencies.
-    fn from_metadata23(metadata: uv_pypi_types::BuildRequires) -> Self {
-        Self {
+    fn from_metadata23(
+        metadata: uv_pypi_types::BuildRequires,
+        sources: &SourceSettings,
+    ) -> Result<Self, MetadataError> {
+        Ok(Self {
             name: metadata.name,
             requires_dist: metadata
                 .requires_dist
                 .into_iter()
-                .map(Requirement::from)
-                .collect(),
-        }
+                .map(|requirement| sources.git_lfs.direct_requirement(requirement))
+                .collect::<Result<_, _>>()?,
+        })
     }
 
     /// Lower by considering `tool.uv` in `pyproject.toml` if present, used for Git and directory
@@ -43,7 +46,7 @@ impl BuildRequires {
         metadata: uv_pypi_types::BuildRequires,
         install_path: &Path,
         locations: &IndexLocations,
-        sources: &NoSources,
+        sources: &SourceSettings,
         editable: bool,
         stop_discovery_at: Option<&Path>,
         cache: &Cache,
@@ -52,7 +55,7 @@ impl BuildRequires {
     ) -> Result<Self, MetadataError> {
         let discovery = DiscoveryOptions {
             stop_discovery_at: stop_discovery_at.map(Path::to_path_buf),
-            members: if sources.all() {
+            members: if sources.no_sources.all() {
                 MemberDiscovery::None
             } else {
                 MemberDiscovery::default()
@@ -66,7 +69,7 @@ impl BuildRequires {
         )
         .await?
         else {
-            return Ok(Self::from_metadata23(metadata));
+            return Self::from_metadata23(metadata, sources);
         };
 
         Self::from_project_workspace(
@@ -87,7 +90,7 @@ impl BuildRequires {
         metadata: uv_pypi_types::BuildRequires,
         project_workspace: &ProjectWorkspace,
         locations: &IndexLocations,
-        sources: &NoSources,
+        sources: &SourceSettings,
         editable: bool,
         cache: &Cache,
         workspace_cache: &WorkspaceCache,
@@ -101,7 +104,7 @@ impl BuildRequires {
 
         // Collect any `tool.uv.sources` and `tool.uv.dev_dependencies` from `pyproject.toml`.
         let empty = BTreeMap::default();
-        let project_sources = if sources.all() {
+        let project_sources = if sources.no_sources.all() {
             &empty
         } else {
             project_workspace
@@ -118,8 +121,8 @@ impl BuildRequires {
         // Lower the requirements.
         let mut requires_dist = Vec::new();
         for requirement in metadata.requires_dist {
-            if sources.for_package(&requirement.name) {
-                requires_dist.push(Requirement::from(requirement));
+            if sources.no_sources.for_package(&requirement.name) {
+                requires_dist.push(sources.git_lfs.direct_requirement(requirement)?);
                 continue;
             }
 
@@ -128,6 +131,7 @@ impl BuildRequires {
             requires_dist.extend(
                 LoweredRequirement::from_requirement(
                     requirement,
+                    sources,
                     metadata.name.as_ref(),
                     project_workspace.project_root(),
                     project_sources,
@@ -164,7 +168,7 @@ impl BuildRequires {
         metadata: uv_pypi_types::BuildRequires,
         workspace: &Workspace,
         locations: &IndexLocations,
-        sources: &NoSources,
+        sources: &SourceSettings,
         cache: &Cache,
         workspace_cache: &WorkspaceCache,
         credentials_cache: &CredentialsCache,
@@ -185,8 +189,8 @@ impl BuildRequires {
         // Lower the requirements.
         let mut requires_dist = Vec::new();
         for requirement in metadata.requires_dist {
-            if sources.for_package(&requirement.name) {
-                requires_dist.push(Requirement::from(requirement));
+            if sources.no_sources.for_package(&requirement.name) {
+                requires_dist.push(sources.git_lfs.direct_requirement(requirement)?);
                 continue;
             }
 
@@ -195,6 +199,7 @@ impl BuildRequires {
             requires_dist.extend(
                 LoweredRequirement::from_requirement(
                     requirement,
+                    sources,
                     None,
                     workspace.install_path(),
                     project_sources,
@@ -245,12 +250,12 @@ impl LoweredExtraBuildDependencies {
         extra_build_dependencies: ExtraBuildDependencies,
         workspace: &Workspace,
         index_locations: &IndexLocations,
-        source_strategy: &NoSources,
+        source_strategy: &SourceSettings,
         cache: &Cache,
         workspace_cache: &WorkspaceCache,
         credentials_cache: &CredentialsCache,
     ) -> Result<Self, MetadataError> {
-        match source_strategy {
+        match source_strategy.no_sources {
             NoSources::None => {
                 let indexes =
                     ProjectIndexes::new(workspace.pyproject_toml(), workspace, index_locations);
@@ -279,6 +284,7 @@ impl LoweredExtraBuildDependencies {
                         lowered.extend(
                             LoweredRequirement::from_requirement(
                                 requirement,
+                                source_strategy,
                                 None,
                                 workspace.install_path(),
                                 project_sources,
@@ -315,7 +321,7 @@ impl LoweredExtraBuildDependencies {
             }
             NoSources::All | NoSources::Packages(_) => {
                 // Without source resolution, just return the dependencies as-is
-                Ok(Self::from_non_lowered(extra_build_dependencies))
+                Self::from_non_lowered(extra_build_dependencies, source_strategy)
             }
         }
     }
@@ -326,30 +332,25 @@ impl LoweredExtraBuildDependencies {
     }
 
     /// Create from unlowered dependencies (e.g., for contexts in the pip CLI).
-    pub fn from_non_lowered(extra_build_dependencies: ExtraBuildDependencies) -> Self {
-        Self(
-            extra_build_dependencies
-                .into_iter()
-                .map(|(name, requirements)| {
-                    (
-                        name,
-                        requirements
-                            .into_iter()
-                            .map(
-                                |ExtraBuildDependency {
-                                     requirement,
-                                     match_runtime,
-                                 }| {
-                                    ExtraBuildRequirement {
-                                        requirement: requirement.into(),
-                                        match_runtime,
-                                    }
-                                },
-                            )
-                            .collect::<Vec<_>>(),
-                    )
-                })
-                .collect(),
-        )
+    pub fn from_non_lowered(
+        extra_build_dependencies: ExtraBuildDependencies,
+        sources: &SourceSettings,
+    ) -> Result<Self, MetadataError> {
+        let mut build_requires = ExtraBuildRequires::default();
+        for (name, dependencies) in extra_build_dependencies {
+            let mut requirements = Vec::with_capacity(dependencies.len());
+            for ExtraBuildDependency {
+                requirement,
+                match_runtime,
+            } in dependencies
+            {
+                requirements.push(ExtraBuildRequirement {
+                    requirement: sources.git_lfs.direct_requirement(requirement)?,
+                    match_runtime,
+                });
+            }
+            build_requires.insert(name, requirements);
+        }
+        Ok(Self(build_requires))
     }
 }

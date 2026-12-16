@@ -10,7 +10,7 @@ use tracing::info_span;
 use uv_auth::CredentialsCache;
 use uv_cache::Cache;
 use uv_configuration::{
-    Constraints, DependencyGroupsWithDefaults, ExcludeDependency, NoSources, Upgrade,
+    Constraints, DependencyGroupsWithDefaults, ExcludeDependency, SourceSettings, Upgrade,
 };
 use uv_distribution::LoweredRequirement;
 use uv_distribution_types::{
@@ -416,7 +416,7 @@ impl<'lock> LockTarget<'lock> {
     pub async fn lower_build_constraints(
         self,
         locations: &IndexLocations,
-        sources: &NoSources,
+        sources: &SourceSettings,
         cache: &Cache,
         workspace_cache: &WorkspaceCache,
         credentials_cache: &CredentialsCache,
@@ -449,7 +449,7 @@ impl<'lock> LockTarget<'lock> {
         self,
         requirements: Vec<uv_pep508::Requirement<VerbatimParsedUrl>>,
         locations: &IndexLocations,
-        sources: &NoSources,
+        sources: &SourceSettings,
         cache: &Cache,
         workspace_cache: &WorkspaceCache,
         credentials_cache: &CredentialsCache,
@@ -507,8 +507,8 @@ impl<'lock> LockTarget<'lock> {
 
                 let mut lowered = Vec::new();
                 for requirement in requirements {
-                    if sources.for_package(&requirement.name) {
-                        lowered.push(Requirement::from(requirement));
+                    if sources.no_sources.for_package(&requirement.name) {
+                        lowered.push(sources.git_lfs.direct_requirement(requirement)?);
                         continue;
                     }
 
@@ -516,6 +516,7 @@ impl<'lock> LockTarget<'lock> {
                     lowered.extend(
                         LoweredRequirement::from_non_workspace_requirement(
                             requirement,
+                            sources,
                             script.path.parent().unwrap(),
                             sources_map,
                             indexes,

@@ -101,6 +101,39 @@ fn tool_upgrade_all_ignores_invalid_tool_name() -> Result<()> {
 }
 
 #[test]
+fn tool_upgrade_inactive_git_requirement_invalid_lfs() -> Result<()> {
+    let index = old_tool_index();
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context
+        .tool_install()
+        .arg("babel")
+        .arg("--index-url")
+        .arg(index.index_url())
+        .assert()
+        .success();
+
+    // Older receipts store requirements as strings, including inactive Git dependencies.
+    let receipt = "tools/babel/uv-receipt.toml";
+    let contents = context.read(receipt).replace(
+        r#"requirements = [{ name = "babel" }]"#,
+        r#"requirements = ["babel", 'foo @ git+https://example.org/foo.git ; python_version < "2"']"#,
+    );
+    context.temp_dir.child(receipt).write_str(&contents)?;
+
+    uv_snapshot!(context.filters(), context.tool_upgrade()
+        .arg("babel")
+        .arg("--reinstall")
+        .env(EnvVars::UV_GIT_LFS, "treu"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to upgrade babel
+      cause: Failed to parse environment variable `UV_GIT_LFS` with invalid value `treu`: expected a boolish value
+    ");
+    assert_eq!(context.read(receipt), contents);
+    Ok(())
+}
+
+#[test]
 fn tool_upgrade_all_unreadable_receipt() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_tool_dirs();
     let tool_dir = context.temp_dir.child("tools");

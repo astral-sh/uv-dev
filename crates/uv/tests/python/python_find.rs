@@ -796,16 +796,11 @@ fn python_find_venv() {
     [PYTHON-3.11]
     ");
 
-    // Unless, `--no-system` is included
-    // TODO(zanieb): Report this as a bug upstream — this should be allowed.
-    uv_snapshot!(context.filters(), context.python_find().arg("--no-system").env(EnvVars::UV_SYSTEM_PYTHON, "1"), @"
-    exit_code: 2 (failure)
-    ----- stderr -----
-    error: the argument '--no-system' cannot be used with '--system'
-
-    Usage: uv python find --cache-dir [CACHE_DIR] [REQUEST]
-
-    For more information, try '--help'.
+    // Unless `--no-system` is included, which overrides `UV_SYSTEM_PYTHON`
+    uv_snapshot!(context.filters(), context.python_find().arg("--no-system").arg("--show-version").env(EnvVars::UV_SYSTEM_PYTHON, "1"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    3.12.[X]
     ");
 
     // We should find virtual environments from a child directory

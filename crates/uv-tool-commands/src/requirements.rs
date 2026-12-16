@@ -3,7 +3,7 @@ use std::sync::Arc;
 use uv_cache::Cache;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_command_support::Printer;
-use uv_configuration::{Concurrency, Constraints, GitLfsSetting};
+use uv_configuration::{Concurrency, Constraints};
 use uv_dispatch::{BuildDispatch, SharedState};
 use uv_distribution::{DistributionDatabase, LoweredExtraBuildDependencies};
 use uv_distribution_types::{Requirement, UnresolvedRequirementSpecification};
@@ -32,17 +32,7 @@ pub(super) async fn resolve_names(
     workspace_cache: &WorkspaceCache,
     printer: Printer,
     preview: Preview,
-    lfs: GitLfsSetting,
 ) -> Result<Vec<Requirement>, ToolError> {
-    let requirements: Vec<_> = requirements
-        .into_iter()
-        .map(|mut spec| {
-            spec.requirement =
-                spec.requirement
-                    .augment_requirement(None, None, None, lfs.into(), None);
-            spec
-        })
-        .collect();
     let (mut requirements, unnamed) = partition_requirements(requirements);
 
     // Short-circuit if there are no unnamed requirements.
@@ -130,7 +120,7 @@ pub(super) async fn resolve_names(
 
     // Lower the extra build dependencies, if any.
     let extra_build_requires =
-        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone())
+        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone(), sources)?
             .into_inner();
 
     // Create a build dispatch.

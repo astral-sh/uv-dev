@@ -9,7 +9,7 @@ use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use uv_configuration::{
     DependencyMode, DependencyModifierScope, DependencyModifiers, ExcludeDependency, Excludes,
-    Override, Overrides,
+    GitLfsSetting, Override, Overrides,
 };
 use uv_distribution_filename::EggInfoFilename;
 use uv_distribution_types::{
@@ -340,6 +340,7 @@ impl SitePackages {
         override_dependencies: &[Override<Requirement>],
         exclude_dependencies: &[ExcludeDependency],
         dependency_metadata: &DependencyMetadata,
+        git_lfs: &GitLfsSetting,
         dependency_mode: DependencyMode,
         installation: InstallationStrategy,
         markers: &ResolverMarkerEnvironment,
@@ -450,6 +451,7 @@ impl SitePackages {
             constraints.iter().map(|constraint| &constraint.requirement),
             &modifiers,
             dependency_metadata,
+            git_lfs,
             dependency_mode,
             installation,
             markers,
@@ -481,6 +483,7 @@ impl SitePackages {
         constraints: impl Iterator<Item = &'b Requirement>,
         modifiers: &DependencyModifiers,
         dependency_metadata: &DependencyMetadata,
+        git_lfs: &GitLfsSetting,
         dependency_mode: DependencyMode,
         installation: InstallationStrategy,
         markers: &ResolverMarkerEnvironment,
@@ -581,12 +584,21 @@ impl SitePackages {
                     };
 
                     // Add the dependencies to the queue.
-                    let dependencies = metadata
+                    let mut dependencies = metadata
                         .requires_dist
                         .iter()
                         .cloned()
                         .map(Requirement::from)
                         .collect::<Vec<_>>();
+
+                    // Apply the default to metadata before overrides, which can carry an explicit `--lfs`.
+                    for dependency in &mut dependencies {
+                        if let Some(git) = dependency.source.git_mut()
+                            && dependency.marker.evaluate(markers, &requirement.extras)
+                        {
+                            git.set_lfs(git_lfs.resolve(None)?.into());
+                        }
+                    }
                     for dependency in modifiers.apply(
                         DependencyModifierScope::Package(name, distribution.version()),
                         &dependencies,

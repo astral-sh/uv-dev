@@ -6,7 +6,7 @@ use rustc_hash::FxHashSet;
 
 use uv_auth::CredentialsCache;
 use uv_cache::Cache;
-use uv_configuration::NoSources;
+use uv_configuration::SourceSettings;
 use uv_distribution_types::{IndexLocations, Requirement};
 use uv_normalize::{ExtraName, GroupName, PackageName};
 use uv_pep508::MarkerTree;
@@ -35,7 +35,7 @@ impl RequiresDist {
         install_path: &Path,
         git_member: Option<&GitWorkspaceMember<'_>>,
         locations: &IndexLocations,
-        sources: NoSources,
+        sources: SourceSettings,
         editable: bool,
         cache: &Cache,
         workspace_cache: &WorkspaceCache,
@@ -49,7 +49,7 @@ impl RequiresDist {
                     .expect("git checkout has a parent")
                     .to_path_buf()
             }),
-            members: if sources.is_none() {
+            members: if sources.no_sources.is_none() {
                 MemberDiscovery::default()
             } else {
                 MemberDiscovery::None
@@ -63,7 +63,7 @@ impl RequiresDist {
         )
         .await?
         else {
-            return Self::from_metadata23_with_source_context(metadata, git_member);
+            return Self::from_metadata23_with_source_context(metadata, &sources, git_member);
         };
 
         Self::from_project_workspace(
@@ -82,12 +82,13 @@ impl RequiresDist {
 
     fn from_metadata23_with_source_context(
         metadata: uv_pypi_types::RequiresDist,
+        sources: &SourceSettings,
         git_member: Option<&GitWorkspaceMember<'_>>,
     ) -> Result<Self, MetadataError> {
         let requires_dist = Box::into_iter(metadata.requires_dist)
             .map(|requirement| {
                 let requirement_name = requirement.name.clone();
-                LoweredRequirement::preserve_git_source(requirement, git_member)
+                LoweredRequirement::preserve_git_source(requirement, sources, git_member)
                     .map(LoweredRequirement::into_inner)
                     .map_err(|err| MetadataError::LoweringError(requirement_name, Box::new(err)))
             })
@@ -107,7 +108,7 @@ impl RequiresDist {
         project_workspace: &ProjectWorkspace,
         git_member: Option<&GitWorkspaceMember<'_>>,
         locations: &IndexLocations,
-        no_sources: &NoSources,
+        sources: &SourceSettings,
         editable: bool,
         cache: &Cache,
         workspace_cache: &WorkspaceCache,
@@ -145,8 +146,8 @@ impl RequiresDist {
         for (name, flat_group) in dependency_groups {
             let mut requirements = Vec::new();
             for requirement in flat_group.requirements {
-                if no_sources.for_package(&requirement.name) {
-                    requirements.push(Requirement::from(requirement));
+                if sources.no_sources.for_package(&requirement.name) {
+                    requirements.push(sources.git_lfs.direct_requirement(requirement)?);
                     continue;
                 }
 
@@ -154,6 +155,7 @@ impl RequiresDist {
                 requirements.extend(
                     LoweredRequirement::from_requirement(
                         requirement,
+                        sources,
                         Some(&metadata.name),
                         project_workspace.project_root(),
                         project_sources,
@@ -188,8 +190,8 @@ impl RequiresDist {
         // Lower the requirements.
         let mut requires_dist = Vec::new();
         for requirement in Box::into_iter(metadata.requires_dist) {
-            if no_sources.for_package(&requirement.name) {
-                requires_dist.push(Requirement::from(requirement));
+            if sources.no_sources.for_package(&requirement.name) {
+                requires_dist.push(sources.git_lfs.direct_requirement(requirement)?);
                 continue;
             }
 
@@ -198,6 +200,7 @@ impl RequiresDist {
             requires_dist.extend(
                 LoweredRequirement::from_requirement(
                     requirement,
+                    sources,
                     Some(&metadata.name),
                     project_workspace.project_root(),
                     project_sources,
@@ -459,7 +462,7 @@ mod test {
 
     use uv_auth::CredentialsCache;
     use uv_cache::Cache;
-    use uv_configuration::NoSources;
+    use uv_configuration::SourceSettings;
     use uv_distribution_types::IndexLocations;
     use uv_normalize::PackageName;
     use uv_pep508::Requirement;
@@ -493,7 +496,7 @@ mod test {
             &project_workspace,
             None,
             &IndexLocations::default(),
-            &NoSources::default(),
+            &SourceSettings::default(),
             true,
             &cache,
             &workspace_cache,

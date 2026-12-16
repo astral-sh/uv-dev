@@ -19,7 +19,7 @@ use uv_cache::Cache;
 use uv_client::RegistryClient;
 use uv_configuration::{
     BuildKind, BuildOptions, Constraints, DependencyModifiers, HashCheckingMode, IndexStrategy,
-    NoSources, Reinstall,
+    Reinstall, SourceSettings,
 };
 use uv_configuration::{BuildOutput, Concurrency};
 use uv_distribution::DistributionDatabase;
@@ -173,7 +173,7 @@ pub struct BuildDispatch<'a> {
     exclude_newer: ExcludeNewer,
     source_build_context: SourceBuildContext,
     build_extra_env_vars: FxHashMap<OsString, OsString>,
-    sources: NoSources,
+    sources: SourceSettings,
     source_tree_editable_policy: SourceTreeEditablePolicy,
     workspace_cache: WorkspaceCache,
     concurrency: Concurrency,
@@ -204,7 +204,7 @@ impl<'a> BuildDispatch<'a> {
         build_options: &'a BuildOptions,
         hasher: &'a HashStrategy,
         exclude_newer: ExcludeNewer,
-        sources: NoSources,
+        sources: SourceSettings,
         source_tree_editable_policy: SourceTreeEditablePolicy,
         workspace_cache: WorkspaceCache,
         concurrency: Concurrency,
@@ -347,7 +347,7 @@ impl BuildContext for BuildDispatch<'_> {
         self.config_settings_package
     }
 
-    fn sources(&self) -> &NoSources {
+    fn sources(&self) -> &SourceSettings {
         &self.sources
     }
 
@@ -603,7 +603,7 @@ impl BuildContext for BuildDispatch<'_> {
         stop_discovery_at: Option<&'data Path>,
         version_id: Option<&'data str>,
         buildable_source: Option<&'data BuildableSource<'data>>,
-        sources: &'data NoSources,
+        sources: &'data SourceSettings,
         build_kind: BuildKind,
         build_output: BuildOutput,
         mut build_stack: BuildStack,
@@ -678,7 +678,7 @@ impl BuildContext for BuildDispatch<'_> {
         source: &'data Path,
         subdirectory: Option<&'data Path>,
         output_dir: &'data Path,
-        sources: NoSources,
+        sources: SourceSettings,
         build_kind: BuildKind,
         version_id: Option<&'data str>,
     ) -> Result<Option<DistFilename>, BuildDispatchError> {
@@ -713,7 +713,7 @@ impl BuildContext for BuildDispatch<'_> {
                         &output_dir,
                         None,
                         uv_version::version(),
-                        sources.is_none(),
+                        sources.no_sources.is_none(),
                     )?;
                     DistFilename::WheelFilename(wheel)
                 }
@@ -722,7 +722,7 @@ impl BuildContext for BuildDispatch<'_> {
                         &source_tree,
                         &output_dir,
                         uv_version::version(),
-                        sources.is_none(),
+                        sources.no_sources.is_none(),
                         tar_backend,
                     )?;
                     DistFilename::SourceDistFilename(source_dist)
@@ -733,7 +733,7 @@ impl BuildContext for BuildDispatch<'_> {
                         &output_dir,
                         None,
                         uv_version::version(),
-                        sources.is_none(),
+                        sources.no_sources.is_none(),
                     )?;
                     DistFilename::WheelFilename(wheel)
                 }

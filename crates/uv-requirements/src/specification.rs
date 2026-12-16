@@ -37,8 +37,8 @@ use tracing::instrument;
 use uv_cache_key::CanonicalUrl;
 use uv_client::BaseClientBuilder;
 use uv_configuration::{
-    DependencyGroups, ExcludeDependency, NoBinary, NoBuild, Override, PackageOverride,
-    RequirementsInput,
+    DependencyGroups, ExcludeDependency, GitLfsSetting, NoBinary, NoBuild, Override,
+    PackageOverride, RequirementsInput,
 };
 use uv_distribution_types::{Index, Requirement};
 use uv_distribution_types::{
@@ -47,6 +47,7 @@ use uv_distribution_types::{
 };
 use uv_fs::{CWD, Simplified};
 use uv_normalize::{ExtraName, PackageName, PipGroupName};
+use uv_pep508::MarkerEnvironment;
 use uv_pypi_types::PyProjectToml;
 use uv_requirements_txt::{RequirementsTxt, RequirementsTxtRequirement, SourceCache};
 use uv_scripts::{OverrideDependency, Pep723Metadata};
@@ -683,6 +684,55 @@ impl RequirementsSpecification {
         }
 
         Ok(spec)
+    }
+
+    /// Apply the command's LFS mode to requested packages and the default to constraints.
+    pub fn with_git_lfs(
+        mut self,
+        default: &GitLfsSetting,
+        requested: Option<&GitLfsSetting>,
+        markers: Option<&MarkerEnvironment>,
+    ) -> Result<Self> {
+        let lfs = requested.unwrap_or(default);
+        for spec in &mut self.requirements {
+            // Inferring a package name can require a checkout before markers are evaluated.
+            if let Err(err) = lfs.apply_unresolved(&mut spec.requirement)
+                && (matches!(spec.requirement, UnresolvedRequirement::Unnamed(_))
+                    || markers.is_none_or(|env| spec.requirement.evaluate_markers(Some(env), &[])))
+            {
+                return Err(err.into());
+            }
+        }
+        for spec in &mut self.overrides {
+            if let Err(err) = lfs.apply_unresolved(&mut spec.requirement) {
+                // An override can be selected by extras on a parent we haven't resolved yet.
+                if let (Some(env), UnresolvedRequirement::Named(requirement)) =
+                    (markers, &spec.requirement)
+                    && !requirement.marker.without_extras().evaluate(env, &[])
+                {
+                    continue;
+                }
+                return Err(err.into());
+            }
+        }
+        for spec in &mut self.constraints {
+            if let Err(err) = default.apply(&mut spec.requirement)
+                && markers.is_none_or(|env| spec.requirement.evaluate_markers(Some(env), &[]))
+            {
+                return Err(err.into());
+            }
+        }
+        for entry in &mut self.override_dependencies {
+            match entry {
+                Override::Requirement(requirement) => default.apply(requirement)?,
+                Override::Package(package) => {
+                    for requirement in &mut package.dependencies {
+                        default.apply(requirement)?;
+                    }
+                }
+            }
+        }
+        Ok(self)
     }
 
     /// Parse an individual package requirement.

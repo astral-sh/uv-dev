@@ -8810,6 +8810,102 @@ fn already_installed_multiple_versions() -> Result<()> {
     Ok(())
 }
 
+/// An unnamed Git dependency needs a checkout to determine its name, even with an
+/// inactive marker.
+#[test]
+fn unnamed_git_invalid_git_lfs_environment() {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION);
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--offline")
+        .arg("git+https://example.org/example.git ; python_version < '2'")
+        .env(EnvVars::UV_GIT_LFS, "treu"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_GIT_LFS` with invalid value `treu`: expected a boolish value
+    ");
+}
+
+/// A matching commit can skip resolution, but the installed package must also match the
+/// requested Git LFS mode.
+#[test]
+fn already_installed_git_invalid_lfs_environment() -> Result<()> {
+    let context = uv_test::test_context!(DEFAULT_PYTHON_VERSION);
+    let dist_info = context.site_packages().join("example-1.0.0.dist-info");
+    fs::create_dir_all(&dist_info)?;
+    fs::write(
+        dist_info.join("METADATA"),
+        indoc! {"
+            Metadata-Version: 2.1
+            Name: example
+            Version: 1.0.0
+        "},
+    )?;
+    fs::write(
+        dist_info.join("direct_url.json"),
+        json!({
+            "url": "https://example.org/example.git",
+            "vcs_info": {
+                "vcs": "git",
+                "commit_id": "0123456789abcdef0123456789abcdef01234567"
+            }
+        })
+        .to_string(),
+    )?;
+
+    let requirement =
+        "example @ git+https://example.org/example.git@0123456789abcdef0123456789abcdef01234567";
+    uv_snapshot!(context.filters(), context.pip_install().arg("--offline").arg(requirement), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Checked 1 package in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--offline")
+        .arg(requirement)
+        .env(EnvVars::UV_GIT_LFS, "treu"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_GIT_LFS` with invalid value `treu`: expected a boolish value
+    ");
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--offline")
+        .arg(format!("{requirement} ; python_version < '2'"))
+        .env(EnvVars::UV_GIT_LFS, "treu"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Checked 1 package in [TIME]
+    ");
+
+    // The override's marker is evaluated with the parent package's extras.
+    let parent = context.site_packages().join("parent-1.0.0.dist-info");
+    fs::create_dir_all(&parent)?;
+    fs::write(
+        parent.join("METADATA"),
+        indoc! {"
+            Metadata-Version: 2.1
+            Name: parent
+            Version: 1.0.0
+            Provides-Extra: feature
+            Requires-Dist: example
+        "},
+    )?;
+    context
+        .temp_dir
+        .child("overrides.txt")
+        .write_str(&format!("{requirement} ; extra == 'feature'"))?;
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--offline", "--overrides", "overrides.txt", "parent[feature]"])
+        .env(EnvVars::UV_GIT_LFS, "treu"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_GIT_LFS` with invalid value `treu`: expected a boolish value
+    ");
+
+    Ok(())
+}
+
 /// Install a package from a remote URL
 #[test]
 #[cfg(feature = "test-git")]
@@ -10988,6 +11084,84 @@ async fn registry_wheel_name_mismatch_find_links() -> Result<()> {
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
      + validation==1.0.0
+    ");
+
+    Ok(())
+}
+
+/// The original requirement URL omits the LFS mode supplied by the environment.
+/// Hash lookups must use the resolved Git source, which includes that mode.
+#[test]
+#[cfg(feature = "test-git-lfs")]
+fn install_git_lfs_hashes() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_git_lfs_config()
+        .with_filter((r"@[0-9a-f]{40}", "@[COMMIT]"));
+    let repository = context.temp_dir.child("repository");
+    repository.create_dir_all()?;
+    let filename = "ok-1.0.0-py3-none-any.whl";
+    fs::copy(
+        context.workspace_root.join("test/links").join(filename),
+        repository.child(filename),
+    )?;
+
+    let git = |args: &[&str]| {
+        context
+            .external_command("git")
+            .current_dir(repository.path())
+            .args(args)
+            .assert()
+            .success()
+    };
+    git(&["init"]);
+    git(&["add", filename]);
+    git(&[
+        "-c",
+        "user.name=ferris",
+        "-c",
+        "user.email=ferris@example.com",
+        "commit",
+        "-m",
+        "Add wheel",
+    ]);
+    let revision = git(&["rev-parse", "HEAD"]);
+    let revision = std::str::from_utf8(&revision.get_output().stdout)?.trim();
+    let url = SafeUrl::from_directory_path(repository.path()).expect("valid repository URL");
+    let requirement = format!("ok @ git+{url}@{revision}#path={filename}");
+    let requirements = context.temp_dir.child("requirements.txt");
+
+    requirements.write_str(&format!("{requirement} --hash=sha256:{}\n", "0".repeat(64)))?;
+    uv_snapshot!(context.filters(), context.pip_install()
+        .env(EnvVars::UV_GIT_LFS, "true")
+        .arg("-r")
+        .arg(requirements.path()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to download `ok @ git+file://[TEMP_DIR]/repository/@[COMMIT]#path=ok-1.0.0-py3-none-any.whl&lfs=true`
+      cause: Hash mismatch for `ok @ git+file://[TEMP_DIR]/repository/@[COMMIT]#path=ok-1.0.0-py3-none-any.whl&lfs=true`
+
+             Expected:
+               sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+             Computed:
+               sha256:79f0b33e6ce1e09eaa1784c8eee275dfe84d215d9c65c652f07c18e85fdaac5f
+    ");
+
+    requirements.write_str(&format!(
+        "{requirement} --hash=sha256:79f0b33e6ce1e09eaa1784c8eee275dfe84d215d9c65c652f07c18e85fdaac5f\n"
+    ))?;
+    uv_snapshot!(context.filters(), context.pip_install()
+        .env(EnvVars::UV_GIT_LFS, "true")
+        .arg("--require-hashes")
+        .arg("-r")
+        .arg(requirements.path()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + ok==1.0.0 (from git+file://[TEMP_DIR]/repository/@[COMMIT]#path=ok-1.0.0-py3-none-any.whl&lfs=true)
     ");
 
     Ok(())

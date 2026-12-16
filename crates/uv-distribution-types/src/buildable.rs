@@ -150,17 +150,6 @@ pub enum SourceUrl<'a> {
 }
 
 impl SourceUrl<'_> {
-    /// Return the [`SafeUrl`] of the source.
-    pub fn url(&self) -> &SafeUrl {
-        match self {
-            Self::Direct(dist) => dist.url,
-            Self::GitDirectory(dist) => dist.url,
-            Self::GitPath(dist) => dist.url,
-            Self::Path(dist) => dist.url,
-            Self::Directory(dist) => dist.url,
-        }
-    }
-
     /// Return the source tree of the source, if available.
     fn source_tree(&self) -> Option<&Path> {
         match self {

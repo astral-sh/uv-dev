@@ -6130,6 +6130,7 @@ dependencies = [
  "anyhow",
  "clap",
  "clap_complete_command",
+ "clap_lex",
  "fs-err",
  "insta",
  "jiff",
@@ -6738,7 +6739,6 @@ dependencies = [
  "tracing",
  "uv-cache-key",
  "uv-redacted",
- "uv-static",
 ]
 
 [[package]]
@@ -7410,7 +7410,6 @@ dependencies = [
  "uv-errors",
  "uv-publish",
  "uv-redacted",
- "uv-settings",
  "uv-static",
  "uv-warnings",
 ]
