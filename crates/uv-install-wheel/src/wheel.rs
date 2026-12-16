@@ -228,8 +228,8 @@ pub fn reserved_script_name(name: &str) -> Option<&str> {
 /// An unpacked wheel whose files can be linked into the target layout.
 pub(crate) struct ValidatedWheel<'wheel> {
     path: &'wheel Path,
-    pub(crate) console_scripts: Vec<Script>,
-    pub(crate) gui_scripts: Vec<Script>,
+    console_scripts: Vec<Script>,
+    gui_scripts: Vec<Script>,
 }
 
 impl<'wheel> ValidatedWheel<'wheel> {
@@ -336,6 +336,10 @@ impl<'wheel> ValidatedWheel<'wheel> {
 
     pub(crate) fn as_path(&self) -> &Path {
         self.path
+    }
+
+    pub(crate) fn scripts(&self) -> (&[Script], &[Script]) {
+        (&self.console_scripts, &self.gui_scripts)
     }
 }
 

@@ -117,8 +117,7 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
     let mut record_file = File::open(wheel.join(format!("{dist_info_prefix}.dist-info/RECORD")))?;
     let mut record = read_record(&mut record_file)?;
 
-    let console_scripts = validated_wheel.console_scripts;
-    let gui_scripts = validated_wheel.gui_scripts;
+    let (console_scripts, gui_scripts) = validated_wheel.scripts();
 
     if console_scripts.is_empty() && gui_scripts.is_empty() {
         trace!(?name, "No entrypoints");
@@ -130,7 +129,7 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
             layout,
             relocatable,
             site_packages,
-            &console_scripts,
+            console_scripts,
             &mut record,
             false,
         )?;
@@ -138,7 +137,7 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
             layout,
             relocatable,
             site_packages,
-            &gui_scripts,
+            gui_scripts,
             &mut record,
             true,
         )?;
@@ -154,8 +153,8 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
             site_packages,
             &data_dir,
             &name,
-            &console_scripts,
-            &gui_scripts,
+            console_scripts,
+            gui_scripts,
             &mut record,
         )?;
         // 2.c If applicable, update scripts starting with #!python to point to the correct interpreter.
