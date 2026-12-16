@@ -21524,7 +21524,6 @@ fn check_locked_version_accepts_mutually_exclusive_selections() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().args(["--check", "--offline"]), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: The regular check found the lockfile up to date, but the metadata-free check did not: Resolved dependencies for `project==0.1.0` differ; added: `example==1.0.0`; changed: example[legacy]==1.0.0
     Resolved 3 packages in [TIME]
     ");
 
