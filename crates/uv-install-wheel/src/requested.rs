@@ -51,12 +51,12 @@ impl PreparedRequestedUpdate {
         let (Some(site_packages), Some(name)) = (dist_info.parent(), dist_info.file_name()) else {
             return Err(FormatError::MissingDistInfo.into());
         };
-        let relative = Path::new(name).join("REQUESTED");
         let file = File::open(dist_info.join("RECORD"))?;
         let permissions = file.metadata()?.permissions();
         let mut record = read_installed_record(file)?;
-        remove_requested_entries(&mut record, site_packages, &relative);
+        remove_requested_entries(&mut record, site_packages, dist_info);
         if requested {
+            let relative = Path::new(name).join("REQUESTED");
             record.push(RecordEntry::from_bytes(&relative, b""));
         }
 
@@ -120,25 +120,23 @@ impl PreparedRequestedUpdate {
     }
 }
 
-/// Remove all entries referring to this distribution's marker, including absolute paths.
+/// Remove all entries for this distribution's `REQUESTED` marker, including absolute paths.
 pub(crate) fn remove_requested_entries(
     record: &mut Vec<RecordEntry>,
     site_packages: &Path,
-    relative: &Path,
+    dist_info: &Path,
 ) {
-    let marker = uv_fs::normalize_path(site_packages.join(relative));
     record.retain(|entry| {
-        if !entry.path.ends_with("REQUESTED") {
+        let path = Path::new(&entry.path);
+        if !path.ends_with("REQUESTED") {
             return true;
         }
-        // The same site-packages directory can be reached through both lib and lib64.
-        // Compare directories because unrelated empty markers can be hardlinked.
-        let path = uv_fs::normalize_path(site_packages.join(&entry.path));
-        let (Some(parent), Some(dist_info)) = (path.parent(), marker.parent()) else {
+        let Some(parent) = path.parent() else {
             return true;
         };
-        !path.ends_with(relative)
-            || uv_fs::is_same_file_allow_missing(parent, dist_info) != Some(true)
+        // Let the filesystem resolve symlinks before `..`. Compare the parent directories
+        // because unrelated files with the same name can be hardlinked.
+        uv_fs::is_same_file_allow_missing(&site_packages.join(parent), dist_info) != Some(true)
     });
 }
 

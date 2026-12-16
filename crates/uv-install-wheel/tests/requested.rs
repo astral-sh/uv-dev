@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use assert_fs::prelude::*;
-use indoc::formatdoc;
+use indoc::{formatdoc, indoc};
 
 use uv_install_wheel::PreparedRequestedUpdate;
 
@@ -34,6 +34,7 @@ fn update_requested_normalized_paths() -> Result<()> {
     record.write_str(&formatdoc! {"
         ./foo-1.dist-info/REQUESTED,,
         {}/../foo-1.dist-info/REQUESTED,,
+        foo-1.dist-info/NOT_REQUESTED,,
         foo-1.dist-info/RECORD,,
         foo/REQUESTED,,
     ", dist_info.display()})?;
@@ -44,16 +45,20 @@ fn update_requested_normalized_paths() -> Result<()> {
 
     assert_eq!(
         fs_err::read_to_string(&record)?,
-        "foo-1.dist-info/RECORD,,\nfoo/REQUESTED,,\n"
+        indoc! {"
+            foo-1.dist-info/NOT_REQUESTED,,
+            foo-1.dist-info/RECORD,,
+            foo/REQUESTED,,
+        "}
     );
 
     Ok(())
 }
 
-/// A virtual environment's lib64 symlink can appear in absolute RECORD paths.
+/// A `RECORD` path can reach the same directory through `lib64` or a symlink to `.dist-info`.
 #[cfg(unix)]
 #[test]
-fn update_requested_symlinked_site_packages() -> Result<()> {
+fn update_requested_symlinked_directories() -> Result<()> {
     let temp_dir = assert_fs::TempDir::new()?;
     let dist_info = temp_dir.child("lib/foo-1.dist-info");
     let marker = dist_info.child("REQUESTED");
@@ -61,14 +66,21 @@ fn update_requested_symlinked_site_packages() -> Result<()> {
 
     let alias = temp_dir.child("lib64");
     alias.symlink_to_dir(temp_dir.child("lib"))?;
+    temp_dir.child("lib/alias").symlink_to_dir(&dist_info)?;
 
     let other = temp_dir.child("other/foo-1.dist-info");
     other.create_dir_all()?;
     fs_err::hard_link(&marker, other.child("REQUESTED"))?;
 
+    // Since `jump` points into `other`, `jump/../alias` resolves to `other/alias`.
+    temp_dir.child("lib/jump").symlink_to_dir(&other)?;
+    temp_dir.child("other/alias/REQUESTED").touch()?;
+
     let record = dist_info.child("RECORD");
     record.write_str(&formatdoc! {"
         {}/foo-1.dist-info/REQUESTED,,
+        alias/REQUESTED,,
+        jump/../alias/REQUESTED,,
         ../other/foo-1.dist-info/REQUESTED,,
         foo-1.dist-info/RECORD,,
     ", alias.display()})?;
@@ -80,7 +92,11 @@ fn update_requested_symlinked_site_packages() -> Result<()> {
     assert!(!marker.exists());
     assert_eq!(
         fs_err::read_to_string(&record)?,
-        "../other/foo-1.dist-info/REQUESTED,,\nfoo-1.dist-info/RECORD,,\n"
+        indoc! {"
+            ../other/foo-1.dist-info/REQUESTED,,
+            foo-1.dist-info/RECORD,,
+            jump/../alias/REQUESTED,,
+        "}
     );
 
     Ok(())
