@@ -817,7 +817,7 @@ pub async fn install(
                 settings.resolver.variants_target.as_ref(),
             )?;
             if plan.is_empty()
-                && !settings.compile_bytecode
+                && !settings.compile_bytecode.is_enabled()
                 && !request.is_latest()
                 && settings.reinstall.is_none()
                 && settings.resolver.upgrade.is_none()
@@ -851,7 +851,7 @@ pub async fn install(
                 )?;
                 return Ok(ExitStatus::Success);
             }
-            let environment = if plan.is_empty() && !settings.compile_bytecode {
+            let environment = if plan.is_empty() && !settings.compile_bytecode.is_enabled() {
                 environment
             } else {
                 sync_environment(

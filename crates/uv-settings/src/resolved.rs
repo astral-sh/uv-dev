@@ -1,7 +1,7 @@
 use uv_configuration::{
-    BuildIsolation, BuildOptions, ExcludeNewer, ForkStrategy, GitLfsSetting, HashCheckingMode,
-    IndexStrategy, KeyringProviderType, NoBinary, NoBuild, NoSources, Prerelease, PrereleaseMode,
-    PrereleasePackage, Reinstall, ResolutionMode, SourceSettings, Upgrade,
+    BuildIsolation, BuildOptions, CompileBytecode, ExcludeNewer, ForkStrategy, GitLfsSetting,
+    HashCheckingMode, IndexStrategy, KeyringProviderType, NoBinary, NoBuild, NoSources, Prerelease,
+    PrereleaseMode, PrereleasePackage, Reinstall, ResolutionMode, SourceSettings, Upgrade,
 };
 use uv_distribution_types::{
     ConfigSettings, DependencyMetadata, ExtraBuildVariables, IndexLocations, PackageConfigSettings,
@@ -137,7 +137,7 @@ pub struct InstallerSettingsRef<'a> {
     pub extra_build_variables: &'a ExtraBuildVariables,
     pub exclude_newer: &'a ExcludeNewer,
     pub link_mode: LinkMode,
-    pub compile_bytecode: bool,
+    pub compile_bytecode: CompileBytecode,
     pub reinstall: &'a Reinstall,
     pub build_options: &'a BuildOptions,
     pub sources: SourceSettings,
@@ -203,7 +203,7 @@ pub fn resolve_prerelease(global: PrereleaseMode, mut package: PrereleasePackage
 #[derive(Debug, Clone, Default)]
 pub struct ResolverInstallerSettings {
     pub resolver: ResolverSettings,
-    pub compile_bytecode: bool,
+    pub compile_bytecode: CompileBytecode,
     pub reinstall: Reinstall,
 }
 

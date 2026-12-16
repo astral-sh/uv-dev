@@ -5,7 +5,8 @@ use anyhow::bail;
 
 use uv_cache::Refresh;
 use uv_configuration::{
-    BuildIsolation, ExcludeNewerPackage, PrereleaseMode, PrereleasePackage, Reinstall, Upgrade,
+    BuildIsolation, CompileBytecode, ExcludeNewerPackage, PrereleaseMode, PrereleasePackage,
+    Reinstall, Upgrade,
 };
 use uv_distribution_types::{ConfigSettings, Index, PackageConfigSettings, Requirement};
 use uv_normalize::PackageName;
@@ -674,12 +675,6 @@ impl IndexArgs {
     }
 }
 
-impl CompileBytecodeArgs {
-    fn resolve(&self, environment: &EnvironmentOptions) -> Result<Option<bool>, ArgumentError> {
-        environment::compile_bytecode(self.compile_bytecode, self.no_compile_bytecode, environment)
-    }
-}
-
 impl From<ResolverArgs> for ResolverInstallerArgs {
     fn from(args: ResolverArgs) -> Self {
         Self {
@@ -763,7 +758,7 @@ pub(crate) fn resolver_options(
     build_args: BuildOptionsArgs,
     configured_indexes: &[Index],
     environment: &EnvironmentOptions,
-    compile_bytecode: Option<bool>,
+    compile_bytecode: Option<CompileBytecode>,
 ) -> anyhow::Result<ResolverInstallerOptions> {
     let ResolverInstallerArgs {
         index_args,
