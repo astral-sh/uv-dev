@@ -15,15 +15,15 @@ use uv_auth::Service;
 use uv_cache::Refresh;
 use uv_client::{Certificates, Connectivity, MetadataRangeRequest};
 use uv_configuration::{
-    ActiveEnvironment, AddBoundsKind, AnnotationStyle, Attestations, BuildIsolation, BuildOptions,
-    Concurrency, DependencyGroups, DependencyMode, DevMode, DryRun, EditableMode, EnvFile,
-    ExcludeDependency, ExcludeNewer, ExcludeNewerPackage, ExportFormat, ExtrasSpecification,
-    ForkStrategy, GitLfsSetting, HashCheckingMode, IndexStrategy, InitKind, InitProjectKind,
-    InstallOptions, KeyringProviderType, MetadataOutputVersion, Modifications, NoBinary, NoBuild,
-    NoSources, Override, PackageOverride, PipCompileFormat, Prerelease, ProjectBuildBackend,
-    ProxyUrl, PythonUpgrade, PythonUpgradeSource, Reinstall, RequiredVersion, RequirementsInput,
-    ResolutionMode, SourceSettings, TargetTriple, ToolRunCommand, TrustedHost, TrustedPublishing,
-    Upgrade, VersionControlSystem,
+    ActiveEnvironment, AddBoundsKind, AnnotationStyle, Attestations, BreakSystemPackages,
+    BuildIsolation, BuildOptions, Concurrency, DependencyGroups, DependencyMode, DevMode, DryRun,
+    EditableMode, EnvFile, ExcludeDependency, ExcludeNewer, ExcludeNewerPackage, ExportFormat,
+    ExtrasSpecification, ForkStrategy, GitLfsSetting, HashCheckingMode, IndexStrategy, InitKind,
+    InitProjectKind, InstallOptions, KeyringProviderType, MetadataOutputVersion, Modifications,
+    NoBinary, NoBuild, NoSources, Override, PackageOverride, PipCompileFormat, Prerelease,
+    ProjectBuildBackend, ProxyUrl, PythonUpgrade, PythonUpgradeSource, Reinstall, RequiredVersion,
+    RequirementsInput, ResolutionMode, SourceSettings, TargetTriple, ToolRunCommand, TrustedHost,
+    TrustedPublishing, Upgrade, VersionControlSystem,
 };
 use uv_distribution_types::{
     ConfigSettings, DependencyMetadata, ExcludeNewerOverride, ExtraBuildVariables, Index,
@@ -3587,7 +3587,6 @@ impl PipSyncSettings {
             system,
             no_system,
             break_system_packages,
-            no_break_system_packages,
             target,
             prefix,
             allow_empty_requirements,
@@ -3631,11 +3630,7 @@ impl PipSyncSettings {
                 PipOptions {
                     python: environment::python(python)?,
                     system: SystemPythonArgs { system, no_system }.resolve(&environment)?,
-                    break_system_packages: environment::break_system_packages(
-                        break_system_packages,
-                        no_break_system_packages,
-                        &environment,
-                    )?,
+                    break_system_packages: break_system_packages.resolve(&environment)?,
                     target,
                     prefix,
                     require_hashes: hash_checking.require_hashes(&environment)?,
@@ -3724,7 +3719,6 @@ impl PipInstallSettings {
             system,
             no_system,
             break_system_packages,
-            no_break_system_packages,
             target,
             prefix,
             build,
@@ -3840,11 +3834,7 @@ impl PipInstallSettings {
                 PipOptions {
                     python: environment::python(python)?,
                     system: SystemPythonArgs { system, no_system }.resolve(&environment)?,
-                    break_system_packages: environment::break_system_packages(
-                        break_system_packages,
-                        no_break_system_packages,
-                        &environment,
-                    )?,
+                    break_system_packages: break_system_packages.resolve(&environment)?,
                     target,
                     prefix,
                     strict: flag(strict, no_strict, "strict")?,
@@ -3892,7 +3882,6 @@ impl PipUninstallSettings {
             system,
             no_system,
             break_system_packages,
-            no_break_system_packages,
             target,
             prefix,
             dry_run,
@@ -3907,11 +3896,7 @@ impl PipUninstallSettings {
                 PipOptions {
                     python: environment::python(python)?,
                     system: SystemPythonArgs { system, no_system }.resolve(&environment)?,
-                    break_system_packages: environment::break_system_packages(
-                        break_system_packages,
-                        no_break_system_packages,
-                        &environment,
-                    )?,
+                    break_system_packages: break_system_packages.resolve(&environment)?,
                     target,
                     prefix,
                     keyring_provider: environment
@@ -4546,7 +4531,7 @@ pub struct PipSettings {
     pub system: SystemPython,
     pub extras: ExtrasSpecification,
     pub groups: Vec<PipGroupName>,
-    pub break_system_packages: bool,
+    pub break_system_packages: BreakSystemPackages,
     pub target: Option<Target>,
     pub prefix: Option<Prefix>,
     pub index_strategy: IndexStrategy,
