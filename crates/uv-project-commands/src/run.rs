@@ -1202,9 +1202,9 @@ pub async fn run(
             .chain(requirements_env.as_ref().map(PythonEnvironment::scripts))
             .chain(std::iter::once(base_interpreter.scripts()))
             .chain(
-                // Outside a virtual environment, Windows Python can put `python.exe` in the
-                // installation root. Add that directory to `PATH` so child processes find the
-                // selected interpreter.
+                // Outside a virtual environment on Windows, `python.exe` can be in the
+                // installation root. Add that directory to `PATH` alongside `Scripts`
+                // so child processes find the selected interpreter.
                 cfg!(windows)
                     .then(|| base_interpreter.sys_executable().parent())
                     .flatten(),
