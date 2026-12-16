@@ -1364,7 +1364,7 @@ fn python_install_freethreaded() {
     ----- stderr -----
     error: No download found for request: cpython-3.12+freethreaded-[PLATFORM]
 
-    hint: Run `uv python list --only-downloads --all-versions` to see available downloads for this platform
+    hint: Run `uv python list --only-downloads --all-versions --managed-python` to see available downloads for this platform
     ");
 
     uv_snapshot!(context.filters(), context.python_uninstall().arg("--all"), @"
@@ -1763,7 +1763,7 @@ fn python_install_invalid_request() {
     ----- stderr -----
     error: No download found for request: cpython-3.8.0-[PLATFORM]
 
-    hint: Run `uv python list --only-downloads --all-versions` to see available downloads for this platform
+    hint: Run `uv python list --only-downloads --all-versions --managed-python` to see available downloads for this platform
     ");
 
     // Request a version we don't have a download for mixed with one we do
@@ -1772,7 +1772,7 @@ fn python_install_invalid_request() {
     ----- stderr -----
     error: No download found for request: cpython-3.8.0-[PLATFORM]
 
-    hint: Run `uv python list --only-downloads --all-versions` to see available downloads for this platform
+    hint: Run `uv python list --only-downloads --all-versions --managed-python` to see available downloads for this platform
     ");
 }
 
@@ -3886,7 +3886,7 @@ fn python_install_build_version() {
     ----- stderr -----
     error: No download found for request: cpython-3.12-[PLATFORM]
 
-    hint: Run `uv python list --only-downloads --all-versions` to see available downloads for this platform
+    hint: Run `uv python list --only-downloads --all-versions --managed-python` to see available downloads for this platform
     ");
 
     // Requesting a specific patch version without a matching build number should fail
@@ -3897,7 +3897,7 @@ fn python_install_build_version() {
     ----- stderr -----
     error: No download found for request: cpython-3.12.10-[PLATFORM]
 
-    hint: Run `uv python list --only-downloads --all-versions` to see available downloads for this platform
+    hint: Run `uv python list --only-downloads --all-versions --managed-python` to see available downloads for this platform
     ");
 }
 
@@ -3957,7 +3957,7 @@ fn python_install_build_version_pypy() {
     ----- stderr -----
     error: No download found for request: pypy-3.10-[PLATFORM]
 
-    hint: Run `uv python list --only-downloads --all-versions` to see available downloads for this platform
+    hint: Run `uv python list --only-downloads --all-versions --managed-python` to see available downloads for this platform
     ");
 }
 

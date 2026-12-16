@@ -55,7 +55,7 @@ impl uv_errors::Hinted for Error {
     fn hints(&self) -> uv_errors::Hints<'_> {
         if matches!(self, Self::NoDownloadFound(_)) {
             uv_errors::Hints::from(
-                "Run `uv python list --only-downloads --all-versions` to see available downloads for this platform",
+                "Run `uv python list --only-downloads --all-versions --managed-python` to see available downloads for this platform",
             )
         } else {
             uv_errors::Hints::none()
