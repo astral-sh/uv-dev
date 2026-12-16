@@ -3111,12 +3111,16 @@ impl<'index> ForkState<'index> {
                 let missing_lower_bound = version
                     .bounding_range()
                     .is_none_or(|(lowest, _highest)| lowest == Bound::Unbounded);
-                let strategy_lowest = matches!(
-                    resolution_strategy,
-                    ResolutionStrategy::Lowest | ResolutionStrategy::LowestDirect(..)
-                );
+                let lowest_mode = match resolution_strategy {
+                    ResolutionStrategy::Highest => None,
+                    ResolutionStrategy::Lowest => Some(ResolutionMode::Lowest),
+                    ResolutionStrategy::LowestDirect(_) => Some(ResolutionMode::LowestDirect),
+                };
 
-                if !has_url && missing_lower_bound && strategy_lowest {
+                if !has_url
+                    && missing_lower_bound
+                    && let Some(mode) = lowest_mode
+                {
                     let name = package.name_no_root().unwrap();
                     // Handle cases where a package is listed both without and with a lower bound.
                     // Example:
@@ -3135,8 +3139,7 @@ impl<'index> ForkState<'index> {
                     if !bound_on_other_package {
                         warn_user_once!(
                             "The direct dependency `{name}` is unpinned";
-                            hint: "Consider setting a lower bound when using `--resolution lowest` \
-                            or `--resolution lowest-direct` to avoid using outdated versions"
+                            hint: format!("Consider setting a lower bound when using `--resolution {mode}` to avoid using outdated versions")
                         );
                     }
                 }

@@ -14239,7 +14239,7 @@ fn lock_unsafe_lowest() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     warning: The direct dependency `iniconfig` is unpinned
-      hint: Consider setting a lower bound when using `--resolution lowest` or `--resolution lowest-direct` to avoid using outdated versions
+      hint: Consider setting a lower bound when using `--resolution lowest-direct` to avoid using outdated versions
     Resolved 2 packages in [TIME]
     ");
 
