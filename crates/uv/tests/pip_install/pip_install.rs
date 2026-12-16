@@ -11089,6 +11089,84 @@ async fn registry_wheel_name_mismatch_find_links() -> Result<()> {
     Ok(())
 }
 
+/// The original requirement URL omits the LFS mode supplied by the environment.
+/// Hash lookups must use the resolved Git source, which includes that mode.
+#[test]
+#[cfg(feature = "test-git-lfs")]
+fn install_git_lfs_hashes() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_git_lfs_config()
+        .with_filter((r"@[0-9a-f]{40}", "@[COMMIT]"));
+    let repository = context.temp_dir.child("repository");
+    repository.create_dir_all()?;
+    let filename = "ok-1.0.0-py3-none-any.whl";
+    fs::copy(
+        context.workspace_root.join("test/links").join(filename),
+        repository.child(filename),
+    )?;
+
+    let git = |args: &[&str]| {
+        context
+            .external_command("git")
+            .current_dir(repository.path())
+            .args(args)
+            .assert()
+            .success()
+    };
+    git(&["init"]);
+    git(&["add", filename]);
+    git(&[
+        "-c",
+        "user.name=ferris",
+        "-c",
+        "user.email=ferris@example.com",
+        "commit",
+        "-m",
+        "Add wheel",
+    ]);
+    let revision = git(&["rev-parse", "HEAD"]);
+    let revision = std::str::from_utf8(&revision.get_output().stdout)?.trim();
+    let url = SafeUrl::from_directory_path(repository.path()).expect("valid repository URL");
+    let requirement = format!("ok @ git+{url}@{revision}#path={filename}");
+    let requirements = context.temp_dir.child("requirements.txt");
+
+    requirements.write_str(&format!("{requirement} --hash=sha256:{}\n", "0".repeat(64)))?;
+    uv_snapshot!(context.filters(), context.pip_install()
+        .env(EnvVars::UV_GIT_LFS, "true")
+        .arg("-r")
+        .arg(requirements.path()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to download `ok @ git+file://[TEMP_DIR]/repository/@[COMMIT]#path=ok-1.0.0-py3-none-any.whl&lfs=true`
+      cause: Hash mismatch for `ok @ git+file://[TEMP_DIR]/repository/@[COMMIT]#path=ok-1.0.0-py3-none-any.whl&lfs=true`
+
+             Expected:
+               sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+             Computed:
+               sha256:79f0b33e6ce1e09eaa1784c8eee275dfe84d215d9c65c652f07c18e85fdaac5f
+    ");
+
+    requirements.write_str(&format!(
+        "{requirement} --hash=sha256:79f0b33e6ce1e09eaa1784c8eee275dfe84d215d9c65c652f07c18e85fdaac5f\n"
+    ))?;
+    uv_snapshot!(context.filters(), context.pip_install()
+        .env(EnvVars::UV_GIT_LFS, "true")
+        .arg("--require-hashes")
+        .arg("-r")
+        .arg(requirements.path()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + ok==1.0.0 (from git+file://[TEMP_DIR]/repository/@[COMMIT]#path=ok-1.0.0-py3-none-any.whl&lfs=true)
+    ");
+
+    Ok(())
+}
+
 /// Provide the wrong hash with `--verify-hashes`.
 #[test]
 fn verify_hashes_mismatch() -> Result<()> {
