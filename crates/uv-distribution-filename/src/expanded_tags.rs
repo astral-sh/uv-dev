@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::str::FromStr;
 
 use memchr::memchr;
@@ -38,6 +39,29 @@ impl ExpandedTags {
         self.0
             .iter()
             .any(|tag| compatible_tags.is_compatible(tag.compressed_tags()))
+    }
+
+    /// Select the rows that establish the given compatibility. An incomplete row
+    /// can be rejected for an unrelated component, so omit the explanation.
+    pub fn rows_for_hint(
+        &self,
+        tags: &Tags,
+        compatibility: TagCompatibility,
+    ) -> Option<Cow<'_, Self>> {
+        if self.0.iter().any(|row| {
+            row.python_tags().is_empty()
+                || row.abi_tags().is_empty()
+                || row.platform_tags().is_empty()
+        }) {
+            return None;
+        }
+        let matches = |row: &WheelTag| row.compatibility(tags) == compatibility;
+        if self.0.iter().all(matches) {
+            return Some(Cow::Borrowed(self));
+        }
+        Some(Cow::Owned(Self(
+            self.0.iter().filter(|row| matches(row)).cloned().collect(),
+        )))
     }
 
     /// Return the Python tags in this expanded tag set.

@@ -460,6 +460,19 @@ impl Tags {
             .is_some_and(|abis| abis.contains_key(&abi_tag))
     }
 
+    /// Return whether the ABI occurs in any supported tag combination.
+    pub fn supports_abi(&self, abi: AbiTag) -> bool {
+        self.map.values().any(|abis| abis.contains_key(&abi))
+    }
+
+    /// Return whether the platform occurs in any supported tag combination.
+    pub fn supports_platform(&self, platform: &PlatformTag) -> bool {
+        self.map
+            .values()
+            .flat_map(|abis| abis.values())
+            .any(|platforms| platforms.contains_key(platform))
+    }
+
     pub fn python_platform(&self) -> &Platform {
         &self.python_platform
     }
