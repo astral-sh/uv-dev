@@ -4835,6 +4835,13 @@ impl Lock {
             return active;
         }
         let advisory = validate(!lock_without_metadata).await;
+        // A scoped URL or index override can only be checked against saved declarations.
+        if !lock_without_metadata
+            && let Err(error) = &advisory
+            && matches!(*error.kind, LockErrorKind::InvalidScopedOverride(_))
+        {
+            return active;
+        }
         if let Err(error) = &advisory
             && error.is_metadata_unavailable()
         {
