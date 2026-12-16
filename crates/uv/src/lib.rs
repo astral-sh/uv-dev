@@ -316,7 +316,8 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
             .is_some_and(|file_name| file_name == "pyproject.toml")
         {
             warn_user!(
-                "The `--config-file` argument expects to receive a `uv.toml` file, not a `pyproject.toml`. If you're trying to run a command from another project, use the `--project` argument instead."
+                "The `--config-file` argument expects to receive a `uv.toml` file, not a `pyproject.toml`";
+                hint: "If you're trying to run a command from another project, use `--project` instead"
             );
         }
         Some(FilesystemOptions::from_file(config_file).map_err(map_settings_error)?)

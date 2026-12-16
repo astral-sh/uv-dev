@@ -1213,8 +1213,9 @@ impl Workspace {
             .join(", ");
         if !dev_dependencies_members.is_empty() {
             warn_user_once!(
-                "The `tool.uv.dev-dependencies` field (used in {}) is deprecated and will be removed in a future release; use `dependency-groups.dev` instead",
-                dev_dependencies_members
+                "The `tool.uv.dev-dependencies` field (used in {}) is deprecated and will be removed in a future release",
+                dev_dependencies_members;
+                hint: "Use `dependency-groups.dev` instead"
             );
         }
 
