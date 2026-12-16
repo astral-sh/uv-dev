@@ -1,4 +1,8 @@
 #[cfg(unix)]
+use std::ffi::OsStr;
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::process::Stdio;
 use std::time::Duration;
@@ -2648,6 +2652,30 @@ fn tool_run_from_directory_ignores_global_pin_outside_requires_python_range() {
     Installed [N] packages in [TIME]
      + foo==0.1.0 (from file://[TEMP_DIR]/foo)
     ");
+}
+
+/// A space-separated `UV_ENV_FILE` can contain paths that are not valid UTF-8.
+#[cfg(unix)]
+#[test]
+fn tool_run_non_unicode_env_files() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+
+    context.temp_dir.child(".first").write_str("FIRST=one\n")?;
+    context
+        .temp_dir
+        .child(OsStr::from_bytes(b".second-\xff"))
+        .write_str("SECOND=two\n")?;
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .env(EnvVars::UV_ENV_FILE, OsStr::from_bytes(b".first .second-\xff"))
+        .arg("--quiet")
+        .args(["python", "-c", "import os; print(os.environ['FIRST'], os.environ['SECOND'])"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    one two
+    ");
+
+    Ok(())
 }
 
 #[test]

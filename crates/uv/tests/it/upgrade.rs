@@ -66,27 +66,28 @@ fn upgrade_help() {
 
     Index options:
           --index <INDEX>
-              The indexes to use when resolving dependencies, in addition to the default index [env:
-              UV_INDEX]
+              The indexes to use when resolving dependencies, in addition to the default index. [env:
+              `UV_INDEX`]
           --default-index <DEFAULT_INDEX>
-              The default package index (by default: <https://pypi.org/simple>) [env: UV_DEFAULT_INDEX]
+              The default package index (by default: <https://pypi.org/simple>). [env:
+              `UV_DEFAULT_INDEX`]
       -i, --index-url <INDEX_URL>
               (Deprecated: use `--default-index` instead) The URL of the Python package index (by
-              default: <https://pypi.org/simple>) [env: UV_INDEX_URL]
+              default: <https://pypi.org/simple>). [env: `UV_INDEX_URL`]
           --extra-index-url <EXTRA_INDEX_URL>
               (Deprecated: use `--index` instead) Extra URLs of package indexes to use, in addition to
-              `--index-url` [env: UV_EXTRA_INDEX_URL]
+              `--index-url`. [env: `UV_EXTRA_INDEX_URL`]
       -f, --find-links <FIND_LINKS>
               Locations to search for candidate distributions, in addition to those found in the
-              registry indexes [env: UV_FIND_LINKS]
+              registry indexes. [env: `UV_FIND_LINKS`]
           --no-index
               Ignore the registry index (e.g., PyPI), instead relying on direct URL dependencies and
               those provided via `--find-links`
           --index-strategy <INDEX_STRATEGY>
-              The strategy to use when resolving against multiple index URLs [env: UV_INDEX_STRATEGY=]
+              The strategy to use when resolving against multiple index URLs. [env: `UV_INDEX_STRATEGY`]
               [possible values: first-index, unsafe-first-match, unsafe-best-match]
           --keyring-provider <KEYRING_PROVIDER>
-              Attempt to use `keyring` for authentication for index URLs [env: UV_KEYRING_PROVIDER=]
+              Attempt to use `keyring` for authentication for index URLs. [env: `UV_KEYRING_PROVIDER`]
               [possible values: disabled, subprocess]
 
     Build options:
@@ -95,14 +96,14 @@ fn upgrade_help() {
 
     Cache options:
       -n, --no-cache               Avoid reading from or writing to the cache, instead using a temporary
-                                   directory for the duration of the operation [env: UV_NO_CACHE=]
-          --cache-dir [CACHE_DIR]  Path to the cache directory [env: UV_CACHE_DIR=]
+                                   directory for the duration of the operation [env: `UV_NO_CACHE`]
+          --cache-dir [CACHE_DIR]  Path to the cache directory. [env: `UV_CACHE_DIR`]
 
     Python options:
-          --managed-python       Require use of uv-managed Python versions [env: UV_MANAGED_PYTHON=]
-          --no-managed-python    Disable use of uv-managed Python versions [env: UV_NO_MANAGED_PYTHON=]
-          --no-python-downloads  Disable automatic downloads of Python. [env:
-                                 "UV_PYTHON_DOWNLOADS=never"]
+          --managed-python       Require use of uv-managed Python versions. [env: `UV_MANAGED_PYTHON`]
+          --no-managed-python    Disable use of uv-managed Python versions. [env:
+                                 `UV_NO_MANAGED_PYTHON`]
+          --no-python-downloads  Disable automatic downloads of Python. [env: `UV_PYTHON_DOWNLOADS`]
 
     Global options:
       -q, --quiet...
@@ -112,22 +113,22 @@ fn upgrade_help() {
           --color <COLOR_CHOICE>
               Control the use of color in output [possible values: auto, always, never]
           --system-certs
-              Whether to load TLS certificates from the platform's native certificate store [env:
-              UV_SYSTEM_CERTS=]
+              Whether to load TLS certificates from the platform's native certificate store. [env:
+              `UV_SYSTEM_CERTS`]
           --offline
-              Disable network access [env: UV_OFFLINE=]
+              Disable network access. [env: `UV_OFFLINE`]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
-              Allow insecure connections to a host [env: UV_INSECURE_HOST=]
+              Allow insecure connections to a host. [env: `UV_INSECURE_HOST`]
           --no-progress
-              Hide all progress outputs [env: UV_NO_PROGRESS=]
+              Hide all progress outputs. [env: `UV_NO_PROGRESS`]
           --directory <DIRECTORY>
-              Change to the given directory prior to running the command [env: UV_WORKING_DIR=]
+              Change to the given directory prior to running the command. [env: `UV_WORKING_DIR`]
           --project <PROJECT>
-              Discover a project in the given directory [env: UV_PROJECT=]
+              Discover a project in the given directory. [env: `UV_PROJECT`]
           --config-file <CONFIG_FILE>
-              The path to a `uv.toml` file to use for configuration [env: UV_CONFIG_FILE=]
+              The path to a `uv.toml` file to use for configuration. [env: `UV_CONFIG_FILE`]
           --no-config
-              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`) [env: UV_NO_CONFIG=]
+              Avoid discovering configuration files (`pyproject.toml`, `uv.toml`). [env: `UV_NO_CONFIG`]
       -h, --help
               Display the concise help for this command
     "#

@@ -3246,6 +3246,19 @@ fn check_no_install_project() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn check_frozen_conflicts_with_no_sources_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.check()
+        .arg("-qq")
+        .arg("--frozen")
+        .env(EnvVars::UV_NO_SOURCES, "true"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: the argument `--frozen` cannot be used with `UV_NO_SOURCES` (environment variable)
+    ");
+}
+
 /// Reject project installation filters when no project synchronization will occur.
 #[test]
 fn check_no_install_project_env_var_conflicts() -> Result<()> {

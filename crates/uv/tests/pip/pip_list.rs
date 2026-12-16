@@ -550,7 +550,7 @@ fn list_editable_only() {
     ----- stderr -----
     error: the argument '--editable' cannot be used with '--exclude-editable'
 
-    Usage: uv pip list --cache-dir [CACHE_DIR] --editable --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv pip list --cache-dir [CACHE_DIR] --editable
 
     For more information, try '--help'.
     "

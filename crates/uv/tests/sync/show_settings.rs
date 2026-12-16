@@ -4256,7 +4256,7 @@ fn preview_features() {
     uv_snapshot!(
         context.filters(),
         add_shared_args(context.version())
-            .arg("--show-settings")
+            .args(["--show-settings", "-qq"])
             .env(
                 EnvVars::UV_PREVIEW_FEATURES,
                 "python-install-default,,json-output",
@@ -4264,9 +4264,7 @@ fn preview_features() {
         @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: invalid value '' for '--preview-features <PREVIEW_FEATURES>': preview feature name cannot be empty
-
-    For more information, try '--help'.
+    error: Failed to parse environment variable `UV_PREVIEW_FEATURES` with invalid value ``: preview feature name cannot be empty
     "
     );
 }
@@ -5014,6 +5012,18 @@ fn offline_env_false_overrides_config() -> anyhow::Result<()> {
     );
 
     Ok(())
+}
+
+#[test]
+fn invalid_offline_env_in_silent_mode() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.version()
+        .arg("-qq")
+        .env(EnvVars::UV_OFFLINE, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_OFFLINE` with invalid value `invalid`: expected a boolish value
+    ");
 }
 
 /// `uv lock` shares resolver settings with `uv sync` but never installs packages.
