@@ -118,7 +118,7 @@ pub async fn install(
             Some(
                 RequirementsSpecification::from_source(&source, &client_builder)
                     .await?
-                    .with_git_lfs(&settings.resolver.sources.git_lfs, Some(&lfs))
+                    .with_git_lfs(&settings.resolver.sources.git_lfs, Some(&lfs), None)?
                     .requirements,
             )
         }
@@ -385,7 +385,7 @@ pub async fn install(
         &client_builder,
     )
     .await?
-    .with_git_lfs(&settings.resolver.sources.git_lfs, Some(&lfs));
+    .with_git_lfs(&settings.resolver.sources.git_lfs, Some(&lfs), None)?;
 
     // Resolve the `--from` and `--with` requirements.
     let requirements = {
@@ -501,6 +501,7 @@ pub async fn install(
         match installed_tools.get_tool_receipt(package_name) {
             Ok(None) => (None, false),
             Ok(Some(receipt)) => (Some(receipt), false),
+            Err(uv_tool::Error::GitLfs(err)) => return Err(err.into()),
             Err(_) => {
                 // If the tool is not installed properly, remove the environment and continue.
                 match installed_tools.remove_environment(package_name) {
@@ -620,7 +621,7 @@ pub async fn install(
                 let extra_build_requires = LoweredExtraBuildDependencies::from_non_lowered(
                     extra_build_dependencies.clone(),
                     &settings.resolver.sources,
-                )
+                )?
                 .into_inner();
 
                 // Determine the markers and tags to use for the resolution. We use the existing
@@ -794,7 +795,7 @@ pub async fn install(
             let extra_build_requires = LoweredExtraBuildDependencies::from_non_lowered(
                 extra_build_dependencies.clone(),
                 &settings.resolver.sources,
-            )
+            )?
             .into_inner();
             let tags = resolution_tags(None, python_platform.as_ref(), environment.interpreter())?;
             let hash_strategy =

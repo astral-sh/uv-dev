@@ -118,6 +118,7 @@ impl<'a, Context: BuildContext> LookaheadResolver<'a, Context> {
                         if matches!(hasher.verification(), HashVerification::Required(_)) {
                             self.database
                                 .dependency_metadata(lookahead.package(), Some(lookahead.version()))
+                                .map_err(Box::new)?
                                 .map(|metadata| metadata.requires_dist)
                         } else {
                             None

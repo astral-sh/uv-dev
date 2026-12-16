@@ -5437,8 +5437,12 @@ impl Lock {
                     .push_back((package, None, marker));
             }
 
-            let configured_metadata =
-                database.dependency_metadata(&package.id.name, package.id.version.as_ref());
+            let configured_metadata = database
+                .dependency_metadata(&package.id.name, package.id.version.as_ref())
+                .map_err(|err| LockErrorKind::Resolution {
+                    id: package.id.clone(),
+                    err,
+                })?;
             // Refresh source trees only after their exact path becomes reachable. Scoped rules
             // may also require their built version. Other backend-only trees, archives, and remote
             // providers wait for a refreshed declaration to select their source in the second phase.
@@ -6010,8 +6014,12 @@ impl Lock {
                 continue;
             }
             let (package_version, direct_requirements, dependency_groups) = if let Some(metadata) =
-                database.dependency_metadata(&package.id.name, package.id.version.as_ref())
-            {
+                database
+                    .dependency_metadata(&package.id.name, package.id.version.as_ref())
+                    .map_err(|err| LockErrorKind::Resolution {
+                        id: package.id.clone(),
+                        err,
+                    })? {
                 (
                     Some(metadata.version),
                     metadata.requires_dist,

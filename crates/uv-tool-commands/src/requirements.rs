@@ -120,7 +120,7 @@ pub(super) async fn resolve_names(
 
     // Lower the extra build dependencies, if any.
     let extra_build_requires =
-        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone(), sources)
+        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone(), sources)?
             .into_inner();
 
     // Create a build dispatch.

@@ -402,7 +402,7 @@ pub async fn add(
         &client_builder,
     )
     .await?
-    .with_git_lfs(&settings.resolver.sources.git_lfs, Some(&lfs));
+    .with_git_lfs(&settings.resolver.sources.git_lfs, Some(&lfs), None)?;
 
     // Initialize any shared state.
     let state = PlatformState::default();
@@ -485,7 +485,7 @@ pub async fn add(
                 LoweredExtraBuildDependencies::from_non_lowered(
                     settings.resolver.extra_build_dependencies.clone(),
                     &settings.resolver.sources,
-                )
+                )?
             }
             .into_inner();
 

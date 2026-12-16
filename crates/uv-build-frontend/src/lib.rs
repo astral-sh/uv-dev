@@ -803,7 +803,9 @@ impl SourceBuild {
                     .requires
                     .into_iter()
                     .map(|requirement| sources.git_lfs.direct_requirement(requirement))
-                    .collect()
+                    .collect::<Result<_, _>>()
+                    .map_err(uv_distribution::MetadataError::from)
+                    .map_err(Error::Lowering)?
             };
 
             Pep517Backend {
@@ -1222,7 +1224,8 @@ async fn get_pep517_build_requirements(
         extra_requires
             .into_iter()
             .map(|requirement| sources.git_lfs.direct_requirement(requirement))
-            .collect()
+            .collect::<Result<_, _>>()
+            .map_err(uv_distribution::MetadataError::from)?
     } else {
         let build_requires = uv_pypi_types::BuildRequires {
             name: package_name.cloned(),

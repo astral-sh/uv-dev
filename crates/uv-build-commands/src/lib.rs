@@ -709,6 +709,7 @@ async fn build_package(
 
     let extra_build_requires =
         LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone(), &sources)
+            .map_err(|err| Error::RequirementsCheck(err.into()))?
             .into_inner();
 
     // Create a build dispatch.

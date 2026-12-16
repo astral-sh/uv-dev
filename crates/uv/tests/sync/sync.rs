@@ -17211,6 +17211,59 @@ fn reject_unmatched_runtime() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn sync_invalid_git_lfs_environment_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["example"]
+
+        [tool.uv.sources]
+        example = { git = "https://example.org/example.git" }
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--offline")
+        .env(EnvVars::UV_GIT_LFS, "treu"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `project @ file://[TEMP_DIR]/`
+      cause: Failed to parse entry: `example`
+      cause: Failed to parse environment variable `UV_GIT_LFS` with invalid value `treu`: expected a boolish value
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn sync_invalid_git_lfs_environment_direct_url() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["example @ git+https://example.org/example.git"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.sync()
+        .arg("--offline")
+        .env(EnvVars::UV_GIT_LFS, "treu"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to build `project @ file://[TEMP_DIR]/`
+      cause: Failed to parse entry: `example`
+      cause: Failed to parse environment variable `UV_GIT_LFS` with invalid value `treu`: expected a boolish value
+    ");
+
+    Ok(())
+}
+
 /// Test Git LFS configuration.
 #[test]
 #[cfg(feature = "test-git-lfs")]
@@ -17336,6 +17389,14 @@ fn sync_git_lfs() -> Result<()> {
                 ^^^^^
     SyntaxError: invalid syntax
     "#);
+
+    // An explicit `lfs = false` also bypasses a malformed default.
+    context
+        .sync()
+        .arg("--locked")
+        .env(EnvVars::UV_GIT_LFS, "treu")
+        .assert()
+        .success();
 
     // `UV_GIT_lfs=true` should not override `lfs = false`
     uv_snapshot!(context.filters(), context.sync().env(EnvVars::UV_GIT_LFS, "true").arg("--reinstall"), @"
