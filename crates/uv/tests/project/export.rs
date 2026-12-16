@@ -12481,13 +12481,13 @@ fn export_batch_missing_package() -> Result<()> {
     manifest.write_str(indoc! {r#"
         [[export]]
         output-file = "requirements.txt"
-        package = ["proejct"]
+        package = ["projects"]
     "#})?;
     uv_snapshot!(context.filters(), context.export()
         .args(["--frozen", "--batch", "batch.toml", "--preview-features", "batch-export,frozen-lockfile"]), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Package `proejct` not found in lockfile workspace
+    error: Package `projects` not found in lockfile workspace
 
     hint: Did you mean `"project"` in the `package` list?
     "#);
