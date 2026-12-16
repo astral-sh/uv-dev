@@ -2,6 +2,7 @@ use std::fmt::Write;
 use std::str::FromStr;
 use uv_dispatch::PlatformState;
 use uv_distribution_types::RequirementScope;
+use uv_errors::MessageWithHint;
 use uv_python_discovery::PythonDownloadReporter;
 
 use anyhow::{Result, bail};
@@ -276,11 +277,10 @@ pub async fn install(
         }
         // Ex) `python`
         ToolRequest::Python { .. } => {
-            bail!(
-                "Cannot install Python with `{}`. Did you mean to use `{}`?",
-                "uv tool install".cyan(),
-                "uv python install".cyan(),
-            );
+            bail!(MessageWithHint::new(
+                format!("Cannot install Python with `{}`", "uv tool install".cyan()),
+                format!("Did you mean to use `{}`?", "uv python install".cyan()),
+            ));
         }
     };
 

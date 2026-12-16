@@ -25,7 +25,7 @@ use uv_distribution_types::{
     DependencyMetadata, HashOutput, IndexLocations, InstalledDist, Name,
     NameRequirementSpecification, Requirement, RequiresPython, Resolution, UnresolvedRequirement,
 };
-use uv_errors::{ErrorWithHints, Hint, Hinted, Hints};
+use uv_errors::{ErrorWithHints, Hint, Hinted, Hints, MessageWithHint};
 #[cfg(unix)]
 use uv_fs::replace_symlink;
 use uv_fs::{CWD, Simplified};
@@ -890,13 +890,16 @@ pub(super) fn finalize_tool_install(
                 } else {
                     ("s", "exist")
                 };
-                bail!(
-                    "Executable{s} already {exists}: {} (use `--force` to overwrite)",
-                    existing_entrypoints
-                        .iter()
-                        .map(|name| name.bold())
-                        .join(", ")
-                )
+                bail!(MessageWithHint::new(
+                    format!(
+                        "Executable{s} already {exists}: {}",
+                        existing_entrypoints
+                            .iter()
+                            .map(|name| name.bold())
+                            .join(", ")
+                    ),
+                    "Use `--force` to overwrite existing executables",
+                ))
             }
         }
 

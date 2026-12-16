@@ -2628,7 +2628,9 @@ fn tool_install_force() {
      + packaging==24.0
      + pathspec==0.12.1
      + platformdirs==4.2.0
-    error: Executable already exists: black (use `--force` to overwrite)
+    error: Executable already exists: black
+
+    hint: Use `--force` to overwrite existing executables
     ");
 
     // We should delete the virtual environment
@@ -2662,7 +2664,9 @@ fn tool_install_force() {
      + packaging==24.0
      + pathspec==0.12.1
      + platformdirs==4.2.0
-    error: Executable already exists: black (use `--force` to overwrite)
+    error: Executable already exists: black
+
+    hint: Use `--force` to overwrite existing executables
     ");
 
     // We should not create a virtual environment
@@ -2697,7 +2701,9 @@ fn tool_install_force() {
      + packaging==24.0
      + pathspec==0.12.1
      + platformdirs==4.2.0
-    error: Executables already exist: black, blackd (use `--force` to overwrite)
+    error: Executables already exist: black, blackd
+
+    hint: Use `--force` to overwrite existing executables
     ");
 
     // Install `black` with `--force`
@@ -5185,7 +5191,9 @@ fn tool_install_python() {
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Cannot install Python with `uv tool install`. Did you mean to use `uv python install`?
+    error: Cannot install Python with `uv tool install`
+
+    hint: Did you mean to use `uv python install`?
     ");
 
     // Install `python@<version>`
@@ -5194,7 +5202,9 @@ fn tool_install_python() {
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: Cannot install Python with `uv tool install`. Did you mean to use `uv python install`?
+    error: Cannot install Python with `uv tool install`
+
+    hint: Did you mean to use `uv python install`?
     ");
 }
 
