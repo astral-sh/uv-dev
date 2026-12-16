@@ -23,6 +23,20 @@ use uv_normalize::PackageName;
 use uv_pypi_types::HashDigest;
 use uv_redacted::SafeUrl;
 
+/// A timeout while reading a distribution from the network.
+#[derive(Debug, thiserror::Error)]
+#[error("Failed to download distribution due to network timeout")]
+pub struct DownloadTimeout(pub(crate) Duration);
+
+impl Hinted for DownloadTimeout {
+    fn hints(&self) -> Hints<'_> {
+        Hints::from(format!(
+            "Try increasing `UV_HTTP_TIMEOUT` (current value: {}s)",
+            self.0.as_secs()
+        ))
+    }
+}
+
 /// Returns `true` if a `Content-Type` header value has the given media type, e.g.,
 /// `application/json`.
 ///
@@ -450,6 +464,15 @@ fn range_reader_error(error: &std::io::Error) -> Option<&AsyncHttpRangeReaderErr
 
 impl Hinted for Error {
     fn hints(&self) -> Hints<'_> {
+        // `uv_metadata::Error::Io` is transparent, so the I/O error itself
+        // is absent from the source chain.
+        if let ErrorKind::Metadata(_, uv_metadata::Error::Io(err)) = self.kind()
+            && let Some(timeout) = err
+                .get_ref()
+                .and_then(|error| error.downcast_ref::<DownloadTimeout>())
+        {
+            return timeout.hints();
+        }
         if self.suggests_system_certs() {
             Hints::from(format!(
                 "Consider enabling use of system TLS certificates with the `{}` command-line flag",

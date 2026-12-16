@@ -163,22 +163,6 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
         }
     }
 
-    /// Handle a specific `reqwest` error, and convert it to [`io::Error`].
-    fn handle_response_errors(&self, err: reqwest::Error) -> io::Error {
-        if err.is_timeout() {
-            // Assumption: The connect timeout with the 10s default is not the culprit.
-            io::Error::new(
-                io::ErrorKind::TimedOut,
-                format!(
-                    "Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: {}s).",
-                    self.client.unmanaged.read_timeout().as_secs()
-                ),
-            )
-        } else {
-            io::Error::other(err)
-        }
-    }
-
     /// Acquire an advisory lock for a wheel cache entry.
     ///
     /// A remote wheel's content hash is not always available until after the download, so
@@ -901,7 +885,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
 
                 let reader = response
                     .bytes_stream()
-                    .map_err(|err| self.handle_response_errors(err))
+                    .map_err(|err| self.client.unmanaged.handle_response_errors(err))
                     .into_async_read();
 
                 // Create a hasher for each hash algorithm.
@@ -1254,7 +1238,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
 
             let reader = response
                 .bytes_stream()
-                .map_err(|err| self.handle_response_errors(err))
+                .map_err(|err| self.client.unmanaged.handle_response_errors(err))
                 .into_async_read();
             let mut hasher = uv_extract::hash::HashReader::new(reader.compat(), &mut hashers);
 
