@@ -17,8 +17,9 @@ use uv_static::{
 use crate::SelfUpdateArgs;
 use crate::options::{self, ArgumentError};
 use crate::{
-    HashCheckingArgs, IndexArgs, Maybe, PublishArgs, TopLevelArgs, parse_default_index,
-    parse_extra_index_url, parse_find_links, parse_index_url, parse_indices, parse_insecure_host,
+    Cli, Commands, HashCheckingArgs, IndexArgs, Maybe, PublishArgs, TopLevelArgs,
+    parse_default_index, parse_extra_index_url, parse_find_links, parse_index_url, parse_indices,
+    parse_insecure_host,
 };
 
 type Result<T, E = InvalidEnvironmentVariable> = std::result::Result<T, E>;
@@ -191,9 +192,23 @@ pub(crate) fn targets(cli: Vec<String>) -> Result<Vec<String>> {
     }
 }
 
-impl TopLevelArgs {
+impl Cli {
     /// Apply defaults needed before switching directories or looking for configuration files.
     pub fn resolve_environment(&mut self) -> Result<()> {
+        self.top_level.resolve_environment()?;
+
+        // Parsing an index URL makes relative paths absolute. Parse `UV_PUBLISH_CHECK_URL`
+        // alongside `--check-url` so both start from the invocation directory, even with
+        // `--directory`. Changing that base can change which uploads uv skips.
+        if let Commands::Publish(args) = self.command.as_mut() {
+            args.check_url = value(args.check_url.take(), EnvVars::UV_PUBLISH_CHECK_URL)?;
+        }
+        Ok(())
+    }
+}
+
+impl TopLevelArgs {
+    fn resolve_environment(&mut self) -> Result<()> {
         self.no_config |=
             parse_boolish_environment_variable(EnvVars::UV_NO_CONFIG)?.unwrap_or_default();
         self.config_file = self
@@ -281,7 +296,6 @@ impl PublishArgs {
         self.password = value(self.password, EnvVars::UV_PUBLISH_PASSWORD)?;
         self.index = value(self.index, EnvVars::UV_PUBLISH_INDEX)?;
         self.publish_url = value(self.publish_url, EnvVars::UV_PUBLISH_URL)?;
-        self.check_url = value(self.check_url, EnvVars::UV_PUBLISH_CHECK_URL)?;
         // Different credential types and upload destinations are mutually exclusive across
         // all sources. Silently dropping one could send credentials to an unintended host.
         if self.token.is_some() && (self.username.is_some() || self.password.is_some()) {
