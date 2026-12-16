@@ -352,6 +352,85 @@ fn install_wheel_cache_incompatible_with_older_uv() -> Result<()> {
     Ok(())
 }
 
+/// A symlink at the destination is replaced when the payload is installed.
+#[cfg(unix)]
+#[test]
+fn data_script_replaces_symlink_to_entrypoint() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let scripts = venv_bin_path(&context.venv);
+    symlink("tool", scripts.join("helper"))?;
+    symlink("tool", scripts.join("other"))?;
+    let (filename, wheel) = WheelBuilder::new(&"payload".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["tool".to_string()])
+        .files(&[
+            (
+                "payload-1.0.0.data/scripts/helper",
+                "#!python\nprint('helper')\n",
+            ),
+            ("payload-1.0.0.data/data/bin/other", "other"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + payload==1.0.0 (from file://[TEMP_DIR]/payload-1.0.0-py3-none-any.whl)
+    ");
+
+    uv_snapshot!(Command::new(scripts.join("tool")), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from payload!
+    ");
+    uv_snapshot!(Command::new(scripts.join("helper")), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    helper
+    ");
+    assert_eq!(fs::read_to_string(scripts.join("other"))?, "other");
+    let record = fs::read_to_string(
+        context
+            .site_packages()
+            .join("payload-1.0.0.dist-info/RECORD"),
+    )?;
+    assert!(record.contains("/helper,"));
+    assert!(record.contains("/other,"));
+    Ok(())
+}
+
+/// HFS+ returns decomposed filenames even when the wheel and its `RECORD` use composed names.
+#[cfg(target_os = "macos")]
+#[test]
+fn data_script_skipped_on_hfs() -> Result<()> {
+    let Some(context) = uv_test::test_context!("3.12").with_working_dir_on_nocow_fs()? else {
+        return Ok(());
+    };
+    context.venv().assert().success();
+    let (filename, wheel) = WheelBuilder::new(&"payload".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["cafe\u{301}".to_string()])
+        .files(&[("payload-1.0.0.data/scripts/café", "shadow")])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    context.pip_install().arg(&filename).assert().success();
+    uv_snapshot!(Command::new(venv_bin_path(&context.venv).join("café")), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from payload!
+    ");
+    let record = fs::read_to_string(
+        context
+            .site_packages()
+            .join("payload-1.0.0.dist-info/RECORD"),
+    )?;
+    assert!(!record.contains(".data/"));
+    Ok(())
+}
+
 #[test]
 fn data_script_omits_skipped_paths_from_record() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -1235,6 +1314,12 @@ fn install_macos_canonical_entrypoint_over_data_script() -> Result<()> {
     ----- stdout -----
     canonical_script
     ");
+    let record = fs::read_to_string(
+        context
+            .site_packages()
+            .join("canonical_script-1.0.0.dist-info/RECORD"),
+    )?;
+    assert!(!record.contains(".data/"));
     for entry in fs::read_dir(venv_bin_path(&context.venv))? {
         assert!(
             !entry?
@@ -17610,12 +17695,16 @@ fn reserved_script_name() -> Result<()> {
     ----- stderr -----
     Resolved 1 package in [TIME]
     Prepared 1 package in [TIME]
-    Uninstalled 1 package in [TIME]
     error: Failed to install: project-0.1.0-py3-none-any.whl (project==0.1.0 (from file://[TEMP_DIR]/))
       cause: Scripts must not use the reserved name `python`, got: `python`
     "
     );
 
+    assert!(
+        venv_bin_path(&context.venv)
+            .join(format!("activate.bash{}", std::env::consts::EXE_SUFFIX))
+            .is_file()
+    );
     Ok(())
 }
 
