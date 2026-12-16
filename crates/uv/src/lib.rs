@@ -13,7 +13,7 @@ use std::sync::atomic::Ordering;
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::error::{ContextKind, ContextValue};
-use clap::{CommandFactory, Error, Parser};
+use clap::{CommandFactory, Error};
 use futures::FutureExt;
 use owo_colors::OwoColorize;
 use tokio::task::spawn_blocking;
@@ -131,7 +131,8 @@ impl uv_errors::Hinted for ExternallyInstalledError {
 
 #[instrument(skip_all)]
 #[doc(hidden)]
-pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Result<ExitStatus> {
+pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> Result<ExitStatus> {
+    cli.top_level.resolve_environment()?;
     let config_discovery = ConfigDiscovery::from_args(cli.top_level.no_config);
 
     // Configure color before resolving settings so argument errors retain their styling.
@@ -173,7 +174,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
         None
     };
 
-    // Load environment variables not handled by Clap.
+    // Load settings after switching to the requested working directory.
     let mut environment = EnvironmentOptions::new()?;
 
     // Resolve preview flags before config discovery for decisions that affect the discovery root.
@@ -305,10 +306,12 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
     //    starting from the current directory.
 
     // Pass the (possibly non-existent) cache dir path to the initial workspace discovery.
-    let discovery_cache = Cache::from_settings(
-        cli.top_level.cache_args.no_cache,
-        cli.top_level.cache_args.cache_dir.clone(),
-    )?;
+    let (no_cache, cache_dir) = cli
+        .top_level
+        .cache_args
+        .resolve_environment()
+        .map_err(ArgumentError::from)?;
+    let discovery_cache = Cache::from_settings(no_cache.unwrap_or_default(), cache_dir.clone())?;
     let workspace_cache = WorkspaceCache::default();
     let filesystem = if let Some(config_file) = cli.top_level.config_file.as_ref() {
         if config_file
@@ -556,8 +559,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
     }
 
     // Resolve the cache settings.
-    let cache_settings =
-        CacheSettings::resolve(*cli.top_level.cache_args, filesystem.as_ref(), &environment);
+    let cache_settings = CacheSettings::resolve(no_cache, cache_dir, filesystem.as_ref());
 
     if global_initialization.needs_initialization() {
         // Set and finalize the global preview configuration.
@@ -1394,12 +1396,6 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 );
             }
 
-            if args.system {
-                warn_user_once!(
-                    "The `--system` flag has no effect, `uv venv` always ignores virtual environments when finding a Python interpreter; did you mean `--no-managed-python`?"
-                );
-            }
-
             // Resolve the settings from the command-line arguments and workspace configuration.
             let args = settings::VenvSettings::resolve(args, filesystem, environment)?;
             show_settings!(args);
@@ -1494,13 +1490,13 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
         }
         #[cfg(feature = "self-update")]
         Commands::Self_(SelfNamespace {
-            command:
-                SelfCommand::Update(SelfUpdateArgs {
-                    target_version,
-                    token,
-                    dry_run,
-                }),
+            command: SelfCommand::Update(args),
         }) => {
+            let SelfUpdateArgs {
+                target_version,
+                token,
+                dry_run,
+            } = args.with_environment()?;
             commands::self_update(
                 target_version,
                 token,
@@ -1968,7 +1964,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
             command: PythonCommand::Uninstall(args),
         }) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::PythonUninstallSettings::resolve(args, filesystem);
+            let args = settings::PythonUninstallSettings::resolve(args, filesystem)?;
             show_settings!(args);
 
             commands::python_uninstall(args.install_dir, args.targets, args.all, printer).await
@@ -2906,7 +2902,7 @@ async fn run_project(
         }
         ProjectCommand::Format(args) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::FormatSettings::resolve(args, filesystem, environment);
+            let args = settings::FormatSettings::resolve(args, filesystem, environment)?;
             show_settings!(args);
 
             // Initialize the cache.
@@ -3116,7 +3112,7 @@ where
 
     // `std::env::args` is not `Send` so we parse before passing to our runtime
     // https://github.com/rust-lang/rust/pull/48005
-    let cli = match Cli::try_parse_from(args) {
+    let cli = match Cli::parse_args(args) {
         Ok(cli) => cli,
         Err(mut err) => {
             suggest_subcommand(&mut err);

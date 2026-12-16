@@ -1,6 +1,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
-use uv_static::EnvVars;
+use uv_static::{
+    EnvVars, InvalidEnvironmentVariable, parse_boolish_environment_variable, path_from_env,
+};
 
 use crate::Cache;
 use clap::{Parser, ValueHint};
@@ -19,7 +21,7 @@ pub struct CacheArgs {
         env = EnvVars::UV_NO_CACHE,
         value_parser = clap::builder::BoolishValueParser::new(),
     )]
-    pub no_cache: bool,
+    no_cache: bool,
 
     /// Path to the cache directory.
     ///
@@ -28,7 +30,21 @@ pub struct CacheArgs {
     ///
     /// To view the location of the cache directory, run `uv cache dir`.
     #[arg(global = true, long, env = EnvVars::UV_CACHE_DIR, value_hint = ValueHint::DirPath)]
-    pub cache_dir: Option<PathBuf>,
+    cache_dir: Option<PathBuf>,
+}
+
+impl CacheArgs {
+    /// Resolve cache settings from the command line and environment.
+    pub fn resolve_environment(
+        self,
+    ) -> Result<(Option<bool>, Option<PathBuf>), InvalidEnvironmentVariable> {
+        let no_cache = self
+            .no_cache
+            .then_some(true)
+            .or(parse_boolish_environment_variable(EnvVars::UV_NO_CACHE)?);
+        let cache_dir = self.cache_dir.or(path_from_env(EnvVars::UV_CACHE_DIR)?);
+        Ok((no_cache, cache_dir))
+    }
 }
 
 impl Cache {
@@ -82,7 +98,10 @@ impl TryFrom<CacheArgs> for Cache {
     type Error = io::Error;
 
     fn try_from(value: CacheArgs) -> Result<Self, Self::Error> {
-        Self::from_settings(value.no_cache, value.cache_dir)
+        let (no_cache, cache_dir) = value
+            .resolve_environment()
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
+        Self::from_settings(no_cache.unwrap_or_default(), cache_dir)
     }
 }
 

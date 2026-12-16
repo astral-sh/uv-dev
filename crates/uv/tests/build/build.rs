@@ -3446,7 +3446,7 @@ fn build_list_files_errors() -> Result<()> {
     ----- stderr -----
     error: the argument '--list' cannot be used with '--force-pep517'
 
-    Usage: uv build --cache-dir [CACHE_DIR] --out-dir <OUT_DIR> --exclude-newer <EXCLUDE_NEWER> <SRC>
+    Usage: uv build --cache-dir [CACHE_DIR] --out-dir <OUT_DIR> <SRC>
 
     For more information, try '--help'.
     ");

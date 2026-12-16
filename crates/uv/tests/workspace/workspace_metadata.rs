@@ -1225,7 +1225,7 @@ fn workspace_metadata_exact_requires_sync() {
     error: the following required arguments were not provided:
       --sync
 
-    Usage: uv workspace metadata --sync --cache-dir [CACHE_DIR] --exact --exclude-newer <EXCLUDE_NEWER>
+    Usage: uv workspace metadata --sync --cache-dir [CACHE_DIR] --exact
 
     For more information, try '--help'.
     ");

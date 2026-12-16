@@ -7,7 +7,7 @@ use anyhow::{Result, anyhow};
 use clap::builder::styling::{AnsiColor, Effects, Style};
 use clap::builder::{PossibleValue, Styles, TypedValueParser};
 use clap::error::ErrorKind;
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use clap::{ValueEnum, ValueHint};
 
 use uv_audit::VulnerabilityServiceFormat;
@@ -39,6 +39,7 @@ use uv_warnings::warn_user_once;
 
 pub mod comma;
 pub mod compat;
+mod environment;
 pub mod options;
 pub mod settings;
 pub mod version;
@@ -87,6 +88,42 @@ pub struct Cli {
 
     #[command(flatten)]
     pub top_level: TopLevelArgs,
+}
+
+impl Cli {
+    /// Parse command-line arguments before uv applies environment defaults.
+    pub fn parse_args(
+        args: impl IntoIterator<Item = impl Into<OsString>>,
+    ) -> Result<Self, clap::Error> {
+        fn without_env(command: clap::Command) -> clap::Command {
+            command
+                .mut_args(|arg| arg.env(None))
+                .mut_subcommands(without_env)
+        }
+
+        let args = args.into_iter().map(Into::into).collect::<Vec<_>>();
+        let mut command = without_env(Self::command());
+        match command.try_get_matches_from_mut(&args) {
+            Ok(mut matches) => {
+                Self::from_arg_matches_mut(&mut matches).map_err(|err| err.format(&mut command))
+            }
+            // Let Clap render help with the original bindings. Inspecting the raw arguments
+            // for `--help` would also match arguments passed through to a child process.
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    ErrorKind::DisplayHelp | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+                ) =>
+            {
+                Err(Self::command()
+                    .try_get_matches_from(args)
+                    .err()
+                    .filter(|help| help.kind() == err.kind())
+                    .unwrap_or(err))
+            }
+            Err(err) => Err(err),
+        }
+    }
 }
 
 #[derive(Parser)]
@@ -1082,10 +1119,6 @@ impl<T> Maybe<T> {
             Self::Some(value) => Some(value),
             Self::None => None,
         }
-    }
-
-    fn is_some(&self) -> bool {
-        matches!(self, Self::Some(_))
     }
 }
 
@@ -6414,9 +6447,8 @@ pub struct IndexArgs {
     /// Relative paths can be disambiguated from index names with `./` or `../` on Unix or `.\\`,
     /// `..\\`, `./` or `../` on Windows.
     //
-    // The nested Vec structure (`Vec<Vec<Maybe<IndexArg>>>`) is required for clap's
-    // value parsing mechanism, which processes one value at a time, in order to handle
-    // `UV_INDEX` the same way pip handles `PIP_EXTRA_INDEX_URL`.
+    // Each occurrence of `--index` can contain multiple space-separated indexes, just like
+    // `UV_INDEX`. Clap collects one vector per occurrence.
     #[arg(
         long,
         env = EnvVars::UV_INDEX,
@@ -7671,7 +7703,7 @@ pub enum BuildBackendCommand {
 
 #[cfg(test)]
 mod tests {
-    use clap::{CommandFactory, Parser};
+    use clap::CommandFactory;
     use test_case::test_case;
 
     use super::{AuthCommand, Cli, Commands};
@@ -7695,7 +7727,7 @@ mod tests {
 
     #[test]
     fn auth_login_logout_still_accept_keyring_provider() {
-        let login = Cli::try_parse_from([
+        let login = Cli::parse_args([
             "uv",
             "auth",
             "login",
@@ -7715,7 +7747,7 @@ mod tests {
                 if matches!(auth.command, AuthCommand::Login(ref login) if login.keyring_provider.is_some())
         ));
 
-        let logout = Cli::try_parse_from([
+        let logout = Cli::parse_args([
             "uv",
             "auth",
             "logout",
