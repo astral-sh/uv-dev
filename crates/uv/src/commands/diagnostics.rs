@@ -87,6 +87,7 @@ pub(crate) fn hints_for_error(err: &anyhow::Error) -> Hints<'static> {
         collect_hint::<BuildError>(cause, &mut hints);
         collect_hint::<uv_build_backend::Error>(cause, &mut hints);
         collect_hint::<uv_build_frontend::Error>(cause, &mut hints);
+        collect_hint::<uv_types::AnyErrorBuild>(cause, &mut hints);
         collect_hint::<uv_python_discovery::Error>(cause, &mut hints);
         collect_hint::<uv_installer::IncompatibleWheelError>(cause, &mut hints);
         collect_hint::<uv_installer::PlanError>(cause, &mut hints);

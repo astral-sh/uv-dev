@@ -1353,6 +1353,17 @@ async fn index_wheel_metadata_read_timeout() {
 }
 
 #[cfg(feature = "test-python")]
+fn direct_build_requirement(server: &str) -> String {
+    formatdoc! {
+        r#"
+        [build-system]
+        requires = ["build-tag @ {server}/build_tag-1.0.0-1-py2.py3-none-any.whl"]
+        build-backend = "backend"
+        "#,
+    }
+}
+
+#[cfg(feature = "test-python")]
 #[tokio::test]
 async fn direct_build_requirement_metadata_timeout() -> Result<()> {
     let context = uv_test::test_context!("3.12").with_fast_http_retry();
@@ -1360,13 +1371,7 @@ async fn direct_build_requirement_metadata_timeout() -> Result<()> {
     context
         .temp_dir
         .child("pyproject.toml")
-        .write_str(&formatdoc! {
-            r#"
-        [build-system]
-        requires = ["build-tag @ {server}/build_tag-1.0.0-1-py2.py3-none-any.whl"]
-        build-backend = "backend"
-        "#,
-        })?;
+        .write_str(&direct_build_requirement(&server))?;
 
     uv_snapshot!(context.filters(), context.build()
         .arg("--wheel")
@@ -1376,6 +1381,33 @@ async fn direct_build_requirement_metadata_timeout() -> Result<()> {
     Building wheel...
     error: Failed to build `[TEMP_DIR]/`
       cause: Failed to resolve requirements from `build-system.requires`
+      cause: Failed to download `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`
+      cause: Failed to read metadata: http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl
+      cause: Failed to download distribution due to network timeout
+
+    hint: Try increasing `UV_HTTP_TIMEOUT` (current value: [TIME])
+    ");
+
+    Ok(())
+}
+
+/// Without a project name, install has to build metadata to identify the requirement.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn unnamed_requirement_metadata_timeout() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_fast_http_retry();
+    let (server, _guard) = stalled_metadata_server(&context);
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&direct_build_requirement(&server))?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg(".")
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to resolve requirements from `build-system.requires`
       cause: Failed to download `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`
       cause: Failed to read metadata: http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl
       cause: Failed to download distribution due to network timeout
@@ -1399,13 +1431,7 @@ async fn nested_build_requirement_metadata_timeout() -> Result<()> {
         "#,
     })?;
     let nested = context.temp_dir.child("nested-1.0/pyproject.toml");
-    nested.write_str(&formatdoc! {
-        r#"
-        [build-system]
-        requires = ["build-tag @ {server}/build_tag-1.0.0-1-py2.py3-none-any.whl"]
-        build-backend = "backend"
-        "#,
-    })?;
+    nested.write_str(&direct_build_requirement(&server))?;
     context
         .python_command()
         .args(["-m", "tarfile", "-c", "nested-1.0.tar.gz", "nested-1.0"])
