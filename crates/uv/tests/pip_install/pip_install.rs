@@ -12796,6 +12796,53 @@ fn resolve_derivation_chain() -> Result<()> {
     Ok(())
 }
 
+/// A wheel can include installer metadata with hashes that no longer match after installation.
+#[test]
+fn install_with_bundled_installer_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_filter((
+        r"(foo-0\.1\.0\.dist-info/(?:direct_url|uv_cache)\.json),sha256=.*",
+        r"$1,sha256=[SHA256],[SIZE]",
+    ));
+    let (filename, wheel) = WheelBuilder::new(&"foo".parse()?, &"0.1.0".parse()?)
+        .files(&[
+            ("foo-0.1.0.dist-info/INSTALLER", "other"),
+            ("foo-0.1.0.dist-info/REQUESTED", "# bundled"),
+            (
+                "foo-0.1.0.dist-info/direct_url.json",
+                r#"{"url":"https://example.org/foo.whl","archive_info":{}}"#,
+            ),
+            ("foo-0.1.0.dist-info/uv_cache.json", "{}"),
+            ("foo-0.1.0.dist-info/uv_build.json", "{}"),
+            ("foo/INSTALLER", "keep"),
+        ])
+        .build();
+    context.temp_dir.child(&filename).write_binary(&wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + foo==0.1.0 (from file://[TEMP_DIR]/foo-0.1.0-py3-none-any.whl)
+    ");
+
+    let record = context.read(context.site_packages().join("foo-0.1.0.dist-info/RECORD"));
+    assert_snapshot!(apply_filters(record, context.filters()), @"
+    foo-0.1.0.dist-info/INSTALLER,sha256=5hhM4Q4mYTT9z6QB6PGpUAW81PGNFrYrdXMj4oM_6ak,2
+    foo-0.1.0.dist-info/METADATA,sha256=Q4V_biBkmYoF3yJrYOW-i2ZiY85Y5gokSH_5Ptj6cLo,47
+    foo-0.1.0.dist-info/RECORD,,
+    foo-0.1.0.dist-info/REQUESTED,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0
+    foo-0.1.0.dist-info/WHEEL,sha256=ujr00BDMtYYidJ71ulklWmNFpiGqy5NyjK1fX-JwFO4,78
+    foo-0.1.0.dist-info/direct_url.json,sha256=[SHA256],[SIZE]
+    foo-0.1.0.dist-info/uv_build.json,sha256=RBNvo1WzZ4oRRq0W9-hknpT7T8If536DEMBg9hyq_4o,2
+    foo-0.1.0.dist-info/uv_cache.json,sha256=[SHA256],[SIZE]
+    foo/INSTALLER,sha256=bKfqL-78iOy17WNW7ZY_R9yRN_glJv3SXWGOpibQgD8,4
+    foo/__init__.py,sha256=kUR5RAFc7HCeiqdlX36dZOHkUI5wI6V_43RpEcD8b-0,22
+    ");
+    Ok(())
+}
+
 /// An inactive requirement on `idna` leaves it transitive, even though `anyio` installs it.
 #[test]
 fn requested_metadata() {

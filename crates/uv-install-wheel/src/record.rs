@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -99,6 +100,27 @@ pub fn read_record_into_iter(
 
 pub fn read_record(record: impl Read) -> Result<Vec<RecordEntry>, Error> {
     read_record_into_iter(record).collect()
+}
+
+/// Remove entries for the files being replaced or deleted in this `.dist-info` directory.
+pub(crate) fn remove_dist_info_entries(
+    record: &mut Vec<RecordEntry>,
+    site_packages: &Path,
+    dist_info: &Path,
+    should_remove: impl Fn(&OsStr) -> bool,
+) {
+    record.retain(|entry| {
+        let path = Path::new(&entry.path);
+        if !path.file_name().is_some_and(&should_remove) {
+            return true;
+        }
+        let Some(parent) = path.parent() else {
+            return true;
+        };
+        // Let the filesystem resolve symlinks before `..`. Compare the parent directories
+        // because unrelated files with the same name can be hardlinked.
+        uv_fs::is_same_file_allow_missing(&site_packages.join(parent), dist_info) != Some(true)
+    });
 }
 
 pub(crate) fn write_record(
