@@ -300,7 +300,7 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
             } else {
                 // Run the PEP 517 build process to extract metadata from the source distribution.
                 let hashes = ArchiveHashOptions {
-                    expected: hasher.expected_for_url(source.url()),
+                    expected: hasher.expected_for_url(&requirement.url.parsed_url),
                     output: hasher.output(),
                 };
                 let source = BuildableSource::Url(source);
