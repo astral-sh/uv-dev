@@ -93,7 +93,8 @@ fn tool_upgrade_all_ignores_invalid_tool_name() -> Result<()> {
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: Ignoring tool directory `tools/tool backup` with an invalid package name; move it outside the tool directory, or remove it if no longer needed
+    warning: Ignoring tool directory `tools/tool backup` with an invalid package name
+      hint: Move it outside the tool directory, or remove it if no longer needed
     Nothing to upgrade
     ");
 
@@ -850,7 +851,8 @@ fn tool_upgrade_all() -> Result<()> {
         .env(EnvVars::PATH, bin_dir.as_os_str()), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: Ignoring tool directory `tools/tool backup` with an invalid package name; move it outside the tool directory, or remove it if no longer needed
+    warning: Ignoring tool directory `tools/tool backup` with an invalid package name
+      hint: Move it outside the tool directory, or remove it if no longer needed
     Updated babel v2.6.0 -> v2.14.0
      - babel==2.6.0
      + babel==2.14.0
