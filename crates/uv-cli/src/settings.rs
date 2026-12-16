@@ -622,6 +622,23 @@ impl From<FrozenSource> for Flag {
     }
 }
 
+fn resolve_dev_mode(
+    dev: bool,
+    no_dev: bool,
+    only_dev: bool,
+    environment: &EnvironmentOptions,
+) -> Result<Option<DevMode>> {
+    if let Some(mode) = DevMode::from_args(dev, no_dev, only_dev) {
+        return Ok(Some(mode));
+    }
+
+    Ok(DevMode::from_args(
+        environment.dev.is_enabled()?,
+        environment.no_dev.is_enabled()?,
+        false,
+    ))
+}
+
 fn resolve_project_lock_flags(
     locked: (bool, bool),
     (frozen, no_frozen): (bool, bool),
@@ -793,14 +810,7 @@ impl RunSettings {
             resolve_project_lock_flags((locked, no_locked), (frozen, no_frozen), environment)?;
         let no_sync = resolve_flag(no_sync, "no-sync", &environment.no_sync)?;
 
-        let (dev, no_dev) = resolve_flag_pair(
-            dev,
-            no_dev,
-            "dev",
-            "no-dev",
-            Some(&environment.dev),
-            Some(&environment.no_dev),
-        )?;
+        let dev_mode = resolve_dev_mode(dev, no_dev, only_dev, environment)?;
 
         let (editable, no_editable) = resolve_flag_pair(
             editable,
@@ -829,7 +839,7 @@ impl RunSettings {
                 flag(all_extras, no_all_extras, "all-extras")?.unwrap_or_default(),
             ),
             groups: DependencyGroups::from_args(
-                DevMode::from_args(dev.into(), no_dev.into(), only_dev),
+                dev_mode,
                 group,
                 environment.no_group.resolve_list(no_group)?,
                 no_default_groups,
@@ -1859,14 +1869,7 @@ impl SyncSettings {
         let (locked, frozen) =
             resolve_project_lock_flags((locked, no_locked), (frozen, no_frozen), environment)?;
 
-        let (dev, no_dev) = resolve_flag_pair(
-            dev,
-            no_dev,
-            "dev",
-            "no-dev",
-            Some(&environment.dev),
-            Some(&environment.no_dev),
-        )?;
+        let dev_mode = resolve_dev_mode(dev, no_dev, only_dev, environment)?;
         let (editable, no_editable) = resolve_flag_pair(
             editable,
             no_editable,
@@ -1933,7 +1936,7 @@ impl SyncSettings {
                 flag(all_extras, no_all_extras, "all-extras")?.unwrap_or_default(),
             ),
             groups: DependencyGroups::from_args(
-                DevMode::from_args(dev.into(), no_dev.into(), only_dev),
+                dev_mode,
                 group,
                 environment.no_group.resolve_list(no_group)?,
                 no_default_groups,
@@ -2688,18 +2691,11 @@ impl TreeSettings {
         let (locked, frozen) =
             resolve_project_lock_flags((locked, no_locked), (frozen, no_frozen), environment)?;
 
-        let (dev, no_dev) = resolve_flag_pair(
-            dev,
-            no_dev,
-            "dev",
-            "no-dev",
-            Some(&environment.dev),
-            Some(&environment.no_dev),
-        )?;
+        let dev_mode = resolve_dev_mode(dev, no_dev, only_dev, environment)?;
 
         Ok(Self {
             groups: DependencyGroups::from_args(
-                DevMode::from_args(dev.into(), no_dev.into(), only_dev),
+                dev_mode,
                 group,
                 environment.no_group.resolve_list(no_group)?,
                 no_default_groups,
@@ -2831,14 +2827,7 @@ impl ExportSettings {
         let (locked, frozen) =
             resolve_project_lock_flags((locked, no_locked), (frozen_cli, no_frozen), environment)?;
 
-        let (dev, no_dev) = resolve_flag_pair(
-            dev,
-            no_dev,
-            "dev",
-            "no-dev",
-            Some(&environment.dev),
-            Some(&environment.no_dev),
-        )?;
+        let dev_mode = resolve_dev_mode(dev, no_dev, only_dev, environment)?;
         let (editable, no_editable) = resolve_flag_pair(
             editable,
             no_editable,
@@ -2863,7 +2852,7 @@ impl ExportSettings {
                 flag(all_extras, no_all_extras, "all-extras")?.unwrap_or_default(),
             ),
             groups: DependencyGroups::from_args(
-                DevMode::from_args(dev.into(), no_dev.into(), only_dev),
+                dev_mode,
                 group,
                 environment.no_group.resolve_list(no_group)?,
                 no_default_groups,
@@ -3052,14 +3041,7 @@ impl CheckSettings {
             check_conflicts(no_install_project, Flag::from_cli("no-project"))?;
         }
 
-        let (dev, no_dev) = resolve_flag_pair(
-            dev,
-            no_dev,
-            "dev",
-            "no-dev",
-            Some(&environment.dev),
-            Some(&environment.no_dev),
-        )?;
+        let dev_mode = resolve_dev_mode(dev, no_dev, only_dev, &environment)?;
         let malware_settings = MalwareCheckSettings::resolve(filesystem.as_ref(), &environment)?;
         let settings =
             resolve_resolver_installer_settings(installer, build, filesystem, &environment)?;
@@ -3077,7 +3059,7 @@ impl CheckSettings {
                 flag(all_extras, no_all_extras, "all-extras")?.unwrap_or_default(),
             ),
             groups: DependencyGroups::from_args(
-                DevMode::from_args(dev.into(), no_dev.into(), only_dev),
+                dev_mode,
                 group,
                 environment.no_group.resolve_list(no_group)?,
                 no_default_groups,
@@ -3168,7 +3150,7 @@ impl AuditSettings {
             .and_then(|fs| fs.audit.clone())
             .unwrap_or_default();
 
-        let no_dev = no_dev || environment.no_dev.is_enabled()?;
+        let no_dev = no_dev || (!only_dev && environment.no_dev.is_enabled()?);
 
         // Resolve flags from CLI and environment variables.
         let (locked, frozen) =
