@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fmt::Display;
+use std::fs::FileType;
 use std::io;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
@@ -18,7 +20,10 @@ use sha2::{Digest, Sha256};
 use tracing::{debug, instrument, trace, warn};
 use walkdir::WalkDir;
 
-use uv_fs::{PortablePath, Simplified, normalize_path_under, persist_with_retry_sync, relative_to};
+use uv_fs::{
+    PortablePath, Simplified, is_same_file_allow_missing, normalize_path, normalize_path_under,
+    persist_with_retry_sync, relative_to,
+};
 use uv_normalize::PackageName;
 use uv_pypi_types::DirectUrl;
 use uv_shell::escape_posix_for_single_quotes;
@@ -232,9 +237,9 @@ impl<'wheel> ValidatedWheel<'wheel> {
         dist_info_prefix: &str,
     ) -> Result<Self, Error> {
         let data_dir = wheel.join(format!("{dist_info_prefix}.data"));
-        for (source, destination) in [
-            (data_dir.join("scripts"), &layout.scheme.scripts),
-            (data_dir.join("data"), &layout.scheme.data),
+        for (source, destination, scripts) in [
+            (data_dir.join("scripts"), &layout.scheme.scripts, true),
+            (data_dir.join("data"), &layout.scheme.data, false),
         ] {
             if !source.is_dir() {
                 continue;
@@ -242,6 +247,9 @@ impl<'wheel> ValidatedWheel<'wheel> {
 
             for entry in WalkDir::new(&source).min_depth(1) {
                 let entry = entry?;
+                if scripts {
+                    validate_script_file(wheel, entry.path(), entry.file_type())?;
+                }
                 if entry.file_type().is_dir() {
                     continue;
                 }
@@ -365,16 +373,14 @@ pub(crate) fn write_script_entrypoints(
     layout: &Layout,
     relocatable: bool,
     site_packages: &Path,
-    entrypoints: &[Script],
+    entrypoints: &PreparedEntryPoints<'_>,
     record: &mut Vec<RecordEntry>,
-    is_gui: bool,
 ) -> Result<(), Error> {
-    for script in entrypoints {
-        let script = ValidatedScript::try_from_script(script, layout)?;
+    for (script, is_gui) in &entrypoints.scripts {
         let entrypoint_relative = script.relative_to_site_package(site_packages)?;
 
         // Generate the launcher script.
-        let launcher_executable = get_script_executable(&layout.sys_executable, is_gui);
+        let launcher_executable = get_script_executable(&layout.sys_executable, *is_gui);
         let launcher_executable =
             get_relocatable_executable(launcher_executable, layout, relocatable)?;
         let launcher_python_script = get_script_launcher(
@@ -387,7 +393,7 @@ pub(crate) fn write_script_entrypoints(
             write_file_recorded(
                 site_packages,
                 &entrypoint_relative,
-                &windows_script_launcher(&launcher_python_script, is_gui, &launcher_executable)?,
+                &windows_script_launcher(&launcher_python_script, *is_gui, &launcher_executable)?,
                 record,
             )?;
         } else {
@@ -413,6 +419,89 @@ pub(crate) fn write_script_entrypoints(
         }
     }
     Ok(())
+}
+
+/// Entry points with the paths of the launchers generated for this wheel.
+pub(crate) struct PreparedEntryPoints<'script> {
+    scripts: Vec<(ValidatedScript<'script>, bool)>,
+    scripts_root: PathBuf,
+}
+
+impl<'script> PreparedEntryPoints<'script> {
+    pub(crate) fn new(
+        layout: &Layout,
+        console_scripts: &'script [Script],
+        gui_scripts: &'script [Script],
+    ) -> Result<Self, Error> {
+        let mut scripts = Vec::with_capacity(console_scripts.len() + gui_scripts.len());
+        for (script, is_gui) in console_scripts
+            .iter()
+            .map(|script| (script, false))
+            .chain(gui_scripts.iter().map(|script| (script, true)))
+        {
+            scripts.push((ValidatedScript::try_from_script(script, layout)?, is_gui));
+        }
+        let scripts_root = layout.scheme.scripts.clone();
+        Ok(Self {
+            scripts,
+            scripts_root,
+        })
+    }
+
+    /// Entry points have already been written when the data directories are moved.
+    /// Compare the actual files so the target volume determines which names are aliases.
+    fn owns_file(&self, path: &Path) -> Result<bool, Error> {
+        if self.scripts.is_empty() {
+            return Ok(false);
+        }
+        // Renaming a payload replaces a symlink at the destination, even when the
+        // link points to a launcher. Only follow symlinks in the parent directory.
+        match fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => return Ok(false),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(err) => return Err(err.into()),
+        }
+        Ok(self
+            .scripts
+            .iter()
+            .any(|(script, _)| is_same_file_allow_missing(script.as_path(), path) == Some(true)))
+    }
+
+    fn skips_script(&self, name: &OsStr) -> Result<bool, Error> {
+        if self.owns_file(&self.scripts_root.join(name))? {
+            return Ok(true);
+        }
+        let Some(name) = name.to_str() else {
+            return Ok(false);
+        };
+
+        // pip also skips bundled wrappers for the same entry point. Only the payload
+        // filename has a wrapper suffix. A Unix entry point can literally end in `.exe`.
+        let stem = name
+            .strip_suffix(".exe")
+            .or_else(|| name.strip_suffix("-script.py"))
+            .or_else(|| name.strip_suffix(".pya"))
+            .unwrap_or(name);
+        if self
+            .scripts
+            .iter()
+            .any(|(script, _)| script.inner().name == stem)
+        {
+            return Ok(true);
+        }
+        if cfg!(windows) {
+            self.owns_file(&self.scripts_root.join(format!("{stem}.exe")))
+        } else if stem != name {
+            self.owns_file(&self.scripts_root.join(stem))
+        } else {
+            Ok(false)
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.scripts.is_empty()
+    }
 }
 
 /// A parsed `WHEEL` file.
@@ -493,7 +582,7 @@ pub(crate) enum LibKind {
 fn move_folder_recorded(
     src_dir: &Path,
     dest_dir: &Path,
-    scripts: &Path,
+    entrypoints: &PreparedEntryPoints<'_>,
     site_packages: &Path,
     record: &mut [RecordEntry],
 ) -> Result<(), Error> {
@@ -516,7 +605,10 @@ fn move_folder_recorded(
         if entry.file_type().is_dir() {
             fs::create_dir_all(&target)?;
         } else {
-            validate_data_script_destination(&target, scripts)?;
+            validate_data_script_destination(&target, &entrypoints.scripts_root)?;
+            if entrypoints.owns_file(&target)? {
+                continue;
+            }
             rename_or_copy.rename_or_copy(src, &target)?;
             let entry = record
                 .iter_mut()
@@ -533,6 +625,30 @@ fn move_folder_recorded(
     Ok(())
 }
 
+fn validate_script_file(wheel: &Path, path: &Path, file_type: FileType) -> Result<(), Error> {
+    if file_type.is_dir() {
+        return Err(FormatError::ScriptDirectory(
+            path.strip_prefix(wheel).unwrap_or(path).to_path_buf(),
+        )
+        .into());
+    }
+
+    if file_type.is_symlink() {
+        let Ok(target) = path.canonicalize() else {
+            return Err(FormatError::BrokenScriptSymlink(path.to_path_buf()).into());
+        };
+        if target.is_dir() {
+            return Err(FormatError::ScriptDirectorySymlink {
+                path: path.to_path_buf(),
+                target,
+            }
+            .into());
+        }
+    }
+
+    Ok(())
+}
+
 /// Installs a single script (not an entrypoint).
 ///
 /// Binary files are moved with a copy fallback, while we rewrite scripts' shebangs if applicable.
@@ -544,25 +660,6 @@ fn install_script(
     file: &DirEntry,
     #[allow(unused)] rename_or_copy: &mut RenameOrCopy,
 ) -> Result<(), Error> {
-    let file_type = file.file_type()?;
-
-    if file_type.is_dir() {
-        return Err(FormatError::ScriptDirectory(file.path()).into());
-    }
-
-    if file_type.is_symlink() {
-        let Ok(target) = file.path().canonicalize() else {
-            return Err(FormatError::BrokenScriptSymlink(file.path()).into());
-        };
-        if target.is_dir() {
-            return Err(FormatError::ScriptDirectorySymlink {
-                path: file.path(),
-                target,
-            }
-            .into());
-        }
-    }
-
     let script_absolute = layout.scheme.scripts.join(file.file_name());
     validate_data_script_destination(&script_absolute, &layout.scheme.scripts)?;
     let script_relative =
@@ -715,8 +812,7 @@ fn install_script(
                     // Fall back to copy only when the rename crosses devices.
                     debug!("Failed to rename, falling back to copy: {err}");
                     uv_fs::with_retry_sync(&path, &script_absolute, "copying", || {
-                        fs_err::copy(&path, &script_absolute)?;
-                        Ok(())
+                        uv_fs::copy_atomic_sync(&path, &script_absolute)
                     })?;
                 }
                 Err(err) => return Err(Error::Io(err)),
@@ -758,9 +854,8 @@ pub(crate) fn install_data(
     site_packages: &Path,
     data_dir: &Path,
     dist_name: &PackageName,
-    console_scripts: &[Script],
-    gui_scripts: &[Script],
-    record: &mut [RecordEntry],
+    entrypoints: &PreparedEntryPoints<'_>,
+    record: &mut Vec<RecordEntry>,
 ) -> Result<(), Error> {
     for entry in fs::read_dir(data_dir)? {
         let entry = entry?;
@@ -777,7 +872,7 @@ pub(crate) fn install_data(
                 move_folder_recorded(
                     &path,
                     &layout.scheme.data,
-                    &layout.scheme.scripts,
+                    entrypoints,
                     site_packages,
                     record,
                 )?;
@@ -793,19 +888,7 @@ pub(crate) fn install_data(
                 for file in fs::read_dir(path)? {
                     let file = file?;
 
-                    // Couldn't find any docs for this, took it directly from
-                    // https://github.com/pypa/pip/blob/b5457dfee47dd9e9f6ec45159d9d410ba44e5ea1/src/pip/_internal/operations/install/wheel.py#L565-L583
-                    let name = file.file_name().to_string_lossy().to_string();
-                    let match_name = name
-                        .strip_suffix(".exe")
-                        .or_else(|| name.strip_suffix("-script.py"))
-                        .or_else(|| name.strip_suffix(".pya"))
-                        .unwrap_or(&name);
-                    if console_scripts
-                        .iter()
-                        .chain(gui_scripts)
-                        .any(|script| script.name == match_name)
-                    {
+                    if entrypoints.skips_script(&file.file_name())? {
                         continue;
                     }
 
@@ -832,13 +915,7 @@ pub(crate) fn install_data(
                     "Installing data/headers to `{}`",
                     target_path.user_display()
                 );
-                move_folder_recorded(
-                    &path,
-                    &target_path,
-                    &layout.scheme.scripts,
-                    site_packages,
-                    record,
-                )?;
+                move_folder_recorded(&path, &target_path, entrypoints, site_packages, record)?;
             }
             Some("purelib") => {
                 trace!(
@@ -849,7 +926,7 @@ pub(crate) fn install_data(
                 move_folder_recorded(
                     &path,
                     &layout.scheme.purelib,
-                    &layout.scheme.scripts,
+                    entrypoints,
                     site_packages,
                     record,
                 )?;
@@ -863,7 +940,7 @@ pub(crate) fn install_data(
                 move_folder_recorded(
                     &path,
                     &layout.scheme.platlib,
-                    &layout.scheme.scripts,
+                    entrypoints,
                     site_packages,
                     record,
                 )?;
@@ -873,6 +950,12 @@ pub(crate) fn install_data(
             }
         }
     }
+    // Moved files have their final paths in `RECORD`. Any rows still under `.data`
+    // refer to skipped files, even if the filesystem normalized their names.
+    let relative = data_dir
+        .strip_prefix(site_packages)
+        .map_err(io::Error::other)?;
+    record.retain(|entry| !normalize_path(Path::new(&entry.path)).starts_with(relative));
     Ok(())
 }
 
@@ -1240,20 +1323,17 @@ impl RenameOrCopy {
     /// Usually, source and target are on the same device, so we can rename, but if that fails, we
     /// have to copy. If renaming failed once, we switch to copy permanently.
     fn rename_or_copy(&mut self, from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
-        match self {
-            Self::Rename => match fs_err::rename(from.as_ref(), to.as_ref()) {
-                Ok(()) => {}
+        if let Self::Rename = self {
+            match fs_err::rename(from.as_ref(), to.as_ref()) {
+                Ok(()) => return Ok(()),
                 Err(err) => {
                     *self = Self::Copy;
                     debug!("Failed to rename, falling back to copy: {err}");
-                    fs_err::copy(from.as_ref(), to.as_ref())?;
                 }
-            },
-            Self::Copy => {
-                fs_err::copy(from.as_ref(), to.as_ref())?;
             }
         }
-        Ok(())
+        // Like rename, replace a destination symlink without writing through it.
+        uv_fs::copy_atomic_sync(from, to)
     }
 }
 
@@ -1272,6 +1352,24 @@ mod test {
         get_script_executable, parse_email_message_file, parse_scripts, read_record,
         write_installer_metadata,
     };
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_fallback_replaces_symlink_to_launcher() -> Result<()> {
+        let directory = assert_fs::TempDir::new()?;
+        let launcher = directory.child("tool");
+        launcher.write_str("launcher")?;
+        let target = directory.child("helper");
+        target.symlink_to_file(&launcher)?;
+        let payload = directory.child("payload");
+        payload.write_str("payload")?;
+
+        super::RenameOrCopy::Copy.rename_or_copy(&payload, &target)?;
+
+        assert_eq!(fs_err::read_to_string(&launcher)?, "launcher");
+        assert_eq!(fs_err::read_to_string(&target)?, "payload");
+        Ok(())
+    }
 
     #[test]
     fn test_parse_email_message_file() {

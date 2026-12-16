@@ -351,6 +351,492 @@ fn install_wheel_cache_incompatible_with_older_uv() -> Result<()> {
     Ok(())
 }
 
+/// A symlink at the destination is replaced when the payload is installed.
+#[cfg(unix)]
+#[test]
+fn data_script_replaces_symlink_to_entrypoint() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let scripts = venv_bin_path(&context.venv);
+    symlink("tool", scripts.join("helper"))?;
+    symlink("tool", scripts.join("other"))?;
+    let (filename, wheel) = WheelBuilder::new(&"payload".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["tool".to_string()])
+        .files(&[
+            (
+                "payload-1.0.0.data/scripts/helper",
+                "#!python\nprint('helper')\n",
+            ),
+            ("payload-1.0.0.data/data/bin/other", "other"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + payload==1.0.0 (from file://[TEMP_DIR]/payload-1.0.0-py3-none-any.whl)
+    ");
+
+    uv_snapshot!(Command::new(scripts.join("tool")), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from payload!
+    ");
+    uv_snapshot!(Command::new(scripts.join("helper")), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    helper
+    ");
+    assert_eq!(fs::read_to_string(scripts.join("other"))?, "other");
+    let record = fs::read_to_string(
+        context
+            .site_packages()
+            .join("payload-1.0.0.dist-info/RECORD"),
+    )?;
+    assert!(record.contains("/helper,"));
+    assert!(record.contains("/other,"));
+    Ok(())
+}
+
+/// HFS+ returns decomposed filenames even when the wheel and its `RECORD` use composed names.
+#[cfg(target_os = "macos")]
+#[test]
+fn data_script_skipped_on_hfs() -> Result<()> {
+    let Some(context) = uv_test::test_context!("3.12").with_working_dir_on_nocow_fs()? else {
+        return Ok(());
+    };
+    context.venv().assert().success();
+    let (filename, wheel) = WheelBuilder::new(&"payload".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["cafe\u{301}".to_string()])
+        .files(&[("payload-1.0.0.data/scripts/café", "shadow")])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    context.pip_install().arg(&filename).assert().success();
+    uv_snapshot!(Command::new(venv_bin_path(&context.venv).join("café")), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from payload!
+    ");
+    let record = fs::read_to_string(
+        context
+            .site_packages()
+            .join("payload-1.0.0.dist-info/RECORD"),
+    )?;
+    assert!(!record.contains(".data/"));
+    Ok(())
+}
+
+#[test]
+fn data_script_omits_skipped_paths_from_record() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"payload".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["nested/../tool".to_string(), "helper".to_string()])
+        .files(&[
+            (
+                if cfg!(windows) {
+                    "./payload-1.0.0.data/scripts/tool.exe"
+                } else {
+                    "./payload-1.0.0.data/scripts/tool"
+                },
+                "shadow",
+            ),
+            (
+                if cfg!(windows) {
+                    "./payload-1.0.0.data/data/Scripts/helper.exe"
+                } else {
+                    "./payload-1.0.0.data/data/bin/helper"
+                },
+                "shadow",
+            ),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + payload==1.0.0 (from file://[TEMP_DIR]/payload-1.0.0-py3-none-any.whl)
+    ");
+
+    let scripts = venv_bin_path(&context.venv);
+    let suffix = std::env::consts::EXE_SUFFIX;
+    uv_snapshot!(Command::new(scripts.join(format!("tool{suffix}"))), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from payload!
+    ");
+    uv_snapshot!(Command::new(scripts.join(format!("helper{suffix}"))), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from payload!
+    ");
+    let record = context.read(
+        context
+            .site_packages()
+            .join("payload-1.0.0.dist-info/RECORD"),
+    );
+    let scripts = if cfg!(windows) {
+        r"(?m)^\.\./\.\./Scripts/(helper|tool)\.exe,sha256=[\w-]+,\d+$"
+    } else {
+        r"(?m)^\.\./\.\./\.\./bin/(helper|tool),sha256=[\w-]+,\d+$"
+    };
+    let record = apply_filters(
+        record,
+        [
+            (scripts, "[SCRIPTS]/$1,sha256=[SHA256],[SIZE]"),
+            (
+                r"(direct_url|uv_cache)\.json,sha256=[\w-]+,\d+",
+                "$1.json,sha256=[SHA256],[SIZE]",
+            ),
+        ],
+    );
+    assert_snapshot!(record, @"
+    [SCRIPTS]/helper,sha256=[SHA256],[SIZE]
+    [SCRIPTS]/tool,sha256=[SHA256],[SIZE]
+    payload-1.0.0.dist-info/INSTALLER,sha256=5hhM4Q4mYTT9z6QB6PGpUAW81PGNFrYrdXMj4oM_6ak,2
+    payload-1.0.0.dist-info/METADATA,sha256=akgdC57nMjmsLNxXKfVtcQ11YCykxpbydU1nQhtO4LA,51
+    payload-1.0.0.dist-info/RECORD,,
+    payload-1.0.0.dist-info/REQUESTED,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0
+    payload-1.0.0.dist-info/WHEEL,sha256=ujr00BDMtYYidJ71ulklWmNFpiGqy5NyjK1fX-JwFO4,78
+    payload-1.0.0.dist-info/direct_url.json,sha256=[SHA256],[SIZE]
+    payload-1.0.0.dist-info/entry_points.txt,sha256=AZ2QK7QyitSmEnWyGzmgVir3tDooKQL1PoF96v49irs,78
+    payload-1.0.0.dist-info/uv_cache.json,sha256=[SHA256],[SIZE]
+    payload/__init__.py,sha256=J-j-u0itpEFT6irdmWmixQqYMadNl1X91TxUmoiLHMI,22
+    payload/cli.py,sha256=7_nLf0EM_qPzlqz3oHYcp9gKth_rvPz5MwcYNLxazbQ,45
+    ");
+    Ok(())
+}
+
+#[test]
+fn reject_wheel_entrypoint_script_directory() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"payload".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["nested/../tool".to_string()])
+        .files(&[("payload-1.0.0.data/scripts/tool/child.py", "")])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: payload-1.0.0-py3-none-any.whl (payload==1.0.0 (from file://[TEMP_DIR]/payload-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel contains an invalid entry (directory) in the `scripts` directory: payload-1.0.0.data/scripts/tool
+    ");
+    assert!(!context.site_packages().join("payload").try_exists()?);
+    assert!(
+        !venv_bin_path(&context.venv)
+            .join(format!("tool{}", std::env::consts::EXE_SUFFIX))
+            .try_exists()?
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn data_script_wrapper_suffixes() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"payload".parse()?, &"1.0.0".parse()?)
+        .entry_points(&[
+            "tool.exe".to_string(),
+            "helper".to_string(),
+            "run-script.py".to_string(),
+        ])
+        .files(&[
+            ("payload-1.0.0.data/scripts/tool", "plain script"),
+            (
+                "payload-1.0.0.data/scripts/helper-script.py.exe",
+                "double suffix",
+            ),
+            ("payload-1.0.0.data/scripts/helper-script.py", "wrapper"),
+            ("payload-1.0.0.data/scripts/run-script.py", "shadow"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + payload==1.0.0 (from file://[TEMP_DIR]/payload-1.0.0-py3-none-any.whl)
+    ");
+
+    let scripts = venv_bin_path(&context.venv);
+    assert_eq!(fs::read_to_string(scripts.join("tool"))?, "plain script");
+    assert_eq!(
+        fs::read_to_string(scripts.join("helper-script.py.exe"))?,
+        "double suffix"
+    );
+    assert!(!scripts.join("helper-script.py").try_exists()?);
+    uv_snapshot!(Command::new(scripts.join("run-script.py")), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from payload!
+    ");
+    let record = fs::read_to_string(
+        context
+            .site_packages()
+            .join("payload-1.0.0.dist-info/RECORD"),
+    )?;
+    assert!(record.contains("/tool.exe,"));
+    assert!(record.contains("/tool,"));
+    assert!(record.contains("/helper-script.py.exe,"));
+    assert!(!record.contains(".data/"));
+    Ok(())
+}
+
+#[test]
+fn data_script_does_not_overwrite_case_variant_entrypoint() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"collision".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["Tool".to_string()])
+        .files(&[(
+            "collision-1.0.0.data/scripts/tool",
+            "#!python\nraise RuntimeError('data script overwrote entrypoint')\n",
+        )])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + collision==1.0.0 (from file://[TEMP_DIR]/collision-1.0.0-py3-none-any.whl)
+    ");
+
+    let script_name = if cfg!(windows) { "Tool.exe" } else { "Tool" };
+    uv_snapshot!(Command::new(venv_bin_path(&context.venv).join(script_name)), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from collision!
+    ");
+
+    let scripts = venv_bin_path(&context.venv);
+    fs::write(scripts.join("Tool.probe"), "")?;
+    let case_insensitive = scripts.join("tool.probe").try_exists()?;
+    if !case_insensitive {
+        let data_script = fs::read_to_string(venv_bin_path(&context.venv).join("tool"))?;
+        assert!(data_script.contains("data script overwrote entrypoint"));
+    }
+
+    let record = fs::read_to_string(
+        context
+            .site_packages()
+            .join("collision-1.0.0.dist-info/RECORD"),
+    )?;
+    assert_eq!(
+        record
+            .lines()
+            .filter(|line| line.to_ascii_lowercase().contains("/tool"))
+            .count(),
+        if case_insensitive { 1 } else { 2 }
+    );
+    assert!(!record.contains(".data/scripts/tool"));
+
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn data_script_does_not_collide_with_nested_entrypoint() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"collision".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["nested/Tool".to_string()])
+        .files(&[(
+            "collision-1.0.0.data/scripts/tool",
+            "#!python\nraise RuntimeError('data script overwrote entrypoint')\n",
+        )])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+    fs::create_dir_all(venv_bin_path(&context.venv).join("nested"))?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + collision==1.0.0 (from file://[TEMP_DIR]/collision-1.0.0-py3-none-any.whl)
+    ");
+
+    uv_snapshot!(Command::new(venv_bin_path(&context.venv).join("nested/Tool")), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from collision!
+    ");
+    let data_script = fs::read_to_string(venv_bin_path(&context.venv).join("tool"))?;
+    assert!(data_script.contains("data script overwrote entrypoint"));
+
+    let record = fs::read_to_string(
+        context
+            .site_packages()
+            .join("collision-1.0.0.dist-info/RECORD"),
+    )?;
+    assert!(record.contains("/nested/Tool,"));
+    assert!(record.contains("/tool,"));
+    assert!(!record.contains(".data/scripts/tool"));
+
+    Ok(())
+}
+
+#[test]
+fn data_root_script_does_not_overwrite_case_variant_entrypoint() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"collision".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["Tool".to_string()])
+        .files(&[(
+            if cfg!(windows) {
+                "collision-1.0.0.data/data/Scripts/tool.exe"
+            } else {
+                "collision-1.0.0.data/data/bin/tool"
+            },
+            "#!python\nraise RuntimeError('data script overwrote entrypoint')\n",
+        )])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + collision==1.0.0 (from file://[TEMP_DIR]/collision-1.0.0-py3-none-any.whl)
+    ");
+
+    let entrypoint = if cfg!(windows) { "Tool.exe" } else { "Tool" };
+    uv_snapshot!(Command::new(venv_bin_path(&context.venv).join(entrypoint)), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from collision!
+    ");
+
+    let scripts = venv_bin_path(&context.venv);
+    fs::write(scripts.join("Tool.probe"), "")?;
+    let case_insensitive = scripts.join("tool.probe").try_exists()?;
+    if !case_insensitive {
+        let data_script =
+            fs::read_to_string(scripts.join(format!("tool{}", std::env::consts::EXE_SUFFIX)))?;
+        assert!(data_script.contains("data script overwrote entrypoint"));
+    }
+
+    let record = fs::read_to_string(
+        context
+            .site_packages()
+            .join("collision-1.0.0.dist-info/RECORD"),
+    )?;
+    assert_eq!(
+        record
+            .lines()
+            .filter(|line| line.to_ascii_lowercase().contains("/tool"))
+            .count(),
+        if case_insensitive { 1 } else { 2 }
+    );
+    assert!(!record.to_ascii_lowercase().contains(".data/data/"));
+
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn data_script_does_not_overwrite_normalized_entrypoint() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"collision".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["Tool.py".to_string()])
+        .files(&[(
+            "collision-1.0.0.data/scripts/tool.exe",
+            "#!python\nraise RuntimeError('data script overwrote entrypoint')\n",
+        )])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + collision==1.0.0 (from file://[TEMP_DIR]/collision-1.0.0-py3-none-any.whl)
+    ");
+
+    uv_snapshot!(Command::new(venv_bin_path(&context.venv).join("Tool.exe")), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from collision!
+    ");
+
+    let record = fs::read_to_string(
+        context
+            .site_packages()
+            .join("collision-1.0.0.dist-info/RECORD"),
+    )?;
+    assert_eq!(
+        record
+            .lines()
+            .filter(|line| line.to_ascii_lowercase().contains("/tool"))
+            .count(),
+        1
+    );
+    assert!(!record.to_ascii_lowercase().contains(".data/scripts/tool"));
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn data_script_does_not_overwrite_normalized_entrypoint_with_uppercase_suffix() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"collision".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["Tool.py".to_string()])
+        .files(&[(
+            "collision-1.0.0.data/scripts/tool.EXE",
+            "#!python\nraise RuntimeError('data script overwrote entrypoint')\n",
+        )])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + collision==1.0.0 (from file://[TEMP_DIR]/collision-1.0.0-py3-none-any.whl)
+    ");
+
+    uv_snapshot!(Command::new(venv_bin_path(&context.venv).join("Tool.exe")), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from collision!
+    ");
+
+    let record = fs::read_to_string(
+        context
+            .site_packages()
+            .join("collision-1.0.0.dist-info/RECORD"),
+    )?;
+    assert_eq!(
+        record
+            .lines()
+            .filter(|line| line.to_ascii_lowercase().contains("/tool"))
+            .count(),
+        1
+    );
+    assert!(!record.to_ascii_lowercase().contains(".data/scripts/tool"));
+    Ok(())
+}
+
 #[test]
 fn whitespace_only_requirement() {
     let context = uv_test::test_context_with_versions!(&[])
