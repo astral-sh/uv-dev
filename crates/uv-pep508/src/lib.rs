@@ -217,7 +217,20 @@ impl<'de, T: Pep508Url> Deserialize<'de> for Requirement<T> {
             where
                 E: de::Error,
             {
-                FromStr::from_str(v).map_err(de::Error::custom)
+                parse_pep508_requirement(&mut Cursor::new(v), None, &mut TracingReporter).map_err(
+                    |err| match err {
+                        RequirementError::Requirement(err) => E::custom(err),
+                        RequirementError::Marker { mut error, start } => {
+                            // A direct URL can contain credentials. Some marker errors already
+                            // restrict the diagnostic to the marker itself.
+                            if error.input == v {
+                                error.input = error.input.split_off(start);
+                                error.start -= start;
+                            }
+                            marker::invalid_marker(error)
+                        }
+                    },
+                )
             }
         }
 
@@ -401,6 +414,7 @@ impl<T: Pep508Url> FromStr for Requirement<T> {
     /// Parse a [Dependency Specifier](https://packaging.python.org/en/latest/specifications/dependency-specifiers/).
     fn from_str(input: &str) -> Result<Self, Self::Err> {
         parse_pep508_requirement::<T>(&mut Cursor::new(input), None, &mut TracingReporter)
+            .map_err(RequirementError::into_inner)
     }
 }
 
@@ -412,6 +426,7 @@ impl<T: Pep508Url> Requirement<T> {
             Some(working_dir.as_ref()),
             &mut TracingReporter,
         )
+        .map_err(RequirementError::into_inner)
     }
 }
 
@@ -918,12 +933,32 @@ fn parse_version_specifier_parentheses<T: Pep508Url>(
     Ok(requirement_kind)
 }
 
+/// Deserialization needs to distinguish a malformed marker from an invalid requirement.
+enum RequirementError<T: Pep508Url> {
+    Requirement(Pep508Error<T>),
+    Marker { error: Pep508Error<T>, start: usize },
+}
+
+impl<T: Pep508Url> From<Pep508Error<T>> for RequirementError<T> {
+    fn from(error: Pep508Error<T>) -> Self {
+        Self::Requirement(error)
+    }
+}
+
+impl<T: Pep508Url> RequirementError<T> {
+    fn into_inner(self) -> Pep508Error<T> {
+        match self {
+            Self::Requirement(error) | Self::Marker { error, .. } => error,
+        }
+    }
+}
+
 /// Parse a PEP 508-compliant [dependency specifier](https://packaging.python.org/en/latest/specifications/dependency-specifiers).
 fn parse_pep508_requirement<T: Pep508Url>(
     cursor: &mut Cursor,
     working_dir: Option<&Path>,
     reporter: &mut impl Reporter,
-) -> Result<Requirement<T>, Pep508Error<T>> {
+) -> Result<Requirement<T>, RequirementError<T>> {
     let start = cursor.pos();
 
     // Technically, the grammar is:
@@ -975,7 +1010,7 @@ fn parse_pep508_requirement<T: Pep508Url>(
                     start,
                     len: clone.pos() - start,
                     input: clone.to_string(),
-                })
+                }.into())
             } else {
                 Err(Pep508Error {
                     message: Pep508ErrorSource::String(format!(
@@ -984,7 +1019,8 @@ fn parse_pep508_requirement<T: Pep508Url>(
                     start: cursor.pos(),
                     len: other.len_utf8(),
                     input: cursor.to_string(),
-                })
+                }
+                .into())
             };
         }
     };
@@ -1002,7 +1038,7 @@ fn parse_pep508_requirement<T: Pep508Url>(
                 start,
                 len: clone.pos() - start,
                 input: clone.to_string(),
-            });
+            }.into());
         }
     }
 
@@ -1011,10 +1047,14 @@ fn parse_pep508_requirement<T: Pep508Url>(
     // quoted_marker?
     let marker = if cursor.eat_char(';').is_some() {
         cursor.eat_whitespace();
-        let context = marker::parse::MarkerContext::NamedRequirement {
-            marker_start: cursor.pos(),
-        };
-        marker::parse::parse_markers_cursor_with_context(cursor, context, reporter)?
+        let marker_start = cursor.pos();
+        let context = marker::parse::MarkerContext::NamedRequirement { marker_start };
+        marker::parse::parse_markers_cursor_with_context(cursor, context, reporter).map_err(
+            |error| RequirementError::Marker {
+                error,
+                start: marker_start,
+            },
+        )?
     } else {
         None
     };
@@ -1037,7 +1077,8 @@ fn parse_pep508_requirement<T: Pep508Url>(
             start: pos,
             len: char.len_utf8(),
             input: cursor.to_string(),
-        });
+        }
+        .into());
     }
 
     Ok(Requirement {

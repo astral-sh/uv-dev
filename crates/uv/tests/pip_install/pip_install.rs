@@ -847,6 +847,122 @@ fn invalid_pyproject_toml_project_schema() -> Result<()> {
     Ok(())
 }
 
+/// Without a valid project name, settings discovery reads the configuration independently.
+#[test]
+fn invalid_environment_marker_stops_index_discovery() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(indoc! {r#"
+        [project]
+        name = "invalid name"
+
+        [tool.uv]
+        environments = ["python_version >"]
+
+        [[tool.uv.index]]
+        name = "private"
+        url = "https://example.org/simple"
+        default = true
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg("demo").arg("--show-settings"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: pyproject.toml
+      cause: Invalid marker: Expected marker value, found end of dependency specification
+             python_version >
+                             ^
+             in `tool.uv.environments`
+    ");
+
+    Ok(())
+}
+
+/// Settings discovery from the member alone would miss the root's build restrictions.
+#[test]
+fn invalid_source_marker_stops_workspace_discovery() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [tool.uv]
+        no-build = true
+
+        [tool.uv.workspace]
+        members = ["member"]
+    "#})?;
+    let member = context.temp_dir.child("member");
+    let pyproject_toml = member.child("pyproject.toml");
+    pyproject_toml.write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+
+        [tool.uv.sources]
+        demo = { git = "https://user:secret@example.org/demo", marker = "python_version >" }
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_install().current_dir(member.path())
+        .arg("demo").arg("--show-settings"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: pyproject.toml
+      cause: Invalid marker: Expected marker value, found end of dependency specification
+             python_version >
+                             ^
+             in `tool.uv.sources.demo.marker`
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn deep_required_environment_marker_stops_discovery() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let marker = format!("{}python_version > '3'{}", "(".repeat(33), ")".repeat(33));
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(&formatdoc! {r#"
+        [tool.uv]
+        required-environments = "{marker}"
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg("demo").arg("--show-settings"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: pyproject.toml
+      cause: Invalid marker: Exceeded maximum marker nesting depth of 32
+             (((((((((((((((((((((((((((((((((python_version > '3')))))))))))))))))))))))))))))))))
+                                             ^
+             in `tool.uv.required-environments`
+    ");
+
+    Ok(())
+}
+
+/// Both the TOML source line and the requirement diagnostic can expose the URL.
+#[test]
+fn invalid_requirement_marker_stops_discovery() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(indoc! {r#"
+        [tool.uv]
+        constraint-dependencies = ["demo @ https://user:secret@example.org/demo.whl ; unknown_key == 'x'"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg("demo").arg("--show-settings"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: pyproject.toml
+      cause: Invalid marker: Expected a quoted string or a valid marker name, found `unknown_key`
+             unknown_key == 'x'
+             ^^^^^^^^^^^
+             in `tool.uv.constraint-dependencies`
+    ");
+
+    Ok(())
+}
+
 #[test]
 fn invalid_pyproject_toml_option_schema() -> Result<()> {
     let context = uv_test::test_context!("3.12");
