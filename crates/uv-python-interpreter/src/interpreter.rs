@@ -1562,7 +1562,8 @@ impl InterpreterInfo {
         probe_start: Option<Timestamp>,
         file_timestamps: &mut HashMap<PathBuf, Option<Timestamp>>,
     ) -> bool {
-        // Shims such as pyenv can redirect to a different interpreter without changing the shim.
+        // A pyenv shim can switch interpreters without changing its own timestamp, so skip
+        // caching when the executable differs from `sys.executable`.
         if !is_same_file(executable, &wire.metadata.sys_executable).unwrap_or(false) {
             return false;
         }
@@ -1638,8 +1639,9 @@ fn record_pyvenv_cfg_timestamps(
         .filter(|path| !path.is_empty())
         .map(std::path::absolute)
         .collect::<io::Result<Vec<_>>>()?;
-    // Python can look beside the executable and one directory above it. Launcher
-    // overrides can supply another executable path for that lookup.
+    // Python looks for `pyvenv.cfg` beside the executable and one directory up. Track both
+    // locations for each launcher override too, so changing the selected environment
+    // invalidates the cached probe.
     for executable in std::iter::once(executable).chain(launcher_paths.iter().map(PathBuf::as_path))
     {
         let parent_directories = executable.ancestors().skip(1);
