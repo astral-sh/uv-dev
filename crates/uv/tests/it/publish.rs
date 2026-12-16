@@ -464,6 +464,25 @@ async fn trusted_publishing_failure_after_successful_upload() {
     ");
 }
 
+#[test]
+fn publish_missing_distributions() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.publish(), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: No files found to publish
+
+    hint: Run `uv build` to create distributions in `dist/`, or pass a distribution path explicitly
+    ");
+    uv_snapshot!(context.filters(), context.publish().arg("out/*.whl"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: No files found to publish
+
+    hint: Check that the following paths match distribution files: `out/*.whl`
+    ");
+}
+
 /// Hint people that it's not `--skip-existing` but `--check-url`.
 #[test]
 fn skip_existing_redirect() {
@@ -475,7 +494,9 @@ fn skip_existing_redirect() {
         .arg("https://test.pypi.org/legacy/"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: `uv publish` does not support `--skip-existing` because there is not a reliable way to identify when an upload fails due to an existing distribution. Instead, use `--check-url` to provide the URL to the simple API for your index. uv will check the index for existing distributions before attempting uploads.
+    error: `uv publish` does not support `--skip-existing` because an upload failure does not reliably indicate that a distribution already exists
+
+    hint: Use `--check-url` with the simple API URL for your index to check for existing distributions before uploading
     "
     );
 }
@@ -507,6 +528,8 @@ fn dubious_filenames() {
     warning: Skipping file that looks like a distribution, but is not a valid distribution filename: [TEMP_DIR]/not-a-wheel.whl
     warning: Skipping file that looks like a distribution, but is not a valid distribution filename: [TEMP_DIR]/not-sdist-1-2-3-asdf.zip
     error: No files found to publish
+
+    hint: Check the matched filenames and any warnings above for invalid wheel or source distribution names
     "
     );
 }
@@ -754,6 +777,8 @@ fn invalid_index() {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Index is missing a publish URL: `foo`
+
+    hint: Set `publish-url` in the configuration for the `foo` index
     "
     );
 }

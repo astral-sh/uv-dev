@@ -17,7 +17,7 @@ use uv_client::{
 use uv_command_support::{ExitStatus, Printer, UvError};
 use uv_configuration::{Attestations, KeyringProviderType, TrustedPublishing};
 use uv_distribution_types::{IndexLocations, IndexUrl};
-use uv_errors::{ErrorOptions, Hints, write_error_chain_with_options};
+use uv_errors::{ErrorOptions, Hints, MessageWithHint, write_error_chain_with_options};
 use uv_publish::{
     PreparedDistribution, PublishError, PublishFinalizeError, PublishOutcome, PublishSession,
     PublishingCredentials, TrustedPublishResult, TrustedPublishingError, UploadOutcome,
@@ -81,7 +81,12 @@ pub async fn publish(
         let publish_url = index
             .publish_url
             .clone()
-            .with_context(|| format!("Index is missing a publish URL: `{index_name}`"))?
+            .ok_or_else(|| {
+                MessageWithHint::new(
+                    format!("Index is missing a publish URL: `{index_name}`"),
+                    format!("Set `publish-url` in the configuration for the `{index_name}` index"),
+                )
+            })?
             .into_url();
 
         let check_url = index.url.clone();
@@ -90,9 +95,26 @@ pub async fn publish(
         (publish_url, check_url)
     };
 
-    let distributions = PublishSession::prepare(paths, no_attestations)?;
+    let distributions = match PublishSession::prepare(paths, no_attestations) {
+        Ok(distributions) => distributions,
+        Err(PublishError::NoFiles(paths)) => {
+            let hint = if paths == ["dist/*"] {
+                "Run `uv build` to create distributions in `dist/`, or pass a distribution path explicitly".to_string()
+            } else {
+                format!(
+                    "Check that the following paths match distribution files: `{}`",
+                    paths.join("`, `")
+                )
+            };
+            bail!(MessageWithHint::new("No files found to publish", hint));
+        }
+        Err(err) => return Err(err.into()),
+    };
     match distributions.len() {
-        0 => bail!("No files found to publish"),
+        0 => bail!(MessageWithHint::new(
+            "No files found to publish",
+            "Check the matched filenames and any warnings above for invalid wheel or source distribution names",
+        )),
         1 => {
             if dry_run {
                 writeln!(printer.stderr(), "Checking 1 file against {publish_url}")?;
