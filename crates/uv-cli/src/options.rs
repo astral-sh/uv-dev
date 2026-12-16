@@ -286,11 +286,7 @@ impl IntoPipOptions for ResolverArgs {
             config_settings_package,
             build_isolation:
                 PackageBuildIsolationArgs {
-                    build_isolation:
-                        BuildIsolationArgs {
-                            no_build_isolation,
-                            build_isolation,
-                        },
+                    build_isolation,
                     no_build_isolation_package,
                 },
             exclude_newer:
@@ -334,13 +330,7 @@ impl IntoPipOptions for ResolverArgs {
                     .into_iter()
                     .collect::<PackageConfigSettings>()
             }),
-            no_build_isolation: environment::flag_with_env(
-                no_build_isolation,
-                build_isolation,
-                "build-isolation",
-                EnvVars::UV_NO_BUILD_ISOLATION,
-                "build-isolation",
-            )?,
+            no_build_isolation: build_isolation.resolve()?,
             no_build_isolation_package: Some(no_build_isolation_package),
             exclude_newer: environment::value(exclude_newer, EnvVars::UV_EXCLUDE_NEWER)?,
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
@@ -374,11 +364,7 @@ impl IntoPipOptions for InstallerArgs {
                 },
             config_setting,
             config_settings_package,
-            build_isolation:
-                BuildIsolationArgs {
-                    no_build_isolation,
-                    build_isolation,
-                },
+            build_isolation,
             exclude_newer:
                 PackageExcludeNewerArgs {
                     exclude_newer: ExcludeNewerArgs { exclude_newer },
@@ -408,13 +394,7 @@ impl IntoPipOptions for InstallerArgs {
                     .into_iter()
                     .collect::<PackageConfigSettings>()
             }),
-            no_build_isolation: environment::flag_with_env(
-                no_build_isolation,
-                build_isolation,
-                "build-isolation",
-                EnvVars::UV_NO_BUILD_ISOLATION,
-                "build-isolation",
-            )?,
+            no_build_isolation: build_isolation.resolve()?,
             exclude_newer: environment::value(exclude_newer, EnvVars::UV_EXCLUDE_NEWER)?,
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
             link_mode: environment::value_enum(link_mode, EnvVars::UV_LINK_MODE)?,
@@ -596,6 +576,19 @@ pub(crate) fn resolver_installer_options(
     })
 }
 
+impl BuildIsolationArgs {
+    /// Resolve whether to disable build isolation.
+    fn resolve(self) -> anyhow::Result<Option<bool>> {
+        environment::flag_with_env(
+            self.no_build_isolation,
+            self.build_isolation,
+            "build-isolation",
+            EnvVars::UV_NO_BUILD_ISOLATION,
+            "build-isolation",
+        )
+    }
+}
+
 impl CompileBytecodeArgs {
     fn resolve(self) -> anyhow::Result<Option<bool>> {
         environment::compile_bytecode(self.compile_bytecode, self.no_compile_bytecode)
@@ -630,11 +623,7 @@ pub(crate) fn resolver_options(
         config_settings_package,
         build_isolation:
             PackageBuildIsolationArgs {
-                build_isolation:
-                    BuildIsolationArgs {
-                        no_build_isolation,
-                        build_isolation,
-                    },
+                build_isolation,
                 no_build_isolation_package,
             },
         exclude_newer:
@@ -686,13 +675,7 @@ pub(crate) fn resolver_options(
                 .collect::<PackageConfigSettings>()
         }),
         build_isolation: BuildIsolation::from_args(
-            environment::flag_with_env(
-                no_build_isolation,
-                build_isolation,
-                "build-isolation",
-                EnvVars::UV_NO_BUILD_ISOLATION,
-                "build-isolation",
-            )?,
+            build_isolation.resolve()?,
             no_build_isolation_package,
         ),
         require_build_hashes: flag(
