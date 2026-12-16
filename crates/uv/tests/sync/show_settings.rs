@@ -499,6 +499,7 @@ fn publish_resolved_settings() -> anyhow::Result<()> {
                 },
             ),
         ),
+        upload_timeout: [TIME],
         index_locations: IndexLocations {
             indexes: [
                 Index {
@@ -5055,6 +5056,114 @@ fn tool_run_non_unicode_env_files() {
 }
 
 #[test]
+fn no_binary_overrides_invalid_package_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.sync());
+    command.args(["--no-binary", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert!(baseline.starts_with("exit_code: 0 (success)"));
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command.env(EnvVars::UV_NO_BINARY_PACKAGE, "!")
+        )
+    );
+}
+
+#[test]
+fn http_timeout_overrides_invalid_fallbacks() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.command());
+    command
+        .args(["cache", "dir", "--show-settings"])
+        .env(EnvVars::UV_HTTP_TIMEOUT, "45");
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command
+                .env(EnvVars::UV_REQUEST_TIMEOUT, "invalid")
+                .env(EnvVars::HTTP_TIMEOUT, "invalid")
+        )
+    );
+}
+
+/// A global flag can appear at any level of a nested command.
+#[test]
+fn global_flags_override_invalid_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.command()).args([
+            "cache",
+            "dir",
+            "--offline",
+            "--preview",
+            "--show-settings"
+        ])
+    );
+
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            add_shared_args(context.command())
+                .args(["--offline", "cache", "dir", "--preview", "--show-settings"])
+                .env(EnvVars::UV_OFFLINE, "invalid")
+                .env(EnvVars::UV_PREVIEW, "invalid")
+        )
+    );
+
+    uv_snapshot!(context.filters(), context.command().args(["cache", "dir"]).env(EnvVars::UV_OFFLINE, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_OFFLINE` with invalid value `invalid`: expected a boolish value
+    ");
+}
+
+#[test]
+fn system_certs_override_invalid_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.sync());
+    command.args(["--system-certs", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command
+                .env(EnvVars::UV_SYSTEM_CERTS, "invalid")
+                .env(EnvVars::UV_NATIVE_TLS, "invalid")
+        )
+    );
+
+    uv_snapshot!(context.filters(), context.sync().env(EnvVars::UV_SYSTEM_CERTS, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_SYSTEM_CERTS` with invalid value `invalid`: expected a boolish value
+    ");
+}
+
+#[test]
+fn no_dev_overrides_both_environment_flags() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.sync());
+    command.args(["--no-dev", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command
+                .env(EnvVars::UV_DEV, "invalid")
+                .env(EnvVars::UV_NO_DEV, "invalid")
+        )
+    );
+}
+
+#[test]
 #[cfg_attr(
     windows,
     ignore = "Configuration tests are not yet supported on Windows"
@@ -5070,7 +5179,7 @@ fn system_certs_cli_aliases_override_env() {
     diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.version())
         .arg("--show-settings")
         .arg("--no-native-tls")
-        .env(EnvVars::UV_SYSTEM_CERTS, "1"), @"
+        .env(EnvVars::UV_SYSTEM_CERTS, "invalid"), @"
     ...
              malware_check_url: None,
          },

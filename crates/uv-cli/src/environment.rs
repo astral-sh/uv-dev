@@ -45,7 +45,7 @@ fn parse_argument<T, E: Display>(
     // Like clap, reject non-Unicode arguments without printing their raw bytes.
     if value.to_str().is_none() {
         return Err(InvalidEnvironmentVariable {
-            name: name.to_string(),
+            name,
             value: "<non-UTF-8>".to_string(),
             err: "expected a valid UTF-8 string".to_string(),
         });

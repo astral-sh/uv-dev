@@ -59,7 +59,7 @@ pub fn custom_astral_mirror_url(astral_mirror_url: Option<&str>) -> Option<&str>
 #[derive(Debug, Error)]
 #[error("Failed to parse environment variable `{name}` with invalid value `{value}`: {err}")]
 pub struct InvalidEnvironmentVariable {
-    pub name: String,
+    pub name: &'static str,
     pub value: String,
     pub err: String,
 }
@@ -80,7 +80,7 @@ pub fn parse_boolish_environment_variable(
 /// Parse a boolean value.
 ///
 /// Adapted from Clap's `BoolishValueParser` which is dual licensed under the MIT and Apache-2.0.
-fn parse_boolish(value: &str) -> Option<bool> {
+pub fn parse_boolish(value: &str) -> Option<bool> {
     // Match the values accepted by Clap. See `clap_builder/src/util/str_to_bool.rs`.
     match value.to_ascii_lowercase().as_str() {
         "y" | "yes" | "t" | "true" | "on" | "1" => Some(true),
@@ -96,7 +96,7 @@ pub fn parse_environment_value<T, E: std::fmt::Display>(
     parse: impl FnOnce(&str) -> Result<T, E>,
 ) -> Result<T, InvalidEnvironmentVariable> {
     let invalid = |err| InvalidEnvironmentVariable {
-        name: name.to_string(),
+        name,
         value: value.to_string_lossy().into_owned(),
         err,
     };
@@ -123,7 +123,7 @@ pub fn parse_environment_path(
 ) -> Result<std::path::PathBuf, InvalidEnvironmentVariable> {
     if value.is_empty() {
         return Err(InvalidEnvironmentVariable {
-            name: name.to_string(),
+            name,
             value: String::new(),
             err: "expected a non-empty path".to_string(),
         });
