@@ -907,7 +907,7 @@ pub(crate) fn write_installer_metadata<Cache: serde::Serialize, Build: serde::Se
     let dist_info_dir = PathBuf::from(format!("{dist_info_prefix}.dist-info"));
     // A marker can come from the wheel or an earlier installation into the same directory.
     let relative = dist_info_dir.join("REQUESTED");
-    remove_requested_entries(record, site_packages, &relative);
+    remove_requested_entries(record, site_packages, &site_packages.join(&dist_info_dir));
     if requested {
         write_file_recorded(site_packages, &relative, "", record)?;
     } else if let Err(err) = fs::remove_file(site_packages.join(relative))
