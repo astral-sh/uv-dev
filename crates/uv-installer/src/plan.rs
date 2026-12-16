@@ -903,14 +903,11 @@ impl Plan {
             && self.extraneous.is_empty()
     }
 
-    /// Partition the remote distributions based on a predicate function.
+    /// Partition remote distributions by the predicate, with matches in the first plan.
     ///
-    /// Returns a tuple of plans, where the first plan contains the remote distributions that match
-    /// the predicate, and the second plan contains those that do not.
-    ///
-    /// Any extraneous and cached distributions will be returned in the first plan, while the second
-    /// plan will contain any `false` matches from the remote distributions, along with any
-    /// reinstalls for those distributions.
+    /// Cached distributions go in the first plan. Reinstall a package in the plan that
+    /// prepares its replacement. Remove extraneous packages in the last nonempty plan so both
+    /// plans can use them as build dependencies.
     pub fn partition<F>(self, mut f: F) -> (Self, Self)
     where
         F: FnMut(&PackageName) -> bool,
@@ -943,10 +940,8 @@ impl Plan {
             (vec![], extraneous)
         };
 
-        // Always include the cached distributions in the left plan.
         let (left_cached, right_cached) = (cached, vec![]);
 
-        // Include all cached and extraneous distributions in the left plan.
         let left_plan = Self {
             cached: left_cached,
             remote: left_remote,
@@ -954,8 +949,6 @@ impl Plan {
             extraneous: left_extraneous,
         };
 
-        // The right plan will only contain the remote distributions that did not match the predicate,
-        // along with any reinstalls for those distributions.
         let right_plan = Self {
             cached: right_cached,
             remote: right_remote,
