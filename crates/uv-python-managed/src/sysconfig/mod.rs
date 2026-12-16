@@ -61,7 +61,7 @@ pub(crate) async fn update_sysconfig(
     let data = patch_sysconfigdata(data, &real_prefix);
     let new_contents = data.to_string_pretty()?;
 
-    // Python processes can import this module while the installation is being patched.
+    // Replace the module atomically so a concurrent Python import never sees a partial file.
     if contents != new_contents {
         uv_fs::write_atomic_preserve(&sysconfigdata, new_contents).await?;
     }
@@ -88,7 +88,8 @@ pub(crate) async fn update_sysconfig(
         // Update the `pkgconfig` file in-memory.
         let contents = fs_err::tokio::read_to_string(&pkgconfig).await?;
         if let Some(new_contents) = patch_pkgconfig(&contents) {
-            // Build tools can read this file while the installation is being patched.
+            // Replace the `.pc` file atomically so a concurrent build reads a complete
+            // configuration.
             uv_fs::write_atomic_preserve(&pkgconfig, new_contents).await?;
         }
     }
