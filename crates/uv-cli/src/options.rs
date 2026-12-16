@@ -311,9 +311,11 @@ impl IntoPipOptions for ResolverArgs {
             )?,
             resolution: environment::value_enum(resolution, EnvVars::UV_RESOLUTION)?,
             fork_strategy: environment::value_enum(fork_strategy, EnvVars::UV_FORK_STRATEGY)?,
-            prerelease: pre
-                .then_some(PrereleaseMode::Allow)
-                .or(environment::value_enum(prerelease, EnvVars::UV_PRERELEASE)?),
+            prerelease: if pre {
+                Some(PrereleaseMode::Allow)
+            } else {
+                environment::value_enum(prerelease, EnvVars::UV_PRERELEASE)?
+            },
             prerelease_package: prerelease_package.map(PrereleasePackage::from_iter),
             config_settings: config_setting
                 .map(|config_settings| config_settings.into_iter().collect::<ConfigSettings>()),
@@ -660,9 +662,11 @@ pub(crate) fn resolver_options(
         index_strategy: environment::value_enum(index_strategy, EnvVars::UV_INDEX_STRATEGY)?,
         keyring_provider: environment::value_enum(keyring_provider, EnvVars::UV_KEYRING_PROVIDER)?,
         resolution: environment::value_enum(resolution, EnvVars::UV_RESOLUTION)?,
-        prerelease: pre
-            .then_some(PrereleaseMode::Allow)
-            .or(environment::value_enum(prerelease, EnvVars::UV_PRERELEASE)?),
+        prerelease: if pre {
+            Some(PrereleaseMode::Allow)
+        } else {
+            environment::value_enum(prerelease, EnvVars::UV_PRERELEASE)?
+        },
         prerelease_package: prerelease_package.map(PrereleasePackage::from_iter),
         fork_strategy: environment::value_enum(fork_strategy, EnvVars::UV_FORK_STRATEGY)?,
         variants_target: None,

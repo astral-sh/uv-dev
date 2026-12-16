@@ -5055,6 +5055,68 @@ fn tool_run_non_unicode_env_files() {
     );
 }
 
+/// Global arguments specified on a subcommand override the environment at every level.
+#[test]
+fn project_overrides_empty_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.command());
+    command.args(["cache", "dir", "--project", ".", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(context.filters(), command.env(EnvVars::UV_PROJECT, ""))
+    );
+}
+
+/// The placement of a global option must not change whether its default is validated.
+#[test]
+fn python_preference_overrides_invalid_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings"])
+            .env(EnvVars::UV_PYTHON_PREFERENCE, "system")
+    );
+
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            add_shared_args(context.command())
+                .args([
+                    "--python-preference",
+                    "system",
+                    "cache",
+                    "dir",
+                    "--show-settings"
+                ])
+                .env(EnvVars::UV_PYTHON_PREFERENCE, "invalid")
+        )
+    );
+
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            add_shared_args(context.command())
+                .args([
+                    "cache",
+                    "dir",
+                    "--python-preference=system",
+                    "--show-settings"
+                ])
+                .env(EnvVars::UV_PYTHON_PREFERENCE, "invalid")
+        )
+    );
+
+    uv_snapshot!(context.filters(), context.command().args(["cache", "dir"]).env(EnvVars::UV_PYTHON_PREFERENCE, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_PYTHON_PREFERENCE` with invalid value `invalid`: expected one of: only-managed, managed, system, only-system
+    ");
+}
+
 #[test]
 fn no_binary_overrides_invalid_package_env() {
     let context = uv_test::test_context_with_versions!(&[]);
@@ -5088,6 +5150,28 @@ fn http_timeout_overrides_invalid_fallbacks() {
                 .env(EnvVars::HTTP_TIMEOUT, "invalid")
         )
     );
+}
+
+#[test]
+fn tool_run_no_env_file_overrides_invalid_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    context
+        .tool_run()
+        .args(["--no-env-file", "--show-settings", "foo"])
+        .env(EnvVars::UV_ENV_FILE, "")
+        .assert()
+        .success();
+}
+
+#[test]
+fn no_cache_overrides_invalid_cache_dir_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    context
+        .external_command(get_bin!())
+        .args(["--no-cache", "cache", "dir"])
+        .env(EnvVars::UV_CACHE_DIR, "")
+        .assert()
+        .success();
 }
 
 /// A global flag can appear at any level of a nested command.

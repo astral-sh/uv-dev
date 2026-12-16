@@ -875,7 +875,10 @@ impl RunSettings {
                 filesystem,
                 environment,
             )?,
-            env_file: EnvFile::from_args(environment::env_files(env_file)?, no_env_file),
+            env_file: EnvFile::from_args(
+                environment::env_files(env_file, no_env_file)?,
+                no_env_file,
+            ),
             install_mirrors: environment
                 .install_mirrors
                 .value()?
@@ -1027,7 +1030,7 @@ impl ToolRunSettings {
                 .install_mirrors
                 .value()?
                 .combine(filesystem_install_mirrors),
-            env_file: environment::tool_env_files(env_file)?,
+            env_file: environment::tool_env_files(env_file, no_env_file)?,
             no_env_file,
         })
     }
