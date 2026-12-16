@@ -54,7 +54,8 @@ pub fn uninstall_wheel(
         layout.scheme.include.as_path(),
     ]
     .map(|path| (path, path.simple_canonicalize().ok()));
-    let resolved_site_packages = site_packages.simple_canonicalize()?;
+    let resolved_site_packages = fs_err::canonicalize(site_packages)?;
+    let resolved_site_packages = resolved_site_packages.simplified();
     let mut resolved_parents = HashMap::new();
 
     // Uninstall the files, keeping track of any directories that are left empty.
@@ -125,7 +126,7 @@ pub fn uninstall_wheel(
     // the deepest directories first.
     for path in visited.iter().rev() {
         // No need to look at directories outside of `site-packages` (like `bin`).
-        if !path.starts_with(&resolved_site_packages) {
+        if !path.starts_with(resolved_site_packages) {
             continue;
         }
 
@@ -222,8 +223,9 @@ fn resolve_record_path(
     // Files from the same package often share a parent.
     let resolved = match resolved_parents.entry(parent.to_path_buf()) {
         Entry::Occupied(entry) => entry.into_mut(),
-        Entry::Vacant(entry) => entry.insert(parent.simple_canonicalize()?),
+        Entry::Vacant(entry) => entry.insert(fs_err::canonicalize(parent)?),
     };
+    let resolved = resolved.simplified();
     Ok(schemes
         .iter()
         .filter_map(|(_, scheme)| scheme.as_ref())
