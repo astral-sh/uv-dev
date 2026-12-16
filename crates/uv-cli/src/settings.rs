@@ -1,12 +1,10 @@
 //! Resolve command settings from CLI arguments, environment variables, and configuration files.
 
-use std::env::VarError;
 use std::ffi::OsString;
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process;
-use std::str::FromStr;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
@@ -72,8 +70,8 @@ use crate::{
     PackageExcludeNewerArgs, PublishArgs, PythonDirArgs, RegistryClientArgs, ResolverArgs,
     ResolverInstallerArgs, ToolUpgradeArgs,
     options::{
-        Flag, FlagSource, IntoPipOptions, check_conflicts, flag, resolve_flag, resolve_flag_pair,
-        resolver_installer_options, resolver_options, upgrade_options,
+        ArgumentError, Flag, FlagSource, IntoPipOptions, check_conflicts, flag, resolve_flag,
+        resolve_flag_pair, resolver_installer_options, resolver_options, upgrade_options,
     },
 };
 
@@ -146,15 +144,19 @@ impl GlobalSettings {
             preview: resolve_preview(args, workspace, environment)?,
             python_preference,
             python_arch: environment.python_arch,
-            python_downloads: flag(
-                args.allow_python_downloads,
-                args.no_python_downloads,
-                "python-downloads",
-            )?
-            .map(PythonDownloads::from)
-            .or_else(|| env(env::UV_PYTHON_DOWNLOADS))
-            .combine(workspace.and_then(|workspace| workspace.globals.python_downloads))
-            .unwrap_or_default(),
+            python_downloads: environment
+                .python_downloads
+                .resolve(
+                    flag(
+                        args.allow_python_downloads,
+                        args.no_python_downloads,
+                        "python-downloads",
+                    )?
+                    .map(PythonDownloads::from),
+                )
+                .unwrap_or_else(|err| python_downloads_error(err.name))
+                .combine(workspace.and_then(|workspace| workspace.globals.python_downloads))
+                .unwrap_or_default(),
             // Disable the progress bar with `RUST_LOG` to avoid progress fragments interleaving
             // with log messages.
             no_progress: args.no_progress
@@ -645,7 +647,7 @@ fn resolve_project_lock_flags(
     environment: &EnvironmentOptions,
 ) -> Result<(LockCheck, Option<FrozenSource>)> {
     if frozen {
-        environment::check_conflict("frozen", EnvVars::UV_NO_SOURCES)?;
+        environment::check_conflict("frozen", &environment.no_sources)?;
     }
     resolve_lock_flags(locked, (frozen, no_frozen), environment)
 }
@@ -797,9 +799,9 @@ impl RunSettings {
             max_recursion_depth,
         } = args;
         let no_default_groups =
-            environment::flag(no_default_groups, EnvVars::UV_NO_DEFAULT_GROUPS)?;
+            environment::flag(no_default_groups, &environment.no_default_groups)?;
         let no_project =
-            package.is_none() && environment::flag(no_project, EnvVars::UV_NO_PROJECT)?;
+            package.is_none() && environment::flag(no_project, &environment.no_project)?;
 
         let filesystem_install_mirrors = filesystem
             .as_ref()
@@ -892,11 +894,11 @@ impl RunSettings {
                 .value()?
                 .combine(filesystem_install_mirrors),
             recursion_depth: environment.run_recursion_depth.value()?.unwrap_or_default(),
-            max_recursion_depth: environment::value(
-                max_recursion_depth,
-                EnvVars::UV_RUN_MAX_RECURSION_DEPTH,
-            )?
-            .unwrap_or(Self::DEFAULT_MAX_RECURSION_DEPTH),
+            max_recursion_depth: environment
+                .run_max_recursion_depth
+                .resolve(max_recursion_depth)
+                .map_err(ArgumentError::from)?
+                .unwrap_or(Self::DEFAULT_MAX_RECURSION_DEPTH),
             malware_settings,
             #[cfg(unix)]
             run_rlimit_nofile: environment.run_rlimit_nofile.value()?,
@@ -958,7 +960,10 @@ impl ToolRunSettings {
             torch_backend,
             generate_shell_completion: _,
         } = args;
-        let torch_backend = environment::value_enum(torch_backend, EnvVars::UV_TORCH_BACKEND)?;
+        let torch_backend = environment
+            .torch_backend
+            .resolve(torch_backend)
+            .map_err(ArgumentError::from)?;
 
         // If `--upgrade` was passed explicitly, warn.
         if installer.upgrade || !installer.upgrade_package.is_empty() {
@@ -990,7 +995,12 @@ impl ToolRunSettings {
             .as_ref()
             .map_or_default(|options| options.install_mirrors.clone());
         let options = combine_resolver_installer_options(
-            resolver_installer_options(installer, build, configured_indexes(filesystem.as_ref()))?,
+            resolver_installer_options(
+                installer,
+                build,
+                configured_indexes(filesystem.as_ref()),
+                environment,
+            )?,
             filesystem,
             environment,
         )?;
@@ -1100,13 +1110,21 @@ impl ToolInstallSettings {
             python_platform,
             torch_backend,
         } = args;
-        let torch_backend = environment::value_enum(torch_backend, EnvVars::UV_TORCH_BACKEND)?;
+        let torch_backend = environment
+            .torch_backend
+            .resolve(torch_backend)
+            .map_err(ArgumentError::from)?;
 
         let filesystem_install_mirrors = filesystem
             .as_ref()
             .map_or_default(|options| options.install_mirrors.clone());
         let options = combine_resolver_installer_options(
-            resolver_installer_options(installer, build, configured_indexes(filesystem.as_ref()))?,
+            resolver_installer_options(
+                installer,
+                build,
+                configured_indexes(filesystem.as_ref()),
+                environment,
+            )?,
             filesystem,
             environment,
         )?;
@@ -1226,7 +1244,12 @@ impl ToolUpgradeSettings {
 
         // Upgrade merges each saved receipt between the CLI and filesystem options.
         let args = apply_resolver_installer_env_defaults(
-            resolver_installer_options(installer, build, configured_indexes(filesystem.as_ref()))?,
+            resolver_installer_options(
+                installer,
+                build,
+                configured_indexes(filesystem.as_ref()),
+                environment,
+            )?,
             environment,
         )?;
         let filesystem_install_mirrors = filesystem
@@ -1304,7 +1327,10 @@ impl ToolListSettings {
             show_python,
             outdated: flag(outdated, no_outdated, "outdated")?.unwrap_or(false),
             args: ResolverInstallerOptions {
-                exclude_newer: environment::value(exclude_newer, EnvVars::UV_EXCLUDE_NEWER)?,
+                exclude_newer: environment
+                    .exclude_newer
+                    .resolve(exclude_newer)
+                    .map_err(ArgumentError::from)?,
                 exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
                 ..ResolverInstallerOptions::default()
             },
@@ -1546,7 +1572,10 @@ impl PythonInstallSettings {
             default,
             compile_bytecode,
         } = args;
-        let install_dir = environment::path(install_dir, EnvVars::UV_PYTHON_INSTALL_DIR)?;
+        let install_dir = environment
+            .python_install_dir
+            .resolve(install_dir)
+            .map_err(ArgumentError::from)?;
 
         Ok(Self {
             install_dir,
@@ -1570,6 +1599,7 @@ impl PythonInstallSettings {
             compile_bytecode: environment::compile_bytecode(
                 compile_bytecode.compile_bytecode,
                 compile_bytecode.no_compile_bytecode,
+                environment,
             )?
             .unwrap_or_default(),
         })
@@ -1621,7 +1651,10 @@ impl PythonUpgradeSettings {
             python_downloads_json_url: _,
             compile_bytecode,
         } = args;
-        let install_dir = environment::path(install_dir, EnvVars::UV_PYTHON_INSTALL_DIR)?;
+        let install_dir = environment
+            .python_install_dir
+            .resolve(install_dir)
+            .map_err(ArgumentError::from)?;
 
         Ok(Self {
             install_dir,
@@ -1635,6 +1668,7 @@ impl PythonUpgradeSettings {
             compile_bytecode: environment::compile_bytecode(
                 compile_bytecode.compile_bytecode,
                 compile_bytecode.no_compile_bytecode,
+                environment,
             )?
             .unwrap_or_default(),
         })
@@ -1654,13 +1688,17 @@ impl PythonUninstallSettings {
     pub fn resolve(
         args: PythonUninstallArgs,
         _filesystem: Option<FilesystemOptions>,
+        environment: &EnvironmentOptions,
     ) -> Result<Self> {
         let PythonUninstallArgs {
             install_dir,
             targets,
             all,
         } = args;
-        let install_dir = environment::path(install_dir, EnvVars::UV_PYTHON_INSTALL_DIR)?;
+        let install_dir = environment
+            .python_install_dir
+            .resolve(install_dir)
+            .map_err(ArgumentError::from)?;
 
         Ok(Self {
             install_dir,
@@ -1698,7 +1736,8 @@ impl PythonFindSettings {
             script,
             python_downloads_json_url,
         } = args;
-        let no_project = script.is_none() && environment::flag(no_project, EnvVars::UV_NO_PROJECT)?;
+        let no_project =
+            script.is_none() && environment::flag(no_project, &environment.no_project)?;
 
         let python_downloads_json_url = environment
             .install_mirrors
@@ -1713,7 +1752,8 @@ impl PythonFindSettings {
             show_version,
             resolve_links,
             no_project,
-            system: script.is_none() && environment::system(system, no_system)?.unwrap_or_default(),
+            system: script.is_none()
+                && environment::system(system, no_system, environment)?.unwrap_or_default(),
             python_downloads_json_url,
         })
     }
@@ -1746,7 +1786,7 @@ impl PythonPinSettings {
             rm,
             python_downloads_json_url,
         } = args;
-        let no_project = environment::flag(no_project, EnvVars::UV_NO_PROJECT)?;
+        let no_project = environment::flag(no_project, &environment.no_project)?;
 
         let filesystem_install_mirrors = filesystem.map_or_default(|fs| fs.install_mirrors.clone());
 
@@ -1849,7 +1889,7 @@ impl SyncSettings {
             output_format,
         } = args;
         let no_default_groups = script.is_none()
-            && environment::flag(no_default_groups, EnvVars::UV_NO_DEFAULT_GROUPS)?;
+            && environment::flag(no_default_groups, &environment.no_default_groups)?;
         let filesystem_install_mirrors = filesystem
             .as_ref()
             .map_or_default(|fs| fs.install_mirrors.clone());
@@ -2069,7 +2109,7 @@ impl UpgradeSettings {
             .as_ref()
             .map_or_default(|fs| fs.install_mirrors.clone());
         let (packages, exclude, options) =
-            upgrade_options(args, configured_indexes(filesystem.as_ref()))?;
+            upgrade_options(args, configured_indexes(filesystem.as_ref()), environment)?;
         let mut settings =
             combine_resolver_installer_settings(options, filesystem, environment)?.resolver;
         settings.upgrade = if packages.is_empty() {
@@ -2302,8 +2342,12 @@ impl AddSettings {
             DependencyType::Production
         };
 
-        let options =
-            resolver_installer_options(installer, build, configured_indexes(filesystem.as_ref()))?;
+        let options = resolver_installer_options(
+            installer,
+            build,
+            configured_indexes(filesystem.as_ref()),
+            environment,
+        )?;
         if options.indexes.index_url.is_some() {
             if script.is_some() {
                 warn_user_once!(
@@ -2681,7 +2725,7 @@ impl TreeSettings {
             python,
         } = args;
         let no_default_groups =
-            environment::flag(no_default_groups, EnvVars::UV_NO_DEFAULT_GROUPS)?;
+            environment::flag(no_default_groups, &environment.no_default_groups)?;
 
         let filesystem_install_mirrors = filesystem
             .as_ref()
@@ -2815,10 +2859,10 @@ impl ExportSettings {
             python,
         } = args;
         if batch.is_some() {
-            environment::check_conflict("batch", EnvVars::UV_NO_DEFAULT_GROUPS)?;
+            environment::check_conflict("batch", &environment.no_default_groups)?;
         }
         let no_default_groups =
-            environment::flag(no_default_groups, EnvVars::UV_NO_DEFAULT_GROUPS)?;
+            environment::flag(no_default_groups, &environment.no_default_groups)?;
         let filesystem_install_mirrors = filesystem
             .as_ref()
             .map_or_default(|fs| fs.install_mirrors.clone());
@@ -2925,7 +2969,7 @@ impl FormatSettings {
             no_project,
             show_version,
         } = args;
-        let no_project = environment::flag(no_project, EnvVars::UV_NO_PROJECT)?;
+        let no_project = environment::flag(no_project, &environment.no_project)?;
 
         Ok(Self {
             ruff_path: environment.ruff_path,
@@ -2933,7 +2977,10 @@ impl FormatSettings {
             diff,
             extra_args,
             version,
-            exclude_newer: environment::value(exclude_newer, EnvVars::UV_EXCLUDE_NEWER)?
+            exclude_newer: environment
+                .exclude_newer
+                .resolve(exclude_newer)
+                .map_err(ArgumentError::from)?
                 .and_then(ExcludeNewerOverride::into_value)
                 .map(|value| value.timestamp()),
             no_project,
@@ -3014,11 +3061,12 @@ impl CheckSettings {
         } = args;
         let explicit_target = script.is_some() || !package.is_empty() || all_packages;
         if !explicit_target && no_install_project {
-            environment::check_conflict("no-install-project", EnvVars::UV_NO_PROJECT)?;
+            environment::check_conflict("no-install-project", &environment.no_project)?;
         }
         let no_default_groups = script.is_none()
-            && environment::flag(no_default_groups, EnvVars::UV_NO_DEFAULT_GROUPS)?;
-        let no_project = !explicit_target && environment::flag(no_project, EnvVars::UV_NO_PROJECT)?;
+            && environment::flag(no_default_groups, &environment.no_default_groups)?;
+        let no_project =
+            !explicit_target && environment::flag(no_project, &environment.no_project)?;
 
         let filesystem_install_mirrors = filesystem
             .as_ref()
@@ -3139,7 +3187,7 @@ impl AuditSettings {
             resolver,
         } = args;
         let no_default_groups =
-            environment::flag(no_default_groups, EnvVars::UV_NO_DEFAULT_GROUPS)?;
+            environment::flag(no_default_groups, &environment.no_default_groups)?;
 
         let filesystem_install_mirrors = filesystem
             .as_ref()
@@ -3346,7 +3394,10 @@ impl PipCompileSettings {
             torch_backend,
             compat_args: _,
         } = args;
-        let torch_backend = environment::value_enum(torch_backend, EnvVars::UV_TORCH_BACKEND)?;
+        let torch_backend = environment
+            .torch_backend
+            .resolve(torch_backend)
+            .map_err(ArgumentError::from)?;
 
         let constraints_from_workspace = if let Some(configuration) = &filesystem {
             configuration
@@ -3444,7 +3495,7 @@ impl PipCompileSettings {
             settings: PipSettings::combine(
                 PipOptions {
                     python: python.and_then(Maybe::into_option),
-                    system: environment::system(system, no_system)?,
+                    system: environment::system(system, no_system, &environment)?,
                     extra,
                     all_extras: flag(all_extras, no_all_extras, "all-extras")?,
                     no_deps: flag(no_deps, deps, "deps")?,
@@ -3454,10 +3505,10 @@ impl PipCompileSettings {
                     no_strip_markers: flag(no_strip_markers, strip_markers, "strip-markers")?,
                     no_annotate: flag(no_annotate, annotate, "annotate")?,
                     no_header: flag(no_header, header, "header")?,
-                    custom_compile_command: environment::value(
-                        custom_compile_command,
-                        EnvVars::UV_CUSTOM_COMPILE_COMMAND,
-                    )?,
+                    custom_compile_command: environment
+                        .custom_compile_command
+                        .resolve(custom_compile_command)
+                        .map_err(ArgumentError::from)?,
                     generate_hashes: flag(generate_hashes, no_generate_hashes, "generate-hashes")?,
                     python_version,
                     python_platform,
@@ -3482,7 +3533,8 @@ impl PipCompileSettings {
                     )?,
                     annotation_style,
                     torch_backend,
-                    ..resolver.into_pip_options(configured_indexes(filesystem.as_ref()))?
+                    ..resolver
+                        .into_pip_options(configured_indexes(filesystem.as_ref()), &environment)?
                 }
                 .combine(PipOptions::try_from(build)?),
                 filesystem,
@@ -3572,15 +3624,16 @@ impl PipSyncSettings {
             settings: PipSettings::combine(
                 PipOptions {
                     python: environment::python(python)?,
-                    system: environment::system(system, no_system)?,
+                    system: environment::system(system, no_system, &environment)?,
                     break_system_packages: environment::break_system_packages(
                         break_system_packages,
                         no_break_system_packages,
+                        &environment,
                     )?,
                     target,
                     prefix,
-                    require_hashes: hash_checking.require_hashes()?,
-                    verify_hashes: hash_checking.verify_hashes()?,
+                    require_hashes: hash_checking.require_hashes(&environment)?,
+                    verify_hashes: hash_checking.verify_hashes(&environment)?,
                     allow_empty_requirements: flag(
                         allow_empty_requirements,
                         no_allow_empty_requirements,
@@ -3592,11 +3645,12 @@ impl PipSyncSettings {
                     extra,
                     all_extras: flag(all_extras, no_all_extras, "all-extras")?,
                     group: Some(group),
-                    torch_backend: environment::value_enum(
-                        torch_backend,
-                        EnvVars::UV_TORCH_BACKEND,
-                    )?,
-                    ..installer.into_pip_options(configured_indexes(filesystem.as_ref()))?
+                    torch_backend: environment
+                        .torch_backend
+                        .resolve(torch_backend)
+                        .map_err(ArgumentError::from)?,
+                    ..installer
+                        .into_pip_options(configured_indexes(filesystem.as_ref()), &environment)?
                 }
                 .combine(PipOptions::try_from(build)?),
                 filesystem,
@@ -3680,7 +3734,10 @@ impl PipInstallSettings {
             compat_args: _,
             check,
         } = args;
-        let torch_backend = environment::value_enum(torch_backend, EnvVars::UV_TORCH_BACKEND)?;
+        let torch_backend = environment
+            .torch_backend
+            .resolve(torch_backend)
+            .map_err(ArgumentError::from)?;
 
         let constraints_from_workspace = if let Some(configuration) = &filesystem {
             configuration
@@ -3776,10 +3833,11 @@ impl PipInstallSettings {
             settings: PipSettings::combine(
                 PipOptions {
                     python: environment::python(python)?,
-                    system: environment::system(system, no_system)?,
+                    system: environment::system(system, no_system, &environment)?,
                     break_system_packages: environment::break_system_packages(
                         break_system_packages,
                         no_break_system_packages,
+                        &environment,
                     )?,
                     target,
                     prefix,
@@ -3790,10 +3848,11 @@ impl PipInstallSettings {
                     no_deps: flag(no_deps, deps, "deps")?,
                     python_version,
                     python_platform,
-                    require_hashes: hash_checking.require_hashes()?,
-                    verify_hashes: hash_checking.verify_hashes()?,
+                    require_hashes: hash_checking.require_hashes(&environment)?,
+                    verify_hashes: hash_checking.verify_hashes(&environment)?,
                     torch_backend,
-                    ..installer.into_pip_options(configured_indexes(filesystem.as_ref()))?
+                    ..installer
+                        .into_pip_options(configured_indexes(filesystem.as_ref()), &environment)?
                 }
                 .combine(PipOptions::try_from(build)?),
                 filesystem,
@@ -3841,17 +3900,18 @@ impl PipUninstallSettings {
             settings: PipSettings::combine(
                 PipOptions {
                     python: environment::python(python)?,
-                    system: environment::system(system, no_system)?,
+                    system: environment::system(system, no_system, &environment)?,
                     break_system_packages: environment::break_system_packages(
                         break_system_packages,
                         no_break_system_packages,
+                        &environment,
                     )?,
                     target,
                     prefix,
-                    keyring_provider: environment::value_enum(
-                        keyring_provider,
-                        EnvVars::UV_KEYRING_PROVIDER,
-                    )?,
+                    keyring_provider: environment
+                        .keyring_provider
+                        .resolve(keyring_provider)
+                        .map_err(ArgumentError::from)?,
                     ..PipOptions::default()
                 },
                 filesystem,
@@ -3898,7 +3958,7 @@ impl PipFreezeSettings {
             settings: PipSettings::combine(
                 PipOptions {
                     python: environment::python(python)?,
-                    system: environment::system(system, no_system)?,
+                    system: environment::system(system, no_system, &environment)?,
                     strict: flag(strict, no_strict, "strict")?,
                     target,
                     prefix,
@@ -3954,11 +4014,12 @@ impl PipListSettings {
             settings: PipSettings::combine(
                 PipOptions {
                     python: environment::python(python)?,
-                    system: environment::system(system, no_system)?,
+                    system: environment::system(system, no_system, &environment)?,
                     strict: flag(strict, no_strict, "strict")?,
                     target,
                     prefix,
-                    ..fetch.into_pip_options(configured_indexes(filesystem.as_ref()))?
+                    ..fetch
+                        .into_pip_options(configured_indexes(filesystem.as_ref()), &environment)?
                 },
                 filesystem,
                 environment,
@@ -4001,7 +4062,7 @@ impl PipShowSettings {
             settings: PipSettings::combine(
                 PipOptions {
                     python: environment::python(python)?,
-                    system: environment::system(system, no_system)?,
+                    system: environment::system(system, no_system, &environment)?,
                     strict: flag(strict, no_strict, "strict")?,
                     target,
                     prefix,
@@ -4057,9 +4118,10 @@ impl PipTreeSettings {
             settings: PipSettings::combine(
                 PipOptions {
                     python: environment::python(python)?,
-                    system: environment::system(system, no_system)?,
+                    system: environment::system(system, no_system, &environment)?,
                     strict: flag(strict, no_strict, "strict")?,
-                    ..fetch.into_pip_options(configured_indexes(filesystem.as_ref()))?
+                    ..fetch
+                        .into_pip_options(configured_indexes(filesystem.as_ref()), &environment)?
                 },
                 filesystem,
                 environment,
@@ -4093,7 +4155,7 @@ impl PipCheckSettings {
             settings: PipSettings::combine(
                 PipOptions {
                     python: environment::python(python)?,
-                    system: environment::system(system, no_system)?,
+                    system: environment::system(system, no_system, &environment)?,
                     python_version,
                     python_platform,
                     ..PipOptions::default()
@@ -4202,8 +4264,8 @@ impl BuildSettings {
             )?,
             build_constraints_from_workspace,
             hash_checking: HashCheckingMode::from_args(
-                hash_checking.require_hashes()?,
-                hash_checking.verify_hashes()?,
+                hash_checking.require_hashes(environment)?,
+                hash_checking.verify_hashes(environment)?,
             ),
             python: environment::python(python)?,
             refresh: Refresh::try_from(refresh)?,
@@ -4256,11 +4318,7 @@ impl VenvSettings {
             relocatable,
             no_relocatable,
             index_args,
-            registry_client:
-                RegistryClientArgs {
-                    index_strategy,
-                    keyring_provider,
-                },
+            registry_client,
             exclude_newer:
                 PackageExcludeNewerArgs {
                     exclude_newer: ExcludeNewerArgs { exclude_newer },
@@ -4271,8 +4329,8 @@ impl VenvSettings {
             refresh,
             compat_args: _,
         } = args;
-        let no_project = environment::flag(no_project, EnvVars::UV_NO_PROJECT)?;
-        let system = environment::system(system, no_system)?;
+        let no_project = environment::flag(no_project, &environment.no_project)?;
+        let system = environment::system(system, no_system, &environment)?;
         if system == Some(true) {
             warn_user_once!(
                 "The `--system` flag has no effect, `uv venv` always ignores virtual environments when finding a Python interpreter; did you mean `--no-managed-python`?"
@@ -4298,6 +4356,13 @@ impl VenvSettings {
             None,
         )?;
 
+        let refresh = Refresh::try_from(refresh)?;
+        let python = environment::python(python)?;
+        let RegistryClientArgs {
+            index_strategy,
+            keyring_provider,
+        } = registry_client.resolve(&environment)?;
+
         Ok(Self {
             seed,
             allow_existing,
@@ -4310,23 +4375,23 @@ impl VenvSettings {
             no_project,
             relocatable: relocatable.into(),
             no_relocatable: no_relocatable.into(),
-            refresh: Refresh::try_from(refresh)?,
+            refresh,
             settings: PipSettings::combine(
                 PipOptions {
-                    python: environment::python(python)?,
+                    python,
                     system,
-                    index_strategy: environment::value_enum(
-                        index_strategy,
-                        EnvVars::UV_INDEX_STRATEGY,
-                    )?,
-                    keyring_provider: environment::value_enum(
-                        keyring_provider,
-                        EnvVars::UV_KEYRING_PROVIDER,
-                    )?,
-                    exclude_newer: environment::value(exclude_newer, EnvVars::UV_EXCLUDE_NEWER)?,
+                    index_strategy,
+                    keyring_provider,
+                    exclude_newer: environment
+                        .exclude_newer
+                        .resolve(exclude_newer)
+                        .map_err(ArgumentError::from)?,
                     exclude_newer_package: exclude_newer_package
                         .map(ExcludeNewerPackage::from_iter),
-                    link_mode: environment::value_enum(link_mode, EnvVars::UV_LINK_MODE)?,
+                    link_mode: environment
+                        .link_mode
+                        .resolve(link_mode)
+                        .map_err(ArgumentError::from)?,
                     ..index_args.into_pip_options(configured_indexes(filesystem.as_ref()))?
                 },
                 filesystem,
@@ -4375,6 +4440,7 @@ fn resolve_resolver_settings(
         args.into(),
         build,
         configured_indexes(filesystem.as_ref()),
+        environment,
         // Resolver-only commands never install packages, so skip `UV_COMPILE_BYTECODE`.
         None,
     )?;
@@ -4388,7 +4454,12 @@ fn resolve_resolver_installer_settings(
     filesystem: Option<FilesystemOptions>,
     environment: &EnvironmentOptions,
 ) -> Result<ResolverInstallerSettings> {
-    let args = resolver_installer_options(args, build, configured_indexes(filesystem.as_ref()))?;
+    let args = resolver_installer_options(
+        args,
+        build,
+        configured_indexes(filesystem.as_ref()),
+        environment,
+    )?;
 
     combine_resolver_installer_settings(args, filesystem, environment)
 }
@@ -4964,7 +5035,7 @@ impl PublishSettings {
         filesystem: Option<FilesystemOptions>,
         environment: &EnvironmentOptions,
     ) -> Result<Self> {
-        let args = args.with_environment()?;
+        let args = args.with_environment(environment)?;
         let Options {
             publish, top_level, ..
         } = filesystem
@@ -5095,43 +5166,18 @@ impl AuthLoginSettings {
     }
 }
 
-// Environment variables that are not exposed as CLI arguments.
-mod env {
-    use uv_static::EnvVars;
-    pub(super) const UV_PYTHON_DOWNLOADS: (&str, &str) = (
-        EnvVars::UV_PYTHON_DOWNLOADS,
-        "one of 'auto', 'true', 'manual', 'never', or 'false'",
-    );
-}
-
-/// Attempt to load and parse an environment variable with the given name.
-///
-/// Exits the program and prints an error message containing the expected type if
-/// parsing values.
-fn env<T>((name, expected): (&str, &str)) -> Option<T>
-where
-    T: FromStr,
-{
-    let val = match std::env::var(name) {
-        Ok(val) => val,
-        Err(VarError::NotPresent) => return None,
-        Err(VarError::NotUnicode(_)) => parse_failure(name, expected),
-    };
-    Some(
-        val.parse()
-            .unwrap_or_else(|_| parse_failure(name, expected)),
-    )
-}
-
-/// Prints a parse error and exits the process.
 #[expect(clippy::exit, clippy::print_stderr)]
-fn parse_failure(name: &str, expected: &str) -> ! {
-    eprintln!("error: invalid value for {name}, expected {expected}");
+fn python_downloads_error(name: &str) -> ! {
+    eprintln!(
+        "error: invalid value for {name}, expected one of 'auto', 'true', 'manual', 'never', or 'false'"
+    );
     process::exit(1)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::str::FromStr;
+
     use crate::{IndexArgs, RegistryClientArgs};
 
     use super::*;
