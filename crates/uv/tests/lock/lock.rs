@@ -5942,7 +5942,6 @@ fn lock_dependency_non_existent_extra() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: The regular check found the lockfile up to date, but the metadata-free check did not: Resolved dependencies for `project==0.1.0` differ; removed: flask==3.0.2
     Resolved 9 packages in [TIME]
     ");
 
@@ -30002,7 +30001,6 @@ fn lock_dropped_dev_extra() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: The regular check found the lockfile up to date, but the metadata-free check did not: Resolved dependencies for `project==0.1.0` differ; removed: coverage==7.4.4
     Resolved 2 packages in [TIME]
     ");
 
@@ -30011,7 +30009,6 @@ fn lock_dropped_dev_extra() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked").arg("--offline").arg("--no-cache"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: The regular check found the lockfile up to date, but the metadata-free check did not: Resolved dependencies for `project==0.1.0` differ; removed: coverage==7.4.4
     Resolved 2 packages in [TIME]
     ");
 

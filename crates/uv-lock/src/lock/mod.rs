@@ -542,6 +542,36 @@ impl DependencyContext<'_> {
             })
     }
 
+    /// Collect requests for registry extras whose sections are absent from a regular lock.
+    fn omitted_registry_extras<'a>(
+        self,
+        target: &Package,
+        requirements: &'a [Requirement],
+        root: &Path,
+    ) -> Result<BTreeMap<&'a ExtraName, MarkerTree>, LockError> {
+        let mut selections = BTreeMap::new();
+        if !matches!(target.id.source, Source::Registry(_)) {
+            return Ok(selections);
+        }
+        for requirement in requirements {
+            if requirement.name != target.id.name
+                || !Lock::package_satisfies_requirement(target, requirement, root)?
+            {
+                continue;
+            }
+            // The resolver merges requests for the same extra across marker branches.
+            let marker = self.requirement_marker(target.root_requirement_marker(requirement));
+            for extra in &requirement.extras {
+                if target.optional_dependencies.contains_key(extra) {
+                    continue;
+                }
+                let selected = selections.entry(extra).or_insert(MarkerTree::FALSE);
+                *selected = selected.or(marker);
+            }
+        }
+        Ok(selections)
+    }
+
     /// Return the conflict item selected by this extra or dependency-group node, if any.
     fn selected_conflict(
         self,
@@ -4720,16 +4750,37 @@ impl Lock {
         let cross_check = self.supports_provides_extra() && !preview_lock;
         let mut source_tree_metadata = FxHashMap::default();
         let mut validate = async |metadata_free: bool| {
-            let stripped = (metadata_free && has_metadata && cross_check)
-                .then(|| self.clone().without_package_metadata());
-            let lock = stripped.as_ref().unwrap_or(self);
+            let versions = Overrides::from_entries(normalized_overrides.clone()).map(|overrides| {
+                VersionChecker::new(
+                    self,
+                    packages,
+                    dependency_metadata,
+                    Constraints::from_requirements(normalized_constraints.iter().cloned()),
+                    DependencyModifiers::new(
+                        overrides,
+                        Excludes::from_entries(excludes.iter().cloned()),
+                    ),
+                )
+            });
+            let stripped;
+            let (lock, versions) = match versions {
+                Ok(versions) if metadata_free && has_metadata && cross_check => {
+                    stripped = versions.project_without_package_metadata(root)?;
+                    (&stripped, Some(versions.for_lock(&stripped)))
+                }
+                Ok(versions) => (self, Some(versions)),
+                Err(error) if metadata_free => {
+                    return Err(LockErrorKind::InvalidScopedOverride(error).into());
+                }
+                // Regular validation can still compare saved declarations.
+                Err(_) => (self, None),
+            };
             lock.satisfies_packages(
                 root,
                 packages,
                 requirements,
                 &normalized_constraints,
-                &normalized_overrides,
-                excludes,
+                versions.as_ref(),
                 dependency_groups,
                 dependency_metadata,
                 indexes,
@@ -4827,8 +4878,7 @@ impl Lock {
         packages: &BTreeMap<PackageName, WorkspaceMember>,
         requirements: &[Requirement],
         normalized_constraints: &BTreeSet<Requirement>,
-        normalized_overrides: &[Override<Requirement>],
-        excludes: &[ExcludeDependency],
+        versions: Option<&VersionChecker<'_, '_>>,
         dependency_groups: &BTreeMap<GroupName, Vec<Requirement>>,
         dependency_metadata: &DependencyMetadata,
         indexes: Option<&IndexLocations>,
@@ -4848,37 +4898,15 @@ impl Lock {
         let mut validated_extras: FxHashMap<PackageIndex, BTreeMap<ExtraName, UniversalMarker>> =
             FxHashMap::default();
 
-        // Skip the version check if a package-scoped override uses an unsupported source, such as
-        // a direct URL or a named index. Standard validation can still compare the package's
-        // current requirements with those saved in the lockfile. Metadata-free validation
-        // needs the overrides to check resolved dependencies, so return the error below.
-        let versions = Overrides::from_entries(normalized_overrides.to_vec()).map(|overrides| {
-            VersionChecker::new(
-                self,
-                packages,
-                dependency_metadata,
-                Constraints::from_requirements(normalized_constraints.iter().cloned()),
-                DependencyModifiers::new(
-                    overrides,
-                    Excludes::from_entries(excludes.iter().cloned()),
-                ),
-            )
-        });
-        if let Ok(versions) = &versions
+        if let Some(versions) = versions
             && let Some(mismatch) = versions.check()
         {
             return Ok(LockSatisfaction::Mismatch(mismatch));
         }
 
-        let versions = if allow_missing_package_metadata {
-            Some(versions.map_err(LockErrorKind::InvalidScopedOverride)?)
-        } else {
-            None
-        };
+        let versions = versions.filter(|_| allow_missing_package_metadata);
         let default_modifiers = DependencyModifiers::default();
-        let dependency_modifiers = versions
-            .as_ref()
-            .map_or(&default_modifiers, VersionChecker::modifiers);
+        let dependency_modifiers = versions.map_or(&default_modifiers, VersionChecker::modifiers);
         // Projectless workspace groups and scripts are root declarations, so apply only
         // global overrides and exclusions before using them for sources or validation.
         let root_requirements = dependency_modifiers
@@ -5159,7 +5187,7 @@ impl Lock {
                             &metadata.provides_extra,
                             metadata.dependency_groups,
                             &dependency_sources,
-                            versions.as_ref(),
+                            versions,
                             requires_python.as_ref(),
                             Some(version),
                             package_index,
@@ -5227,7 +5255,7 @@ impl Lock {
                         &metadata.provides_extra,
                         metadata.dependency_groups,
                         &dependency_sources,
-                        versions.as_ref(),
+                        versions,
                         metadata.requires_python.as_ref(),
                         Some(&metadata.version),
                         package_index,
@@ -5293,7 +5321,7 @@ impl Lock {
                         &metadata.provides_extra,
                         metadata.dependency_groups,
                         &dependency_sources,
-                        versions.as_ref(),
+                        versions,
                         requires_python.as_ref(),
                         None,
                         package_index,
@@ -5358,7 +5386,7 @@ impl Lock {
                         &metadata.provides_extra,
                         metadata.dependency_groups,
                         &dependency_sources,
-                        versions.as_ref(),
+                        versions,
                         metadata.requires_python.as_ref(),
                         Some(&metadata.version),
                         package_index,
