@@ -1,4 +1,4 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::iter;
 use std::num::NonZeroUsize;
@@ -13,20 +13,26 @@ use serde_ignored::Path as IgnoredPath;
 use toml_writer::{TomlKeyBuilder, TomlWrite};
 use tracing::info_span;
 use uv_client::{DEFAULT_CONNECT_TIMEOUT, DEFAULT_READ_TIMEOUT, DEFAULT_READ_TIMEOUT_UPLOAD};
-use uv_configuration::{GitLfsSetting, ProjectBuildBackend, RequiredVersion, RequirementsInput};
+use uv_configuration::{
+    ForkStrategy, GitLfsSetting, IndexStrategy, KeyringProviderType, PrereleaseMode,
+    ProjectBuildBackend, RequiredVersion, RequirementsInput, ResolutionMode,
+};
 use uv_dirs::{system_config_file, user_config_dir};
-use uv_distribution_types::{IndexUrlError, Origin, SupportedVariantProperties};
+use uv_distribution_types::{
+    ExcludeNewerOverride, IndexUrlError, Origin, SupportedVariantProperties,
+};
 use uv_flags::EnvironmentFlags;
 use uv_fs::Simplified;
+use uv_install_wheel::LinkMode;
 use uv_normalize::{GroupName, PackageName};
 use uv_pep440::Version;
-use uv_python_types::PythonArchitecture;
+use uv_python_types::{PythonArchitecture, PythonDownloads};
 use uv_redacted::SafeUrl;
 use uv_static::{
     EnvVars, InvalidEnvironmentVariable, parse_boolish, parse_boolish_environment_variable,
-    parse_environment_value,
+    parse_environment_path, parse_environment_value,
 };
-use uv_torch::AmdGpuArchitecture;
+use uv_torch::{AmdGpuArchitecture, TorchMode};
 use uv_warnings::warn_user;
 
 pub use crate::combine::*;
@@ -861,33 +867,54 @@ pub struct Concurrency {
     pub cache_reads: Option<NonZeroUsize>,
 }
 
-/// An environment variable captured at startup and parsed only when selected by a resolver.
+/// Parse an argument default without exposing non-Unicode bytes in diagnostics.
+pub fn parse_argument<T, E: fmt::Display>(
+    name: &'static str,
+    value: &OsStr,
+    parse: impl FnOnce(&str) -> Result<T, E>,
+) -> Result<T, InvalidEnvironmentVariable> {
+    if value.to_str().is_none() {
+        return Err(InvalidEnvironmentVariable {
+            name,
+            value: "<non-UTF-8>".to_string(),
+            err: "expected a valid UTF-8 string".to_string(),
+        });
+    }
+    parse_environment_value(name, value, parse)
+}
+
+/// An environment variable whose captured value is parsed only when selected by a resolver.
 #[derive(Clone)]
 pub struct EnvVar<T> {
-    pub name: &'static str,
-    // Most variables are unset. Keep the raw value and parser off the stack so commands
-    // can carry the environment across await points without growing their futures.
+    // Most variables are unset. Keep the name, value and parser together so each
+    // variable takes just one pointer in futures that hold the environment.
     value: Option<Box<EnvValue<T>>>,
 }
 
 #[derive(Clone)]
 struct EnvValue<T> {
+    name: &'static str,
     raw: OsString,
-    parse: fn(&str) -> Result<Option<T>, String>,
+    parse: EnvParser<T>,
 }
+
+type EnvParser<T> = fn(&'static str, &OsStr) -> Result<Option<T>, InvalidEnvironmentVariable>;
 
 // Raw values can contain credentials, including in malformed URLs.
 impl<T> fmt::Debug for EnvVar<T> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_tuple("EnvVar").field(&self.name).finish()
+        formatter
+            .debug_tuple("EnvVar")
+            .field(&self.value.as_ref().map(|value| value.name))
+            .finish()
     }
 }
 
 impl<T> EnvVar<T> {
-    fn with_parser(name: &'static str, parse: fn(&str) -> Result<Option<T>, String>) -> Self {
+    /// Capture a variable whose parser needs the original OS string, e.g. a path or a list.
+    pub fn with_parser(name: &'static str, parse: EnvParser<T>) -> Self {
         Self {
-            name,
-            value: std::env::var_os(name).map(|raw| Box::new(EnvValue { raw, parse })),
+            value: std::env::var_os(name).map(|raw| Box::new(EnvValue { name, raw, parse })),
         }
     }
 
@@ -898,10 +925,15 @@ impl<T> EnvVar<T> {
 
     /// Parse the captured value when this setting is selected.
     pub fn value(&self) -> Result<Option<T>, InvalidEnvironmentVariable> {
-        let Some(EnvValue { raw, parse }) = self.value.as_deref() else {
+        Ok(self.value_with_name()?.map(|(_, value)| value))
+    }
+
+    /// Include the variable name when a diagnostic needs to identify the selected source.
+    pub fn value_with_name(&self) -> Result<Option<(&'static str, T)>, InvalidEnvironmentVariable> {
+        let Some(value) = self.value.as_deref() else {
             return Ok(None);
         };
-        parse_environment_value(self.name, raw, parse)
+        Ok((value.parse)(value.name, &value.raw)?.map(|parsed| (value.name, parsed)))
     }
 
     /// Use the environment only if a higher-priority source did not supply a value.
@@ -918,11 +950,49 @@ where
     T::Err: fmt::Display,
 {
     fn scalar(name: &'static str) -> Self {
-        Self::with_parser(name, |value| {
-            if value.is_empty() {
-                return Ok(None);
-            }
-            value.parse::<T>().map(Some).map_err(|err| err.to_string())
+        Self::with_parser(name, |name, raw| {
+            parse_environment_value(name, raw, |value| {
+                if value.is_empty() {
+                    return Ok(None);
+                }
+                value.parse::<T>().map(Some)
+            })
+        })
+    }
+
+    /// Parse an argument default, including an explicitly empty value.
+    pub fn argument(name: &'static str) -> Self {
+        Self::with_parser(name, |name, raw| {
+            parse_argument(name, raw, str::parse).map(Some)
+        })
+    }
+}
+
+impl<T: ValueEnum> EnvVar<T> {
+    /// Parse the same spellings as a command-line value enum.
+    pub fn value_enum(name: &'static str) -> Self {
+        Self::with_parser(name, |name, raw| {
+            parse_argument(name, raw, |value| {
+                T::from_str(value, false).map(Some).map_err(|_| {
+                    let choices = T::value_variants()
+                        .iter()
+                        .filter_map(ValueEnum::to_possible_value)
+                        .filter(|choice| !choice.is_hide_set())
+                        .map(|choice| choice.get_name().to_owned())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("expected one of: {choices}")
+                })
+            })
+        })
+    }
+}
+
+impl EnvVar<PathBuf> {
+    /// Parse a non-empty path without requiring Unicode.
+    pub fn path(name: &'static str) -> Self {
+        Self::with_parser(name, |name, raw| {
+            parse_environment_path(name, raw).map(Some)
         })
     }
 }
@@ -932,13 +1002,14 @@ where
     T::Err: fmt::Display,
 {
     fn whitespace_list(name: &'static str) -> Self {
-        Self::with_parser(name, |value| {
-            let values = value
-                .split_whitespace()
-                .map(str::parse)
-                .collect::<Result<Vec<T>, _>>()
-                .map_err(|err| err.to_string())?;
-            Ok((!values.is_empty()).then_some(values))
+        Self::with_parser(name, |name, raw| {
+            parse_environment_value(name, raw, |value| {
+                let values = value
+                    .split_whitespace()
+                    .map(str::parse)
+                    .collect::<Result<Vec<T>, _>>()?;
+                Ok::<_, T::Err>((!values.is_empty()).then_some(values))
+            })
         })
     }
 }
@@ -946,11 +1017,9 @@ where
 impl<T> EnvVar<Vec<T>> {
     /// Resolve a list for which an empty CLI vector means the option was omitted.
     pub fn resolve_list(&self, explicit: Vec<T>) -> Result<Vec<T>, InvalidEnvironmentVariable> {
-        if explicit.is_empty() {
-            Ok(self.value()?.unwrap_or_default())
-        } else {
-            Ok(explicit)
-        }
+        Ok(self
+            .resolve((!explicit.is_empty()).then_some(explicit))?
+            .unwrap_or_default())
     }
 }
 
@@ -971,14 +1040,16 @@ impl EnvVar<Vec<PackageName>> {
 
 impl EnvVar<Duration> {
     fn timeout(name: &'static str) -> Self {
-        Self::with_parser(name, |value| {
-            if value.is_empty() {
-                return Ok(None);
-            }
-            value
-                .parse::<u64>()
-                .map(|seconds| Some(Duration::from_secs(seconds)))
-                .map_err(|err| format!("{err}; value should be an integer number of seconds"))
+        Self::with_parser(name, |name, raw| {
+            parse_environment_value(name, raw, |value| {
+                if value.is_empty() {
+                    return Ok(None);
+                }
+                value
+                    .parse::<u64>()
+                    .map(|seconds| Some(Duration::from_secs(seconds)))
+                    .map_err(|err| format!("{err}; value should be an integer number of seconds"))
+            })
         })
     }
 }
@@ -986,11 +1057,13 @@ impl EnvVar<Duration> {
 pub type EnvFlag = EnvVar<bool>;
 
 impl EnvFlag {
-    fn new(name: &'static str) -> Self {
-        Self::with_parser(name, |value| {
-            parse_boolish(value)
-                .map(Some)
-                .ok_or_else(|| "expected a boolish value".to_string())
+    /// Capture a boolean environment variable.
+    pub fn new(name: &'static str) -> Self {
+        Self::with_parser(name, |name, raw| {
+            parse_environment_value(name, raw, |value| {
+                parse_boolish(value).ok_or("expected a boolish value")
+            })
+            .map(Some)
         })
     }
 
@@ -1078,6 +1151,29 @@ pub struct EnvironmentOptions {
     pub concurrency: Concurrency,
     #[cfg(feature = "tracing-durations-export")]
     pub tracing_durations_file: Option<PathBuf>,
+    pub index_strategy: EnvVar<IndexStrategy>,
+    pub keyring_provider: EnvVar<KeyringProviderType>,
+    pub resolution: EnvVar<ResolutionMode>,
+    pub prerelease: EnvVar<PrereleaseMode>,
+    pub fork_strategy: EnvVar<ForkStrategy>,
+    pub link_mode: EnvVar<LinkMode>,
+    pub torch_backend: EnvVar<TorchMode>,
+    pub exclude_newer: EnvVar<ExcludeNewerOverride>,
+    pub custom_compile_command: EnvVar<String>,
+    pub run_max_recursion_depth: EnvVar<u32>,
+    pub python_install_dir: EnvVar<PathBuf>,
+    pub python_downloads: EnvVar<PythonDownloads>,
+    pub no_project: EnvFlag,
+    pub no_default_groups: EnvFlag,
+    pub no_sources: EnvFlag,
+    pub no_build_isolation: EnvFlag,
+    pub no_build: EnvFlag,
+    pub no_binary: EnvFlag,
+    pub system_python: EnvFlag,
+    pub break_system_packages: EnvFlag,
+    pub compile_bytecode: EnvFlag,
+    pub require_hashes: EnvFlag,
+    pub no_verify_hashes: EnvFlag,
     pub frozen: EnvFlag,
     pub locked: EnvFlag,
     pub offline: EnvFlag,
@@ -1184,6 +1280,29 @@ impl EnvironmentOptions {
             tracing_durations_file: parse_path_environment_variable(
                 EnvVars::TRACING_DURATIONS_FILE,
             ),
+            index_strategy: EnvVar::value_enum(EnvVars::UV_INDEX_STRATEGY),
+            keyring_provider: EnvVar::value_enum(EnvVars::UV_KEYRING_PROVIDER),
+            resolution: EnvVar::value_enum(EnvVars::UV_RESOLUTION),
+            prerelease: EnvVar::value_enum(EnvVars::UV_PRERELEASE),
+            fork_strategy: EnvVar::value_enum(EnvVars::UV_FORK_STRATEGY),
+            link_mode: EnvVar::value_enum(EnvVars::UV_LINK_MODE),
+            torch_backend: EnvVar::value_enum(EnvVars::UV_TORCH_BACKEND),
+            exclude_newer: EnvVar::argument(EnvVars::UV_EXCLUDE_NEWER),
+            custom_compile_command: EnvVar::argument(EnvVars::UV_CUSTOM_COMPILE_COMMAND),
+            run_max_recursion_depth: EnvVar::argument(EnvVars::UV_RUN_MAX_RECURSION_DEPTH),
+            python_install_dir: EnvVar::path(EnvVars::UV_PYTHON_INSTALL_DIR),
+            python_downloads: EnvVar::argument(EnvVars::UV_PYTHON_DOWNLOADS),
+            no_project: EnvFlag::new(EnvVars::UV_NO_PROJECT),
+            no_default_groups: EnvFlag::new(EnvVars::UV_NO_DEFAULT_GROUPS),
+            no_sources: EnvFlag::new(EnvVars::UV_NO_SOURCES),
+            no_build_isolation: EnvFlag::new(EnvVars::UV_NO_BUILD_ISOLATION),
+            no_build: EnvFlag::new(EnvVars::UV_NO_BUILD),
+            no_binary: EnvFlag::new(EnvVars::UV_NO_BINARY),
+            system_python: EnvFlag::new(EnvVars::UV_SYSTEM_PYTHON),
+            break_system_packages: EnvFlag::new(EnvVars::UV_BREAK_SYSTEM_PACKAGES),
+            compile_bytecode: EnvFlag::new(EnvVars::UV_COMPILE_BYTECODE),
+            require_hashes: EnvFlag::new(EnvVars::UV_REQUIRE_HASHES),
+            no_verify_hashes: EnvFlag::new(EnvVars::UV_NO_VERIFY_HASHES),
             frozen: EnvFlag::new(EnvVars::UV_FROZEN),
             locked: EnvFlag::new(EnvVars::UV_LOCKED),
             offline: EnvFlag::new(EnvVars::UV_OFFLINE),
@@ -1219,11 +1338,13 @@ impl EnvironmentOptions {
             venv_clear: EnvFlag::new(EnvVars::UV_VENV_CLEAR),
             venv_relocatable: EnvFlag::new(EnvVars::UV_VENV_RELOCATABLE),
             init_bare: EnvFlag::new(EnvVars::UV_INIT_BARE),
-            init_build_backend: EnvVar::with_parser(EnvVars::UV_INIT_BUILD_BACKEND, |value| {
-                if value.is_empty() {
-                    return Ok(None);
-                }
-                ProjectBuildBackend::from_str(value, false).map(Some)
+            init_build_backend: EnvVar::with_parser(EnvVars::UV_INIT_BUILD_BACKEND, |name, raw| {
+                parse_environment_value(name, raw, |value| {
+                    if value.is_empty() {
+                        return Ok(None);
+                    }
+                    ProjectBuildBackend::from_str(value, false).map(Some)
+                })
             }),
             malware_check: EnvFlag::new(EnvVars::UV_MALWARE_CHECK),
             malware_check_url: EnvVar::scalar(EnvVars::UV_MALWARE_CHECK_URL),

@@ -9,8 +9,10 @@ use uv_configuration::{
 };
 use uv_distribution_types::{ConfigSettings, Index, PackageConfigSettings, Requirement};
 use uv_normalize::PackageName;
-use uv_settings::{Combine, EnvFlag, IndexOptions, PipOptions, ResolverInstallerOptions};
-use uv_static::{EnvVars, InvalidEnvironmentVariable};
+use uv_settings::{
+    Combine, EnvFlag, EnvironmentOptions, IndexOptions, PipOptions, ResolverInstallerOptions,
+};
+use uv_static::InvalidEnvironmentVariable;
 use uv_warnings::owo_colors::OwoColorize;
 
 use crate::environment;
@@ -130,9 +132,9 @@ pub(crate) fn resolve_flag(
 ) -> anyhow::Result<Flag> {
     Ok(if cli_flag {
         Flag::from_cli(name)
-    } else if env_flag.is_enabled()? {
+    } else if let Some((variable, true)) = env_flag.value_with_name()? {
         Flag::Enabled {
-            source: FlagSource::Env(env_flag.name),
+            source: FlagSource::Env(variable),
             name,
         }
     } else {
@@ -245,23 +247,27 @@ impl TryFrom<PipBuildOptionsArgs> for PipOptions {
 /// Convert command-line arguments into [`PipOptions`].
 pub(crate) trait IntoPipOptions {
     /// Convert command-line arguments into pip options using the effective configuration.
-    fn into_pip_options(self, configured_indexes: &[Index]) -> anyhow::Result<PipOptions>;
+    fn into_pip_options(
+        self,
+        configured_indexes: &[Index],
+        environment: &EnvironmentOptions,
+    ) -> anyhow::Result<PipOptions>;
 }
 
 impl IntoPipOptions for ResolverArgs {
     /// Convert resolver arguments into pip options using the effective configuration.
-    fn into_pip_options(self, configured_indexes: &[Index]) -> anyhow::Result<PipOptions> {
+    fn into_pip_options(
+        self,
+        configured_indexes: &[Index],
+        environment: &EnvironmentOptions,
+    ) -> anyhow::Result<PipOptions> {
         let Self {
             index_args,
             upgrade,
             no_upgrade,
             upgrade_package,
             upgrade_group,
-            registry_client:
-                RegistryClientArgs {
-                    index_strategy,
-                    keyring_provider,
-                },
+            registry_client,
             version_selection:
                 VersionSelectionArgs {
                     resolution,
@@ -301,20 +307,32 @@ impl IntoPipOptions for ResolverArgs {
             )));
         }
 
+        let upgrade = flag(upgrade, no_upgrade, "upgrade")?;
+        let RegistryClientArgs {
+            index_strategy,
+            keyring_provider,
+        } = registry_client.resolve(environment)?;
+
         Ok(PipOptions {
-            upgrade: flag(upgrade, no_upgrade, "upgrade")?,
+            upgrade,
             upgrade_package: Some(upgrade_package),
-            index_strategy: environment::value_enum(index_strategy, EnvVars::UV_INDEX_STRATEGY)?,
-            keyring_provider: environment::value_enum(
-                keyring_provider,
-                EnvVars::UV_KEYRING_PROVIDER,
-            )?,
-            resolution: environment::value_enum(resolution, EnvVars::UV_RESOLUTION)?,
-            fork_strategy: environment::value_enum(fork_strategy, EnvVars::UV_FORK_STRATEGY)?,
+            index_strategy,
+            keyring_provider,
+            resolution: environment
+                .resolution
+                .resolve(resolution)
+                .map_err(ArgumentError::from)?,
+            fork_strategy: environment
+                .fork_strategy
+                .resolve(fork_strategy)
+                .map_err(ArgumentError::from)?,
             prerelease: if pre {
                 Some(PrereleaseMode::Allow)
             } else {
-                environment::value_enum(prerelease, EnvVars::UV_PRERELEASE)?
+                environment
+                    .prerelease
+                    .resolve(prerelease)
+                    .map_err(ArgumentError::from)?
             },
             prerelease_package: prerelease_package.map(PrereleasePackage::from_iter),
             config_settings: config_setting
@@ -326,16 +344,22 @@ impl IntoPipOptions for ResolverArgs {
             }),
             no_build_isolation: environment::package_flag(
                 flag(no_build_isolation, build_isolation, "build-isolation")?,
-                EnvVars::UV_NO_BUILD_ISOLATION,
+                &environment.no_build_isolation,
                 &no_build_isolation_package,
             )?,
             no_build_isolation_package: Some(no_build_isolation_package),
-            exclude_newer: environment::value(exclude_newer, EnvVars::UV_EXCLUDE_NEWER)?,
+            exclude_newer: environment
+                .exclude_newer
+                .resolve(exclude_newer)
+                .map_err(ArgumentError::from)?,
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
-            link_mode: environment::value_enum(link_mode, EnvVars::UV_LINK_MODE)?,
+            link_mode: environment
+                .link_mode
+                .resolve(link_mode)
+                .map_err(ArgumentError::from)?,
             no_sources: environment::package_flag(
                 no_sources.then_some(true),
-                EnvVars::UV_NO_SOURCES,
+                &environment.no_sources,
                 &no_sources_package,
             )?,
             no_sources_package: if no_sources_package.is_empty() {
@@ -350,7 +374,11 @@ impl IntoPipOptions for ResolverArgs {
 
 impl IntoPipOptions for InstallerArgs {
     /// Convert installer arguments into pip options using the effective configuration.
-    fn into_pip_options(self, configured_indexes: &[Index]) -> anyhow::Result<PipOptions> {
+    fn into_pip_options(
+        self,
+        configured_indexes: &[Index],
+        environment: &EnvironmentOptions,
+    ) -> anyhow::Result<PipOptions> {
         let Self {
             index_args,
             reinstall:
@@ -359,11 +387,7 @@ impl IntoPipOptions for InstallerArgs {
                     no_reinstall,
                     reinstall_package,
                 },
-            registry_client:
-                RegistryClientArgs {
-                    index_strategy,
-                    keyring_provider,
-                },
+            registry_client,
             config_setting,
             config_settings_package,
             build_isolation:
@@ -385,14 +409,17 @@ impl IntoPipOptions for InstallerArgs {
                 },
         } = self;
 
+        let reinstall = flag(reinstall, no_reinstall, "reinstall")?;
+        let RegistryClientArgs {
+            index_strategy,
+            keyring_provider,
+        } = registry_client.resolve(environment)?;
+
         Ok(PipOptions {
-            reinstall: flag(reinstall, no_reinstall, "reinstall")?,
+            reinstall,
             reinstall_package: Some(reinstall_package),
-            index_strategy: environment::value_enum(index_strategy, EnvVars::UV_INDEX_STRATEGY)?,
-            keyring_provider: environment::value_enum(
-                keyring_provider,
-                EnvVars::UV_KEYRING_PROVIDER,
-            )?,
+            index_strategy,
+            keyring_provider,
             config_settings: config_setting
                 .map(|config_settings| config_settings.into_iter().collect::<ConfigSettings>()),
             config_settings_package: config_settings_package.map(|config_settings| {
@@ -404,15 +431,21 @@ impl IntoPipOptions for InstallerArgs {
                 no_build_isolation,
                 build_isolation,
                 "build-isolation",
-                EnvVars::UV_NO_BUILD_ISOLATION,
+                &environment.no_build_isolation,
             )?,
-            exclude_newer: environment::value(exclude_newer, EnvVars::UV_EXCLUDE_NEWER)?,
+            exclude_newer: environment
+                .exclude_newer
+                .resolve(exclude_newer)
+                .map_err(ArgumentError::from)?,
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
-            link_mode: environment::value_enum(link_mode, EnvVars::UV_LINK_MODE)?,
-            compile_bytecode: compile_bytecode.resolve()?,
+            link_mode: environment
+                .link_mode
+                .resolve(link_mode)
+                .map_err(ArgumentError::from)?,
+            compile_bytecode: compile_bytecode.resolve(environment)?,
             no_sources: environment::package_flag(
                 no_sources.then_some(true),
-                EnvVars::UV_NO_SOURCES,
+                &environment.no_sources,
                 &no_sources_package,
             )?,
             no_sources_package: if no_sources_package.is_empty() {
@@ -427,7 +460,11 @@ impl IntoPipOptions for InstallerArgs {
 
 impl IntoPipOptions for ResolverInstallerArgs {
     /// Convert resolver and installer arguments into pip options using the effective configuration.
-    fn into_pip_options(self, configured_indexes: &[Index]) -> anyhow::Result<PipOptions> {
+    fn into_pip_options(
+        self,
+        configured_indexes: &[Index],
+        environment: &EnvironmentOptions,
+    ) -> anyhow::Result<PipOptions> {
         let Self {
             index_args,
             upgrade,
@@ -440,11 +477,7 @@ impl IntoPipOptions for ResolverInstallerArgs {
                     no_reinstall,
                     reinstall_package,
                 },
-            registry_client:
-                RegistryClientArgs {
-                    index_strategy,
-                    keyring_provider,
-                },
+            registry_client,
             version_selection:
                 VersionSelectionArgs {
                     resolution,
@@ -485,24 +518,37 @@ impl IntoPipOptions for ResolverInstallerArgs {
             )));
         }
 
+        let upgrade = flag(upgrade, no_upgrade, "upgrade")?;
+        let reinstall = flag(reinstall, no_reinstall, "reinstall")?;
+        let RegistryClientArgs {
+            index_strategy,
+            keyring_provider,
+        } = registry_client.resolve(environment)?;
+
         Ok(PipOptions {
-            upgrade: flag(upgrade, no_upgrade, "upgrade")?,
+            upgrade,
             upgrade_package: Some(upgrade_package),
-            reinstall: flag(reinstall, no_reinstall, "reinstall")?,
+            reinstall,
             reinstall_package: Some(reinstall_package),
-            index_strategy: environment::value_enum(index_strategy, EnvVars::UV_INDEX_STRATEGY)?,
-            keyring_provider: environment::value_enum(
-                keyring_provider,
-                EnvVars::UV_KEYRING_PROVIDER,
-            )?,
-            resolution: environment::value_enum(resolution, EnvVars::UV_RESOLUTION)?,
+            index_strategy,
+            keyring_provider,
+            resolution: environment
+                .resolution
+                .resolve(resolution)
+                .map_err(ArgumentError::from)?,
             prerelease: if pre {
                 Some(PrereleaseMode::Allow)
             } else {
-                environment::value_enum(prerelease, EnvVars::UV_PRERELEASE)?
+                environment
+                    .prerelease
+                    .resolve(prerelease)
+                    .map_err(ArgumentError::from)?
             },
             prerelease_package: prerelease_package.map(PrereleasePackage::from_iter),
-            fork_strategy: environment::value_enum(fork_strategy, EnvVars::UV_FORK_STRATEGY)?,
+            fork_strategy: environment
+                .fork_strategy
+                .resolve(fork_strategy)
+                .map_err(ArgumentError::from)?,
             config_settings: config_setting
                 .map(|config_settings| config_settings.into_iter().collect::<ConfigSettings>()),
             config_settings_package: config_settings_package.map(|config_settings| {
@@ -512,17 +558,23 @@ impl IntoPipOptions for ResolverInstallerArgs {
             }),
             no_build_isolation: environment::package_flag(
                 flag(no_build_isolation, build_isolation, "build-isolation")?,
-                EnvVars::UV_NO_BUILD_ISOLATION,
+                &environment.no_build_isolation,
                 &no_build_isolation_package,
             )?,
             no_build_isolation_package: Some(no_build_isolation_package),
-            exclude_newer: environment::value(exclude_newer, EnvVars::UV_EXCLUDE_NEWER)?,
+            exclude_newer: environment
+                .exclude_newer
+                .resolve(exclude_newer)
+                .map_err(ArgumentError::from)?,
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
-            link_mode: environment::value_enum(link_mode, EnvVars::UV_LINK_MODE)?,
-            compile_bytecode: compile_bytecode.resolve()?,
+            link_mode: environment
+                .link_mode
+                .resolve(link_mode)
+                .map_err(ArgumentError::from)?,
+            compile_bytecode: compile_bytecode.resolve(environment)?,
             no_sources: environment::package_flag(
                 no_sources.then_some(true),
-                EnvVars::UV_NO_SOURCES,
+                &environment.no_sources,
                 &no_sources_package,
             )?,
             no_sources_package: if no_sources_package.is_empty() {
@@ -537,14 +589,14 @@ impl IntoPipOptions for ResolverInstallerArgs {
 
 impl IntoPipOptions for FetchArgs {
     /// Convert package-fetch arguments into pip options using the effective configuration.
-    fn into_pip_options(self, configured_indexes: &[Index]) -> anyhow::Result<PipOptions> {
+    fn into_pip_options(
+        self,
+        configured_indexes: &[Index],
+        environment: &EnvironmentOptions,
+    ) -> anyhow::Result<PipOptions> {
         let Self {
             index_args,
-            registry_client:
-                RegistryClientArgs {
-                    index_strategy,
-                    keyring_provider,
-                },
+            registry_client,
             exclude_newer:
                 PackageExcludeNewerArgs {
                     exclude_newer: ExcludeNewerArgs { exclude_newer },
@@ -552,13 +604,18 @@ impl IntoPipOptions for FetchArgs {
                 },
         } = self;
 
+        let RegistryClientArgs {
+            index_strategy,
+            keyring_provider,
+        } = registry_client.resolve(environment)?;
+
         Ok(PipOptions {
-            index_strategy: environment::value_enum(index_strategy, EnvVars::UV_INDEX_STRATEGY)?,
-            keyring_provider: environment::value_enum(
-                keyring_provider,
-                EnvVars::UV_KEYRING_PROVIDER,
-            )?,
-            exclude_newer: environment::value(exclude_newer, EnvVars::UV_EXCLUDE_NEWER)?,
+            index_strategy,
+            keyring_provider,
+            exclude_newer: environment
+                .exclude_newer
+                .resolve(exclude_newer)
+                .map_err(ArgumentError::from)?,
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
             ..index_args.into_pip_options(configured_indexes)?
         })
@@ -604,11 +661,12 @@ impl IndexArgs {
                 .map(|links| links.into_iter().filter_map(Maybe::into_option).collect()),
         })
     }
-}
 
-impl IntoPipOptions for IndexArgs {
     /// Convert index arguments into pip options, resolving configured index names.
-    fn into_pip_options(self, configured_indexes: &[Index]) -> anyhow::Result<PipOptions> {
+    pub(crate) fn into_pip_options(
+        self,
+        configured_indexes: &[Index],
+    ) -> anyhow::Result<PipOptions> {
         Ok(PipOptions::from(
             self.resolve(configured_indexes)?
                 .relative_to(&env::current_dir()?)?,
@@ -617,8 +675,8 @@ impl IntoPipOptions for IndexArgs {
 }
 
 impl CompileBytecodeArgs {
-    fn resolve(&self) -> Result<Option<bool>, ArgumentError> {
-        environment::compile_bytecode(self.compile_bytecode, self.no_compile_bytecode)
+    fn resolve(&self, environment: &EnvironmentOptions) -> Result<Option<bool>, ArgumentError> {
+        environment::compile_bytecode(self.compile_bytecode, self.no_compile_bytecode, environment)
     }
 }
 
@@ -648,6 +706,7 @@ impl From<ResolverArgs> for ResolverInstallerArgs {
 pub(crate) fn upgrade_options(
     args: UpgradeArgs,
     configured_indexes: &[Index],
+    environment: &EnvironmentOptions,
 ) -> anyhow::Result<(Vec<PackageName>, Vec<PackageName>, ResolverInstallerOptions)> {
     let UpgradeArgs {
         packages,
@@ -655,17 +714,19 @@ pub(crate) fn upgrade_options(
         require_build_hashes,
         no_require_build_hashes,
         index_args,
-        registry_client:
-            RegistryClientArgs {
-                index_strategy,
-                keyring_provider,
-            },
+        registry_client,
     } = args;
 
+    let indexes = index_args.resolve(configured_indexes)?;
+    let RegistryClientArgs {
+        index_strategy,
+        keyring_provider,
+    } = registry_client.resolve(environment)?;
+
     let options = ResolverInstallerOptions {
-        indexes: index_args.resolve(configured_indexes)?,
-        index_strategy: environment::value_enum(index_strategy, EnvVars::UV_INDEX_STRATEGY)?,
-        keyring_provider: environment::value_enum(keyring_provider, EnvVars::UV_KEYRING_PROVIDER)?,
+        indexes,
+        index_strategy,
+        keyring_provider,
         require_build_hashes: flag(
             require_build_hashes,
             no_require_build_hashes,
@@ -683,12 +744,16 @@ pub(crate) fn resolver_installer_options(
     resolver_installer_args: ResolverInstallerArgs,
     build_args: BuildOptionsArgs,
     configured_indexes: &[Index],
+    environment: &EnvironmentOptions,
 ) -> anyhow::Result<ResolverInstallerOptions> {
-    let compile_bytecode = resolver_installer_args.compile_bytecode.resolve()?;
+    let compile_bytecode = resolver_installer_args
+        .compile_bytecode
+        .resolve(environment)?;
     resolver_options(
         resolver_installer_args,
         build_args,
         configured_indexes,
+        environment,
         compile_bytecode,
     )
 }
@@ -697,6 +762,7 @@ pub(crate) fn resolver_options(
     resolver_installer_args: ResolverInstallerArgs,
     build_args: BuildOptionsArgs,
     configured_indexes: &[Index],
+    environment: &EnvironmentOptions,
     compile_bytecode: Option<bool>,
 ) -> anyhow::Result<ResolverInstallerOptions> {
     let ResolverInstallerArgs {
@@ -711,11 +777,7 @@ pub(crate) fn resolver_options(
                 no_reinstall,
                 reinstall_package,
             },
-        registry_client:
-            RegistryClientArgs {
-                index_strategy,
-                keyring_provider,
-            },
+        registry_client,
         version_selection:
             VersionSelectionArgs {
                 resolution,
@@ -759,27 +821,41 @@ pub(crate) fn resolver_options(
         no_require_build_hashes,
     } = build_args;
 
+    let indexes = index_args.resolve(configured_indexes)?;
+    let upgrade = flag(upgrade, no_upgrade, "upgrade")?;
+    let reinstall = flag(reinstall, no_reinstall, "reinstall")?;
+    let RegistryClientArgs {
+        index_strategy,
+        keyring_provider,
+    } = registry_client.resolve(environment)?;
+
     ResolverInstallerOptions {
-        indexes: index_args.resolve(configured_indexes)?,
+        indexes,
         upgrade: Upgrade::from_args(
-            flag(upgrade, no_upgrade, "upgrade")?,
+            upgrade,
             upgrade_package.into_iter().map(Requirement::from).collect(),
             upgrade_group,
         ),
-        reinstall: Reinstall::from_args(
-            flag(reinstall, no_reinstall, "reinstall")?,
-            reinstall_package,
-        ),
-        index_strategy: environment::value_enum(index_strategy, EnvVars::UV_INDEX_STRATEGY)?,
-        keyring_provider: environment::value_enum(keyring_provider, EnvVars::UV_KEYRING_PROVIDER)?,
-        resolution: environment::value_enum(resolution, EnvVars::UV_RESOLUTION)?,
+        reinstall: Reinstall::from_args(reinstall, reinstall_package),
+        index_strategy,
+        keyring_provider,
+        resolution: environment
+            .resolution
+            .resolve(resolution)
+            .map_err(ArgumentError::from)?,
         prerelease: if pre {
             Some(PrereleaseMode::Allow)
         } else {
-            environment::value_enum(prerelease, EnvVars::UV_PRERELEASE)?
+            environment
+                .prerelease
+                .resolve(prerelease)
+                .map_err(ArgumentError::from)?
         },
         prerelease_package: prerelease_package.map(PrereleasePackage::from_iter),
-        fork_strategy: environment::value_enum(fork_strategy, EnvVars::UV_FORK_STRATEGY)?,
+        fork_strategy: environment
+            .fork_strategy
+            .resolve(fork_strategy)
+            .map_err(ArgumentError::from)?,
         variants_target: None,
         dependency_metadata: None,
         config_settings: config_setting
@@ -792,7 +868,7 @@ pub(crate) fn resolver_options(
         build_isolation: BuildIsolation::from_args(
             environment::package_flag(
                 flag(no_build_isolation, build_isolation, "build-isolation")?,
-                EnvVars::UV_NO_BUILD_ISOLATION,
+                &environment.no_build_isolation,
                 &no_build_isolation_package,
             )?,
             no_build_isolation_package,
@@ -804,13 +880,19 @@ pub(crate) fn resolver_options(
         )?,
         extra_build_dependencies: None,
         extra_build_variables: None,
-        exclude_newer: environment::value(exclude_newer, EnvVars::UV_EXCLUDE_NEWER)?,
+        exclude_newer: environment
+            .exclude_newer
+            .resolve(exclude_newer)
+            .map_err(ArgumentError::from)?,
         exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
-        link_mode: environment::value_enum(link_mode, EnvVars::UV_LINK_MODE)?,
+        link_mode: environment
+            .link_mode
+            .resolve(link_mode)
+            .map_err(ArgumentError::from)?,
         compile_bytecode,
         no_build: environment::package_flag(
             flag(no_build, build, "build")?,
-            EnvVars::UV_NO_BUILD,
+            &environment.no_build,
             &no_build_package,
         )?,
         no_build_package: if no_build_package.is_empty() {
@@ -820,7 +902,7 @@ pub(crate) fn resolver_options(
         },
         no_binary: environment::package_flag(
             flag(no_binary, binary, "binary")?,
-            EnvVars::UV_NO_BINARY,
+            &environment.no_binary,
             &no_binary_package,
         )?,
         no_binary_package: if no_binary_package.is_empty() {
@@ -830,7 +912,7 @@ pub(crate) fn resolver_options(
         },
         no_sources: environment::package_flag(
             no_sources.then_some(true),
-            EnvVars::UV_NO_SOURCES,
+            &environment.no_sources,
             &no_sources_package,
         )?,
         no_sources_package: if no_sources_package.is_empty() {
