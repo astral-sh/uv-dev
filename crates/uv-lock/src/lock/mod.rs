@@ -87,6 +87,7 @@ use self::versions::VersionChecker;
 
 mod deserialize;
 pub(crate) mod export;
+mod graph;
 mod hash_error;
 mod inputs;
 mod installable;
@@ -1604,7 +1605,7 @@ impl<'a> LockedDependencyBuilder<'a> {
 }
 
 /// Reachability markers for locked packages and their activated extras.
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 struct PackageMarkers<'lock> {
     markers: FxHashMap<(&'lock PackageId, Option<&'lock ExtraName>), MarkerTree>,
 }
@@ -4786,16 +4787,22 @@ impl Lock {
                 Ok(LockSatisfaction::Satisfied)
             }
             (LockSatisfaction::Mismatch(reason), Ok(LockSatisfaction::Satisfied)) => {
-                // A change to the saved declarations alone does not establish that the
-                // metadata-free check missed a stale dependency.
-                if !matches!(
+                // A changed declaration can leave the graph intact. The regular check already
+                // requires a fresh resolution, so compare its graph before reporting a disagreement.
+                if matches!(
                     reason,
                     LockSatisfactionError::MismatchedPackageRequirements(..)
                         | LockSatisfactionError::MismatchedPackageProvidesExtra(..)
                         | LockSatisfactionError::MismatchedPackageDependencyGroups(..)
                 ) {
-                    reason.report_disagreement(lock_without_metadata)?;
+                    return Ok(LockSatisfaction::Mismatch(
+                        LockSatisfactionError::MetadataFreeAccepted {
+                            reason: Box::new(reason),
+                            lock_without_metadata,
+                        },
+                    ));
                 }
+                reason.report_disagreement(lock_without_metadata)?;
                 Ok(LockSatisfaction::Mismatch(reason))
             }
             (_, Err(error))
@@ -6486,6 +6493,20 @@ pub enum LockSatisfaction {
 }
 
 impl LockSatisfactionError {
+    /// If only the regular check rejected the saved declarations, report a disagreement
+    /// when the fresh resolution changes the graph.
+    pub fn check_resolution(&self, previous: &Lock, resolved: &Lock) -> Result<(), LockError> {
+        if let Self::MetadataFreeAccepted {
+            reason,
+            lock_without_metadata,
+        } = self
+            && !previous.has_same_graph(resolved)
+        {
+            reason.report_disagreement(*lock_without_metadata)?;
+        }
+        Ok(())
+    }
+
     fn report_disagreement(&self, lock_without_metadata: bool) -> Result<(), LockError> {
         LockErrorKind::ValidationDisagreement {
             accepted_by: "metadata-free",
@@ -6499,6 +6520,12 @@ impl LockSatisfactionError {
 /// A reason why the lockfile does not satisfy the workspace requirements.
 #[derive(Debug, thiserror::Error)]
 pub enum LockSatisfactionError {
+    /// Only the regular check rejected the saved declarations. Compare the resolved graphs.
+    #[error("{reason}")]
+    MetadataFreeAccepted {
+        reason: Box<Self>,
+        lock_without_metadata: bool,
+    },
     /// The lockfile uses a different set of workspace members.
     #[error("Workspace members {}", set_difference(.0, .1))]
     MismatchedMembers(BTreeSet<PackageName>, BTreeSet<PackageName>),

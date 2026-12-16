@@ -5,7 +5,9 @@ use std::iter;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use uv_configuration::{Constraints, DependencyModifierScope, DependencyModifiers};
+use uv_configuration::{
+    Constraints, DependencyModifierScope, DependencyModifiers, Excludes, Overrides,
+};
 use uv_distribution_filename::WheelFilename;
 use uv_distribution_types::{DependencyMetadata, Requirement, RequirementScope, RequirementSource};
 use uv_normalize::{ExtraName, PackageName};
@@ -536,6 +538,32 @@ impl<'lock, 'settings> VersionChecker<'lock, 'settings> {
                 .filter_map(|name| self.lock.workspace_members.get(name).copied());
             self.roots().compute_reachability(members)
         })
+    }
+}
+
+impl Lock {
+    /// Recover the environments where each dependency section of a validated lock is active.
+    pub(super) fn graph_reachability(&self) -> Reachability<'_> {
+        let Ok(overrides) =
+            Overrides::from_entries(self.manifest.overrides.iter().cloned().collect())
+        else {
+            return Reachability::default();
+        };
+        let modifiers = DependencyModifiers::new(
+            overrides,
+            Excludes::from_entries(self.manifest.excludes.iter().cloned()),
+        );
+        // A script can select an editable at `.` conditionally through its manifest.
+        let members = self
+            .workspace_members
+            .values()
+            .copied()
+            .filter(|_| self.requirements().is_empty());
+        LockRoots {
+            lock: self,
+            modifiers: &modifiers,
+        }
+        .compute_reachability(members)
     }
 }
 

@@ -10,7 +10,7 @@ use uv_configuration::{Constraints, ExcludeDependency, Override, Upgrade};
 use uv_dispatch::BuildDispatch;
 use uv_distribution::DistributionDatabase;
 use uv_distribution_types::{DependencyMetadata, IndexLocations, Requirement, RequiresPython};
-use uv_lock::{GroupMetadata, Lock, LockSatisfaction};
+use uv_lock::{GroupMetadata, Lock, LockError, LockSatisfaction};
 use uv_normalize::{DefaultGroups, GroupName, PackageName};
 use uv_preview::{Preview, PreviewFeature};
 use uv_pypi_types::{Conflicts, SupportedEnvironments};
@@ -355,6 +355,14 @@ impl ValidatedLock {
             }
             Self::Unusable(..) => None,
         }
+    }
+
+    /// Compare a fresh resolution with the lock accepted by the metadata-free check.
+    pub fn check_resolution(&self, resolved: &Lock) -> Result<(), LockError> {
+        if let Self::Preferable(previous, LockMismatchReason::Satisfaction(reason)) = self {
+            reason.check_resolution(previous, resolved)?;
+        }
+        Ok(())
     }
 
     /// Convert the [`ValidatedLock`] into a [`Lock`].

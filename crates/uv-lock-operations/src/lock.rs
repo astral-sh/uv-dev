@@ -1070,10 +1070,6 @@ async fn do_lock(
             )
             .relative_to(target.install_path())?;
 
-            let (previous, reason) = existing_lock.map_or((None, None), |lock| {
-                let (lock, reason) = lock.into_parts();
-                (Some(lock), reason)
-            });
             let lock = Lock::from_resolution(
                 &resolution,
                 manifest,
@@ -1108,6 +1104,13 @@ async fn do_lock(
                 lock
             };
 
+            let (previous, reason) = if let Some(existing) = existing_lock {
+                existing.check_resolution(&lock)?;
+                let (previous, reason) = existing.into_parts();
+                (Some(previous), reason)
+            } else {
+                (None, None)
+            };
             let unchanged = if let Some(check_lockfile_contents) = check_lockfile_contents {
                 previous.is_some() && check_lockfile_contents == lock.to_toml()?.as_str()
             } else {

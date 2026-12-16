@@ -31,7 +31,7 @@ use uv_fs::replace_symlink;
 use uv_fs::{CWD, Simplified};
 use uv_git::GitResolver;
 use uv_installer::SitePackages;
-use uv_lock::{Installable, Lock, LockParseError, LockPreviewError, ResolverManifest};
+use uv_lock::{Installable, Lock, LockError, LockParseError, LockPreviewError, ResolverManifest};
 use uv_normalize::{DefaultExtras, GroupName, PackageName};
 use uv_pep440::{Version, VersionSpecifier, VersionSpecifiers};
 use uv_preview::Preview;
@@ -299,6 +299,11 @@ impl ValidatedToolLock {
     /// Return whether the existing lock satisfies the current resolution inputs.
     pub(super) fn is_satisfied(&self) -> bool {
         self.lock.is_satisfied()
+    }
+
+    /// Check the fresh lock before modifying the tool environment.
+    pub(super) fn check_resolution(&self, resolved: &ToolLock) -> Result<(), LockError> {
+        self.lock.check_resolution(&resolved.lock)
     }
 
     /// Return the validated lock.

@@ -710,13 +710,17 @@ pub async fn install(
     let satisfied_tool_lock = existing_tool_lock
         .take_if(|lock| lock.is_satisfied())
         .map(ValidatedToolLock::into_lock);
-    let build_tool_lock = |resolution| {
-        ToolLock::from_resolution(
+    let build_tool_lock = |resolution| -> Result<ToolLock> {
+        let lock = ToolLock::from_resolution(
             &tool_dir,
             resolution,
             &lock_manifest,
             &settings.resolver.index_locations,
-        )
+        )?;
+        if let Some(existing) = &existing_tool_lock {
+            existing.check_resolution(&lock)?;
+        }
+        Ok(lock)
     };
 
     // TODO(zanieb): Build the environment in the cache directory then copy into the tool directory.
