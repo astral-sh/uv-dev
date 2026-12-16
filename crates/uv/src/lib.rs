@@ -2064,13 +2064,10 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
         }
         Commands::Publish(args) => {
             if args.skip_existing {
-                bail!(
-                    "`uv publish` does not support `--skip-existing` because there is not a \
-                    reliable way to identify when an upload fails due to an existing \
-                    distribution. Instead, use `--check-url` to provide the URL to the simple \
-                    API for your index. uv will check the index for existing distributions before \
-                    attempting uploads."
-                );
+                bail!(uv_errors::MessageWithHint::new(
+                    "`uv publish` does not support `--skip-existing` because an upload failure does not reliably indicate that a distribution already exists",
+                    "Use `--check-url` with the simple API URL for your index to check for existing distributions before uploading",
+                ));
             }
 
             // Resolve the settings from the command-line arguments and workspace configuration.

@@ -60,7 +60,7 @@ pub enum PublishError {
     #[error(transparent)]
     Glob(#[from] GlobError),
     #[error("Path patterns didn't match any wheels or source distributions")]
-    NoFiles,
+    NoFiles(Vec<String>),
     #[error(transparent)]
     Fmt(#[from] fmt::Error),
     #[error("File is neither a wheel nor a source distribution: {}", _0.user_display())]
@@ -509,8 +509,8 @@ impl PublishSendError {
 /// but unspecified order.
 fn unroll_paths(paths: Vec<String>) -> Result<Vec<PathBuf>, PublishError> {
     let mut files = BTreeSet::default();
-    for path in paths {
-        for file in glob(&path).map_err(|err| PublishError::Pattern(path.clone(), err))? {
+    for path in &paths {
+        for file in glob(path).map_err(|err| PublishError::Pattern(path.clone(), err))? {
             let file = file?;
             if !file.is_file() {
                 continue;
@@ -520,6 +520,9 @@ fn unroll_paths(paths: Vec<String>) -> Result<Vec<PathBuf>, PublishError> {
         }
     }
 
+    if files.is_empty() {
+        return Err(PublishError::NoFiles(paths));
+    }
     Ok(files.into_iter().collect())
 }
 
