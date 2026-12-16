@@ -902,8 +902,11 @@ impl SourceDistCompatibility {
 
     /// Return whether this source distribution should replace the current choice.
     ///
-    /// Prefer compatible files, then the better hash match. If neither file is usable, compare
-    /// the reasons for the diagnostic.
+    /// Prefer compatible files, then the better hash match.
+    ///
+    /// If both source distributions are incompatible, neither is eligible for
+    /// installation. Rank their incompatibility reasons to decide which one to
+    /// report in an error if no distribution for this version is usable.
     fn is_more_compatible(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Compatible(_), Self::Incompatible(_)) => true,
