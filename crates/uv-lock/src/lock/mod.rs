@@ -1744,6 +1744,8 @@ struct DependencySourceChanges<'lock> {
 /// Refreshed direct sources and the environments where locked selections remain reachable.
 #[derive(Default)]
 struct DependencySources<'lock> {
+    /// Workspace packages and direct sources selected by current declarations.
+    visited_packages: FxHashSet<&'lock PackageId>,
     requirements: Constraints,
     package_markers: PackageMarkers<'lock>,
 }
@@ -1942,8 +1944,8 @@ impl<'lock> ExpectedPackageDependencies<'lock> {
         let groups = self
             .dependency_groups
             .keys()
-            .filter(|_| is_workspace_package)
             .chain(self.package.dependency_groups.keys())
+            .filter(|group| self.lock.checks_group(self.package, group))
             .collect::<BTreeSet<_>>();
 
         iter::once(DependencyContext::Production)
@@ -4031,7 +4033,21 @@ impl Lock {
 
     /// Return whether a source tree belongs to the workspace or represents its root.
     fn is_workspace_package(&self, package: &Package) -> bool {
-        self.members().contains(&package.id.name) || package.id.source.is_implicit_root()
+        // A script records its requirements in the manifest. An editable at `.` is then
+        // reachable through those requirements rather than in every environment.
+        self.members().contains(&package.id.name)
+            || (self.requirements().is_empty() && package.id.source.is_implicit_root())
+    }
+
+    fn checks_group(&self, package: &Package, group: &GroupName) -> bool {
+        // A script can depend on an editable at `.` without selecting its groups.
+        // Stripping declarations can leave empty entries for unselected groups,
+        // so only check groups with locked edges for script dependencies.
+        self.is_workspace_package(package)
+            || package
+                .dependency_groups
+                .get(group)
+                .is_some_and(|edges| self.requirements().is_empty() || !edges.is_empty())
     }
 
     /// Returns the package with the given name. If there are multiple
@@ -4987,75 +5003,88 @@ impl Lock {
             }
         }
 
+        let metadata_free_script =
+            allow_missing_package_metadata && !self.requirements().is_empty();
+        let mut other_platform_roots = Vec::new();
+
         // Add requirements attached directly to the target root (e.g., PEP 723 requirements or
         // dependency groups in workspaces without a `[project]` table).
-        for requirement in &root_requirements {
+        for requirement in root_requirements {
             if let RequirementSource::Registry {
                 index: Some(index), ..
             } = &requirement.source
             {
                 Self::record_index(index, &mut remotes, &mut locals, root);
             }
-        }
 
-        if !root_requirements.is_empty() {
-            for requirement in root_requirements {
-                for package in self.packages_for_name(&requirement.name) {
-                    if !package.id.source.is_source_tree() {
+            for package in self.packages_for_name(&requirement.name) {
+                if !package.id.source.is_source_tree() {
+                    continue;
+                }
+                let mut marker = requirement.marker;
+                if allow_missing_package_metadata {
+                    if !Self::package_satisfies_requirement(package, &requirement, root)? {
                         continue;
                     }
-                    if allow_missing_package_metadata {
-                        if !Self::package_satisfies_requirement(package, &requirement, root)? {
-                            continue;
-                        }
-                        let is_bare_registry_requirement = matches!(
-                            requirement.source,
-                            RequirementSource::Registry { index: None, .. }
-                        );
-                        let source_is_reachable = dependency_sources
-                            .package_markers
-                            .get(&package.id)
-                            .is_some_and(|marker| !marker.and(requirement.marker).is_false());
-                        if is_bare_registry_requirement && !source_is_reachable {
-                            continue;
-                        }
-                    }
-
-                    let marker = if package.fork_markers.is_empty() {
-                        requirement.marker
-                    } else {
-                        let mut combined = MarkerTree::FALSE;
-                        for fork_marker in &package.fork_markers {
-                            combined = combined.or(fork_marker.pep508());
-                        }
-                        combined = combined.and(requirement.marker);
-                        combined
-                    };
-                    if marker.is_false() {
+                    let reachable = dependency_sources
+                        .package_markers
+                        .get(&package.id)
+                        .unwrap_or(MarkerTree::FALSE);
+                    if metadata_free_script {
+                        marker = marker
+                            .resolve_variants_off()
+                            .resolve_extras([])
+                            .and(reachable);
+                    } else if matches!(
+                        requirement.source,
+                        RequirementSource::Registry { index: None, .. }
+                    ) && reachable.and(marker).is_false()
+                    {
                         continue;
                     }
-                    if !marker.evaluate(markers, &[]) {
-                        continue;
-                    }
+                }
 
-                    let activated = activated_extras.entry(package.id.clone()).or_default();
-                    let activation = UniversalMarker::from_combined(marker);
-                    for extra in &requirement.extras {
-                        activated
-                            .entry(extra.clone())
-                            .and_modify(|existing| existing.or(activation))
-                            .or_insert(activation);
-                    }
+                if !package.fork_markers.is_empty() {
+                    marker = marker.and(fork_markers_union(
+                        &package.fork_markers,
+                        &self.requires_python,
+                    ));
+                }
+                let on_host = marker.evaluate(markers, &[]);
+                if marker.is_false() || (!metadata_free_script && !on_host) {
+                    continue;
+                }
 
-                    let package_index = self.by_id[&package.id];
-                    if seen.insert(package_index) {
-                        queue.push_back(package_index);
-                    }
+                let activated = activated_extras.entry(package.id.clone()).or_default();
+                let activation = UniversalMarker::from_combined(marker);
+                for extra in &requirement.extras {
+                    activated
+                        .entry(extra.clone())
+                        .and_modify(|existing| existing.or(activation))
+                        .or_insert(activation);
+                }
+
+                let package_index = self.by_id[&package.id];
+                if !on_host {
+                    other_platform_roots.push(package_index);
+                } else if seen.insert(package_index) {
+                    queue.push_back(package_index);
                 }
             }
         }
 
-        while let Some(package_index) = queue.pop_front() {
+        // Drain the host queue first so shared dependencies get their usual metadata checks.
+        // Check the remaining script roots without fetching archives or running build backends.
+        let mut other_platform_roots = other_platform_roots.into_iter();
+        let mut other_platform = false;
+        while let Some(package_index) = queue.pop_front().or_else(|| {
+            other_platform = true;
+            other_platform_roots.find(|index| seen.insert(*index))
+        }) {
+            let index = ValidationIndex {
+                cached_only: other_platform || index.cached_only,
+                ..index
+            };
             let package = self.package(package_index);
             // If the lockfile references an index that was not provided, we can't validate it.
             if let Source::Registry(index) = &package.id.source {
@@ -5125,10 +5154,29 @@ impl Lock {
                 continue;
             }
 
-            // Validating a direct URL package requires retrieving metadata from the remote
-            // artifact. In offline mode, preserve the metadata captured in the lockfile rather
-            // than requiring that artifact to already be present in the cache.
-            if matches!(&package.id.source, Source::Direct(..)) && database.client().is_offline() {
+            // For direct URLs reached only on other platforms, use locked declarations
+            // to activate requested extras without fetching the archive.
+            if other_platform && matches!(package.id.source, Source::Direct(..)) {
+                if let LockSatisfaction::Mismatch(mismatch) = self.satisfies_requires_dist(
+                    package.metadata.requires_dist.clone(),
+                    &package.metadata.provides_extra,
+                    package.metadata.dependency_groups.clone(),
+                    &dependency_sources,
+                    versions,
+                    None,
+                    package.id.version.as_ref(),
+                    package_index,
+                    &mut activated_extras,
+                    &mut remotes,
+                    &mut locals,
+                    root,
+                )? {
+                    return Ok(LockSatisfaction::Mismatch(mismatch));
+                }
+            } else if matches!(package.id.source, Source::Direct(..))
+                && database.client().is_offline()
+            {
+                // An offline check can use the lock even when the archive is not cached.
                 trace!(
                     "Skipping metadata validation for `{}` because its direct URL cannot be refreshed while offline",
                     package.id
@@ -5414,6 +5462,25 @@ impl Lock {
                     .unwrap_or_default(),
             );
             for dependency in package.all_dependencies() {
+                // A locked edge can make a local archive reachable even if no current
+                // declaration selects it. On other platforms, only follow that edge if
+                // source discovery selected the archive.
+                if other_platform
+                    && matches!(dependency.package_id.source, Source::Path(..))
+                    && !dependency_sources
+                        .visited_packages
+                        .contains(&dependency.package_id)
+                {
+                    continue;
+                }
+                if other_platform
+                    && dependency_sources
+                        .package_markers
+                        .get(&dependency.package_id)
+                        .is_none_or(MarkerTree::is_false)
+                {
+                    continue;
+                }
                 let needs_extra_validation = validated_extras
                     .get(&dependency.index)
                     .zip(activated_extras.get(&dependency.package_id))
@@ -5707,11 +5774,7 @@ impl Lock {
                 for (group, requirements) in iter::once((None, requirements)).chain(
                     dependency_groups
                         .into_iter()
-                        .filter(|(group, _)| {
-                            extra.is_none()
-                                && (self.is_workspace_package(package)
-                                    || package.dependency_groups.contains_key(group))
-                        })
+                        .filter(|(group, _)| extra.is_none() && self.checks_group(package, group))
                         .map(|(group, requirements)| {
                             (Some(group), <[Requirement]>::into_vec(requirements))
                         }),
@@ -5970,7 +6033,11 @@ impl Lock {
                 let Some(marker) = self.root_requirement_marker(requirement, package) else {
                     continue;
                 };
-                let marker = root_marker.and(marker);
+                let marker = if self.requirements().is_empty() {
+                    root_marker.and(marker)
+                } else {
+                    root_marker.and(marker.resolve_extras([]))
+                };
                 if matches!(
                     requirement.source,
                     RequirementSource::Registry { index: None, .. }
@@ -6263,9 +6330,10 @@ impl Lock {
                 &mut source_requirements,
                 &mut pending_sources,
             )?;
-            for (group, requirements) in dependency_groups.into_iter().filter(|(group, _)| {
-                self.is_workspace_package(package) || package.dependency_groups.contains_key(group)
-            }) {
+            for (group, requirements) in dependency_groups
+                .into_iter()
+                .filter(|(group, _)| self.checks_group(package, group))
+            {
                 self.add_source_requirements(
                     package,
                     package_version.as_ref(),
@@ -6282,6 +6350,7 @@ impl Lock {
         }
 
         Ok(DependencySources {
+            visited_packages,
             requirements: Constraints::from_requirements(source_requirements.into_iter()),
             package_markers: reachability.package_markers,
         })
