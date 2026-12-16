@@ -609,11 +609,13 @@ async fn do_lock(
             let default =
                 RequiresPython::greater_than_equal_version(&interpreter.python_minor_version());
             warn_user_once!(
-                "The workspace `requires-python` value (`{requires_python}`) does not contain a lower bound. Add a lower bound to indicate the minimum compatible Python version (e.g., `{default}`)."
+                "The workspace `requires-python` value (`{requires_python}`) does not contain a lower bound";
+                hint: format!("Add a lower bound to indicate the minimum compatible Python version (e.g., `{default}`)")
             );
         } else if requires_python.is_exact_without_patch() {
             warn_user_once!(
-                "The workspace `requires-python` value (`{requires_python}`) contains an exact match without a patch version. When omitted, the patch version is implicitly `0` (e.g., `{requires_python}.0`). Did you mean `{requires_python}.*`?"
+                "The workspace `requires-python` value (`{requires_python}`) contains an exact match without a patch version. When omitted, the patch version is implicitly `0` (e.g., `{requires_python}.0`).";
+                hint: format!("Did you mean `{requires_python}.*`?")
             );
         }
         requires_python
