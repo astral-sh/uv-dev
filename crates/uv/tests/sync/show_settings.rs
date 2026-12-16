@@ -5350,6 +5350,38 @@ fn no_dev_overrides_both_environment_flags() {
 }
 
 #[test]
+fn only_dev_overrides_both_environment_flags() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.sync());
+    command.args(["--only-dev", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command
+                .env(EnvVars::UV_DEV, "invalid")
+                .env(EnvVars::UV_NO_DEV, "invalid")
+        )
+    );
+}
+
+#[test]
+fn audit_only_dev_overrides_no_dev_environment_flag() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.audit());
+    command.args(["--only-dev", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command.env(EnvVars::UV_NO_DEV, "invalid")
+        )
+    );
+}
+
+#[test]
 #[cfg_attr(
     windows,
     ignore = "Configuration tests are not yet supported on Windows"
