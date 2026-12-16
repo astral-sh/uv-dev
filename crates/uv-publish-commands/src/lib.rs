@@ -84,9 +84,7 @@ pub async fn publish(
             .ok_or_else(|| {
                 MessageWithHint::new(
                     format!("Index is missing a publish URL: `{index_name}`"),
-                    format!(
-                        "Set `publish-url` on the `[[tool.uv.index]]` entry for `{index_name}`"
-                    ),
+                    format!("Set `publish-url` in the configuration for the `{index_name}` index"),
                 )
             })?
             .into_url();

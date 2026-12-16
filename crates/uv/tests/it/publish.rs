@@ -778,7 +778,7 @@ fn invalid_index() {
     ----- stderr -----
     error: Index is missing a publish URL: `foo`
 
-    hint: Set `publish-url` on the `[[tool.uv.index]]` entry for `foo`
+    hint: Set `publish-url` in the configuration for the `foo` index
     "
     );
 }
