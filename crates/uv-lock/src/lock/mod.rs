@@ -4403,13 +4403,6 @@ impl Lock {
         database: &DistributionDatabase<'_, Context>,
         allow_missing_package_metadata: bool,
     ) -> Result<LockSatisfaction, LockError> {
-        let mut queue: VecDeque<PackageIndex> = VecDeque::new();
-        let mut seen = FxHashSet::default();
-        let mut activated_extras: FxHashMap<PackageId, BTreeMap<ExtraName, UniversalMarker>> =
-            FxHashMap::default();
-        let mut validated_extras: FxHashMap<PackageIndex, BTreeMap<ExtraName, UniversalMarker>> =
-            FxHashMap::default();
-
         // Validate that the lockfile was generated with the same root members.
         {
             let expected = members.iter().cloned().collect::<BTreeSet<_>>();
@@ -4621,8 +4614,6 @@ impl Lock {
             }
         }
 
-        let mut source_tree_metadata = FxHashMap::default();
-
         // Validate that the lockfile was generated with the same build constraints.
         {
             let normalize_build_constraint = |constraint: NameRequirementSpecification| {
@@ -4712,7 +4703,57 @@ impl Lock {
             }
         }
 
-        let modifiers = Overrides::from_entries(normalized_overrides).map(|overrides| {
+        let mut source_tree_metadata = FxHashMap::default();
+        self.satisfies_packages(
+            root,
+            packages,
+            requirements,
+            &normalized_constraints,
+            &normalized_overrides,
+            excludes,
+            dependency_groups,
+            dependency_metadata,
+            indexes,
+            tags,
+            markers,
+            build_options,
+            hasher,
+            index,
+            database,
+            &mut source_tree_metadata,
+            allow_missing_package_metadata,
+        )
+        .await
+    }
+
+    async fn satisfies_packages<Context: BuildContext>(
+        &self,
+        root: &Path,
+        packages: &BTreeMap<PackageName, WorkspaceMember>,
+        requirements: &[Requirement],
+        normalized_constraints: &BTreeSet<Requirement>,
+        normalized_overrides: &[Override<Requirement>],
+        excludes: &[ExcludeDependency],
+        dependency_groups: &BTreeMap<GroupName, Vec<Requirement>>,
+        dependency_metadata: &DependencyMetadata,
+        indexes: Option<&IndexLocations>,
+        tags: &Tags,
+        markers: &MarkerEnvironment,
+        build_options: &BuildOptions,
+        hasher: &HashStrategy,
+        index: &DistributionMetadataIndex,
+        database: &DistributionDatabase<'_, Context>,
+        source_tree_metadata: &mut FxHashMap<PackageId, Option<SourceTreeRequiresDist>>,
+        allow_missing_package_metadata: bool,
+    ) -> Result<LockSatisfaction, LockError> {
+        let mut queue: VecDeque<PackageIndex> = VecDeque::new();
+        let mut seen = FxHashSet::default();
+        let mut activated_extras: FxHashMap<PackageId, BTreeMap<ExtraName, UniversalMarker>> =
+            FxHashMap::default();
+        let mut validated_extras: FxHashMap<PackageIndex, BTreeMap<ExtraName, UniversalMarker>> =
+            FxHashMap::default();
+
+        let modifiers = Overrides::from_entries(normalized_overrides.to_vec()).map(|overrides| {
             DependencyModifiers::new(overrides, Excludes::from_entries(excludes.iter().cloned()))
         });
         // Skip the version check if a package-scoped override uses an unsupported source, such as
@@ -4748,7 +4789,7 @@ impl Lock {
             .collect::<Vec<_>>();
         let dependency_sources = if allow_missing_package_metadata {
             Box::pin(self.collect_dependency_sources(
-                normalized_constraints,
+                normalized_constraints.clone(),
                 &root_requirements,
                 dependency_metadata,
                 &dependency_modifiers,
@@ -4759,7 +4800,7 @@ impl Lock {
                 hasher,
                 index,
                 database,
-                &mut source_tree_metadata,
+                source_tree_metadata,
             ))
             .await?
         } else {
@@ -4977,7 +5018,7 @@ impl Lock {
                         root,
                         package,
                         database,
-                        &mut source_tree_metadata,
+                        source_tree_metadata,
                     )
                     .await?
                 {
@@ -5118,7 +5159,7 @@ impl Lock {
                         root,
                         package,
                         database,
-                        &mut source_tree_metadata,
+                        source_tree_metadata,
                     )
                     .await?
                 };
