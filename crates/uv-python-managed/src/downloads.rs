@@ -51,6 +51,18 @@ use uv_python_types::{
     PythonVariant, PythonVersion,
 };
 
+impl uv_errors::Hinted for Error {
+    fn hints(&self) -> uv_errors::Hints<'_> {
+        if matches!(self, Self::NoDownloadFound(_)) {
+            uv_errors::Hints::from(
+                "Run `uv python list --only-downloads --all-versions` to see available downloads for this platform",
+            )
+        } else {
+            uv_errors::Hints::none()
+        }
+    }
+}
+
 #[derive(Error, DebugNoInline)]
 pub enum Error {
     #[error(transparent)]
