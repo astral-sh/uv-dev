@@ -2238,6 +2238,8 @@ fn version_get_fallback_missing_strict() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: No `pyproject.toml` found in current directory or any parent directory
+
+    hint: To create a project, run `uv init`.
     ");
 
     Ok(())
