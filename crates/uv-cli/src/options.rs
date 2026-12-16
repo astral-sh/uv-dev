@@ -329,7 +329,6 @@ impl IntoPipOptions for ResolverArgs {
                 build_isolation,
                 "build-isolation",
                 EnvVars::UV_NO_BUILD_ISOLATION,
-                "build-isolation",
             )?,
             no_build_isolation_package: Some(no_build_isolation_package),
             exclude_newer: environment::value(exclude_newer, EnvVars::UV_EXCLUDE_NEWER)?,
@@ -403,7 +402,6 @@ impl IntoPipOptions for InstallerArgs {
                 build_isolation,
                 "build-isolation",
                 EnvVars::UV_NO_BUILD_ISOLATION,
-                "build-isolation",
             )?,
             exclude_newer: environment::value(exclude_newer, EnvVars::UV_EXCLUDE_NEWER)?,
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
@@ -510,7 +508,6 @@ impl IntoPipOptions for ResolverInstallerArgs {
                 build_isolation,
                 "build-isolation",
                 EnvVars::UV_NO_BUILD_ISOLATION,
-                "build-isolation",
             )?,
             no_build_isolation_package: Some(no_build_isolation_package),
             exclude_newer: environment::value(exclude_newer, EnvVars::UV_EXCLUDE_NEWER)?,
@@ -788,7 +785,6 @@ pub(crate) fn resolver_options(
                 build_isolation,
                 "build-isolation",
                 EnvVars::UV_NO_BUILD_ISOLATION,
-                "build-isolation",
             )?,
             no_build_isolation_package,
         ),
@@ -803,25 +799,13 @@ pub(crate) fn resolver_options(
         exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
         link_mode: environment::value_enum(link_mode, EnvVars::UV_LINK_MODE)?,
         compile_bytecode,
-        no_build: environment::flag_with_env(
-            no_build,
-            build,
-            "build",
-            EnvVars::UV_NO_BUILD,
-            "build",
-        )?,
+        no_build: environment::flag_with_env(no_build, build, "build", EnvVars::UV_NO_BUILD)?,
         no_build_package: if no_build_package.is_empty() {
             None
         } else {
             Some(no_build_package)
         },
-        no_binary: environment::flag_with_env(
-            no_binary,
-            binary,
-            "binary",
-            EnvVars::UV_NO_BINARY,
-            "binary",
-        )?,
+        no_binary: environment::flag_with_env(no_binary, binary, "binary", EnvVars::UV_NO_BINARY)?,
         no_binary_package: if no_binary_package.is_empty() {
             None
         } else {
