@@ -14405,8 +14405,8 @@ fn lock_relative_lock_deserialization() -> Result<()> {
         "#,
     )?;
 
-    // Seed a stale lock for the excluded child so we exercise lock validation before
-    // reporting its invalid workspace reference.
+    // Give the excluded child an existing lockfile so `uv lock` takes the validation path
+    // when it encounters the invalid workspace reference. The exact pins don't matter.
     child.child("uv.lock").write_str(
         r#"
         version = 1
