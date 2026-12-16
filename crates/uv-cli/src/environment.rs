@@ -119,14 +119,8 @@ pub(crate) fn check_conflict(flag: &str, name: &'static str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn flag_pair(
-    cli: Option<bool>,
-    name: &'static str,
-    opposite: &str,
-) -> Result<Option<bool>> {
-    if cli == Some(false) {
-        check_conflict(opposite, name)?;
-    }
+pub(crate) fn flag_pair(cli: Option<bool>, name: &'static str) -> Result<Option<bool>> {
+    // Either spelling of the flag overrides the environment default.
     match cli {
         Some(value) => Ok(Some(value)),
         None => Ok(parse_boolish_environment_variable(name)?.filter(|value| *value)),
@@ -137,7 +131,6 @@ pub(crate) fn system(system: bool, no_system: bool) -> anyhow::Result<Option<boo
     Ok(flag_pair(
         cli_flag(system, no_system, "system")?,
         EnvVars::UV_SYSTEM_PYTHON,
-        "no-system",
     )?)
 }
 
@@ -145,7 +138,6 @@ pub(crate) fn break_system_packages(allow: bool, disallow: bool) -> anyhow::Resu
     Ok(flag_pair(
         cli_flag(allow, disallow, "break-system-packages")?,
         EnvVars::UV_BREAK_SYSTEM_PACKAGES,
-        "no-break-system-packages",
     )?)
 }
 
@@ -153,7 +145,6 @@ pub(crate) fn compile_bytecode(compile: bool, no_compile: bool) -> anyhow::Resul
     Ok(flag_pair(
         cli_flag(compile, no_compile, "compile-bytecode")?,
         EnvVars::UV_COMPILE_BYTECODE,
-        "no-compile-bytecode",
     )?)
 }
 
@@ -166,7 +157,6 @@ impl HashCheckingArgs {
                 "require-hashes",
             )?,
             EnvVars::UV_REQUIRE_HASHES,
-            "no-require-hashes",
         )?)
     }
 
@@ -174,7 +164,6 @@ impl HashCheckingArgs {
         let disabled = flag_pair(
             cli_flag(self.no_verify_hashes, self.verify_hashes, "verify-hashes")?,
             EnvVars::UV_NO_VERIFY_HASHES,
-            "verify-hashes",
         )?;
         Ok(disabled.map(|value| !value))
     }
