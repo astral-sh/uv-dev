@@ -454,7 +454,7 @@ impl IntoPipOptions for InstallerArgs {
                 .link_mode
                 .resolve(link_mode)
                 .map_err(ArgumentError::from)?,
-            compile_bytecode: compile_bytecode.resolve(environment)?,
+            compile_bytecode: compile_bytecode.resolve(environment)?.is_enabled(),
             no_sources: environment::package_flag(
                 no_sources.then_some(true),
                 &environment.no_sources,
@@ -583,7 +583,7 @@ impl IntoPipOptions for ResolverInstallerArgs {
                 .link_mode
                 .resolve(link_mode)
                 .map_err(ArgumentError::from)?,
-            compile_bytecode: compile_bytecode.resolve(environment)?,
+            compile_bytecode: compile_bytecode.resolve(environment)?.is_enabled(),
             no_sources: environment::package_flag(
                 no_sources.then_some(true),
                 &environment.no_sources,
@@ -686,12 +686,6 @@ impl IndexArgs {
     }
 }
 
-impl CompileBytecodeArgs {
-    fn resolve(&self, environment: &EnvironmentOptions) -> Result<Option<bool>, ArgumentError> {
-        environment::compile_bytecode(self.compile_bytecode, self.no_compile_bytecode, environment)
-    }
-}
-
 impl From<ResolverArgs> for ResolverInstallerArgs {
     fn from(args: ResolverArgs) -> Self {
         Self {
@@ -760,7 +754,8 @@ pub(crate) fn resolver_installer_options(
 ) -> anyhow::Result<ResolverInstallerOptions> {
     let compile_bytecode = resolver_installer_args
         .compile_bytecode
-        .resolve(environment)?;
+        .resolve(environment)?
+        .is_enabled();
     resolver_options(
         resolver_installer_args,
         build_args,

@@ -6921,6 +6921,7 @@ pub struct ReinstallArgs {
     reinstall_package: Vec<PackageName>,
 }
 
+/// Whether to compile Python files to bytecode after installation.
 #[derive(Args, Default)]
 #[group(skip)]
 pub struct CompileBytecodeArgs {
