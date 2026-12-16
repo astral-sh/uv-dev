@@ -360,6 +360,56 @@ impl<'script> ValidatedScript<'script> {
     }
 }
 
+/// Whether a file in `.data/scripts` is a wrapper replaced by a generated entry point.
+/// See <https://github.com/pypa/pip/blob/b5457dfee47dd9e9f6ec45159d9d410ba44e5ea1/src/pip/_internal/operations/install/wheel.py#L565-L583>.
+fn is_entrypoint_wrapper(name: &str, console: &[Script], gui: &[Script]) -> bool {
+    let name = name
+        .strip_suffix(".exe")
+        .or_else(|| name.strip_suffix("-script.py"))
+        .or_else(|| name.strip_suffix(".pya"))
+        .unwrap_or(name);
+    console.iter().chain(gui).any(|script| script.name == name)
+}
+
+/// Return the paths an unpacked wheel would install under the environment's scripts directory.
+pub fn installed_script_paths(layout: &Layout, wheel: &Path) -> Result<Vec<PathBuf>, Error> {
+    let prefix = find_dist_info(wheel)?;
+    let (console, gui) = parse_scripts(wheel, &prefix, layout.python_version.1)?;
+    let mut paths = Vec::new();
+    for script in console.iter().chain(&gui) {
+        paths.push(ValidatedScript::try_from_script(script, layout)?.path);
+    }
+
+    let data = wheel.join(format!("{prefix}.data"));
+    let scripts = data.join("scripts");
+    if scripts.is_dir() {
+        for file in fs::read_dir(scripts)? {
+            let file = file?;
+            if !is_entrypoint_wrapper(&file.file_name().to_string_lossy(), &console, &gui) {
+                paths.push(layout.scheme.scripts.join(file.file_name()));
+            }
+        }
+    }
+    // A wheel can also target the scripts directory through the environment's data prefix.
+    if let Ok(relative) = layout.scheme.scripts.strip_prefix(&layout.scheme.data) {
+        let scripts = data.join("data").join(relative);
+        if scripts.is_dir() {
+            for entry in WalkDir::new(&scripts).min_depth(1) {
+                let entry = entry?;
+                if !entry.file_type().is_dir() {
+                    paths.push(
+                        layout
+                            .scheme
+                            .scripts
+                            .join(relative_to(entry.path(), &scripts)?),
+                    );
+                }
+            }
+        }
+    }
+    Ok(paths)
+}
+
 /// Create the wrapper scripts in the bin folder of the venv for launching console scripts.
 pub(crate) fn write_script_entrypoints(
     layout: &Layout,
@@ -793,19 +843,11 @@ pub(crate) fn install_data(
                 for file in fs::read_dir(path)? {
                     let file = file?;
 
-                    // Couldn't find any docs for this, took it directly from
-                    // https://github.com/pypa/pip/blob/b5457dfee47dd9e9f6ec45159d9d410ba44e5ea1/src/pip/_internal/operations/install/wheel.py#L565-L583
-                    let name = file.file_name().to_string_lossy().to_string();
-                    let match_name = name
-                        .strip_suffix(".exe")
-                        .or_else(|| name.strip_suffix("-script.py"))
-                        .or_else(|| name.strip_suffix(".pya"))
-                        .unwrap_or(&name);
-                    if console_scripts
-                        .iter()
-                        .chain(gui_scripts)
-                        .any(|script| script.name == match_name)
-                    {
+                    if is_entrypoint_wrapper(
+                        &file.file_name().to_string_lossy(),
+                        console_scripts,
+                        gui_scripts,
+                    ) {
                         continue;
                     }
 

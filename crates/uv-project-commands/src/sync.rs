@@ -374,6 +374,7 @@ pub async fn sync(
                 &PlatformState::default(),
                 Box::new(DefaultResolveLogger),
                 Box::new(DefaultInstallLogger),
+                None,
                 installer_metadata,
                 &concurrency,
                 cache,

@@ -23,6 +23,7 @@ use uv_warnings::warn_user;
 
 pub(crate) use receipt::ToolReceipt;
 pub use tool::{Tool, ToolEntrypoint};
+pub use uv_install_wheel::installed_script_paths;
 
 mod receipt;
 mod tool;

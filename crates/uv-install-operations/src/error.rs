@@ -76,7 +76,10 @@ impl Error {
 
 impl From<Error> for UvError {
     fn from(error: Error) -> Self {
-        if error.is_user_failure() {
+        // Keep errors from install checks available to the command's hint collector.
+        if let Error::Anyhow(error) = error {
+            Self::Unexpected(error)
+        } else if error.is_user_failure() {
             Self::User(error.into())
         } else {
             Self::Unexpected(error.into())

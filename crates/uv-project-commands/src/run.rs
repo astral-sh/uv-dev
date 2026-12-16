@@ -446,6 +446,7 @@ pub async fn run(
                 } else {
                     Box::new(SummaryInstallLogger)
                 },
+                None,
                 installer_metadata,
                 &concurrency,
                 &cache,

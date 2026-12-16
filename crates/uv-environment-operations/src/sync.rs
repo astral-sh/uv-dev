@@ -360,6 +360,7 @@ pub async fn sync_from_lock(
             cache,
             venv,
             logger,
+            None,
             installer_metadata,
             dry_run,
             printer,
