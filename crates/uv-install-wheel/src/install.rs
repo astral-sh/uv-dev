@@ -113,6 +113,7 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
         &console_scripts,
         &gui_scripts,
     )?;
+    validated_wheel.entrypoints.check_parents()?;
     trace!(?name, "Extracting wheel files");
     link_wheel_files(link_mode, site_packages, &validated_wheel, state, filename)?;
     trace!(?name, "Extracted wheel files");

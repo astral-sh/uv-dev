@@ -465,6 +465,32 @@ impl<'script> PreparedEntryPoints<'script> {
             .contains(&self.scripts_root, &self.scripts, path)
     }
 
+    /// An upgrade can remove a file that occupied a launcher directory. Check the
+    /// remaining parents before linking any files from the replacement wheel.
+    pub(crate) fn check_parents(&self) -> io::Result<()> {
+        let parents = self
+            .scripts
+            .iter()
+            .filter_map(|(script, _)| script.as_path().parent());
+        for parent in parents.dedup() {
+            match fs::metadata(parent) {
+                Ok(metadata) if metadata.is_dir() => {}
+                Ok(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotADirectory,
+                        format!(
+                            "Script parent is not a directory: {}",
+                            parent.simplified_display()
+                        ),
+                    ));
+                }
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(())
+    }
+
     /// Entry points have already been written when the data directories are moved.
     /// Compare the actual files so the target volume determines which names are aliases.
     fn owns_file(&self, path: &Path) -> Result<bool, Error> {
@@ -529,8 +555,18 @@ fn script_destination<'a>(root: &Path, relative: &'a Path) -> Result<Cow<'a, Pat
             break;
         }
         let resolved = match fs::canonicalize(root.join(parent)) {
-            Ok(resolved) => resolved,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Ok(resolved) if resolved.is_dir() => resolved,
+            Ok(_) => continue,
+            // Before an upgrade, a launcher from the installed version can occupy
+            // a directory needed by the replacement wheel.
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue;
+            }
             Err(err) => return Err(err.into()),
         };
         let root = fs::canonicalize(root)?;
@@ -618,26 +654,15 @@ impl ScriptDestinations {
     /// Use a private directory on the destination filesystem to detect aliases.
     /// The index owns the directory and removes it when the installation finishes.
     fn probe(root: &Path, scripts: &[(ValidatedScript<'_>, bool)]) -> Result<Self, Error> {
-        // The scripts directory need not exist yet. Its closest existing ancestor is on the
-        // filesystem that will hold it, without creating installation directories during validation.
+        // A previous version may own the scripts path as a file. Probe in the nearest
+        // existing directory without creating the replacement directories during preflight.
         let absolute_root = std::path::absolute(root)?;
-        let mut ancestor = absolute_root.as_path();
-        loop {
-            match fs::metadata(ancestor) {
-                Ok(metadata) if metadata.is_dir() => break,
-                Ok(_) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::NotADirectory,
-                        "a script directory ancestor is not a directory",
-                    )
-                    .into());
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    ancestor = ancestor.parent().ok_or(error)?;
-                }
-                Err(error) => return Err(error.into()),
-            }
-        }
+        let ancestor = absolute_root
+            .ancestors()
+            .find(|path| path.is_dir())
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "Missing script directory ancestor")
+            })?;
         let directory = tempfile::Builder::new()
             .prefix(".uv-entrypoints-")
             .tempdir_in(ancestor)?;

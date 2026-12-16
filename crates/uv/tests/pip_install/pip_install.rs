@@ -635,6 +635,73 @@ fn reject_wheel_entrypoint_directory_conflict() -> Result<()> {
     Ok(())
 }
 
+/// With `--target`, the replacement wheel can put a directory where the old launcher lives.
+#[cfg(unix)]
+#[test]
+fn upgrade_wheel_entrypoint_from_file_to_directory() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_filtered_python_names();
+    let target = context.temp_dir.child("target");
+    let (original, wheel) = WheelBuilder::new(&"upgrade".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["tool".to_string()])
+        .build();
+    fs::write(context.temp_dir.join(&original), wheel)?;
+    context
+        .pip_install()
+        .arg(&original)
+        .arg("--target")
+        .arg(target.path())
+        .assert()
+        .success();
+    assert!(target.join("bin/tool").is_file());
+
+    let (replacement, wheel) = WheelBuilder::new(&"upgrade".parse()?, &"2.0.0".parse()?)
+        .files(&[("bin/tool/sub/helper.py", "")])
+        .entry_points(&["tool/sub/run".to_string()])
+        .build();
+    fs::write(context.temp_dir.join(&replacement), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&replacement).arg("--target").arg(target.path()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: .venv/bin/[PYTHON]
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Uninstalled 1 package in [TIME]
+    Installed 1 package in [TIME]
+     - upgrade==1.0.0 (from file://[TEMP_DIR]/upgrade-1.0.0-py3-none-any.whl)
+     + upgrade==2.0.0 (from file://[TEMP_DIR]/upgrade-2.0.0-py3-none-any.whl)
+    ");
+    assert!(target.join("bin/tool/sub/helper.py").is_file());
+    uv_snapshot!(Command::new(target.join("bin/tool/sub/run")).env(EnvVars::PYTHONPATH, target.path()), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from upgrade!
+    ");
+    Ok(())
+}
+
+/// An unrelated file that remains after preflight still blocks a nested launcher.
+#[cfg(unix)]
+#[test]
+fn reject_wheel_entrypoint_under_existing_file() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let blocker = venv_bin_path(&context.venv).join("tool");
+    fs::write(&blocker, "unrelated")?;
+    let wheel = wheel_with_entrypoint(&context, "console_scripts", "tool/run")?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&wheel), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: foo-0.1.0-py3-none-any.whl (foo==0.1.0 (from file://[TEMP_DIR]/foo-0.1.0-py3-none-any.whl))
+      cause: Script parent is not a directory: [VENV]/bin/tool
+    ");
+    assert_eq!(fs::read_to_string(blocker)?, "unrelated");
+    assert!(!context.site_packages().join("foo").try_exists()?);
+    Ok(())
+}
+
 #[test]
 fn reject_wheel_entrypoint_collision_on_upgrade() -> Result<()> {
     let context = uv_test::test_context!("3.12");
