@@ -195,48 +195,36 @@ pub(crate) fn targets(cli: Vec<String>) -> Result<Vec<String>> {
 impl TopLevelArgs {
     /// Apply defaults needed before switching directories or looking for configuration files.
     pub fn resolve_environment(&mut self) -> Result<()> {
-        self.no_config |=
-            parse_boolish_environment_variable(EnvVars::UV_NO_CONFIG)?.unwrap_or_default();
-        self.config_file = self
-            .config_file
-            .take()
-            .or(path_from_env(EnvVars::UV_CONFIG_FILE)?);
+        self.no_config = flag(self.no_config, EnvVars::UV_NO_CONFIG)?;
+        self.config_file = path(self.config_file.take(), EnvVars::UV_CONFIG_FILE)?;
         let args = &mut self.global_args;
-        args.directory = args
-            .directory
-            .take()
-            .or(path_from_env(EnvVars::UV_WORKING_DIR)?);
-        args.project = args.project.take().or(path_from_env(EnvVars::UV_PROJECT)?);
-        args.variants_target = args
-            .variants_target
-            .take()
-            .or(path_from_env(EnvVars::UV_VARIANTS_TARGET)?);
-        args.python_preference = args
-            .python_preference
-            .or(value_enum(None, EnvVars::UV_PYTHON_PREFERENCE)?);
-        args.allow_insecure_host = args.allow_insecure_host.take().or(delimited(
-            None,
+        args.directory = path(args.directory.take(), EnvVars::UV_WORKING_DIR)?;
+        args.project = path(args.project.take(), EnvVars::UV_PROJECT)?;
+        args.variants_target = path(args.variants_target.take(), EnvVars::UV_VARIANTS_TARGET)?;
+        args.python_preference = value_enum(args.python_preference, EnvVars::UV_PYTHON_PREFERENCE)?;
+        args.allow_insecure_host = delimited(
+            args.allow_insecure_host.take(),
             EnvVars::UV_INSECURE_HOST,
             " ",
             parse_insecure_host,
-        )?);
-        let preview_features = delimited(None, EnvVars::UV_PREVIEW_FEATURES, ",", str::parse)?;
-        if args.preview_features.is_empty() {
-            args.preview_features = preview_features.unwrap_or_default();
+        )?;
+        if args.preview_features.is_empty() && !args.preview && !args.no_preview {
+            args.preview_features =
+                delimited(None, EnvVars::UV_PREVIEW_FEATURES, ",", str::parse)?.unwrap_or_default();
         }
         Ok(())
     }
 }
 
-pub(crate) fn env_files(cli: Vec<String>) -> Result<Vec<String>> {
-    if !cli.is_empty() {
+pub(crate) fn env_files(cli: Vec<String>, disabled: bool) -> Result<Vec<String>> {
+    if disabled || !cli.is_empty() {
         return Ok(cli);
     }
     Ok(value(None, EnvVars::UV_ENV_FILE)?.into_iter().collect())
 }
 
-pub(crate) fn tool_env_files(cli: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
-    if !cli.is_empty() {
+pub(crate) fn tool_env_files(cli: Vec<PathBuf>, disabled: bool) -> Result<Vec<PathBuf>> {
+    if disabled || !cli.is_empty() {
         return Ok(cli);
     }
     let Some(value) = std::env::var_os(EnvVars::UV_ENV_FILE) else {
@@ -298,7 +286,9 @@ impl PublishArgs {
         self.keyring_provider = value_enum(self.keyring_provider, EnvVars::UV_KEYRING_PROVIDER)?;
         self.no_attestations = self.no_attestations
             || value(None, EnvVars::UV_PUBLISH_NO_ATTESTATIONS)?.unwrap_or(false);
-        self.attestations = value_enum(self.attestations, EnvVars::UV_PUBLISH_ATTESTATIONS)?;
+        if !self.no_attestations {
+            self.attestations = value_enum(self.attestations, EnvVars::UV_PUBLISH_ATTESTATIONS)?;
+        }
         Ok(self)
     }
 }
