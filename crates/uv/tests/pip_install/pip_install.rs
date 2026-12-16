@@ -478,14 +478,40 @@ fn data_script_omits_skipped_paths_from_record() -> Result<()> {
     ----- stdout -----
     Hello from payload!
     ");
-    let record = fs::read_to_string(
+    let record = context.read(
         context
             .site_packages()
             .join("payload-1.0.0.dist-info/RECORD"),
-    )?;
-    assert!(!record.contains(".data/"));
-    assert_eq!(record.matches(&format!("/tool{suffix},")).count(), 1);
-    assert_eq!(record.matches(&format!("/helper{suffix},")).count(), 1);
+    );
+    let scripts = if cfg!(windows) {
+        r"(?m)^\.\./\.\./Scripts/(helper|tool)\.exe,sha256=[\w-]+,\d+$"
+    } else {
+        r"(?m)^\.\./\.\./\.\./bin/(helper|tool),sha256=[\w-]+,\d+$"
+    };
+    let record = apply_filters(
+        record,
+        [
+            (scripts, "[SCRIPTS]/$1,sha256=[SHA256],[SIZE]"),
+            (
+                r"(direct_url|uv_cache)\.json,sha256=[\w-]+,\d+",
+                "$1.json,sha256=[SHA256],[SIZE]",
+            ),
+        ],
+    );
+    assert_snapshot!(record, @"
+    [SCRIPTS]/helper,sha256=[SHA256],[SIZE]
+    [SCRIPTS]/tool,sha256=[SHA256],[SIZE]
+    payload-1.0.0.dist-info/INSTALLER,sha256=5hhM4Q4mYTT9z6QB6PGpUAW81PGNFrYrdXMj4oM_6ak,2
+    payload-1.0.0.dist-info/METADATA,sha256=akgdC57nMjmsLNxXKfVtcQ11YCykxpbydU1nQhtO4LA,51
+    payload-1.0.0.dist-info/RECORD,,
+    payload-1.0.0.dist-info/REQUESTED,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0
+    payload-1.0.0.dist-info/WHEEL,sha256=ujr00BDMtYYidJ71ulklWmNFpiGqy5NyjK1fX-JwFO4,78
+    payload-1.0.0.dist-info/direct_url.json,sha256=[SHA256],[SIZE]
+    payload-1.0.0.dist-info/entry_points.txt,sha256=AZ2QK7QyitSmEnWyGzmgVir3tDooKQL1PoF96v49irs,78
+    payload-1.0.0.dist-info/uv_cache.json,sha256=[SHA256],[SIZE]
+    payload/__init__.py,sha256=J-j-u0itpEFT6irdmWmixQqYMadNl1X91TxUmoiLHMI,22
+    payload/cli.py,sha256=7_nLf0EM_qPzlqz3oHYcp9gKth_rvPz5MwcYNLxazbQ,45
+    ");
     Ok(())
 }
 
