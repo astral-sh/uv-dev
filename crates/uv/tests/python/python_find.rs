@@ -801,11 +801,7 @@ fn python_find_venv() {
     uv_snapshot!(context.filters(), context.python_find().arg("--no-system").env(EnvVars::UV_SYSTEM_PYTHON, "1"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: the argument '--no-system' cannot be used with '--system'
-
-    Usage: uv python find --cache-dir [CACHE_DIR] [REQUEST]
-
-    For more information, try '--help'.
+    error: the argument `--no-system` cannot be used with `UV_SYSTEM_PYTHON` (environment variable)
     ");
 
     // We should find virtual environments from a child directory
