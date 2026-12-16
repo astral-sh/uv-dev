@@ -17,15 +17,15 @@ use uv_auth::Service;
 use uv_cache::{CacheArgs, Refresh};
 use uv_client::{Certificates, Connectivity, MetadataRangeRequest};
 use uv_configuration::{
-    ActiveEnvironment, AddBoundsKind, AnnotationStyle, Attestations, BuildIsolation, BuildOptions,
-    Concurrency, DependencyGroups, DependencyMode, DevMode, DryRun, EditableMode, EnvFile,
-    ExcludeDependency, ExcludeNewer, ExcludeNewerPackage, ExportFormat, ExtrasSpecification,
-    ForkStrategy, GitLfsSetting, HashCheckingMode, IndexStrategy, InitKind, InitProjectKind,
-    InstallOptions, KeyringProviderType, MetadataOutputVersion, Modifications, NoBinary, NoBuild,
-    NoSources, Override, PackageOverride, PipCompileFormat, Prerelease, ProjectBuildBackend,
-    ProxyUrl, PythonUpgrade, PythonUpgradeSource, Reinstall, RequiredVersion, RequirementsInput,
-    ResolutionMode, TargetTriple, ToolRunCommand, TrustedHost, TrustedPublishing, Upgrade,
-    VersionControlSystem,
+    ActiveEnvironment, AddBoundsKind, AnnotationStyle, Attestations, BreakSystemPackagesRequest,
+    BuildIsolation, BuildOptions, Concurrency, DependencyGroups, DependencyMode, DevMode, DryRun,
+    EditableMode, EnvFile, ExcludeDependency, ExcludeNewer, ExcludeNewerPackage, ExportFormat,
+    ExtrasSpecification, ForkStrategy, GitLfsSetting, HashCheckingMode, IndexStrategy, InitKind,
+    InitProjectKind, InstallOptions, KeyringProviderType, MetadataOutputVersion, Modifications,
+    NoBinary, NoBuild, NoSources, Override, PackageOverride, PipCompileFormat, Prerelease,
+    ProjectBuildBackend, ProxyUrl, PythonUpgrade, PythonUpgradeSource, Reinstall, RequiredVersion,
+    RequirementsInput, ResolutionMode, TargetTriple, ToolRunCommand, TrustedHost,
+    TrustedPublishing, Upgrade, VersionControlSystem,
 };
 use uv_distribution_types::{
     ConfigSettings, DependencyMetadata, ExcludeNewerOverride, ExtraBuildVariables, Index,
@@ -3597,7 +3597,7 @@ impl PipSyncSettings {
                 PipOptions {
                     python: python.and_then(Maybe::into_option),
                     system: flag(system, no_system, "system")?,
-                    break_system_packages: break_system_packages.resolve()?.is_enabled(),
+                    break_system_packages: break_system_packages.resolve()?,
                     target,
                     prefix,
                     require_hashes: flag(require_hashes, no_require_hashes, "require-hashes")?,
@@ -3797,7 +3797,7 @@ impl PipInstallSettings {
                 PipOptions {
                     python: python.and_then(Maybe::into_option),
                     system: flag(system, no_system, "system")?,
-                    break_system_packages: break_system_packages.resolve()?.is_enabled(),
+                    break_system_packages: break_system_packages.resolve()?,
                     target,
                     prefix,
                     strict: flag(strict, no_strict, "strict")?,
@@ -3858,7 +3858,7 @@ impl PipUninstallSettings {
                 PipOptions {
                     python: python.and_then(Maybe::into_option),
                     system: flag(system, no_system, "system")?,
-                    break_system_packages: break_system_packages.resolve()?.is_enabled(),
+                    break_system_packages: break_system_packages.resolve()?,
                     target,
                     prefix,
                     keyring_provider,
@@ -4466,7 +4466,7 @@ pub struct PipSettings {
     pub system: bool,
     pub extras: ExtrasSpecification,
     pub groups: Vec<PipGroupName>,
-    pub break_system_packages: bool,
+    pub break_system_packages: BreakSystemPackagesRequest,
     pub target: Option<Target>,
     pub prefix: Option<Prefix>,
     pub index_strategy: IndexStrategy,

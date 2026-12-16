@@ -6,7 +6,8 @@ use anyhow::bail;
 
 use uv_cache::Refresh;
 use uv_configuration::{
-    BuildIsolation, ExcludeNewerPackage, PrereleaseMode, PrereleasePackage, Reinstall, Upgrade,
+    BreakSystemPackagesRequest, BuildIsolation, ExcludeNewerPackage, PrereleaseMode,
+    PrereleasePackage, Reinstall, Upgrade,
 };
 use uv_distribution_types::{ConfigSettings, Index, PackageConfigSettings, Requirement};
 use uv_normalize::PackageName;
@@ -253,24 +254,13 @@ impl TryFrom<PipBuildOptionsArgs> for PipOptions {
 }
 
 impl BreakSystemPackagesArgs {
-    pub(crate) fn resolve(self) -> anyhow::Result<BreakSystemPackages> {
-        flag(
+    pub(crate) fn resolve(self) -> anyhow::Result<Option<BreakSystemPackagesRequest>> {
+        let enabled = flag(
             self.break_system_packages,
             self.no_break_system_packages,
             "break-system-packages",
-        )
-        .map(BreakSystemPackages)
-    }
-}
-
-/// Whether uv may modify an externally managed Python installation.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct BreakSystemPackages(Option<bool>);
-
-impl BreakSystemPackages {
-    /// Return `None` to inherit `pip.break-system-packages` from the workspace.
-    pub(crate) fn is_enabled(self) -> Option<bool> {
-        self.0
+        )?;
+        Ok(enabled.map(BreakSystemPackagesRequest::from))
     }
 }
 
