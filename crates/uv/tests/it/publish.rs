@@ -1,5 +1,5 @@
 use assert_cmd::assert::OutputAssertExt;
-use assert_fs::fixture::{FileTouch, FileWriteStr, PathChild, PathCreateDir};
+use assert_fs::fixture::{FileTouch, FileWriteStr, PathChild};
 use fs_err::OpenOptions;
 use indoc::{formatdoc, indoc};
 use serde_json::{Value, json};
@@ -1633,16 +1633,15 @@ async fn dry_run_does_not_upload() {
     );
 }
 
-/// Both forms of the check URL use the invocation directory. The wheel is listed
-/// only there, so looking under `work` would miss the existing upload.
+/// Only the index under `work` lists the wheel. Both `--check-url` and
+/// `UV_PUBLISH_CHECK_URL` must honor `--directory` to skip the upload.
 #[test]
 fn relative_check_url_with_directory() -> anyhow::Result<()> {
     let context = uv_test::test_context_with_versions!(&[]);
-    context.temp_dir.child("work").create_dir_all()?;
     let sha256 = hex::encode(Sha256::digest(context.read_bytes(dummy_wheel())));
     context
         .temp_dir
-        .child("simple/ok/index.html")
+        .child("work/simple/ok/index.html")
         .write_str(&format!(
             r#"<a href="ok-1.0.0-py3-none-any.whl#sha256={sha256}">ok-1.0.0-py3-none-any.whl</a>"#
         ))?;
