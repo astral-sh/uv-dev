@@ -578,6 +578,53 @@ impl Workspace {
         result
     }
 
+    /// Find the workspace whose root supplies settings for this directory.
+    ///
+    /// Falling back to a member's settings on error can discard the root's index and
+    /// build restrictions. In strict mode, distinguish a missing workspace from an invalid one.
+    pub async fn discover_for_settings(
+        path: &Path,
+        cache: &Cache,
+        workspace_cache: &WorkspaceCache,
+        strict: bool,
+    ) -> Result<Option<Arc<Self>>, WorkspaceError> {
+        let options = DiscoveryOptions::default();
+        let err = match Self::discover(path, &options, cache, workspace_cache).await {
+            Ok(workspace) => return Ok(Some(workspace)),
+            Err(_) if !strict => return Ok(None),
+            Err(err) => err,
+        };
+
+        match err.as_ref() {
+            WorkspaceErrorKind::MissingPyprojectToml | WorkspaceErrorKind::NonWorkspace(_) => {
+                Ok(None)
+            }
+            WorkspaceErrorKind::MissingProject(manifest) => {
+                // A settings-only file is valid unless its directory is a declared member.
+                let dir = manifest
+                    .parent()
+                    .expect("a manifest has a parent directory");
+                if path.starts_with(dir) && find_workspace(dir, &options, cache).await?.is_none() {
+                    Ok(None)
+                } else {
+                    Err(err)
+                }
+            }
+            WorkspaceErrorKind::MissingPyprojectTomlMember(..) => {
+                // Frozen commands support partial checkouts. Use the root's settings even
+                // when a sibling's manifest is absent.
+                let options = DiscoveryOptions {
+                    members: MemberDiscovery::Existing,
+                    ..options
+                };
+                Self::discover(path, &options, cache, workspace_cache)
+                    .await
+                    .map(Some)
+            }
+            _ => Err(err),
+        }
+    }
+
     /// Set the current project to the given workspace member.
     ///
     /// Returns `None` if the package is not part of the workspace.

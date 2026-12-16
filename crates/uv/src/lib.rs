@@ -57,7 +57,8 @@ use uv_settings::{Combine, EnvironmentOptions, FilesystemOptions, Options};
 use uv_static::EnvVars;
 use uv_threads::{RAYON_PARALLELISM, min_stack_size};
 use uv_warnings::warn_user;
-use uv_workspace::{DiscoveryOptions, Workspace, WorkspaceCache};
+use uv_workspace::pyproject::PyprojectTomlError;
+use uv_workspace::{Workspace, WorkspaceCache, WorkspaceError, WorkspaceErrorKind};
 
 use crate::commands::{ParsedRunCommand, RunCommand, ScriptPath, diagnostics};
 
@@ -176,7 +177,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
     // Load environment variables not handled by Clap.
     let mut environment = EnvironmentOptions::new()?;
 
-    // Resolve preview flags before config discovery for decisions that affect the discovery root.
+    // Resolve the preview flags that control configuration discovery before reading any files.
     let early_preview = settings::resolve_preview(&cli.top_level.global_args, None, &environment)?;
 
     if global_initialization.needs_initialization() {
@@ -327,21 +328,20 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
         FilesystemOptions::user()
             .map_err(map_settings_error)?
             .combine(FilesystemOptions::system().map_err(map_settings_error)?)
-    } else if let Ok(workspace) = Workspace::discover(
-        &project_dir,
-        &DiscoveryOptions::default(),
-        &discovery_cache,
-        &workspace_cache,
-    )
-    .await
-    {
-        let project =
-            FilesystemOptions::find(workspace.install_path()).map_err(map_settings_error)?;
-        let system = FilesystemOptions::system().map_err(map_settings_error)?;
-        let user = FilesystemOptions::user().map_err(map_settings_error)?;
-        project.combine(user).combine(system)
     } else {
-        let project = FilesystemOptions::find(&project_dir).map_err(map_settings_error)?;
+        let strict = early_preview.is_enabled(PreviewFeature::StrictConfig);
+        let workspace = Workspace::discover_for_settings(
+            &project_dir,
+            &discovery_cache,
+            &workspace_cache,
+            strict,
+        )
+        .await
+        .map_err(map_workspace_settings_error)?;
+        let root = workspace
+            .as_ref()
+            .map_or(project_dir.as_ref(), |workspace| workspace.install_path());
+        let project = FilesystemOptions::find(root, strict).map_err(map_settings_error)?;
         let system = FilesystemOptions::system().map_err(map_settings_error)?;
         let user = FilesystemOptions::user().map_err(map_settings_error)?;
         project.combine(user).combine(system)
@@ -2213,8 +2213,25 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
     }
 }
 
+fn map_workspace_settings_error(err: WorkspaceError) -> anyhow::Error {
+    if let WorkspaceErrorKind::Toml(path, source) = err.as_ref()
+        && let PyprojectTomlError::Toml(source) = source.as_ref()
+    {
+        return map_settings_error(uv_settings::Error::PyprojectToml(
+            path.clone(),
+            Box::new(source.clone()),
+        ));
+    }
+    err.into()
+}
+
 fn map_settings_error(err: uv_settings::Error) -> anyhow::Error {
     match err {
+        uv_settings::Error::PyprojectToml(path, mut source) => {
+            // Use the field path instead of quoting a line that can include URL credentials.
+            source.set_input(None);
+            uv_settings::Error::PyprojectToml(path, source).into()
+        }
         uv_settings::Error::RequiredVersion {
             required_version,
             package_version,

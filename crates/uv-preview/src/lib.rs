@@ -482,6 +482,11 @@ pub enum PreviewFeature {
     /// Add support for publish attestations with `uv publish`. Generating attestations requires
     /// trusted publishing.
     PypiAttestations,
+    /// uv stops if it cannot load the project or workspace configuration. This prevents an invalid
+    /// setting from causing uv to ignore a private default index or workspace build restrictions.
+    /// Unknown keys still produce a warning. Enable this feature on the command line or through an
+    /// environment variable because it takes effect before configuration files are loaded.
+    StrictConfig,
 }
 
 impl Display for PreviewFeature {

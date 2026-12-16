@@ -421,6 +421,13 @@ mod tests {
         environments. The name alone does not cause uv to treat a user-created environment as the
         base Conda installation.
 
+        ### `strict-config` {#strict-config}
+
+        uv stops if it cannot load the project or workspace configuration. This prevents an invalid
+        setting from causing uv to ignore a private default index or workspace build restrictions.
+        Unknown keys still produce a warning. Enable this feature on the command line or through an
+        environment variable because it takes effect before configuration files are loaded.
+
         ### `target-workspace-discovery` {#target-workspace-discovery}
 
         For a local `uv run` target, uv starts project and workspace discovery from the directory
