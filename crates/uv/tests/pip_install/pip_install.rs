@@ -847,6 +847,78 @@ fn invalid_pyproject_toml_project_schema() -> Result<()> {
     Ok(())
 }
 
+/// Without a valid project name, settings discovery reads the configuration independently.
+#[test]
+fn marker_depth_error_stops_index_discovery() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let marker = format!("{}python_version > '3'{}", "(".repeat(33), ")".repeat(33));
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(&formatdoc! {r#"
+        [project]
+        name = "invalid name"
+
+        [tool.uv]
+        environments = ["{marker}"]
+
+        [[tool.uv.index]]
+        name = "private"
+        url = "https://example.org/simple"
+        default = true
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg("demo").arg("--show-settings"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: pyproject.toml
+      cause: Exceeded maximum marker nesting depth of 32
+             (((((((((((((((((((((((((((((((((python_version > '3')))))))))))))))))))))))))))))))))
+                                             ^
+             in `tool.uv.environments`
+    ");
+
+    Ok(())
+}
+
+/// Settings discovery from the member alone would miss the root's build restrictions.
+#[test]
+fn marker_depth_error_stops_workspace_discovery() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [tool.uv]
+        no-build = true
+
+        [tool.uv.workspace]
+        members = ["member"]
+    "#})?;
+    let marker = format!("{}python_version > '3'{}", "(".repeat(33), ")".repeat(33));
+    let member = context.temp_dir.child("member");
+    let pyproject_toml = member.child("pyproject.toml");
+    pyproject_toml.write_str(&formatdoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+
+        [tool.uv.sources]
+        demo = {{ path = "../demo", marker = "{marker}" }}
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_install().current_dir(member.path())
+        .arg("demo").arg("--show-settings"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: pyproject.toml
+      cause: Exceeded maximum marker nesting depth of 32
+             (((((((((((((((((((((((((((((((((python_version > '3')))))))))))))))))))))))))))))))))
+                                             ^
+             in `tool.uv.sources.demo.marker`
+    ");
+
+    Ok(())
+}
+
 #[test]
 fn invalid_pyproject_toml_option_schema() -> Result<()> {
     let context = uv_test::test_context!("3.12");

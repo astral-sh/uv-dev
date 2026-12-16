@@ -711,6 +711,22 @@ fn parse_extra_expr(
     None
 }
 
+// Each group recurses through both `or` and `and`.
+const MAX_DEPTH: usize = 32;
+
+fn depth_error_message() -> String {
+    format!("Exceeded maximum marker nesting depth of {MAX_DEPTH}")
+}
+
+/// Recognize the nesting limit after Serde has converted the parser error into a
+/// message. The following lines contain the marker and its underline.
+pub fn is_marker_depth_error(message: &str) -> bool {
+    message
+        .lines()
+        .next()
+        .is_some_and(|line| line == depth_error_message())
+}
+
 /// ```text
 /// marker_expr   = marker_var:l marker_op:o marker_var:r -> (o, l, r)
 ///               | wsp* '(' marker:m wsp* ')' -> m
@@ -723,8 +739,6 @@ fn parse_marker_expr<T: Pep508Url>(
 ) -> Result<Option<MarkerTree>, Pep508Error<T>> {
     cursor.eat_whitespace();
     if let Some(start_pos) = cursor.eat_char('(') {
-        // Bound stack use as each group recurses through both `or` and `and`.
-        const MAX_DEPTH: usize = 32;
         if depth >= MAX_DEPTH {
             let offset = match context {
                 MarkerContext::Environment | MarkerContext::Dependency => 0,
@@ -732,9 +746,7 @@ fn parse_marker_expr<T: Pep508Url>(
                 | MarkerContext::UnnamedRequirement { marker_start } => marker_start,
             };
             return Err(Pep508Error {
-                message: Pep508ErrorSource::String(format!(
-                    "Exceeded maximum marker nesting depth of {MAX_DEPTH}"
-                )),
+                message: Pep508ErrorSource::String(depth_error_message()),
                 start: start_pos - offset,
                 len: 1,
                 input: cursor.to_string().split_off(offset),
