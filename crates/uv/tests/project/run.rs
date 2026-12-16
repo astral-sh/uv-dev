@@ -148,14 +148,17 @@ fn run_with_python_version() -> Result<()> {
 /// Flags forwarded to the child command cannot override uv's own environment defaults.
 #[test]
 fn run_child_args_do_not_override_env() {
-    let context = uv_test::test_context_with_versions!(&[]);
+    let context =
+        uv_test::test_context_with_versions!(&["3.12", "3.11"]).with_versions_as_managed(&["3.12"]);
 
     uv_snapshot!(context.filters(), context.run()
-        .args(["--", "python", "--python-preference", "system"])
-        .env(EnvVars::UV_PYTHON_PREFERENCE, "invalid"), @"
-    exit_code: 2 (failure)
-    ----- stderr -----
-    error: Failed to parse environment variable `UV_PYTHON_PREFERENCE` with invalid value `invalid`: expected one of: only-managed, managed, system, only-system
+        .env_remove(EnvVars::VIRTUAL_ENV)
+        .env(EnvVars::UV_PYTHON_PREFERENCE, "only-system")
+        .args(["--", "python", "-c", "import sys; print(sys.version_info[:2], sys.argv[1:])"])
+        .args(["--python-preference", "only-managed"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    (3, 11) ['--python-preference', 'only-managed']
     ");
 }
 
