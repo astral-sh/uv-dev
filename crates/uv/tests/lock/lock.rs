@@ -14238,7 +14238,8 @@ fn lock_unsafe_lowest() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--resolution").arg("lowest-direct"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: The direct dependency `iniconfig` is unpinned. Consider setting a lower bound when using `--resolution lowest` or `--resolution lowest-direct` to avoid using outdated versions.
+    warning: The direct dependency `iniconfig` is unpinned
+      hint: Consider setting a lower bound when using `--resolution lowest` or `--resolution lowest-direct` to avoid using outdated versions
     Resolved 2 packages in [TIME]
     ");
 
@@ -17275,9 +17276,12 @@ fn lock_warn_missing_transitive_lower_bounds() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 6 packages in [TIME]
-    warning: The transitive dependency `colorama` is unpinned. Consider setting a lower bound with a constraint when using `--resolution lowest` to avoid using outdated versions.
-    warning: The transitive dependency `iniconfig` is unpinned. Consider setting a lower bound with a constraint when using `--resolution lowest` to avoid using outdated versions.
-    warning: The transitive dependency `packaging` is unpinned. Consider setting a lower bound with a constraint when using `--resolution lowest` to avoid using outdated versions.
+    warning: The transitive dependency `colorama` is unpinned
+      hint: Consider setting a lower bound with a constraint when using `--resolution lowest` to avoid using outdated versions
+    warning: The transitive dependency `iniconfig` is unpinned
+      hint: Consider setting a lower bound with a constraint when using `--resolution lowest` to avoid using outdated versions
+    warning: The transitive dependency `packaging` is unpinned
+      hint: Consider setting a lower bound with a constraint when using `--resolution lowest` to avoid using outdated versions
     ");
 
     Ok(())

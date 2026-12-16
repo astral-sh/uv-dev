@@ -3134,9 +3134,9 @@ impl<'index> ForkState<'index> {
 
                     if !bound_on_other_package {
                         warn_user_once!(
-                            "The direct dependency `{name}` is unpinned. \
-                            Consider setting a lower bound when using `--resolution lowest` \
-                            or `--resolution lowest-direct` to avoid using outdated versions.",
+                            "The direct dependency `{name}` is unpinned";
+                            hint: "Consider setting a lower bound when using `--resolution lowest` \
+                            or `--resolution lowest-direct` to avoid using outdated versions"
                         );
                     }
                 }
