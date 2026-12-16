@@ -32,6 +32,8 @@ use uv_install_wheel::validate_and_heal_record;
 use uv_python_interpreter::PyVenvConfiguration;
 use uv_redacted::SafeUrl;
 use uv_static::EnvVars;
+#[cfg(unix)]
+use uv_test::ReadOnlyDirectoryGuard;
 use uv_test::archive::{generate_source_archive, write_tar_gz};
 #[cfg(feature = "test-git")]
 use uv_test::decode_token;
@@ -348,6 +350,802 @@ fn install_wheel_cache_incompatible_with_older_uv() -> Result<()> {
         Ok::<(), anyhow::Error>(())
     }?;
 
+    Ok(())
+}
+
+#[test]
+fn reject_wheel_data_destination_collision_on_upgrade() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (original, wheel) = WheelBuilder::new(&"upgrade".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["runner".to_string()])
+        .build();
+    fs::write(context.temp_dir.join(&original), wheel)?;
+    context.pip_install().arg(&original).assert().success();
+
+    let (replacement, wheel) = WheelBuilder::new(&"upgrade".parse()?, &"2.0.0".parse()?)
+        .files(&[(
+            "upgrade-2.0.0.data/purelib/upgrade/__init__.py",
+            "broken = True",
+        )])
+        .build();
+    fs::write(context.temp_dir.join(&replacement), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&replacement), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: upgrade-2.0.0-py3-none-any.whl (upgrade==2.0.0 (from file://[TEMP_DIR]/upgrade-2.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel files `upgrade/__init__.py` and `upgrade-2.0.0.data/purelib/upgrade/__init__.py` install to the same destination
+    ");
+
+    // A second attempt can use the cached wheel without preparing it again.
+    uv_snapshot!(context.filters(), context.pip_install().arg(&replacement), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to install: upgrade-2.0.0-py3-none-any.whl (upgrade==2.0.0 (from file://[TEMP_DIR]/upgrade-2.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel files `upgrade/__init__.py` and `upgrade-2.0.0.data/purelib/upgrade/__init__.py` install to the same destination
+    ");
+
+    assert!(
+        context
+            .site_packages()
+            .join("upgrade-1.0.0.dist-info/RECORD")
+            .is_file()
+    );
+    assert!(
+        !context
+            .site_packages()
+            .join("upgrade-2.0.0.dist-info")
+            .try_exists()?
+    );
+    uv_snapshot!(Command::new(venv_bin_path(&context.venv).join(format!("runner{}", std::env::consts::EXE_SUFFIX))), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from upgrade!
+    ");
+    Ok(())
+}
+
+#[test]
+fn reject_wheel_data_destination_shared_by_purelib_and_platlib() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"schemes".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            (
+                "schemes-1.0.0.data/purelib/collision.py",
+                "VALUE = 'purelib'\n",
+            ),
+            (
+                "schemes-1.0.0.data/platlib/collision.py",
+                "VALUE = 'platlib'\n",
+            ),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: schemes-1.0.0-py3-none-any.whl (schemes==1.0.0 (from file://[TEMP_DIR]/schemes-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel files `schemes-1.0.0.data/purelib/collision.py` and `schemes-1.0.0.data/platlib/collision.py` install to the same destination
+    ");
+    assert!(!context.site_packages().join("collision.py").exists());
+    assert!(!context.site_packages().join("schemes").exists());
+    assert!(
+        !context
+            .site_packages()
+            .join("schemes-1.0.0.dist-info")
+            .exists()
+    );
+    Ok(())
+}
+
+#[test]
+fn reject_wheel_data_destination_shared_by_root_and_purelib() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"root".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("collision.py", "VALUE = 'root'\n"),
+            (
+                "root-1.0.0.data/purelib/collision.py",
+                "VALUE = 'purelib'\n",
+            ),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: root-1.0.0-py3-none-any.whl (root==1.0.0 (from file://[TEMP_DIR]/root-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel files `collision.py` and `root-1.0.0.data/purelib/collision.py` install to the same destination
+    ");
+    assert!(!context.site_packages().join("collision.py").exists());
+    assert!(!context.site_packages().join("root").exists());
+    assert!(
+        !context
+            .site_packages()
+            .join("root-1.0.0.dist-info")
+            .exists()
+    );
+    Ok(())
+}
+
+#[test]
+fn install_distinct_wheel_data_destinations() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"plugin".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            (
+                "plugin-1.0.0.data/purelib/purelib_only.py",
+                "VALUE = 'purelib'\n",
+            ),
+            (
+                "plugin-1.0.0.data/platlib/platlib_only.py",
+                "VALUE = 'platlib'\n",
+            ),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + plugin==1.0.0 (from file://[TEMP_DIR]/plugin-1.0.0-py3-none-any.whl)
+    ");
+    assert!(context.site_packages().join("purelib_only.py").exists());
+    assert!(context.site_packages().join("platlib_only.py").exists());
+    Ok(())
+}
+
+/// The parent can be read-only even when both destination directories are writable.
+#[cfg(unix)]
+#[test]
+fn wheel_data_destination_read_only_parent() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let shared = context.site_packages().join("shared");
+    fs::create_dir_all(shared.join("Alpha"))?;
+    fs::create_dir_all(shared.join("alpha"))?;
+    let _guard = ReadOnlyDirectoryGuard::new(&shared)?;
+    let (filename, wheel) = WheelBuilder::new(&"plugin".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("plugin-1.0.0.data/purelib/shared/Alpha/first.py", "first"),
+            ("plugin-1.0.0.data/platlib/shared/alpha/second.py", "second"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + plugin==1.0.0 (from file://[TEMP_DIR]/plugin-1.0.0-py3-none-any.whl)
+    ");
+    assert_eq!(fs::read_to_string(shared.join("Alpha/first.py"))?, "first");
+    assert_eq!(
+        fs::read_to_string(shared.join("alpha/second.py"))?,
+        "second"
+    );
+    Ok(())
+}
+
+/// A read-only directory can also contain symlinks to writable directories.
+#[cfg(unix)]
+#[test]
+fn wheel_data_destination_read_only_symlink_parent() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let shared = context.site_packages().join("shared");
+    fs::create_dir(&shared)?;
+    fs::create_dir(context.site_packages().join("first"))?;
+    fs::create_dir(context.site_packages().join("second"))?;
+    symlink("../first", shared.join("α"))?;
+    symlink("../second", shared.join("β"))?;
+    let _guard = ReadOnlyDirectoryGuard::new(&shared)?;
+    let (filename, wheel) = WheelBuilder::new(&"plugin".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("plugin-1.0.0.data/purelib/shared/α/module.py", "first"),
+            ("plugin-1.0.0.data/platlib/shared/β/module.py", "second"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + plugin==1.0.0 (from file://[TEMP_DIR]/plugin-1.0.0-py3-none-any.whl)
+    ");
+    assert_eq!(
+        fs::read_to_string(context.site_packages().join("first/module.py"))?,
+        "first"
+    );
+    assert_eq!(
+        fs::read_to_string(context.site_packages().join("second/module.py"))?,
+        "second"
+    );
+    Ok(())
+}
+
+#[test]
+fn wheel_data_destination_case_variants() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"case".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            (
+                "case-1.0.0.data/purelib/Cöllision.py",
+                "VALUE = 'purelib'\n",
+            ),
+            (
+                "case-1.0.0.data/platlib/cöllision.py",
+                "VALUE = 'platlib'\n",
+            ),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    fs::write(context.site_packages().join("Cöllision.probe"), "")?;
+    if context
+        .site_packages()
+        .join("cöllision.probe")
+        .try_exists()?
+    {
+        uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+        exit_code: 1 (failure)
+        ----- stderr -----
+        Resolved 1 package in [TIME]
+        Prepared 1 package in [TIME]
+        error: Failed to install: case-1.0.0-py3-none-any.whl (case==1.0.0 (from file://[TEMP_DIR]/case-1.0.0-py3-none-any.whl))
+          cause: The wheel is invalid: Wheel files `case-1.0.0.data/purelib/Cöllision.py` and `case-1.0.0.data/platlib/cöllision.py` install to the same destination
+        ");
+    } else {
+        uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+        exit_code: 0 (success)
+        ----- stderr -----
+        Resolved 1 package in [TIME]
+        Prepared 1 package in [TIME]
+        Installed 1 package in [TIME]
+         + case==1.0.0 (from file://[TEMP_DIR]/case-1.0.0-py3-none-any.whl)
+        ");
+        assert!(context.site_packages().join("Cöllision.py").exists());
+        assert!(context.site_packages().join("cöllision.py").exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn reject_wheel_data_destination_shared_by_target_and_data() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let (filename, wheel) = WheelBuilder::new(&"data".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("collision.py", "VALUE = 'root'\n"),
+            ("data-1.0.0.data/data/collision.py", "VALUE = 'data'\n"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    let target = context.temp_dir.child("target");
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename).arg("--target").arg(target.path()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: .venv/[BIN]/[PYTHON]
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: data-1.0.0-py3-none-any.whl (data==1.0.0 (from file://[TEMP_DIR]/data-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel files `collision.py` and `data-1.0.0.data/data/collision.py` install to the same destination
+    ");
+    assert!(!target.child("collision.py").exists());
+    Ok(())
+}
+
+#[test]
+fn reject_wheel_data_destination_shared_by_target_and_headers() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let (filename, wheel) = WheelBuilder::new(&"headers".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("include/headers/collision.h", "VALUE = 'root'\n"),
+            (
+                "headers-1.0.0.data/headers/collision.h",
+                "VALUE = 'headers'\n",
+            ),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    let target = context.temp_dir.child("target");
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename).arg("--target").arg(target.path()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: .venv/[BIN]/[PYTHON]
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: headers-1.0.0-py3-none-any.whl (headers==1.0.0 (from file://[TEMP_DIR]/headers-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel files `include/headers/collision.h` and `headers-1.0.0.data/headers/collision.h` install to the same destination
+    ");
+    assert!(!target.child("include/headers/collision.h").exists());
+    Ok(())
+}
+
+/// Headers install under `include/<package>`, so the wheel needs the link above that directory.
+#[cfg(unix)]
+#[test]
+fn reject_wheel_data_destination_replacing_include_link() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_filtered_python_names();
+    let target = context.temp_dir.child("target");
+    target.child("real").create_dir_all()?;
+    symlink("real", target.join("include"))?;
+    let (filename, wheel) = WheelBuilder::new(&"demo".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("include", "root"),
+            ("demo-1.0.0.data/headers/file.h", "header"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename).arg("--target").arg(target.path()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: .venv/bin/[PYTHON]
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: demo-1.0.0-py3-none-any.whl (demo==1.0.0 (from file://[TEMP_DIR]/demo-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel file `demo-1.0.0.data/headers/file.h` requires the destination of `include` to be a directory
+    ");
+    assert!(target.join("include").is_symlink());
+    assert!(!target.join("demo").try_exists()?);
+    Ok(())
+}
+
+/// Replacing an intermediate symlink also breaks the route to the scripts directory.
+#[cfg(unix)]
+#[test]
+fn reject_wheel_data_destination_replacing_intermediate_link() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_filtered_python_names();
+    let target = context.temp_dir.child("target");
+    target.child("real").create_dir_all()?;
+    symlink("real", target.join("middle"))?;
+    symlink("middle", target.join("bin"))?;
+    let (filename, wheel) = WheelBuilder::new(&"demo".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("middle", "root"),
+            ("demo-1.0.0.data/scripts/runner", "payload"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename).arg("--target").arg(target.path()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: .venv/bin/[PYTHON]
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: demo-1.0.0-py3-none-any.whl (demo==1.0.0 (from file://[TEMP_DIR]/demo-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel file `demo-1.0.0.data/scripts/runner` requires the destination of `middle` to be a directory
+    ");
+    assert!(target.join("middle").is_symlink());
+    assert!(!target.join("demo").try_exists()?);
+    Ok(())
+}
+
+/// With a fresh relative target, the scripts directory does not yet exist.
+#[test]
+fn reject_wheel_data_destination_shared_by_target_and_scripts() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let (filename, wheel) = WheelBuilder::new(&"scripts".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("bin/runner", "VALUE = 'root'\n"),
+            ("scripts-1.0.0.data/scripts/runner", "VALUE = 'scripts'\n"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    let target = context.temp_dir.child("target");
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename).arg("--target").arg("target"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: .venv/[BIN]/[PYTHON]
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: scripts-1.0.0-py3-none-any.whl (scripts==1.0.0 (from file://[TEMP_DIR]/scripts-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel files `bin/runner` and `scripts-1.0.0.data/scripts/runner` install to the same destination
+    ");
+    assert!(!target.child("bin/runner").exists());
+    Ok(())
+}
+
+#[test]
+fn reject_wheel_data_destination_shared_by_data_and_scripts() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_names()
+        // Only normalize the interpreter path. The wheel itself contains a `data/bin` path.
+        .with_filter((r"\.venv[\\/](bin|Scripts)[\\/]", ".venv/[BIN]/"));
+    let (filename, wheel) = WheelBuilder::new(&"data-scripts".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            (
+                "data_scripts-1.0.0.data/data/bin/runner",
+                "VALUE = 'data'\n",
+            ),
+            (
+                "data_scripts-1.0.0.data/scripts/runner",
+                "VALUE = 'scripts'\n",
+            ),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    let target = context.temp_dir.child("target");
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename).arg("--target").arg(target.path()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: .venv/[BIN]/[PYTHON]
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: data_scripts-1.0.0-py3-none-any.whl (data-scripts==1.0.0 (from file://[TEMP_DIR]/data_scripts-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel files `data_scripts-1.0.0.data/data/bin/runner` and `data_scripts-1.0.0.data/scripts/runner` install to the same destination
+    ");
+    assert!(!target.child("bin/runner").exists());
+    Ok(())
+}
+
+/// A directory symlink can occur below the scheme root, with new directories below it.
+#[cfg(unix)]
+#[test]
+fn reject_wheel_data_destination_through_symlink() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let target = context.temp_dir.child("target");
+    target.child("real").create_dir_all()?;
+    symlink("real", target.join("alias"))?;
+    let (filename, wheel) = WheelBuilder::new(&"nested".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("real/new/module.py", "root"),
+            ("nested-1.0.0.data/data/alias/new/module.py", "data"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename).arg("--target").arg(target.path()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: .venv/[BIN]/[PYTHON]
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: nested-1.0.0-py3-none-any.whl (nested==1.0.0 (from file://[TEMP_DIR]/nested-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel files `real/new/module.py` and `nested-1.0.0.data/data/alias/new/module.py` install to the same destination
+    ");
+    assert!(!target.child("real/new").try_exists()?);
+    assert!(!target.child("nested").try_exists()?);
+    Ok(())
+}
+
+/// Linking the root package creates the target of a dangling directory symlink.
+#[cfg(unix)]
+#[test]
+fn reject_wheel_data_destination_through_dangling_symlink() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let site_packages = context.site_packages();
+    symlink("linked", site_packages.join("alias"))?;
+    let (filename, wheel) = WheelBuilder::new(&"linked".parse()?, &"1.0.0".parse()?)
+        .files(&[("linked-1.0.0.data/purelib/alias/__init__.py", "data")])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: linked-1.0.0-py3-none-any.whl (linked==1.0.0 (from file://[TEMP_DIR]/linked-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel files `linked/__init__.py` and `linked-1.0.0.data/purelib/alias/__init__.py` install to the same destination
+    ");
+    assert!(!site_packages.join("linked").try_exists()?);
+    assert!(site_packages.join("alias").is_symlink());
+    Ok(())
+}
+
+/// The root files create both directories before uv follows the link to install the data file.
+#[cfg(unix)]
+#[test]
+fn install_wheel_data_destination_through_parent_component() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let site_packages = context.site_packages();
+    symlink("new/../linked", site_packages.join("alias"))?;
+    let (filename, wheel) = WheelBuilder::new(&"linked".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("new/marker", "root"),
+            ("linked-1.0.0.data/purelib/alias/extra.py", "data"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + linked==1.0.0 (from file://[TEMP_DIR]/linked-1.0.0-py3-none-any.whl)
+    ");
+    assert_eq!(
+        fs::read_to_string(site_packages.join("linked/extra.py"))?,
+        "data"
+    );
+    Ok(())
+}
+
+/// Traversing `new/..` still requires `new` to be a directory.
+#[cfg(unix)]
+#[test]
+fn reject_wheel_data_destination_through_parent_component_of_file() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let site_packages = context.site_packages();
+    symlink("new/../linked", site_packages.join("alias"))?;
+    let (filename, wheel) = WheelBuilder::new(&"linked".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("new", "file"),
+            ("linked-1.0.0.data/purelib/alias/extra.py", "data"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: linked-1.0.0-py3-none-any.whl (linked==1.0.0 (from file://[TEMP_DIR]/linked-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel file `linked-1.0.0.data/purelib/alias/extra.py` requires the destination of `new` to be a directory
+    ");
+    assert!(!site_packages.join("new").try_exists()?);
+    assert!(!site_packages.join("linked").try_exists()?);
+    Ok(())
+}
+
+/// Following `..` returns to an existing directory, where the next component can be another link.
+#[cfg(unix)]
+#[test]
+fn reject_wheel_data_destination_through_parent_component_and_link() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let site_packages = context.site_packages();
+    symlink("new/../second", site_packages.join("alias"))?;
+    symlink("linked", site_packages.join("second"))?;
+    let (filename, wheel) = WheelBuilder::new(&"linked".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("new/marker", "root"),
+            ("linked-1.0.0.data/purelib/alias/__init__.py", "data"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: linked-1.0.0-py3-none-any.whl (linked==1.0.0 (from file://[TEMP_DIR]/linked-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel files `linked/__init__.py` and `linked-1.0.0.data/purelib/alias/__init__.py` install to the same destination
+    ");
+    assert!(!site_packages.join("new").try_exists()?);
+    assert!(!site_packages.join("linked").try_exists()?);
+    Ok(())
+}
+
+/// An empty directory still requires the target of its symlink to be a directory.
+#[cfg(unix)]
+#[test]
+fn reject_wheel_data_destination_symlink_to_file() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let site_packages = context.site_packages();
+    symlink("collision", site_packages.join("alias"))?;
+    let (filename, wheel) = WheelBuilder::new(&"empty".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("collision", "file"),
+            ("empty-1.0.0.data/purelib/alias/", ""),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: empty-1.0.0-py3-none-any.whl (empty==1.0.0 (from file://[TEMP_DIR]/empty-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel file `empty-1.0.0.data/purelib/alias` requires the destination of `collision` to be a directory
+    ");
+    assert!(!site_packages.join("collision").try_exists()?);
+    assert!(!site_packages.join("empty").try_exists()?);
+    Ok(())
+}
+
+#[test]
+fn reject_wheel_data_destination_empty_directory() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"empty".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("collision", "file"),
+            ("empty-1.0.0.data/purelib/collision/", ""),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: empty-1.0.0-py3-none-any.whl (empty==1.0.0 (from file://[TEMP_DIR]/empty-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel file `empty-1.0.0.data/purelib/collision` requires the destination of `collision` to be a directory
+    ");
+    assert!(!context.site_packages().join("collision").try_exists()?);
+    assert!(!context.site_packages().join("empty").try_exists()?);
+    Ok(())
+}
+
+/// The bundled wrapper is skipped, so its destination is available to the root file.
+#[test]
+fn wheel_data_destination_ignores_bundled_wrapper() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_names()
+        .with_filter((r"\.venv[\\/](bin|Scripts)[\\/]", ".venv/[BIN]/"));
+    let (filename, wheel) = WheelBuilder::new(&"wrapper".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["runner".to_string()])
+        .files(&[
+            ("bin/runner-script.py", "root"),
+            ("wrapper-1.0.0.data/scripts/runner-script.py", "wrapper"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    let target = context.temp_dir.child("target");
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename).arg("--target").arg(target.path()), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: .venv/[BIN]/[PYTHON]
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + wrapper==1.0.0 (from file://[TEMP_DIR]/wrapper-1.0.0-py3-none-any.whl)
+    ");
+    assert_eq!(
+        fs::read_to_string(target.join("bin/runner-script.py"))?,
+        "root"
+    );
+    let record = fs::read_to_string(target.join("wrapper-1.0.0.dist-info/RECORD"))?;
+    assert_eq!(record.matches("runner-script.py,").count(), 1);
+    assert!(!record.contains(".data/"));
+    Ok(())
+}
+
+/// Unicode lowercasing expands the dotted I even on filesystems where the names are distinct.
+#[cfg(windows)]
+#[test]
+fn wheel_data_destination_distinct_dotted_i() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"distinct".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("distinct-1.0.0.data/purelib/İ.py", "purelib"),
+            ("distinct-1.0.0.data/platlib/i\u{307}.py", "platlib"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + distinct==1.0.0 (from file://[TEMP_DIR]/distinct-1.0.0-py3-none-any.whl)
+    ");
+    assert_eq!(
+        fs::read_to_string(context.site_packages().join("İ.py"))?,
+        "purelib"
+    );
+    assert_eq!(
+        fs::read_to_string(context.site_packages().join("i\u{307}.py"))?,
+        "platlib"
+    );
+    Ok(())
+}
+
+/// NTFS can treat sigma and final sigma as the same directory even though their lowercase forms differ.
+#[cfg(windows)]
+#[test]
+fn wheel_data_destination_sigma_alias() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    fs::write(context.site_packages().join("σ.probe"), "")?;
+    if !context.site_packages().join("ς.probe").try_exists()? {
+        return Ok(());
+    }
+    let (filename, wheel) = WheelBuilder::new(&"sigma".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("sigma-1.0.0.data/purelib/σ/module.py", "purelib"),
+            ("sigma-1.0.0.data/platlib/ς/module.py", "platlib"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: sigma-1.0.0-py3-none-any.whl (sigma==1.0.0 (from file://[TEMP_DIR]/sigma-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel files `sigma-1.0.0.data/purelib/σ/module.py` and `sigma-1.0.0.data/platlib/ς/module.py` install to the same destination
+    ");
+    assert!(!context.site_packages().join("σ").try_exists()?);
+    Ok(())
+}
+
+#[test]
+fn reject_wheel_data_destination_under_root_file() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"nested".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("collision", "VALUE = 'root'\n"),
+            (
+                "nested-1.0.0.data/purelib/collision/child.py",
+                "VALUE = 'purelib'\n",
+            ),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: nested-1.0.0-py3-none-any.whl (nested==1.0.0 (from file://[TEMP_DIR]/nested-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel file `nested-1.0.0.data/purelib/collision/child.py` requires the destination of `collision` to be a directory
+    ");
+    assert!(!context.site_packages().join("collision").exists());
+    Ok(())
+}
+
+#[test]
+fn reject_wheel_data_destination_at_root_directory() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"reverse".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("collision/child.py", "VALUE = 'root'\n"),
+            (
+                "reverse-1.0.0.data/purelib/collision",
+                "VALUE = 'purelib'\n",
+            ),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: reverse-1.0.0-py3-none-any.whl (reverse==1.0.0 (from file://[TEMP_DIR]/reverse-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel file `collision/child.py` requires the destination of `reverse-1.0.0.data/purelib/collision` to be a directory
+    ");
+    assert!(!context.site_packages().join("collision").exists());
     Ok(())
 }
 

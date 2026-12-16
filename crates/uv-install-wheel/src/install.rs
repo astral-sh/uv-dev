@@ -14,7 +14,7 @@ use uv_pypi_types::{DirectUrl, Metadata10};
 use crate::linker::{InstallState, LinkMode, link_wheel_files};
 use crate::wheel::{
     LibKind, ValidatedWheel, WheelFile, dist_info_metadata, find_dist_info, install_data,
-    parse_scripts, read_record, write_installer_metadata, write_record, write_script_entrypoints,
+    read_record, write_installer_metadata, write_record, write_script_entrypoints,
 };
 use crate::{Error, FormatError, Layout};
 
@@ -42,6 +42,28 @@ fn wheel_destination<'layout>(
     Ok((dist_info_prefix, site_packages))
 }
 
+fn wheel_metadata(wheel: &Path, dist_info_prefix: &str) -> Result<Metadata10, Error> {
+    let metadata = dist_info_metadata(dist_info_prefix, wheel)?;
+    Metadata10::parse_pkg_info(&metadata)
+        .map_err(|err| FormatError::InvalidMetadata(Box::new(err)).into())
+}
+
+/// Check for data files that would collide before uninstalling the previous version.
+pub fn check_wheel_destinations(layout: &Layout, wheel: &Path) -> Result<(), Error> {
+    let (dist_info_prefix, site_packages) = wheel_destination(layout, wheel)?;
+    if wheel.join(format!("{dist_info_prefix}.data")).is_dir() {
+        let metadata = wheel_metadata(wheel, &dist_info_prefix)?;
+        ValidatedWheel::new(
+            layout,
+            wheel,
+            &dist_info_prefix,
+            site_packages,
+            &metadata.name,
+        )?;
+    }
+    Ok(())
+}
+
 /// Install the given wheel to the given venv
 ///
 /// The caller must ensure that the wheel is compatible to the environment.
@@ -65,10 +87,7 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
 ) -> Result<(), Error> {
     let wheel = wheel.as_ref();
     let (dist_info_prefix, site_packages) = wheel_destination(layout, wheel)?;
-    let metadata = dist_info_metadata(&dist_info_prefix, wheel)?;
-    let Metadata10 { name, version } = Metadata10::parse_pkg_info(&metadata)
-        .map_err(|err| FormatError::InvalidMetadata(Box::new(err)))?;
-
+    let Metadata10 { name, version } = wheel_metadata(wheel, &dist_info_prefix)?;
     let version = Version::from_str(&version).map_err(FormatError::InvalidVersion)?;
 
     // Validate the wheel name and version.
@@ -88,7 +107,8 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
     // > 1.b Check that installer is compatible with Wheel-Version. Warn if minor version is greater, abort if major version is greater.
     // > 1.c If Root-Is-Purelib == ‘true’, unpack archive into purelib (site-packages).
     // > 1.d Else unpack archive into platlib (site-packages).
-    let validated_wheel = ValidatedWheel::new(layout, wheel, &dist_info_prefix)?;
+    let validated_wheel =
+        ValidatedWheel::new(layout, wheel, &dist_info_prefix, site_packages, &name)?;
     trace!(?name, "Extracting wheel files");
     link_wheel_files(link_mode, site_packages, &validated_wheel, state, filename)?;
     trace!(?name, "Extracted wheel files");
@@ -97,8 +117,7 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
     let mut record_file = File::open(wheel.join(format!("{dist_info_prefix}.dist-info/RECORD")))?;
     let mut record = read_record(&mut record_file)?;
 
-    let (console_scripts, gui_scripts) =
-        parse_scripts(wheel, &dist_info_prefix, layout.python_version.1)?;
+    let (console_scripts, gui_scripts) = validated_wheel.scripts();
 
     if console_scripts.is_empty() && gui_scripts.is_empty() {
         trace!(?name, "No entrypoints");
@@ -110,7 +129,7 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
             layout,
             relocatable,
             site_packages,
-            &console_scripts,
+            console_scripts,
             &mut record,
             false,
         )?;
@@ -118,7 +137,7 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
             layout,
             relocatable,
             site_packages,
-            &gui_scripts,
+            gui_scripts,
             &mut record,
             true,
         )?;
@@ -134,8 +153,8 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
             site_packages,
             &data_dir,
             &name,
-            &console_scripts,
-            &gui_scripts,
+            console_scripts,
+            gui_scripts,
             &mut record,
         )?;
         // 2.c If applicable, update scripts starting with #!python to point to the correct interpreter.

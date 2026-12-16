@@ -14,7 +14,7 @@ use uv_normalize::PackageName;
 use uv_pep440::Version;
 use uv_pypi_types::{MetadataError, Scheme};
 
-pub use install::{install_wheel, installed_dist_info_path};
+pub use install::{check_wheel_destinations, install_wheel, installed_dist_info_path};
 pub use linker::{InstallState, LinkMode};
 pub use record::RecordEntry;
 pub use uninstall::{Uninstall, uninstall_egg, uninstall_legacy_editable, uninstall_wheel};
@@ -22,6 +22,7 @@ pub use wheel::{
     WheelFile, read_record, read_record_into_iter, reserved_script_name, validate_and_heal_record,
 };
 
+mod destinations;
 mod install;
 mod linker;
 mod record;
@@ -119,6 +120,18 @@ pub enum FormatError {
     UnsupportedWheelMajorVersion(String),
     #[error("The wheel is invalid: Unknown wheel data type: {}", .0.display())]
     UnknownWheelDataType(OsString),
+    #[error(
+        "The wheel is invalid: Wheel files `{}` and `{}` install to the same destination",
+        .0.portable_display(),
+        .1.portable_display()
+    )]
+    DestinationCollision(PathBuf, PathBuf),
+    #[error(
+        "The wheel is invalid: Wheel file `{}` requires the destination of `{}` to be a directory",
+        child.portable_display(),
+        file.portable_display()
+    )]
+    FileDirectoryConflict { child: PathBuf, file: PathBuf },
     #[error("The wheel is invalid: `entry_points.txt` is invalid: {0}")]
     InvalidEntryPoints(astral_ini::Error),
     #[error("The wheel is invalid: invalid console script: '{0}'")]
