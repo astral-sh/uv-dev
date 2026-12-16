@@ -1084,8 +1084,9 @@ impl DataWithCachePolicy {
                 if err.kind() == std::io::ErrorKind::PermissionDenied
                     || err.kind() == std::io::ErrorKind::ReadOnlyFilesystem =>
             {
-                // The server has revalidated the response. If the cache is read-only, reuse the
-                // response without saving the updated policy.
+                // The server has already revalidated the payload. If we lack permission to
+                // write the cache entry or the filesystem is read-only, skip the policy
+                // update and reuse the payload.
                 debug!("Skipping cache policy update at {}: {err}", path.display());
                 return Ok(());
             }
