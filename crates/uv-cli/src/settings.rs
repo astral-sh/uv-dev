@@ -37,7 +37,8 @@ use uv_pep508::{MarkerTree, RequirementOrigin};
 use uv_preview::{Preview, PreviewFeature};
 use uv_pypi_types::SupportedEnvironments;
 use uv_python_types::{
-    Prefix, PythonArchitecture, PythonDownloads, PythonPreference, PythonVersion, Target,
+    Prefix, PythonArchitecture, PythonDownloads, PythonPreference, PythonVersion, SystemPython,
+    Target,
 };
 use uv_redacted::SafeUrl;
 use uv_settings::{
@@ -53,7 +54,7 @@ use uv_warnings::warn_user_once;
 use uv_workspace::pyproject::{DependencyType, ExtraBuildDependencies, OverrideDependency};
 
 use crate::comma::CommaSeparatedRequirements;
-use crate::environment;
+use crate::environment::{self, SystemPythonArgs};
 use crate::{
     AddArgs, AuditArgs, AuditCommonArgs, AuditOutputFormat, AuthLoginArgs, AuthLogoutArgs,
     AuthTokenArgs, ColorChoice, DependencyConstraintsArgs, ExternalCommand, GlobalArgs, InitArgs,
@@ -1715,7 +1716,7 @@ pub struct PythonFindSettings {
     pub show_version: bool,
     pub resolve_links: bool,
     pub no_project: bool,
-    pub system: bool,
+    pub system: SystemPython,
     pub python_downloads_json_url: Option<String>,
 }
 
@@ -1752,8 +1753,13 @@ impl PythonFindSettings {
             show_version,
             resolve_links,
             no_project,
-            system: script.is_none()
-                && environment::system(system, no_system, environment)?.unwrap_or_default(),
+            system: if script.is_none() {
+                SystemPythonArgs { system, no_system }
+                    .resolve(environment)?
+                    .unwrap_or_default()
+            } else {
+                SystemPython::default()
+            },
             python_downloads_json_url,
         })
     }
@@ -3495,7 +3501,7 @@ impl PipCompileSettings {
             settings: PipSettings::combine(
                 PipOptions {
                     python: python.and_then(Maybe::into_option),
-                    system: environment::system(system, no_system, &environment)?,
+                    system: SystemPythonArgs { system, no_system }.resolve(&environment)?,
                     extra,
                     all_extras: flag(all_extras, no_all_extras, "all-extras")?,
                     no_deps: flag(no_deps, deps, "deps")?,
@@ -3624,7 +3630,7 @@ impl PipSyncSettings {
             settings: PipSettings::combine(
                 PipOptions {
                     python: environment::python(python)?,
-                    system: environment::system(system, no_system, &environment)?,
+                    system: SystemPythonArgs { system, no_system }.resolve(&environment)?,
                     break_system_packages: environment::break_system_packages(
                         break_system_packages,
                         no_break_system_packages,
@@ -3833,7 +3839,7 @@ impl PipInstallSettings {
             settings: PipSettings::combine(
                 PipOptions {
                     python: environment::python(python)?,
-                    system: environment::system(system, no_system, &environment)?,
+                    system: SystemPythonArgs { system, no_system }.resolve(&environment)?,
                     break_system_packages: environment::break_system_packages(
                         break_system_packages,
                         no_break_system_packages,
@@ -3900,7 +3906,7 @@ impl PipUninstallSettings {
             settings: PipSettings::combine(
                 PipOptions {
                     python: environment::python(python)?,
-                    system: environment::system(system, no_system, &environment)?,
+                    system: SystemPythonArgs { system, no_system }.resolve(&environment)?,
                     break_system_packages: environment::break_system_packages(
                         break_system_packages,
                         no_break_system_packages,
@@ -3958,7 +3964,7 @@ impl PipFreezeSettings {
             settings: PipSettings::combine(
                 PipOptions {
                     python: environment::python(python)?,
-                    system: environment::system(system, no_system, &environment)?,
+                    system: SystemPythonArgs { system, no_system }.resolve(&environment)?,
                     strict: flag(strict, no_strict, "strict")?,
                     target,
                     prefix,
@@ -4014,7 +4020,7 @@ impl PipListSettings {
             settings: PipSettings::combine(
                 PipOptions {
                     python: environment::python(python)?,
-                    system: environment::system(system, no_system, &environment)?,
+                    system: SystemPythonArgs { system, no_system }.resolve(&environment)?,
                     strict: flag(strict, no_strict, "strict")?,
                     target,
                     prefix,
@@ -4062,7 +4068,7 @@ impl PipShowSettings {
             settings: PipSettings::combine(
                 PipOptions {
                     python: environment::python(python)?,
-                    system: environment::system(system, no_system, &environment)?,
+                    system: SystemPythonArgs { system, no_system }.resolve(&environment)?,
                     strict: flag(strict, no_strict, "strict")?,
                     target,
                     prefix,
@@ -4118,7 +4124,7 @@ impl PipTreeSettings {
             settings: PipSettings::combine(
                 PipOptions {
                     python: environment::python(python)?,
-                    system: environment::system(system, no_system, &environment)?,
+                    system: SystemPythonArgs { system, no_system }.resolve(&environment)?,
                     strict: flag(strict, no_strict, "strict")?,
                     ..fetch
                         .into_pip_options(configured_indexes(filesystem.as_ref()), &environment)?
@@ -4155,7 +4161,7 @@ impl PipCheckSettings {
             settings: PipSettings::combine(
                 PipOptions {
                     python: environment::python(python)?,
-                    system: environment::system(system, no_system, &environment)?,
+                    system: SystemPythonArgs { system, no_system }.resolve(&environment)?,
                     python_version,
                     python_platform,
                     ..PipOptions::default()
@@ -4330,8 +4336,8 @@ impl VenvSettings {
             compat_args: _,
         } = args;
         let no_project = environment::flag(no_project, &environment.no_project)?;
-        let system = environment::system(system, no_system, &environment)?;
-        if system == Some(true) {
+        let system = SystemPythonArgs { system, no_system }.resolve(&environment)?;
+        if system.is_some_and(SystemPython::is_enabled) {
             warn_user_once!(
                 "The `--system` flag has no effect, `uv venv` always ignores virtual environments when finding a Python interpreter; did you mean `--no-managed-python`?"
             );
@@ -4539,7 +4545,7 @@ pub struct PipSettings {
     pub index_options: PipIndexOptions,
     pub python: Option<String>,
     pub install_mirrors: PythonInstallMirrors,
-    pub system: bool,
+    pub system: SystemPython,
     pub extras: ExtrasSpecification,
     pub groups: Vec<PipGroupName>,
     pub break_system_packages: bool,
