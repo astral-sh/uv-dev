@@ -244,7 +244,8 @@ impl WheelFilename {
 
         let (name, version, build_tag, python_tag, abi_tag, platform_tag, variant, is_small) =
             if let Some(platform_tag) = splitter.next() {
-                // Seven components include both a build tag and a variant label.
+                // Use the large representation for build tags and variant labels because
+                // `WheelTagSmall` cannot store either. A seven-part name has both.
                 if let Some(variant_tag) = splitter.next() {
                     if splitter.next().is_some() {
                         return Err(WheelFilenameError::InvalidWheelFileName(
@@ -260,7 +261,6 @@ impl WheelFilename {
                         &stem[abi_tag_or_platform_tag + 1..platform_tag],
                         &stem[platform_tag + 1..variant_tag],
                         Some(&stem[variant_tag + 1..]),
-                        // Always take the slow path if a build tag or variant label is present.
                         false,
                     )
                 } else if !stem.as_bytes()[build_tag_or_python_tag + 1..python_tag_or_abi_tag]
@@ -276,7 +276,6 @@ impl WheelFilename {
                         &stem[python_tag_or_abi_tag + 1..abi_tag_or_platform_tag],
                         &stem[abi_tag_or_platform_tag + 1..platform_tag],
                         Some(&stem[platform_tag + 1..]),
-                        // Always take the slow path if a variant label is present.
                         false,
                     )
                 } else {
@@ -289,7 +288,6 @@ impl WheelFilename {
                         &stem[abi_tag_or_platform_tag + 1..platform_tag],
                         &stem[platform_tag + 1..],
                         None,
-                        // Always take the slow path if a build tag is present.
                         false,
                     )
                 }
