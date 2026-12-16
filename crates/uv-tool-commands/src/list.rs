@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 use uv_cache::{Cache, Refresh};
 use uv_cache_info::Timestamp;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
-use uv_configuration::Concurrency;
+use uv_configuration::{Concurrency, GitLfsSetting};
 use uv_distribution_filename::DistFilename;
 use uv_distribution_types::{IndexCapabilities, RequiresPython};
 use uv_fs::Simplified;
@@ -128,8 +128,9 @@ pub async fn list(
                 async move {
                     let capabilities = IndexCapabilities::default();
                     let receipt = ResolverInstallerOptions::from(tool.options().clone());
-                    let settings = ResolverInstallerSettings::try_from(
+                    let settings = ResolverInstallerSettings::from_options(
                         args.combine(receipt.combine(filesystem)),
+                        GitLfsSetting::default(),
                     )?;
                     let interpreter = tool_env.environment().interpreter();
 

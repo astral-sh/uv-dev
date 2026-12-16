@@ -2,30 +2,16 @@ pub use crate::github::GitHubRepository;
 pub use crate::oid::{GitOid, OidParseError};
 pub use crate::reference::GitReference;
 use std::cmp::Ordering;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use percent_encoding::percent_decode_str;
 use thiserror::Error;
 use uv_cache_key::GitUpstreamUrl;
 use uv_redacted::SafeUrl;
-use uv_static::EnvVars;
 
 mod github;
 mod oid;
 mod reference;
-
-/// Initialize [`GitLfs`] mode from `UV_GIT_LFS` environment.
-static UV_GIT_LFS: LazyLock<GitLfs> = LazyLock::new(|| {
-    // TODO(konsti): Parse this in `EnvironmentOptions`.
-    if std::env::var_os(EnvVars::UV_GIT_LFS)
-        .and_then(|v| v.to_str().map(str::to_lowercase))
-        .is_some_and(|v| matches!(v.as_str(), "y" | "yes" | "t" | "true" | "on" | "1"))
-    {
-        GitLfs::Enabled
-    } else {
-        GitLfs::Disabled
-    }
-});
 
 /// Configuration for Git LFS (Large File Storage) support.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -38,24 +24,9 @@ pub enum GitLfs {
 }
 
 impl GitLfs {
-    /// Create a `GitLfs` configuration from environment variables.
-    pub fn from_env() -> Self {
-        *UV_GIT_LFS
-    }
-
     /// Returns true if LFS is enabled.
     pub fn enabled(self) -> bool {
         matches!(self, Self::Enabled)
-    }
-}
-
-impl From<Option<bool>> for GitLfs {
-    fn from(value: Option<bool>) -> Self {
-        match value {
-            Some(true) => Self::Enabled,
-            Some(false) => Self::Disabled,
-            None => Self::from_env(),
-        }
     }
 }
 
@@ -186,14 +157,12 @@ impl GitUrl {
     }
 
     /// Set the [`GitReference`] to use for this Git URL, clearing any resolved commit if it changes.
-    #[must_use]
-    pub fn with_reference(mut self, reference: GitReference) -> Self {
+    pub fn set_reference(&mut self, reference: GitReference) {
         if self.0.reference != reference {
             let inner = Arc::make_mut(&mut self.0);
             inner.resolved = None;
             inner.reference = reference;
         }
-        self
     }
 
     /// Return the [`Url`] of the Git repository.
@@ -229,12 +198,10 @@ impl GitUrl {
     }
 
     /// Set the Git LFS configuration.
-    #[must_use]
-    pub fn with_lfs(mut self, lfs: GitLfs) -> Self {
+    pub fn set_lfs(&mut self, lfs: GitLfs) {
         if self.0.lfs != lfs {
             Arc::make_mut(&mut self.0).lfs = lfs;
         }
-        self
     }
 }
 
@@ -300,8 +267,7 @@ impl TryFrom<SafeUrl> for GitUrl {
             url.set_path(&prefix);
         }
 
-        // TODO(samypr100): GitLfs::from_env() for now unless we want to support parsing lfs=true
-        Self::from_reference(url, reference, GitLfs::from_env())
+        Self::from_reference(url, reference, GitLfs::Disabled)
     }
 }
 
@@ -385,17 +351,14 @@ mod tests {
         assert_eq!(git, git.clone().with_precise(commit)?);
 
         // Explicit branches and tags can have names that look like full commit hashes.
-        assert_eq!(
-            git.clone()
-                .with_reference(GitReference::Branch(commit.to_string()))
-                .precise(),
-            None
-        );
-        assert_eq!(
-            git.with_reference(GitReference::Tag(commit.to_string()))
-                .precise(),
-            None
-        );
+        for reference in [
+            GitReference::Branch(commit.to_string()),
+            GitReference::Tag(commit.to_string()),
+        ] {
+            let mut git = git.clone();
+            git.set_reference(reference);
+            assert_eq!(git.precise(), None);
+        }
 
         Ok(())
     }
@@ -465,20 +428,15 @@ mod tests {
         let url = SafeUrl::parse("https://example.com/pkg.git")?;
         let precise = "0dacfd662c64cb4ceb16e6cf65a157a8b715b979".parse::<GitOid>()?;
         let reference = GitReference::Branch("main".to_string());
-        let git = GitUrl::from_commit(url, reference.clone(), precise, GitLfs::Disabled)?;
+        let mut git = GitUrl::from_commit(url, reference.clone(), precise, GitLfs::Disabled)?;
 
-        assert_eq!(
-            git.clone().with_reference(reference).precise(),
-            Some(precise)
-        );
+        git.set_reference(reference);
+        assert_eq!(git.precise(), Some(precise));
         let commit = "b270df1a2fb5d012294e9aaf05e7e0bab1e6a389".parse::<GitOid>()?;
-        let git = git.with_reference(GitReference::from_rev(commit.to_string()));
+        git.set_reference(GitReference::from_rev(commit.to_string()));
         assert_eq!(git.precise(), Some(commit));
-        assert_eq!(
-            git.with_reference(GitReference::Branch("main".to_string()))
-                .precise(),
-            None
-        );
+        git.set_reference(GitReference::Branch("main".to_string()));
+        assert_eq!(git.precise(), None);
 
         Ok(())
     }

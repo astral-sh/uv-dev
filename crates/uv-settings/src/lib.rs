@@ -13,7 +13,7 @@ use serde_ignored::Path as IgnoredPath;
 use toml_writer::{TomlKeyBuilder, TomlWrite};
 use tracing::info_span;
 use uv_client::{DEFAULT_CONNECT_TIMEOUT, DEFAULT_READ_TIMEOUT, DEFAULT_READ_TIMEOUT_UPLOAD};
-use uv_configuration::{ProjectBuildBackend, RequiredVersion, RequirementsInput};
+use uv_configuration::{GitLfsSetting, ProjectBuildBackend, RequiredVersion, RequirementsInput};
 use uv_dirs::{system_config_file, user_config_dir};
 use uv_distribution_types::{IndexUrlError, Origin, SupportedVariantProperties};
 use uv_flags::EnvironmentFlags;
@@ -1066,7 +1066,7 @@ pub struct EnvironmentOptions {
     pub python_no_registry: EnvFlag,
     pub install_mirrors: PythonInstallMirrorEnv,
     pub log_context: Option<bool>,
-    pub lfs: Option<bool>,
+    pub lfs: GitLfsSetting,
     pub variants_target: Option<SupportedVariantProperties>,
     pub cuda_driver_version: EnvVar<Version>,
     pub amd_gpu_architecture: EnvVar<AmdGpuArchitecture>,
@@ -1165,7 +1165,9 @@ impl EnvironmentOptions {
                 python_downloads_json_url: EnvVar::scalar(EnvVars::UV_PYTHON_DOWNLOADS_JSON_URL),
             },
             log_context: parse_boolish_environment_variable(EnvVars::UV_LOG_CONTEXT)?,
-            lfs: parse_boolish_environment_variable(EnvVars::UV_GIT_LFS)?,
+            lfs: GitLfsSetting::from_environment(parse_boolish_environment_variable(
+                EnvVars::UV_GIT_LFS,
+            )?),
             variants_target: None,
             cuda_driver_version: EnvVar::scalar(EnvVars::UV_CUDA_DRIVER_VERSION),
             amd_gpu_architecture: EnvVar::scalar(EnvVars::UV_AMD_GPU_ARCHITECTURE),

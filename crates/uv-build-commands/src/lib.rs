@@ -21,7 +21,7 @@ use uv_command_support::{ExitStatus, Printer, UvError};
 use uv_configuration::{
     BuildIsolation, BuildKind, BuildOptions, BuildOutput, Concurrency, Constraints,
     DependencyGroupsWithDefaults, DependencyMode, DependencyModifiers, HashCheckingMode,
-    IndexStrategy, KeyringProviderType, NoSources,
+    IndexStrategy, KeyringProviderType, SourceSettings,
 };
 use uv_dispatch::{BuildDispatch, SharedState};
 use uv_distribution::LoweredExtraBuildDependencies;
@@ -585,7 +585,7 @@ async fn build_package(
     index_strategy: IndexStrategy,
     keyring_provider: KeyringProviderType,
     exclude_newer: ExcludeNewer,
-    sources: NoSources,
+    sources: SourceSettings,
     concurrency: &Concurrency,
     build_options: &BuildOptions,
     sdist: bool,
@@ -642,7 +642,7 @@ async fn build_package(
 
     // Read build constraints.
     let command_line_constraints =
-        operations::read_constraints(build_constraints, &client_builder).await?;
+        operations::read_constraints(build_constraints, &sources.git_lfs, &client_builder).await?;
     let build_constraints = Constraints::from_specifications(
         command_line_constraints
             .iter()
@@ -708,7 +708,7 @@ async fn build_package(
     let state = SharedState::default();
 
     let extra_build_requires =
-        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone())
+        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone(), &sources)
             .into_inner();
 
     // Create a build dispatch.
@@ -1048,7 +1048,7 @@ impl BuildDependencyCheck<'_> {
         &self,
         builder: &SourceBuild,
         install_path: &Path,
-        sources: NoSources,
+        sources: SourceSettings,
     ) -> Result<(), Error> {
         let Some(environment) = builder.shared_environment() else {
             // Package-specific isolation can still select an isolated environment for this build.
@@ -1086,6 +1086,7 @@ impl BuildDependencyCheck<'_> {
                 self.constraints.requirements(),
                 &DependencyModifiers::default(),
                 self.build_dispatch.dependency_metadata(),
+                &self.build_dispatch.sources().git_lfs,
                 DependencyMode::Transitive,
                 InstallationStrategy::Permissive,
                 &markers,
@@ -1137,7 +1138,7 @@ async fn build_sdist(
     // Below is only used with PEP 517 builds
     build_dispatch: &BuildDispatch<'_>,
     dependency_check: Option<&BuildDependencyCheck<'_>>,
-    sources: &NoSources,
+    sources: &SourceSettings,
     dist: Option<&SourceDist>,
     subdirectory: Option<&Path>,
     version_id: Option<&str>,
@@ -1146,7 +1147,7 @@ async fn build_sdist(
     let build_result = match action {
         BuildAction::List => {
             let source_tree_ = source_tree.to_path_buf();
-            let sources_enabled = sources.is_none();
+            let sources_enabled = sources.no_sources.is_none();
             let (filename, file_list) = tokio::task::spawn_blocking(move || {
                 uv_build_backend::list_source_dist(
                     &source_tree_,
@@ -1176,7 +1177,7 @@ async fn build_sdist(
             )?;
             let source_tree = source_tree.to_path_buf();
             let output_dir_ = output_dir.to_path_buf();
-            let sources_enabled = sources.is_none();
+            let sources_enabled = sources.no_sources.is_none();
             let tar_backend = build_dispatch.tar_backend();
             let filename = tokio::task::spawn_blocking(move || {
                 uv_build_backend::build_source_dist(
@@ -1256,7 +1257,7 @@ async fn build_wheel(
     // Below is only used with PEP 517 builds
     build_dispatch: &BuildDispatch<'_>,
     dependency_check: Option<&BuildDependencyCheck<'_>>,
-    sources: NoSources,
+    sources: SourceSettings,
     dist: Option<&SourceDist>,
     subdirectory: Option<&Path>,
     version_id: Option<&str>,
@@ -1267,7 +1268,7 @@ async fn build_wheel(
     let build_message = match action {
         BuildAction::List => {
             let source_tree_ = source_tree.to_path_buf();
-            let sources_enabled = sources.is_none();
+            let sources_enabled = sources.no_sources.is_none();
             let (filename, file_list) = tokio::task::spawn_blocking(move || {
                 uv_build_backend::list_wheel(&source_tree_, uv_version::version(), sources_enabled)
             })
@@ -1293,7 +1294,7 @@ async fn build_wheel(
             )?;
             let source_tree = source_tree.to_path_buf();
             let output_dir_ = output_dir.to_path_buf();
-            let sources_enabled = sources.is_none();
+            let sources_enabled = sources.no_sources.is_none();
             let filename = tokio::task::spawn_blocking(move || {
                 uv_build_backend::build_wheel(
                     &source_tree,

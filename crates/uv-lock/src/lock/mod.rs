@@ -4750,7 +4750,6 @@ impl Lock {
             Box::pin(self.collect_dependency_sources(
                 normalized_constraints,
                 &root_requirements,
-                dependency_metadata,
                 &dependency_modifiers,
                 root,
                 tags,
@@ -5413,7 +5412,6 @@ impl Lock {
         &'lock self,
         reachability: &mut DependencySourceReachability<'lock>,
         source_requirements: &BTreeSet<Requirement>,
-        dependency_metadata: &DependencyMetadata,
         dependency_modifiers: &DependencyModifiers,
         root: &Path,
         tags: &Tags,
@@ -5440,7 +5438,7 @@ impl Lock {
             }
 
             let configured_metadata =
-                dependency_metadata.get(&package.id.name, package.id.version.as_ref());
+                database.dependency_metadata(&package.id.name, package.id.version.as_ref());
             // Refresh source trees only after their exact path becomes reachable. Scoped rules
             // may also require their built version. Other backend-only trees, archives, and remote
             // providers wait for a refreshed declaration to select their source in the second phase.
@@ -5516,10 +5514,8 @@ impl Lock {
             let refreshed_declarations = if let Some(metadata) = configured_metadata {
                 Some((
                     Some(metadata.version),
-                    Box::into_iter(metadata.requires_dist)
-                        .map(Requirement::from)
-                        .collect::<Vec<_>>(),
-                    BTreeMap::<GroupName, Box<[Requirement]>>::new(),
+                    metadata.requires_dist.into_vec(),
+                    metadata.dependency_groups,
                 ))
             } else if let Some(SourceTreeRequiresDist {
                 version, metadata, ..
@@ -5737,7 +5733,6 @@ impl Lock {
         &self,
         mut source_requirements: BTreeSet<Requirement>,
         root_requirements: &[Cow<'_, Requirement>],
-        dependency_metadata: &DependencyMetadata,
         dependency_modifiers: &DependencyModifiers,
         root: &Path,
         tags: &Tags,
@@ -5840,7 +5835,6 @@ impl Lock {
         self.extend_dependency_source_reachability(
             &mut reachability,
             &source_candidates,
-            dependency_metadata,
             dependency_modifiers,
             root,
             tags,
@@ -5962,7 +5956,6 @@ impl Lock {
                     .extend_dependency_source_reachability(
                         &mut reachability,
                         &source_candidates,
-                        dependency_metadata,
                         dependency_modifiers,
                         root,
                         tags,
@@ -6017,14 +6010,12 @@ impl Lock {
                 continue;
             }
             let (package_version, direct_requirements, dependency_groups) = if let Some(metadata) =
-                dependency_metadata.get(&package.id.name, package.id.version.as_ref())
+                database.dependency_metadata(&package.id.name, package.id.version.as_ref())
             {
                 (
                     Some(metadata.version),
-                    Box::into_iter(metadata.requires_dist)
-                        .map(Requirement::from)
-                        .collect(),
-                    BTreeMap::new(),
+                    metadata.requires_dist,
+                    metadata.dependency_groups,
                 )
             } else if matches!(package.id.source, Source::Direct(..) | Source::Git(..)) {
                 // Remote artifacts and Git checkouts may be unavailable during an offline,

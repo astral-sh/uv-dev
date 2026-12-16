@@ -12,7 +12,7 @@ use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::{
     BuildIsolation, BuildOptions, Concurrency, Constraints, DryRun, EditableMode,
     ExcludeDependency, ExtrasSpecification, HashCheckingMode, IndexStrategy, KeyringProviderType,
-    Modifications, NoSources, Override, PipInstallFormat, Reinstall, TargetTriple, Upgrade,
+    Modifications, Override, PipInstallFormat, Reinstall, SourceSettings, TargetTriple, Upgrade,
 };
 use uv_dispatch::{BuildDispatch, SharedState};
 use uv_distribution::LoweredExtraBuildDependencies;
@@ -125,7 +125,7 @@ pub async fn pip_install(
     install_mirrors: PythonInstallMirrors,
     strict: bool,
     exclude_newer: ExcludeNewer,
-    sources: NoSources,
+    sources: SourceSettings,
     python: Option<String>,
     system: bool,
     break_system_packages: bool,
@@ -172,6 +172,7 @@ pub async fn pip_install(
         excludes,
         extras,
         Some(groups),
+        &sources.git_lfs,
         &client_builder,
     )
     .await?;
@@ -207,10 +208,14 @@ pub async fn pip_install(
 
     // Read build constraints.
     let build_constraints = Constraints::from_specifications(
-        uv_resolve_operations::read_constraints(build_constraints, &client_builder)
-            .await?
-            .into_iter()
-            .chain(build_constraints_from_workspace.iter().cloned()),
+        uv_resolve_operations::read_constraints(
+            build_constraints,
+            &sources.git_lfs,
+            &client_builder,
+        )
+        .await?
+        .into_iter()
+        .chain(build_constraints_from_workspace.iter().cloned()),
     );
 
     // Detect the current Python interpreter.
@@ -250,7 +255,7 @@ pub async fn pip_install(
 
     // Lower the extra build dependencies, if any.
     let extra_build_requires =
-        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone())
+        LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone(), &sources)
             .into_inner();
 
     // Apply any `--target` or `--prefix` directories.
@@ -349,6 +354,7 @@ pub async fn pip_install(
             &override_dependencies,
             &excludes,
             &dependency_metadata,
+            &sources.git_lfs,
             dependency_mode,
             InstallationStrategy::Permissive,
             &marker_env,
@@ -532,6 +538,7 @@ pub async fn pip_install(
             &extras,
             &groups,
             &build_options,
+            &sources.git_lfs,
             hash_checking,
         )?
     } else {

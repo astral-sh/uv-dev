@@ -3,7 +3,7 @@ use std::fmt::{Display, Formatter};
 use std::io;
 use std::path::Path;
 
-use uv_git_types::{GitLfs, GitReference};
+use uv_git_types::{GitReference, GitUrl};
 use uv_normalize::ExtraName;
 use uv_pep508::{MarkerEnvironment, MarkerTree, UnnamedRequirement};
 use uv_pypi_types::{HashError, Hashes, ParsedUrl};
@@ -78,6 +78,18 @@ impl Display for UnresolvedRequirement {
 }
 
 impl UnresolvedRequirement {
+    /// Return the Git URL, including for a requirement whose name is not yet known.
+    pub fn git_mut(&mut self) -> Option<&mut GitUrl> {
+        match self {
+            Self::Named(requirement) => requirement.source.git_mut(),
+            Self::Unnamed(requirement) => match &mut requirement.url.parsed_url {
+                ParsedUrl::GitDirectory(git) => Some(&mut git.url),
+                ParsedUrl::GitPath(git) => Some(&mut git.url),
+                _ => None,
+            },
+        }
+    }
+
     /// Returns whether the markers apply for the given environment.
     ///
     /// When the environment is not given, this treats all marker expressions
@@ -95,11 +107,10 @@ impl UnresolvedRequirement {
     /// separately from the requirement itself (e.g., `--branch main`).
     #[must_use]
     pub fn augment_requirement(
-        self,
+        mut self,
         rev: Option<&str>,
         tag: Option<&str>,
         branch: Option<&str>,
-        lfs: Option<bool>,
         marker: Option<MarkerTree>,
     ) -> Self {
         #[expect(clippy::manual_map)]
@@ -113,100 +124,19 @@ impl UnresolvedRequirement {
             None
         };
 
-        match self {
-            Self::Named(mut requirement) => Self::Named(Requirement {
-                marker: marker
-                    .map(|marker| {
-                        requirement.marker = requirement.marker.and(marker);
-                        requirement.marker
-                    })
-                    .unwrap_or(requirement.marker),
-                source: match requirement.source {
-                    RequirementSource::GitDirectory {
-                        git,
-                        subdirectory,
-                        url,
-                    } => {
-                        let git = if let Some(git_reference) = git_reference {
-                            git.with_reference(git_reference)
-                        } else {
-                            git
-                        };
-                        let git = if let Some(lfs) = lfs {
-                            git.with_lfs(GitLfs::from(lfs))
-                        } else {
-                            git
-                        };
-                        RequirementSource::GitDirectory {
-                            git,
-                            subdirectory,
-                            url,
-                        }
-                    }
-                    RequirementSource::GitPath {
-                        git,
-                        install_path,
-                        ext,
-                        url,
-                    } => {
-                        let git = if let Some(git_reference) = git_reference {
-                            git.with_reference(git_reference)
-                        } else {
-                            git
-                        };
-                        let git = if let Some(lfs) = lfs {
-                            git.with_lfs(GitLfs::from(lfs))
-                        } else {
-                            git
-                        };
-                        RequirementSource::GitPath {
-                            git,
-                            install_path,
-                            ext,
-                            url,
-                        }
-                    }
-                    _ => requirement.source,
-                },
-                ..requirement
-            }),
-            Self::Unnamed(mut requirement) => Self::Unnamed(UnnamedRequirement {
-                marker: marker
-                    .map(|marker| {
-                        requirement.marker = requirement.marker.and(marker);
-                        requirement.marker
-                    })
-                    .unwrap_or(requirement.marker),
-                url: match requirement.url.parsed_url {
-                    ParsedUrl::GitDirectory(mut git) => {
-                        if let Some(git_reference) = git_reference {
-                            git.url = git.url.with_reference(git_reference);
-                        }
-                        if let Some(lfs) = lfs {
-                            git.url = git.url.with_lfs(GitLfs::from(lfs));
-                        }
-                        VerbatimParsedUrl {
-                            parsed_url: ParsedUrl::GitDirectory(git),
-                            verbatim: requirement.url.verbatim,
-                        }
-                    }
-                    ParsedUrl::GitPath(mut git) => {
-                        if let Some(git_reference) = git_reference {
-                            git.url = git.url.with_reference(git_reference);
-                        }
-                        if let Some(lfs) = lfs {
-                            git.url = git.url.with_lfs(GitLfs::from(lfs));
-                        }
-                        VerbatimParsedUrl {
-                            parsed_url: ParsedUrl::GitPath(git),
-                            verbatim: requirement.url.verbatim,
-                        }
-                    }
-                    _ => requirement.url,
-                },
-                ..requirement
-            }),
+        if let Some(reference) = git_reference
+            && let Some(git) = self.git_mut()
+        {
+            git.set_reference(reference);
         }
+        if let Some(marker) = marker {
+            let current = match &mut self {
+                Self::Named(requirement) => &mut requirement.marker,
+                Self::Unnamed(requirement) => &mut requirement.marker,
+            };
+            *current = current.and(marker);
+        }
+        self
     }
 
     /// Return the version specifier or URL for the requirement.

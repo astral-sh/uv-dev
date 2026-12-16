@@ -5,7 +5,7 @@ use thiserror::Error;
 
 use uv_auth::CredentialsCache;
 use uv_cache::Cache;
-use uv_configuration::NoSources;
+use uv_configuration::SourceSettings;
 use uv_distribution_types::{GitDirectorySourceUrl, IndexLocations, Requirement};
 use uv_normalize::{ExtraName, GroupName, PackageName};
 use uv_pep440::{Version, VersionSpecifiers};
@@ -79,25 +79,28 @@ pub struct Metadata {
 impl Metadata {
     /// Lower without considering `tool.uv` in `pyproject.toml`, used for index and other archive
     /// dependencies.
-    pub(crate) fn from_metadata23(metadata: ResolutionMetadata) -> Self {
+    pub(crate) fn from_metadata23(metadata: ResolutionMetadata, sources: &SourceSettings) -> Self {
         // This route handles package metadata rather than explicit user input.
         // Write local dependency paths relative to the lockfile.
-        Self::from_resolution_metadata(metadata).with_force_relative(true)
+        Self::from_resolution_metadata(metadata, sources).with_force_relative(true)
     }
 
     /// Lower metadata selected from `tool.uv.dependency-metadata`.
-    pub(crate) fn from_dependency_metadata(metadata: ResolutionMetadata) -> Self {
+    pub(crate) fn from_dependency_metadata(
+        metadata: ResolutionMetadata,
+        sources: &SourceSettings,
+    ) -> Self {
         // Respect the relative/absolute path preference in user-provided metadata overrides.
-        Self::from_resolution_metadata(metadata)
+        Self::from_resolution_metadata(metadata, sources)
     }
 
     /// Lower package metadata without selecting an output path policy.
-    fn from_resolution_metadata(metadata: ResolutionMetadata) -> Self {
+    fn from_resolution_metadata(metadata: ResolutionMetadata, sources: &SourceSettings) -> Self {
         Self {
             name: metadata.name,
             version: metadata.version,
             requires_dist: Box::into_iter(metadata.requires_dist)
-                .map(Requirement::from)
+                .map(|requirement| sources.git_lfs.direct_requirement(requirement))
                 .collect(),
             requires_python: metadata.requires_python,
             provides_extra: metadata.provides_extra,
@@ -113,7 +116,7 @@ impl Metadata {
         install_path: &Path,
         git_source: Option<&GitWorkspaceMember<'_>>,
         locations: &IndexLocations,
-        sources: NoSources,
+        sources: SourceSettings,
         editable: bool,
         cache: &Cache,
         workspace_cache: &WorkspaceCache,
@@ -186,9 +189,9 @@ pub struct ArchiveMetadata {
 impl ArchiveMetadata {
     /// Lower without considering `tool.uv` in `pyproject.toml`, used for index and other archive
     /// dependencies.
-    pub fn from_metadata23(metadata: ResolutionMetadata) -> Self {
+    pub fn from_metadata23(metadata: ResolutionMetadata, sources: &SourceSettings) -> Self {
         Self {
-            metadata: Metadata::from_metadata23(metadata),
+            metadata: Metadata::from_metadata23(metadata, sources),
             hashes: HashDigests::empty(),
         }
     }
