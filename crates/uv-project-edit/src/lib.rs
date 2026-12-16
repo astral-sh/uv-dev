@@ -1070,8 +1070,18 @@ impl PyProjectTomlMut {
 
     /// Remove a matching source from `tool.uv.sources`, if it exists.
     fn remove_source(&mut self, name: &PackageName) -> Result<(), Error> {
-        // If the dependency is still in use, don't remove the source.
-        if !self.find_dependency(name, None).is_empty() {
+        // An unparseable requirement may still rely on this source. In particular,
+        // `--frozen` can write the edited document without resolving it.
+        let uses_source = self.dependency_types_matching(|dependencies| {
+            dependencies
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|requirement| {
+                    try_parse_requirement(requirement)
+                        .is_none_or(|requirement| requirement.name == *name)
+                })
+        });
+        if !uses_source.is_empty() {
             return Ok(());
         }
 
@@ -1133,20 +1143,23 @@ impl PyProjectTomlMut {
 
     /// Returns all the places in this `pyproject.toml` that contain a dependency with the given
     /// name.
-    ///
-    /// This method searches `project.dependencies`, `tool.uv.dev-dependencies`, and
-    /// `tool.uv.optional-dependencies`.
     pub fn find_dependency(
         &self,
         name: &PackageName,
         marker: Option<&MarkerTree>,
     ) -> Vec<DependencyType> {
+        self.dependency_types_matching(|dependencies| {
+            !find_dependencies(name, marker, dependencies).is_empty()
+        })
+    }
+
+    fn dependency_types_matching(&self, matches: impl Fn(&Array) -> bool) -> Vec<DependencyType> {
         let mut types = Vec::new();
 
         if let Some(project) = self.doc.get("project").and_then(Item::as_table) {
             // Check `project.dependencies`.
             if let Some(dependencies) = project.get("dependencies").and_then(Item::as_array)
-                && !find_dependencies(name, marker, dependencies).is_empty()
+                && matches(dependencies)
             {
                 types.push(DependencyType::Production);
             }
@@ -1164,7 +1177,7 @@ impl PyProjectTomlMut {
                         continue;
                     };
 
-                    if !find_dependencies(name, marker, dependencies).is_empty() {
+                    if matches(dependencies) {
                         types.push(DependencyType::Optional(extra));
                     }
                 }
@@ -1181,7 +1194,7 @@ impl PyProjectTomlMut {
                     continue;
                 };
 
-                if !find_dependencies(name, marker, dependencies).is_empty() {
+                if matches(dependencies) {
                     types.push(DependencyType::Group(group));
                 }
             }
@@ -1196,7 +1209,7 @@ impl PyProjectTomlMut {
             .and_then(Item::as_table)
             .and_then(|uv| uv.get("dev-dependencies"))
             .and_then(Item::as_array)
-            && !find_dependencies(name, marker, dev_dependencies).is_empty()
+            && matches(dev_dependencies)
         {
             types.push(DependencyType::Dev);
         }

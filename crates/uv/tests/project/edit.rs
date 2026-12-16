@@ -4080,6 +4080,41 @@ fn remove_non_normalized_source() -> Result<()> {
     Ok(())
 }
 
+/// Removing a group entry must not unpin an unparseable production dependency.
+#[test]
+fn remove_preserves_source_on_marker_depth_error() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let marker = format!("{}python_version > '3'{}", "(".repeat(33), ")".repeat(33));
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    let contents = formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        dependencies = ["demo ; {marker}"]
+
+        [dependency-groups]
+        test = ["demo"]
+
+        [tool.uv.sources]
+        demo = {{ index = "private" }}
+
+        [[tool.uv.index]]
+        name = "private"
+        url = "https://example.org/simple"
+        explicit = true
+    "#};
+    pyproject_toml.write_str(&contents)?;
+
+    uv_snapshot!(context.filters(), context.remove().args(["--frozen", "--group", "test", "demo"]), @"exit_code: 0 (success)");
+
+    assert_eq!(
+        context.read("pyproject.toml"),
+        contents.replace(r#"test = ["demo"]"#, "test = []")
+    );
+
+    Ok(())
+}
+
 #[test]
 fn remove_with_empty_inline_sources() -> Result<()> {
     let context = uv_test::test_context!("3.12");
