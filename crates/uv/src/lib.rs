@@ -619,8 +619,8 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
     // the settings that go into the cache constructor, but the check happens before the first
     // workspace discovery that's used beyond settings discovery.
     let cache_dir = std::path::absolute(cache.root())?;
-    // PEP 517 hooks run from uv-managed source trees, including source distributions extracted
-    // into the cache, and can invoke uv recursively.
+    // A PEP 517 hook can invoke `uv` from a source distribution unpacked in the cache. Exempt
+    // projects inside the hook's build directory from the cache check so those calls can run.
     let project_is_in_build_dir =
         std::env::var_os(EnvVars::UV_INTERNAL__BUILD_DIR).is_some_and(|build_dir| {
             std::path::absolute(build_dir).is_ok_and(|build_dir| {
