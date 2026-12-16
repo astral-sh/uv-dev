@@ -1,6 +1,8 @@
 use std::borrow::Cow;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Display;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{LazyLock, Mutex, OnceLock};
 
@@ -50,25 +52,29 @@ pub fn uninstall_wheel(
         layout.scheme.platlib.as_path(),
         layout.scheme.scripts.as_path(),
         layout.scheme.include.as_path(),
-    ];
-    let resolved_schemes = schemes.map(resolve_path_or_normalize);
+    ]
+    .map(|path| (path, path.simple_canonicalize().ok()));
+    let resolved_site_packages = site_packages.simple_canonicalize()?;
     let mut resolved_parents = HashMap::new();
 
     // Uninstall the files, keeping track of any directories that are left empty.
     let mut visited = BTreeSet::new();
     for entry in &record {
-        let path = site_packages.join(&entry.path);
-
-        if !is_path_in_scheme(
+        let path = match resolve_record_path(
             &entry.path,
             site_packages,
-            &distribution,
             &schemes,
-            &resolved_schemes,
             &mut resolved_parents,
         ) {
-            continue;
-        }
+            Ok(Some(path)) => path,
+            Ok(None) => {
+                warn_invalid_record_entry(&distribution, &entry.path);
+                continue;
+            }
+            // Overlapping installations may already have removed the parent directory.
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err.into()),
+        };
 
         // On Windows, deleting the current executable is a special case.
         #[cfg(windows)]
@@ -84,7 +90,7 @@ pub fn uninstall_wheel(
                             trace!("Removed file: {}", path.display());
                             file_count += 1;
                             if let Some(parent) = path.parent() {
-                                visited.insert(normalize_path(parent));
+                                visited.insert(parent.to_path_buf());
                             }
                         }
                         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
@@ -100,7 +106,7 @@ pub fn uninstall_wheel(
                 trace!("Removed file: {}", path.display());
                 file_count += 1;
                 if let Some(parent) = path.parent() {
-                    visited.insert(normalize_path(parent));
+                    visited.insert(parent.to_path_buf());
                 }
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
@@ -119,7 +125,7 @@ pub fn uninstall_wheel(
     // the deepest directories first.
     for path in visited.iter().rev() {
         // No need to look at directories outside of `site-packages` (like `bin`).
-        if !path.starts_with(site_packages) {
+        if !path.starts_with(&resolved_site_packages) {
             continue;
         }
 
@@ -129,7 +135,7 @@ pub fn uninstall_wheel(
         let mut path = path.as_path();
         loop {
             // If we reach the site-packages directory, we're done.
-            if path == site_packages {
+            if path == resolved_site_packages {
                 break;
             }
 
@@ -181,70 +187,63 @@ pub fn uninstall_wheel(
 static WARNED_FOR_RECORD_ENTRY_PACKAGE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static WARNED_FOR_EGG_TOP_LEVEL_PACKAGE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
-/// Check if the path is inside the venv or a system interpreter path, and warn if it isn't.
-///
-/// Returns `false` is a path is outside the paths that files from a wheel can be installed into,
-/// so that the caller can reject RECORD entries that escape site-packages via path traversal (e.g.,
-/// `../../../etc/passwd`). A malicious wheel could otherwise include such entries to cause deletion
-/// of arbitrary files on uninstall.
-fn is_path_in_scheme(
+/// Resolve the parent of a `RECORD` entry for both deletion and directory cleanup.
+/// A symlink in the final component belongs to the package and can be unlinked directly.
+fn resolve_record_path(
     path: &str,
     site_packages: &Path,
-    distribution: impl Display,
-    schemes: &[&Path; 5],
-    resolved_schemes: &[PathBuf; 5],
+    schemes: &[(&Path, Option<PathBuf>)],
     resolved_parents: &mut HashMap<PathBuf, PathBuf>,
-) -> bool {
+) -> io::Result<Option<PathBuf>> {
+    // `Path::file_name` ignores a trailing slash or dot, but the OS follows a final directory
+    // symlink for those spellings. Require a filename in the original last component.
+    let Some(filename) = path
+        .rsplit(std::path::is_separator)
+        .next()
+        .and_then(|name| Path::new(name).file_name())
+    else {
+        return Ok(None);
+    };
     let joined = site_packages.join(path);
-    let normalized = normalize_path(&joined);
+    let Some(parent) = joined.parent() else {
+        return Ok(None);
+    };
 
-    // `purelib` or `platlib` are site-packages (depending on `Root-Is-Purelib`). As
-    // `.data/*` goes into the directories of `scheme`, `.dist-info` goes into site-packages
-    // and all other content goes into site-packages, the condition below covers all valid
-    // directories, in venvs, system interpreters and custom installation schemes.
-    //
-    // For a venv, `data` is the venv root: A wheel can write into the entire venv through
-    // `.data/data`. For a system environment, wheels are allowed to write to
-    // whole system directories, for example `data` is `/usr/local` for system Python on
-    // Ubuntu 24.04.
-    if schemes.iter().any(|scheme| normalized.starts_with(scheme))
-        && joined.parent().is_some_and(|parent| {
-            // Resolve the parent, rather than the final component, so a recorded file symlink can
-            // still be unlinked without following it while directory symlinks cannot escape the
-            // environment. Most RECORD entries share a parent, so avoid resolving it repeatedly.
-            let resolved = resolved_parents
-                .entry(parent.to_path_buf())
-                .or_insert_with(|| resolve_path_or_normalize(parent));
-            resolved_schemes
-                .iter()
-                .any(|scheme| resolved.starts_with(scheme))
-        })
+    // Scripts and data files can legitimately live outside site-packages. Check both the
+    // recorded path and the destination reached through any symlinks in its ancestors.
+    let normalized = normalize_path(&joined);
+    if !schemes
+        .iter()
+        .any(|(scheme, _)| normalized.starts_with(scheme))
     {
-        true
-    } else {
-        // A package that does this is malformed to the point of being a risk to the user, be
-        // annoying about it, but only once per package.
-        if WARNED_FOR_RECORD_ENTRY_PACKAGE
-            .get_or_init(|| Mutex::new(HashSet::new()))
-            .lock()
-            .expect("The mutex is broken, did some other thread panic?")
-            .insert(distribution.to_string())
-        {
-            warn_user!(
-                "Invalid `RECORD` entry in `{}` that escapes the Python environment, skipping: {}",
-                distribution,
-                path
-            );
-        }
-        false
+        return Ok(None);
     }
+
+    // Files from the same package often share a parent.
+    let resolved = match resolved_parents.entry(parent.to_path_buf()) {
+        Entry::Occupied(entry) => entry.into_mut(),
+        Entry::Vacant(entry) => entry.insert(parent.simple_canonicalize()?),
+    };
+    Ok(schemes
+        .iter()
+        .filter_map(|(_, scheme)| scheme.as_ref())
+        .any(|scheme| resolved.starts_with(scheme))
+        .then(|| resolved.join(filename)))
 }
 
-/// Resolve directory symlinks without a Windows verbatim prefix, falling back to the normalized
-/// path when a parent was already removed by an overlapping distribution.
-fn resolve_path_or_normalize(path: &Path) -> PathBuf {
-    path.simple_canonicalize()
-        .unwrap_or_else(|_| normalize_path(path).simplified().to_path_buf())
+fn warn_invalid_record_entry(distribution: impl Display, path: &str) {
+    if WARNED_FOR_RECORD_ENTRY_PACKAGE
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .expect("The mutex is broken, did some other thread panic?")
+        .insert(distribution.to_string())
+    {
+        warn_user!(
+            "Invalid `RECORD` entry in `{}` that escapes the Python environment, skipping: {}",
+            distribution,
+            path
+        );
+    }
 }
 
 /// Check that a `top_level.txt` entry names a single top-level module or package.
@@ -488,18 +487,13 @@ fn normalize_path(path: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use assert_fs::prelude::*;
     use indoc::formatdoc;
 
     use uv_pypi_types::Scheme;
 
     use crate::Layout;
-    use crate::uninstall::{
-        is_path_in_scheme, is_valid_top_level_entry, resolve_path_or_normalize, uninstall_egg,
-        uninstall_wheel,
-    };
+    use crate::uninstall::{is_valid_top_level_entry, uninstall_egg, uninstall_wheel};
 
     #[test]
     fn test_top_level_entry_safe_name() {
@@ -580,61 +574,6 @@ mod tests {
         assert!(target_file.exists());
         assert!(!metadata.exists());
         assert!(!init_py.exists());
-    }
-
-    /// A second, overlapping distribution can retain a RECORD entry after the first removed its
-    /// parent. The missing parent is still lexically contained and must not produce an escape.
-    #[test]
-    fn test_uninstall_record_missing_parent_in_scheme() {
-        let venv = assert_fs::TempDir::new().unwrap();
-        let site_packages = venv.child("lib/python3.12/site-packages");
-        site_packages.create_dir_all().unwrap();
-        let package = site_packages.child("package");
-        package.create_dir_all().unwrap();
-        fs_err::remove_dir(package.path()).unwrap();
-
-        let schemes = [
-            venv.path(),
-            site_packages.path(),
-            site_packages.path(),
-            venv.path(),
-            venv.path(),
-        ];
-        let resolved_schemes = schemes.map(resolve_path_or_normalize);
-        let mut resolved_parents = HashMap::new();
-
-        assert!(is_path_in_scheme(
-            "package/__init__.py",
-            site_packages.path(),
-            "package 0.1.0",
-            &schemes,
-            &resolved_schemes,
-            &mut resolved_parents,
-        ));
-
-        #[cfg(windows)]
-        {
-            let venv = fs_err::canonicalize(venv.path()).unwrap();
-            let site_packages = fs_err::canonicalize(site_packages.path()).unwrap();
-            let schemes = [
-                venv.as_path(),
-                site_packages.as_path(),
-                site_packages.as_path(),
-                venv.as_path(),
-                venv.as_path(),
-            ];
-            let resolved_schemes = schemes.map(resolve_path_or_normalize);
-            let mut resolved_parents = HashMap::new();
-
-            assert!(is_path_in_scheme(
-                "package/__init__.py",
-                &site_packages,
-                "package 0.1.0 with verbatim paths",
-                &schemes,
-                &resolved_schemes,
-                &mut resolved_parents,
-            ));
-        }
     }
 
     #[test]
