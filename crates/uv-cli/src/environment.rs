@@ -257,7 +257,7 @@ fn invalid_url(
     InvalidEnvironmentVariable { name, .. }: InvalidEnvironmentVariable,
 ) -> ArgumentError {
     // Both the input and the URL parser's error can contain credentials.
-    ArgumentError::Message(format!("Failed to parse environment variable `{name}`"))
+    ArgumentError::InvalidEnvironmentUrl { name }
 }
 
 impl IndexArgs {
