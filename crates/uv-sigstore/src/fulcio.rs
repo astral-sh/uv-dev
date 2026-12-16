@@ -92,7 +92,7 @@ pub(super) async fn request_certificate(
         .bytes()
         .await
         .map_err(|err| FulcioError::Response(err.without_url()))?;
-    // Serde type errors can quote response values, including a reflected bearer token.
+    // A serde error can quote a reflected bearer token, so report only the line and column.
     let response: CertificateResponse =
         serde_json::from_slice(&body).map_err(|err| FulcioError::Json {
             line: err.line(),
