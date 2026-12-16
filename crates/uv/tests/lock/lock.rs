@@ -17277,11 +17277,11 @@ fn lock_warn_missing_transitive_lower_bounds() -> Result<()> {
     ----- stderr -----
     Resolved 6 packages in [TIME]
     warning: The transitive dependency `colorama` is unpinned
-      hint: Consider setting a lower bound with a constraint when using `--resolution lowest` to avoid using outdated versions
+      hint: To avoid outdated versions with `--resolution lowest`, set a lower bound with a constraint. In projects, add `colorama>=<version>` to `tool.uv.constraint-dependencies`
     warning: The transitive dependency `iniconfig` is unpinned
-      hint: Consider setting a lower bound with a constraint when using `--resolution lowest` to avoid using outdated versions
+      hint: To avoid outdated versions with `--resolution lowest`, set a lower bound with a constraint. In projects, add `iniconfig>=<version>` to `tool.uv.constraint-dependencies`
     warning: The transitive dependency `packaging` is unpinned
-      hint: Consider setting a lower bound with a constraint when using `--resolution lowest` to avoid using outdated versions
+      hint: To avoid outdated versions with `--resolution lowest`, set a lower bound with a constraint. In projects, add `packaging>=<version>` to `tool.uv.constraint-dependencies`
     ");
 
     Ok(())

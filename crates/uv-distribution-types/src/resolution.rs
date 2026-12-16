@@ -139,9 +139,10 @@ pub enum ResolutionDiagnostic {
 impl uv_errors::Hinted for ResolutionDiagnostic {
     fn hints(&self) -> uv_errors::Hints<'_> {
         match self {
-            Self::MissingLowerBound { .. } => uv_errors::Hints::from(
-                "Consider setting a lower bound with a constraint when using `--resolution lowest` to avoid using outdated versions",
-            ),
+            Self::MissingLowerBound { package_name } => uv_errors::Hints::from(format!(
+                "To avoid outdated versions with `--resolution lowest`, set a lower bound with a constraint. \
+                In projects, add `{package_name}>=<version>` to `tool.uv.constraint-dependencies`",
+            )),
             Self::MissingExtra { .. } | Self::MissingGroup { .. } | Self::YankedVersion { .. } => {
                 uv_errors::Hints::none()
             }
