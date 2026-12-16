@@ -5,6 +5,7 @@ use std::error::Error;
 use std::fmt;
 use std::iter;
 
+use itertools::Itertools;
 use owo_colors::{AnsiColors, DynColor, OwoColorize};
 
 use line_wrap::{get_wrap_width, wrap_hint, wrap_text};
@@ -18,11 +19,13 @@ pub fn similar_name<'a>(
     if !(3..=64).contains(&name.len()) || !name.is_ascii() {
         return None;
     }
-    let mut matches = candidates.into_iter().filter(|candidate| {
-        name.len().abs_diff(candidate.len()) <= 1 && strsim::osa_distance(name, candidate) == 1
-    });
-    let candidate = matches.next()?;
-    matches.next().is_none().then_some(candidate)
+    candidates
+        .into_iter()
+        .filter(|candidate| {
+            name.len().abs_diff(candidate.len()) <= 1 && strsim::osa_distance(name, candidate) == 1
+        })
+        .exactly_one()
+        .ok()
 }
 
 /// An error that may carry user-facing hints.

@@ -79,8 +79,12 @@ impl UnknownSetting {
             None => {
                 Options::record(&mut keys);
                 // The legacy URL settings are deprecated at the top level but supported in `pip`.
-                keys.names
-                    .retain(|name| !matches!(name.as_str(), "index-url" | "extra-index-url"));
+                // Custom build cache keys are read only from `pyproject.toml`.
+                keys.names.retain(|name| match name.as_str() {
+                    "index-url" | "extra-index-url" => false,
+                    "cache-keys" => pyproject,
+                    _ => true,
+                });
             }
             Some("pip") => PipOptions::record(&mut keys),
             Some("audit") => AuditOptions::record(&mut keys),

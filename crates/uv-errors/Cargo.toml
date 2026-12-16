@@ -11,6 +11,7 @@ license = { workspace = true }
 
 [dependencies]
 anstream = { workspace = true }
+itertools = { workspace = true }
 owo-colors = { workspace = true }
 strsim = { workspace = true }
 terminal_size = { workspace = true }
