@@ -42,7 +42,6 @@
 use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fmt::Display;
-use std::path;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -52,7 +51,6 @@ use uv_cache_key::CanonicalUrl;
 use uv_distribution_filename::{
     DistExtension, SourceDistExtension, SourceDistFilename, WheelFilename,
 };
-use uv_fs::normalize_absolute_path;
 use uv_git_types::GitUrl;
 use uv_normalize::PackageName;
 use uv_pep440::Version;
@@ -84,6 +82,7 @@ pub use crate::index_entry::*;
 pub use crate::index_name::*;
 pub use crate::index_url::*;
 pub use crate::installed::*;
+pub use crate::local::{LocalDirectory, LocalDirectoryUrl, LocalFile, LocalFileUrl};
 pub use crate::minimum_libc_version::MinimumLibcVersion;
 pub use crate::origin::*;
 pub use crate::pip_index::*;
@@ -121,6 +120,7 @@ mod index_name;
 mod index_url;
 mod installed;
 mod installed_modules;
+mod local;
 mod minimum_libc_version;
 mod origin;
 mod pip_index;
@@ -463,22 +463,10 @@ impl Dist {
     /// A local built or source distribution from a `file://` URL.
     pub fn from_file_url(
         name: PackageName,
-        url: VerbatimUrl,
-        install_path: &Path,
+        file: LocalFileUrl,
         ext: DistExtension,
     ) -> Result<Self, Error> {
-        // Convert to an absolute path.
-        let install_path = path::absolute(install_path)?;
-
-        // Normalize the path.
-        let install_path = normalize_absolute_path(&install_path)?;
-
-        // Validate that the path exists.
-        if !install_path.exists() {
-            return Err(Error::NotFound(url.to_url()));
-        }
-
-        // Determine whether the path represents a built or source distribution.
+        let (install_path, url) = file.into_parts();
         match ext {
             DistExtension::Wheel => {
                 // Validate that the name in the wheel matches that of the requirement.
@@ -528,31 +516,19 @@ impl Dist {
     /// A local source tree from a `file://` URL.
     pub fn from_directory_url(
         name: PackageName,
-        url: VerbatimUrl,
-        install_path: &Path,
+        directory: LocalDirectoryUrl,
         editable: Option<bool>,
         r#virtual: Option<bool>,
-    ) -> Result<Self, Error> {
-        // Convert to an absolute path.
-        let install_path = path::absolute(install_path)?;
-
-        // Normalize the path.
-        let install_path = normalize_absolute_path(&install_path)?;
-
-        // Validate that the path exists.
-        if !install_path.exists() {
-            return Err(Error::NotFound(url.to_url()));
-        }
-
-        // Determine whether the path represents an archive or a directory.
-        Ok(Self::Source(SourceDist::Directory(DirectorySourceDist {
+    ) -> Self {
+        let (install_path, url) = directory.into_parts();
+        Self::Source(SourceDist::Directory(DirectorySourceDist {
             name,
             install_path: install_path.into_boxed_path(),
             editable,
             r#virtual,
             first_party: FirstParty::No,
             url,
-        })))
+        }))
     }
 
     /// Create a [`Dist`] for a source tree within a Git repository (i.e., a `git+https://` or `git+ssh://` URL).
@@ -625,16 +601,17 @@ impl Dist {
                 archive.subdirectory,
                 archive.ext,
             ),
-            ParsedUrl::Path(file) => {
-                Self::from_file_url(name, url.verbatim, &file.install_path, file.ext)
-            }
-            ParsedUrl::Directory(directory) => Self::from_directory_url(
+            ParsedUrl::Path(file) => Self::from_file_url(
                 name,
-                url.verbatim,
-                &directory.install_path,
+                LocalFileUrl::new(&file.install_path, url.verbatim)?,
+                file.ext,
+            ),
+            ParsedUrl::Directory(directory) => Ok(Self::from_directory_url(
+                name,
+                LocalDirectoryUrl::new(&directory.install_path, url.verbatim)?,
                 directory.editable,
                 directory.r#virtual,
-            ),
+            )),
             ParsedUrl::GitDirectory(git) => {
                 Self::from_git_directory_url(name, url.verbatim, git.url, git.subdirectory)
             }

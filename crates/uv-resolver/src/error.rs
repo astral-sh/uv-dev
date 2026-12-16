@@ -145,11 +145,11 @@ impl ResolveError {
         match self {
             Self::Dependencies(error, ..) => error.is_user_failure(),
             Self::Distribution(error) => error.is_user_failure(),
+            Self::DistributionType(error) => error.is_user_failure(),
             Self::ConflictingUrls { .. }
             | Self::ConflictingIndexesForEnvironment { .. }
             | Self::ConflictingIndexes(..)
             | Self::DisallowedUrl { .. }
-            | Self::DistributionType(_)
             | Self::NoSolution(_)
             | Self::UnhashedPackage(_)
             | Self::PackageUnavailable(_)
