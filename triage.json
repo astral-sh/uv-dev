@@ -1,0 +1,51 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 18525,
+        "title": "Add support for customizing Astral mirror URLs",
+        "url": "https://github.com/astral-sh/uv/issues/18525",
+        "state": "closed",
+        "reason": "Requested the same Astral mirror base-URL override for proxy repositories in isolated environments and explicitly proposed a single environment variable. It was closed by astral-sh/uv#19206."
+      },
+      {
+        "kind": "pull_request",
+        "number": 19206,
+        "title": "Add Astral mirror URL override",
+        "url": "https://github.com/astral-sh/uv/pull/19206",
+        "state": "merged",
+        "reason": "Introduced UV_ASTRAL_MIRROR_URL for Astral-mirrored metadata and artifacts in uv 0.11.14. Its implementation reads the override from the environment."
+      },
+      {
+        "kind": "issue",
+        "number": 8186,
+        "title": "Make UV_PYTHON_INSTALL_MIRROR configurable in uv.toml",
+        "url": "https://github.com/astral-sh/uv/issues/8186",
+        "state": "closed",
+        "reason": "Requested user-scoped uv.toml equivalents for the CPython and PyPy mirror environment variables, a direct precedent for the configuration layer. Its scope was managed Python installations."
+      },
+      {
+        "kind": "pull_request",
+        "number": 8695,
+        "title": "Make Python and PyPy install mirrors configurable in uv.toml",
+        "url": "https://github.com/astral-sh/uv/pull/8695",
+        "state": "merged",
+        "reason": "Closed astral-sh/uv#8186 by adding python-install-mirror and pypy-install-mirror, with environment variables taking precedence over file values. These settings control the individual interpreter download sources."
+      },
+      {
+        "kind": "issue",
+        "number": 8166,
+        "title": "Make UV_PYTHON_INSTALL_MIRROR configurable in pyproject.toml",
+        "url": "https://github.com/astral-sh/uv/issues/8166",
+        "state": "closed",
+        "reason": "The reporter's precedent requested a file-based Python mirror setting. Its discussion raised the distinction between project configuration and user or system configuration."
+      }
+    ],
+    "search_scope": "Searched open and closed issues through authenticated gh for the exact setting and environment variable, releases.astral.sh, the Python mirror keys, and variants for persistent configuration, user and system scope, private release mirrors, and Artifactory/Nexus proxy repositories. PR keyword search returned issues or empty results, so I searched titles across all open PRs and open, closed, and merged PRs created since March 6, 2026, then checked linked PRs, comments, and the 0.11.14 release notes. Ruled out astral-sh/uv#22267 (standalone installer support), astral-sh/uv#22264 and astral-sh/uv#22373 (self-update logging), and astral-sh/uv#23585 (Ruff and ty download mirror selection)."
+  },
+  "type": "enhancement",
+  "type_reason": "The Astral mirror override works through its documented environment variable. The report requests a new persistent configuration option in user- and system-level uv.toml, and the existing mirror issues cover different scopes or configuration mechanisms.",
+  "summary": "uv 0.11.14 added the Astral mirror environment override in astral-sh/uv#19206. The Python mirror settings in astral-sh/uv#8695 provide a TOML precedent. No existing item tracks a TOML key for the Astral-wide override.",
+  "draft_response": "uv currently reads the Astral mirror URL from `UV_ASTRAL_MIRROR_URL`. For now, set it in the environment that launches uv, such as your IDE, service, or CI job. The Python mirror settings provide a precedent for configuring this in `uv.toml` (astral-sh/uv#8695). The next step is to agree on which configuration scopes `astral-mirror-url` should support and how it should interact with the existing overrides."
+}
