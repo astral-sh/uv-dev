@@ -10,6 +10,8 @@ On macOS 27.2.1 on Apple Silicon, the reporter ran `uv python install cpython-3.
 
 A full transfer with `curl --http1.1` also stalled. The reporter resumed it with `curl -C -`, verified the completed archive with `gzip -t` and `tar -tzf`, and ran the interpreter after extracting it manually. The request is to retain partial downloads and resume them with HTTP Range. The cause of the stall remains unconfirmed.
 
+A second user reports the same issue on uv 0.13.17. Their platform, Python archive, and exact error are unknown.
+
 astral-sh/uv#8525 is the closest match for resuming an interrupted managed Python download. astral-sh/uv#9274 and astral-sh/uv#9753 added whole-download retries. astral-sh/uv#21570 added HTTP Range resumption for wheels.
 
 ## Draft response
@@ -37,6 +39,7 @@ astral-sh/uv#8525 reports the same managed Python extraction EOF after an interr
 - The 0.13.15 download catalog selects the CPython 3.15.3 Apple Silicon archive from python-build-standalone release 20261211. The release asset is 25,297,048 bytes, approximately 24.13 MiB.
 - In the 0.13.15 tag, `crates/uv-python-managed/src/downloads.rs` has `fetch_with_retry` call `fetch_from_url` for each attempt. The usual path streams `read_url` into the extractor. The optional archive cache also starts with `read_url` and writes to a fresh temporary file. For HTTP, `read_url` sends an ordinary GET and converts the response body into a reader.
 - In the same tag, `crates/uv-distribution/src/distribution_database.rs` maintains a download offset in the wheel fallback and sends a `Range` request when the response supports resumption. This was present before the current report.
+- The managed Python download source is identical in uv 0.13.15 and 0.13.17, so 0.13.17 still starts a fresh GET for each retry. The bundled catalog in 0.13.17 selects build 20261215 for the same CPython 3.15.3 Apple Silicon request. [Download source](https://github.com/astral-sh/uv/blob/0.13.17/crates/uv-python-managed/src/downloads.rs#L1138) [Download catalog](https://github.com/astral-sh/uv/blob/0.13.17/crates/uv-python-managed/download-metadata.json)
 
 ## Search scope
 
