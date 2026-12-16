@@ -16936,6 +16936,9 @@ fn lock_upgrade_group_missing() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Group `docs` is not defined in the project's `dependency-groups` table
+
+    hint: The following groups are available:
+    - dev
     "
     );
 
@@ -16950,6 +16953,9 @@ fn lock_upgrade_group_missing() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Group `docs` is not defined in the project's `dependency-groups` table
+
+    hint: The following groups are available:
+    - dev
     "
     );
 
@@ -26068,6 +26074,9 @@ fn lock_metadata_free_frozen_preserves_recorded_selections() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Extra `added` is not defined in the `optional-dependencies` table for `project`
+
+    hint: The following extras are available:
+    - original
     ");
 
     uv_snapshot!(context.filters(), context.sync()
@@ -26082,6 +26091,9 @@ fn lock_metadata_free_frozen_preserves_recorded_selections() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Group `added` is not defined in the project's `dependency-groups` table
+
+    hint: The following groups are available:
+    - original
     ");
 
     // Locks without package metadata must likewise preserve the recorded empty selections.
@@ -26105,6 +26117,9 @@ fn lock_metadata_free_frozen_preserves_recorded_selections() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Extra `added` is not defined in the `optional-dependencies` table for `project`
+
+    hint: The following extras are available:
+    - original
     ");
 
     uv_snapshot!(context.filters(), context.sync().arg("--frozen").arg("--group").arg("original"), @"
@@ -26116,6 +26131,9 @@ fn lock_metadata_free_frozen_preserves_recorded_selections() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Group `added` is not defined in the project's `dependency-groups` table
+
+    hint: The following groups are available:
+    - original
     ");
 
     Ok(())

@@ -162,6 +162,11 @@ impl ExtrasSpecificationInner {
 
     /// Iterate over all groups the user explicitly asked for on the CLI
     pub fn explicit_names(&self) -> impl Iterator<Item = &ExtraName> {
+        self.explicit_names_with_flags().map(|(_, name)| name)
+    }
+
+    /// Pair each explicit name with the flag that selected or excluded it.
+    pub fn explicit_names_with_flags(&self) -> impl Iterator<Item = (&'static str, &ExtraName)> {
         let ExtrasSpecificationHistory {
             extra,
             only_extra,
@@ -172,7 +177,11 @@ impl ExtrasSpecificationInner {
             defaults: _,
         } = self.history();
 
-        extra.iter().chain(no_extra).chain(only_extra)
+        extra
+            .iter()
+            .map(|name| ("--extra", name))
+            .chain(no_extra.iter().map(|name| ("--no-extra", name)))
+            .chain(only_extra.iter().map(|name| ("--only-extra", name)))
     }
 
     /// Returns `true` if the specification will have no effect.

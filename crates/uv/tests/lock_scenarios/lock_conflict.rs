@@ -5239,6 +5239,9 @@ conflicts = [
     ----- stderr -----
     Resolved 7 packages in [TIME]
     error: Extra `x2` is not defined in the `optional-dependencies` table for `project`
+
+    hint: The following extras are available:
+    - x1
     ");
 
     uv_snapshot!(context.filters(), context.sync(), @"

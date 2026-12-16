@@ -188,6 +188,10 @@ fn sync_lockfile_without_manifest() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Group `missing` is not defined in the project's `dependency-groups` table
+
+    hint: The following groups are available:
+    - dev
+    - docs
     ");
 
     uv_snapshot!(context.filters(), context.sync()
@@ -3737,6 +3741,11 @@ fn sync_non_project_group() -> Result<()> {
     ----- stderr -----
     Resolved 6 packages in [TIME]
     error: Group `bop` is not defined in any project's `dependency-groups` table
+
+    hint: The following groups are available:
+    - bar
+    - baz
+    - foo
     ");
 
     Ok(())
@@ -5802,6 +5811,8 @@ fn sync_non_existent_group() -> Result<()> {
     ----- stderr -----
     Resolved 7 packages in [TIME]
     error: Group `baz` is not defined in the project's `dependency-groups` table
+
+    hint: Did you mean `--group bar`?
     ");
 
     uv_snapshot!(context.filters(), context.sync().arg("--no-group").arg("baz"), @"
@@ -5809,6 +5820,8 @@ fn sync_non_existent_group() -> Result<()> {
     ----- stderr -----
     Resolved 7 packages in [TIME]
     error: Group `baz` is not defined in the project's `dependency-groups` table
+
+    hint: Did you mean `--no-group bar`?
     ");
 
     // Requesting an empty group should succeed.
@@ -5859,6 +5872,8 @@ fn sync_non_existent_group() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Group `baz` is not defined in the project's `dependency-groups` table
+
+    hint: Did you mean `--group bar`?
     ");
 
     Ok(())
@@ -7089,6 +7104,10 @@ fn sync_non_existent_extra() -> Result<()> {
     ----- stderr -----
     Resolved 4 packages in [TIME]
     error: Extra `baz` is not defined in the `optional-dependencies` table for `project`
+
+    hint: The following extras are available:
+    - async
+    - types
     ");
 
     // Excluding a non-existing extra when requesting all extras should fail.
@@ -7097,6 +7116,10 @@ fn sync_non_existent_extra() -> Result<()> {
     ----- stderr -----
     Resolved 4 packages in [TIME]
     error: Extra `baz` is not defined in the `optional-dependencies` table for `project`
+
+    hint: The following extras are available:
+    - async
+    - types
     ");
 
     Ok(())
@@ -7331,6 +7354,9 @@ fn sync_non_existent_extra_workspace_member() -> Result<()> {
     ----- stderr -----
     Resolved 5 packages in [TIME]
     error: Extra `async` is not defined in the `optional-dependencies` table for `project`
+
+    hint: The following extras are available:
+    - types
     ");
 
     // Unless we sync from the child directory.
@@ -12200,6 +12226,11 @@ fn sync_all_extras() -> Result<()> {
     ----- stderr -----
     Resolved 8 packages in [TIME]
     error: Extra `foo` is not defined in any project's `optional-dependencies` table
+
+    hint: The following extras are available:
+    - async
+    - testing
+    - types
     ");
 
     // Sync all extras excluding an extra that doesn't exist.
@@ -12208,6 +12239,11 @@ fn sync_all_extras() -> Result<()> {
     ----- stderr -----
     Resolved 8 packages in [TIME]
     error: Extra `foo` is not defined in any project's `optional-dependencies` table
+
+    hint: The following extras are available:
+    - async
+    - testing
+    - types
     ");
 
     Ok(())
@@ -12349,6 +12385,11 @@ fn sync_all_extras_dynamic() -> Result<()> {
     ----- stderr -----
     Resolved 6 packages in [TIME]
     error: Extra `foo` is not defined in any project's `optional-dependencies` table
+
+    hint: The following extras are available:
+    - async
+    - dev
+    - types
     ");
 
     Ok(())
@@ -12447,6 +12488,12 @@ fn sync_all_groups() -> Result<()> {
     ----- stderr -----
     Resolved 8 packages in [TIME]
     error: Group `foo` is not defined in any project's `dependency-groups` table
+
+    hint: The following groups are available:
+    - async
+    - empty
+    - testing
+    - types
     ");
 
     // Sync an empty group.

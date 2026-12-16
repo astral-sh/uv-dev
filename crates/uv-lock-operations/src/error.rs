@@ -175,10 +175,10 @@ pub enum LockError {
     UvLockParse(#[source] toml::de::Error),
 
     #[error("Group `{0}` is not defined in the project's `dependency-groups` table")]
-    MissingGroupProject(GroupName),
+    MissingGroupProject(GroupName, uv_errors::NameHint),
 
     #[error("Group `{0}` is not defined in any project's `dependency-groups` table")]
-    MissingGroupProjects(GroupName),
+    MissingGroupProjects(GroupName, uv_errors::NameHint),
 
     #[error("PEP 723 scripts do not support dependency groups, but group `{0}` was specified")]
     MissingGroupScript(GroupName),
@@ -271,8 +271,8 @@ impl From<LockError> for UvError {
             | LockError::DisjointEnvironment(..)
             | LockError::EmptyEnvironment
             | LockError::UvLockParse(_)
-            | LockError::MissingGroupProject(_)
-            | LockError::MissingGroupProjects(_)
+            | LockError::MissingGroupProject(..)
+            | LockError::MissingGroupProjects(..)
             | LockError::MissingGroupScript(_)
             | LockError::ClientBuild(_)
             | LockError::FlatIndex(_)
@@ -307,6 +307,9 @@ impl Hinted for LockError {
             Self::OverlappingMarkers(_, rhs, replacement) => {
                 Hints::from(format!("replace `{rhs}` with `{replacement}`"))
             }
+            Self::MissingGroupProject(.., hint) | Self::MissingGroupProjects(.., hint) => {
+                hint.hints()
+            }
             Self::Preview(error) => error.hints(),
             Self::Lowering(error) => error.hints(),
             Self::Metadata(error) => error.hints(),
@@ -320,8 +323,6 @@ impl Hinted for LockError {
             | Self::DisjointEnvironment(..)
             | Self::EmptyEnvironment
             | Self::UvLockParse(_)
-            | Self::MissingGroupProject(_)
-            | Self::MissingGroupProjects(_)
             | Self::MissingGroupScript(_)
             | Self::ClientBuild(_)
             | Self::FlatIndex(_)

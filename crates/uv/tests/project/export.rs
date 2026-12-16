@@ -2566,6 +2566,29 @@ fn requirements_txt_frozen_workspace_member_group_precedence() -> Result<()> {
     typing-extensions==4.10.0
     ");
 
+    // Frozen group inheritance uses the locked root even if its manifest has changed.
+    let root = context.temp_dir.child("pyproject.toml");
+    root.write_str(
+        &context
+            .read("pyproject.toml")
+            .replace(r#"root-only = ["idna"]"#, ""),
+    )?;
+    uv_snapshot!(context.filters(), context.export()
+        .args(["--frozen", "--package", "child", "--only-group", "roots-only"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Group `roots-only` is not defined in the project's `dependency-groups` table
+
+    hint: Did you mean `--only-group root-only`?
+    ");
+    uv_snapshot!(context.filters(), context.export()
+        .args(["--frozen", "--package", "child", "--only-group", "root-only",
+            "--no-header", "--no-hashes", "--no-annotate"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    idna==3.6
+    ");
+
     Ok(())
 }
 
@@ -2989,6 +3012,30 @@ fn virtual_dependency_group() -> Result<()> {
     ----- stderr -----
     warning: No `requires-python` value found in the workspace. Defaulting to `>=3.12`.
     Resolved 3 packages in [TIME]
+    ");
+
+    // A group added to the manifest after locking has no frozen resolution.
+    pyproject_toml.write_str(indoc! {r#"
+        [dependency-groups]
+        docs = ["iniconfig"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.export().args(["--frozen", "--only-group", "doc"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Group `doc` is not defined in any project's `dependency-groups` table
+
+    hint: The following groups are available:
+    - bar
+    - dev
+    - foo
+    ");
+
+    // A suggested group is usable even after it has been removed from the manifest.
+    uv_snapshot!(context.filters(), context.export()
+        .args(["--frozen", "--only-group", "bar", "--no-hashes", "--no-header"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    iniconfig==2.0.0
     ");
 
     Ok(())
@@ -4540,6 +4587,8 @@ fn requirements_txt_export_group() -> Result<()> {
     ----- stderr -----
     Resolved 6 packages in [TIME]
     error: Group `baz` is not defined in the project's `dependency-groups` table
+
+    hint: Did you mean `--no-group bar`?
     ");
 
     Ok(())
@@ -12396,6 +12445,9 @@ fn export_batch_invalid_selection() -> Result<()> {
         name = "project"
         version = "0.1.0"
         requires-python = ">=3.12"
+
+        [dependency-groups]
+        docs = []
     "#})?;
 
     context.lock().assert().success();
@@ -12411,7 +12463,7 @@ fn export_batch_invalid_selection() -> Result<()> {
 
         [[export]]
         output-file = "missing.txt"
-        only-group = ["missing"]
+        only-group = ["doc"]
     "#})?;
 
     uv_snapshot!(context.filters(), context.export()
@@ -12420,7 +12472,9 @@ fn export_batch_invalid_selection() -> Result<()> {
     ----- stderr -----
     warning: `uv export --batch` is experimental and may change without warning. Pass `--preview-features batch-export` to disable this warning.
     error: Failed to export `[TEMP_DIR]/missing.txt`
-      cause: Group `missing` is not defined in the project's `dependency-groups` table
+      cause: Group `doc` is not defined in the project's `dependency-groups` table
+
+    hint: Did you mean `docs`?
     ");
     assert_snapshot!(context.read("requirements.txt"), @"original");
     assert!(!context.temp_dir.child("missing.txt").exists());
@@ -12678,6 +12732,10 @@ fn frozen_lockfile_without_manifests() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Group `dev` is not defined in any project's `dependency-groups` table
+
+    hint: The following groups are available:
+    - empty
+    - shared
     ");
 
     // Remove every manifest so package, extra, and group selection must come from the lockfile.
@@ -12738,6 +12796,10 @@ fn frozen_lockfile_without_manifests() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Group `dev` is not defined in any project's `dependency-groups` table
+
+    hint: The following groups are available:
+    - empty
+    - shared
     ");
 
     // Excluded groups are validated against the same selected members.
@@ -12746,6 +12808,10 @@ fn frozen_lockfile_without_manifests() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Group `dev` is not defined in any project's `dependency-groups` table
+
+    hint: The following groups are available:
+    - empty
+    - shared
     ");
 
     // A group defined by one of the selected members is valid.
@@ -12783,6 +12849,11 @@ fn frozen_lockfile_without_manifests() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Group `missing` is not defined in the project's `dependency-groups` table
+
+    hint: The following groups are available:
+    - dev
+    - empty
+    - shared
     ");
 
     // A missing extra is an error.
@@ -12791,6 +12862,9 @@ fn frozen_lockfile_without_manifests() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Extra `missing` is not defined in any project's `optional-dependencies` table
+
+    hint: The following extras are available:
+    - feature
     ");
 
     // A missing package is an error.

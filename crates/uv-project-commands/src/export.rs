@@ -19,7 +19,7 @@ use uv_configuration::{
 };
 use uv_dispatch::UniversalState;
 use uv_distribution_types::Verbatim;
-use uv_environment_operations::install_target::{InstallTarget, PackageSelection};
+use uv_environment_operations::install_target::{InstallTarget, PackageSelection, SelectionSource};
 use uv_environment_operations::{
     ProjectEnvironmentPolicy, ProjectEnvironmentTarget, ProjectInterpreter, detect_conflicts,
 };
@@ -415,6 +415,7 @@ pub async fn export(
             writers.push(
                 render_export(
                     &source,
+                    SelectionSource::Batch,
                     lock,
                     format,
                     entry.all_packages,
@@ -467,6 +468,7 @@ pub async fn export(
 
     render_export(
         &source,
+        SelectionSource::Cli,
         lock,
         format,
         all_packages,
@@ -500,6 +502,7 @@ pub async fn export(
 #[expect(clippy::fn_params_excessive_bools)]
 async fn render_export<'output>(
     source: &ExportSource<'_>,
+    selection_source: SelectionSource,
     lock: &Lock,
     format: Option<ExportFormat>,
     all_packages: bool,
@@ -544,8 +547,7 @@ async fn render_export<'output>(
     };
 
     // Validate that the set of requested extras and development groups are defined in the lockfile.
-    target.validate_extras(extras)?;
-    target.validate_groups(groups)?;
+    target.validate_selection(extras, groups, selection_source)?;
 
     if output_file
         .and_then(Path::file_name)

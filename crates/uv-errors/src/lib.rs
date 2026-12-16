@@ -28,6 +28,42 @@ pub fn similar_name<'a>(
         .ok()
 }
 
+/// A spelling suggestion or a short list of names valid for the current selection.
+#[derive(Debug)]
+pub struct NameHint(Option<String>);
+
+impl NameHint {
+    pub fn new<'a>(
+        kind: &str,
+        flag: Option<&str>,
+        requested: &str,
+        names: impl Iterator<Item = &'a str>,
+    ) -> Self {
+        let mut names = names.collect::<Vec<_>>();
+        names.sort_unstable();
+        names.dedup();
+        if let Some(name) = similar_name(requested, names.iter().copied()) {
+            return Self(Some(match flag {
+                Some(flag) => format!("Did you mean `{flag} {name}`?"),
+                None => format!("Did you mean `{name}`?"),
+            }));
+        }
+        if names.is_empty() {
+            return Self(None);
+        }
+        let suffix = if names.len() > 5 { "\n- …" } else { "" };
+        names.truncate(5);
+        Self(Some(format!(
+            "The following {kind} are available:\n- {}{suffix}",
+            names.join("\n- ")
+        )))
+    }
+
+    pub fn hints(&self) -> Hints<'_> {
+        self.0.as_deref().map_or_else(Hints::none, Hints::from)
+    }
+}
+
 /// An error that may carry user-facing hints.
 ///
 /// Implement this on error types that want to surface contextual suggestions
