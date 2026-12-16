@@ -1965,7 +1965,7 @@ pub async fn run(mut cli: Cli, global_initialization: GlobalInitialization) -> R
             command: PythonCommand::Uninstall(args),
         }) => {
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::PythonUninstallSettings::resolve(args, filesystem)?;
+            let args = settings::PythonUninstallSettings::resolve(args, filesystem, &environment)?;
             show_settings!(args);
 
             commands::python_uninstall(args.install_dir, args.targets, args.all, printer).await
