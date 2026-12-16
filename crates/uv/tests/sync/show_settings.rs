@@ -2838,6 +2838,8 @@ fn unknown_uv_toml_settings() -> anyhow::Result<()> {
         .write_str(indoc::indoc! {r#"
             cache-dir = "configured-cache"
             "pip.index-url" = "https://example.com/simple"
+            index-ur = "https://example.com/simple"
+            extra-index-ur = "https://example.com/simple"
 
             [audit]
             unknown = true
@@ -2862,6 +2864,8 @@ fn unknown_uv_toml_settings() -> anyhow::Result<()> {
 
     ----- stderr -----
     warning: Ignoring unknown setting `"pip.index-url"` in `uv.toml`
+    warning: Ignoring unknown setting `extra-index-ur` in `uv.toml`
+    warning: Ignoring unknown setting `index-ur` in `uv.toml`
     warning: Ignoring unknown setting `audit.unknown` in `uv.toml`
     warning: Ignoring unknown setting `future` in `uv.toml`
     warning: Ignoring unknown setting `pip.index-ur` in `uv.toml`

@@ -76,7 +76,12 @@ impl UnknownSetting {
             names: Vec::new(),
         };
         match self.group {
-            None => Options::record(&mut keys),
+            None => {
+                Options::record(&mut keys);
+                // The legacy URL settings are deprecated at the top level but supported in `pip`.
+                keys.names
+                    .retain(|name| !matches!(name.as_str(), "index-url" | "extra-index-url"));
+            }
             Some("pip") => PipOptions::record(&mut keys),
             Some("audit") => AuditOptions::record(&mut keys),
             _ => return None,
