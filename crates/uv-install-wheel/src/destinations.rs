@@ -5,7 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use fs_err as fs;
 use rustc_hash::FxHashMap;
@@ -14,7 +14,7 @@ use crate::{Error, FormatError};
 
 #[derive(Default)]
 pub(crate) struct Destinations {
-    parents: FxHashMap<PathBuf, PathBuf>,
+    parents: FxHashMap<PathBuf, Option<PathBuf>>,
     entries: FxHashMap<PathBuf, Destination>,
     names: FxHashMap<PathBuf, FileNames>,
 }
@@ -28,50 +28,57 @@ impl Destinations {
     /// Resolve directory symlinks, including those above the scheme root.
     /// Files that share a parent reuse the same resolution.
     fn resolve_directory(&mut self, parent: &Path, source: &Path) -> Result<PathBuf, Error> {
-        if let Some(resolved) = self.parents.get(parent) {
-            return Ok(resolved.clone());
-        }
-        let mut ancestor = parent.to_owned();
-        let mut missing = Vec::new();
+        let mut pending = Vec::new();
+        let mut ancestor = parent;
         let mut resolved = loop {
-            if let Some(resolved) = self.parents.get(&ancestor) {
-                break resolved.clone();
+            if let Some(directory) = self.parents.get(ancestor) {
+                break directory.clone().ok_or_else(|| {
+                    io::Error::other(format!("Symlink loop at `{}`", ancestor.display()))
+                })?;
             }
-            match fs::canonicalize(&ancestor) {
-                Ok(path) => break path,
-                // A dangling link can become live as soon as the wheel's root files
-                // are linked. Follow its target before appending the missing suffix.
-                Err(err) if err.kind() == io::ErrorKind::NotFound && ancestor.is_symlink() => {
-                    ancestor = ancestor.with_file_name(fs::read_link(&ancestor)?);
-                }
-                Err(err)
-                    if matches!(
-                        err.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                    ) =>
-                {
-                    missing.push(ancestor.file_name().ok_or(err)?.to_owned());
-                    ancestor.pop();
-                }
-                Err(err) => return Err(err.into()),
-            }
+            let Some(base) = ancestor.parent() else {
+                break fs::canonicalize(ancestor)?;
+            };
+            pending.push(ancestor);
+            ancestor = base;
         };
-        resolved.extend(missing.into_iter().rev());
-        let resolved = self.key(&resolved)?;
-        self.parents.insert(parent.to_path_buf(), resolved.clone());
 
-        // Canonicalization hides the links that must remain in place to reach this
-        // directory. Resolving the closest link's parent and target covers earlier
-        // links in the path and intermediate links in a chain.
-        if resolved != parent
-            && let Some(link) = parent.ancestors().find(|path| path.is_symlink())
-            && let Some((base, name)) = link.parent().zip(link.file_name())
+        // Check the complete path for permission errors and the filesystem's symlink
+        // traversal limit. A wheel can supply missing directories during installation.
+        if !pending.is_empty()
+            && let Err(err) = fs::metadata(parent)
+            && !matches!(
+                err.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            )
         {
-            let base = self.resolve_directory(base, source)?;
-            let entry = self.key(&base.join(name))?;
-            self.require_directory(&entry, source)?;
-            let target = self.resolve_directory(&base.join(fs::read_link(link)?), source)?;
-            self.require_directory(&target, source)?;
+            return Err(err.into());
+        }
+
+        // A dangling link can become live when uv links the wheel's root files.
+        // Walk its target in order, including components that don't exist yet.
+        for path in pending.into_iter().rev() {
+            if let Some(name) = path.file_name() {
+                let name = self
+                    .names
+                    .entry(resolved.clone())
+                    .or_default()
+                    .key(&resolved, name)?;
+                resolved.push(name);
+                if resolved.is_symlink() {
+                    self.require_directory(&resolved, source)?;
+                    let target = resolved.with_file_name(fs::read_link(&resolved)?);
+                    // Reaching this link again before its target resolves indicates a cycle.
+                    self.parents.insert(path.to_path_buf(), None);
+                    resolved = self.resolve_directory(&target, source)?;
+                }
+            } else if path.ends_with("..") {
+                // Traversing `new/../real` still requires `new` to be a directory.
+                self.require_directory(&resolved, source)?;
+                resolved.pop();
+            }
+            self.parents
+                .insert(path.to_path_buf(), Some(resolved.clone()));
         }
         Ok(resolved)
     }
@@ -143,21 +150,6 @@ impl Destinations {
             }
         }
         Ok(())
-    }
-
-    // Compare directory names as well as leaves. Two absent directories that differ in
-    // case may become the same directory when the wheel is installed.
-    fn key(&mut self, path: &Path) -> io::Result<PathBuf> {
-        let mut key = PathBuf::new();
-        for component in path.components() {
-            if let Component::Normal(name) = component {
-                let siblings = self.names.entry(key.clone()).or_default();
-                key.push(siblings.key(&key, name)?);
-            } else {
-                key.push(component);
-            }
-        }
-        Ok(key)
     }
 }
 

@@ -862,6 +862,93 @@ fn reject_wheel_data_destination_through_dangling_symlink() -> Result<()> {
     Ok(())
 }
 
+/// The root files create both directories before uv follows the link to install the data file.
+#[cfg(unix)]
+#[test]
+fn install_wheel_data_destination_through_parent_component() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let site_packages = context.site_packages();
+    symlink("new/../linked", site_packages.join("alias"))?;
+    let (filename, wheel) = WheelBuilder::new(&"linked".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("new/marker", "root"),
+            ("linked-1.0.0.data/purelib/alias/extra.py", "data"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + linked==1.0.0 (from file://[TEMP_DIR]/linked-1.0.0-py3-none-any.whl)
+    ");
+    assert_eq!(
+        fs::read_to_string(site_packages.join("linked/extra.py"))?,
+        "data"
+    );
+    Ok(())
+}
+
+/// Traversing `new/..` still requires `new` to be a directory.
+#[cfg(unix)]
+#[test]
+fn reject_wheel_data_destination_through_parent_component_of_file() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let site_packages = context.site_packages();
+    symlink("new/../linked", site_packages.join("alias"))?;
+    let (filename, wheel) = WheelBuilder::new(&"linked".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("new", "file"),
+            ("linked-1.0.0.data/purelib/alias/extra.py", "data"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: linked-1.0.0-py3-none-any.whl (linked==1.0.0 (from file://[TEMP_DIR]/linked-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel file `linked-1.0.0.data/purelib/alias/extra.py` requires the destination of `new` to be a directory
+    ");
+    assert!(!site_packages.join("new").try_exists()?);
+    assert!(!site_packages.join("linked").try_exists()?);
+    Ok(())
+}
+
+/// Following `..` returns to an existing directory, where the next component can be another link.
+#[cfg(unix)]
+#[test]
+fn reject_wheel_data_destination_through_parent_component_and_link() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let site_packages = context.site_packages();
+    symlink("new/../second", site_packages.join("alias"))?;
+    symlink("linked", site_packages.join("second"))?;
+    let (filename, wheel) = WheelBuilder::new(&"linked".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("new/marker", "root"),
+            ("linked-1.0.0.data/purelib/alias/__init__.py", "data"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: linked-1.0.0-py3-none-any.whl (linked==1.0.0 (from file://[TEMP_DIR]/linked-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel files `linked/__init__.py` and `linked-1.0.0.data/purelib/alias/__init__.py` install to the same destination
+    ");
+    assert!(!site_packages.join("new").try_exists()?);
+    assert!(!site_packages.join("linked").try_exists()?);
+    Ok(())
+}
+
 /// An empty directory still requires the target of its symlink to be a directory.
 #[cfg(unix)]
 #[test]
