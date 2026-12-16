@@ -20,11 +20,6 @@ const REPLACEMENTS: &[(&str, &str)] = &[
         "<code>uv help python</code>",
         "<a href=\"#uv-python\">uv python</a>",
     ),
-    // Drop the manually included `env` section for `--no-python-downloads`
-    // TODO(zanieb): In general, we should show all of the environment variables in the reference
-    // but this one is non-standard so it's the only one included right now. When we tackle the rest
-    // we can fix the formatting.
-    (" [env: &quot;UV_PYTHON_DOWNLOADS=never&quot;]", ""),
 ];
 
 const SHOW_HIDDEN_COMMANDS: &[&str] = &["generate-shell-completion"];
@@ -214,7 +209,7 @@ fn generate_command<'a>(output: &mut String, command: &'a Command, parents: &mut
                 output.push_str("</dt>");
                 if let Some(help) = arg.get_long_help().or_else(|| arg.get_help()) {
                     output.push_str("<dd>");
-                    output.push_str(&format!("{}\n", markdown::to_html(&help.to_string())));
+                    emit_arg_help(&help.to_string(), output);
                     output.push_str("</dd>");
                 }
             }
@@ -267,8 +262,7 @@ fn generate_command<'a>(output: &mut String, command: &'a Command, parents: &mut
                 output.push_str("</dt>");
                 if let Some(help) = opt.get_long_help().or_else(|| opt.get_help()) {
                     output.push_str("<dd>");
-                    output.push_str(&format!("{}\n", markdown::to_html(&help.to_string())));
-                    emit_env_option(opt, output);
+                    emit_arg_help(&help.to_string(), output);
                     emit_default_option(opt, output);
                     emit_possible_options(opt, output);
                     output.push_str("</dd>");
@@ -291,15 +285,18 @@ fn generate_command<'a>(output: &mut String, command: &'a Command, parents: &mut
     parents.pop();
 }
 
-fn emit_env_option(opt: &clap::Arg, output: &mut String) {
-    if opt.is_hide_env_set() {
-        return;
-    }
-    if let Some(env) = opt.get_env() {
+fn emit_arg_help(help: &str, output: &mut String) {
+    if let Some((summary, rest)) = help.split_once(" [env: ")
+        && let Some((name, details)) = rest.split_once(']')
+    {
+        output.push_str(&markdown::to_html(&format!("{summary}{details}")));
+        output.push('\n');
         output.push_str(&markdown::to_html(&format!(
-            "May also be set with the `{}` environment variable.",
-            env.to_string_lossy()
+            "May also be set with the {name} environment variable."
         )));
+    } else {
+        output.push_str(&markdown::to_html(help));
+        output.push('\n');
     }
 }
 
@@ -352,7 +349,22 @@ mod tests {
     use clap::{Arg, Command};
     use insta::assert_snapshot;
 
-    use super::generate_command;
+    use super::{emit_arg_help, generate_command};
+
+    #[test]
+    fn renders_environment_variable_after_the_description() {
+        let mut output = String::new();
+        emit_arg_help(
+            "Path to the cache directory. [env: `UV_CACHE_DIR`]\n\nRun `uv cache dir` to see its location.",
+            &mut output,
+        );
+
+        assert_snapshot!(output, @r#"
+        <p>Path to the cache directory.</p>
+        <p>Run <code>uv cache dir</code> to see its location.</p>
+        <p>May also be set with the <code>UV_CACHE_DIR</code> environment variable.</p>
+        "#);
+    }
 
     #[test]
     fn generates_linked_positional_argument() {

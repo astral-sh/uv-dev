@@ -77,6 +77,19 @@ fn username_password_error() -> ResponseTemplate {
     }))
 }
 
+#[test]
+fn publish_conflicting_env_credentials() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.publish()
+        .arg("-qq")
+        .arg("--username").arg("username")
+        .env(EnvVars::UV_PUBLISH_TOKEN, "secret"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: A publish token cannot be used with a username or password
+    ");
+}
+
 #[tokio::test]
 async fn username_password_no_longer_supported() {
     let context = uv_test::test_context!("3.12").with_filtered_sizes();

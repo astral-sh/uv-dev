@@ -11,8 +11,10 @@ use uv_configuration::{
 use uv_distribution_types::{ConfigSettings, Index, PackageConfigSettings, Requirement};
 use uv_normalize::PackageName;
 use uv_settings::{Combine, EnvFlag, IndexOptions, PipOptions, ResolverInstallerOptions};
+use uv_static::{EnvVars, InvalidEnvironmentVariable};
 use uv_warnings::owo_colors::OwoColorize;
 
+use crate::environment;
 use crate::{
     BuildIsolationArgs, BuildOptionsArgs, CompileBytecodeArgs, ExcludeNewerArgs, FetchArgs,
     IndexArgs, InstallerArgs, Maybe, PackageBuildIsolationArgs, PackageExcludeNewerArgs,
@@ -20,9 +22,15 @@ use crate::{
     ResolverInstallerArgs, SourcesArgs, UpgradeArgs, VersionSelectionArgs,
 };
 
-/// An error caused by an invalid combination of command-line arguments.
+/// An error caused by command-line arguments or their environment defaults.
 #[derive(Debug)]
-pub struct ArgumentError(String);
+pub struct ArgumentError(pub(crate) String);
+
+impl From<InvalidEnvironmentVariable> for ArgumentError {
+    fn from(error: InvalidEnvironmentVariable) -> Self {
+        Self(error.to_string())
+    }
+}
 
 impl fmt::Display for ArgumentError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -314,15 +322,16 @@ impl IntoPipOptions for ResolverArgs {
         Ok(PipOptions {
             upgrade: flag(upgrade, no_upgrade, "upgrade")?,
             upgrade_package: Some(upgrade_package),
-            index_strategy,
-            keyring_provider,
-            resolution,
-            fork_strategy,
-            prerelease: if pre {
-                Some(PrereleaseMode::Allow)
-            } else {
-                prerelease
-            },
+            index_strategy: environment::value_enum(index_strategy, EnvVars::UV_INDEX_STRATEGY)?,
+            keyring_provider: environment::value_enum(
+                keyring_provider,
+                EnvVars::UV_KEYRING_PROVIDER,
+            )?,
+            resolution: environment::value_enum(resolution, EnvVars::UV_RESOLUTION)?,
+            fork_strategy: environment::value_enum(fork_strategy, EnvVars::UV_FORK_STRATEGY)?,
+            prerelease: pre
+                .then_some(PrereleaseMode::Allow)
+                .or(environment::value_enum(prerelease, EnvVars::UV_PRERELEASE)?),
             prerelease_package: prerelease_package.map(PrereleasePackage::from_iter),
             config_settings: config_setting
                 .map(|config_settings| config_settings.into_iter().collect::<ConfigSettings>()),
@@ -331,12 +340,16 @@ impl IntoPipOptions for ResolverArgs {
                     .into_iter()
                     .collect::<PackageConfigSettings>()
             }),
-            no_build_isolation: flag(no_build_isolation, build_isolation, "build-isolation")?,
+            no_build_isolation: environment::flag_pair(
+                flag(no_build_isolation, build_isolation, "build-isolation")?,
+                EnvVars::UV_NO_BUILD_ISOLATION,
+                "build-isolation",
+            )?,
             no_build_isolation_package: Some(no_build_isolation_package),
-            exclude_newer,
+            exclude_newer: environment::value(exclude_newer, EnvVars::UV_EXCLUDE_NEWER)?,
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
-            link_mode,
-            no_sources: if no_sources { Some(true) } else { None },
+            link_mode: environment::value_enum(link_mode, EnvVars::UV_LINK_MODE)?,
+            no_sources: environment::flag(no_sources, EnvVars::UV_NO_SOURCES)?.then_some(true),
             no_sources_package: if no_sources_package.is_empty() {
                 None
             } else {
@@ -387,8 +400,11 @@ impl IntoPipOptions for InstallerArgs {
         Ok(PipOptions {
             reinstall: flag(reinstall, no_reinstall, "reinstall")?,
             reinstall_package: Some(reinstall_package),
-            index_strategy,
-            keyring_provider,
+            index_strategy: environment::value_enum(index_strategy, EnvVars::UV_INDEX_STRATEGY)?,
+            keyring_provider: environment::value_enum(
+                keyring_provider,
+                EnvVars::UV_KEYRING_PROVIDER,
+            )?,
             config_settings: config_setting
                 .map(|config_settings| config_settings.into_iter().collect::<ConfigSettings>()),
             config_settings_package: config_settings_package.map(|config_settings| {
@@ -396,12 +412,16 @@ impl IntoPipOptions for InstallerArgs {
                     .into_iter()
                     .collect::<PackageConfigSettings>()
             }),
-            no_build_isolation: flag(no_build_isolation, build_isolation, "build-isolation")?,
-            exclude_newer,
+            no_build_isolation: environment::flag_pair(
+                flag(no_build_isolation, build_isolation, "build-isolation")?,
+                EnvVars::UV_NO_BUILD_ISOLATION,
+                "build-isolation",
+            )?,
+            exclude_newer: environment::value(exclude_newer, EnvVars::UV_EXCLUDE_NEWER)?,
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
-            link_mode,
+            link_mode: environment::value_enum(link_mode, EnvVars::UV_LINK_MODE)?,
             compile_bytecode: compile_bytecode.resolve()?,
-            no_sources: if no_sources { Some(true) } else { None },
+            no_sources: environment::flag(no_sources, EnvVars::UV_NO_SOURCES)?.then_some(true),
             no_sources_package: if no_sources_package.is_empty() {
                 None
             } else {
@@ -443,9 +463,12 @@ impl IntoPipOptions for FetchArgs {
         } = self;
 
         Ok(PipOptions {
-            index_strategy,
-            keyring_provider,
-            exclude_newer,
+            index_strategy: environment::value_enum(index_strategy, EnvVars::UV_INDEX_STRATEGY)?,
+            keyring_provider: environment::value_enum(
+                keyring_provider,
+                EnvVars::UV_KEYRING_PROVIDER,
+            )?,
+            exclude_newer: environment::value(exclude_newer, EnvVars::UV_EXCLUDE_NEWER)?,
             exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
             ..index_args.into_pip_options(configured_indexes)?
         })
@@ -462,7 +485,7 @@ impl IndexArgs {
             extra_index_url,
             no_index,
             find_links,
-        } = self;
+        } = self.with_environment()?;
 
         let default_index = default_index
             .and_then(Maybe::into_option)
@@ -544,8 +567,8 @@ pub(crate) fn upgrade_options(
 
     let options = ResolverInstallerOptions {
         indexes: index_args.resolve(configured_indexes)?,
-        index_strategy,
-        keyring_provider,
+        index_strategy: environment::value_enum(index_strategy, EnvVars::UV_INDEX_STRATEGY)?,
+        keyring_provider: environment::value_enum(keyring_provider, EnvVars::UV_KEYRING_PROVIDER)?,
         require_build_hashes: flag(
             require_build_hashes,
             no_require_build_hashes,
@@ -577,11 +600,7 @@ pub(crate) fn resolver_installer_options(
 
 impl CompileBytecodeArgs {
     fn resolve(self) -> anyhow::Result<Option<bool>> {
-        flag(
-            self.compile_bytecode,
-            self.no_compile_bytecode,
-            "compile-bytecode",
-        )
+        environment::compile_bytecode(self.compile_bytecode, self.no_compile_bytecode)
     }
 }
 
@@ -651,16 +670,14 @@ pub(crate) fn resolver_options(
             upgrade_group,
         ),
         reinstall: None,
-        index_strategy,
-        keyring_provider,
-        resolution,
-        prerelease: if pre {
-            Some(PrereleaseMode::Allow)
-        } else {
-            prerelease
-        },
+        index_strategy: environment::value_enum(index_strategy, EnvVars::UV_INDEX_STRATEGY)?,
+        keyring_provider: environment::value_enum(keyring_provider, EnvVars::UV_KEYRING_PROVIDER)?,
+        resolution: environment::value_enum(resolution, EnvVars::UV_RESOLUTION)?,
+        prerelease: pre
+            .then_some(PrereleaseMode::Allow)
+            .or(environment::value_enum(prerelease, EnvVars::UV_PRERELEASE)?),
         prerelease_package: prerelease_package.map(PrereleasePackage::from_iter),
-        fork_strategy,
+        fork_strategy: environment::value_enum(fork_strategy, EnvVars::UV_FORK_STRATEGY)?,
         variants_target: None,
         dependency_metadata: None,
         config_settings: config_setting
@@ -671,7 +688,11 @@ pub(crate) fn resolver_options(
                 .collect::<PackageConfigSettings>()
         }),
         build_isolation: BuildIsolation::from_args(
-            flag(no_build_isolation, build_isolation, "build-isolation")?,
+            environment::flag_pair(
+                flag(no_build_isolation, build_isolation, "build-isolation")?,
+                EnvVars::UV_NO_BUILD_ISOLATION,
+                "build-isolation",
+            )?,
             no_build_isolation_package,
         ),
         require_build_hashes: flag(
@@ -681,23 +702,31 @@ pub(crate) fn resolver_options(
         )?,
         extra_build_dependencies: None,
         extra_build_variables: None,
-        exclude_newer,
+        exclude_newer: environment::value(exclude_newer, EnvVars::UV_EXCLUDE_NEWER)?,
         exclude_newer_package: exclude_newer_package.map(ExcludeNewerPackage::from_iter),
-        link_mode,
+        link_mode: environment::value_enum(link_mode, EnvVars::UV_LINK_MODE)?,
         compile_bytecode: None,
-        no_build: flag(no_build, build, "build")?,
+        no_build: environment::flag_pair(
+            flag(no_build, build, "build")?,
+            EnvVars::UV_NO_BUILD,
+            "build",
+        )?,
         no_build_package: if no_build_package.is_empty() {
             None
         } else {
             Some(no_build_package)
         },
-        no_binary: flag(no_binary, binary, "binary")?,
+        no_binary: environment::flag_pair(
+            flag(no_binary, binary, "binary")?,
+            EnvVars::UV_NO_BINARY,
+            "binary",
+        )?,
         no_binary_package: if no_binary_package.is_empty() {
             None
         } else {
             Some(no_binary_package)
         },
-        no_sources: if no_sources { Some(true) } else { None },
+        no_sources: environment::flag(no_sources, EnvVars::UV_NO_SOURCES)?.then_some(true),
         no_sources_package: if no_sources_package.is_empty() {
             None
         } else {
