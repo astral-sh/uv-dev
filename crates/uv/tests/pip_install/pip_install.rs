@@ -353,6 +353,180 @@ fn install_wheel_cache_incompatible_with_older_uv() -> Result<()> {
 }
 
 #[test]
+fn data_script_omits_skipped_paths_from_record() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"payload".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["nested/../tool".to_string(), "helper".to_string()])
+        .files(&[
+            (
+                if cfg!(windows) {
+                    "./payload-1.0.0.data/scripts/tool.exe"
+                } else {
+                    "./payload-1.0.0.data/scripts/tool"
+                },
+                "shadow",
+            ),
+            (
+                if cfg!(windows) {
+                    "./payload-1.0.0.data/data/Scripts/helper.exe"
+                } else {
+                    "./payload-1.0.0.data/data/bin/helper"
+                },
+                "shadow",
+            ),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + payload==1.0.0 (from file://[TEMP_DIR]/payload-1.0.0-py3-none-any.whl)
+    ");
+
+    let scripts = venv_bin_path(&context.venv);
+    let suffix = std::env::consts::EXE_SUFFIX;
+    uv_snapshot!(Command::new(scripts.join(format!("tool{suffix}"))), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from payload!
+    ");
+    uv_snapshot!(Command::new(scripts.join(format!("helper{suffix}"))), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from payload!
+    ");
+    let record = fs::read_to_string(
+        context
+            .site_packages()
+            .join("payload-1.0.0.dist-info/RECORD"),
+    )?;
+    assert!(!record.contains(".data/"));
+    assert_eq!(record.matches(&format!("/tool{suffix},")).count(), 1);
+    assert_eq!(record.matches(&format!("/helper{suffix},")).count(), 1);
+    Ok(())
+}
+
+#[test]
+fn reject_wheel_entrypoint_script_directory() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (filename, wheel) = WheelBuilder::new(&"payload".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["nested/../tool".to_string()])
+        .files(&[("payload-1.0.0.data/scripts/tool/child.py", "")])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: payload-1.0.0-py3-none-any.whl (payload==1.0.0 (from file://[TEMP_DIR]/payload-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel contains an invalid entry (directory) in the `scripts` directory: payload-1.0.0.data/scripts/tool
+    ");
+    assert!(!context.site_packages().join("payload").try_exists()?);
+    assert!(
+        !venv_bin_path(&context.venv)
+            .join(format!("tool{}", std::env::consts::EXE_SUFFIX))
+            .try_exists()?
+    );
+    Ok(())
+}
+
+#[test]
+fn reject_wheel_entrypoint_directory_conflict() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let child = if cfg!(windows) {
+        "tool.exe/child"
+    } else {
+        "tool/child"
+    };
+    let (filename, wheel) = WheelBuilder::new(&"payload".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["tool".to_string(), child.to_string()])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: payload-1.0.0-py3-none-any.whl (payload==1.0.0 (from file://[TEMP_DIR]/payload-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel entry point `tool` must be a directory for another entry point
+    ");
+    assert!(!context.site_packages().join("payload").try_exists()?);
+    assert!(
+        !venv_bin_path(&context.venv)
+            .join(format!("tool{}", std::env::consts::EXE_SUFFIX))
+            .try_exists()?
+    );
+    Ok(())
+}
+
+#[test]
+fn reject_wheel_entrypoint_collision_on_upgrade() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let (original, wheel) = WheelBuilder::new(&"upgrade".parse()?, &"1.0.0".parse()?)
+        .entry_points(&["runner".to_string()])
+        .build();
+    fs::write(context.temp_dir.join(&original), wheel)?;
+    context.pip_install().arg(&original).assert().success();
+
+    let (replacement, wheel) = WheelBuilder::new(&"upgrade".parse()?, &"2.0.0".parse()?)
+        .files(&[(
+            "upgrade-2.0.0.dist-info/entry_points.txt",
+            indoc! {"
+             [console_scripts]
+             runner = upgrade:main
+             [gui_scripts]
+             runner = upgrade:main
+        "},
+        )])
+        .build();
+    fs::write(context.temp_dir.join(&replacement), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&replacement), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: upgrade-2.0.0-py3-none-any.whl (upgrade==2.0.0 (from file://[TEMP_DIR]/upgrade-2.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel entry points `runner` and `runner` install to the same destination
+    ");
+
+    // A second attempt can use the cached wheel without preparing it again.
+    uv_snapshot!(context.filters(), context.pip_install().arg(&replacement), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    error: Failed to install: upgrade-2.0.0-py3-none-any.whl (upgrade==2.0.0 (from file://[TEMP_DIR]/upgrade-2.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel entry points `runner` and `runner` install to the same destination
+    ");
+
+    assert!(
+        context
+            .site_packages()
+            .join("upgrade-1.0.0.dist-info/RECORD")
+            .is_file()
+    );
+    assert!(
+        !context
+            .site_packages()
+            .join("upgrade-2.0.0.dist-info")
+            .try_exists()?
+    );
+    uv_snapshot!(Command::new(venv_bin_path(&context.venv).join(format!("runner{}", std::env::consts::EXE_SUFFIX))), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hello from upgrade!
+    ");
+    Ok(())
+}
+
+#[test]
 fn reject_colliding_wheel_entrypoints_between_sections() -> Result<()> {
     let context = uv_test::test_context!("3.12");
     let (filename, wheel) = WheelBuilder::new(&"sections".parse()?, &"1.0.0".parse()?)
@@ -595,6 +769,12 @@ fn install_normalized_wheel_entrypoint_over_data_script() -> Result<()> {
     ----- stdout -----
     normalized_script
     ");
+    let record = fs::read_to_string(
+        context
+            .site_packages()
+            .join("normalized_script-1.0.0.dist-info/RECORD"),
+    )?;
+    assert!(!record.contains(".data/"));
     Ok(())
 }
 
