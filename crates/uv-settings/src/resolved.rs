@@ -1,7 +1,7 @@
 use uv_configuration::{
-    BuildIsolation, BuildOptions, ExcludeNewer, ForkStrategy, HashCheckingMode, IndexStrategy,
-    KeyringProviderType, NoBinary, NoBuild, NoSources, Prerelease, PrereleaseMode,
-    PrereleasePackage, Reinstall, ResolutionMode, Upgrade,
+    BuildIsolation, BuildOptions, CompileBytecode, ExcludeNewer, ForkStrategy, GitLfsSetting,
+    HashCheckingMode, IndexStrategy, KeyringProviderType, NoBinary, NoBuild, NoSources, Prerelease,
+    PrereleaseMode, PrereleasePackage, Reinstall, ResolutionMode, SourceSettings, Upgrade,
 };
 use uv_distribution_types::{
     ConfigSettings, DependencyMetadata, ExtraBuildVariables, IndexLocations, PackageConfigSettings,
@@ -137,10 +137,10 @@ pub struct InstallerSettingsRef<'a> {
     pub extra_build_variables: &'a ExtraBuildVariables,
     pub exclude_newer: &'a ExcludeNewer,
     pub link_mode: LinkMode,
-    pub compile_bytecode: bool,
+    pub compile_bytecode: CompileBytecode,
     pub reinstall: &'a Reinstall,
     pub build_options: &'a BuildOptions,
-    pub sources: NoSources,
+    pub sources: SourceSettings,
 }
 
 /// The resolved settings to use for an invocation of the uv CLI when resolving dependencies.
@@ -163,7 +163,7 @@ pub struct ResolverSettings {
     pub extra_build_variables: ExtraBuildVariables,
     pub prerelease: Prerelease,
     pub resolution: ResolutionMode,
-    pub sources: NoSources,
+    pub sources: SourceSettings,
     pub torch_backend: Option<TorchMode>,
     pub cuda_driver_version: Option<Version>,
     pub amd_gpu_architecture: Option<AmdGpuArchitecture>,
@@ -203,14 +203,16 @@ pub fn resolve_prerelease(global: PrereleaseMode, mut package: PrereleasePackage
 #[derive(Debug, Clone, Default)]
 pub struct ResolverInstallerSettings {
     pub resolver: ResolverSettings,
-    pub compile_bytecode: bool,
+    pub compile_bytecode: CompileBytecode,
     pub reinstall: Reinstall,
 }
 
-impl TryFrom<ResolverInstallerOptions> for ResolverInstallerSettings {
-    type Error = IndexSettingsError;
-
-    fn try_from(value: ResolverInstallerOptions) -> Result<Self, Self::Error> {
+impl ResolverInstallerSettings {
+    /// Resolve combined options with the Git LFS default for this invocation.
+    pub fn from_options(
+        value: ResolverInstallerOptions,
+        git_lfs: GitLfsSetting,
+    ) -> Result<Self, IndexSettingsError> {
         let index_locations = value.indexes.try_into()?;
         Ok(Self {
             resolver: ResolverSettings {
@@ -250,10 +252,13 @@ impl TryFrom<ResolverInstallerOptions> for ResolverInstallerSettings {
                     value.prerelease_package.unwrap_or_default(),
                 ),
                 resolution: value.resolution.unwrap_or_default(),
-                sources: NoSources::from_args(
-                    value.no_sources,
-                    value.no_sources_package.unwrap_or_default(),
-                ),
+                sources: SourceSettings {
+                    no_sources: NoSources::from_args(
+                        value.no_sources,
+                        value.no_sources_package.unwrap_or_default(),
+                    ),
+                    git_lfs,
+                },
                 torch_backend: value.torch_backend,
                 cuda_driver_version: None,
                 amd_gpu_architecture: None,

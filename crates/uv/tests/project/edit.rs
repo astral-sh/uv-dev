@@ -729,6 +729,75 @@ fn add_git_unnamed_partial_static_metadata_no_build() -> Result<()> {
 }
 
 #[test]
+fn add_non_git_ignores_invalid_git_lfs_environment() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let pyproject_toml = context.temp_dir.child("pyproject.toml");
+    pyproject_toml.write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+    "#})?;
+
+    context
+        .add()
+        .args(["--frozen", "requests"])
+        .env(EnvVars::UV_GIT_LFS, "treu")
+        .assert()
+        .success();
+    assert_snapshot!(context.read("pyproject.toml"), @r#"
+    [project]
+    name = "project"
+    version = "0.1.0"
+    requires-python = ">=3.12"
+    dependencies = [
+        "requests",
+    ]
+    "#);
+
+    Ok(())
+}
+
+#[test]
+fn add_git_lfs_overrides_invalid_environment() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+    "#})?;
+
+    context
+        .add()
+        .args([
+            "--frozen",
+            "--lfs",
+            "example @ git+https://example.org/example.git",
+        ])
+        .env(EnvVars::UV_GIT_LFS, "treu")
+        .assert()
+        .success();
+    assert_snapshot!(context.read("pyproject.toml"), @r#"
+    [project]
+    name = "project"
+    version = "0.1.0"
+    requires-python = ">=3.12"
+    dependencies = [
+        "example",
+    ]
+
+    [tool.uv.sources]
+    example = { git = "https://example.org/example.git", lfs = true }
+    "#);
+
+    Ok(())
+}
+
+#[test]
 #[cfg(feature = "test-git-lfs")]
 fn add_git_lfs() -> Result<()> {
     let context = uv_test::test_context!("3.13").with_git_lfs_config();
@@ -1135,7 +1204,7 @@ fn add_raw_error() -> Result<()> {
     ----- stderr -----
     error: the argument '--tag <TAG>' cannot be used with '--raw'
 
-    Usage: uv add --cache-dir [CACHE_DIR] --tag <TAG> --exclude-newer <EXCLUDE_NEWER> <PACKAGES|--requirements <REQUIREMENTS>>
+    Usage: uv add --cache-dir [CACHE_DIR] --tag <TAG> <PACKAGES|--requirements <REQUIREMENTS>>
 
     For more information, try '--help'.
     ");
@@ -2291,7 +2360,7 @@ fn disallow_group_script_add() -> Result<()> {
     ----- stderr -----
     error: the argument '--group <GROUP>' cannot be used with '--script <SCRIPT>'
 
-    Usage: uv add --cache-dir [CACHE_DIR] --group <GROUP> --exclude-newer <EXCLUDE_NEWER> <PACKAGES|--requirements <REQUIREMENTS>>
+    Usage: uv add --cache-dir [CACHE_DIR] --group <GROUP> <PACKAGES|--requirements <REQUIREMENTS>>
 
     For more information, try '--help'.
     ");
@@ -4633,7 +4702,7 @@ fn add_reject_multiple_git_ref_flags() {
     ----- stderr -----
     error: the argument '--tag <TAG>' cannot be used with '--branch <BRANCH>'
 
-    Usage: uv add --cache-dir [CACHE_DIR] --tag <TAG> --exclude-newer <EXCLUDE_NEWER> <PACKAGES|--requirements <REQUIREMENTS>>
+    Usage: uv add --cache-dir [CACHE_DIR] --tag <TAG> <PACKAGES|--requirements <REQUIREMENTS>>
 
     For more information, try '--help'.
     "
@@ -4651,7 +4720,7 @@ fn add_reject_multiple_git_ref_flags() {
     ----- stderr -----
     error: the argument '--tag <TAG>' cannot be used with '--rev <REV>'
 
-    Usage: uv add --cache-dir [CACHE_DIR] --tag <TAG> --exclude-newer <EXCLUDE_NEWER> <PACKAGES|--requirements <REQUIREMENTS>>
+    Usage: uv add --cache-dir [CACHE_DIR] --tag <TAG> <PACKAGES|--requirements <REQUIREMENTS>>
 
     For more information, try '--help'.
     "
@@ -5839,7 +5908,7 @@ fn add_requirements_file() -> Result<()> {
     error: the following required arguments were not provided:
       <PACKAGES|--requirements <REQUIREMENTS>>
 
-    Usage: uv add --cache-dir [CACHE_DIR] --exclude-newer <EXCLUDE_NEWER> <PACKAGES|--requirements <REQUIREMENTS>>
+    Usage: uv add --cache-dir [CACHE_DIR] <PACKAGES|--requirements <REQUIREMENTS>>
 
     For more information, try '--help'.
     ");
@@ -8442,7 +8511,7 @@ fn remove_dev_script_conflict() -> Result<()> {
     ----- stderr -----
     error: the argument '--dev' cannot be used with '--script <SCRIPT>'
 
-    Usage: uv remove --cache-dir [CACHE_DIR] --dev --exclude-newer <EXCLUDE_NEWER> <PACKAGES>...
+    Usage: uv remove --cache-dir [CACHE_DIR] --dev <PACKAGES>...
 
     For more information, try '--help'.
     ");

@@ -15,7 +15,7 @@ use uv_cache::{Cache, Refresh};
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::{
     BuildOptions, Concurrency, Constraints, DependencyGroupsWithDefaults, ExcludeDependency,
-    ExtrasSpecification, GitLfsSetting, InstallOptions, Override, TargetTriple,
+    ExtrasSpecification, InstallOptions, Override, TargetTriple,
 };
 use uv_dispatch::{BuildDispatch, PlatformState};
 use uv_distribution::{
@@ -183,7 +183,6 @@ impl ToolPython {
         python_request: Option<PythonRequest>,
         requirement: Option<&UnresolvedRequirement>,
         config_discovery: ConfigDiscovery,
-        lfs: GitLfsSetting,
         git_resolver: &GitResolver,
         client_builder: &BaseClientBuilder<'_>,
         cache: &Cache,
@@ -193,7 +192,6 @@ impl ToolPython {
                 Some(requirement) => {
                     infer_requires_python_from_requirement(
                         requirement,
-                        lfs,
                         git_resolver,
                         client_builder,
                         cache,
@@ -259,14 +257,10 @@ impl ToolPython {
 /// statically available, or the Git source cannot be fetched.
 async fn infer_requires_python_from_requirement(
     requirement: &UnresolvedRequirement,
-    lfs: GitLfsSetting,
     git_resolver: &GitResolver,
     client_builder: &BaseClientBuilder<'_>,
     cache: &Cache,
 ) -> Option<RequiresPython> {
-    let requirement = requirement
-        .clone()
-        .augment_requirement(None, None, None, lfs.into(), None);
     let source = requirement.source();
 
     match StaticMetadataDatabase::new(client_builder, git_resolver, cache)
@@ -486,9 +480,11 @@ impl ToolLock {
 
         let flat_index = FlatIndex::load(&client, cache, index_locations).await?;
 
-        let extra_build_requires =
-            LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone())
-                .into_inner();
+        let extra_build_requires = LoweredExtraBuildDependencies::from_non_lowered(
+            extra_build_dependencies.clone(),
+            sources,
+        )?
+        .into_inner();
         let build_dispatch = BuildDispatch::new(
             &client,
             cache,

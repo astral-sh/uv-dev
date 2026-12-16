@@ -6,11 +6,11 @@ use serde::{Deserialize, Serialize};
 
 use uv_cache_info::CacheKey;
 use uv_configuration::{
-    AddBoundsKind, AnnotationStyle, Attestations, BuildIsolation, ExcludeDependency,
-    ExcludeNewerPackage, ForkStrategy, IndexStrategy, KeyringProviderType, PackageNameSpecifier,
-    PrereleaseMode, PrereleasePackage, ProxyUrl, Reinstall, RequiredVersion, ResolutionMode,
-    TargetTriple, TrustedHost, TrustedPublishing, Upgrade,
-    serialize_exclude_newer_package_with_spans,
+    AddBoundsKind, AnnotationStyle, Attestations, BreakSystemPackages, BuildIsolation,
+    CompileBytecode, ExcludeDependency, ExcludeNewerPackage, ForkStrategy, IndexStrategy,
+    KeyringProviderType, PackageNameSpecifier, PrereleaseMode, PrereleasePackage, ProxyUrl,
+    Reinstall, RequiredVersion, ResolutionMode, TargetTriple, TrustedHost, TrustedPublishing,
+    Upgrade, serialize_exclude_newer_package_with_spans,
 };
 use uv_distribution_types::{
     ConfigSettings, ExcludeNewerOverride, ExcludeNewerSpan, ExcludeNewerValue, ExtraBuildVariables,
@@ -24,7 +24,9 @@ use uv_normalize::{ExtraName, PackageName, PipGroupName};
 use uv_pep508::Requirement;
 use uv_preview::{MaybePreviewFeature, Preview};
 use uv_pypi_types::{SupportedEnvironments, VerbatimParsedUrl};
-use uv_python_types::{PythonDownloadMirrors, PythonDownloads, PythonPreference, PythonVersion};
+use uv_python_types::{
+    PythonDownloadMirrors, PythonDownloads, PythonPreference, PythonVersion, SystemPython,
+};
 use uv_redacted::SafeUrl;
 use uv_torch::TorchMode;
 use uv_workspace::pyproject::{
@@ -572,7 +574,7 @@ pub struct InstallerOptions {
     config_settings: Option<ConfigSettings>,
     exclude_newer: Option<ExcludeNewerOverride>,
     link_mode: Option<LinkMode>,
-    compile_bytecode: Option<bool>,
+    compile_bytecode: Option<CompileBytecode>,
     reinstall: Option<Reinstall>,
     build_isolation: Option<BuildIsolation>,
     no_build: Option<bool>,
@@ -698,7 +700,7 @@ pub struct ResolverInstallerOptions {
     pub exclude_newer_package: Option<ExcludeNewerPackage>,
     pub link_mode: Option<LinkMode>,
     pub torch_backend: Option<TorchMode>,
-    pub compile_bytecode: Option<bool>,
+    pub compile_bytecode: Option<CompileBytecode>,
     pub no_sources: Option<bool>,
     pub no_sources_package: Option<Vec<PackageName>>,
     pub upgrade: Option<Upgrade>,
@@ -1229,7 +1231,7 @@ pub struct ResolverInstallerSchema {
             compile-bytecode = true
         "#
     )]
-    pub compile_bytecode: Option<bool>,
+    pub compile_bytecode: Option<CompileBytecode>,
     /// Ignore the `tool.uv.sources` table when resolving dependencies. Used to lock against the
     /// standards-compliant, publishable package metadata, as opposed to using any local or Git
     /// sources.
@@ -1512,7 +1514,7 @@ pub struct PipOptions {
             system = true
         "#
     )]
-    pub system: Option<bool>,
+    pub system: Option<SystemPython>,
     /// Allow uv to modify an `EXTERNALLY-MANAGED` Python installation.
     ///
     /// WARNING: `--break-system-packages` is intended for use in continuous integration (CI)
@@ -1526,7 +1528,7 @@ pub struct PipOptions {
             break-system-packages = true
         "#
     )]
-    pub break_system_packages: Option<bool>,
+    pub break_system_packages: Option<BreakSystemPackages>,
     /// Install packages into the specified directory, rather than into the virtual or system Python
     /// environment. The packages will be installed at the top-level of the directory.
     #[option(
@@ -2181,7 +2183,7 @@ pub struct PipOptions {
             compile-bytecode = true
         "#
     )]
-    pub compile_bytecode: Option<bool>,
+    pub compile_bytecode: Option<CompileBytecode>,
     /// Require a matching hash for each requirement.
     ///
     /// Hash-checking mode is all or nothing. If enabled, _all_ requirements must be provided
@@ -2377,7 +2379,7 @@ pub struct ToolOptions {
     exclude_newer: Option<ExcludeNewerOverride>,
     exclude_newer_package: Option<ExcludeNewerPackage>,
     link_mode: Option<LinkMode>,
-    compile_bytecode: Option<bool>,
+    compile_bytecode: Option<CompileBytecode>,
     no_sources: Option<bool>,
     no_sources_package: Option<Vec<PackageName>>,
     no_build: Option<bool>,
@@ -2418,7 +2420,7 @@ pub struct ToolOptionsWire {
     #[serde(serialize_with = "serialize_exclude_newer_package_with_spans")]
     exclude_newer_package: Option<ExcludeNewerPackage>,
     link_mode: Option<LinkMode>,
-    compile_bytecode: Option<bool>,
+    compile_bytecode: Option<CompileBytecode>,
     no_sources: Option<bool>,
     no_sources_package: Option<Vec<PackageName>>,
     no_build: Option<bool>,
@@ -2676,7 +2678,7 @@ struct OptionsWire {
     exclude_newer: Option<ExcludeNewerOverride>,
     exclude_newer_package: Option<ExcludeNewerPackage>,
     link_mode: Option<LinkMode>,
-    compile_bytecode: Option<bool>,
+    compile_bytecode: Option<CompileBytecode>,
     no_sources: Option<bool>,
     no_sources_package: Option<Vec<PackageName>>,
     upgrade: Option<bool>,
@@ -3082,20 +3084,20 @@ impl MalwareCheckSettings {
     pub fn resolve(
         filesystem: Option<&FilesystemOptions>,
         environment: &EnvironmentOptions,
-    ) -> Self {
+    ) -> Result<Self, crate::Error> {
         let audit = filesystem.and_then(|options| options.audit.as_ref());
 
-        Self {
+        Ok(Self {
             enabled: environment
                 .malware_check
-                .value
+                .value()?
                 .or(audit.and_then(|audit| audit.malware_check))
                 .unwrap_or_default(),
             malware_check_url: environment
                 .malware_check_url
-                .clone()
+                .value()?
                 .or_else(|| audit.and_then(|audit| audit.malware_check_url.clone())),
-        }
+        })
     }
 }
 

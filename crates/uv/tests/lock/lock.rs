@@ -27442,6 +27442,86 @@ fn lock_metadata_free_shared_dynamic_group_direct_sources() -> Result<()> {
     Ok(())
 }
 
+/// With package metadata omitted, a local package's configured dependency selects
+/// the Git source shared by the project's bare `sample` requirement.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_metadata_free_shared_git_lfs_default() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.10"
+        dependencies = ["local", "sample"]
+
+        [tool.uv.sources]
+        local = { path = "local" }
+
+        [[tool.uv.dependency-metadata]]
+        name = "local"
+        version = "0.1.0"
+        requires-dist = ["sample @ git+https://example.org/sample.git@0123456789abcdef0123456789abcdef01234567"]
+    "#})?;
+    context
+        .temp_dir
+        .child("local/pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "local"
+        version = "0.1.0"
+        requires-python = ">=3.10"
+        dynamic = ["dependencies"]
+    "#})?;
+    context.temp_dir.child("uv.lock").write_str(indoc! {r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.10"
+        requires-preview-features = ["lock-without-metadata"]
+
+        [options]
+        exclude-newer = "2024-03-25T00:00:00Z"
+
+        [[manifest.dependency-metadata]]
+        name = "local"
+        version = "0.1.0"
+        requires-dist = ["sample @ git+https://example.org/sample.git@0123456789abcdef0123456789abcdef01234567"]
+
+        [[package]]
+        name = "local"
+        version = "0.1.0"
+        source = { directory = "local" }
+        dependencies = [
+            { name = "sample" },
+        ]
+
+        [[package]]
+        name = "project"
+        version = "0.1.0"
+        source = { virtual = "." }
+        dependencies = [
+            { name = "local" },
+            { name = "sample" },
+        ]
+
+        [[package]]
+        name = "sample"
+        version = "1.0"
+        source = { git = "https://example.org/sample.git?lfs=true&rev=0123456789abcdef0123456789abcdef01234567#0123456789abcdef0123456789abcdef01234567" }
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--preview-features", "lock-without-metadata"])
+        .args(["--locked", "--offline", "--no-cache"])
+        .env(EnvVars::UV_GIT_LFS, "true"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 3 packages in [TIME]
+    ");
+
+    Ok(())
+}
+
 /// Configured static dependency metadata can select a source for another first-party dependency.
 #[cfg(feature = "test-universal")]
 #[test]
@@ -40977,6 +41057,55 @@ fn lock_script() -> Result<()> {
       cause: Requirements differ; added: iniconfig
 
     hint: To update the lockfile, run `uv lock`.
+    ");
+
+    Ok(())
+}
+
+/// A lockfile pinned to a Git commit can be checked without fetching the repository.
+/// The requested Git LFS mode still participates in the comparison.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_script_invalid_git_lfs_environment() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let script = context.temp_dir.child("script.py");
+    script.write_str(indoc! {r#"
+        # /// script
+        # requires-python = ">=3.12"
+        # dependencies = ["sample @ git+https://example.org/sample.git@0123456789abcdef0123456789abcdef01234567"]
+        # ///
+    "#})?;
+    let lockfile = context.temp_dir.child("script.py.lock");
+    lockfile.write_str(indoc! {r#"
+        version = 1
+        revision = 5
+        requires-python = ">=3.12"
+
+        [options]
+        exclude-newer = "2024-03-25T00:00:00Z"
+
+        [manifest]
+        requirements = [{ name = "sample", git = "https://example.org/sample.git?rev=0123456789abcdef0123456789abcdef01234567" }]
+
+        [[package]]
+        name = "sample"
+        version = "1.0"
+        source = { git = "https://example.org/sample.git?rev=0123456789abcdef0123456789abcdef01234567#0123456789abcdef0123456789abcdef01234567" }
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock().args(["--script", "script.py", "--locked", "--offline"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock()
+        .args(["--script", "script.py", "--locked", "--offline"])
+        .env(EnvVars::UV_GIT_LFS, "treu"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse entry: `sample`
+      cause: Failed to parse environment variable `UV_GIT_LFS` with invalid value `treu`: expected a boolish value
     ");
 
     Ok(())

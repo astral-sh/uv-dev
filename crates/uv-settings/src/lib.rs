@@ -1,3 +1,4 @@
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::iter;
 use std::num::NonZeroUsize;
@@ -13,18 +14,25 @@ use toml_writer::{TomlKeyBuilder, TomlWrite};
 use tracing::info_span;
 use uv_client::{DEFAULT_CONNECT_TIMEOUT, DEFAULT_READ_TIMEOUT, DEFAULT_READ_TIMEOUT_UPLOAD};
 use uv_configuration::{
-    ProjectBuildBackend, RequiredVersion, RequirementsInput, RequirementsInputError,
+    ForkStrategy, GitLfsSetting, IndexStrategy, KeyringProviderType, PrereleaseMode,
+    ProjectBuildBackend, RequiredVersion, RequirementsInput, ResolutionMode,
 };
 use uv_dirs::{system_config_file, user_config_dir};
-use uv_distribution_types::{IndexUrlError, Origin, SupportedVariantProperties};
+use uv_distribution_types::{
+    ExcludeNewerOverride, IndexUrlError, Origin, SupportedVariantProperties,
+};
 use uv_flags::EnvironmentFlags;
 use uv_fs::Simplified;
+use uv_install_wheel::LinkMode;
 use uv_normalize::{GroupName, PackageName};
 use uv_pep440::Version;
-use uv_python_types::PythonArchitecture;
+use uv_python_types::{PythonArchitecture, PythonDownloads};
 use uv_redacted::SafeUrl;
-use uv_static::{EnvVars, InvalidEnvironmentVariable, parse_boolish_environment_variable};
-use uv_torch::AmdGpuArchitecture;
+use uv_static::{
+    EnvVars, InvalidEnvironmentVariable, parse_boolish, parse_boolish_environment_variable,
+    parse_environment_path, parse_environment_value,
+};
+use uv_torch::{AmdGpuArchitecture, TorchMode};
 use uv_warnings::warn_user;
 
 pub use crate::combine::*;
@@ -859,61 +867,316 @@ pub struct Concurrency {
     pub cache_reads: Option<NonZeroUsize>,
 }
 
-/// A boolean flag parsed from an environment variable.
-///
-/// Stores both the value and the environment variable name for use in error messages.
-#[derive(Debug, Clone, Copy)]
-pub struct EnvFlag {
-    pub value: Option<bool>,
-    pub env_var: &'static str,
+/// Parse an argument default without exposing non-Unicode bytes in diagnostics.
+pub fn parse_argument<T, E: fmt::Display>(
+    name: &'static str,
+    value: &OsStr,
+    parse: impl FnOnce(&str) -> Result<T, E>,
+) -> Result<T, InvalidEnvironmentVariable> {
+    if value.to_str().is_none() {
+        return Err(InvalidEnvironmentVariable {
+            name,
+            value: "<non-UTF-8>".to_string(),
+            err: "expected a valid UTF-8 string".to_string(),
+        });
+    }
+    parse_environment_value(name, value, parse)
 }
 
-impl EnvFlag {
-    /// Create a new [`EnvFlag`] by parsing the given environment variable.
-    fn new(env_var: &'static str) -> Result<Self, Error> {
-        Ok(Self {
-            value: parse_boolish_environment_variable(env_var)?,
-            env_var,
+/// An environment variable whose captured value is parsed only when selected by a resolver.
+#[derive(Clone)]
+pub struct EnvVar<T> {
+    // Most variables are unset. Keep the name, value and parser together so each
+    // variable takes just one pointer in futures that hold the environment.
+    value: Option<Box<EnvValue<T>>>,
+}
+
+#[derive(Clone)]
+struct EnvValue<T> {
+    name: &'static str,
+    raw: OsString,
+    parse: EnvParser<T>,
+}
+
+type EnvParser<T> = fn(&'static str, &OsStr) -> Result<Option<T>, InvalidEnvironmentVariable>;
+
+// Raw values can contain credentials, including in malformed URLs.
+impl<T> fmt::Debug for EnvVar<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_tuple("EnvVar")
+            .field(&self.value.as_ref().map(|value| value.name))
+            .finish()
+    }
+}
+
+impl<T> EnvVar<T> {
+    /// Capture a variable whose parser needs the original OS string, e.g. a path or a list.
+    pub fn with_parser(name: &'static str, parse: EnvParser<T>) -> Self {
+        Self {
+            value: std::env::var_os(name).map(|raw| Box::new(EnvValue { name, raw, parse })),
+        }
+    }
+
+    /// Check whether the variable is present without validating its contents.
+    pub fn is_set(&self) -> bool {
+        self.value.is_some()
+    }
+
+    /// Parse the captured value when this setting is selected.
+    pub fn value(&self) -> Result<Option<T>, InvalidEnvironmentVariable> {
+        Ok(self.value_with_name()?.map(|(_, value)| value))
+    }
+
+    /// Include the variable name when a diagnostic needs to identify the selected source.
+    pub fn value_with_name(&self) -> Result<Option<(&'static str, T)>, InvalidEnvironmentVariable> {
+        let Some(value) = self.value.as_deref() else {
+            return Ok(None);
+        };
+        Ok((value.parse)(value.name, &value.raw)?.map(|parsed| (value.name, parsed)))
+    }
+
+    /// Use the environment only if a higher-priority source did not supply a value.
+    pub fn resolve(&self, explicit: Option<T>) -> Result<Option<T>, InvalidEnvironmentVariable> {
+        match explicit {
+            Some(value) => Ok(Some(value)),
+            None => self.value(),
+        }
+    }
+}
+
+impl<T: FromStr> EnvVar<T>
+where
+    T::Err: fmt::Display,
+{
+    fn scalar(name: &'static str) -> Self {
+        Self::with_parser(name, |name, raw| {
+            parse_environment_value(name, raw, |value| {
+                if value.is_empty() {
+                    return Ok(None);
+                }
+                value.parse::<T>().map(Some)
+            })
         })
+    }
+
+    /// Parse an argument default, including an explicitly empty value.
+    pub fn argument(name: &'static str) -> Self {
+        Self::with_parser(name, |name, raw| {
+            parse_argument(name, raw, str::parse).map(Some)
+        })
+    }
+}
+
+impl<T: ValueEnum> EnvVar<T> {
+    /// Parse the same spellings as a command-line value enum.
+    pub fn value_enum(name: &'static str) -> Self {
+        Self::with_parser(name, |name, raw| {
+            parse_argument(name, raw, |value| {
+                T::from_str(value, false).map(Some).map_err(|_| {
+                    let choices = T::value_variants()
+                        .iter()
+                        .filter_map(ValueEnum::to_possible_value)
+                        .filter(|choice| !choice.is_hide_set())
+                        .map(|choice| choice.get_name().to_owned())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("expected one of: {choices}")
+                })
+            })
+        })
+    }
+}
+
+impl EnvVar<PathBuf> {
+    /// Parse a non-empty path without requiring Unicode.
+    pub fn path(name: &'static str) -> Self {
+        Self::with_parser(name, |name, raw| {
+            parse_environment_path(name, raw).map(Some)
+        })
+    }
+}
+
+impl<T: FromStr> EnvVar<Vec<T>>
+where
+    T::Err: fmt::Display,
+{
+    fn whitespace_list(name: &'static str) -> Self {
+        Self::with_parser(name, |name, raw| {
+            parse_environment_value(name, raw, |value| {
+                let values = value
+                    .split_whitespace()
+                    .map(str::parse)
+                    .collect::<Result<Vec<T>, _>>()?;
+                Ok::<_, T::Err>((!values.is_empty()).then_some(values))
+            })
+        })
+    }
+}
+
+impl<T> EnvVar<Vec<T>> {
+    /// Resolve a list for which an empty CLI vector means the option was omitted.
+    pub fn resolve_list(&self, explicit: Vec<T>) -> Result<Vec<T>, InvalidEnvironmentVariable> {
+        Ok(self
+            .resolve((!explicit.is_empty()).then_some(explicit))?
+            .unwrap_or_default())
+    }
+}
+
+impl EnvVar<Vec<PackageName>> {
+    /// Resolve a package list only when the policy is not set for all packages.
+    pub fn resolve_packages(
+        &self,
+        all: Option<bool>,
+        packages: Option<Vec<PackageName>>,
+    ) -> Result<Option<Vec<PackageName>>, InvalidEnvironmentVariable> {
+        // Either global mode determines the policy without consulting individual packages.
+        if all.is_some() {
+            return Ok(None);
+        }
+        self.resolve(packages)
+    }
+}
+
+impl EnvVar<Duration> {
+    fn timeout(name: &'static str) -> Self {
+        Self::with_parser(name, |name, raw| {
+            parse_environment_value(name, raw, |value| {
+                if value.is_empty() {
+                    return Ok(None);
+                }
+                value
+                    .parse::<u64>()
+                    .map(|seconds| Some(Duration::from_secs(seconds)))
+                    .map_err(|err| format!("{err}; value should be an integer number of seconds"))
+            })
+        })
+    }
+}
+
+pub type EnvFlag = EnvVar<bool>;
+
+impl EnvFlag {
+    /// Capture a boolean environment variable.
+    pub fn new(name: &'static str) -> Self {
+        Self::with_parser(name, |name, raw| {
+            parse_environment_value(name, raw, |value| {
+                parse_boolish(value).ok_or("expected a boolish value")
+            })
+            .map(Some)
+        })
+    }
+
+    pub fn is_enabled(&self) -> Result<bool, InvalidEnvironmentVariable> {
+        Ok(self.value()?.unwrap_or_default())
+    }
+
+    /// Check whether to warn about an overridden flag.
+    pub fn is_enabled_for_warning(&self) -> bool {
+        // Only warn for a recognized true value. An overridden setting cannot cause an error.
+        self.value
+            .as_ref()
+            .and_then(|value| value.raw.to_str())
+            .and_then(parse_boolish)
+            == Some(true)
+    }
+}
+
+/// Environment defaults for Python download mirrors.
+#[derive(Debug, Clone)]
+pub struct PythonInstallMirrorEnv {
+    python_install_mirror: EnvVar<String>,
+    pypy_install_mirror: EnvVar<String>,
+    graalpy_install_mirror: EnvVar<String>,
+    pyodide_install_mirror: EnvVar<String>,
+    pub python_downloads_json_url: EnvVar<String>,
+}
+
+impl PythonInstallMirrorEnv {
+    pub fn resolve(
+        &self,
+        args: PythonInstallMirrors,
+    ) -> Result<PythonInstallMirrors, InvalidEnvironmentVariable> {
+        // A CLI override for one mirror leaves the other environment defaults in effect.
+        Ok(PythonInstallMirrors {
+            python_install_mirror: self
+                .python_install_mirror
+                .resolve(args.python_install_mirror)?,
+            pypy_install_mirror: self.pypy_install_mirror.resolve(args.pypy_install_mirror)?,
+            graalpy_install_mirror: self
+                .graalpy_install_mirror
+                .resolve(args.graalpy_install_mirror)?,
+            pyodide_install_mirror: self
+                .pyodide_install_mirror
+                .resolve(args.pyodide_install_mirror)?,
+            python_downloads_json_url: self
+                .python_downloads_json_url
+                .resolve(args.python_downloads_json_url)?,
+        })
+    }
+
+    pub fn value(&self) -> Result<PythonInstallMirrors, InvalidEnvironmentVariable> {
+        self.resolve(PythonInstallMirrors::default())
     }
 }
 
 /// Options loaded from environment variables.
 ///
-/// This is currently a subset of all respected environment variables, most are parsed via Clap at
-/// the CLI level, however there are limited semantics in that context.
+/// Global settings without a CLI override can be parsed at startup. Keep other settings as
+/// [`EnvVar`]s so command resolvers can select a source before validating its value.
 #[derive(Debug, Clone)]
 pub struct EnvironmentOptions {
-    pub indexes: IndexOptions,
+    proxy_index: EnvVar<String>,
     pub ruff_path: Option<PathBuf>,
     pub ty_path: Option<PathBuf>,
-    pub skip_wheel_filename_check: Option<bool>,
+    skip_wheel_filename_check: Option<bool>,
     pub require_metadata_range_requests: Option<bool>,
-    pub hide_build_output: Option<bool>,
+    hide_build_output: Option<bool>,
     pub python_arch: Option<PythonArchitecture>,
-    pub require_build_hashes: Option<bool>,
-    pub python_install_bin: Option<bool>,
-    pub python_install_registry: Option<bool>,
+    pub require_build_hashes: EnvFlag,
+    pub python_install_bin: EnvFlag,
+    pub python_install_registry: EnvFlag,
     pub python_no_registry: EnvFlag,
-    pub install_mirrors: PythonInstallMirrors,
+    pub install_mirrors: PythonInstallMirrorEnv,
     pub log_context: Option<bool>,
-    pub lfs: Option<bool>,
+    pub lfs: GitLfsSetting,
     pub variants_target: Option<SupportedVariantProperties>,
-    pub cuda_driver_version: Option<Version>,
-    pub amd_gpu_architecture: Option<AmdGpuArchitecture>,
+    pub cuda_driver_version: EnvVar<Version>,
+    pub amd_gpu_architecture: EnvVar<AmdGpuArchitecture>,
     pub http_connect_timeout: Duration,
     pub http_read_timeout: Duration,
-    /// There's no upload timeout in reqwest, instead we have to use a read timeout as upload
-    /// timeout.
-    pub http_read_timeout_upload: Duration,
+    upload_http_timeout: EnvVar<Duration>,
+    default_upload_http_timeout: Duration,
     pub http_retries: u32,
     pub concurrency: Concurrency,
     #[cfg(feature = "tracing-durations-export")]
     pub tracing_durations_file: Option<PathBuf>,
+    pub index_strategy: EnvVar<IndexStrategy>,
+    pub keyring_provider: EnvVar<KeyringProviderType>,
+    pub resolution: EnvVar<ResolutionMode>,
+    pub prerelease: EnvVar<PrereleaseMode>,
+    pub fork_strategy: EnvVar<ForkStrategy>,
+    pub link_mode: EnvVar<LinkMode>,
+    pub torch_backend: EnvVar<TorchMode>,
+    pub exclude_newer: EnvVar<ExcludeNewerOverride>,
+    pub custom_compile_command: EnvVar<String>,
+    pub run_max_recursion_depth: EnvVar<u32>,
+    pub python_install_dir: EnvVar<PathBuf>,
+    pub python_downloads: EnvVar<PythonDownloads>,
+    pub no_project: EnvFlag,
+    pub no_default_groups: EnvFlag,
+    pub no_sources: EnvFlag,
+    pub no_build_isolation: EnvFlag,
+    pub no_build: EnvFlag,
+    pub no_binary: EnvFlag,
+    pub system_python: EnvFlag,
+    pub break_system_packages: EnvFlag,
+    pub compile_bytecode: EnvFlag,
+    pub require_hashes: EnvFlag,
+    pub no_verify_hashes: EnvFlag,
     pub frozen: EnvFlag,
     pub locked: EnvFlag,
     pub offline: EnvFlag,
-    pub no_cache: EnvFlag,
     pub no_sync: EnvFlag,
     pub managed_python: EnvFlag,
     pub no_managed_python: EnvFlag,
@@ -934,64 +1197,43 @@ pub struct EnvironmentOptions {
     pub only_install_workspace: EnvFlag,
     pub only_install_local: EnvFlag,
     pub no_env_file: EnvFlag,
-    pub no_group: Option<Vec<GroupName>>,
-    pub constraints: Option<Vec<RequirementsInput>>,
-    pub overrides: Option<Vec<RequirementsInput>>,
-    pub excludes: Option<Vec<RequirementsInput>>,
-    pub build_constraints: Option<Vec<RequirementsInput>>,
-    pub no_binary_package: Option<Vec<PackageName>>,
-    pub no_build_package: Option<Vec<PackageName>>,
-    pub no_sources_package: Option<Vec<PackageName>>,
+    pub no_group: EnvVar<Vec<GroupName>>,
+    pub constraints: EnvVar<Vec<RequirementsInput>>,
+    pub overrides: EnvVar<Vec<RequirementsInput>>,
+    pub excludes: EnvVar<Vec<RequirementsInput>>,
+    pub build_constraints: EnvVar<Vec<RequirementsInput>>,
+    pub no_binary_package: EnvVar<Vec<PackageName>>,
+    pub no_build_package: EnvVar<Vec<PackageName>>,
+    pub no_sources_package: EnvVar<Vec<PackageName>>,
     pub venv_seed: EnvFlag,
     pub venv_clear: EnvFlag,
     pub venv_relocatable: EnvFlag,
     pub init_bare: EnvFlag,
-    pub init_build_backend: Option<ProjectBuildBackend>,
-    pub malware_check: EnvFlag,
-    pub malware_check_url: Option<SafeUrl>,
-    pub run_recursion_depth: Option<u32>,
+    pub init_build_backend: EnvVar<ProjectBuildBackend>,
+    malware_check: EnvFlag,
+    malware_check_url: EnvVar<SafeUrl>,
+    pub run_recursion_depth: EnvVar<u32>,
     #[cfg(unix)]
-    pub run_rlimit_nofile: Option<u32>,
+    pub run_rlimit_nofile: EnvVar<u32>,
 }
 
 impl EnvironmentOptions {
     /// Create a new [`EnvironmentOptions`] from environment variables.
     pub fn new() -> Result<Self, Error> {
-        // Timeout options, matching https://doc.rust-lang.org/nightly/cargo/reference/config.html#httptimeout
-        // `UV_REQUEST_TIMEOUT` is provided for backwards compatibility with v0.1.6
-        let http_read_timeout = parse_integer_environment_variable(
+        // `UV_REQUEST_TIMEOUT` is the spelling used by uv 0.1.6. An explicit uv timeout
+        // takes precedence over the generic `HTTP_TIMEOUT` fallback.
+        let http_read_timeout = [
             EnvVars::UV_HTTP_TIMEOUT,
-            Some("value should be an integer number of seconds"),
-        )?
-        .or(parse_integer_environment_variable(
             EnvVars::UV_REQUEST_TIMEOUT,
-            Some("value should be an integer number of seconds"),
-        )?)
-        .or(parse_integer_environment_variable(
             EnvVars::HTTP_TIMEOUT,
-            Some("value should be an integer number of seconds"),
-        )?)
-        .map(Duration::from_secs);
-
-        // Ignore the deprecated `UV_NATIVE_TLS` variable when its replacement is set.
-        let system_certs = EnvFlag::new(EnvVars::UV_SYSTEM_CERTS)?;
-        let native_tls = if system_certs.value.is_some() {
-            EnvFlag {
-                value: None,
-                env_var: EnvVars::UV_NATIVE_TLS,
-            }
-        } else {
-            EnvFlag::new(EnvVars::UV_NATIVE_TLS)?
-        };
+        ]
+        .into_iter()
+        .find_map(|name| EnvVar::timeout(name).value().transpose())
+        .transpose()?;
 
         Ok(Self {
-            indexes: IndexOptions {
-                proxy_index: index_environment::proxy_indexes_from_env()?,
-                ..IndexOptions::default()
-            },
-            require_build_hashes: parse_boolish_environment_variable(
-                EnvVars::UV_REQUIRE_BUILD_HASHES,
-            )?,
+            proxy_index: EnvVar::scalar(EnvVars::UV_PROXY_INDEX),
+            require_build_hashes: EnvFlag::new(EnvVars::UV_REQUIRE_BUILD_HASHES),
             ruff_path: parse_path_environment_variable(EnvVars::RUFF),
             ty_path: parse_path_environment_variable(EnvVars::TY),
             skip_wheel_filename_check: parse_boolish_environment_variable(
@@ -1001,313 +1243,124 @@ impl EnvironmentOptions {
                 EnvVars::UV_REQUIRE_METADATA_RANGE_REQUESTS,
             )?,
             hide_build_output: parse_boolish_environment_variable(EnvVars::UV_HIDE_BUILD_OUTPUT)?,
-            python_arch: parse_typed_environment_variable(EnvVars::UV_PYTHON_ARCH, None)?,
-            python_install_bin: parse_boolish_environment_variable(EnvVars::UV_PYTHON_INSTALL_BIN)?,
-            python_install_registry: parse_boolish_environment_variable(
-                EnvVars::UV_PYTHON_INSTALL_REGISTRY,
-            )?,
-            python_no_registry: EnvFlag::new(EnvVars::UV_PYTHON_NO_REGISTRY)?,
+            python_arch: EnvVar::scalar(EnvVars::UV_PYTHON_ARCH).value()?,
+            python_install_bin: EnvFlag::new(EnvVars::UV_PYTHON_INSTALL_BIN),
+            python_install_registry: EnvFlag::new(EnvVars::UV_PYTHON_INSTALL_REGISTRY),
+            python_no_registry: EnvFlag::new(EnvVars::UV_PYTHON_NO_REGISTRY),
             concurrency: Concurrency {
-                downloads: parse_integer_environment_variable(
-                    EnvVars::UV_CONCURRENT_DOWNLOADS,
-                    None,
-                )?,
-                builds: parse_integer_environment_variable(EnvVars::UV_CONCURRENT_BUILDS, None)?,
-                installs: parse_integer_environment_variable(
-                    EnvVars::UV_CONCURRENT_INSTALLS,
-                    None,
-                )?,
-                cache_reads: parse_integer_environment_variable(
-                    EnvVars::UV_CONCURRENT_CACHE_READS,
-                    None,
-                )?,
+                downloads: EnvVar::scalar(EnvVars::UV_CONCURRENT_DOWNLOADS).value()?,
+                builds: EnvVar::scalar(EnvVars::UV_CONCURRENT_BUILDS).value()?,
+                installs: EnvVar::scalar(EnvVars::UV_CONCURRENT_INSTALLS).value()?,
+                cache_reads: EnvVar::scalar(EnvVars::UV_CONCURRENT_CACHE_READS).value()?,
             },
-            install_mirrors: PythonInstallMirrors {
-                python_install_mirror: parse_string_environment_variable(
-                    EnvVars::UV_PYTHON_INSTALL_MIRROR,
-                )?,
-                pypy_install_mirror: parse_string_environment_variable(
-                    EnvVars::UV_PYPY_INSTALL_MIRROR,
-                )?,
-                graalpy_install_mirror: parse_string_environment_variable(
-                    EnvVars::UV_GRAALPY_INSTALL_MIRROR,
-                )?,
-                pyodide_install_mirror: parse_string_environment_variable(
-                    EnvVars::UV_PYODIDE_INSTALL_MIRROR,
-                )?,
-                python_downloads_json_url: parse_string_environment_variable(
-                    EnvVars::UV_PYTHON_DOWNLOADS_JSON_URL,
-                )?,
+            install_mirrors: PythonInstallMirrorEnv {
+                python_install_mirror: EnvVar::scalar(EnvVars::UV_PYTHON_INSTALL_MIRROR),
+                pypy_install_mirror: EnvVar::scalar(EnvVars::UV_PYPY_INSTALL_MIRROR),
+                graalpy_install_mirror: EnvVar::scalar(EnvVars::UV_GRAALPY_INSTALL_MIRROR),
+                pyodide_install_mirror: EnvVar::scalar(EnvVars::UV_PYODIDE_INSTALL_MIRROR),
+                python_downloads_json_url: EnvVar::scalar(EnvVars::UV_PYTHON_DOWNLOADS_JSON_URL),
             },
             log_context: parse_boolish_environment_variable(EnvVars::UV_LOG_CONTEXT)?,
-            lfs: parse_boolish_environment_variable(EnvVars::UV_GIT_LFS)?,
+            lfs: GitLfsSetting::from_environment(parse_boolish_environment_variable(
+                EnvVars::UV_GIT_LFS,
+            )),
             variants_target: None,
-            cuda_driver_version: parse_typed_environment_variable(
-                EnvVars::UV_CUDA_DRIVER_VERSION,
-                None,
-            )?,
-            amd_gpu_architecture: parse_typed_environment_variable(
-                EnvVars::UV_AMD_GPU_ARCHITECTURE,
-                None,
-            )?,
-            http_read_timeout_upload: parse_integer_environment_variable(
-                EnvVars::UV_UPLOAD_HTTP_TIMEOUT,
-                Some("value should be an integer number of seconds"),
-            )?
-            .map(Duration::from_secs)
-            .or(http_read_timeout)
-            .unwrap_or(DEFAULT_READ_TIMEOUT_UPLOAD),
+            cuda_driver_version: EnvVar::scalar(EnvVars::UV_CUDA_DRIVER_VERSION),
+            amd_gpu_architecture: EnvVar::scalar(EnvVars::UV_AMD_GPU_ARCHITECTURE),
+            upload_http_timeout: EnvVar::timeout(EnvVars::UV_UPLOAD_HTTP_TIMEOUT),
+            default_upload_http_timeout: http_read_timeout.unwrap_or(DEFAULT_READ_TIMEOUT_UPLOAD),
             http_read_timeout: http_read_timeout.unwrap_or(DEFAULT_READ_TIMEOUT),
-            http_connect_timeout: parse_integer_environment_variable(
-                EnvVars::UV_HTTP_CONNECT_TIMEOUT,
-                Some("value should be an integer number of seconds"),
-            )?
-            .map(Duration::from_secs)
-            .unwrap_or(DEFAULT_CONNECT_TIMEOUT),
-            http_retries: parse_integer_environment_variable(EnvVars::UV_HTTP_RETRIES, None)?
+            http_connect_timeout: EnvVar::timeout(EnvVars::UV_HTTP_CONNECT_TIMEOUT)
+                .value()?
+                .unwrap_or(DEFAULT_CONNECT_TIMEOUT),
+            http_retries: EnvVar::scalar(EnvVars::UV_HTTP_RETRIES)
+                .value()?
                 .unwrap_or(uv_client::DEFAULT_RETRIES),
             #[cfg(feature = "tracing-durations-export")]
             tracing_durations_file: parse_path_environment_variable(
                 EnvVars::TRACING_DURATIONS_FILE,
             ),
-            frozen: EnvFlag::new(EnvVars::UV_FROZEN)?,
-            locked: EnvFlag::new(EnvVars::UV_LOCKED)?,
-            offline: EnvFlag::new(EnvVars::UV_OFFLINE)?,
-            no_cache: EnvFlag::new(EnvVars::UV_NO_CACHE)?,
-            no_sync: EnvFlag::new(EnvVars::UV_NO_SYNC)?,
-            managed_python: EnvFlag::new(EnvVars::UV_MANAGED_PYTHON)?,
-            no_managed_python: EnvFlag::new(EnvVars::UV_NO_MANAGED_PYTHON)?,
-            native_tls,
-            system_certs,
-            preview: EnvFlag::new(EnvVars::UV_PREVIEW)?,
-            isolated: EnvFlag::new(EnvVars::UV_ISOLATED)?,
-            no_progress: EnvFlag::new(EnvVars::UV_NO_PROGRESS)?,
-            no_installer_metadata: EnvFlag::new(EnvVars::UV_NO_INSTALLER_METADATA)?,
-            dev: EnvFlag::new(EnvVars::UV_DEV)?,
-            no_dev: EnvFlag::new(EnvVars::UV_NO_DEV)?,
-            show_resolution: EnvFlag::new(EnvVars::UV_SHOW_RESOLUTION)?,
-            no_editable: EnvFlag::new(EnvVars::UV_NO_EDITABLE)?,
-            no_install_project: EnvFlag::new(EnvVars::UV_NO_INSTALL_PROJECT)?,
-            no_install_workspace: EnvFlag::new(EnvVars::UV_NO_INSTALL_WORKSPACE)?,
-            no_install_local: EnvFlag::new(EnvVars::UV_NO_INSTALL_LOCAL)?,
-            only_install_project: EnvFlag::new(EnvVars::UV_ONLY_INSTALL_PROJECT)?,
-            only_install_workspace: EnvFlag::new(EnvVars::UV_ONLY_INSTALL_WORKSPACE)?,
-            only_install_local: EnvFlag::new(EnvVars::UV_ONLY_INSTALL_LOCAL)?,
-            no_env_file: EnvFlag::new(EnvVars::UV_NO_ENV_FILE)?,
-            no_group: parse_name_list_environment_variable(EnvVars::UV_NO_GROUP)?,
-            constraints: parse_path_list_environment_variable(EnvVars::UV_CONSTRAINT)?,
-            overrides: parse_path_list_environment_variable(EnvVars::UV_OVERRIDE)?,
-            excludes: parse_path_list_environment_variable(EnvVars::UV_EXCLUDE)?,
-            build_constraints: parse_path_list_environment_variable(EnvVars::UV_BUILD_CONSTRAINT)?,
-            no_binary_package: parse_name_list_environment_variable(EnvVars::UV_NO_BINARY_PACKAGE)?,
-            no_build_package: parse_name_list_environment_variable(EnvVars::UV_NO_BUILD_PACKAGE)?,
-            no_sources_package: parse_name_list_environment_variable(
-                EnvVars::UV_NO_SOURCES_PACKAGE,
-            )?,
-            venv_seed: EnvFlag::new(EnvVars::UV_VENV_SEED)?,
-            venv_clear: EnvFlag::new(EnvVars::UV_VENV_CLEAR)?,
-            venv_relocatable: EnvFlag::new(EnvVars::UV_VENV_RELOCATABLE)?,
-            init_bare: EnvFlag::new(EnvVars::UV_INIT_BARE)?,
-            init_build_backend: parse_string_environment_variable(EnvVars::UV_INIT_BUILD_BACKEND)?
-                .map(|value| {
-                    ProjectBuildBackend::from_str(&value, false).map_err(|err| {
-                        InvalidEnvironmentVariable {
-                            name: EnvVars::UV_INIT_BUILD_BACKEND.to_string(),
-                            value,
-                            err,
-                        }
-                    })
+            index_strategy: EnvVar::value_enum(EnvVars::UV_INDEX_STRATEGY),
+            keyring_provider: EnvVar::value_enum(EnvVars::UV_KEYRING_PROVIDER),
+            resolution: EnvVar::value_enum(EnvVars::UV_RESOLUTION),
+            prerelease: EnvVar::value_enum(EnvVars::UV_PRERELEASE),
+            fork_strategy: EnvVar::value_enum(EnvVars::UV_FORK_STRATEGY),
+            link_mode: EnvVar::value_enum(EnvVars::UV_LINK_MODE),
+            torch_backend: EnvVar::value_enum(EnvVars::UV_TORCH_BACKEND),
+            exclude_newer: EnvVar::argument(EnvVars::UV_EXCLUDE_NEWER),
+            custom_compile_command: EnvVar::argument(EnvVars::UV_CUSTOM_COMPILE_COMMAND),
+            run_max_recursion_depth: EnvVar::argument(EnvVars::UV_RUN_MAX_RECURSION_DEPTH),
+            python_install_dir: EnvVar::path(EnvVars::UV_PYTHON_INSTALL_DIR),
+            python_downloads: EnvVar::argument(EnvVars::UV_PYTHON_DOWNLOADS),
+            no_project: EnvFlag::new(EnvVars::UV_NO_PROJECT),
+            no_default_groups: EnvFlag::new(EnvVars::UV_NO_DEFAULT_GROUPS),
+            no_sources: EnvFlag::new(EnvVars::UV_NO_SOURCES),
+            no_build_isolation: EnvFlag::new(EnvVars::UV_NO_BUILD_ISOLATION),
+            no_build: EnvFlag::new(EnvVars::UV_NO_BUILD),
+            no_binary: EnvFlag::new(EnvVars::UV_NO_BINARY),
+            system_python: EnvFlag::new(EnvVars::UV_SYSTEM_PYTHON),
+            break_system_packages: EnvFlag::new(EnvVars::UV_BREAK_SYSTEM_PACKAGES),
+            compile_bytecode: EnvFlag::new(EnvVars::UV_COMPILE_BYTECODE),
+            require_hashes: EnvFlag::new(EnvVars::UV_REQUIRE_HASHES),
+            no_verify_hashes: EnvFlag::new(EnvVars::UV_NO_VERIFY_HASHES),
+            frozen: EnvFlag::new(EnvVars::UV_FROZEN),
+            locked: EnvFlag::new(EnvVars::UV_LOCKED),
+            offline: EnvFlag::new(EnvVars::UV_OFFLINE),
+            no_sync: EnvFlag::new(EnvVars::UV_NO_SYNC),
+            managed_python: EnvFlag::new(EnvVars::UV_MANAGED_PYTHON),
+            no_managed_python: EnvFlag::new(EnvVars::UV_NO_MANAGED_PYTHON),
+            native_tls: EnvFlag::new(EnvVars::UV_NATIVE_TLS),
+            system_certs: EnvFlag::new(EnvVars::UV_SYSTEM_CERTS),
+            preview: EnvFlag::new(EnvVars::UV_PREVIEW),
+            isolated: EnvFlag::new(EnvVars::UV_ISOLATED),
+            no_progress: EnvFlag::new(EnvVars::UV_NO_PROGRESS),
+            no_installer_metadata: EnvFlag::new(EnvVars::UV_NO_INSTALLER_METADATA),
+            dev: EnvFlag::new(EnvVars::UV_DEV),
+            no_dev: EnvFlag::new(EnvVars::UV_NO_DEV),
+            show_resolution: EnvFlag::new(EnvVars::UV_SHOW_RESOLUTION),
+            no_editable: EnvFlag::new(EnvVars::UV_NO_EDITABLE),
+            no_install_project: EnvFlag::new(EnvVars::UV_NO_INSTALL_PROJECT),
+            no_install_workspace: EnvFlag::new(EnvVars::UV_NO_INSTALL_WORKSPACE),
+            no_install_local: EnvFlag::new(EnvVars::UV_NO_INSTALL_LOCAL),
+            only_install_project: EnvFlag::new(EnvVars::UV_ONLY_INSTALL_PROJECT),
+            only_install_workspace: EnvFlag::new(EnvVars::UV_ONLY_INSTALL_WORKSPACE),
+            only_install_local: EnvFlag::new(EnvVars::UV_ONLY_INSTALL_LOCAL),
+            no_env_file: EnvFlag::new(EnvVars::UV_NO_ENV_FILE),
+            no_group: EnvVar::whitespace_list(EnvVars::UV_NO_GROUP),
+            constraints: EnvVar::whitespace_list(EnvVars::UV_CONSTRAINT),
+            overrides: EnvVar::whitespace_list(EnvVars::UV_OVERRIDE),
+            excludes: EnvVar::whitespace_list(EnvVars::UV_EXCLUDE),
+            build_constraints: EnvVar::whitespace_list(EnvVars::UV_BUILD_CONSTRAINT),
+            no_binary_package: EnvVar::whitespace_list(EnvVars::UV_NO_BINARY_PACKAGE),
+            no_build_package: EnvVar::whitespace_list(EnvVars::UV_NO_BUILD_PACKAGE),
+            no_sources_package: EnvVar::whitespace_list(EnvVars::UV_NO_SOURCES_PACKAGE),
+            venv_seed: EnvFlag::new(EnvVars::UV_VENV_SEED),
+            venv_clear: EnvFlag::new(EnvVars::UV_VENV_CLEAR),
+            venv_relocatable: EnvFlag::new(EnvVars::UV_VENV_RELOCATABLE),
+            init_bare: EnvFlag::new(EnvVars::UV_INIT_BARE),
+            init_build_backend: EnvVar::with_parser(EnvVars::UV_INIT_BUILD_BACKEND, |name, raw| {
+                parse_environment_value(name, raw, |value| {
+                    if value.is_empty() {
+                        return Ok(None);
+                    }
+                    ProjectBuildBackend::from_str(value, false).map(Some)
                 })
-                .transpose()?,
-            malware_check: EnvFlag::new(EnvVars::UV_MALWARE_CHECK)?,
-            malware_check_url: parse_string_environment_variable(EnvVars::UV_MALWARE_CHECK_URL)?
-                .map(|value| {
-                    value.parse::<SafeUrl>().map_err(|err| {
-                        Error::InvalidEnvironmentVariable(InvalidEnvironmentVariable {
-                            name: EnvVars::UV_MALWARE_CHECK_URL.to_string(),
-                            value,
-                            err: err.to_string(),
-                        })
-                    })
-                })
-                .transpose()?,
-            run_recursion_depth: parse_integer_environment_variable(
-                EnvVars::UV_RUN_RECURSION_DEPTH,
-                None,
-            )?,
+            }),
+            malware_check: EnvFlag::new(EnvVars::UV_MALWARE_CHECK),
+            malware_check_url: EnvVar::scalar(EnvVars::UV_MALWARE_CHECK_URL),
+            run_recursion_depth: EnvVar::scalar(EnvVars::UV_RUN_RECURSION_DEPTH),
             #[cfg(unix)]
-            run_rlimit_nofile: parse_integer_environment_variable(
-                EnvVars::UV_RUN_RLIMIT_NOFILE,
-                None,
-            )?,
+            run_rlimit_nofile: EnvVar::scalar(EnvVars::UV_RUN_RLIMIT_NOFILE),
         })
     }
-}
 
-/// Parse a string environment variable.
-fn parse_string_environment_variable(name: &'static str) -> Result<Option<String>, Error> {
-    match std::env::var(name) {
-        Ok(v) => {
-            if v.is_empty() {
-                Ok(None)
-            } else {
-                Ok(Some(v))
-            }
-        }
-        Err(e) => match e {
-            std::env::VarError::NotPresent => Ok(None),
-            std::env::VarError::NotUnicode(err) => Err(Error::InvalidEnvironmentVariable(
-                InvalidEnvironmentVariable {
-                    name: name.to_string(),
-                    value: err.to_string_lossy().to_string(),
-                    err: "expected a valid UTF-8 string".to_string(),
-                },
-            )),
-        },
-    }
-}
-
-/// Parse an environment variable containing a whitespace-delimited list of names.
-fn parse_name_list_environment_variable<T>(name: &'static str) -> Result<Option<Vec<T>>, Error>
-where
-    T: FromStr,
-    <T as FromStr>::Err: std::fmt::Display,
-{
-    let Some(value) = parse_string_environment_variable(name)? else {
-        return Ok(None);
-    };
-
-    let names = value
-        .split_whitespace()
-        .map(|entry| {
-            entry.parse::<T>().map_err(|err| {
-                Error::InvalidEnvironmentVariable(InvalidEnvironmentVariable {
-                    name: name.to_string(),
-                    value: value.clone(),
-                    err: err.to_string(),
-                })
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-
-    if names.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(names))
-    }
-}
-
-/// Parse an environment variable containing a whitespace-delimited list of requirements inputs.
-fn parse_path_list_environment_variable(
-    name: &'static str,
-) -> Result<Option<Vec<RequirementsInput>>, Error> {
-    let Some(value) = parse_string_environment_variable(name)? else {
-        return Ok(None);
-    };
-
-    let inputs = value
-        .split_whitespace()
-        .map(|entry| {
-            entry.parse().map_err(|err: RequirementsInputError| {
-                Error::InvalidEnvironmentVariable(InvalidEnvironmentVariable {
-                    name: name.to_string(),
-                    value: value.clone(),
-                    err: err.to_string(),
-                })
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-
-    if inputs.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(inputs))
-    }
-}
-
-fn parse_typed_environment_variable<T>(
-    name: &'static str,
-    help: Option<&str>,
-) -> Result<Option<T>, Error>
-where
-    T: std::str::FromStr,
-    <T as std::str::FromStr>::Err: std::fmt::Display,
-{
-    let value = match std::env::var(name) {
-        Ok(v) => v,
-        Err(e) => {
-            return match e {
-                std::env::VarError::NotPresent => Ok(None),
-                std::env::VarError::NotUnicode(err) => Err(Error::InvalidEnvironmentVariable(
-                    InvalidEnvironmentVariable {
-                        name: name.to_string(),
-                        value: err.to_string_lossy().to_string(),
-                        err: "expected a valid UTF-8 string".to_string(),
-                    },
-                )),
-            };
-        }
-    };
-    if value.is_empty() {
-        return Ok(None);
-    }
-
-    match value.parse::<T>() {
-        Ok(v) => Ok(Some(v)),
-        Err(err) => Err(Error::InvalidEnvironmentVariable(
-            InvalidEnvironmentVariable {
-                name: name.to_string(),
-                value,
-                err: if let Some(help) = help {
-                    format!("{err}; {help}")
-                } else {
-                    err.to_string()
-                },
-            },
-        )),
-    }
-}
-
-fn parse_integer_environment_variable<T>(
-    name: &'static str,
-    help: Option<&str>,
-) -> Result<Option<T>, Error>
-where
-    T: std::str::FromStr + Copy,
-    <T as std::str::FromStr>::Err: std::fmt::Display,
-{
-    let value = match std::env::var(name) {
-        Ok(v) => v,
-        Err(e) => {
-            return match e {
-                std::env::VarError::NotPresent => Ok(None),
-                std::env::VarError::NotUnicode(err) => Err(Error::InvalidEnvironmentVariable(
-                    InvalidEnvironmentVariable {
-                        name: name.to_string(),
-                        value: err.to_string_lossy().to_string(),
-                        err: "expected a valid UTF-8 string".to_string(),
-                    },
-                )),
-            };
-        }
-    };
-    if value.is_empty() {
-        return Ok(None);
-    }
-
-    match value.parse::<T>() {
-        Ok(v) => Ok(Some(v)),
-        Err(err) => Err(Error::InvalidEnvironmentVariable(
-            InvalidEnvironmentVariable {
-                name: name.to_string(),
-                value,
-                err: if let Some(help) = help {
-                    format!("{err}; {help}")
-                } else {
-                    err.to_string()
-                },
-            },
-        )),
+    /// Resolve the HTTP timeout for publishing.
+    pub fn http_read_timeout_upload(&self) -> Result<Duration, InvalidEnvironmentVariable> {
+        // Reqwest uses the read timeout for uploads, so only apply the override when publishing.
+        Ok(self
+            .upload_http_timeout
+            .value()?
+            .unwrap_or(self.default_upload_http_timeout))
     }
 }
 

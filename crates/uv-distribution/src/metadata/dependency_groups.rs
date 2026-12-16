@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use uv_auth::CredentialsCache;
 use uv_cache::Cache;
-use uv_configuration::NoSources;
+use uv_configuration::SourceSettings;
 use uv_distribution_types::{IndexLocations, Requirement};
 use uv_normalize::{GroupName, PackageName};
 use uv_workspace::dependency_groups::FlatDependencyGroups;
@@ -59,7 +59,7 @@ impl SourcedDependencyGroups {
         pyproject_path: &Path,
         git_member: Option<&GitWorkspaceMember<'_>>,
         locations: &IndexLocations,
-        no_sources: NoSources,
+        sources: SourceSettings,
         cache: &Cache,
         workspace_cache: &WorkspaceCache,
         credentials_cache: &CredentialsCache,
@@ -79,7 +79,7 @@ impl SourcedDependencyGroups {
                     .expect("git checkout has a parent")
                     .to_path_buf()
             }),
-            members: if no_sources.is_none() {
+            members: if sources.no_sources.is_none() {
                 MemberDiscovery::default()
             } else {
                 MemberDiscovery::None
@@ -99,7 +99,7 @@ impl SourcedDependencyGroups {
             FlatDependencyGroups::from_pyproject_toml(project.root(), project.pyproject_toml())?;
 
         // Early return if all sources are disabled
-        if matches!(no_sources, NoSources::All) {
+        if sources.no_sources.all() {
             return Ok(Self {
                 name: project.project_name().cloned(),
                 dependency_groups: dependency_groups
@@ -108,11 +108,11 @@ impl SourcedDependencyGroups {
                         let requirements = group
                             .requirements
                             .into_iter()
-                            .map(Requirement::from)
-                            .collect();
-                        (name, requirements)
+                            .map(|requirement| sources.git_lfs.direct_requirement(requirement))
+                            .collect::<Result<_, uv_configuration::GitLfsError>>()?;
+                        Ok((name, requirements))
                     })
-                    .collect(),
+                    .collect::<Result<_, uv_configuration::GitLfsError>>()?,
             });
         }
 
@@ -138,8 +138,8 @@ impl SourcedDependencyGroups {
         for (name, group) in dependency_groups {
             let mut requirements = Vec::new();
             for requirement in group.requirements {
-                if no_sources.for_package(&requirement.name) {
-                    requirements.push(Requirement::from(requirement));
+                if sources.no_sources.for_package(&requirement.name) {
+                    requirements.push(sources.git_lfs.direct_requirement(requirement)?);
                     continue;
                 }
 
@@ -147,6 +147,7 @@ impl SourcedDependencyGroups {
                 requirements.extend(
                     LoweredRequirement::from_requirement(
                         requirement,
+                        &sources,
                         project.project_name(),
                         project.root(),
                         project_sources,

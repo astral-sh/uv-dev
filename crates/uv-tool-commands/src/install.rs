@@ -118,6 +118,7 @@ pub async fn install(
             Some(
                 RequirementsSpecification::from_source(&source, &client_builder)
                     .await?
+                    .with_git_lfs(&settings.resolver.sources.git_lfs, Some(&lfs), None)?
                     .requirements,
             )
         }
@@ -131,7 +132,6 @@ pub async fn install(
             .and_then(|requirements| requirements.first())
             .map(|requirement| &requirement.requirement),
         config_discovery,
-        lfs,
         state.git(),
         &client_builder,
         &cache,
@@ -157,8 +157,12 @@ pub async fn install(
     .await?
     .into_interpreter();
 
-    let receipt_build_constraints =
-        operations::read_constraints(build_constraints, &client_builder).await?;
+    let receipt_build_constraints = operations::read_constraints(
+        build_constraints,
+        &settings.resolver.sources.git_lfs,
+        &client_builder,
+    )
+    .await?;
     let build_constraints =
         Constraints::from_specifications(receipt_build_constraints.iter().cloned());
 
@@ -207,7 +211,6 @@ pub async fn install(
                 workspace_cache,
                 printer,
                 preview,
-                lfs,
             )
             .await?
             .pop()
@@ -381,7 +384,8 @@ pub async fn install(
         None,
         &client_builder,
     )
-    .await?;
+    .await?
+    .with_git_lfs(&settings.resolver.sources.git_lfs, Some(&lfs), None)?;
 
     // Resolve the `--from` and `--with` requirements.
     let requirements = {
@@ -400,7 +404,6 @@ pub async fn install(
                 workspace_cache,
                 printer,
                 preview,
-                lfs,
             )
             .await?,
         );
@@ -457,7 +460,6 @@ pub async fn install(
         workspace_cache,
         printer,
         preview,
-        lfs,
     )
     .await?;
 
@@ -481,7 +483,9 @@ pub async fn install(
         &settings.resolver.dependency_metadata,
     );
 
-    let installed_tools = InstalledTools::from_settings()?.init()?;
+    let installed_tools = InstalledTools::from_settings()?
+        .with_git_lfs(settings.resolver.sources.git_lfs.clone())
+        .init()?;
     let _lock = installed_tools.lock().await?;
     let tool_dir = installed_tools.tool_dir(package_name);
 
@@ -497,6 +501,7 @@ pub async fn install(
         match installed_tools.get_tool_receipt(package_name) {
             Ok(None) => (None, false),
             Ok(Some(receipt)) => (Some(receipt), false),
+            Err(uv_tool::Error::GitLfs(err)) => return Err(err.into()),
             Err(_) => {
                 // If the tool is not installed properly, remove the environment and continue.
                 match installed_tools.remove_environment(package_name) {
@@ -615,7 +620,8 @@ pub async fn install(
                 // Lower the extra build dependencies, if any.
                 let extra_build_requires = LoweredExtraBuildDependencies::from_non_lowered(
                     extra_build_dependencies.clone(),
-                )
+                    &settings.resolver.sources,
+                )?
                 .into_inner();
 
                 // Determine the markers and tags to use for the resolution. We use the existing
@@ -645,6 +651,7 @@ pub async fn install(
                             Excludes::from_entries(receipt_excludes.iter().cloned()),
                         ),
                         dependency_metadata,
+                        &settings.resolver.sources.git_lfs,
                         DependencyMode::Transitive,
                         InstallationStrategy::Permissive,
                         &markers,
@@ -785,9 +792,11 @@ pub async fn install(
                     },
                 ..
             } = &settings;
-            let extra_build_requires =
-                LoweredExtraBuildDependencies::from_non_lowered(extra_build_dependencies.clone())
-                    .into_inner();
+            let extra_build_requires = LoweredExtraBuildDependencies::from_non_lowered(
+                extra_build_dependencies.clone(),
+                &settings.resolver.sources,
+            )?
+            .into_inner();
             let tags = resolution_tags(None, python_platform.as_ref(), environment.interpreter())?;
             let hash_strategy =
                 HashStrategy::from_resolution(&resolution, HashCheckingMode::Verify)?;
@@ -808,7 +817,7 @@ pub async fn install(
                 settings.resolver.variants_target.as_ref(),
             )?;
             if plan.is_empty()
-                && !settings.compile_bytecode
+                && !settings.compile_bytecode.is_enabled()
                 && !request.is_latest()
                 && settings.reinstall.is_none()
                 && settings.resolver.upgrade.is_none()
@@ -842,7 +851,7 @@ pub async fn install(
                 )?;
                 return Ok(ExitStatus::Success);
             }
-            let environment = if plan.is_empty() && !settings.compile_bytecode {
+            let environment = if plan.is_empty() && !settings.compile_bytecode.is_enabled() {
                 environment
             } else {
                 sync_environment(

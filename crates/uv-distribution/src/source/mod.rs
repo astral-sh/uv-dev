@@ -27,7 +27,7 @@ use uv_client::{
     BaseClientBuilder, CacheControl, CachedClientError, Connectivity, DataWithCachePolicy,
     RegistryClient, RetryState,
 };
-use uv_configuration::{BuildKind, BuildOutput, NoSources};
+use uv_configuration::{BuildKind, BuildOutput, SourceSettings};
 use uv_distribution_filename::{SourceDistExtension, WheelFilename};
 use uv_distribution_types::{
     BuildInfo, BuildVariables, BuildableSource, ConfigSettings, DirectorySourceUrl, ExpectedHashes,
@@ -755,7 +755,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 source_dist_entry.path(),
                 subdirectory,
                 &cache_shard,
-                NoSources::None,
+                self.build_context.sources().with_all_sources(),
             )
             .await?;
 
@@ -809,17 +809,18 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         let source_dist_entry = cache_shard.entry(SOURCE);
 
         // If the metadata is static, return it.
-        let dynamic =
-            match StaticMetadata::read(source, source_dist_entry.path(), subdirectory).await? {
-                StaticMetadata::Some(metadata) => {
-                    return Ok(ArchiveMetadata {
-                        metadata: Metadata::from_metadata23(metadata),
-                        hashes: revision.into_hashes(),
-                    });
-                }
-                StaticMetadata::Dynamic => true,
-                StaticMetadata::None => false,
-            };
+        let dynamic = match StaticMetadata::read(source, source_dist_entry.path(), subdirectory)
+            .await?
+        {
+            StaticMetadata::Some(metadata) => {
+                return Ok(ArchiveMetadata {
+                    metadata: Metadata::from_metadata23(metadata, self.build_context.sources())?,
+                    hashes: revision.into_hashes(),
+                });
+            }
+            StaticMetadata::Dynamic => true,
+            StaticMetadata::None => false,
+        };
 
         // Dynamic metadata and wheels must use the same build settings.
         let config_settings = self.config_settings_for(source.name());
@@ -842,7 +843,10 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 if metadata.matches(source.name(), source.version()) {
                     debug!("Using cached metadata for: {source}");
                     return Ok(ArchiveMetadata {
-                        metadata: Metadata::from_metadata23(metadata.into()),
+                        metadata: Metadata::from_metadata23(
+                            metadata.into(),
+                            self.build_context.sources(),
+                        )?,
                         hashes: revision.into_hashes(),
                     });
                 }
@@ -1083,7 +1087,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 source_entry.path(),
                 None,
                 &cache_shard,
-                NoSources::None,
+                self.build_context.sources().with_all_sources(),
             )
             .await?;
 
@@ -1140,7 +1144,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         let dynamic = match StaticMetadata::read(source, source_entry.path(), None).await? {
             StaticMetadata::Some(metadata) => {
                 return Ok(ArchiveMetadata {
-                    metadata: Metadata::from_metadata23(metadata),
+                    metadata: Metadata::from_metadata23(metadata, self.build_context.sources())?,
                     hashes: revision.into_hashes(),
                 });
             }
@@ -1169,7 +1173,10 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 if metadata.matches(source.name(), source.version()) {
                     debug!("Using cached metadata for: {source}");
                     return Ok(ArchiveMetadata {
-                        metadata: Metadata::from_metadata23(metadata.into()),
+                        metadata: Metadata::from_metadata23(
+                            metadata.into(),
+                            self.build_context.sources(),
+                        )?,
                         hashes: revision.into_hashes(),
                     });
                 }
@@ -1757,7 +1764,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 source_entry.path(),
                 None,
                 &cache_shard,
-                NoSources::None,
+                self.build_context.sources().with_all_sources(),
             )
             .await?;
 
@@ -1825,7 +1832,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         let dynamic = match StaticMetadata::read(source, source_entry.path(), None).await? {
             StaticMetadata::Some(metadata) => {
                 return Ok(ArchiveMetadata {
-                    metadata: Metadata::from_metadata23(metadata),
+                    metadata: Metadata::from_metadata23(metadata, self.build_context.sources())?,
                     hashes: revision.into_hashes(),
                 });
             }
@@ -1854,7 +1861,10 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 if metadata.matches(source.name(), source.version()) {
                     debug!("Using cached metadata for: {source}");
                     return Ok(ArchiveMetadata {
-                        metadata: Metadata::from_metadata23(metadata.into()),
+                        metadata: Metadata::from_metadata23(
+                            metadata.into(),
+                            self.build_context.sources(),
+                        )?,
                         hashes: revision.into_hashes(),
                     });
                 }
@@ -2048,7 +2058,10 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                                         "Found static metadata via GitHub fast path for: {source}"
                                     );
                                     return Ok(ArchiveMetadata {
-                                        metadata: Metadata::from_metadata23(metadata),
+                                        metadata: Metadata::from_metadata23(
+                                            metadata,
+                                            self.build_context.sources(),
+                                        )?,
                                         hashes: HashDigests::empty(),
                                     });
                                 }
@@ -2646,7 +2659,12 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         metadata_entry: &CacheEntry,
     ) -> Result<ArchiveMetadata, Error> {
         let mut metadata = if let Some(metadata) = self
-            .build_metadata(source, source_root, subdirectory, NoSources::None)
+            .build_metadata(
+                source,
+                source_root,
+                subdirectory,
+                self.build_context.sources().with_all_sources(),
+            )
             .boxed_local()
             .await?
         {
@@ -2666,7 +2684,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                     source_root,
                     subdirectory,
                     cache_shard,
-                    NoSources::None,
+                    self.build_context.sources().with_all_sources(),
                 )
                 .await?;
             if let Some(task) = task
@@ -2683,7 +2701,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
             .map_err(Error::CacheWrite)?;
 
         Ok(ArchiveMetadata {
-            metadata: Metadata::from_metadata23(metadata),
+            metadata: Metadata::from_metadata23(metadata, self.build_context.sources())?,
             hashes,
         })
     }
@@ -2698,7 +2716,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         source_root: &Path,
         subdirectory: Option<&Path>,
         cache_shard: &CacheShard,
-        no_sources: NoSources,
+        sources: SourceSettings,
     ) -> Result<(String, WheelFilename, ResolutionMetadata), Error> {
         debug!("Building: {source}");
 
@@ -2734,7 +2752,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 source_root,
                 subdirectory,
                 temp_dir.path(),
-                no_sources.clone(),
+                sources.clone(),
                 if source.is_editable() {
                     BuildKind::Editable
                 } else {
@@ -2782,7 +2800,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 source_root: source_root.to_path_buf().into_boxed_path(),
                 subdirectory: subdirectory
                     .map(|subdirectory| subdirectory.to_path_buf().into_boxed_path()),
-                no_sources: no_sources.clone(),
+                no_sources: sources.no_sources.clone(),
                 build_kind,
             };
 
@@ -2806,7 +2824,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                         stop_discovery_at,
                         Some(&source.to_string()),
                         Some(source),
-                        &no_sources,
+                        &sources,
                         if source.is_editable() {
                             BuildKind::Editable
                         } else {
@@ -2859,7 +2877,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         source: &BuildableSource<'_>,
         source_root: &Path,
         subdirectory: Option<&Path>,
-        no_sources: NoSources,
+        sources: SourceSettings,
     ) -> Result<Option<ResolutionMetadata>, Error> {
         debug!("Preparing metadata for: {source}");
 
@@ -2940,7 +2958,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 stop_discovery_at,
                 Some(&source.to_string()),
                 Some(source),
-                &no_sources,
+                &sources,
                 build_kind,
                 if uv_flags::contains(uv_flags::EnvironmentFlags::HIDE_BUILD_OUTPUT) {
                     BuildOutput::Quiet
@@ -2962,7 +2980,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 source_root: source_root.to_path_buf().into_boxed_path(),
                 subdirectory: subdirectory
                     .map(|subdirectory| subdirectory.to_path_buf().into_boxed_path()),
-                no_sources,
+                no_sources: sources.no_sources,
                 build_kind,
             },
             builder,

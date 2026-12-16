@@ -77,6 +77,42 @@ fn username_password_error() -> ResponseTemplate {
     }))
 }
 
+/// A malformed URL can still contain valid credentials.
+#[test]
+fn publish_invalid_env_url_redacts_credentials() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.publish()
+        .env(EnvVars::UV_PUBLISH_URL, "https://username:secret@["), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_PUBLISH_URL`
+    ");
+}
+
+#[test]
+fn publish_invalid_upload_timeout() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.publish()
+        .env(EnvVars::UV_UPLOAD_HTTP_TIMEOUT, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_UPLOAD_HTTP_TIMEOUT` with invalid value `invalid`: invalid digit found in string; value should be an integer number of seconds
+    ");
+}
+
+#[test]
+fn publish_conflicting_env_credentials() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    uv_snapshot!(context.filters(), context.publish()
+        .arg("-qq")
+        .arg("--username").arg("username")
+        .env(EnvVars::UV_PUBLISH_TOKEN, "secret"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: A publish token cannot be used with a username or password
+    ");
+}
+
 #[tokio::test]
 async fn username_password_no_longer_supported() {
     let context = uv_test::test_context!("3.12").with_filtered_sizes();

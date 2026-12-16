@@ -16,6 +16,8 @@ use uv_cache::{Cache, CacheBucket, WheelCache};
 use uv_pep508::VerbatimUrl;
 use uv_static::EnvVars;
 use uv_test::packse::PackseServer;
+#[cfg(feature = "test-git-lfs")]
+use uv_test::packse::WheelBuilder;
 use uv_test::{copy_dir_ignore, uv_snapshot, venv_bin_path};
 
 #[test]
@@ -1120,6 +1122,45 @@ fn tool_run_git_does_not_infer_dynamic_requires_python() {
       cause: Because the current Python version (3.11.[X]) does not satisfy Python>=3.12,<3.13 and dynamic-requires-python-tool==0.1.0 depends on Python>=3.12,<3.13, we can conclude that dynamic-requires-python-tool==0.1.0 cannot be used.
              And because only dynamic-requires-python-tool==0.1.0 is available and you require dynamic-requires-python-tool, we can conclude that your requirements are unsatisfiable.
     ");
+}
+
+/// An installed tool without LFS assets cannot satisfy a Git override with `--lfs`.
+#[test]
+#[cfg(feature = "test-git-lfs")]
+fn tool_run_git_lfs_override() -> Result<()> {
+    let context = uv_test::test_context!("3.13")
+        .with_git_lfs_config()
+        .with_tool_dirs();
+    let (filename, wheel) = WheelBuilder::new(&"example".parse()?, &"1.0".parse()?)
+        .requires(&["test-lfs-repo".parse()?])
+        .entry_points(&["example".to_string()])
+        .build();
+    fs_err::write(context.temp_dir.join(&filename), wheel)?;
+    context.temp_dir.child("overrides.txt").write_str(
+        "test-lfs-repo @ git+https://github.com/astral-sh/test-lfs-repo@e282f5be233e3f1d44934164895a043fc534b8aa",
+    )?;
+    context
+        .tool_install()
+        .args(["--overrides", "overrides.txt"])
+        .arg(&filename)
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--lfs", "--overrides", "overrides.txt", "--from"])
+        .arg(&filename)
+        .args(["--quiet", "python", "-c"])
+        .arg(indoc! {r#"
+            import json
+            from importlib.metadata import distribution
+            direct_url = json.loads(distribution("test-lfs-repo").read_text("direct_url.json"))
+            print(direct_url["vcs_info"].get("git_lfs", False))
+        "#}), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    True
+    ");
+    Ok(())
 }
 
 /// Test running a tool with a Git LFS enabled requirement.

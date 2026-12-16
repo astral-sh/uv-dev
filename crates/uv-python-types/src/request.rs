@@ -75,6 +75,34 @@ impl serde::Serialize for PythonRequest {
     }
 }
 
+/// Whether to restrict Python discovery to system interpreters.
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(transparent)]
+#[cfg_attr(
+    feature = "schemars",
+    derive(schemars::JsonSchema),
+    schemars(transparent, inline)
+)]
+pub struct SystemPython(bool);
+
+impl SystemPython {
+    pub fn is_enabled(self) -> bool {
+        self.0
+    }
+}
+
+impl From<bool> for SystemPython {
+    fn from(enabled: bool) -> Self {
+        Self(enabled)
+    }
+}
+
+impl fmt::Debug for SystemPython {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        Debug::fmt(&self.0, formatter)
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 #[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
@@ -784,7 +812,7 @@ impl PythonPreference {
     /// This will convert [`PythonPreference::Managed`] to [`PythonPreference::System`] when system
     /// is set.
     #[must_use]
-    pub fn with_system_flag(self, system: bool) -> Self {
+    pub fn with_system_flag(self, system: SystemPython) -> Self {
         match self {
             // TODO(zanieb): It's not clear if we want to allow `--system` to override
             // `--managed-python`. We should probably make this `from_system_flag` and refactor
@@ -792,7 +820,7 @@ impl PythonPreference {
             // provided it?
             Self::OnlyManaged => self,
             Self::Managed => {
-                if system {
+                if system.is_enabled() {
                     Self::System
                 } else {
                     self
@@ -811,8 +839,8 @@ impl PythonDownloads {
 }
 
 impl EnvironmentPreference {
-    pub fn from_system_flag(system: bool, mutable: bool) -> Self {
-        match (system, mutable) {
+    pub fn from_system_flag(system: SystemPython, mutable: bool) -> Self {
+        match (system.is_enabled(), mutable) {
             // When the system flag is provided, ignore virtual environments.
             (true, _) => Self::OnlySystem,
             // For mutable operations, only allow discovery of the system with explicit selection.

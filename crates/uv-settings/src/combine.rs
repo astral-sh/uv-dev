@@ -2,10 +2,10 @@ use std::path::PathBuf;
 use std::{collections::BTreeMap, num::NonZeroUsize};
 
 use uv_configuration::{
-    AddBoundsKind, AnnotationStyle, Attestations, BuildIsolation, ExcludeNewer,
-    ExcludeNewerPackage, ExportFormat, ForkStrategy, IndexStrategy, KeyringProviderType, NoSources,
-    PrereleaseMode, PrereleasePackage, ProxyUrl, Reinstall, RequiredVersion, ResolutionMode,
-    TargetTriple, TrustedPublishing, Upgrade,
+    AddBoundsKind, AnnotationStyle, Attestations, BreakSystemPackages, BuildIsolation,
+    CompileBytecode, ExcludeNewer, ExcludeNewerPackage, ExportFormat, ForkStrategy, IndexStrategy,
+    KeyringProviderType, NoSources, PrereleaseMode, PrereleasePackage, ProxyUrl, Reinstall,
+    RequiredVersion, ResolutionMode, TargetTriple, TrustedPublishing, Upgrade,
 };
 use uv_distribution_types::{
     ConfigSettings, ExcludeNewerOverride, ExcludeNewerValue, ExtraBuildVariables, Index, IndexUrl,
@@ -14,7 +14,7 @@ use uv_distribution_types::{
 };
 use uv_install_wheel::LinkMode;
 use uv_pypi_types::{SchemaConflicts, SupportedEnvironments};
-use uv_python_types::{PythonDownloads, PythonPreference, PythonVersion};
+use uv_python_types::{PythonDownloads, PythonPreference, PythonVersion, SystemPython};
 use uv_redacted::SafeUrl;
 use uv_torch::TorchMode;
 use uv_workspace::pyproject::ExtraBuildDependencies;
@@ -90,6 +90,8 @@ macro_rules! impl_combine_or {
 impl_combine_or!(AddBoundsKind);
 impl_combine_or!(AnnotationStyle);
 impl_combine_or!(Attestations);
+impl_combine_or!(BreakSystemPackages);
+impl_combine_or!(CompileBytecode);
 impl_combine_or!(ExcludeNewer);
 impl_combine_or!(ExcludeNewerOverride);
 impl_combine_or!(ExcludeNewerValue);
@@ -119,6 +121,7 @@ impl_combine_or!(SchemaConflicts);
 impl_combine_or!(String);
 impl_combine_or!(SupportedEnvironments);
 impl_combine_or!(SupportedVariantProperties);
+impl_combine_or!(SystemPython);
 impl_combine_or!(TargetTriple);
 impl_combine_or!(TorchMode);
 impl_combine_or!(TrustedPublishing);

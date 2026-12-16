@@ -1,9 +1,13 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 
 use serde::Deserialize;
+use uv_distribution_types::{Requirement, UnresolvedRequirement};
 use uv_git::GIT;
+use uv_pypi_types::VerbatimParsedUrl;
+use uv_static::InvalidEnvironmentVariable;
 
 #[derive(Debug, thiserror::Error)]
 pub enum VersionControlError {
@@ -96,31 +100,85 @@ wheels/
 .venv
 ";
 
-/// Setting for Git LFS (Large File Storage) support.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// The Git LFS default captured for an invocation, with an optional command-line override.
+#[derive(Debug, Clone, Default)]
 pub enum GitLfsSetting {
-    /// Git LFS is disabled (default).
     #[default]
     Disabled,
-    /// Git LFS is enabled. Tracks whether it came from an environment variable.
-    Enabled { from_env: bool },
+    Enabled {
+        from_env: bool,
+    },
+    Invalid(GitLfsError),
 }
 
-impl GitLfsSetting {
-    pub fn new(from_arg: Option<bool>, from_env: Option<bool>) -> Self {
-        match (from_arg, from_env) {
-            (Some(true), _) => Self::Enabled { from_env: false },
-            (_, Some(true)) => Self::Enabled { from_env: true },
-            _ => Self::Disabled,
-        }
+/// A malformed default, reported only when a Git source needs it.
+#[derive(Clone, thiserror::Error)]
+#[error(transparent)]
+pub struct GitLfsError(Arc<InvalidEnvironmentVariable>);
+
+impl std::fmt::Debug for GitLfsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0.name)
     }
 }
 
-impl From<GitLfsSetting> for Option<bool> {
-    fn from(setting: GitLfsSetting) -> Self {
-        match setting {
-            GitLfsSetting::Enabled { .. } => Some(true),
-            GitLfsSetting::Disabled => None,
+impl GitLfsSetting {
+    pub fn from_environment(value: Result<Option<bool>, InvalidEnvironmentVariable>) -> Self {
+        match value {
+            Ok(Some(true)) => Self::Enabled { from_env: true },
+            Ok(Some(false) | None) => Self::Disabled,
+            Err(err) => Self::Invalid(GitLfsError(Arc::new(err))),
         }
+    }
+
+    /// An explicit `--lfs` only applies to the requested packages.
+    #[must_use]
+    pub fn with_cli(&self, lfs: bool) -> Self {
+        if lfs {
+            Self::Enabled { from_env: false }
+        } else {
+            self.clone()
+        }
+    }
+
+    /// Resolve the LFS mode for a Git source with an optional per-source override.
+    pub fn resolve(&self, explicit: Option<bool>) -> Result<bool, GitLfsError> {
+        if let Some(value) = explicit {
+            return Ok(value);
+        }
+        match self {
+            Self::Disabled => Ok(false),
+            Self::Enabled { .. } => Ok(true),
+            Self::Invalid(err) => Err(err.clone()),
+        }
+    }
+
+    /// Apply the default only to Git requirements.
+    pub fn apply(&self, requirement: &mut Requirement) -> Result<(), GitLfsError> {
+        if let Some(git) = requirement.source.git_mut() {
+            git.set_lfs(self.resolve(None)?.into());
+        }
+        Ok(())
+    }
+
+    /// Apply the default before looking up the name of a Git requirement.
+    pub fn apply_unresolved(
+        &self,
+        requirement: &mut UnresolvedRequirement,
+    ) -> Result<(), GitLfsError> {
+        if let Some(git) = requirement.git_mut() {
+            git.set_lfs(self.resolve(None)?.into());
+        }
+        Ok(())
+    }
+
+    /// Lower a PEP 508 requirement without consulting `tool.uv.sources`.
+    pub fn direct_requirement(
+        &self,
+        requirement: uv_pep508::Requirement<VerbatimParsedUrl>,
+    ) -> Result<Requirement, GitLfsError> {
+        let mut requirement = Requirement::from(requirement);
+        self.apply(&mut requirement)?;
+        Ok(requirement)
     }
 }

@@ -1,3 +1,7 @@
+#[cfg(unix)]
+use std::ffi::OsStr;
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
 use std::process::Command;
 
 use assert_cmd::assert::OutputAssertExt;
@@ -495,6 +499,7 @@ fn publish_resolved_settings() -> anyhow::Result<()> {
                 },
             ),
         ),
+        upload_timeout: [TIME],
         index_locations: IndexLocations {
             indexes: [
                 Index {
@@ -4264,9 +4269,7 @@ fn preview_features() {
         @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: invalid value '' for '--preview-features <PREVIEW_FEATURES>': preview feature name cannot be empty
-
-    For more information, try '--help'.
+    error: Failed to parse environment variable `UV_PREVIEW_FEATURES` with invalid value ``: preview feature name cannot be empty
     "
     );
 }
@@ -5016,6 +5019,32 @@ fn offline_env_false_overrides_config() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A standalone script has no project dependency groups to configure.
+#[test]
+fn script_ignores_project_group_env() -> anyhow::Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    context
+        .temp_dir
+        .child("main.py")
+        .write_str(indoc::indoc! { r#"
+        # /// script
+        # requires-python = ">=3.11"
+        # dependencies = []
+        # ///
+    "# })?;
+    let mut command = add_shared_args(context.sync());
+    command.args(["--script", "main.py", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command.env(EnvVars::UV_NO_DEFAULT_GROUPS, "invalid")
+        )
+    );
+    Ok(())
+}
+
 /// `uv lock` shares resolver settings with `uv sync` but never installs packages.
 #[test]
 fn lock_ignores_compile_bytecode() {
@@ -5026,6 +5055,343 @@ fn lock_ignores_compile_bytecode() {
         .env(EnvVars::UV_COMPILE_BYTECODE, "invalid")
         .assert()
         .success();
+}
+
+/// An alias for the opposite flag also overrides the environment default.
+#[test]
+fn no_compile_overrides_invalid_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.sync());
+    command.args(["--no-compile", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command.env(EnvVars::UV_COMPILE_BYTECODE, "invalid")
+        )
+    );
+}
+
+#[test]
+fn package_selection_overrides_false_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.sync());
+    command.args(["--no-build-isolation-package", "numpy", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert!(baseline.starts_with("exit_code: 0 (success)"));
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command.env(EnvVars::UV_NO_BUILD_ISOLATION, "false")
+        )
+    );
+}
+
+#[test]
+fn compile_bytecode_env_false_overrides_config() -> anyhow::Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("compile-bytecode = true")?;
+
+    let mut command = add_shared_args(context.sync());
+    command.arg("--show-settings");
+    let configured = capture_uv_snapshot!(context.filters(), &mut command);
+    diff_uv_snapshot!(context.filters(), &configured, command.env(EnvVars::UV_COMPILE_BYTECODE, "false"), @"
+    ...
+                     constraints: {},
+                 },
+             },
+    -        compile_bytecode: true,
+    +        compile_bytecode: false,
+             reinstall: None,
+         },
+         output_format: Text,
+    ...
+    ");
+
+    Ok(())
+}
+
+/// Selecting the whole workspace requires project discovery even if `UV_NO_PROJECT` is set.
+#[test]
+fn check_all_packages_overrides_invalid_no_project_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.check());
+    command.args(["--all-packages", "--no-install-project", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert!(baseline.starts_with("exit_code: 0 (success)"));
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command.env(EnvVars::UV_NO_PROJECT, "invalid")
+        )
+    );
+}
+
+/// A space-separated `UV_ENV_FILE` can contain paths that are not valid UTF-8.
+#[cfg(unix)]
+#[test]
+fn tool_run_non_unicode_env_files() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let cli = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.tool_run())
+            .args(["--show-settings", "--env-file", ".file", "--env-file"])
+            .arg(OsStr::from_bytes(b".file-\xff"))
+            .arg("foo")
+    );
+    assert!(cli.starts_with("exit_code: 0 (success)"));
+    assert_eq!(
+        cli,
+        capture_uv_snapshot!(
+            context.filters(),
+            add_shared_args(context.tool_run())
+                .args(["--show-settings", "foo"])
+                .env(EnvVars::UV_ENV_FILE, OsStr::from_bytes(b".file .file-\xff"))
+        )
+    );
+}
+
+/// Global arguments specified on a subcommand override the environment at every level.
+#[test]
+fn project_overrides_empty_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.command());
+    command.args(["cache", "dir", "--project", ".", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(context.filters(), command.env(EnvVars::UV_PROJECT, ""))
+    );
+}
+
+/// The placement of a global option must not change whether its default is validated.
+#[test]
+fn python_preference_overrides_invalid_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings"])
+            .env(EnvVars::UV_PYTHON_PREFERENCE, "system")
+    );
+
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            add_shared_args(context.command())
+                .args([
+                    "--python-preference",
+                    "system",
+                    "cache",
+                    "dir",
+                    "--show-settings"
+                ])
+                .env(EnvVars::UV_PYTHON_PREFERENCE, "invalid")
+        )
+    );
+
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            add_shared_args(context.command())
+                .args([
+                    "cache",
+                    "dir",
+                    "--python-preference=system",
+                    "--show-settings"
+                ])
+                .env(EnvVars::UV_PYTHON_PREFERENCE, "invalid")
+        )
+    );
+
+    uv_snapshot!(context.filters(), context.command().args(["cache", "dir"]).env(EnvVars::UV_PYTHON_PREFERENCE, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_PYTHON_PREFERENCE` with invalid value `invalid`: expected one of: only-managed, managed, system, only-system
+    ");
+}
+
+#[test]
+fn no_binary_overrides_invalid_package_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.sync());
+    command.args(["--no-binary", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert!(baseline.starts_with("exit_code: 0 (success)"));
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command.env(EnvVars::UV_NO_BINARY_PACKAGE, "!")
+        )
+    );
+}
+
+#[test]
+fn http_timeout_overrides_invalid_fallbacks() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.command());
+    command
+        .args(["cache", "dir", "--show-settings"])
+        .env(EnvVars::UV_HTTP_TIMEOUT, "45");
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command
+                .env(EnvVars::UV_REQUEST_TIMEOUT, "invalid")
+                .env(EnvVars::HTTP_TIMEOUT, "invalid")
+        )
+    );
+}
+
+#[test]
+fn tool_run_no_env_file_overrides_invalid_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    context
+        .tool_run()
+        .args(["--no-env-file", "--show-settings", "foo"])
+        .env(EnvVars::UV_ENV_FILE, "")
+        .assert()
+        .success();
+}
+
+#[test]
+fn no_cache_overrides_invalid_cache_dir_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    context
+        .external_command(get_bin!())
+        .args(["--no-cache", "cache", "dir"])
+        .env(EnvVars::UV_CACHE_DIR, "")
+        .assert()
+        .success();
+}
+
+/// A global flag can appear at any level of a nested command.
+#[test]
+fn global_flags_override_invalid_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.command()).args([
+            "cache",
+            "dir",
+            "--offline",
+            "--preview",
+            "--show-settings"
+        ])
+    );
+
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            add_shared_args(context.command())
+                .args(["--offline", "cache", "dir", "--preview", "--show-settings"])
+                .env(EnvVars::UV_OFFLINE, "invalid")
+                .env(EnvVars::UV_PREVIEW, "invalid")
+        )
+    );
+
+    uv_snapshot!(context.filters(), context.command().args(["cache", "dir"]).env(EnvVars::UV_OFFLINE, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_OFFLINE` with invalid value `invalid`: expected a boolish value
+    ");
+}
+
+#[test]
+fn invalid_environment_variable_in_silent_mode() {
+    let context = uv_test::test_context_with_versions!(&[]);
+
+    uv_snapshot!(context.filters(), context.command()
+        .args(["-qq", "cache", "dir"])
+        .env(EnvVars::UV_OFFLINE, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_OFFLINE` with invalid value `invalid`: expected a boolish value
+    ");
+}
+
+#[test]
+fn system_certs_override_invalid_env() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.sync());
+    command.args(["--system-certs", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command
+                .env(EnvVars::UV_SYSTEM_CERTS, "invalid")
+                .env(EnvVars::UV_NATIVE_TLS, "invalid")
+        )
+    );
+
+    uv_snapshot!(context.filters(), context.sync().env(EnvVars::UV_SYSTEM_CERTS, "invalid"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse environment variable `UV_SYSTEM_CERTS` with invalid value `invalid`: expected a boolish value
+    ");
+}
+
+#[test]
+fn no_dev_overrides_both_environment_flags() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.sync());
+    command.args(["--no-dev", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command
+                .env(EnvVars::UV_DEV, "invalid")
+                .env(EnvVars::UV_NO_DEV, "invalid")
+        )
+    );
+}
+
+#[test]
+fn only_dev_overrides_both_environment_flags() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.sync());
+    command.args(["--only-dev", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command
+                .env(EnvVars::UV_DEV, "invalid")
+                .env(EnvVars::UV_NO_DEV, "invalid")
+        )
+    );
+}
+
+#[test]
+fn audit_only_dev_overrides_no_dev_environment_flag() {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut command = add_shared_args(context.audit());
+    command.args(["--only-dev", "--show-settings"]);
+    let baseline = capture_uv_snapshot!(context.filters(), &mut command);
+    assert_eq!(
+        baseline,
+        capture_uv_snapshot!(
+            context.filters(),
+            command.env(EnvVars::UV_NO_DEV, "invalid")
+        )
+    );
 }
 
 #[test]
@@ -5044,7 +5410,7 @@ fn system_certs_cli_aliases_override_env() {
     diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.version())
         .arg("--show-settings")
         .arg("--no-native-tls")
-        .env(EnvVars::UV_SYSTEM_CERTS, "1"), @"
+        .env(EnvVars::UV_SYSTEM_CERTS, "invalid"), @"
     ...
              malware_check_url: None,
          },
