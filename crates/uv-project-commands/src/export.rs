@@ -241,7 +241,7 @@ pub async fn export(
                 if frozen.is_none() {
                     for name in &package {
                         if !project.workspace().packages().contains_key(name) {
-                            return Err(anyhow::anyhow!("Package `{name}` not found in workspace"));
+                            return Err(project.workspace().unknown_package(name).into());
                         }
                     }
                 }
@@ -386,7 +386,9 @@ pub async fn export(
                     workspace,
                     project_name,
                 } => {
-                    workspace.validate_packages(&entry.package)?;
+                    workspace.validate_packages_with_hint(&entry.package, |name| {
+                        format!(r#"Did you mean `"{name}"` in the `package` list?"#)
+                    })?;
                     resolve_lockfile_groups(
                         &groups,
                         workspace,

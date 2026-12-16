@@ -12476,6 +12476,22 @@ fn export_batch_missing_package() -> Result<()> {
     error: Package `missing` not found in workspace
     ");
 
+    // In a frozen batch export the package comes from the batch file, not `--package`.
+    fs_err::remove_file(context.temp_dir.join("pyproject.toml"))?;
+    manifest.write_str(indoc! {r#"
+        [[export]]
+        output-file = "requirements.txt"
+        package = ["projects"]
+    "#})?;
+    uv_snapshot!(context.filters(), context.export()
+        .args(["--frozen", "--batch", "batch.toml", "--preview-features", "batch-export,frozen-lockfile"]), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Package `projects` not found in lockfile workspace
+
+    hint: Did you mean `"project"` in the `package` list?
+    "#);
+
     Ok(())
 }
 

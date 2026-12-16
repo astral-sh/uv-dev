@@ -2238,6 +2238,8 @@ fn version_get_fallback_missing_strict() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: No `pyproject.toml` found in current directory or any parent directory
+
+    hint: To create a project, run `uv init`.
     ");
 
     Ok(())
@@ -2443,6 +2445,14 @@ fn version_get_workspace() -> Result<()> {
         .arg("workspace-member")
         .assert()
         .success();
+
+    uv_snapshot!(context.filters(), context.version().args(["--package", "workspace-members"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: The workspace does not have a member workspace-members: [TEMP_DIR]/
+
+    hint: Did you mean `--package workspace-member`?
+    ");
 
     uv_snapshot!(context.filters(), context.version().arg("--project").arg(context.temp_dir.as_ref()), @"
     exit_code: 0 (success)

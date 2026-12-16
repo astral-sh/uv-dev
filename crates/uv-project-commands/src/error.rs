@@ -77,6 +77,7 @@ impl Hinted for ProjectError {
             Self::PyprojectTomlExists { hint, .. } => hint.map_or_else(Hints::none, Hints::from),
             Self::Lock(error) => error.hints(),
             Self::Environment(error) => error.hints(),
+            Self::Workspace(error) => error.hints(),
             Self::MissingProjectVersion(_) => Hints::from(format!(
                 "If you meant to view uv's version, use `{}` instead",
                 "uv self version".green()
@@ -85,7 +86,6 @@ impl Hinted for ProjectError {
             | Self::PyprojectTomlUpdate
             | Self::Pep723ScriptTomlParse(_)
             | Self::PyprojectMut(_)
-            | Self::Workspace(_)
             | Self::Fmt(_)
             | Self::Io(_)
             | Self::Anyhow(_) => Hints::none(),

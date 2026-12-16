@@ -129,7 +129,7 @@ pub async fn sync(
                 if frozen.is_none() {
                     for name in &package {
                         if !project.workspace().packages().contains_key(name) {
-                            return Err(anyhow::anyhow!("Package `{name}` not found in workspace"));
+                            return Err(project.workspace().unknown_package(name).into());
                         }
                     }
                 }
