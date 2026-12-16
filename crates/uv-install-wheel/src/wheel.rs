@@ -451,8 +451,16 @@ impl<'script> PreparedEntryPoints<'script> {
     /// Entry points have already been written when the data directories are moved.
     /// Compare the actual files so the target volume determines which names are aliases.
     fn owns_file(&self, path: &Path) -> Result<bool, Error> {
-        if self.scripts.is_empty() || !path.try_exists()? {
+        if self.scripts.is_empty() {
             return Ok(false);
+        }
+        // Renaming a payload replaces a symlink at the destination, even when the
+        // link points to a launcher. Only follow symlinks in the parent directory.
+        match fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => return Ok(false),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(err) => return Err(err.into()),
         }
         Ok(self
             .scripts
@@ -570,19 +578,13 @@ pub(crate) enum LibKind {
     Plat,
 }
 
-/// A skipped payload disappears with the data directory. Match the same alternate
-/// spellings (such as a leading `./`) accepted by validation of the wheel's `RECORD`.
-fn discard_record_entry(record: &mut Vec<RecordEntry>, source: &Path) {
-    record.retain(|entry| normalize_path(Path::new(&entry.path)).as_ref() != source);
-}
-
 /// Moves the files and folders in src to dest, updating the RECORD in the process
 fn move_folder_recorded(
     src_dir: &Path,
     dest_dir: &Path,
     entrypoints: &PreparedEntryPoints<'_>,
     site_packages: &Path,
-    record: &mut Vec<RecordEntry>,
+    record: &mut [RecordEntry],
 ) -> Result<(), Error> {
     let mut rename_or_copy = RenameOrCopy::default();
     fs::create_dir_all(dest_dir)?;
@@ -605,7 +607,6 @@ fn move_folder_recorded(
         } else {
             validate_data_script_destination(&target, &entrypoints.scripts_root)?;
             if entrypoints.owns_file(&target)? {
-                discard_record_entry(record, relative_to_site_packages);
                 continue;
             }
             rename_or_copy.rename_or_copy(src, &target)?;
@@ -889,8 +890,6 @@ pub(crate) fn install_data(
                     let file = file?;
 
                     if entrypoints.skips_script(&file.file_name())? {
-                        let relative = relative_to(file.path(), site_packages)?;
-                        discard_record_entry(record, &relative);
                         continue;
                     }
 
@@ -952,6 +951,12 @@ pub(crate) fn install_data(
             }
         }
     }
+    // Moved files have their final paths in `RECORD`. Any rows still under `.data`
+    // refer to skipped files, even if the filesystem normalized their names.
+    let relative = data_dir
+        .strip_prefix(site_packages)
+        .map_err(io::Error::other)?;
+    record.retain(|entry| !normalize_path(Path::new(&entry.path)).starts_with(relative));
     Ok(())
 }
 
