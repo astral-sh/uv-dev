@@ -21,6 +21,7 @@ use std::{ffi::OsString, os::windows::ffi::OsStringExt};
 
 #[cfg(feature = "test-python-patch")]
 use uv_test::LATEST_PYTHON_3_12;
+use uv_test::packse::WheelBuilder;
 use uv_test::{assert_link_target, site_packages_path, uv_snapshot};
 
 #[test]
@@ -1368,6 +1369,45 @@ fn seed() {
     let site_packages = site_packages_path(context.venv.path(), "python3.12");
     assert!(!site_packages.join("_virtualenv.py").exists());
     assert!(!site_packages.join("_virtualenv.pth").exists());
+}
+
+#[test]
+fn seed_rejects_colliding_entrypoints_before_uninstall() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+    let args = [
+        "--python",
+        "3.12",
+        "--seed",
+        "--no-index",
+        "--find-links",
+        ".",
+    ];
+    let (original, wheel) = WheelBuilder::new(&"pip".parse()?, &"24.0".parse()?)
+        .entry_points(&["pip".to_string()])
+        .build();
+    context.temp_dir.child(original).write_binary(&wheel)?;
+    context.venv().args(args).assert().success();
+
+    let (replacement, wheel) = WheelBuilder::new(&"pip".parse()?, &"25.0".parse()?)
+        .entry_points(&["runner".to_string(), "nested/../runner".to_string()])
+        .build();
+    context.temp_dir.child(replacement).write_binary(&wheel)?;
+
+    uv_snapshot!(context.filters(), context.venv().args(args).arg("--allow-existing"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Creating virtual environment with seed packages at: .venv
+    error: Failed to install seed packages into virtual environment
+      cause: Failed to install build dependencies
+      cause: Failed to install: pip-25.0-py3-none-any.whl (pip==25.0)
+      cause: The wheel is invalid: Wheel entry points `nested/../runner` and `runner` install to the same destination
+    ");
+
+    let site_packages = site_packages_path(context.venv.path(), "python3.12");
+    assert!(site_packages.join("pip-24.0.dist-info/RECORD").is_file());
+    assert!(site_packages.join("pip/__init__.py").is_file());
+    Ok(())
 }
 
 #[test]

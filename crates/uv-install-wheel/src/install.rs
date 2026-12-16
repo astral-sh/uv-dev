@@ -42,6 +42,21 @@ fn wheel_destination<'layout>(
     Ok((dist_info_prefix, site_packages))
 }
 
+/// Check the script destinations before an upgrade can remove the working launchers.
+pub fn check_wheel_destinations(layout: &Layout, wheel: &Path) -> Result<(), Error> {
+    let dist_info_prefix = find_dist_info(wheel)?;
+    let (console_scripts, gui_scripts) =
+        parse_scripts(wheel, &dist_info_prefix, layout.python_version.1)?;
+    ValidatedWheel::new(
+        layout,
+        wheel,
+        &dist_info_prefix,
+        &console_scripts,
+        &gui_scripts,
+    )?;
+    Ok(())
+}
+
 /// Install the given wheel to the given venv
 ///
 /// The caller must ensure that the wheel is compatible to the environment.
@@ -82,13 +97,23 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
         }
     }
 
+    let (console_scripts, gui_scripts) =
+        parse_scripts(wheel, &dist_info_prefix, layout.python_version.1)?;
+
     // We're going step by step though
     // https://packaging.python.org/en/latest/specifications/binary-distribution-format/#installing-a-wheel-distribution-1-0-py32-none-any-whl
     // > 1.a Parse distribution-1.0.dist-info/WHEEL.
     // > 1.b Check that installer is compatible with Wheel-Version. Warn if minor version is greater, abort if major version is greater.
     // > 1.c If Root-Is-Purelib == ‘true’, unpack archive into purelib (site-packages).
     // > 1.d Else unpack archive into platlib (site-packages).
-    let validated_wheel = ValidatedWheel::new(layout, wheel, &dist_info_prefix)?;
+    let validated_wheel = ValidatedWheel::new(
+        layout,
+        wheel,
+        &dist_info_prefix,
+        &console_scripts,
+        &gui_scripts,
+    )?;
+    validated_wheel.entrypoints.check_parents()?;
     trace!(?name, "Extracting wheel files");
     link_wheel_files(link_mode, site_packages, &validated_wheel, state, filename)?;
     trace!(?name, "Extracted wheel files");
@@ -97,10 +122,8 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
     let mut record_file = File::open(wheel.join(format!("{dist_info_prefix}.dist-info/RECORD")))?;
     let mut record = read_record(&mut record_file)?;
 
-    let (console_scripts, gui_scripts) =
-        parse_scripts(wheel, &dist_info_prefix, layout.python_version.1)?;
-
-    if console_scripts.is_empty() && gui_scripts.is_empty() {
+    let mut entrypoints = validated_wheel.entrypoints;
+    if entrypoints.is_empty() {
         trace!(?name, "No entrypoints");
     } else {
         trace!(?name, "Writing entrypoints");
@@ -110,17 +133,8 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
             layout,
             relocatable,
             site_packages,
-            &console_scripts,
+            &entrypoints,
             &mut record,
-            false,
-        )?;
-        write_script_entrypoints(
-            layout,
-            relocatable,
-            site_packages,
-            &gui_scripts,
-            &mut record,
-            true,
         )?;
     }
 
@@ -134,8 +148,7 @@ pub fn install_wheel<Cache: serde::Serialize, Build: serde::Serialize>(
             site_packages,
             &data_dir,
             &name,
-            &console_scripts,
-            &gui_scripts,
+            &mut entrypoints,
             &mut record,
         )?;
         // 2.c If applicable, update scripts starting with #!python to point to the correct interpreter.

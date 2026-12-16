@@ -733,12 +733,15 @@ async fn execute_plan(
         wheels
     };
 
+    let mut installs = wheels.into_iter().chain(cached).collect::<Vec<_>>();
+
     // Remove any upgraded or extraneous installations.
     let uninstalls = extraneous.into_iter().chain(reinstalls).collect::<Vec<_>>();
     if !uninstalls.is_empty() {
-        let start = std::time::Instant::now();
-
         let layout = venv.interpreter().layout();
+        uv_installer::Installer::check_wheel_destinations(&layout, &installs)?;
+
+        let start = std::time::Instant::now();
         for dist_info in &uninstalls {
             match uv_installer::uninstall(dist_info, &layout).await {
                 Ok(summary) => {
@@ -775,7 +778,6 @@ async fn execute_plan(
     }
 
     // Install the resolved distributions.
-    let mut installs = wheels.into_iter().chain(cached).collect::<Vec<_>>();
     if !installs.is_empty() {
         let start = std::time::Instant::now();
         installs = uv_installer::Installer::new(venv, preview)
