@@ -399,7 +399,8 @@ pub async fn pip_sync(
             pylock_groups.with_defaults(DefaultGroups::from_groups(lock.default_groups.clone()));
         let groups = groups
             .group_names(lock.dependency_groups.iter())
-            // PEP 751 allows synthetic default groups that aren't publicly selectable.
+            // PEP 751 allows synthetic defaults outside `dependency-groups`. Check
+            // `default-groups` too so we include any that are enabled.
             .chain(
                 lock.default_groups
                     .iter()
