@@ -682,6 +682,67 @@ fn reject_wheel_data_destination_shared_by_target_and_headers() -> Result<()> {
     Ok(())
 }
 
+/// Headers install under `include/<package>`, so the wheel needs the link above that directory.
+#[cfg(unix)]
+#[test]
+fn reject_wheel_data_destination_replacing_include_link() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_filtered_python_names();
+    let target = context.temp_dir.child("target");
+    target.child("real").create_dir_all()?;
+    symlink("real", target.join("include"))?;
+    let (filename, wheel) = WheelBuilder::new(&"demo".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("include", "root"),
+            ("demo-1.0.0.data/headers/file.h", "header"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename).arg("--target").arg(target.path()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: .venv/bin/[PYTHON]
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: demo-1.0.0-py3-none-any.whl (demo==1.0.0 (from file://[TEMP_DIR]/demo-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel file `demo-1.0.0.data/headers/file.h` requires the destination of `include` to be a directory
+    ");
+    assert!(target.join("include").is_symlink());
+    assert!(!target.join("demo").try_exists()?);
+    Ok(())
+}
+
+/// Replacing an intermediate symlink also breaks the route to the scripts directory.
+#[cfg(unix)]
+#[test]
+fn reject_wheel_data_destination_replacing_intermediate_link() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_filtered_python_names();
+    let target = context.temp_dir.child("target");
+    target.child("real").create_dir_all()?;
+    symlink("real", target.join("middle"))?;
+    symlink("middle", target.join("bin"))?;
+    let (filename, wheel) = WheelBuilder::new(&"demo".parse()?, &"1.0.0".parse()?)
+        .files(&[
+            ("middle", "root"),
+            ("demo-1.0.0.data/scripts/runner", "payload"),
+        ])
+        .build();
+    fs::write(context.temp_dir.join(&filename), wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&filename).arg("--target").arg(target.path()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: .venv/bin/[PYTHON]
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    error: Failed to install: demo-1.0.0-py3-none-any.whl (demo==1.0.0 (from file://[TEMP_DIR]/demo-1.0.0-py3-none-any.whl))
+      cause: The wheel is invalid: Wheel file `demo-1.0.0.data/scripts/runner` requires the destination of `middle` to be a directory
+    ");
+    assert!(target.join("middle").is_symlink());
+    assert!(!target.join("demo").try_exists()?);
+    Ok(())
+}
+
 /// With a fresh relative target, the scripts directory does not yet exist.
 #[test]
 fn reject_wheel_data_destination_shared_by_target_and_scripts() -> Result<()> {

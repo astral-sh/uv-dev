@@ -25,9 +25,9 @@ enum Destination {
 }
 
 impl Destinations {
-    /// Resolve symlinks below the scheme root, even if the last directories do
-    /// not exist yet. Files that share a parent reuse the same resolution.
-    fn resolve_directory(&mut self, parent: &Path) -> io::Result<PathBuf> {
+    /// Resolve directory symlinks, including those above the scheme root.
+    /// Files that share a parent reuse the same resolution.
+    fn resolve_directory(&mut self, parent: &Path, source: &Path) -> Result<PathBuf, Error> {
         if let Some(resolved) = self.parents.get(parent) {
             return Ok(resolved.clone());
         }
@@ -53,12 +53,26 @@ impl Destinations {
                     missing.push(ancestor.file_name().ok_or(err)?.to_owned());
                     ancestor.pop();
                 }
-                Err(err) => return Err(err),
+                Err(err) => return Err(err.into()),
             }
         };
         resolved.extend(missing.into_iter().rev());
         let resolved = self.key(&resolved)?;
         self.parents.insert(parent.to_path_buf(), resolved.clone());
+
+        // Canonicalization hides the links that must remain in place to reach this
+        // directory. Resolving the closest link's parent and target covers earlier
+        // links in the path and intermediate links in a chain.
+        if resolved != parent
+            && let Some(link) = parent.ancestors().find(|path| path.is_symlink())
+            && let Some((base, name)) = link.parent().zip(link.file_name())
+        {
+            let base = self.resolve_directory(base, source)?;
+            let entry = self.key(&base.join(name))?;
+            self.require_directory(&entry, source)?;
+            let target = self.resolve_directory(&base.join(fs::read_link(link)?), source)?;
+            self.require_directory(&target, source)?;
+        }
         Ok(resolved)
     }
 
@@ -72,7 +86,7 @@ impl Destinations {
             // The filesystem root can only be a directory.
             return Ok(());
         };
-        let parent = self.resolve_directory(parent)?;
+        let parent = self.resolve_directory(parent, source)?;
         let name = self
             .names
             .entry(parent.clone())
@@ -82,7 +96,7 @@ impl Destinations {
         if directory {
             // A directory symlink requires both the link and its target to remain
             // usable as directories, even if the wheel adds no files beneath it.
-            let resolved = self.resolve_directory(destination)?;
+            let resolved = self.resolve_directory(destination, source)?;
             if resolved != path {
                 self.require_directory(&resolved, source)?;
             }
