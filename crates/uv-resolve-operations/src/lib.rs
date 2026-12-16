@@ -17,6 +17,7 @@ use uv_distribution_types::{
     Diagnostic, NameRequirementSpecification, Requirement, RequirementScope, RequirementSource,
     ResolutionDiagnostic, ResolutionRecorder, UnresolvedRequirementSpecification,
 };
+use uv_errors::Hinted;
 use uv_installer::SitePackages;
 use uv_normalize::PackageName;
 use uv_pep508::{MarkerEnvironment, RequirementOrigin};
@@ -358,16 +359,10 @@ pub fn diagnose_resolution(
     printer: Printer,
 ) -> Result<(), Error> {
     for diagnostic in diagnostics {
-        let hints = match diagnostic {
-            ResolutionDiagnostic::MissingLowerBound { .. } => uv_errors::Hints::from(
-                "Consider setting a lower bound with a constraint when using `--resolution lowest` to avoid using outdated versions",
-            ),
-            _ => uv_errors::Hints::none(),
-        };
         uv_warnings::write_warning(
             printer.stderr(),
             format_args!("{}", diagnostic.message().bold()),
-            &hints,
+            &diagnostic.hints(),
         )?;
     }
     Ok(())

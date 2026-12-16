@@ -136,6 +136,19 @@ pub enum ResolutionDiagnostic {
     },
 }
 
+impl uv_errors::Hinted for ResolutionDiagnostic {
+    fn hints(&self) -> uv_errors::Hints<'_> {
+        match self {
+            Self::MissingLowerBound { .. } => uv_errors::Hints::from(
+                "Consider setting a lower bound with a constraint when using `--resolution lowest` to avoid using outdated versions",
+            ),
+            Self::MissingExtra { .. } | Self::MissingGroup { .. } | Self::YankedVersion { .. } => {
+                uv_errors::Hints::none()
+            }
+        }
+    }
+}
+
 impl Diagnostic for ResolutionDiagnostic {
     /// Convert the diagnostic into a user-facing message.
     fn message(&self) -> String {
