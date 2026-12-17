@@ -107,8 +107,7 @@ impl uv_errors::Hinted for Error {
     }
 }
 
-/// Dispatcher between writing to a directory, writing to a zip, writing to a `.tar.gz` and
-/// listing files.
+/// Write a wheel or source distribution, or list the files it would contain.
 ///
 /// All paths are string types instead of path types since wheels are portable between platforms.
 ///

@@ -235,7 +235,7 @@ fn write_wheel(
 
     debug!("Adding metadata files to wheel");
     let dist_info_dir = write_dist_info(
-        &mut wheel_writer,
+        DistInfoTarget::Wheel(&mut wheel_writer),
         pyproject_toml,
         filename,
         &metadata,
@@ -309,7 +309,7 @@ pub fn build_editable(
     debug!("Adding metadata files to: {}", wheel_path.user_display());
     let metadata = pyproject_toml.to_metadata(source_tree)?;
     let dist_info_dir = write_dist_info(
-        &mut wheel_writer,
+        DistInfoTarget::Wheel(&mut wheel_writer),
         &pyproject_toml,
         &filename,
         &metadata,
@@ -425,18 +425,17 @@ pub fn metadata(
         "Writing metadata files to `{}`",
         metadata_directory.user_display()
     );
-    let mut wheel_writer = FilesystemWriter::new(metadata_directory);
     let metadata = pyproject_toml.to_metadata(source_tree)?;
-    let dist_info_dir = write_dist_info(
-        &mut wheel_writer,
+    write_dist_info(
+        DistInfoTarget::Directory {
+            root: metadata_directory,
+            record: Vec::new(),
+        },
         &pyproject_toml,
         &filename,
         &metadata,
         uv_version,
-    )?;
-    wheel_writer.close(&dist_info_dir)?;
-
-    Ok(dist_info_dir)
+    )
 }
 
 /// An entry in the `RECORD` file.
@@ -451,6 +450,16 @@ struct RecordEntry {
     hash: String,
     /// The size of the file in bytes.
     size: u64,
+}
+
+impl RecordEntry {
+    fn from_bytes(path: &str, bytes: &[u8]) -> Self {
+        Self {
+            path: path.to_string(),
+            hash: base64.encode(Sha256::digest(bytes)),
+            size: bytes.len() as u64,
+        }
+    }
 }
 
 /// Read the input file and write it both to the hasher and the target file.
@@ -650,11 +659,31 @@ fn wheel_subdir_from_globs(
     Ok(())
 }
 
-/// Add `METADATA` and `entry_points.txt` to the dist-info directory.
-///
-/// Returns the name of the dist-info directory.
+enum DistInfoTarget<'a> {
+    Wheel(&'a mut dyn DirectoryWriter),
+    Directory {
+        root: &'a Path,
+        record: Vec<RecordEntry>,
+    },
+}
+
+impl DistInfoTarget<'_> {
+    fn write_bytes(&mut self, path: &str, bytes: &[u8]) -> Result<(), Error> {
+        match self {
+            Self::Wheel(writer) => writer.write_bytes(path, bytes),
+            Self::Directory { root, record } => {
+                trace!("Adding `{path}`");
+                fs_err::write(root.join(path), bytes)?;
+                record.push(RecordEntry::from_bytes(path, bytes));
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Write the dist-info files and return the directory name.
 fn write_dist_info(
-    writer: &mut dyn DirectoryWriter,
+    mut writer: DistInfoTarget<'_>,
     pyproject_toml: &PyProjectToml,
     filename: &WheelFilename,
     metadata: &Metadata23,
@@ -666,7 +695,10 @@ fn write_dist_info(
         pyproject_toml.version()
     );
 
-    writer.write_directory(&dist_info_dir)?;
+    match &mut writer {
+        DistInfoTarget::Wheel(writer) => writer.write_directory(&dist_info_dir)?,
+        DistInfoTarget::Directory { root, .. } => fs_err::create_dir(root.join(&dist_info_dir))?,
+    }
 
     // Add `WHEEL` and `WHEEL.json`.
     let wheel_info = WheelInfo::new(filename, uv_version);
@@ -701,7 +733,12 @@ fn write_dist_info(
         )?;
     }
 
-    // `RECORD` is added on closing.
+    // The wheel writer adds `RECORD` on close so it can include files outside `.dist-info`.
+    if let DistInfoTarget::Directory { root, record } = writer {
+        trace!("Adding `{dist_info_dir}/RECORD`");
+        let mut writer = File::create(root.join(&dist_info_dir).join("RECORD"))?;
+        write_record(&mut writer, &dist_info_dir, record)?;
+    }
 
     Ok(dist_info_dir)
 }
@@ -891,13 +928,7 @@ impl<W: AsyncWrite + AsyncSeek + Unpin> DirectoryWriter for ZipDirectoryWriter<W
         let entry = Self::entry(path, self.compression, Self::REGULAR_FILE_MODE);
         block_on(self.writer.write_entry_whole(entry, bytes))?;
 
-        let hash = base64.encode(Sha256::new().chain_update(bytes).finalize());
-        self.record.push(RecordEntry {
-            path: path.to_string(),
-            hash,
-            size: bytes.len() as u64,
-        });
-
+        self.record.push(RecordEntry::from_bytes(path, bytes));
         Ok(())
     }
 
@@ -924,12 +955,7 @@ impl<W: AsyncWrite + AsyncSeek + Unpin> DirectoryWriter for ZipDirectoryWriter<W
             let entry = Self::entry(path, self.compression, mode);
             block_on(self.writer.write_entry_whole(entry, &bytes))?;
 
-            let hash = base64.encode(Sha256::new().chain_update(&bytes).finalize());
-            self.record.push(RecordEntry {
-                path: path.to_string(),
-                hash,
-                size: bytes.len() as u64,
-            });
+            self.record.push(RecordEntry::from_bytes(path, &bytes));
         } else {
             let mut reader = BufReader::new(File::open(file)?);
             let mut writer = self.new_writer(path, executable_bit)?;
@@ -964,69 +990,6 @@ impl<W: AsyncWrite + AsyncSeek + Unpin> DirectoryWriter for ZipDirectoryWriter<W
 
         trace!("Adding central directory");
         block_on(self.writer.close())?;
-        Ok(())
-    }
-}
-
-struct FilesystemWriter {
-    /// The virtualenv or metadata directory that add file paths are relative to.
-    root: PathBuf,
-    /// The entries in the `RECORD` file.
-    record: Vec<RecordEntry>,
-}
-
-impl FilesystemWriter {
-    fn new(root: &Path) -> Self {
-        Self {
-            root: root.to_owned(),
-            record: Vec::new(),
-        }
-    }
-
-    /// Add a file with the given name and return a writer for it.
-    fn new_writer<'slf>(&'slf mut self, path: &str) -> Result<Box<dyn Write + 'slf>, Error> {
-        trace!("Adding `{}`", path);
-        Ok(Box::new(File::create(self.root.join(path))?))
-    }
-}
-
-/// File system writer.
-impl DirectoryWriter for FilesystemWriter {
-    fn write_bytes(&mut self, path: &str, bytes: &[u8]) -> Result<(), Error> {
-        trace!("Adding `{}`", path);
-        let hash = base64.encode(Sha256::new().chain_update(bytes).finalize());
-        self.record.push(RecordEntry {
-            path: path.to_string(),
-            hash,
-            size: bytes.len() as u64,
-        });
-
-        Ok(fs_err::write(self.root.join(path), bytes)?)
-    }
-    fn write_file(&mut self, path: &str, file: &Path) -> Result<(), Error> {
-        trace!("Adding `{}` from `{}`", path, file.user_display());
-        let mut reader = BufReader::new(File::open(file)?);
-        let mut writer = self.new_writer(path)?;
-        let record = write_hashed(path, &mut reader, &mut writer)?;
-        drop(writer);
-        self.record.push(record);
-        Ok(())
-    }
-
-    fn write_directory(&mut self, directory: &str) -> Result<(), Error> {
-        trace!("Adding directory `{}`", directory);
-        Ok(fs_err::create_dir(self.root.join(directory))?)
-    }
-
-    /// Write the `RECORD` file.
-    fn close(mut self, dist_info_dir: &str) -> Result<(), Error> {
-        let record = mem::take(&mut self.record);
-        write_record(
-            &mut self.new_writer(&format!("{dist_info_dir}/RECORD"))?,
-            dist_info_dir,
-            record,
-        )?;
-
         Ok(())
     }
 }
