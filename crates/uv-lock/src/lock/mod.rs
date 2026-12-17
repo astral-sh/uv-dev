@@ -6153,7 +6153,9 @@ impl Lock {
             first_party,
         )?;
         let locked_hashes = match (&package.id.source, &dist) {
-            (Source::Direct(..) | Source::Path(_), Dist::Source(_)) if !hashes.is_empty() => {
+            (Source::Direct(..) | Source::Path(_), Dist::Built(_) | Dist::Source(_))
+                if !hashes.is_empty() =>
+            {
                 Some(ExpectedHashes::all(hashes.as_slice()))
             }
             (Source::Registry(_), Dist::Source(_)) if !hashes.is_empty() => {
@@ -6179,6 +6181,7 @@ impl Lock {
             ArchiveHashOptions {
                 output: hasher.output(),
                 expected,
+                verify_direct_wheel: matches!(&dist, Dist::Built(_)),
             }
         } else {
             hasher.hash_options_for_metadata(&dist)

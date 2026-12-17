@@ -221,6 +221,7 @@ impl<'a, Context: BuildContext> SourceTreeResolver<'a, Context> {
         let hashes = ArchiveHashOptions {
             output,
             expected: ExpectedHashes::none(),
+            verify_direct_wheel: false,
         };
 
         // Fetch the metadata for the distribution.

@@ -2581,7 +2581,7 @@ fn lock_wheel_file_url_hash() -> Result<()> {
     Ok(())
 }
 
-/// Relocking retains a local wheel's hash for installation unless explicitly upgraded.
+/// A code-only wheel replacement requires an explicit upgrade even when the dependencies match.
 #[cfg(feature = "test-universal")]
 #[test]
 fn lock_wheel_path_relock_hash_mismatch() -> Result<()> {
@@ -2620,22 +2620,34 @@ fn lock_wheel_path_relock_hash_mismatch() -> Result<()> {
 
     archive.write_binary(&replacement)?;
 
-    // A rebuild with unchanged metadata passes `--check` even though sync rejects the wheel
-    // because its hash changed (astral-sh/uv#24024).
     uv_snapshot!(context.filters(), context.lock().arg("--check").arg("--no-cache"), @"
-    exit_code: 0 (success)
+    exit_code: 2 (failure)
     ----- stderr -----
-    Resolved 2 packages in [TIME]
+    error: Failed to generate package metadata for `demo-pkg==1.0.0 @ path+demo_pkg-1.0.0-py3-none-any.whl`
+      cause: Hash mismatch for `demo-pkg @ file://[TEMP_DIR]/demo_pkg-1.0.0-py3-none-any.whl`
+
+             Expected:
+               sha256:[TRUSTED_HASH]
+
+             Computed:
+               sha256:[REPLACEMENT_HASH]
     ");
     assert_eq!(context.read("uv.lock"), locked);
 
+    // Changing the Python requirement forces fresh resolution with the locked digest.
     pyproject.write_str(&context.read("pyproject.toml").replace(">=3.12", ">=3.12.1"))?;
     uv_snapshot!(context.filters(), context.lock().arg("--no-cache"), @"
-    exit_code: 0 (success)
+    exit_code: 1 (failure)
     ----- stderr -----
-    Resolved 2 packages in [TIME]
+    error: Failed to read `demo-pkg @ file://[TEMP_DIR]/demo_pkg-1.0.0-py3-none-any.whl`
+      cause: Hash mismatch for `demo-pkg @ file://[TEMP_DIR]/demo_pkg-1.0.0-py3-none-any.whl`
+
+             Expected:
+               sha256:[TRUSTED_HASH]
+
+             Computed:
+               sha256:[REPLACEMENT_HASH]
     ");
-    let locked = locked.replace(">=3.12", ">=3.12.1");
     assert_eq!(context.read("uv.lock"), locked);
 
     uv_snapshot!(context.filters(), context.sync().arg("--frozen").arg("--no-cache"), @"
@@ -2664,7 +2676,9 @@ fn lock_wheel_path_relock_hash_mismatch() -> Result<()> {
     ");
     assert_eq!(
         context.read("uv.lock"),
-        locked.replace(&trusted_digest, &replacement_digest)
+        locked
+            .replace(">=3.12", ">=3.12.1")
+            .replace(&trusted_digest, &replacement_digest)
     );
     Ok(())
 }
@@ -2714,12 +2728,25 @@ async fn lock_wheel_url_relock_hash_mismatch() -> Result<()> {
         demo-pkg = {{ url = "{}" }}
     "#, server.file_url(&filename)})?;
     context.lock().arg("--no-cache").assert().success();
+    let locked = context.read("uv.lock");
 
     server.serve(&filename, &rebuilt, None).await;
 
-    // Relocking records the rebuilt wheel's dependencies with the original wheel's hash,
-    // so the new lockfile cannot be installed (astral-sh/uv#24024).
     uv_snapshot!(context.filters(), context.lock().arg("--no-cache"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to generate package metadata for `demo-pkg==1.0.0 @ direct+http://[LOCALHOST]/demo_pkg-1.0.0-py3-none-any.whl`
+      cause: Hash mismatch for `demo-pkg @ http://[LOCALHOST]/demo_pkg-1.0.0-py3-none-any.whl`
+
+             Expected:
+               sha256:[ORIGINAL_HASH]
+
+             Computed:
+               sha256:[REBUILT_HASH]
+    ");
+    assert_eq!(context.read("uv.lock"), locked);
+
+    uv_snapshot!(context.filters(), context.lock().args(["--upgrade-package", "demo-pkg", "--no-cache"]), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 3 packages in [TIME]
@@ -2744,7 +2771,7 @@ async fn lock_wheel_url_relock_hash_mismatch() -> Result<()> {
             { name = "leaf" },
         ]
         wheels = [
-            { url = "http://[LOCALHOST]/demo_pkg-1.0.0-py3-none-any.whl", hash = "sha256:[ORIGINAL_HASH]" },
+            { url = "http://[LOCALHOST]/demo_pkg-1.0.0-py3-none-any.whl", hash = "sha256:[REBUILT_HASH]" },
         ]
 
         [package.metadata]
@@ -2771,20 +2798,14 @@ async fn lock_wheel_url_relock_hash_mismatch() -> Result<()> {
         "#);
     });
 
-    uv_snapshot!(context.filters(), context.sync().arg("--no-cache"), @"
-    exit_code: 1 (failure)
+    uv_snapshot!(context.filters(), context.sync().args(["--locked", "--no-cache"]), @"
+    exit_code: 0 (success)
     ----- stderr -----
     Resolved 3 packages in [TIME]
-    error: Failed to download `demo-pkg @ http://[LOCALHOST]/demo_pkg-1.0.0-py3-none-any.whl`
-      cause: Hash mismatch for `demo-pkg @ http://[LOCALHOST]/demo_pkg-1.0.0-py3-none-any.whl`
-
-             Expected:
-               sha256:[ORIGINAL_HASH]
-
-             Computed:
-               sha256:[REBUILT_HASH]
-
-    hint: `demo-pkg` (v1.0.0) was included because `project` (v0.1.0) depends on `demo-pkg`
+    Prepared 1 package in [TIME]
+    Installed 2 packages in [TIME]
+     + demo-pkg==1.0.0 (from http://[LOCALHOST]/demo_pkg-1.0.0-py3-none-any.whl)
+     + leaf==2.0.0
     ");
     Ok(())
 }

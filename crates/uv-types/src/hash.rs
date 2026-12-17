@@ -25,6 +25,7 @@ use uv_redacted::SafeUrl;
 pub struct HashStrategy {
     output: HashOutput,
     verification: HashVerification,
+    locked_hashes: Option<Arc<FxHashMap<VersionId, Vec<HashDigest>>>>,
 }
 
 /// The trusted hashes to enforce when retrieving distributions.
@@ -63,6 +64,19 @@ impl HashStrategy {
     pub fn with_verification(mut self, verification: HashVerification) -> Self {
         self.verification = verification;
         self
+    }
+
+    /// Check locked direct wheels before using their metadata. Track the original hashes separately
+    /// because resolution can add hashes declared on other requirement URLs.
+    #[must_use]
+    pub fn with_lockfile_verification(mut self, locked: &Self) -> Self {
+        self.locked_hashes = match &locked.verification {
+            HashVerification::IfPresent(hashes) | HashVerification::Required(hashes) => {
+                Some(Arc::clone(hashes))
+            }
+            HashVerification::Unspecified => None,
+        };
+        self.with_verification(locked.verification.clone())
     }
 
     /// Apply constraint hashes using the same rules as [`Self::from_requirements`].
@@ -145,6 +159,10 @@ impl HashStrategy {
         ArchiveHashOptions {
             output: self.output,
             expected: self.expected_for(distribution),
+            verify_direct_wheel: self
+                .locked_hashes
+                .as_ref()
+                .is_some_and(|hashes| hashes.contains_key(&distribution.version_id())),
         }
     }
 

@@ -305,6 +305,7 @@ impl<'a, Context: BuildContext> NamedRequirementsResolver<'a, Context> {
                 let hashes = ArchiveHashOptions {
                     expected: hasher.expected_for_url(source.url()),
                     output: hasher.output(),
+                    verify_direct_wheel: false,
                 };
                 let source = BuildableSource::Url(source);
                 let archive = database
