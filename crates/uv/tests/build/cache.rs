@@ -959,6 +959,53 @@ fn binary_payloads_use_archive_file_store() -> Result<()> {
     Ok(())
 }
 
+/// Re-extracting a wheel can encounter its old archive after an interrupted cache cleanup.
+#[test]
+fn refresh_wheel_with_incomplete_archive() -> Result<()> {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_python_names()
+        .with_filtered_virtualenv_bin();
+    let wheel = binary_payload_wheel(&context)?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--link-mode", "copy"])
+        .arg(&wheel), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + binary-payload==0.1.0 (from file://[TEMP_DIR]/binary_payload-0.1.0-py3-none-any.whl)
+    ");
+
+    let archive = fs_err::read_dir(context.cache_bucket(CacheBucket::Archive).path())?
+        .next()
+        .transpose()?
+        .context("missing cached archive")?
+        .path();
+    fs_err::remove_file(archive.join("binary_payload-0.1.0.dist-info/WHEEL"))?;
+
+    let target = context.temp_dir.child("fresh-target");
+    uv_snapshot!(context.filters(), context.pip_install()
+        .args(["--refresh", "--link-mode", "copy", "--target"])
+        .arg(target.path())
+        .arg(&wheel), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: .venv/[BIN]/[PYTHON]
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + binary-payload==0.1.0 (from file://[TEMP_DIR]/binary_payload-0.1.0-py3-none-any.whl)
+    ");
+    assert_eq!(
+        context.read_bytes(target.join("binary_payload/native.so")),
+        BINARY_PAYLOAD_CONTENTS
+    );
+
+    Ok(())
+}
+
 /// Requires `UV_INTERNAL__TEST_ALT_FS`.
 #[test]
 fn binary_payload_copy_fallback_uses_archive_file_store() -> Result<()> {

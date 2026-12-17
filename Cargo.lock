@@ -6060,6 +6060,7 @@ dependencies = [
  "serde",
  "tempfile",
  "thiserror",
+ "tokio",
  "tracing",
  "uv-cache-info",
  "uv-cache-key",
