@@ -1,0 +1,12 @@
+{
+  "outcome": "fixed",
+  "summary": "Relocking a rebuilt local or direct-URL wheel could combine its new dependencies with the previous wheel’s hash. uv now verifies the locked hash before using wheel metadata and leaves the lockfile intact on a mismatch. The updated regressions cover code-only and dependency-changing rebuilds and confirm that an explicit upgrade produces an installable lockfile.",
+  "validation": [
+    "cargo test --locked -p uv --test lock lock_wheel_ — 7 passed",
+    "cargo test --locked -p uv --test lock relock_hash_mismatch — 4 passed",
+    "cargo test --locked -p uv --test sync hash_mismatch — 2 passed",
+    "Independent local-wheel reproduction verified hash-mismatch rejection and a successful targeted upgrade followed by locked sync.",
+    "cargo +stable fmt --all -- --check and git diff --check passed."
+  ],
+  "pull_request": "https://github.com/astral-sh/uv-dev/pull/3680"
+}
