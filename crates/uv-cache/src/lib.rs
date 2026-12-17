@@ -439,30 +439,66 @@ impl Cache {
         Ok(id)
     }
 
-    /// Persist a temporary directory to the artifact store under a caller-selected ID.
+    /// Persist an extracted wheel under an ID that uniquely identifies its contents.
     ///
-    /// If another writer has already persisted the same ID, discard `temp_dir` and link `path` to
-    /// the existing archive entry. The ID must therefore uniquely identify the directory contents.
+    /// Reuse an existing archive only if its `.dist-info` directory contains the required files.
     pub async fn persist_with_id(
         &self,
         temp_dir: tempfile::TempDir,
         path: impl AsRef<Path>,
         id: ArchiveId,
     ) -> io::Result<ArchiveId> {
-        // Move the temporary directory into the directory store.
-        let archive_entry = self.entry(CacheBucket::Archive, "", &id);
-        fs_err::create_dir_all(archive_entry.dir())?;
-        if let Err(err) = uv_fs::rename_with_retry(temp_dir.path(), archive_entry.path()).await {
-            if !archive_entry.path().is_dir() {
-                return Err(err);
-            }
-        }
+        let archive = self.entry(CacheBucket::Archive, "", &id);
+        Self::persist_wheel_archive(temp_dir.path(), &archive).await?;
 
         // Create a symlink to the directory store.
         fs_err::create_dir_all(path.as_ref().parent().expect("Cache entry to have parent"))?;
         self.create_link(&id, path.as_ref())?;
 
         Ok(id)
+    }
+
+    /// Publish the fresh extraction if a cached wheel is missing required metadata.
+    async fn persist_wheel_archive(source: &Path, archive: &CacheEntry) -> io::Result<()> {
+        fs_err::create_dir_all(archive.dir())?;
+        let Err(err) = uv_fs::rename_with_retry(source, archive.path()).await else {
+            return Ok(());
+        };
+
+        // A partial cache restore can leave the archive without its entire `.dist-info`
+        // directory. Look up the expected name in the fresh extraction.
+        let Some(dist_info) = directories(source)?
+            .find(|path| path.extension().is_some_and(|ext| ext == "dist-info"))
+        else {
+            return Err(err);
+        };
+        let cached_dist_info = archive
+            .path()
+            .join(dist_info.file_name().expect("directory entry has a name"));
+        if wheel::has_required_metadata(&cached_dist_info)? {
+            return Ok(());
+        }
+
+        // Different wheel cache entries can share an archive. Recheck under the lock so
+        // we don't discard a replacement published by another writer while we waited.
+        let _lock = archive.shard().lock().await.map_err(io::Error::other)?;
+        if wheel::has_required_metadata(&cached_dist_info)? {
+            return Ok(());
+        }
+        if !fs_err::symlink_metadata(archive.path()).is_ok_and(|metadata| metadata.is_dir()) {
+            return Err(err);
+        }
+
+        // Move the old directory aside before deleting it. A new writer can publish
+        // the same wheel between the two renames without taking the lock.
+        let discarded = tempfile::tempdir_in(archive.dir())?;
+        uv_fs::rename_with_retry(archive.path(), discarded.path().join("archive")).await?;
+        if let Err(err) = uv_fs::rename_with_retry(source, archive.path()).await
+            && !wheel::has_required_metadata(&cached_dist_info)?
+        {
+            return Err(err);
+        }
+        Ok(())
     }
 
     /// Returns `true` if the [`Cache`] is temporary.
