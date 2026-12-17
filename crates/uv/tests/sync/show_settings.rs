@@ -5508,7 +5508,12 @@ fn tls_ca_store_paths() -> anyhow::Result<()> {
     // Debug output escapes Windows path separators before the temporary directory filter runs.
     filters.insert(0, (r"\\\\", "/"));
     let config = context.temp_dir.child("config/uv.toml");
-    config.write_str(r#"tls-ca-store = ["bundled", { file = "ca.pem" }, { dir = "certs" }]"#)?;
+    let file = context.temp_dir.join("config/ca.pem");
+    // The relative and absolute paths select the same file once resolved.
+    config.write_str(&format!(
+        r#"tls-ca-store = ["bundled", {{ file = "ca.pem" }}, {{ file = '{}' }}, {{ dir = "certs" }}]"#,
+        file.display()
+    ))?;
     let baseline = capture_uv_snapshot!(
         filters,
         add_shared_args(context.command()).args(["cache", "dir", "--show-settings"])
@@ -5537,7 +5542,6 @@ fn tls_ca_store_paths() -> anyhow::Result<()> {
     ...
     "#);
 
-    let file = context.temp_dir.join("config/ca.pem");
     let dir = context.temp_dir.join("config/certs");
     diff_uv_snapshot!(filters, &configured,
         add_shared_args(context.command())

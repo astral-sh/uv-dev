@@ -865,7 +865,7 @@ impl Debug for TlsCaStores {
 }
 
 impl TlsCaStores {
-    pub fn new(mut stores: Vec<TlsCaStore>) -> Result<Self, &'static str> {
+    pub fn new(stores: Vec<TlsCaStore>) -> Result<Self, &'static str> {
         if stores.is_empty() {
             return Err("`tls-ca-store` must contain at least one CA store");
         }
@@ -876,9 +876,14 @@ impl TlsCaStores {
                 return Err("`tls-ca-store` paths cannot be empty");
             }
         }
-        stores.sort_unstable();
-        stores.dedup();
-        Ok(Self(stores))
+        let mut stores = Self(stores);
+        stores.normalize();
+        Ok(stores)
+    }
+
+    fn normalize(&mut self) {
+        self.0.sort_unstable();
+        self.0.dedup();
     }
 
     /// Resolve paths against the directory containing the configuration file.
@@ -888,6 +893,8 @@ impl TlsCaStores {
                 *path = root.join(&*path);
             }
         }
+        // Joining a relative path can change its order or make it equal to an absolute path.
+        self.normalize();
     }
 
     /// Choose the default store when the user has not selected one.
