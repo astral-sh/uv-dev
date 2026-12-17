@@ -188,7 +188,7 @@ jobs:
           ./uv pip install -v anyio
 
   integration-test-linux-armv7-on-aarch64:
-    name: "armv7 on aarch64 linux"
+    name: "armv7 on aarch64 linux (QEMU)"
     timeout-minutes: 20
     runs-on: github-ubuntu-24.04-aarch64-4
     env:
@@ -199,6 +199,16 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: uv-linux-armv7-gnueabihf-${{ inputs.sha }}
+
+      # GitHub-hosted runners no longer support native AArch32 execution.
+      # https://blog.github.com/changelog/2026-11-12-actions-for-arm32-linux-windows-retirement/
+      - name: "Set up ARMv7 emulation"
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm
+          # QEMU 8.2+ synthesizes ARMv7 CPU flags. Use 8.1 to expose the host's AArch64 flags.
+          image: tonistiigi/binfmt:qemu-v8.1.5@sha256:2d2918e86e5327d0661f7083d67a95280b0f7be8f77ed79a8418f81d7d90ce6f
+          cache-image: false
 
       - name: "Install armhf runtime"
         run: |
@@ -224,6 +234,13 @@ jobs:
             echo "Found:    $python_path"
             exit 1
           fi
+
+          # A guest that reports `vfp` would pass without exercising AArch64 `fp` detection.
+          "$python_path" - <<'PYTHON'
+          with open("/proc/cpuinfo") as cpuinfo:
+              features = next(line for line in cpuinfo if line.startswith("Features")).split()
+          assert "fp" in features and "vfp" not in features, features
+          PYTHON
 
       - name: "Create a virtual environment"
         run: |
