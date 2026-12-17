@@ -484,6 +484,11 @@ pub enum PreviewFeature {
     LocalDateExcludeNewer,
     /// Enables [system certificates](../concepts/authentication/certificates.md) by default on Linux.
     SystemCertsDefault,
+    /// In `uv.toml` and `pyproject.toml`, the `pip` lists for `no-binary` and `only-binary` accept
+    /// only package names. Requirements and constraints files reject `:none:` but allow `:all:`
+    /// with named exceptions, such as `--only-binary :all:` followed by `--no-binary foo`.
+    /// On the command line, both flags accept package names, `:all:`, and `:none:`.
+    RestrictedBuildOptions,
 }
 
 impl Display for PreviewFeature {

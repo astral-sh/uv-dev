@@ -53,8 +53,10 @@ use uv_configuration::{
 use uv_distribution_types::{
     Requirement, UnresolvedRequirement, UnresolvedRequirementSpecification,
 };
+use uv_errors::{Hinted, Hints};
 use uv_fs::normalize_path;
 use uv_pep508::{Pep508Error, RequirementOrigin, VerbatimUrl, expand_env_vars};
+use uv_preview::PreviewFeature;
 use uv_pypi_types::VerbatimParsedUrl;
 #[cfg(feature = "http")]
 use uv_redacted::SafeUrl;
@@ -862,36 +864,10 @@ fn parse_entry(
         };
         RequirementsTxtStatement::FindLinks(url.with_given(given))
     } else if s.eat_if("--no-binary") {
-        let given = parse_value("--no-binary", content, s, |c: char| !is_terminal(c))?;
-        let given = unquote(given)
-            .ok()
-            .flatten()
-            .map(Cow::Owned)
-            .unwrap_or(Cow::Borrowed(given));
-        let specifier = PackageNameSpecifier::from_str(given.as_ref()).map_err(|err| {
-            RequirementsTxtParserError::NoBinary {
-                source: err,
-                specifier: given.to_string(),
-                start,
-                end: s.cursor(),
-            }
-        })?;
+        let specifier = parse_build_option("--no-binary", content, s, start)?;
         RequirementsTxtStatement::NoBinary(NoBinary::from_pip_arg(specifier))
     } else if s.eat_if("--only-binary") {
-        let given = parse_value("--only-binary", content, s, |c: char| !is_terminal(c))?;
-        let given = unquote(given)
-            .ok()
-            .flatten()
-            .map(Cow::Owned)
-            .unwrap_or(Cow::Borrowed(given));
-        let specifier = PackageNameSpecifier::from_str(given.as_ref()).map_err(|err| {
-            RequirementsTxtParserError::NoBinary {
-                source: err,
-                specifier: given.to_string(),
-                start,
-                end: s.cursor(),
-            }
-        })?;
+        let specifier = parse_build_option("--only-binary", content, s, start)?;
         RequirementsTxtStatement::OnlyBinary(NoBuild::from_pip_arg(specifier))
     } else if s.at(char::is_ascii_alphanumeric) || s.at(|char| matches!(char, '.' | '/' | '$')) {
         let source = match requirements_txt {
@@ -1077,6 +1053,39 @@ fn parse_hashes(content: &str, s: &mut Scanner) -> Result<Vec<String>, Requireme
     Ok(hashes)
 }
 
+fn parse_build_option(
+    option: &'static str,
+    content: &str,
+    s: &mut Scanner,
+    start: usize,
+) -> Result<PackageNameSpecifier, RequirementsTxtParserError> {
+    let given = parse_value(option, content, s, |c: char| !is_terminal(c))?;
+    let given = unquote(given)
+        .ok()
+        .flatten()
+        .map(Cow::Owned)
+        .unwrap_or(Cow::Borrowed(given));
+    let specifier = PackageNameSpecifier::from_str(given.as_ref()).map_err(|err| {
+        RequirementsTxtParserError::NoBinary {
+            source: err,
+            specifier: given.to_string(),
+            start,
+            end: s.cursor(),
+        }
+    })?;
+    if let PackageNameSpecifier::None = specifier
+        && uv_preview::is_enabled(PreviewFeature::RestrictedBuildOptions)
+    {
+        let (line, column) = calculate_row_column(content, start);
+        return Err(RequirementsTxtParserError::BuildOptionReset {
+            option,
+            line,
+            column,
+        });
+    }
+    Ok(specifier)
+}
+
 /// In `-<key>=<value>` or `-<key> value`, this parses the part after the key
 fn parse_value<'a, T>(
     option: &str,
@@ -1176,6 +1185,11 @@ pub enum RequirementsTxtParserError {
         end: usize,
         line: usize,
     },
+    BuildOptionReset {
+        option: &'static str,
+        line: usize,
+        column: usize,
+    },
     NoBinary {
         source: uv_normalize::InvalidNameError,
         specifier: String,
@@ -1265,6 +1279,16 @@ impl Display for RequirementsTxtParserError {
                     "Requirement `{given}` looks like a requirements file but was passed as a package name. Did you mean `-r {given}`?"
                 )
             }
+            Self::BuildOptionReset {
+                option,
+                line,
+                column,
+            } => {
+                write!(
+                    f,
+                    "Build option reset `{option} :none:` is not allowed at {line}:{column}"
+                )
+            }
             Self::NoBinary { specifier, .. } => {
                 write!(f, "Invalid specifier for `--no-binary`: {specifier}")
             }
@@ -1324,6 +1348,7 @@ impl std::error::Error for RequirementsTxtParserError {
             Self::UnsupportedUrl(_) => None,
             Self::NonEditable { source, .. } => Some(source),
             Self::MissingRequirementPrefix(_) => None,
+            Self::BuildOptionReset { .. } => None,
             Self::NoBinary { source, .. } => Some(source),
             Self::OnlyBinary { source, .. } => Some(source),
             Self::UnnamedConstraint { .. } => None,
@@ -1382,6 +1407,16 @@ impl Display for RequirementsTxtFileError {
                 write!(
                     f,
                     "Requirement `{given}` in `{file}` looks like a requirements file but was passed as a package name. Did you mean `-r {given}`?",
+                )
+            }
+            RequirementsTxtParserError::BuildOptionReset {
+                option,
+                line,
+                column,
+            } => {
+                write!(
+                    f,
+                    "Build option reset `{option} :none:` is not allowed in `{file}` at {line}:{column}"
                 )
             }
             RequirementsTxtParserError::NoBinary { specifier, .. } => {
@@ -1443,6 +1478,17 @@ impl Display for RequirementsTxtFileError {
                 write!(f, "Error while accessing remote requirements file: {url}")
             }
         }
+    }
+}
+
+impl Hinted for RequirementsTxtFileError {
+    fn hints(&self) -> Hints<'_> {
+        if let RequirementsTxtParserError::BuildOptionReset { option, .. } = &self.error {
+            return Hints::from(format!(
+                "Remove `{option} :none:` or disable the `restricted-build-options` preview feature."
+            ));
+        }
+        Hints::none()
     }
 }
 
@@ -2076,6 +2122,7 @@ mod test {
 
     #[tokio::test]
     async fn nested_no_binary() -> Result<()> {
+        let _guard = uv_preview::test::with_features(&[]);
         let temp_dir = assert_fs::TempDir::new()?;
 
         let requirements_txt = temp_dir.child("requirements.txt");
