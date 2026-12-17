@@ -54,8 +54,8 @@ async fn invalid_cloud_endpoint_urls() {
     }
 }
 
-/// The index allows insecure connections. Its credential exchange must still verify
-/// the token endpoint and follow redirects independently of the index middleware.
+/// The index and token endpoint use different ports on the same host. Trusting the
+/// index alone must leave the token endpoint subject to certificate verification.
 #[cfg(feature = "test-python")]
 #[tokio::test]
 async fn cloud_credentials_use_configured_ca() -> Result<()> {
@@ -67,7 +67,7 @@ async fn cloud_credentials_use_configured_ca() -> Result<()> {
             r#"<a href="demo-1.0.0-py3-none-any.whl">demo-1.0.0-py3-none-any.whl</a>"#,
             "text/html",
         ))
-        .expect(1)
+        .expect(2)
         .mount(&storage)
         .await;
     Mock::given(path("/simple/demo/"))
@@ -80,7 +80,7 @@ async fn cloud_credentials_use_configured_ca() -> Result<()> {
     Mock::given(method("POST"))
         .and(path("/token"))
         .respond_with(ResponseTemplate::new(307).insert_header("Location", "/exchange"))
-        .expect(1)
+        .expect(2)
         .mount(&token_server)
         .await;
     Mock::given(method("POST"))
@@ -89,7 +89,7 @@ async fn cloud_credentials_use_configured_ca() -> Result<()> {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "access_token": "test-token", "token_type": "Bearer", "expires_in": 3600
         })))
-        .expect(1)
+        .expect(2)
         .mount(&token_server)
         .await;
     let certificate = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()])?;
@@ -105,13 +105,16 @@ async fn cloud_credentials_use_configured_ca() -> Result<()> {
         )?;
     let acceptor = TlsAcceptor::from(Arc::new(config));
     let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let token_url = format!("https://{}/token", listener.local_addr()?);
+    let token_host = listener.local_addr()?;
+    let token_url = format!("https://{token_host}/token");
     let upstream = *token_server.address();
     let proxy = tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
             if let Ok(mut stream) = acceptor.accept(socket).await {
                 let mut backend = TcpStream::connect(upstream).await?;
-                tokio::io::copy_bidirectional(&mut stream, &mut backend).await?;
+                // Each uv process can exit without a TLS close_notify. Keep accepting
+                // connections for the remaining invocations.
+                let _ = tokio::io::copy_bidirectional(&mut stream, &mut backend).await;
             }
         }
         std::io::Result::Ok(())
@@ -159,7 +162,17 @@ async fn cloud_credentials_use_configured_ca() -> Result<()> {
           cause: failed to load signing credential
         ");
 
-        install.arg("--cert").arg("ca.pem").assert().success();
+        install
+            .env(EnvVars::SSL_CERT_FILE, "ca.pem")
+            .assert()
+            .success();
+
+        install
+            .env_remove(EnvVars::SSL_CERT_FILE)
+            .arg("--allow-insecure-host")
+            .arg(token_host.to_string())
+            .assert()
+            .success();
     })
     .await?;
     proxy.abort();

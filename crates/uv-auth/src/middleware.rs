@@ -2,7 +2,7 @@ use std::sync::{Arc, LazyLock};
 
 use anyhow::{anyhow, format_err};
 use http::{Extensions, StatusCode};
-use reqwest::{Client, Request, Response};
+use reqwest::{Request, Response};
 use reqwest_middleware::{Error, Middleware, Next};
 use tokio::sync::Mutex;
 use tracing::{debug, trace, warn};
@@ -251,7 +251,7 @@ impl AuthMiddleware {
 
     /// Use this HTTP client for requests made by cloud credential providers.
     #[must_use]
-    pub fn with_cloud_client(mut self, client: Client) -> Self {
+    pub fn with_cloud_client(mut self, client: impl reqsign::HttpSend) -> Self {
         self.cloud = CloudContext::new(client);
         self
     }
@@ -929,6 +929,7 @@ mod tests {
 
     use http::Method;
     use reqsign::azure::ClientSecretCredentialProvider;
+    use reqsign_http_send_reqwest::ReqwestHttpSend;
     use reqwest::Client;
     use tempfile::NamedTempFile;
     use test_log::test;
@@ -1011,14 +1012,18 @@ mod tests {
         let first = test_client_builder()
             .with(
                 AuthMiddleware::new()
-                    .with_cloud_client(Client::builder().user_agent("first-client").build()?)
+                    .with_cloud_client(ReqwestHttpSend::new(
+                        Client::builder().user_agent("first-client").build()?,
+                    ))
                     .with_cache_arc(cache.clone()),
             )
             .build();
         let second = test_client_builder()
             .with(
                 AuthMiddleware::new()
-                    .with_cloud_client(Client::builder().user_agent("second-client").build()?)
+                    .with_cloud_client(ReqwestHttpSend::new(
+                        Client::builder().user_agent("second-client").build()?,
+                    ))
                     .with_cache_arc(cache),
             )
             .build();

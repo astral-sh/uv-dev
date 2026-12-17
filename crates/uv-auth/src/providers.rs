@@ -8,7 +8,6 @@ use reqsign::google::DefaultSigner as GcsDefaultSigner;
 use reqsign::{Context as SigningContext, OsEnv, Signer, SigningCredential};
 use reqsign_command_execute_tokio::TokioCommandExecute;
 use reqsign_file_read_tokio::TokioFileRead;
-use reqsign_http_send_reqwest::ReqwestHttpSend;
 use tracing::debug;
 use url::ParseError;
 
@@ -27,34 +26,22 @@ use crate::realm::{Realm, RealmRef};
 /// A signer caches credentials, which can be expensive to obtain from a helper.
 /// Cache it without a client and attach the requesting client's context when signing.
 #[derive(Default)]
-pub(crate) struct CloudContext {
-    client: Option<reqwest::Client>,
-    context: OnceLock<SigningContext>,
-}
+pub(crate) struct CloudContext(OnceLock<SigningContext>);
 
 impl CloudContext {
-    pub(crate) fn new(client: reqwest::Client) -> Self {
-        Self {
-            client: Some(client),
-            context: OnceLock::new(),
-        }
+    pub(crate) fn new(client: impl reqsign::HttpSend) -> Self {
+        // Use the default file, command and environment providers. Calling
+        // `reqsign::default_context` here would build a second HTTP client.
+        let context = SigningContext::new()
+            .with_env(OsEnv)
+            .with_file_read(TokioFileRead)
+            .with_command_execute(TokioCommandExecute)
+            .with_http_send(client);
+        Self(OnceLock::from(context))
     }
 
     pub(crate) fn signer<K: SigningCredential>(&self, signer: &Signer<K>) -> Signer<K> {
-        let context = self.context.get_or_init(|| {
-            let Some(client) = &self.client else {
-                return reqsign::default_context();
-            };
-
-            // Use the default file, command and environment providers. Calling
-            // `reqsign::default_context` here would build a second HTTP client.
-            SigningContext::new()
-                .with_env(OsEnv)
-                .with_file_read(TokioFileRead)
-                .with_command_execute(TokioCommandExecute)
-                .with_http_send(ReqwestHttpSend::new(client.clone()))
-        });
-
+        let context = self.0.get_or_init(reqsign::default_context);
         // Clones share the cached credentials and the lock that guards refreshes.
         signer.clone().with_context(context.clone())
     }
