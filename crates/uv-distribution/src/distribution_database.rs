@@ -1449,9 +1449,20 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
         // Determine the last-modified time of the wheel.
         let modified = Timestamp::from_path(path).map_err(Error::CacheRead)?;
 
-        // Attempt to read the archive pointer from the cache.
         let pointer_entry = wheel_entry.with_file(format!("{}.rev", filename.cache_key()));
-        let pointer = PathArchivePointer::read_from(&pointer_entry)?;
+        // Cached files can disappear while the source wheel's timestamp stays unchanged.
+        // Honor refresh requests before reusing the pointer.
+        let pointer = if self
+            .build_context
+            .cache()
+            .freshness(&pointer_entry, Some(&filename.name), Some(path))
+            .map_err(Error::CacheRead)?
+            .is_fresh()
+        {
+            PathArchivePointer::read_from(&pointer_entry)?
+        } else {
+            None
+        };
 
         let index_hashes = wheel_index_hashes(dist);
         let needs_hashes = !hashes.is_empty() || !index_hashes.is_empty() || output_hash.is_some();
