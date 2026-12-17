@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use itertools::Itertools;
 use reqwest::{Certificate, Identity};
-use rustls_native_certs::{CertificateResult, load_certs_from_paths};
+use rustls_native_certs::{CertificateResult, ErrorKind, load_certs_from_paths};
 use rustls_pki_types::CertificateDer;
 use tracing::{debug, warn};
 use webpki::{Error as WebPkiError, anchor_from_trusted_cert};
@@ -279,11 +279,20 @@ impl Certificates {
                 source.path().simplified_display()
             );
         }
-        let certs = Self::from(result).filter_invalid(source);
+        let certs = Self(result.certs).filter_invalid(source);
         if certs.0.is_empty() {
-            return Err(CertificateFileError::NoValidCertificates(
-                source.path().to_path_buf(),
-            ));
+            let path = source.path().to_path_buf();
+            if let Some(error) = result.errors.into_iter().next() {
+                // `rustls-native-certs` includes the cause in its display text. Use the inner
+                // error so uv prints it once, with the failing entry's path for I/O errors.
+                return Err(match error.kind {
+                    ErrorKind::Io { path, inner } => CertificateFileError::Load(path, inner.into()),
+                    ErrorKind::Pem(err) => CertificateFileError::Load(path, err.into()),
+                    ErrorKind::Os(err) => CertificateFileError::Load(path, err),
+                    _ => CertificateFileError::Load(path, error.into()),
+                });
+            }
+            return Err(CertificateFileError::NoValidCertificates(path));
         }
         Ok(certs)
     }
@@ -534,6 +543,8 @@ pub enum CertificateFileError {
     DirectoryIo(PathBuf, #[source] io::Error),
     #[error("Certificate path is not a directory: {}", .0.simplified_display())]
     NotDirectory(PathBuf),
+    #[error("Failed to load certificates from `{}`", .0.simplified_display())]
+    Load(PathBuf, #[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("No valid certificates found in: {}", .0.simplified_display())]
     NoValidCertificates(PathBuf),
 }

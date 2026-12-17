@@ -709,6 +709,11 @@ async fn test_tls_ca_store_file_and_dir() -> Result<()> {
     let directory = TestCertificate::new()?;
     let untrusted = TestCertificate::new()?;
     let certs = directory.ca_pem_dir();
+    // The directory remains usable when another PEM file fails to load.
+    fs_err::write(
+        certs.path().join("invalid.pem"),
+        "-----BEGIN CERTIFICATE-----\n!invalid!\n-----END CERTIFICATE-----\n",
+    )?;
     let stores = TlsCaStores::new(vec![
         TlsCaStore::File(file.trust_path.clone()),
         TlsCaStore::Dir(certs.path().to_path_buf()),
