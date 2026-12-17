@@ -7743,6 +7743,60 @@ fn emit_build_options() -> Result<()> {
     Ok(())
 }
 
+/// A lower-priority reset clears its own earlier rules and lower-priority
+/// rules while retaining a project's restrictions.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "Configuration tests are not yet supported on Windows"
+)]
+fn emit_build_options_with_config_resets_by_priority() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    let system = assert_fs::TempDir::new()?;
+    system.child("uv/uv.toml").write_str(indoc! {r#"
+        [pip]
+        no-binary = ["system"]
+        only-binary = ["system-wheel"]
+    "#})?;
+    context
+        .user_config_dir
+        .child("uv/uv.toml")
+        .write_str(indoc! {r#"
+        [pip]
+        no-binary = ["discarded", ":none:", "user"]
+        only-binary = ["user-wheel"]
+    "#})?;
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        [pip]
+        no-binary = ["project"]
+        only-binary = [":none:", "project-wheel"]
+    "#})?;
+    context.temp_dir.child("requirements.in").write_str("a")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-header")
+        .arg("--emit-build-options")
+        .env(EnvVars::XDG_CONFIG_DIRS, system.path())
+        .env_remove(EnvVars::UV_NO_SYSTEM_CONFIG), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --no-binary project
+    --no-binary user
+    --only-binary project-wheel
+
+    a==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+    Ok(())
+}
+
 /// Package lists accumulate across sources until `:none:` starts a new list.
 #[test]
 fn emit_build_options_from_environment() -> Result<()> {

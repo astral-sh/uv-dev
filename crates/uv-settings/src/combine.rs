@@ -4,8 +4,9 @@ use std::{collections::BTreeMap, num::NonZeroUsize};
 use uv_configuration::{
     AddBoundsKind, AnnotationStyle, Attestations, BreakSystemPackagesRequest, BuildIsolation,
     CompileBytecodeRequest, ExcludeNewer, ExcludeNewerPackage, ExportFormat, ForkStrategy,
-    IndexStrategy, KeyringProviderType, NoSources, PrereleaseMode, PrereleasePackage, ProxyUrl,
-    Reinstall, RequiredVersion, ResolutionMode, TargetTriple, TrustedPublishing, Upgrade,
+    IndexStrategy, KeyringProviderType, NoSources, PackageNameSpecifier, PrereleaseMode,
+    PrereleasePackage, ProxyUrl, Reinstall, RequiredVersion, ResolutionMode, TargetTriple,
+    TrustedPublishing, Upgrade,
 };
 use uv_distribution_types::{
     ConfigSettings, ExcludeNewerOverride, ExcludeNewerValue, ExtraBuildVariables, Index, IndexUrl,
@@ -73,9 +74,44 @@ impl Combine for TlsOptions {
 impl Combine for Option<PipOptions> {
     fn combine(self, other: Self) -> Self {
         match (self, other) {
-            (Some(a), Some(b)) => Some(a.combine(b)),
-            (a, b) => a.or(b),
+            (Some(mut higher), Some(mut lower)) => {
+                higher.no_binary =
+                    combine_pip_formats(higher.no_binary.take(), lower.no_binary.take());
+                higher.only_binary =
+                    combine_pip_formats(higher.only_binary.take(), lower.only_binary.take());
+                Some(higher.combine(lower))
+            }
+            (higher, lower) => higher.or(lower),
         }
+    }
+}
+
+fn combine_pip_formats(
+    higher: Option<Vec<PackageNameSpecifier>>,
+    lower: Option<Vec<PackageNameSpecifier>>,
+) -> Option<Vec<PackageNameSpecifier>> {
+    match (higher, lower) {
+        (Some(mut higher), Some(mut lower)) => {
+            if higher
+                .iter()
+                .any(|specifier| matches!(specifier, PackageNameSpecifier::None))
+            {
+                return Some(higher);
+            }
+            if let Some(reset) = lower
+                .iter()
+                .rposition(|specifier| matches!(specifier, PackageNameSpecifier::None))
+            {
+                // Keep the reset for subsequent merges, with the higher-priority
+                // rules after it so it clears only this list and lower-priority lists.
+                lower.splice(reset + 1..reset + 1, higher);
+                Some(lower)
+            } else {
+                higher.extend(lower);
+                Some(higher)
+            }
+        }
+        (higher, lower) => higher.or(lower),
     }
 }
 
