@@ -12,7 +12,7 @@ use tracing::debug;
 use uv_cache::Cache;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::{
-    BuildIsolation, BuildOptions, Concurrency, Constraints, ExcludeDependency, ExtrasSpecification,
+    BuildIsolation, Concurrency, Constraints, ExcludeDependency, ExtrasSpecification,
     HashCheckingMode, IndexStrategy, NoBinary, NoBuild, NoSources, Override, PipCompileFormat,
     Reinstall, Upgrade,
 };
@@ -46,7 +46,7 @@ use uv_resolver::{
     InMemoryIndex, OptionsBuilder, Prerelease, PythonRequirement, ResolutionMode,
     ResolverEnvironment,
 };
-use uv_settings::{PipIndexOptions, PythonInstallMirrors};
+use uv_settings::{PipBuildOptions, PipIndexOptions, PythonInstallMirrors};
 use uv_static::EnvVars;
 use uv_torch::{AmdGpuArchitecture, TorchMode, TorchStrategy};
 use uv_types::{HashStrategy, SourceTreeEditablePolicy};
@@ -114,7 +114,7 @@ pub async fn pip_compile(
     build_isolation: BuildIsolation,
     extra_build_dependencies: &ExtraBuildDependencies,
     extra_build_variables: &ExtraBuildVariables,
-    build_options: BuildOptions,
+    build_options: PipBuildOptions,
     install_mirrors: PythonInstallMirrors,
     mut python_version: Option<PythonVersion>,
     python_platform: Option<TargetTriple>,
@@ -225,6 +225,7 @@ pub async fn pip_compile(
         find_links,
         no_binary,
         no_build,
+        build_options_source: _,
     } = RequirementsSpecification::from_sources(
         requirements,
         constraints,
@@ -472,8 +473,7 @@ pub async fn pip_compile(
         state.git().insert(reference, sha);
     }
 
-    // Combine the `--no-binary` and `--no-build` flags from the requirements files.
-    let build_options = build_options.combine(no_binary, no_build);
+    let build_options = build_options.with_requirements(no_binary, no_build);
 
     // Resolve the flat indexes from `--find-links`.
     let flat_index = FlatIndex::load(&client, &cache, &index_locations).await?;

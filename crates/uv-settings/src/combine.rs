@@ -41,9 +41,10 @@ impl Combine for Option<FilesystemOptions> {
     /// Combine the options used in two [`FilesystemOptions`]s. Retains the root of `self`.
     fn combine(self, other: Self) -> Self {
         match (self, other) {
-            (Some(a), Some(b)) => Some(FilesystemOptions(
-                a.into_options().combine(b.into_options()),
-            )),
+            (Some(a), Some(b)) => Some(FilesystemOptions {
+                options: a.options.combine(b.options),
+                pip_build_options: a.pip_build_options.or(b.pip_build_options),
+            }),
             (a, b) => a.or(b),
         }
     }

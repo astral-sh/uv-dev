@@ -143,6 +143,36 @@ pub struct InstallerSettingsRef<'a> {
     pub sources: NoSources,
 }
 
+/// The build policy for a pip command before reading its requirements files.
+#[derive(Clone)]
+pub enum PipBuildOptions {
+    /// Accumulate file options with the command, environment, and configuration.
+    Combine(BuildOptions),
+    /// An explicit CLI policy, including an explicit reset, overrides file options.
+    Cli(BuildOptions),
+    /// Environment and configuration defaults apply only if no input file supplies a policy.
+    Defaults(BuildOptions),
+}
+
+impl PipBuildOptions {
+    pub fn with_requirements(self, no_binary: NoBinary, no_build: NoBuild) -> BuildOptions {
+        match self {
+            Self::Combine(options) => options.combine(no_binary, no_build),
+            Self::Cli(options) => options,
+            Self::Defaults(options) if no_binary.is_none() && no_build.is_none() => options,
+            Self::Defaults(_) => BuildOptions::new(no_binary, no_build),
+        }
+    }
+}
+
+impl std::fmt::Debug for PipBuildOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Combine(options) | Self::Cli(options) | Self::Defaults(options) => options.fmt(f),
+        }
+    }
+}
+
 /// The resolved settings to use for an invocation of the uv CLI when resolving dependencies.
 #[derive(Debug, Clone, Default)]
 pub struct ResolverSettings {

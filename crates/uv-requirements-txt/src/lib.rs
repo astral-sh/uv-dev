@@ -100,9 +100,9 @@ enum RequirementsTxtStatement {
     /// `--require-hashes`
     RequireHashes,
     /// `--no-binary`
-    NoBinary(NoBinary),
+    NoBinary { value: NoBinary, start: usize },
     /// `--only-binary`
-    OnlyBinary(NoBuild),
+    OnlyBinary { value: NoBuild, start: usize },
     /// An unsupported option (e.g., `--trusted-host`).
     UnsupportedOption(UnsupportedOption),
 }
@@ -168,6 +168,8 @@ pub struct RequirementsTxt {
     pub no_binary: NoBinary,
     /// Whether to allow only wheels, specified with `--only-binary`.
     pub only_binary: NoBuild,
+    /// The file that sets the build options when the preview requires a single source.
+    pub build_options_source: Option<RequirementsInput>,
 }
 
 impl RequirementsTxt {
@@ -354,6 +356,20 @@ impl RequirementsTxt {
         let mut s = Scanner::new(content);
 
         let mut data = Self::default();
+        let mut build_options_source = None;
+        let mut record_source = |source: &RequirementsInput, start| {
+            let previous = build_options_source.get_or_insert_with(|| source.clone());
+            if previous != source {
+                let (line, column) = calculate_row_column(content, start);
+                return Err(RequirementsTxtParserError::Parser {
+                    message: "Specify `--no-binary` and `--only-binary` in a single input file"
+                        .to_string(),
+                    line,
+                    column,
+                });
+            }
+            Ok(())
+        };
         while let Some(statement) = parse_entry(&mut s, content, working_dir, requirements_txt)? {
             match statement {
                 RequirementsTxtStatement::Requirements {
@@ -413,6 +429,10 @@ impl RequirementsTxt {
                         });
                     }
 
+                    if let Some(source) = &sub_requirements.build_options_source {
+                        record_source(source, start)?;
+                    }
+
                     // Add each to the correct category.
                     data.update_from(sub_requirements);
                 }
@@ -459,6 +479,12 @@ impl RequirementsTxt {
                         start,
                         end,
                     })?;
+
+                    if let Some(source) = &sub_constraints.build_options_source {
+                        record_source(source, start)?;
+                        data.no_binary = sub_constraints.no_binary;
+                        data.only_binary = sub_constraints.only_binary;
+                    }
 
                     if !sub_constraints.editables.is_empty() {
                         return Err(RequirementsTxtParserError::EditableConstraint {
@@ -516,11 +542,17 @@ impl RequirementsTxt {
                 RequirementsTxtStatement::RequireHashes => {
                     data.require_hashes = true;
                 }
-                RequirementsTxtStatement::NoBinary(no_binary) => {
-                    data.no_binary.extend(no_binary);
+                RequirementsTxtStatement::NoBinary { value, start } => {
+                    if uv_preview::is_enabled(PreviewFeature::RestrictedBuildOptions) {
+                        record_source(&visited_file(requirements_txt), start)?;
+                    }
+                    data.no_binary.extend(value);
                 }
-                RequirementsTxtStatement::OnlyBinary(only_binary) => {
-                    data.only_binary.extend(only_binary);
+                RequirementsTxtStatement::OnlyBinary { value, start } => {
+                    if uv_preview::is_enabled(PreviewFeature::RestrictedBuildOptions) {
+                        record_source(&visited_file(requirements_txt), start)?;
+                    }
+                    data.only_binary.extend(value);
                 }
                 RequirementsTxtStatement::UnsupportedOption(flag) => match requirements_txt {
                     RequirementsInput::Stdin => {
@@ -556,6 +588,7 @@ impl RequirementsTxt {
                 },
             }
         }
+        data.build_options_source = build_options_source;
         Ok(data)
     }
 
@@ -572,6 +605,7 @@ impl RequirementsTxt {
             require_hashes,
             no_binary,
             only_binary,
+            build_options_source,
         } = other;
         self.requirements.extend(requirements);
         self.constraints.extend(constraints);
@@ -583,8 +617,15 @@ impl RequirementsTxt {
         self.find_links.extend(find_links);
         self.no_index = self.no_index || no_index;
         self.require_hashes = self.require_hashes || require_hashes;
-        self.no_binary.extend(no_binary);
-        self.only_binary.extend(only_binary);
+        if build_options_source.is_some() {
+            // A file can appear under both `-r` and `-c`. Replace the lists to avoid adding
+            // its package names twice.
+            self.no_binary = no_binary;
+            self.only_binary = only_binary;
+        } else {
+            self.no_binary.extend(no_binary);
+            self.only_binary.extend(only_binary);
+        }
     }
 }
 
@@ -865,10 +906,16 @@ fn parse_entry(
         RequirementsTxtStatement::FindLinks(url.with_given(given))
     } else if s.eat_if("--no-binary") {
         let specifier = parse_build_option("--no-binary", content, s, start)?;
-        RequirementsTxtStatement::NoBinary(NoBinary::from_pip_arg(specifier))
+        RequirementsTxtStatement::NoBinary {
+            value: NoBinary::from_pip_arg(specifier),
+            start,
+        }
     } else if s.eat_if("--only-binary") {
         let specifier = parse_build_option("--only-binary", content, s, start)?;
-        RequirementsTxtStatement::OnlyBinary(NoBuild::from_pip_arg(specifier))
+        RequirementsTxtStatement::OnlyBinary {
+            value: NoBuild::from_pip_arg(specifier),
+            start,
+        }
     } else if s.at(char::is_ascii_alphanumeric) || s.at(|char| matches!(char, '.' | '/' | '$')) {
         let source = match requirements_txt {
             RequirementsInput::Local(path) => Some(path.as_path()),
@@ -2113,6 +2160,7 @@ mod test {
                 require_hashes: false,
                 no_binary: None,
                 only_binary: None,
+                build_options_source: None,
             }
             "#);
         });
@@ -2181,6 +2229,7 @@ mod test {
                     ],
                 ),
                 only_binary: None,
+                build_options_source: None,
             }
             "#);
         });
@@ -2283,6 +2332,7 @@ mod test {
                 require_hashes: false,
                 no_binary: None,
                 only_binary: None,
+                build_options_source: None,
             }
             "#);
         });
@@ -2328,6 +2378,7 @@ mod test {
 
     #[tokio::test]
     async fn comments() -> Result<()> {
+        let _guard = uv_preview::test::with_features(&[]);
         let temp_dir = assert_fs::TempDir::new()?;
 
         let requirements_txt = temp_dir.child("requirements.txt");
@@ -2535,6 +2586,7 @@ mod test {
                 require_hashes: false,
                 no_binary: All,
                 only_binary: None,
+                build_options_source: None,
             }
             "#);
         });
@@ -2902,6 +2954,7 @@ mod test {
                 require_hashes: false,
                 no_binary: None,
                 only_binary: None,
+                build_options_source: None,
             }
             "#);
         });

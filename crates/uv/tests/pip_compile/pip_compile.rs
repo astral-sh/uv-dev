@@ -7961,13 +7961,17 @@ fn restricted_build_options_wheel_only_with_exception() -> Result<()> {
     let context = uv_test::test_context!("3.12");
     let server = PackseServer::new("wheels/only-wheels.toml");
     context.temp_dir.child("requirements.in").write_str("a")?;
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        [pip]
+        no-binary = ["a"]
+    "#})?;
 
     uv_snapshot!(context.filters(), context.pip_compile()
         .arg("requirements.in")
         .arg("--index-url").arg(server.index_url())
         .arg("--preview-features").arg("restricted-build-options")
-        .arg("--only-binary").arg(":all:")
-        .arg("--no-binary").arg("b")
+        .env(EnvVars::UV_NO_BUILD, "1")
+        .env(EnvVars::UV_NO_BINARY_PACKAGE, "b")
         .arg("--emit-build-options")
         .arg("--no-header")
         .arg("-o").arg("requirements.txt"), @"
@@ -7986,7 +7990,8 @@ fn restricted_build_options_wheel_only_with_exception() -> Result<()> {
     uv_snapshot!(context.filters(), context.pip_sync()
         .arg("requirements.txt")
         .arg("--index-url").arg(server.index_url())
-        .arg("--preview-features").arg("restricted-build-options"), @"
+        .arg("--preview-features").arg("restricted-build-options")
+        .env(EnvVars::UV_NO_BINARY, "1"), @"
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 1 package in [TIME]
@@ -8045,6 +8050,232 @@ fn restricted_build_options_named_round_trip() -> Result<()> {
 
     a==1.0.0
         # via -r requirements.txt
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// The nested constraints file requires a wheel for `a`, which the environment forbids.
+#[test]
+fn restricted_build_options_file_precedence() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    let requirements = context.temp_dir.child("requirements.in");
+    requirements.write_str("-c constraints.txt\na")?;
+    let constraints = context.temp_dir.child("constraints.txt");
+    constraints.write_str(indoc! {"
+        --only-binary a
+        --no-binary b
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url").arg(server.index_url())
+        .arg("--preview-features").arg("restricted-build-options")
+        .arg("--emit-build-options")
+        .arg("--no-header")
+        .env(EnvVars::UV_NO_BINARY, "1"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --no-binary b
+    --only-binary a
+
+    a==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn restricted_build_options_pip_precedence() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    context.temp_dir.child("requirements.in").write_str("a")?;
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        preview-features = ["restricted-build-options"]
+        no-binary-package = ["a"]
+
+        [pip]
+        only-binary = ["a"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url").arg(server.index_url())
+        .arg("--emit-build-options")
+        .arg("--no-header"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --only-binary a
+
+    a==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn restricted_build_options_multiple_files() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("--no-binary a")?;
+    context
+        .temp_dir
+        .child("constraints.txt")
+        .write_str("--no-binary b")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("-c").arg("constraints.txt")
+        .arg("--preview-features").arg("restricted-build-options"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Specify `--no-binary` and `--only-binary` in a single input file
+    ");
+
+    Ok(())
+}
+
+/// `common.txt` and `./common.txt` refer to the same source of build options.
+#[test]
+fn restricted_build_options_shared_include() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/no-wheels.toml");
+    context.temp_dir.child("common.txt").write_str(indoc! {"
+        --only-binary :all:
+        --no-binary a
+    "})?;
+    context
+        .temp_dir
+        .child("first.in")
+        .write_str("-r common.txt\na")?;
+    context
+        .temp_dir
+        .child("second.in")
+        .write_str("-r ./common.txt")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("first.in")
+        .arg("second.in")
+        .arg("--index-url").arg(server.index_url())
+        .arg("--preview-features").arg("restricted-build-options")
+        .arg("--emit-build-options")
+        .arg("--no-header"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --only-binary :all:
+    --no-binary a
+
+    a==1.0.0
+        # via -r first.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn restricted_build_options_nested_conflict() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let requirements = context.temp_dir.child("requirements.in");
+    requirements.write_str(indoc! {"
+        -r child.txt
+        --only-binary a
+    "})?;
+    context
+        .temp_dir
+        .child("child.txt")
+        .write_str("--no-binary b")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--preview-features").arg("restricted-build-options"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Specify `--no-binary` and `--only-binary` in a single input file: requirements.in:2:1
+    ");
+
+    Ok(())
+}
+
+/// A user-level pip setting must not add exceptions to a project-wide build restriction.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "Configuration tests are not yet supported on Windows"
+)]
+fn restricted_build_options_project_precedence() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    context.temp_dir.child("requirements.in").write_str("a")?;
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        preview-features = ["restricted-build-options"]
+        no-build = true
+    "#})?;
+    let user_config = context.user_config_dir.child("uv/uv.toml");
+    user_config.write_str(indoc! {r#"
+        [pip]
+        no-binary = ["a"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url").arg(server.index_url())
+        .arg("--emit-build-options")
+        .arg("--no-header"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --only-binary :all:
+
+    a==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn restricted_build_options_cli_precedence() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    context.temp_dir.child("requirements.in").write_str("a")?;
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        [pip]
+        no-binary = ["a"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url").arg(server.index_url())
+        .arg("--preview-features").arg("restricted-build-options")
+        .arg("--only-binary").arg("a")
+        .arg("--emit-build-options")
+        .arg("--no-header")
+        .env(EnvVars::UV_NO_BUILD, "1"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --only-binary a
+
+    a==1.0.0
+        # via -r requirements.in
 
     ----- stderr -----
     Resolved 1 package in [TIME]

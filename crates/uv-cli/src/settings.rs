@@ -47,10 +47,10 @@ use uv_redacted::SafeUrl;
 use uv_settings::{
     Combine, EnvFlag, EnvironmentOptions, FilesystemOptions, FrozenFlag, FrozenSource,
     IndexOptions, LockCheck, LockedFlag, LockedSource, MalwareCheckSettings, Options,
-    PipIndexOptions, PipOptions, PreviewFeaturesOption, PreviewOption, PublishOptions,
-    PythonInstallMirrors, PythonListKinds, ResolverInstallerOptions, ResolverInstallerSchema,
-    ResolverInstallerSettings, ResolverSettings, TlsCaStore, resolve_build_hash_checking,
-    resolve_prerelease,
+    PipBuildOptions, PipIndexOptions, PipOptions, PreviewFeaturesOption, PreviewOption,
+    PublishOptions, PythonInstallMirrors, PythonListKinds, ResolverInstallerOptions,
+    ResolverInstallerSchema, ResolverInstallerSettings, ResolverSettings, TlsCaStore,
+    resolve_build_hash_checking, resolve_prerelease,
 };
 use uv_static::{EnvVars, parse_boolish_environment_variable};
 use uv_torch::{AmdGpuArchitecture, TorchMode};
@@ -4367,6 +4367,45 @@ fn resolve_pip_build_hash_checking(
     )
 }
 
+/// A package named in `--no-binary` is an exception to `--only-binary :all:`. Take both
+/// options from one source so a lower-priority list cannot weaken that restriction.
+fn restricted_pip_build_options(
+    args: &PipOptions,
+    environment: &EnvironmentOptions,
+    configured: Option<BuildOptions>,
+) -> Result<PipBuildOptions> {
+    let (Some(no_binary), Some(only_binary)) = (&args.no_binary, &args.only_binary) else {
+        // Commands without build flags leave both lists unset. Skip `UV_NO_BINARY` and
+        // `UV_NO_BUILD` for those commands.
+        return Ok(PipBuildOptions::Defaults(configured.unwrap_or_default()));
+    };
+    if args.no_build.is_some() || !no_binary.is_empty() || !only_binary.is_empty() {
+        return Ok(PipBuildOptions::Cli(BuildOptions::new(
+            NoBinary::from_pip_args(no_binary.clone()),
+            NoBuild::from_pip_args(only_binary.clone(), args.no_build.unwrap_or_default()),
+        )));
+    }
+    let no_binary = parse_boolish_environment_variable(EnvVars::UV_NO_BINARY)?;
+    let no_build = parse_boolish_environment_variable(EnvVars::UV_NO_BUILD)?;
+    if no_binary.is_some()
+        || no_build.is_some()
+        || environment.no_binary_package.is_some()
+        || environment.no_build_package.is_some()
+    {
+        return Ok(PipBuildOptions::Defaults(BuildOptions::new(
+            NoBinary::from_args(
+                no_binary,
+                environment.no_binary_package.clone().unwrap_or_default(),
+            ),
+            NoBuild::from_args(
+                no_build,
+                environment.no_build_package.clone().unwrap_or_default(),
+            ),
+        )));
+    }
+    Ok(PipBuildOptions::Defaults(configured.unwrap_or_default()))
+}
+
 /// Return whether the CLI overrides the defaults for `--no-binary` or `--only-binary`.
 ///
 /// `:all:` and `:none:` replace the defaults from the environment and configuration.
@@ -4549,7 +4588,7 @@ pub struct PipSettings {
     pub build_isolation: BuildIsolation,
     pub extra_build_dependencies: ExtraBuildDependencies,
     pub extra_build_variables: ExtraBuildVariables,
-    pub build_options: BuildOptions,
+    pub build_options: PipBuildOptions,
     pub allow_empty_requirements: bool,
     pub strict: bool,
     pub dependency_mode: DependencyMode,
@@ -4593,14 +4632,21 @@ impl PipSettings {
         filesystem: Option<FilesystemOptions>,
         environment: EnvironmentOptions,
     ) -> Result<Self> {
+        let (options, configured_build_options) = filesystem
+            .map(FilesystemOptions::into_pip_options)
+            .unwrap_or_default();
+        let restricted_build_options =
+            uv_preview::is_enabled(PreviewFeature::RestrictedBuildOptions)
+                .then(|| {
+                    restricted_pip_build_options(&args, &environment, configured_build_options)
+                })
+                .transpose()?;
         let Options {
             top_level,
             pip,
             install_mirrors: filesystem_install_mirrors,
             ..
-        } = filesystem
-            .map(FilesystemOptions::into_options)
-            .unwrap_or_default();
+        } = options;
 
         let PipOptions {
             python,
@@ -4748,19 +4794,6 @@ impl PipSettings {
             .unwrap_or_default();
         let link_mode = link_mode.combine(top_level_link_mode);
         let compile_bytecode = compile_bytecode.combine(top_level_compile_bytecode);
-        let no_binary =
-            NoBinary::from_pip_args(no_binary.unwrap_or_default()).combine(NoBinary::from_args(
-                top_level_no_binary,
-                top_level_no_binary_package.unwrap_or_default(),
-            ));
-        let no_build = NoBuild::from_pip_args(
-            only_binary.unwrap_or_default(),
-            no_build.unwrap_or_default(),
-        )
-        .combine(NoBuild::from_args(
-            top_level_no_build,
-            top_level_no_build_package.unwrap_or_default(),
-        ));
         let no_sources = no_sources.combine(top_level_no_sources);
         let no_sources_package = no_sources_package.combine(top_level_no_sources_package);
         let upgrade = upgrade.combine(top_level_upgrade);
@@ -4966,15 +4999,37 @@ impl PipSettings {
                 reinstall_package.unwrap_or_default(),
             ))
             .unwrap_or_default(),
-            build_options: BuildOptions::new(
-                resolve_pip_no_binary(args.no_binary, environment.no_binary_package, no_binary)?,
-                resolve_pip_no_build(
-                    args.no_build,
-                    args.only_binary,
-                    environment.no_build_package,
-                    no_build,
-                )?,
-            ),
+            build_options: if let Some(build_options) = restricted_build_options {
+                build_options
+            } else {
+                let no_binary = NoBinary::from_pip_args(no_binary.unwrap_or_default()).combine(
+                    NoBinary::from_args(
+                        top_level_no_binary,
+                        top_level_no_binary_package.unwrap_or_default(),
+                    ),
+                );
+                let no_build = NoBuild::from_pip_args(
+                    only_binary.unwrap_or_default(),
+                    no_build.unwrap_or_default(),
+                )
+                .combine(NoBuild::from_args(
+                    top_level_no_build,
+                    top_level_no_build_package.unwrap_or_default(),
+                ));
+                PipBuildOptions::Combine(BuildOptions::new(
+                    resolve_pip_no_binary(
+                        args.no_binary,
+                        environment.no_binary_package,
+                        no_binary,
+                    )?,
+                    resolve_pip_no_build(
+                        args.no_build,
+                        args.only_binary,
+                        environment.no_build_package,
+                        no_build,
+                    )?,
+                ))
+            },
             install_mirrors: environment
                 .install_mirrors
                 .combine(filesystem_install_mirrors),

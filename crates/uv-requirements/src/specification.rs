@@ -30,7 +30,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashSet;
 use tracing::instrument;
 
@@ -92,6 +92,8 @@ pub struct RequirementsSpecification {
     pub no_binary: NoBinary,
     /// The `--no-build` flags to enforce when selecting distributions.
     pub no_build: NoBuild,
+    /// The file that sets the build options when the preview requires a single source.
+    pub build_options_source: Option<RequirementsInput>,
 }
 
 impl RequirementsSpecification {
@@ -236,6 +238,7 @@ impl RequirementsSpecification {
                 .collect(),
             no_binary: requirements_txt.no_binary,
             no_build: requirements_txt.only_binary,
+            build_options_source: requirements_txt.build_options_source,
             require_hashes: requirements_txt.require_hashes,
             ..Self::default()
         }
@@ -590,8 +593,11 @@ impl RequirementsSpecification {
             spec.no_index |= source.no_index;
             spec.extra_index_urls.extend(source.extra_index_urls);
             spec.find_links.extend(source.find_links);
-            spec.no_binary.extend(source.no_binary);
-            spec.no_build.extend(source.no_build);
+            spec.extend_build_options(
+                source.no_binary,
+                source.no_build,
+                source.build_options_source,
+            )?;
             spec.require_hashes |= source.require_hashes;
         }
 
@@ -630,8 +636,11 @@ impl RequirementsSpecification {
             spec.no_index |= source.no_index;
             spec.extra_index_urls.extend(source.extra_index_urls);
             spec.find_links.extend(source.find_links);
-            spec.no_binary.extend(source.no_binary);
-            spec.no_build.extend(source.no_build);
+            spec.extend_build_options(
+                source.no_binary,
+                source.no_build,
+                source.build_options_source,
+            )?;
             spec.require_hashes |= source.require_hashes;
         }
 
@@ -658,8 +667,11 @@ impl RequirementsSpecification {
             spec.no_index |= source.no_index;
             spec.extra_index_urls.extend(source.extra_index_urls);
             spec.find_links.extend(source.find_links);
-            spec.no_binary.extend(source.no_binary);
-            spec.no_build.extend(source.no_build);
+            spec.extend_build_options(
+                source.no_binary,
+                source.no_build,
+                source.build_options_source,
+            )?;
             spec.require_hashes |= source.require_hashes;
         }
 
@@ -683,6 +695,29 @@ impl RequirementsSpecification {
         }
 
         Ok(spec)
+    }
+
+    /// In preview, apply a shared file's build options once and reject options from a different file.
+    fn extend_build_options(
+        &mut self,
+        no_binary: NoBinary,
+        no_build: NoBuild,
+        source: Option<RequirementsInput>,
+    ) -> Result<()> {
+        if let Some(previous) = &self.build_options_source
+            && let Some(source) = &source
+        {
+            if previous == source {
+                return Ok(());
+            }
+            bail!("Specify `--no-binary` and `--only-binary` in a single input file");
+        }
+        if source.is_some() {
+            self.build_options_source = source;
+        }
+        self.no_binary.extend(no_binary);
+        self.no_build.extend(no_build);
+        Ok(())
     }
 
     /// Parse an individual package requirement.
