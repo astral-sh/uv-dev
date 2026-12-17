@@ -1,0 +1,43 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "issue",
+        "number": 80,
+        "title": "contents: proxy-index无法工作",
+        "url": "https://github.com/mirrorz-org/mirrorz-docs/issues/80",
+        "state": "closed",
+        "reason": "Reports the same MirrorZ 302 and artifact-prefix mismatch on uv 0.13.15. The MirrorZ maintainers closed their documentation issue after reverting the proxy-index instructions."
+      },
+      {
+        "kind": "pull_request",
+        "number": 20790,
+        "title": "Support proxy indexes through reversible artifact URLs",
+        "url": "https://github.com/astral-sh/uv/pull/20790",
+        "state": "merged",
+        "reason": "Introduced proxy indexes in uv 0.13.10 using a reversible swap between fixed artifact URL prefixes. That mapping accounts for the rejection when the Simple API response advertises a different mirror host."
+      },
+      {
+        "kind": "issue",
+        "number": 23275,
+        "title": "proxy-index: path-independent artifact mapping (Artifactory layout), follow-up to astral-sh/uv#20790",
+        "url": "https://github.com/astral-sh/uv/issues/23275",
+        "state": "open",
+        "reason": "Tracks mapping artifacts in both directions when registries such as Artifactory and Google Artifact Registry change the path suffix. MirrorZ can preserve that suffix while the Simple API redirect changes the advertised artifact host."
+      },
+      {
+        "kind": "issue",
+        "number": 6349,
+        "title": "Request for `uv.lock` to support different index urls across different developer machines and CI environments",
+        "url": "https://github.com/astral-sh/uv/issues/6349",
+        "state": "closed",
+        "reason": "The original portable-lockfile discussion includes a pre-feature workaround for MirrorZ's variable redirect target. Maintainers closed it after the fixed-prefix implementation landed and directed other use cases to separate issues."
+      }
+    ],
+    "search_scope": "Searched open and closed uv issues and open, closed, and merged pull requests for `proxy-index`, `artifact-base-url`, the prefix-mismatch error, Simple API redirects, MirrorZ and CERNET, and broader mirror, registry, and redirect terms. Followed the portable-lockfile and reversible artifact mapping discussions and checked the release notes. Supplemented empty pull request search results with an all-state pull request listing filtered for redirects, mirrors, proxy indexes, and artifact mapping. Ruled out astral-sh/uv#23677, which reports the same error for an Artifactory path mismatch, astral-sh/uv#7153, which concerns the registry recorded after an ordinary index redirects, and astral-sh/uv#23698, an unmerged cache revalidation proposal involving stale relative links. Some additional issue queries were rate-limited."
+  },
+  "type": "enhancement",
+  "type_reason": "uv follows the Simple API redirect, then checks the advertised artifact URL against the configured proxy prefix before mapping it back to PyPI. That fixed-prefix check is part of the original proxy-index design. Supporting a mirror selector whose artifact origin changes would extend that design. The related mapping issue covers different artifact path layouts, and no existing uv issue or pull request was found that tracks this redirect case.",
+  "summary": "MirrorZ independently reported the same failure and reverted its setup instructions. The original uv implementation requires a fixed artifact prefix, and the open mapping follow-up concerns registries with different artifact paths.",
+  "draft_response": "uv follows the Simple API redirect in your example. The error occurs when the selected mirror advertises an artifact URL outside your configured `artifact-base-url`, which uv uses to map the URL back to PyPI. For now, you can point both `url` and `artifact-base-url` directly at one mirror whose advertised artifact URLs match that prefix and preserve PyPI's artifact paths. This issue can track support for MirrorZ's changing mirror targets."
+}
