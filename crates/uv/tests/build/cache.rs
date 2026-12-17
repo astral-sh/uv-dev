@@ -609,6 +609,38 @@ fn cached_index_wheel_hash() -> Result<()> {
     Ok(())
 }
 
+/// Removing the wheel cache entry forces a fresh extraction with the same archive ID.
+/// Renaming `WHEEL` to `WHEEL.old` lets us distinguish replacing the archive from restoring
+/// just the missing file.
+#[test]
+fn replace_archive_missing_wheel_metadata() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let wheel = binary_payload_wheel(&context)?;
+    context.pip_install().arg(&wheel).assert().success();
+
+    let archive = fs_err::read_dir(context.cache_bucket(CacheBucket::Archive).path())?
+        .next()
+        .transpose()?
+        .context("missing cached archive")?
+        .path();
+    let dist_info = archive.join("binary_payload-0.1.0.dist-info");
+    context.reset_venv();
+    fs_err::remove_dir_all(context.cache_bucket(CacheBucket::Wheels).path())?;
+    fs_err::rename(dist_info.join("WHEEL"), dist_info.join("WHEEL.old"))?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&wheel), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + binary-payload==0.1.0 (from file://[TEMP_DIR]/binary_payload-0.1.0-py3-none-any.whl)
+    ");
+    assert!(dist_info.join("WHEEL").is_file());
+    assert!(!dist_info.join("WHEEL.old").exists());
+    Ok(())
+}
+
 #[test]
 fn binary_payloads_stay_in_archive_without_zip_validation_local() -> Result<()> {
     let context = uv_test::test_context!("3.12");
