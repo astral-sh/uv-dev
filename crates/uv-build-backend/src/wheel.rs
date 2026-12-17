@@ -765,7 +765,8 @@ fn wheel_writer(file: &NamedTempFile, compression: CompressionMethod) -> impl Di
 impl<W: AsyncWrite + AsyncSeek + Unpin> DirectoryWriter for ZipDirectoryWriter<W> {
     fn write_bytes(&mut self, path: &str, bytes: &[u8]) -> Result<(), Error> {
         trace!("Adding `{}`", path);
-        block_on(self.writer.add_file(path, bytes, EntryMetadata::default()))?;
+        block_on(self.writer.add_file(path, bytes, EntryMetadata::default()))
+            .map_err(|err| Error::ZipEntry(path.to_owned(), err))?;
         self.record.push(RecordEntry::from_bytes(path, bytes));
         Ok(())
     }
@@ -779,7 +780,8 @@ impl<W: AsyncWrite + AsyncSeek + Unpin> DirectoryWriter for ZipDirectoryWriter<W
             path,
             FilePayload::new(file.size, reader),
             EntryMetadata::default().executable(file.executable),
-        ))?;
+        ))
+        .map_err(|err| Error::ZipEntry(path.to_owned(), err))?;
         self.record.push(RecordEntry {
             path: path.to_string(),
             hash: base64.encode(hasher.finalize()),
@@ -790,7 +792,8 @@ impl<W: AsyncWrite + AsyncSeek + Unpin> DirectoryWriter for ZipDirectoryWriter<W
 
     fn write_directory(&mut self, directory: &str) -> Result<(), Error> {
         trace!("Adding directory `{}`", directory);
-        block_on(self.writer.add_directory(directory))?;
+        block_on(self.writer.add_directory(directory))
+            .map_err(|err| Error::ZipEntry(directory.to_owned(), err))?;
         Ok(())
     }
 
@@ -801,10 +804,11 @@ impl<W: AsyncWrite + AsyncSeek + Unpin> DirectoryWriter for ZipDirectoryWriter<W
         let mut record_bytes = Vec::new();
         write_record(&mut record_bytes, dist_info_dir, self.record)?;
         block_on(self.writer.add_file(
-            record_path,
+            &record_path,
             record_bytes.as_slice(),
             EntryMetadata::default(),
-        ))?;
+        ))
+        .map_err(|err| Error::ZipEntry(record_path, err))?;
         trace!("Adding central directory");
         block_on(self.writer.finish())?;
         Ok(())

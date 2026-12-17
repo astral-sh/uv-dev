@@ -72,6 +72,11 @@ pub enum Error {
         #[source]
         err: walkdir::Error,
     },
+    #[error("Failed to write `{0}` to wheel")]
+    ZipEntry(
+        String,
+        #[source] zip_codec::BuildError<zip_codec::EncodeError>,
+    ),
     #[error("Failed to write wheel zip archive")]
     Zip(#[from] zip_codec::BuildError<zip_codec::EncodeError>),
     #[error("Failed to write `RECORD` file")]

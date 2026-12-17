@@ -327,6 +327,41 @@ fn preserve_executable_bit() -> Result<()> {
     Ok(())
 }
 
+/// Report the wheel entry path when the ZIP encoder rejects a backslash in a Unix filename.
+#[test]
+#[cfg(unix)]
+fn wheel_error_identifies_invalid_filename() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+
+        [build-system]
+        requires = ["uv_build>=0.7,<10000"]
+        build-backend = "uv_build"
+    "#})?;
+    context.temp_dir.child("src/project/__init__.py").touch()?;
+    context.temp_dir.child(r"src/project/a\b.txt").touch()?;
+
+    // Pass no snapshot filters so the literal `a\b.txt` doesn't appear as `a/b.txt`.
+    let filters: &[(&str, &str)] = &[];
+    uv_snapshot!(filters, context
+        .build_backend()
+        .arg("build-wheel")
+        .arg(context.temp_dir.path()), @r"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to write `project/a\b.txt` to wheel
+      cause: at byte 0: invalid ZIP: invalid ZIP filename
+    ");
+
+    Ok(())
+}
+
 /// Test `tool.uv.build-backend.module-name`.
 ///
 /// We include only the module specified by `module-name`, ignoring the project name and all other
