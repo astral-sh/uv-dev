@@ -8,6 +8,10 @@ The reporter wants to set `astral-mirror-url` once in user- or system-level `uv.
 
 uv 0.11.14 added the Astral mirror environment override in astral-sh/uv#19206. The Python mirror settings in astral-sh/uv#8695 provide a TOML precedent. No existing item tracks a TOML key for the Astral-wide override.
 
+## Maintainer feedback
+
+Maintainer zsol considers the TOML setting a reasonable improvement and expects it to be relatively easy to implement.
+
 ## Draft response
 
 uv currently reads the Astral mirror URL from `UV_ASTRAL_MIRROR_URL`. For now, set it in the environment that launches uv, such as your IDE, service, or CI job. The Python mirror settings provide a precedent for configuring this in `uv.toml` (astral-sh/uv#8695). The next step is to agree on which configuration scopes `astral-mirror-url` should support and how it should interact with the existing overrides.
