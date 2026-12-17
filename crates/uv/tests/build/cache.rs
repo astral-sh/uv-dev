@@ -959,7 +959,6 @@ fn binary_payloads_use_archive_file_store() -> Result<()> {
     Ok(())
 }
 
-/// Re-extracting a wheel can encounter its old archive after an interrupted cache cleanup.
 #[test]
 fn refresh_wheel_with_incomplete_archive() -> Result<()> {
     let context = uv_test::test_context!("3.12")
@@ -983,6 +982,8 @@ fn refresh_wheel_with_incomplete_archive() -> Result<()> {
         .transpose()?
         .context("missing cached archive")?
         .path();
+    // Leave the archive directory in place so re-extracting the unchanged wheel collides with
+    // the same archive ID.
     fs_err::remove_file(archive.join("binary_payload-0.1.0.dist-info/WHEEL"))?;
 
     let target = context.temp_dir.child("fresh-target");

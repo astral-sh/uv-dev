@@ -441,9 +441,9 @@ impl Cache {
 
     /// Persist a temporary directory to the artifact store under a caller-selected ID.
     ///
-    /// The ID must uniquely identify the directory contents. Reuse an existing archive with the
-    /// same ID if it contains all entries in `temp_dir`. If the existing archive is incomplete,
-    /// persist the extraction under a unique ID.
+    /// The supplied ID must uniquely identify the directory contents. If the existing archive has
+    /// missing entries or mismatched file types, persist the extraction under a new ID.
+    /// Use the returned ID to locate the archive.
     pub async fn persist_with_id(
         &self,
         temp_dir: tempfile::TempDir,
@@ -465,8 +465,8 @@ impl Cache {
                     .await
                     .map_err(io::Error::other)??;
             if !complete {
-                // Other cache entries may still reference this directory. Publish the complete
-                // extraction under a fresh ID so those readers can keep using their paths.
+                // Other cache entries may still reference this directory, so publish the fresh
+                // extraction under a new ID without replacing it.
                 return self.persist(temp_dir.path(), path).await;
             }
         }

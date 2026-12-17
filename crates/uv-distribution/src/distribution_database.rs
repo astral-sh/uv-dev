@@ -1449,9 +1449,9 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
         // Determine the last-modified time of the wheel.
         let modified = Timestamp::from_path(path).map_err(Error::CacheRead)?;
 
-        // An explicit refresh can recover a cached wheel whose archive no longer has all its
-        // files, even if the source wheel's timestamp has not changed.
         let pointer_entry = wheel_entry.with_file(format!("{}.rev", filename.cache_key()));
+        // Cached files can disappear while the source wheel's timestamp stays unchanged.
+        // Honor refresh requests before reusing the pointer.
         let pointer = if self
             .build_context
             .cache()
