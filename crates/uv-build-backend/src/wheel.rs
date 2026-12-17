@@ -206,11 +206,7 @@ fn write_wheel(
     // Add the license files validated for the metadata.
     if !metadata.license_files.is_empty() {
         debug!("Adding license files");
-        let license_dir = format!(
-            "{}-{}.dist-info/licenses/",
-            pyproject_toml.name().as_dist_info_name(),
-            pyproject_toml.version()
-        );
+        let license_dir = format!("{}/licenses/", dist_info_dir(pyproject_toml));
 
         let license_dir = Path::new(&license_dir);
         write_directory_once(&mut wheel_writer, &mut written_directories, license_dir)?;
@@ -234,16 +230,13 @@ fn write_wheel(
     )?;
 
     debug!("Adding metadata files to wheel");
-    let dist_info_dir = write_dist_info(
-        &mut wheel_writer,
+    finish_wheel(
+        wheel_writer,
         pyproject_toml,
         filename,
         &metadata,
         uv_version,
-    )?;
-    wheel_writer.close(&dist_info_dir)?;
-
-    Ok(())
+    )
 }
 
 /// Build a wheel from the source tree and place it in the output directory.
@@ -308,14 +301,13 @@ pub fn build_editable(
 
     debug!("Adding metadata files to: {}", wheel_path.user_display());
     let metadata = pyproject_toml.to_metadata(source_tree)?;
-    let dist_info_dir = write_dist_info(
-        &mut wheel_writer,
+    finish_wheel(
+        wheel_writer,
         &pyproject_toml,
         &filename,
         &metadata,
         uv_version,
     )?;
-    wheel_writer.close(&dist_info_dir)?;
 
     temp_file
         .persist(&wheel_path)
@@ -425,16 +417,27 @@ pub fn metadata(
         "Writing metadata files to `{}`",
         metadata_directory.user_display()
     );
-    let mut wheel_writer = FilesystemWriter::new(metadata_directory);
     let metadata = pyproject_toml.to_metadata(source_tree)?;
-    let dist_info_dir = write_dist_info(
-        &mut wheel_writer,
+    let dist_info_dir = dist_info_dir(&pyproject_toml);
+    fs_err::create_dir(metadata_directory.join(&dist_info_dir))?;
+
+    let mut record = Vec::new();
+    write_dist_info_files(
+        &dist_info_dir,
         &pyproject_toml,
         &filename,
         &metadata,
         uv_version,
+        |path, bytes| {
+            trace!("Adding `{}`", path);
+            fs_err::write(metadata_directory.join(path), bytes)?;
+            record.push(RecordEntry::from_bytes(path, bytes));
+            Ok(())
+        },
     )?;
-    wheel_writer.close(&dist_info_dir)?;
+    trace!("Adding `{dist_info_dir}/RECORD`");
+    let mut writer = File::create(metadata_directory.join(&dist_info_dir).join("RECORD"))?;
+    write_record(&mut writer, &dist_info_dir, record)?;
 
     Ok(dist_info_dir)
 }
@@ -451,6 +454,16 @@ struct RecordEntry {
     hash: String,
     /// The size of the file in bytes.
     size: u64,
+}
+
+impl RecordEntry {
+    fn from_bytes(path: &str, bytes: &[u8]) -> Self {
+        Self {
+            path: path.to_string(),
+            hash: base64.encode(Sha256::digest(bytes)),
+            size: bytes.len() as u64,
+        }
+    }
 }
 
 /// Read the input file and write it both to the hasher and the target file.
@@ -650,32 +663,51 @@ fn wheel_subdir_from_globs(
     Ok(())
 }
 
-/// Add `METADATA` and `entry_points.txt` to the dist-info directory.
-///
-/// Returns the name of the dist-info directory.
-fn write_dist_info(
-    writer: &mut dyn DirectoryWriter,
+fn dist_info_dir(pyproject_toml: &PyProjectToml) -> String {
+    format!(
+        "{}-{}.dist-info",
+        pyproject_toml.name().as_dist_info_name(),
+        pyproject_toml.version()
+    )
+}
+
+/// Write the dist-info directory and close the wheel.
+fn finish_wheel(
+    mut writer: impl DirectoryWriter,
     pyproject_toml: &PyProjectToml,
     filename: &WheelFilename,
     metadata: &Metadata23,
     uv_version: &str,
-) -> Result<String, Error> {
-    let dist_info_dir = format!(
-        "{}-{}.dist-info",
-        pyproject_toml.name().as_dist_info_name(),
-        pyproject_toml.version()
-    );
-
+) -> Result<(), Error> {
+    let dist_info_dir = dist_info_dir(pyproject_toml);
     writer.write_directory(&dist_info_dir)?;
+    write_dist_info_files(
+        &dist_info_dir,
+        pyproject_toml,
+        filename,
+        metadata,
+        uv_version,
+        |path, bytes| writer.write_bytes(path, bytes),
+    )?;
+    writer.close(&dist_info_dir)
+}
 
+fn write_dist_info_files(
+    dist_info_dir: &str,
+    pyproject_toml: &PyProjectToml,
+    filename: &WheelFilename,
+    metadata: &Metadata23,
+    uv_version: &str,
+    mut write: impl FnMut(&str, &[u8]) -> Result<(), Error>,
+) -> Result<(), Error> {
     // Add `WHEEL` and `WHEEL.json`.
     let wheel_info = WheelInfo::new(filename, uv_version);
-    writer.write_bytes(
+    write(
         &format!("{dist_info_dir}/WHEEL"),
         wheel_info.to_string().as_bytes(),
     )?;
     if uv_preview::is_enabled(PreviewFeature::MetadataJson) {
-        writer.write_bytes(
+        write(
             &format!("{dist_info_dir}/WHEEL.json"),
             &serde_json::to_vec(&wheel_info).map_err(Error::Json)?,
         )?;
@@ -683,27 +715,25 @@ fn write_dist_info(
 
     // Add `entry_points.txt`.
     if let Some(entrypoint) = pyproject_toml.to_entry_points()? {
-        writer.write_bytes(
+        write(
             &format!("{dist_info_dir}/entry_points.txt"),
             entrypoint.as_bytes(),
         )?;
     }
 
     // Add `METADATA` and `METADATA.json`.
-    writer.write_bytes(
+    write(
         &format!("{dist_info_dir}/METADATA"),
         metadata.core_metadata_format().as_bytes(),
     )?;
     if uv_preview::is_enabled(PreviewFeature::MetadataJson) {
-        writer.write_bytes(
+        write(
             &format!("{dist_info_dir}/METADATA.json"),
             &serde_json::to_vec(metadata).map_err(Error::Json)?,
         )?;
     }
 
-    // `RECORD` is added on closing.
-
-    Ok(dist_info_dir)
+    Ok(())
 }
 
 /// The contents of the `WHEEL` and `WHEEL.json` files.
@@ -891,13 +921,7 @@ impl<W: AsyncWrite + AsyncSeek + Unpin> DirectoryWriter for ZipDirectoryWriter<W
         let entry = Self::entry(path, self.compression, Self::REGULAR_FILE_MODE);
         block_on(self.writer.write_entry_whole(entry, bytes))?;
 
-        let hash = base64.encode(Sha256::new().chain_update(bytes).finalize());
-        self.record.push(RecordEntry {
-            path: path.to_string(),
-            hash,
-            size: bytes.len() as u64,
-        });
-
+        self.record.push(RecordEntry::from_bytes(path, bytes));
         Ok(())
     }
 
@@ -924,12 +948,7 @@ impl<W: AsyncWrite + AsyncSeek + Unpin> DirectoryWriter for ZipDirectoryWriter<W
             let entry = Self::entry(path, self.compression, mode);
             block_on(self.writer.write_entry_whole(entry, &bytes))?;
 
-            let hash = base64.encode(Sha256::new().chain_update(&bytes).finalize());
-            self.record.push(RecordEntry {
-                path: path.to_string(),
-                hash,
-                size: bytes.len() as u64,
-            });
+            self.record.push(RecordEntry::from_bytes(path, &bytes));
         } else {
             let mut reader = BufReader::new(File::open(file)?);
             let mut writer = self.new_writer(path, executable_bit)?;
@@ -964,69 +983,6 @@ impl<W: AsyncWrite + AsyncSeek + Unpin> DirectoryWriter for ZipDirectoryWriter<W
 
         trace!("Adding central directory");
         block_on(self.writer.close())?;
-        Ok(())
-    }
-}
-
-struct FilesystemWriter {
-    /// The virtualenv or metadata directory that add file paths are relative to.
-    root: PathBuf,
-    /// The entries in the `RECORD` file.
-    record: Vec<RecordEntry>,
-}
-
-impl FilesystemWriter {
-    fn new(root: &Path) -> Self {
-        Self {
-            root: root.to_owned(),
-            record: Vec::new(),
-        }
-    }
-
-    /// Add a file with the given name and return a writer for it.
-    fn new_writer<'slf>(&'slf mut self, path: &str) -> Result<Box<dyn Write + 'slf>, Error> {
-        trace!("Adding `{}`", path);
-        Ok(Box::new(File::create(self.root.join(path))?))
-    }
-}
-
-/// File system writer.
-impl DirectoryWriter for FilesystemWriter {
-    fn write_bytes(&mut self, path: &str, bytes: &[u8]) -> Result<(), Error> {
-        trace!("Adding `{}`", path);
-        let hash = base64.encode(Sha256::new().chain_update(bytes).finalize());
-        self.record.push(RecordEntry {
-            path: path.to_string(),
-            hash,
-            size: bytes.len() as u64,
-        });
-
-        Ok(fs_err::write(self.root.join(path), bytes)?)
-    }
-    fn write_file(&mut self, path: &str, file: &Path) -> Result<(), Error> {
-        trace!("Adding `{}` from `{}`", path, file.user_display());
-        let mut reader = BufReader::new(File::open(file)?);
-        let mut writer = self.new_writer(path)?;
-        let record = write_hashed(path, &mut reader, &mut writer)?;
-        drop(writer);
-        self.record.push(record);
-        Ok(())
-    }
-
-    fn write_directory(&mut self, directory: &str) -> Result<(), Error> {
-        trace!("Adding directory `{}`", directory);
-        Ok(fs_err::create_dir(self.root.join(directory))?)
-    }
-
-    /// Write the `RECORD` file.
-    fn close(mut self, dist_info_dir: &str) -> Result<(), Error> {
-        let record = mem::take(&mut self.record);
-        write_record(
-            &mut self.new_writer(&format!("{dist_info_dir}/RECORD"))?,
-            dist_info_dir,
-            record,
-        )?;
-
         Ok(())
     }
 }
