@@ -5,6 +5,8 @@ use anyhow::Result;
 use assert_cmd::prelude::*;
 use assert_fs::fixture::ChildPath;
 use assert_fs::prelude::*;
+#[cfg(all(unix, feature = "test-python"))]
+use fs_err::os::unix::fs::symlink;
 use indoc::{formatdoc, indoc};
 
 use uv_test::uv_snapshot;
@@ -576,6 +578,189 @@ fn uninstall_record_path_traversal() -> Result<()> {
     assert!(target_file.exists());
     assert!(!init_py.exists());
 
+    Ok(())
+}
+
+/// Uninstall must not follow a `RECORD` entry through a directory symlink outside the environment.
+#[cfg(all(unix, feature = "test-python"))]
+#[test]
+fn uninstall_record_symlink_path_traversal() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+
+    context
+        .init()
+        .arg("--lib")
+        .arg("evilpkg")
+        .assert()
+        .success();
+    context.pip_install().arg("./evilpkg").assert().success();
+
+    let target_dir = context.temp_dir.child("outside");
+    let target_file = target_dir.child("target.txt");
+    target_file.write_str("I should not be deleted")?;
+    let parent_target_file = context.temp_dir.child("parent-target.txt");
+    parent_target_file.write_str("I should not be deleted either")?;
+    symlink(target_dir.path(), context.site_packages().join("escaped"))?;
+
+    let record_file = context
+        .site_packages()
+        .join("evilpkg-0.1.0.dist-info/RECORD");
+    let record = fs_err::read_to_string(&record_file)?;
+    fs_err::write(
+        &record_file,
+        format!(
+            "{}\nescaped/target.txt,,0\nescaped/../parent-target.txt,,0\n",
+            record.trim()
+        ),
+    )?;
+
+    let init_py = context.site_packages().join("evilpkg/__init__.py");
+    assert!(target_file.exists());
+    assert!(init_py.exists());
+
+    uv_snapshot!(context.filters(), context.pip_uninstall().arg("evilpkg"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    warning: Invalid `RECORD` entry in `evilpkg==0.1.0 (from file://[TEMP_DIR]/evilpkg)` that escapes the Python environment, skipping: escaped/target.txt
+    Uninstalled 1 package in [TIME]
+     - evilpkg==0.1.0 (from file://[TEMP_DIR]/evilpkg)
+    ");
+
+    assert!(target_file.exists());
+    assert!(parent_target_file.exists());
+    assert!(!init_py.exists());
+
+    Ok(())
+}
+
+/// A trailing separator or dot makes the OS follow a directory symlink during removal.
+#[cfg(all(unix, feature = "test-python"))]
+#[test]
+fn uninstall_record_directory_symlink() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let site_packages = ChildPath::new(context.site_packages());
+    let dist_info = site_packages.child("example-1.0.dist-info");
+    dist_info
+        .child("METADATA")
+        .write_str("Name: example\nVersion: 1.0\n")?;
+    dist_info.child("RECORD").write_str(indoc! {"
+        slash/,,
+        dot/.,,
+        link,,
+        example-1.0.dist-info/METADATA,,
+        example-1.0.dist-info/RECORD,,
+    "})?;
+
+    let outside = context.temp_dir.child("outside");
+    let target = outside.child("keep.txt");
+    target.touch()?;
+    symlink(outside.path(), site_packages.join("slash"))?;
+    symlink(outside.path(), site_packages.join("dot"))?;
+    symlink(outside.path(), site_packages.join("link"))?;
+
+    uv_snapshot!(context.filters(), context.pip_uninstall().arg("example"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    warning: Invalid `RECORD` entry in `example==1.0` that escapes the Python environment, skipping: slash/
+    Uninstalled 1 package in [TIME]
+     - example==1.0
+    ");
+    assert!(target.exists());
+    assert!(site_packages.join("slash").is_symlink());
+    assert!(site_packages.join("dot").is_symlink());
+    assert!(!site_packages.join("link").is_symlink());
+    Ok(())
+}
+
+/// Removing `..` lexically would direct bytecode cleanup through a different symlink.
+#[cfg(all(unix, feature = "test-python"))]
+#[test]
+fn uninstall_record_resolved_parent_cleanup() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let site_packages = ChildPath::new(context.site_packages());
+    let dist_info = site_packages.child("example-1.0.dist-info");
+    dist_info
+        .child("METADATA")
+        .write_str("Name: example\nVersion: 1.0\n")?;
+    dist_info.child("RECORD").write_str(indoc! {"
+        alias/../pkg/module.py,,
+        example-1.0.dist-info/METADATA,,
+        example-1.0.dist-info/RECORD,,
+    "})?;
+
+    let real = site_packages.child("real");
+    real.child("inner").create_dir_all()?;
+    real.child("pkg/module.py").touch()?;
+    real.child("pkg/__pycache__/module.pyc").touch()?;
+    symlink(real.join("inner"), site_packages.join("alias"))?;
+    let outside = context.temp_dir.child("outside");
+    let unrelated = outside.child("__pycache__/keep.pyc");
+    unrelated.touch()?;
+    symlink(outside.path(), site_packages.join("pkg"))?;
+
+    uv_snapshot!(context.filters(), context.pip_uninstall().arg("example"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Uninstalled 1 package in [TIME]
+     - example==1.0
+    ");
+    assert!(!real.join("pkg").exists());
+    assert!(unrelated.exists());
+    Ok(())
+}
+
+/// The parent exceeds `MAX_PATH` on Windows even when `site-packages` is short.
+#[cfg(feature = "test-python")]
+#[test]
+fn uninstall_record_long_parent() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let site_packages = ChildPath::new(context.site_packages());
+    let component = "x".repeat(90);
+    let module = format!("example/{component}/{component}/{component}/module.py");
+    site_packages.child(&module).touch()?;
+
+    let dist_info = site_packages.child("example-1.0.dist-info");
+    dist_info
+        .child("METADATA")
+        .write_str("Name: example\nVersion: 1.0\n")?;
+    dist_info.child("RECORD").write_str(&formatdoc! {"
+        {module},,
+        example-1.0.dist-info/METADATA,,
+        example-1.0.dist-info/RECORD,,
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_uninstall().arg("example"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Uninstalled 1 package in [TIME]
+     - example==1.0
+    ");
+    assert!(!site_packages.join("example").try_exists()?);
+    Ok(())
+}
+
+/// Another distribution can already have removed the parent of a shared file.
+#[cfg(feature = "test-python")]
+#[test]
+fn uninstall_record_missing_parent() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let dist_info = ChildPath::new(context.site_packages().join("example-1.0.dist-info"));
+    dist_info
+        .child("METADATA")
+        .write_str("Name: example\nVersion: 1.0\n")?;
+    dist_info.child("RECORD").write_str(indoc! {"
+        shared/module.py,,
+        example-1.0.dist-info/METADATA,,
+        example-1.0.dist-info/RECORD,,
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_uninstall().arg("example"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Uninstalled 1 package in [TIME]
+     - example==1.0
+    ");
+    assert!(!dist_info.exists());
     Ok(())
 }
 
