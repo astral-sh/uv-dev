@@ -2065,8 +2065,14 @@ mod test {
                 find_links: [],
                 no_index: false,
                 require_hashes: false,
-                no_binary: None,
-                only_binary: None,
+                no_binary: NoBinary {
+                    all: false,
+                    packages: [],
+                },
+                only_binary: NoBuild {
+                    all: false,
+                    packages: [],
+                },
             }
             "#);
         });
@@ -2126,14 +2132,18 @@ mod test {
                 find_links: [],
                 no_index: false,
                 require_hashes: false,
-                no_binary: Packages(
-                    [
+                no_binary: NoBinary {
+                    all: false,
+                    packages: [
                         PackageName(
                             "flask",
                         ),
                     ],
-                ),
-                only_binary: None,
+                },
+                only_binary: NoBuild {
+                    all: false,
+                    packages: [],
+                },
             }
             "#);
         });
@@ -2234,8 +2244,14 @@ mod test {
                 find_links: [],
                 no_index: true,
                 require_hashes: false,
-                no_binary: None,
-                only_binary: None,
+                no_binary: NoBinary {
+                    all: false,
+                    packages: [],
+                },
+                only_binary: NoBuild {
+                    all: false,
+                    packages: [],
+                },
             }
             "#);
         });
@@ -2486,8 +2502,14 @@ mod test {
                 find_links: [],
                 no_index: false,
                 require_hashes: false,
-                no_binary: All,
-                only_binary: None,
+                no_binary: NoBinary {
+                    all: true,
+                    packages: [],
+                },
+                only_binary: NoBuild {
+                    all: false,
+                    packages: [],
+                },
             }
             "#);
         });
@@ -2853,8 +2875,14 @@ mod test {
                 find_links: [],
                 no_index: false,
                 require_hashes: false,
-                no_binary: None,
-                only_binary: None,
+                no_binary: NoBinary {
+                    all: false,
+                    packages: [],
+                },
+                only_binary: NoBuild {
+                    all: false,
+                    packages: [],
+                },
             }
             "#);
         });
