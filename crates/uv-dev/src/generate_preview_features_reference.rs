@@ -403,6 +403,13 @@ mod tests {
         resolution can be retained even when their packages are absent from the final dependency
         graph.
 
+        ### `restricted-build-options` {#restricted-build-options}
+
+        In `uv.toml` and `pyproject.toml`, the `pip` lists for `no-binary` and `only-binary` accept
+        only package names. Requirements and constraints files reject `:none:` but allow `:all:`
+        with named exceptions, such as `--only-binary :all:` followed by `--no-binary foo`.
+        On the command line, both flags accept package names, `:all:`, and `:none:`.
+
         ### `s3-endpoint` {#s3-endpoint}
 
         uv can authenticate requests to an S3-compatible storage endpoint using AWS Signature

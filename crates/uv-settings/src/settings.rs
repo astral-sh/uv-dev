@@ -19,6 +19,7 @@ use uv_distribution_types::{
     PackageConfigSettings, PipExtraIndex, PipFindLinks, PipIndex, ProxyIndex, StaticMetadata,
     SupportedVariantProperties,
 };
+use uv_errors::{Hinted, Hints};
 use uv_install_wheel::LinkMode;
 use uv_macros::{CombineOptions, DeserializeUntagged, OptionsMetadata};
 use uv_normalize::{ExtraName, PackageName, PipGroupName};
@@ -2355,7 +2356,58 @@ pub struct PipOptions {
     pub torch_backend: Option<TorchMode>,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum PipBuildOptionsError {
+    #[error("`pip.no-binary` does not accept `:all:`")]
+    NoBinaryAll,
+    #[error("`pip.only-binary` does not accept `:all:`")]
+    OnlyBinaryAll,
+    #[error("`{0}` does not accept the `:none:` reset")]
+    Reset(&'static str),
+}
+
+impl Hinted for PipBuildOptionsError {
+    fn hints(&self) -> Hints<'_> {
+        match self {
+            Self::NoBinaryAll => Hints::from(
+                "Pass `--no-binary :all:` on the command line. To apply the restriction to other commands too, set `no-binary = true` and list packages that require wheels in `no-build-package` at the top level.",
+            ),
+            Self::OnlyBinaryAll => Hints::from(
+                "Use `pip.no-build = true` to require wheels and list any exceptions in `pip.no-binary`.",
+            ),
+            Self::Reset(key) => Hints::from(format!(
+                "Remove `:none:` from `{key}` or disable the `restricted-build-options` preview feature."
+            )),
+        }
+    }
+}
+
 impl PipOptions {
+    /// Check the configured lists before applying command-line overrides, which allow resets.
+    pub fn validate_build_options(&self) -> Result<(), PipBuildOptionsError> {
+        for (key, specifiers, all) in [
+            (
+                "pip.no-binary",
+                &self.no_binary,
+                PipBuildOptionsError::NoBinaryAll,
+            ),
+            (
+                "pip.only-binary",
+                &self.only_binary,
+                PipBuildOptionsError::OnlyBinaryAll,
+            ),
+        ] {
+            for specifier in specifiers.iter().flatten() {
+                match specifier {
+                    PackageNameSpecifier::Package(_) => {}
+                    PackageNameSpecifier::All => return Err(all),
+                    PackageNameSpecifier::None => return Err(PipBuildOptionsError::Reset(key)),
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Resolve the [`PipOptions`] relative to the given root directory.
     fn relative_to(mut self, root_dir: &Path) -> Result<Self, IndexUrlError> {
         rebase_indexes(

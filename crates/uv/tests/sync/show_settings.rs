@@ -4165,6 +4165,7 @@ fn preview_features() {
     +            PypiAttestations,
     +            LocalDateExcludeNewer,
     +            SystemCertsDefault,
+    +            RestrictedBuildOptions,
     +        ],
          },
          python_preference: Managed,

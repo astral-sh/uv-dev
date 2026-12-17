@@ -545,6 +545,13 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
 
     if let Some(filesystem) = &mut filesystem {
         filesystem.validate_exclude_newer(globals.preview)?;
+        if globals
+            .preview
+            .is_enabled(PreviewFeature::RestrictedBuildOptions)
+            && let Some(pip) = &filesystem.pip
+        {
+            pip.validate_build_options()?;
+        }
     }
 
     // Don't initialize the rayon threadpool yet, this is too costly when we're doing a noop sync.

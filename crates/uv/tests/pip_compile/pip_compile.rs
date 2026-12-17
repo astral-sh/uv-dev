@@ -7817,6 +7817,242 @@ fn emit_build_options_from_environment() -> Result<()> {
     Ok(())
 }
 
+/// A reset in the user configuration can erase a project restriction when the lists are joined.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "Configuration tests are not yet supported on Windows"
+)]
+fn restricted_build_options_user_reset() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("uv.toml").write_str(indoc! {r#"
+        preview-features = ["restricted-build-options"]
+        [pip]
+        no-binary = ["a"]
+    "#})?;
+    let user_config = context.user_config_dir.child("uv/uv.toml");
+    user_config.write_str(indoc! {r#"
+        [pip]
+        no-binary = [":none:"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile().arg("requirements.in"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: `pip.no-binary` does not accept the `:none:` reset
+
+    hint: Remove `:none:` from `pip.no-binary` or disable the `restricted-build-options` preview feature.
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn restricted_build_options_pyproject_all() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let pyproject = context.temp_dir.child("pyproject.toml");
+    pyproject.write_str(indoc! {r#"
+        [tool.uv.pip]
+        only-binary = [":all:"]
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--preview-features").arg("restricted-build-options"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: `pip.only-binary` does not accept `:all:`
+
+    hint: Use `pip.no-build = true` to require wheels and list any exceptions in `pip.no-binary`.
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn restricted_build_options_nested_reset() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("-r child.txt")?;
+    context
+        .temp_dir
+        .child("child.txt")
+        .write_str("-c constraints.txt")?;
+    let constraints = context.temp_dir.child("constraints.txt");
+    constraints.write_str(indoc! {"
+        --only-binary a
+        --only-binary :none:
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--preview-features").arg("restricted-build-options"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Error parsing included file in `requirements.in` at position 0
+      cause: Error parsing included file in `child.txt` at position 0
+      cause: Build option reset `--only-binary :none:` is not allowed in `constraints.txt` at 2:1
+
+    hint: Remove `--only-binary :none:` or disable the `restricted-build-options` preview feature.
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn restricted_build_options_requirements_reset() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let requirements = context.temp_dir.child("requirements.in");
+    requirements.write_str(indoc! {"
+        --no-binary a
+        --no-binary :none:
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--preview-features").arg("restricted-build-options"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Build option reset `--no-binary :none:` is not allowed in `requirements.in` at 2:1
+
+    hint: Remove `--no-binary :none:` or disable the `restricted-build-options` preview feature.
+    ");
+
+    Ok(())
+}
+
+/// Only a wheel is available for `a`. The exception must apply even when it precedes `:all:`.
+#[test]
+fn restricted_build_options_source_only_with_exception() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    let requirements = context.temp_dir.child("requirements.in");
+    requirements.write_str(indoc! {"
+        --only-binary a
+        --no-binary :all:
+        a
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url").arg(server.index_url())
+        .arg("--preview-features").arg("restricted-build-options")
+        .arg("--emit-build-options")
+        .arg("--no-header"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --no-binary :all:
+    --only-binary a
+
+    a==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+#[test]
+fn restricted_build_options_wheel_only_with_exception() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    context.temp_dir.child("requirements.in").write_str("a")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url").arg(server.index_url())
+        .arg("--preview-features").arg("restricted-build-options")
+        .arg("--only-binary").arg(":all:")
+        .arg("--no-binary").arg("b")
+        .arg("--emit-build-options")
+        .arg("--no-header")
+        .arg("-o").arg("requirements.txt"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --only-binary :all:
+    --no-binary b
+
+    a==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.pip_sync()
+        .arg("requirements.txt")
+        .arg("--index-url").arg(server.index_url())
+        .arg("--preview-features").arg("restricted-build-options"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + a==1.0.0
+    ");
+
+    Ok(())
+}
+
+/// Only `a` is a dependency. The generated file must also retain the options for `b` and `c`.
+#[test]
+fn restricted_build_options_named_round_trip() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    let requirements = context.temp_dir.child("requirements.in");
+    requirements.write_str(indoc! {"
+        --only-binary a
+        --no-binary b
+        --only-binary c
+        a
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url").arg(server.index_url())
+        .arg("--preview-features").arg("restricted-build-options")
+        .arg("--emit-build-options")
+        .arg("--no-header")
+        .arg("-o").arg("requirements.txt"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --no-binary b
+    --only-binary a
+    --only-binary c
+
+    a==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.txt")
+        .arg("--index-url").arg(server.index_url())
+        .arg("--preview-features").arg("restricted-build-options")
+        .arg("--emit-build-options")
+        .arg("--no-header"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --no-binary b
+    --only-binary a
+    --only-binary c
+
+    a==1.0.0
+        # via -r requirements.txt
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
 /// Respect the `--no-index` flag in a `requirements.txt` file.
 #[test]
 fn no_index_requirements_txt() -> Result<()> {

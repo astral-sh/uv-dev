@@ -23,6 +23,7 @@ uv-errors = { workspace = true }
 uv-fs = { workspace = true }
 uv-normalize = { workspace = true }
 uv-pep508 = { workspace = true }
+uv-preview = { workspace = true }
 uv-pypi-types = { workspace = true }
 uv-redacted = { workspace = true }
 uv-warnings = { workspace = true }
@@ -40,6 +41,8 @@ unscanny = { workspace = true }
 http = ["reqwest", "reqwest-middleware"]
 
 [dev-dependencies]
+uv-preview = { workspace = true, features = ["testing"] }
+
 anyhow = { workspace = true }
 assert_fs = { workspace = true }
 indoc = { workspace = true }
