@@ -5,12 +5,13 @@ use std::path::{Path, PathBuf};
 
 use itertools::Itertools;
 use reqwest::{Certificate, Identity};
-use rustls_native_certs::{CertificateResult, load_certs_from_paths};
+use rustls_native_certs::{CertificateResult, ErrorKind, load_certs_from_paths};
 use rustls_pki_types::CertificateDer;
 use tracing::{debug, warn};
 use webpki::{Error as WebPkiError, anchor_from_trusted_cert};
 use x509_parser::prelude::{FromDer, X509Certificate};
 
+use uv_configuration::TlsCaStore;
 use uv_fs::Simplified;
 use uv_static::EnvVars;
 use uv_warnings::warn_user_once;
@@ -18,6 +19,7 @@ use uv_warnings::warn_user_once;
 #[derive(Debug, Clone)]
 enum CertificateSource {
     CertFileArg(PathBuf),
+    TlsCaStore(PathBuf),
     SslCertFile(PathBuf),
     SslCertDir(PathBuf),
 }
@@ -26,6 +28,7 @@ impl CertificateSource {
     const fn description(&self) -> &'static str {
         match self {
             Self::CertFileArg(_) => "--cert",
+            Self::TlsCaStore(_) => "tls-ca-store",
             Self::SslCertFile(_) => EnvVars::SSL_CERT_FILE,
             Self::SslCertDir(_) => EnvVars::SSL_CERT_DIR,
         }
@@ -33,7 +36,10 @@ impl CertificateSource {
 
     fn path(&self) -> &Path {
         match self {
-            Self::CertFileArg(path) | Self::SslCertFile(path) | Self::SslCertDir(path) => path,
+            Self::CertFileArg(path)
+            | Self::TlsCaStore(path)
+            | Self::SslCertFile(path)
+            | Self::SslCertDir(path) => path,
         }
     }
 }
@@ -206,10 +212,42 @@ impl Certificates {
     /// via the semver-unstable [`ClientBuilder::tls_backend_preconfigured`], which also means
     /// taking ownership of ALPN, SNI, certificate verification, and mTLS configuration that reqwest
     /// otherwise handles for us.
-    pub(crate) fn webpki_roots() -> Self {
+    fn webpki_roots() -> Self {
         // Each [`CertificateDer`] in [`webpki_root_certs::TLS_SERVER_ROOT_CERTS`] borrows from static
         // data, so cloning into the [`Vec`] only copies the fat pointer, not the certificate bytes.
         Self(webpki_root_certs::TLS_SERVER_ROOT_CERTS.to_vec())
+    }
+
+    /// Load the roots supplied to the TLS verifier. The platform verifier loads the system
+    /// store itself, so it only needs certificates from the other selected stores.
+    pub(crate) fn from_stores(stores: &[TlsCaStore]) -> Result<Self, CertificateFileError> {
+        let mut certificates = Self::default();
+        for store in stores {
+            let roots = match store {
+                TlsCaStore::System => continue,
+                TlsCaStore::Bundled => Self::webpki_roots(),
+                TlsCaStore::File(file) => {
+                    Self::load_file(file, &CertificateSource::TlsCaStore(file.clone()))?
+                }
+                TlsCaStore::Dir(dir) => {
+                    let metadata = dir
+                        .metadata()
+                        .map_err(|err| CertificateFileError::DirectoryIo(dir.clone(), err))?;
+                    if !metadata.is_dir() {
+                        return Err(CertificateFileError::NotDirectory(dir.clone()));
+                    }
+                    Self::from_explicit_path(
+                        Self::from_paths(None, Some(dir)),
+                        &CertificateSource::TlsCaStore(dir.clone()),
+                    )?
+                }
+            };
+            certificates.0.extend(roots.0);
+        }
+        if stores.len() > 1 {
+            certificates.dedup();
+        }
+        Ok(certificates)
     }
 
     /// Load a custom CA certificate bundle from an explicit path.
@@ -217,6 +255,10 @@ impl Certificates {
     /// Unlike [`Self::from_ssl_cert_file`], an invalid path or a bundle without any valid
     /// certificates returns an error instead of being ignored with a warning.
     pub fn from_file(file: &Path) -> Result<Self, CertificateFileError> {
+        Self::load_file(file, &CertificateSource::CertFileArg(file.to_path_buf()))
+    }
+
+    fn load_file(file: &Path, source: &CertificateSource) -> Result<Self, CertificateFileError> {
         let metadata = file
             .metadata()
             .map_err(|err| CertificateFileError::Io(file.to_path_buf(), err))?;
@@ -224,19 +266,33 @@ impl Certificates {
             return Err(CertificateFileError::NotFile(file.to_path_buf()));
         }
 
-        let result = Self::from_paths(Some(file), None);
+        Self::from_explicit_path(Self::from_paths(Some(file), None), source)
+    }
+
+    fn from_explicit_path(
+        result: CertificateResult,
+        source: &CertificateSource,
+    ) -> Result<Self, CertificateFileError> {
         for err in &result.errors {
             warn!(
-                "Failed to load certificate file ({}): {err}",
-                file.simplified_display()
+                "Failed to load certificates ({}): {err}",
+                source.path().simplified_display()
             );
         }
-        let certs =
-            Self::from(result).filter_invalid(&CertificateSource::CertFileArg(file.to_path_buf()));
+        let certs = Self(result.certs).filter_invalid(source);
         if certs.0.is_empty() {
-            return Err(CertificateFileError::NoValidCertificates(
-                file.to_path_buf(),
-            ));
+            let path = source.path().to_path_buf();
+            if let Some(error) = result.errors.into_iter().next() {
+                // `rustls-native-certs` includes the cause in its display text. Use the inner
+                // error so uv prints it once, with the failing entry's path for I/O errors.
+                return Err(match error.kind {
+                    ErrorKind::Io { path, inner } => CertificateFileError::Load(path, inner.into()),
+                    ErrorKind::Pem(err) => CertificateFileError::Load(path, err.into()),
+                    ErrorKind::Os(err) => CertificateFileError::Load(path, err),
+                    _ => CertificateFileError::Load(path, error.into()),
+                });
+            }
+            return Err(CertificateFileError::NoValidCertificates(path));
         }
         Ok(certs)
     }
@@ -483,6 +539,12 @@ pub enum CertificateFileError {
     Io(PathBuf, #[source] io::Error),
     #[error("Certificate path is not a file: {}", .0.simplified_display())]
     NotFile(PathBuf),
+    #[error("Failed to read certificate directory `{}`", .0.simplified_display())]
+    DirectoryIo(PathBuf, #[source] io::Error),
+    #[error("Certificate path is not a directory: {}", .0.simplified_display())]
+    NotDirectory(PathBuf),
+    #[error("Failed to load certificates from `{}`", .0.simplified_display())]
+    Load(PathBuf, #[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("No valid certificates found in: {}", .0.simplified_display())]
     NoValidCertificates(PathBuf),
 }

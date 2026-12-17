@@ -49,8 +49,7 @@ use uv_settings::{
     IndexOptions, LockCheck, LockedFlag, LockedSource, MalwareCheckSettings, Options,
     PipIndexOptions, PipOptions, PreviewFeaturesOption, PreviewOption, PublishOptions,
     PythonInstallMirrors, PythonListKinds, ResolverInstallerOptions, ResolverInstallerSchema,
-    ResolverInstallerSettings, ResolverSettings, TlsCaStore, resolve_build_hash_checking,
-    resolve_prerelease,
+    ResolverInstallerSettings, ResolverSettings, resolve_build_hash_checking, resolve_prerelease,
 };
 use uv_static::EnvVars;
 use uv_torch::{AmdGpuArchitecture, TorchMode};
@@ -401,7 +400,7 @@ impl NetworkSettings {
 /// The certificate sources used for TLS verification.
 #[derive(Debug, Clone)]
 pub struct CertificateSettings {
-    /// A custom CA bundle overrides both the system and bundled roots.
+    /// `--cert`, `SSL_CERT_FILE`, and `SSL_CERT_DIR` override all selected stores.
     pub custom: Option<Certificates>,
     pub stores: TlsCaStores,
 }
@@ -443,7 +442,7 @@ fn resolve_tls_ca_stores(
                 check_conflicts(Flag::from_cli("tls-ca-store"), Flag::from_cli(name))?;
             }
         }
-        return Ok(TlsCaStore::resolve(stores));
+        return TlsCaStores::new(stores.clone()).map_err(anyhow::Error::msg);
     }
 
     if let Some(system) = flag(args.system_certs, args.no_system_certs, "system-certs")? {

@@ -1,6 +1,7 @@
 use std::env;
-use std::fmt::{Debug, Write};
+use std::fmt::{self, Debug, Write};
 use std::num::ParseIntError;
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTimeError};
 
@@ -22,8 +23,9 @@ use uv_auth::{
     AuthMiddleware, Credentials, CredentialsCache, CredentialsFromUrlError, CredentialsPrompt,
     Indexes, RealmRef,
 };
-use uv_configuration::ProxyUrlKind;
-use uv_configuration::{Concurrency, KeyringProviderType, ProxyUrl, TrustedHost};
+use uv_configuration::{
+    Concurrency, KeyringProviderType, ProxyUrl, ProxyUrlKind, TlsCaStore, TrustedHost,
+};
 use uv_distribution_types::IndexCredentialsError;
 use uv_errors::{Hinted, Hints};
 use uv_git::GitHttpSettings;
@@ -41,7 +43,7 @@ use uv_warnings::warn_user_once_with_chain;
 
 use crate::linehaul::LineHaul;
 use crate::middleware::{AzureStorageMiddleware, OfflineMiddleware, StatusCodeMiddleware};
-use crate::tls::{Certificates, read_identity};
+use crate::tls::{CertificateFileError, Certificates, read_identity};
 use crate::{Connectivity, MetadataRangeRequest, RetriableError, RetryState, UvRetryMiddleware};
 
 pub const DEFAULT_RETRIES: u32 = 3;
@@ -80,6 +82,8 @@ pub enum ClientBuildError {
     #[error("failed to build HTTP client")]
     SystemCertificates(#[source] NoSystemCertificates),
     #[error(transparent)]
+    CertificateFile(#[from] CertificateFileError),
+    #[error(transparent)]
     Credentials(#[from] CredentialsFromUrlError),
     #[error(transparent)]
     IndexCredentials(#[from] IndexCredentialsError),
@@ -89,7 +93,10 @@ impl ClientBuildError {
     /// Return whether this is an expected user-facing failure.
     pub fn is_user_failure(&self) -> bool {
         match self {
-            Self::SystemCertificates(_) | Self::Credentials(_) | Self::IndexCredentials(_) => true,
+            Self::SystemCertificates(_)
+            | Self::CertificateFile(_)
+            | Self::Credentials(_)
+            | Self::IndexCredentials(_) => true,
             Self::Reqwest(_) => false,
         }
     }
@@ -638,13 +645,14 @@ impl<'a> BaseClientBuilder<'a> {
             let _ = write!(user_agent_string, " {output}");
         }
 
-        let (certificate_source, custom_certs) = if let Some(custom) = &self.custom_certificates {
-            (CertificateSource::Custom, Some(custom.to_reqwest_certs()))
+        // An explicit override replaces the entire selection, even if it contains no valid
+        // certificates. Only read selected files and directories when they will be used.
+        let (certificate_source, certificates) = if let Some(custom) = &self.custom_certificates {
+            (CertificateSource::Custom, custom.to_reqwest_certs())
         } else if self.is_offline() {
-            // An empty override lets offline clients read the cache without loading a CA store.
-            (CertificateSource::Offline, Some(Vec::new()))
+            (CertificateSource::Offline, Vec::new())
         } else {
-            (CertificateSource::Stores(self.tls_ca_stores), None)
+            self.tls_ca_stores.load()?
         };
 
         // Create a secure client that validates certificates.
@@ -652,9 +660,9 @@ impl<'a> BaseClientBuilder<'a> {
             &user_agent_string,
             read_timeout,
             connect_timeout,
-            custom_certs.clone(),
+            certificate_source,
+            certificates.clone(),
             Security::Secure,
-            self.redirect_policy,
         )?;
 
         // Create an insecure client that accepts invalid certificates.
@@ -662,9 +670,9 @@ impl<'a> BaseClientBuilder<'a> {
             &user_agent_string,
             read_timeout,
             connect_timeout,
-            custom_certs,
+            certificate_source,
+            certificates,
             Security::Insecure,
-            self.redirect_policy,
         )?;
 
         Ok((raw_client, raw_dangerous_client, certificate_source))
@@ -675,9 +683,9 @@ impl<'a> BaseClientBuilder<'a> {
         user_agent: &str,
         read_timeout: Duration,
         connect_timeout: Duration,
-        custom_certs: Option<Vec<Certificate>>,
+        certificate_source: CertificateSource,
+        certificates: Vec<Certificate>,
         security: Security,
-        redirect_policy: RedirectPolicy,
     ) -> Result<Client, ClientBuildError> {
         // Configure the builder.
         let client_builder = ClientBuilder::new()
@@ -686,7 +694,7 @@ impl<'a> BaseClientBuilder<'a> {
             .pool_max_idle_per_host(20)
             .read_timeout(read_timeout)
             .connect_timeout(connect_timeout)
-            .redirect(redirect_policy.reqwest_policy());
+            .redirect(self.redirect_policy.reqwest_policy());
 
         let client_builder = if self.preview.is_enabled(PreviewFeature::Http2KeepAlive) {
             client_builder
@@ -704,22 +712,11 @@ impl<'a> BaseClientBuilder<'a> {
 
         let client_builder = client_builder.tls_backend_rustls();
 
-        // Configure the certificate source.
-        //
-        // Non-empty `SSL_CERT_FILE` and `SSL_CERT_DIR` values override the default certificate
-        // source, even when no valid certificates can be loaded from their configured paths.
-        let client_builder =
-            if let Some(custom_certs) = custom_certs {
-                client_builder.tls_certs_only(custom_certs)
-            } else {
-                match self.tls_ca_stores {
-                    TlsCaStores::System => client_builder,
-                    TlsCaStores::Bundled => client_builder
-                        .tls_certs_only(Certificates::webpki_roots().to_reqwest_certs()),
-                    TlsCaStores::SystemAndBundled => client_builder
-                        .tls_certs_merge(Certificates::webpki_roots().to_reqwest_certs()),
-                }
-            };
+        let client_builder = if certificate_source == CertificateSource::System {
+            client_builder.tls_certs_merge(certificates)
+        } else {
+            client_builder.tls_certs_only(certificates)
+        };
 
         // Configure mTLS.
         let client_builder = if let Some(ssl_client_cert) = env::var_os(EnvVars::SSL_CLIENT_CERT) {
@@ -763,7 +760,7 @@ impl<'a> BaseClientBuilder<'a> {
             client_builder = client_builder.proxy(proxy);
         }
 
-        client_builder.build().map_err(Into::into)
+        Ok(client_builder.build()?)
     }
 
     fn apply_middleware(&self, client: Client) -> ClientWithMiddleware {
@@ -854,40 +851,92 @@ pub struct BaseClient {
     cache_read_runtime: Arc<CacheReadRuntime>,
 }
 
-/// The CA stores to trust when no custom certificates are configured.
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub enum TlsCaStores {
-    System,
-    Bundled,
-    SystemAndBundled,
+/// A non-empty selection of CA stores, independent of order and repeated entries.
+#[derive(Clone, Eq, PartialEq)]
+pub struct TlsCaStores(Vec<TlsCaStore>);
+
+impl Debug for TlsCaStores {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0.as_slice() {
+            [store] => store.fmt(f),
+            stores => stores.fmt(f),
+        }
+    }
 }
 
 impl TlsCaStores {
+    pub fn new(stores: Vec<TlsCaStore>) -> Result<Self, &'static str> {
+        if stores.is_empty() {
+            return Err("`tls-ca-store` must contain at least one CA store");
+        }
+        for store in &stores {
+            if let TlsCaStore::File(path) | TlsCaStore::Dir(path) = store
+                && path.as_os_str().is_empty()
+            {
+                return Err("`tls-ca-store` paths cannot be empty");
+            }
+        }
+        let mut stores = Self(stores);
+        stores.normalize();
+        Ok(stores)
+    }
+
+    fn normalize(&mut self) {
+        self.0.sort_unstable();
+        self.0.dedup();
+    }
+
+    /// Resolve paths against the directory containing the configuration file.
+    pub fn relative_to(&mut self, root: &Path) {
+        for store in &mut self.0 {
+            if let TlsCaStore::File(path) | TlsCaStore::Dir(path) = store {
+                *path = root.join(&*path);
+            }
+        }
+        // Joining a relative path can change its order or make it equal to an absolute path.
+        self.normalize();
+    }
+
     /// Choose the default store when the user has not selected one.
     pub fn platform_default(preview: Preview) -> Self {
-        if cfg!(any(target_os = "macos", windows))
-            || (cfg!(target_os = "linux") && preview.is_enabled(PreviewFeature::SystemCertsDefault))
-        {
-            Self::System
-        } else {
-            Self::Bundled
-        }
+        Self::from_system_certs(
+            cfg!(any(target_os = "macos", windows))
+                || (cfg!(target_os = "linux")
+                    && preview.is_enabled(PreviewFeature::SystemCertsDefault)),
+        )
     }
 
     /// The `system-certs` setting selects exactly one store.
-    pub const fn from_system_certs(system_certs: bool) -> Self {
+    pub fn from_system_certs(system_certs: bool) -> Self {
         if system_certs {
-            Self::System
+            Self(vec![TlsCaStore::System])
         } else {
-            Self::Bundled
+            Self(vec![TlsCaStore::Bundled])
         }
+    }
+
+    fn load(&self) -> Result<(CertificateSource, Vec<Certificate>), CertificateFileError> {
+        let source = if self.0.contains(&TlsCaStore::System) {
+            CertificateSource::System
+        } else if self.0 == [TlsCaStore::Bundled] {
+            CertificateSource::Bundled
+        } else {
+            CertificateSource::Custom
+        };
+        Ok((
+            source,
+            Certificates::from_stores(&self.0)?.to_reqwest_certs(),
+        ))
     }
 }
 
 /// The certificate roots used by a [`BaseClient`].
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub(crate) enum CertificateSource {
-    Stores(TlsCaStores),
+    /// The system verifier, optionally with additional roots.
+    System,
+    /// Only the bundled Mozilla roots.
+    Bundled,
     /// Offline clients do not load a CA store.
     Offline,
     /// Custom certificate roots.

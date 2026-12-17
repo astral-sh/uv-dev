@@ -10,8 +10,8 @@ use uv_configuration::{
     AddBoundsKind, AnnotationStyle, Attestations, BreakSystemPackagesRequest, BuildIsolation,
     CompileBytecodeRequest, ExcludeDependency, ExcludeNewerPackage, ForkStrategy, IndexStrategy,
     KeyringProviderType, PackageNameSpecifier, PrereleaseMode, PrereleasePackage, ProxyUrl,
-    Reinstall, RequiredVersion, ResolutionMode, TargetTriple, TrustedHost, TrustedPublishing,
-    Upgrade, serialize_exclude_newer_package_with_spans,
+    Reinstall, RequiredVersion, ResolutionMode, TargetTriple, TlsCaStore, TrustedHost,
+    TrustedPublishing, Upgrade, serialize_exclude_newer_package_with_spans,
 };
 use uv_distribution_types::{
     ConfigSettings, ExcludeNewerOverride, ExcludeNewerSpan, ExcludeNewerValue, ExtraBuildVariables,
@@ -35,7 +35,7 @@ use uv_workspace::pyproject::{
 };
 
 use crate::index_environment::{apply_artifact_base_urls, default_index_is_proxy};
-use crate::{EnvironmentOptions, FilesystemOptions, IndexSettingsError, ParsedOptions, TlsCaStore};
+use crate::{EnvironmentOptions, FilesystemOptions, IndexSettingsError, ParsedOptions};
 
 /// A `pyproject.toml` with an (optional) `[tool.uv]` section.
 #[allow(dead_code)]
@@ -230,7 +230,10 @@ impl Options {
     }
 
     /// Resolve the [`Options`] relative to the given root directory.
-    pub(crate) fn relative_to(self, root_dir: &Path) -> Result<Self, IndexUrlError> {
+    pub(crate) fn relative_to(mut self, root_dir: &Path) -> Result<Self, IndexUrlError> {
+        if let Some(stores) = &mut self.globals.tls.tls_ca_store {
+            stores.relative_to(root_dir);
+        }
         Ok(Self {
             top_level: self.top_level.relative_to(root_dir)?,
             pip: self.pip.map(|pip| pip.relative_to(root_dir)).transpose()?,
@@ -253,6 +256,11 @@ pub struct TlsOptions {
     /// the Mozilla roots bundled with uv. To trust both, specify a list. Including
     /// `"bundled"` can restore trust in roots removed from the system store.
     ///
+    /// Use `{ file = "ca.pem" }` for a PEM bundle or `{ dir = "certs" }` for a directory
+    /// of PEM files. Relative paths are resolved from the directory containing `uv.toml`.
+    /// To trust the bundled roots alongside a private CA, use
+    /// `tls-ca-store = ["bundled", { file = "ca.pem" }]`.
+    ///
     /// On macOS and Windows, uv uses the system store by default. On Linux, uv uses bundled
     /// Mozilla roots by default. A future release will prefer the system store on Linux.
     /// To try the new default, enable the `system-certs-default` preview feature.
@@ -263,10 +271,10 @@ pub struct TlsOptions {
     /// `tls-ca-store = "bundled"` in the user's `uv.toml`.
     #[option(
         default = "\"system\" (macOS and Windows) or \"bundled\" (Linux)",
-        value_type = "str | list[str]",
+        value_type = "str | table | list[str | table]",
         uv_toml_only = true,
         example = r#"
-            tls-ca-store = ["system", "bundled"]
+            tls-ca-store = ["bundled", { file = "ca.pem" }]
         "#
     )]
     #[cfg_attr(feature = "schemars", schemars(with = "Option<TlsCaStoreOption>"))]
@@ -288,10 +296,19 @@ pub struct TlsOptions {
 
 #[derive(Debug, Clone, DeserializeUntagged)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema), schemars(untagged))]
-#[serde(expecting = "a CA store name or a non-empty list of CA store names")]
+#[serde(
+    deny_unknown_fields,
+    expecting = "a CA store name, a file or directory table, or a non-empty list of CA stores"
+)]
 enum TlsCaStoreOption {
     #[untagged(string)]
     Store(TlsCaStore),
+    // The schema for `TlsCaStore` also covers the two path tables.
+    #[cfg_attr(feature = "schemars", schemars(skip))]
+    Path {
+        file: Option<PathBuf>,
+        dir: Option<PathBuf>,
+    },
     #[untagged(seq)]
     Stores(#[cfg_attr(feature = "schemars", schemars(length(min = 1)))] Vec<TlsCaStore>),
 }
@@ -302,13 +319,20 @@ impl TlsOptions {
         system_certs: Option<bool>,
     ) -> Result<Self, &'static str> {
         let tls_ca_store = match tls_ca_store {
-            Some(TlsCaStoreOption::Store(store)) => Some(TlsCaStore::resolve(&[store])),
-            Some(TlsCaStoreOption::Stores(stores)) => {
-                if stores.is_empty() {
-                    return Err("`tls-ca-store` must contain at least one CA store");
-                }
-                Some(TlsCaStore::resolve(&stores))
+            Some(TlsCaStoreOption::Store(store)) => Some(TlsCaStores::new(vec![store])?),
+            Some(TlsCaStoreOption::Path { file, dir }) => {
+                let store = match (file, dir) {
+                    (Some(path), None) => TlsCaStore::File(path),
+                    (None, Some(path)) => TlsCaStore::Dir(path),
+                    (None, None) | (Some(_), Some(_)) => {
+                        return Err(
+                            "a `tls-ca-store` table must specify exactly one of `file` or `dir`",
+                        );
+                    }
+                };
+                Some(TlsCaStores::new(vec![store])?)
             }
+            Some(TlsCaStoreOption::Stores(stores)) => Some(TlsCaStores::new(stores)?),
             None => None,
         };
         Ok(Self {
@@ -320,6 +344,7 @@ impl TlsOptions {
     /// Resolve the CA stores selected in the highest-priority configuration file.
     pub fn resolve(&self) -> Option<TlsCaStores> {
         self.tls_ca_store
+            .clone()
             .or_else(|| self.system_certs.map(TlsCaStores::from_system_certs))
     }
 }

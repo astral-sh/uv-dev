@@ -255,6 +255,62 @@ where
     (server, shutdown_tx)
 }
 
+/// A valid named store must not mask a path that supplies no trust anchors.
+#[cfg(feature = "test-python")]
+#[test]
+fn tls_ca_store_directory_without_valid_certificates() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("tqdm")?;
+    context
+        .temp_dir
+        .child("certs/ca.pem")
+        .write_str("invalid")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--no-index")
+        .args(["--tls-ca-store", "bundled,dir=certs"])
+        .env_remove(EnvVars::SSL_CERT_FILE)
+        .env_remove(EnvVars::SSL_CERT_DIR), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: No valid certificates found in: certs
+    ");
+    Ok(())
+}
+
+/// A PEM loading error explains why a directory supplied no usable roots.
+#[cfg(feature = "test-python")]
+#[test]
+fn tls_ca_store_directory_load_error() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("tqdm")?;
+    context.temp_dir.child("certs/ca.pem").write_str(indoc! {"
+        -----BEGIN CERTIFICATE-----
+        !invalid!
+        -----END CERTIFICATE-----
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--no-index")
+        .args(["--tls-ca-store", "dir=certs"])
+        .env_remove(EnvVars::SSL_CERT_FILE)
+        .env_remove(EnvVars::SSL_CERT_DIR), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to load certificates from `certs`
+      cause: base64 decode error: InvalidCharacter(33)
+    ");
+    Ok(())
+}
+
 /// An empty `SSL_CERT_FILE` prevents the Linux verifier from discovering system roots.
 #[cfg(all(feature = "test-python", target_os = "linux"))]
 #[test]

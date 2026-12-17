@@ -56,7 +56,8 @@ configuration files. Each selection replaces the entire list of stores. For exam
 You cannot combine `--tls-ca-store` with `--system-certs` or `--no-system-certs`.
 In the environment, `UV_TLS_CA_STORE` takes precedence over `UV_SYSTEM_CERTS`. Within a
 configuration file, `tls-ca-store` takes precedence over `system-certs`.
-[Custom certificates](#custom-certificates) override the selected stores.
+`SSL_CERT_FILE`, `SSL_CERT_DIR`, and `--cert` in `uv pip`
+[override the selected stores](#custom-certificates).
 
 To trust only bundled roots, use `--tls-ca-store bundled`, set `UV_TLS_CA_STORE=bundled`, or
 configure `tls-ca-store = "bundled"` in `uv.toml`. The older `--no-system-certs`,
@@ -72,6 +73,25 @@ When using the system store, uv relies on
 [`rustls-platform-verifier`](https://github.com/rustls/rustls-platform-verifier). On macOS and
 Windows, it delegates certificate verification to the operating system. On Linux, it loads the
 system roots and verifies certificates with `webpki`.
+
+### Files and directories
+
+This `uv.toml` configuration trusts a private CA alongside the bundled Mozilla roots.
+
+```toml
+tls-ca-store = ["bundled", { file = "company.pem" }]
+```
+
+For a single invocation, use `uv sync --tls-ca-store bundled,file=company.pem`.
+
+To trust only the certificates in a directory, use `tls-ca-store = { dir = "certs" }` or
+`uv sync --tls-ca-store dir=certs`. uv reads PEM files directly inside the directory. It does
+not search subdirectories. Each selected file or directory must contain at least one usable
+CA certificate.
+
+uv resolves relative paths from the directory containing `uv.toml` or, on the command line,
+from the working directory. Use `uv.toml` for paths containing commas.
+[`UV_TLS_CA_STORE`](../../reference/environment.md#uv_tls_ca_store) accepts only named stores.
 
 ## Custom certificates
 

@@ -18,6 +18,7 @@ use uv_cache::Cache;
 use uv_client::{BaseClientBuilder, Certificates, RegistryClientBuilder, TlsCaStores};
 #[cfg(target_os = "linux")]
 use uv_client::{Connectivity, NoSystemCertificates};
+use uv_configuration::TlsCaStore;
 use uv_distribution_types::IndexUrl;
 use uv_errors::{ErrorOptions, Hinted, write_error_chain_with_options};
 use uv_redacted::SafeUrl;
@@ -701,6 +702,81 @@ async fn test_ssl_cert_file_valid() -> Result<()> {
     Ok(())
 }
 
+/// The file and directory contain independent roots. Neither should replace the other.
+#[tokio::test]
+async fn test_tls_ca_store_file_and_dir() -> Result<()> {
+    let file = TestCertificate::new()?;
+    let directory = TestCertificate::new()?;
+    let untrusted = TestCertificate::new()?;
+    let certs = directory.ca_pem_dir();
+    // The directory remains usable when another PEM file fails to load.
+    fs_err::write(
+        certs.path().join("invalid.pem"),
+        "-----BEGIN CERTIFICATE-----\n!invalid!\n-----END CERTIFICATE-----\n",
+    )?;
+    let stores = TlsCaStores::new(vec![
+        TlsCaStore::File(file.trust_path.clone()),
+        TlsCaStore::Dir(certs.path().to_path_buf()),
+    ])
+    .map_err(anyhow::Error::msg)?;
+    let client = BaseClientBuilder::default()
+        .with_tls_ca_stores(stores)
+        .build()?;
+
+    let (server_task, addr) = start_https_user_agent_server(&file.server).await?;
+    let url = SafeUrl::from_str(&format!("https://{addr}"))?;
+    client.for_host(&url).get(url.clone()).send().await?;
+    server_task.await??;
+
+    let (server_task, addr) = start_https_user_agent_server(&directory.server).await?;
+    let url = SafeUrl::from_str(&format!("https://{addr}"))?;
+    client.for_host(&url).get(url.clone()).send().await?;
+    server_task.await??;
+
+    let (server_task, addr) = start_https_user_agent_server(&untrusted.server).await?;
+    let url = SafeUrl::from_str(&format!("https://{addr}"))?;
+    assert_fatal_reqwest_error(&client.for_host(&url).get(url.clone()).send().await);
+    let _ = server_task.await;
+    Ok(())
+}
+
+/// A private CA can supplement the platform verifier without being installed on the host.
+#[tokio::test]
+async fn test_tls_ca_store_system_and_file() -> Result<()> {
+    let cert = TestCertificate::new()?;
+    let stores = TlsCaStores::new(vec![
+        TlsCaStore::System,
+        TlsCaStore::File(cert.trust_path.clone()),
+    ])
+    .map_err(anyhow::Error::msg)?;
+    let client = BaseClientBuilder::default()
+        .with_tls_ca_stores(stores)
+        .build()?;
+    let (server_task, addr) = start_https_user_agent_server(&cert.server).await?;
+    let url = SafeUrl::from_str(&format!("https://{addr}"))?;
+    client.for_host(&url).get(url.clone()).send().await?;
+    server_task.await??;
+    Ok(())
+}
+
+/// An overriding bundle must work even when the selected store is unavailable.
+#[tokio::test]
+async fn test_custom_certs_override_tls_ca_store_path() -> Result<()> {
+    let cert = TestCertificate::new()?;
+    let dir = TempDir::new()?;
+    let stores = TlsCaStores::new(vec![TlsCaStore::File(dir.path().join("missing.pem"))])
+        .map_err(anyhow::Error::msg)?;
+    let client = BaseClientBuilder::default()
+        .with_tls_ca_stores(stores)
+        .custom_certificates(Certificates::from_file(&cert.trust_path)?)
+        .build()?;
+    let (server_task, addr) = start_https_user_agent_server(&cert.server).await?;
+    let url = SafeUrl::from_str(&format!("https://{addr}"))?;
+    client.for_host(&url).get(url.clone()).send().await?;
+    server_task.await??;
+    Ok(())
+}
+
 /// An explicit certificate file pointing to the server's CA cert is trusted.
 #[tokio::test]
 async fn test_cli_cert_valid() -> Result<()> {
@@ -940,7 +1016,7 @@ async fn test_offline_without_system_roots() -> Result<()> {
     async_with_vars(settings.ssl_vars(), async {
         BaseClientBuilder::default()
             .connectivity(Connectivity::Offline)
-            .with_tls_ca_stores(TlsCaStores::System)
+            .with_tls_ca_stores(TlsCaStores::from_system_certs(true))
             .build()?;
         Ok(())
     })
@@ -982,7 +1058,8 @@ async fn test_empty_system_certs_hint() -> Result<()> {
     let settings = client().ssl_cert_file(bundle.path());
 
     async_with_vars(settings.ssl_vars(), async {
-        let builder = BaseClientBuilder::default().with_tls_ca_stores(TlsCaStores::System);
+        let builder =
+            BaseClientBuilder::default().with_tls_ca_stores(TlsCaStores::from_system_certs(true));
         let error = builder
             .build()
             .expect_err("system trust requires usable system roots");
@@ -1006,7 +1083,9 @@ async fn test_empty_system_certs_hint() -> Result<()> {
         );
 
         // `--tls-ca-store bundled` must work without a system CA store.
-        builder.with_tls_ca_stores(TlsCaStores::Bundled).build()?;
+        builder
+            .with_tls_ca_stores(TlsCaStores::from_system_certs(false))
+            .build()?;
         Ok(())
     })
     .await
@@ -1076,13 +1155,17 @@ async fn test_system_and_bundled_certs() -> Result<()> {
     let cert = TestCertificate::new()?;
     let settings = client().ssl_cert_file(&cert.trust_path);
     async_with_vars(settings.ssl_vars(), async {
-        let builder = BaseClientBuilder::default().with_tls_ca_stores(TlsCaStores::System);
+        let builder =
+            BaseClientBuilder::default().with_tls_ca_stores(TlsCaStores::from_system_certs(true));
         let pypi = SafeUrl::from_str("https://pypi.org/")?;
         let system = builder.build()?;
         assert_fatal_reqwest_error(&system.for_host(&pypi).get(pypi.clone()).send().await);
 
         let client = builder
-            .with_tls_ca_stores(TlsCaStores::SystemAndBundled)
+            .with_tls_ca_stores(
+                TlsCaStores::new(vec![TlsCaStore::System, TlsCaStore::Bundled])
+                    .map_err(anyhow::Error::msg)?,
+            )
             .build()?;
         let (server_task, addr) = start_https_user_agent_server(&cert.server).await?;
         let url = SafeUrl::from_str(&format!("https://{addr}"))?;
@@ -1101,7 +1184,10 @@ async fn test_system_and_bundled_certs() -> Result<()> {
 async fn test_custom_certs_replace_system_and_bundled_certs() -> Result<()> {
     let cert = TestCertificate::new()?;
     let client = BaseClientBuilder::default()
-        .with_tls_ca_stores(TlsCaStores::SystemAndBundled)
+        .with_tls_ca_stores(
+            TlsCaStores::new(vec![TlsCaStore::System, TlsCaStore::Bundled])
+                .map_err(anyhow::Error::msg)?,
+        )
         .custom_certificates(Certificates::from_file(&cert.trust_path)?)
         .build()?;
     let url = SafeUrl::from_str("https://pypi.org/")?;
