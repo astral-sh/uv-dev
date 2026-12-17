@@ -12,8 +12,8 @@ use tracing::debug;
 use uv_cache::Cache;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::{
-    BuildIsolation, BuildOptions, Concurrency, Constraints, ExcludeDependency, ExtrasSpecification,
-    HashCheckingMode, IndexStrategy, NoBinary, NoBuild, NoSources, Override, PipCompileFormat,
+    BuildIsolation, Concurrency, Constraints, ExcludeDependency, ExtrasSpecification,
+    HashCheckingMode, IndexStrategy, NoSources, Override, PipBuildOptions, PipCompileFormat,
     Reinstall, Upgrade,
 };
 use uv_configuration::{KeyringProviderType, TargetTriple};
@@ -114,7 +114,7 @@ pub async fn pip_compile(
     build_isolation: BuildIsolation,
     extra_build_dependencies: &ExtraBuildDependencies,
     extra_build_variables: &ExtraBuildVariables,
-    build_options: BuildOptions,
+    build_options: PipBuildOptions,
     install_mirrors: PythonInstallMirrors,
     mut python_version: Option<PythonVersion>,
     python_platform: Option<TargetTriple>,
@@ -472,8 +472,8 @@ pub async fn pip_compile(
         state.git().insert(reference, sha);
     }
 
-    // Combine the `--no-binary` and `--no-build` flags from the requirements files.
-    let build_options = build_options.combine(no_binary, no_build);
+    // Include build restrictions from the requirements files.
+    let build_options = build_options.resolve(no_binary, no_build);
 
     // Resolve the flat indexes from `--find-links`.
     let flat_index = FlatIndex::load(&client, &cache, &index_locations).await?;
@@ -676,31 +676,22 @@ pub async fn pip_compile(
 
             // If necessary, include the `--no-binary` and `--only-binary` options.
             if include_build_options {
-                match build_options.no_binary() {
-                    NoBinary::None => {}
-                    NoBinary::All => {
-                        writeln!(writer, "--no-binary :all:")?;
-                        wrote_preamble = true;
-                    }
-                    NoBinary::Packages(packages) => {
-                        for package in packages {
-                            writeln!(writer, "--no-binary {package}")?;
-                            wrote_preamble = true;
-                        }
-                    }
+                // pip clears both lists on `:all:`, so emit the default before any exceptions.
+                if build_options.no_binary().all {
+                    writeln!(writer, "--no-binary :all:")?;
+                    wrote_preamble = true;
                 }
-                match build_options.no_build() {
-                    NoBuild::None => {}
-                    NoBuild::All => {
-                        writeln!(writer, "--only-binary :all:")?;
-                        wrote_preamble = true;
-                    }
-                    NoBuild::Packages(packages) => {
-                        for package in packages {
-                            writeln!(writer, "--only-binary {package}")?;
-                            wrote_preamble = true;
-                        }
-                    }
+                if build_options.no_build().all {
+                    writeln!(writer, "--only-binary :all:")?;
+                    wrote_preamble = true;
+                }
+                for package in &build_options.no_binary().packages {
+                    writeln!(writer, "--no-binary {package}")?;
+                    wrote_preamble = true;
+                }
+                for package in &build_options.no_build().packages {
+                    writeln!(writer, "--only-binary {package}")?;
+                    wrote_preamble = true;
                 }
             }
 
