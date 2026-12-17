@@ -84,6 +84,15 @@ to use the settings it recognizes. The same applies to keys in the `pip` and `au
 still validates the values of known settings, including fields in dependency metadata and source
 entries.
 
+By default, if uv cannot parse a `pyproject.toml` during settings discovery, it warns and continues
+searching parent directories. This can cause uv to skip a private default index. If workspace
+discovery fails, uv can also load a member's settings without applying the workspace's build
+restrictions.
+
+To stop on configuration errors, enable the [`strict-config` preview feature](./preview.md#strict-config)
+with `--preview-features strict-config` or `UV_PREVIEW_FEATURES=strict-config`. This feature takes
+effect before configuration files are loaded, so it cannot be enabled in a configuration file.
+
 If your project depends on a setting introduced in a newer release, use
 [`required-version`](../reference/settings.md#required-version) to prevent older versions of uv from
 running without it.

@@ -223,7 +223,9 @@ impl FilesystemOptions {
     ///
     /// The search starts at the given path and goes up the directory tree until a `uv.toml` file or
     /// `pyproject.toml` file is found.
-    pub fn find(path: &Path) -> Result<Option<Self>, Error> {
+    /// In strict mode an invalid file stops the search, since skipping it can change
+    /// which package index is used.
+    pub fn find(path: &Path, strict: bool) -> Result<Option<Self>, Error> {
         for ancestor in path.ancestors() {
             match Self::from_directory(ancestor) {
                 Ok(Some(options)) => {
@@ -232,18 +234,14 @@ impl FilesystemOptions {
                 Ok(None) => {
                     // Continue traversing the directory tree.
                 }
-                Err(Error::PyprojectToml(path, err)) => {
-                    // If we see an invalid `pyproject.toml`, warn but continue.
+                Err(Error::PyprojectToml(path, err)) if !strict => {
                     warn_user!(
                         "Failed to parse `{}` during settings discovery:\n{}",
                         path.user_display().cyan(),
                         textwrap::indent(&err.to_string(), "  ")
                     );
                 }
-                Err(err) => {
-                    // Otherwise, warn and stop.
-                    return Err(err);
-                }
+                Err(err) => return Err(err),
             }
         }
         Ok(None)

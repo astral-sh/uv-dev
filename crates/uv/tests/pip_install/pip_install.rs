@@ -879,6 +879,148 @@ fn invalid_pyproject_toml_option_schema() -> Result<()> {
     Ok(())
 }
 
+/// The invalid build setting would cause uv to skip the file containing the private index.
+#[test]
+fn strict_config_invalid_setting() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [tool.uv]
+        no-build = "yes"
+
+        [[tool.uv.index]]
+        name = "private"
+        url = "https://example.org/simple"
+        default = true
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("demo")
+        .arg("--show-settings")
+        .arg("--preview-features").arg("strict-config"), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: pyproject.toml
+      cause: invalid type: string "yes", expected a boolean
+             in `tool.uv.no-build`
+    "#);
+
+    Ok(())
+}
+
+/// The settings parser skips `tool.uv.sources`, so only workspace discovery catches
+/// this error before uv can fall back to the member's settings.
+#[test]
+fn strict_config_invalid_member_source() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [tool.uv]
+        no-build = true
+
+        [tool.uv.workspace]
+        members = ["member"]
+    "#})?;
+    let member = context.temp_dir.child("member");
+    member.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+
+        [tool.uv.sources]
+        demo = { url = "https://user:secret@example.org/demo.tar.gz", editable = "typo" }
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .current_dir(member.path())
+        .arg("demo")
+        .arg("--show-settings")
+        .env(EnvVars::UV_PREVIEW_FEATURES, "strict-config"), @r#"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: pyproject.toml
+      cause: invalid type: string "typo", expected a boolean
+             in `tool.uv.sources.demo.editable`
+    "#);
+
+    Ok(())
+}
+
+/// A settings-only file is invalid in a declared member, even when discovery starts there.
+#[test]
+fn strict_config_member_without_project() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let root = context.temp_dir.child("pyproject.toml");
+    root.write_str(indoc! {r#"
+        [tool.uv]
+        no-build = true
+
+        [tool.uv.workspace]
+        members = ["member"]
+    "#})?;
+    let member = context.temp_dir.child("member");
+    let manifest = member.child("pyproject.toml");
+    manifest.write_str(indoc! {"
+        [tool.uv]
+        no-build = false
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .current_dir(member.path())
+        .arg("demo")
+        .arg("--show-settings")
+        .arg("--preview-features").arg("strict-config"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: No `project` table found in: [TEMP_DIR]/member/pyproject.toml
+    ");
+
+    Ok(())
+}
+
+/// A partial checkout must still honor the workspace root's settings.
+#[test]
+fn strict_config_missing_workspace_member() -> Result<()> {
+    let context =
+        uv_test::test_context!("3.12").with_filter((uv_version::version(), "[UV_VERSION]"));
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [tool.uv]
+        required-version = ">=9999"
+
+        [tool.uv.workspace]
+        members = ["member", "sibling"]
+    "#})?;
+    context.temp_dir.child("sibling/README.md").touch()?;
+    let member = context.temp_dir.child("member");
+    member.child("pyproject.toml").write_str(indoc! {r#"
+        [project]
+        name = "member"
+        version = "0.1.0"
+
+        [tool.uv]
+        no-build = false
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .current_dir(member.path())
+        .arg("demo")
+        .arg("--show-settings")
+        .arg("--preview-features").arg("strict-config"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Required uv version `>=9999` does not match the running version `[UV_VERSION]`
+    ");
+
+    Ok(())
+}
+
 #[test]
 fn pyproject_toml_unknown_setting() -> Result<()> {
     let context = uv_test::test_context!("3.12");
