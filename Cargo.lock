@@ -6166,6 +6166,7 @@ dependencies = [
  "insta",
  "itertools 0.14.0",
  "jiff",
+ "openssl-probe",
  "owo-colors",
  "percent-encoding",
  "rcgen",

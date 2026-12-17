@@ -423,7 +423,9 @@ mod tests {
 
         ### `system-certs-default` {#system-certs-default}
 
-        Enables [system certificates](../concepts/authentication/certificates.md) by default on Linux.
+        Prefers the [system CA store](../concepts/authentication/certificates.md) on Linux.
+        If the system CA directories are absent, uv uses bundled roots. Explicitly selecting
+        `system` disables this fallback.
 
         ### `target-workspace-discovery` {#target-workspace-discovery}
 

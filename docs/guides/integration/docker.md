@@ -187,6 +187,9 @@ RUN apk add --no-cache ca-certificates
 ENV UV_TLS_CA_STORE=system
 ```
 
+In images such as `scratch` that lack system CA directories, uv uses bundled roots.
+Selecting `system` explicitly disables this fallback.
+
 For a `scratch` image, use uv's bundled roots by setting `UV_TLS_CA_STORE=bundled`.
 
 ### Installing a project
