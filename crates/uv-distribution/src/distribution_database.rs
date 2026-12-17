@@ -263,8 +263,8 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
 
     /// Retrieve distribution metadata and any hashes requested for resolution.
     ///
-    /// Source archive hashes are validated before executing build backends; wheel archive hash
-    /// validation is deferred to installation.
+    /// Source archive hashes are validated before executing build backends. Callers can also
+    /// require verification before reading metadata from local and direct URL wheels.
     #[instrument(skip_all, fields(%dist))]
     pub async fn get_or_build_wheel_metadata(
         &self,
@@ -697,10 +697,12 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
         hashes: ArchiveHashOptions<'_>,
     ) -> Result<ArchiveMetadata, Error> {
         // Box the full-wheel futures to keep their state out of metadata-only requests.
-        // Fetch the entire wheel only when we need to compute a hash for resolution.
+        // Fetch the entire wheel when resolution needs to compute or verify its hash.
         // TODO(charlie): Request the hashes via a separate method, to reduce the coupling in this API.
         let output_hash = wheel_output_hash(dist, &hashes);
-        if output_hash.is_some() {
+        let verify_direct_wheel = hashes.verify_direct_wheel
+            && matches!(dist, BuiltDist::DirectUrl(_) | BuiltDist::Path(_));
+        if output_hash.is_some() || verify_direct_wheel {
             let wheel = Box::pin(self.get_wheel(dist, hashes.expected, output_hash)).await?;
             // If the metadata was provided by the user directly, prefer it.
             let metadata = if let Some(metadata) =

@@ -141,8 +141,10 @@ impl<'a> ExpectedHashes<'a> {
 pub struct ArchiveHashOptions<'a> {
     /// Which missing hashes to collect for the resolution.
     pub output: HashOutput,
-    /// Expected hashes to validate before source builds. Wheel validation is deferred to installation.
+    /// Expected hashes to validate before source builds or verified wheel metadata reads.
     pub expected: ExpectedHashes<'a>,
+    /// Whether to validate the full local or direct URL wheel before reading its metadata.
+    pub verify_direct_wheel: bool,
 }
 
 impl ArchiveHashOptions<'_> {

@@ -761,8 +761,8 @@ async fn do_lock(
     } else {
         HashStrategy::default()
     };
-    let hasher = HashStrategy::collect(HashOutput::Direct)
-        .with_verification(resolution_hasher.verification().clone());
+    let hasher =
+        HashStrategy::collect(HashOutput::Direct).with_lockfile_verification(&resolution_hasher);
 
     let build_hasher = HashStrategy::from_constraints(
         &build_constraints,
