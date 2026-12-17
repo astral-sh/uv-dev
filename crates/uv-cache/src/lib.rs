@@ -462,8 +462,13 @@ impl Cache {
             // Another writer may have published the same archive, or a partial cache restore
             // may have left only its directories. Repair the archive in place because other
             // cache entries may already point to it.
+            let cache = self.clone();
             tokio::task::spawn_blocking(move || {
-                archive::repair_archive(temp_dir.path(), archive_entry.path())
+                // Repair can outlive the calling future. Drop the temporary directory before
+                // releasing the shared cache lock so cleanup can't race with either operation.
+                let _guard = cache;
+                let source = temp_dir;
+                archive::repair_archive(source.path(), archive_entry.path())
             })
             .await??;
         }
