@@ -154,7 +154,7 @@ fn help() {
           --system-certs
               Load TLS certificates from the system store [env: UV_SYSTEM_CERTS=]
           --tls-ca-store <STORE>
-              Choose CA stores for TLS [env: UV_TLS_CA_STORE=] [possible values: system, bundled]
+              Choose CA stores for TLS [env: UV_TLS_CA_STORE=]
           --offline
               Disable network access [env: UV_OFFLINE=]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
@@ -235,7 +235,7 @@ fn help_flag() {
           --system-certs
               Load TLS certificates from the system store [env: UV_SYSTEM_CERTS=]
           --tls-ca-store <STORE>
-              Choose CA stores for TLS [env: UV_TLS_CA_STORE=] [possible values: system, bundled]
+              Choose CA stores for TLS [env: UV_TLS_CA_STORE=]
           --offline
               Disable network access [env: UV_OFFLINE=]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
@@ -316,7 +316,7 @@ fn help_short_flag() {
           --system-certs
               Load TLS certificates from the system store [env: UV_SYSTEM_CERTS=]
           --tls-ca-store <STORE>
-              Choose CA stores for TLS [env: UV_TLS_CA_STORE=] [possible values: system, bundled]
+              Choose CA stores for TLS [env: UV_TLS_CA_STORE=]
           --offline
               Disable network access [env: UV_OFFLINE=]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
@@ -377,7 +377,7 @@ fn help_flag_workspace() {
           --system-certs
               Load TLS certificates from the system store [env: UV_SYSTEM_CERTS=]
           --tls-ca-store <STORE>
-              Choose CA stores for TLS [env: UV_TLS_CA_STORE=] [possible values: system, bundled]
+              Choose CA stores for TLS [env: UV_TLS_CA_STORE=]
           --offline
               Disable network access [env: UV_OFFLINE=]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
@@ -540,17 +540,16 @@ fn help_subcommand() {
               release will prefer the system store on Linux. To try the new default, enable the
               `system-certs-default` preview feature.
 
-              To trust both stores, separate them with a comma (`--tls-ca-store system,bundled`). Use
-              this combination with caution, as it can restore trust in roots removed from the system
-              store.
+              Use `file=PATH` for a PEM bundle or `dir=PATH` for a directory of PEM files. For example,
+              `--tls-ca-store bundled,file=ca.pem` trusts the bundled roots and the certificates in
+              `ca.pem`.
+
+              Separate multiple stores with commas. Use `--tls-ca-store system,bundled` with caution, as
+              it can restore trust in roots removed from the system store.
 
               This option replaces the list in `UV_TLS_CA_STORE` and takes precedence over
               `UV_SYSTEM_CERTS`. Custom CA certificates specified with `SSL_CERT_FILE` or `SSL_CERT_DIR`
               override the selected stores.
-
-              Possible values:
-              - system:  The operating system's certificate store
-              - bundled: Mozilla roots bundled with uv
 
               [env: UV_TLS_CA_STORE=]
 
@@ -863,17 +862,16 @@ fn help_subsubcommand() {
               release will prefer the system store on Linux. To try the new default, enable the
               `system-certs-default` preview feature.
 
-              To trust both stores, separate them with a comma (`--tls-ca-store system,bundled`). Use
-              this combination with caution, as it can restore trust in roots removed from the system
-              store.
+              Use `file=PATH` for a PEM bundle or `dir=PATH` for a directory of PEM files. For example,
+              `--tls-ca-store bundled,file=ca.pem` trusts the bundled roots and the certificates in
+              `ca.pem`.
+
+              Separate multiple stores with commas. Use `--tls-ca-store system,bundled` with caution, as
+              it can restore trust in roots removed from the system store.
 
               This option replaces the list in `UV_TLS_CA_STORE` and takes precedence over
               `UV_SYSTEM_CERTS`. Custom CA certificates specified with `SSL_CERT_FILE` or `SSL_CERT_DIR`
               override the selected stores.
-
-              Possible values:
-              - system:  The operating system's certificate store
-              - bundled: Mozilla roots bundled with uv
 
               [env: UV_TLS_CA_STORE=]
 
@@ -993,7 +991,7 @@ fn help_flag_subcommand() {
           --system-certs
               Load TLS certificates from the system store [env: UV_SYSTEM_CERTS=]
           --tls-ca-store <STORE>
-              Choose CA stores for TLS [env: UV_TLS_CA_STORE=] [possible values: system, bundled]
+              Choose CA stores for TLS [env: UV_TLS_CA_STORE=]
           --offline
               Disable network access [env: UV_OFFLINE=]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
@@ -1079,7 +1077,7 @@ fn help_flag_subsubcommand() {
           --system-certs
               Load TLS certificates from the system store [env: UV_SYSTEM_CERTS=]
           --tls-ca-store <STORE>
-              Choose CA stores for TLS [env: UV_TLS_CA_STORE=] [possible values: system, bundled]
+              Choose CA stores for TLS [env: UV_TLS_CA_STORE=]
           --offline
               Disable network access [env: UV_OFFLINE=]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
@@ -1239,7 +1237,7 @@ fn help_with_global_option() {
           --system-certs
               Load TLS certificates from the system store [env: UV_SYSTEM_CERTS=]
           --tls-ca-store <STORE>
-              Choose CA stores for TLS [env: UV_TLS_CA_STORE=] [possible values: system, bundled]
+              Choose CA stores for TLS [env: UV_TLS_CA_STORE=]
           --offline
               Disable network access [env: UV_OFFLINE=]
           --allow-insecure-host <ALLOW_INSECURE_HOST>
@@ -1356,7 +1354,7 @@ fn help_with_no_pager() {
           --system-certs
               Load TLS certificates from the system store [env: UV_SYSTEM_CERTS=]
           --tls-ca-store <STORE>
-              Choose CA stores for TLS [env: UV_TLS_CA_STORE=] [possible values: system, bundled]
+              Choose CA stores for TLS [env: UV_TLS_CA_STORE=]
           --offline
               Disable network access [env: UV_OFFLINE=]
           --allow-insecure-host <ALLOW_INSECURE_HOST>

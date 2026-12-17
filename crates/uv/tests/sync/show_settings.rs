@@ -5329,7 +5329,10 @@ fn tls_ca_store() {
              certificates: CertificateSettings {
                  custom: [CERTIFICATES],
     -            stores: Bundled,
-    +            stores: SystemAndBundled,
+    +            stores: [
+    +                System,
+    +                Bundled,
+    +            ],
              },
              http_proxy: None,
              https_proxy: None,
@@ -5369,7 +5372,10 @@ fn tls_ca_store_config_precedence() -> anyhow::Result<()> {
              certificates: CertificateSettings {
                  custom: [CERTIFICATES],
     -            stores: Bundled,
-    +            stores: SystemAndBundled,
+    +            stores: [
+    +                System,
+    +                Bundled,
+    +            ],
              },
              http_proxy: None,
              https_proxy: None,
@@ -5410,7 +5416,10 @@ fn tls_ca_store_project_replaces_user_selection() -> anyhow::Result<()> {
              certificates: CertificateSettings {
                  custom: [CERTIFICATES],
     -            stores: System,
-    +            stores: SystemAndBundled,
+    +            stores: [
+    +                System,
+    +                Bundled,
+    +            ],
              },
              http_proxy: None,
              https_proxy: None,
@@ -5488,6 +5497,118 @@ fn tls_ca_store_precedence_across_three_files() -> anyhow::Result<()> {
     system.write_str(r#"tls-ca-store = "bundled""#)?;
     diff_uv_snapshot!(context.filters(), &project_selection, &mut command, @"");
 
+    Ok(())
+}
+
+/// Relative paths are resolved against the configuration file's directory.
+#[test]
+fn tls_ca_store_paths() -> anyhow::Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut filters = context.filters();
+    // Debug output escapes Windows path separators before the temporary directory filter runs.
+    filters.insert(0, (r"\\\\", "/"));
+    let config = context.temp_dir.child("config/uv.toml");
+    config.write_str(r#"tls-ca-store = ["bundled", { file = "ca.pem" }, { dir = "certs" }]"#)?;
+    let baseline = capture_uv_snapshot!(
+        filters,
+        add_shared_args(context.command()).args(["cache", "dir", "--show-settings"])
+    );
+    let configured = diff_uv_snapshot!(filters, &baseline,
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings", "--config-file", "config/uv.toml"])
+            .env_remove(EnvVars::UV_SYSTEM_CERTS), @r#"
+    ...
+             offline: Disabled,
+             certificates: CertificateSettings {
+                 custom: [CERTIFICATES],
+    -            stores: System,
+    +            stores: [
+    +                Bundled,
+    +                File(
+    +                    "[TEMP_DIR]/config/ca.pem",
+    +                ),
+    +                Dir(
+    +                    "[TEMP_DIR]/config/certs",
+    +                ),
+    +            ],
+             },
+             http_proxy: None,
+             https_proxy: None,
+    ...
+    "#);
+
+    let file = context.temp_dir.join("config/ca.pem");
+    let dir = context.temp_dir.join("config/certs");
+    diff_uv_snapshot!(filters, &configured,
+        add_shared_args(context.command())
+            .args(["cache", "dir", "--show-settings", "--tls-ca-store"])
+            .arg(format!("dir={},bundled,file={}", dir.display(), file.display())), @"");
+    Ok(())
+}
+
+#[test]
+fn tls_ca_store_single_path() -> anyhow::Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    let mut filters = context.filters();
+    filters.insert(0, (r"\\\\", "/"));
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str(r#"tls-ca-store = { file = "ca,local.pem" }"#)?;
+    let baseline = capture_uv_snapshot!(
+        filters,
+        add_shared_args(context.command()).args(["cache", "dir", "--show-settings"])
+    );
+    diff_uv_snapshot!(filters, &baseline, add_shared_args(context.command())
+        .args(["cache", "dir", "--show-settings"])
+        .env_remove(EnvVars::UV_SYSTEM_CERTS), @r#"
+    ...
+             offline: Disabled,
+             certificates: CertificateSettings {
+                 custom: [CERTIFICATES],
+    -            stores: System,
+    +            stores: File(
+    +                "[TEMP_DIR]/ca,local.pem",
+    +            ),
+             },
+             http_proxy: None,
+             https_proxy: None,
+    ...
+    "#);
+    Ok(())
+}
+
+#[test]
+fn tls_ca_store_ambiguous_path() -> anyhow::Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str(r#"tls-ca-store = { file = "ca.pem", dir = "certs" }"#)?;
+
+    uv_snapshot!(context.filters(), context.version().arg("--show-settings"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: uv.toml
+      cause: a `tls-ca-store` table must specify exactly one of `file` or `dir`
+    ");
+    Ok(())
+}
+
+#[test]
+fn tls_ca_store_empty_directory_path() -> anyhow::Result<()> {
+    let context = uv_test::test_context_with_versions!(&[]);
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str(r#"tls-ca-store = { dir = "" }"#)?;
+
+    uv_snapshot!(context.filters(), context.version().arg("--show-settings"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to parse: uv.toml
+      cause: `tls-ca-store` paths cannot be empty
+    ");
     Ok(())
 }
 

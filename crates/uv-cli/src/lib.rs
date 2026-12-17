@@ -19,7 +19,7 @@ use uv_configuration::{
     ExcludeNewerPackageEntry, ExportFormat, ForkStrategy, IndexStrategy, KeyringProviderType,
     ListFormat, MetadataOutputVersion, PackageNameSpecifier, PipCompileFormat, PipInstallFormat,
     PrereleaseMode, PrereleasePackageEntry, ProjectBuildBackend, PythonListFormat, ResolutionMode,
-    SyncFormat, TargetTriple, TreeFormat, TrustedHost, TrustedPublishing, VersionBump,
+    SyncFormat, TargetTriple, TlsCaStore, TreeFormat, TrustedHost, TrustedPublishing, VersionBump,
     VersionBumpSpec, VersionControlSystem, VersionFormat,
 };
 use uv_distribution_types::{
@@ -32,7 +32,7 @@ use uv_preview::{MaybePreviewFeature, PreviewFeature};
 use uv_pypi_types::VerbatimParsedUrl;
 use uv_python_types::{PythonPreference, PythonVersion};
 use uv_redacted::SafeUrl;
-use uv_settings::{PythonInstallMirrors, TlsCaStore};
+use uv_settings::PythonInstallMirrors;
 use uv_static::EnvVars;
 use uv_torch::TorchMode;
 use uv_warnings::warn_user_once;
@@ -226,9 +226,12 @@ pub struct GlobalArgs {
     /// A future release will prefer the system store on Linux. To try the new default,
     /// enable the `system-certs-default` preview feature.
     ///
-    /// To trust both stores, separate them with a comma (`--tls-ca-store system,bundled`).
-    /// Use this combination with caution, as it can restore trust in roots removed from the
-    /// system store.
+    /// Use `file=PATH` for a PEM bundle or `dir=PATH` for a directory of PEM files.
+    /// For example, `--tls-ca-store bundled,file=ca.pem` trusts the bundled roots and the
+    /// certificates in `ca.pem`.
+    ///
+    /// Separate multiple stores with commas. Use `--tls-ca-store system,bundled` with
+    /// caution, as it can restore trust in roots removed from the system store.
     ///
     /// This option replaces the list in `UV_TLS_CA_STORE` and takes precedence over
     /// `UV_SYSTEM_CERTS`. Custom CA certificates specified with `SSL_CERT_FILE` or
@@ -236,7 +239,7 @@ pub struct GlobalArgs {
     #[arg(
         global = true,
         long,
-        value_enum,
+        value_parser = parse_tls_ca_store,
         value_delimiter = ',',
         value_name = "STORE"
     )]
@@ -1277,6 +1280,16 @@ fn parse_indices(input: &str) -> Result<Vec<Maybe<IndexArg>>, String> {
         }
     }
     Ok(indices)
+}
+
+fn parse_tls_ca_store(input: &str) -> Result<TlsCaStore, String> {
+    match input.split_once('=') {
+        Some(("file" | "dir", "")) => Err("expected a non-empty CA store path".to_string()),
+        Some(("file", path)) => Ok(TlsCaStore::File(PathBuf::from(path))),
+        Some(("dir", path)) => Ok(TlsCaStore::Dir(PathBuf::from(path))),
+        _ => TlsCaStore::from_str(input, false)
+            .map_err(|_| "expected `system`, `bundled`, `file=PATH`, or `dir=PATH`".to_string()),
+    }
 }
 
 /// Parse a `--default-index` argument into an [`IndexArg`], mapping the empty string to `None`.

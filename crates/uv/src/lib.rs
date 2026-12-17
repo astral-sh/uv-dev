@@ -71,7 +71,7 @@ fn base_client_builder<'a>(globals: &GlobalSettings) -> BaseClientBuilder<'a> {
     let certificates = &globals.network_settings.certificates;
     let client_builder = BaseClientBuilder::new(
         globals.network_settings.connectivity,
-        certificates.stores,
+        certificates.stores.clone(),
         globals.network_settings.allow_insecure_host.clone(),
         globals.preview,
         globals.network_settings.read_timeout,

@@ -18,7 +18,7 @@ use uv_client::{
 };
 use uv_configuration::{
     ExcludeNewerPackage, ProjectBuildBackend, RequiredVersion, RequirementsInput,
-    RequirementsInputError,
+    RequirementsInputError, TlsCaStore,
 };
 use uv_dirs::{system_config_file, user_config_dir};
 use uv_distribution_types::{
@@ -959,33 +959,6 @@ impl EnvFlag {
     }
 }
 
-/// A CA store used to verify TLS certificates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Deserialize)]
-#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[serde(rename_all = "lowercase")]
-pub enum TlsCaStore {
-    /// The operating system's certificate store.
-    System,
-    /// Mozilla roots bundled with uv.
-    #[serde(alias = "webpki", alias = "mozilla")]
-    #[value(alias = "webpki", alias = "mozilla")]
-    Bundled,
-}
-
-impl TlsCaStore {
-    /// Store order and repeated entries have no effect on which roots are trusted.
-    pub fn resolve(stores: &[Self]) -> TlsCaStores {
-        match (
-            stores.contains(&Self::System),
-            stores.contains(&Self::Bundled),
-        ) {
-            (true, true) => TlsCaStores::SystemAndBundled,
-            (true, false) => TlsCaStores::System,
-            (false, _) => TlsCaStores::Bundled,
-        }
-    }
-}
-
 /// Options loaded from environment variables.
 ///
 /// This is currently a subset of all respected environment variables, most are parsed via Clap at
@@ -1266,7 +1239,12 @@ impl EnvironmentOptions {
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Some(TlsCaStore::resolve(&stores)))
+        let stores = TlsCaStores::new(stores).map_err(|err| InvalidEnvironmentVariable {
+            name: EnvVars::UV_TLS_CA_STORE.to_string(),
+            value: value.clone(),
+            err: err.to_string(),
+        })?;
+        Ok(Some(stores))
     }
 }
 

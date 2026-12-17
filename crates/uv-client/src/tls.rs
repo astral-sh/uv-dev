@@ -11,6 +11,7 @@ use tracing::{debug, warn};
 use webpki::{Error as WebPkiError, anchor_from_trusted_cert};
 use x509_parser::prelude::{FromDer, X509Certificate};
 
+use uv_configuration::TlsCaStore;
 use uv_fs::Simplified;
 use uv_static::EnvVars;
 use uv_warnings::warn_user_once;
@@ -18,6 +19,7 @@ use uv_warnings::warn_user_once;
 #[derive(Debug, Clone)]
 enum CertificateSource {
     CertFileArg(PathBuf),
+    TlsCaStore(PathBuf),
     SslCertFile(PathBuf),
     SslCertDir(PathBuf),
 }
@@ -26,6 +28,7 @@ impl CertificateSource {
     const fn description(&self) -> &'static str {
         match self {
             Self::CertFileArg(_) => "--cert",
+            Self::TlsCaStore(_) => "tls-ca-store",
             Self::SslCertFile(_) => EnvVars::SSL_CERT_FILE,
             Self::SslCertDir(_) => EnvVars::SSL_CERT_DIR,
         }
@@ -33,7 +36,10 @@ impl CertificateSource {
 
     fn path(&self) -> &Path {
         match self {
-            Self::CertFileArg(path) | Self::SslCertFile(path) | Self::SslCertDir(path) => path,
+            Self::CertFileArg(path)
+            | Self::TlsCaStore(path)
+            | Self::SslCertFile(path)
+            | Self::SslCertDir(path) => path,
         }
     }
 }
@@ -212,11 +218,47 @@ impl Certificates {
         Self(webpki_root_certs::TLS_SERVER_ROOT_CERTS.to_vec())
     }
 
+    /// Load the roots supplied to the TLS verifier. The platform verifier loads the system
+    /// store itself, so it only needs certificates from the other selected stores.
+    pub(crate) fn from_stores(stores: &[TlsCaStore]) -> Result<Self, CertificateFileError> {
+        let mut certificates = Self::default();
+        for store in stores {
+            let roots = match store {
+                TlsCaStore::System => continue,
+                TlsCaStore::Bundled => Self::webpki_roots(),
+                TlsCaStore::File(file) => {
+                    Self::load_file(file, &CertificateSource::TlsCaStore(file.clone()))?
+                }
+                TlsCaStore::Dir(dir) => {
+                    let metadata = dir
+                        .metadata()
+                        .map_err(|err| CertificateFileError::DirectoryIo(dir.clone(), err))?;
+                    if !metadata.is_dir() {
+                        return Err(CertificateFileError::NotDirectory(dir.clone()));
+                    }
+                    Self::from_explicit_path(
+                        Self::from_paths(None, Some(dir)),
+                        &CertificateSource::TlsCaStore(dir.clone()),
+                    )?
+                }
+            };
+            certificates.0.extend(roots.0);
+        }
+        if stores.len() > 1 {
+            certificates.dedup();
+        }
+        Ok(certificates)
+    }
+
     /// Load a custom CA certificate bundle from an explicit path.
     ///
     /// Unlike [`Self::from_ssl_cert_file`], an invalid path or a bundle without any valid
     /// certificates returns an error instead of being ignored with a warning.
     pub fn from_file(file: &Path) -> Result<Self, CertificateFileError> {
+        Self::load_file(file, &CertificateSource::CertFileArg(file.to_path_buf()))
+    }
+
+    fn load_file(file: &Path, source: &CertificateSource) -> Result<Self, CertificateFileError> {
         let metadata = file
             .metadata()
             .map_err(|err| CertificateFileError::Io(file.to_path_buf(), err))?;
@@ -224,18 +266,23 @@ impl Certificates {
             return Err(CertificateFileError::NotFile(file.to_path_buf()));
         }
 
-        let result = Self::from_paths(Some(file), None);
+        Self::from_explicit_path(Self::from_paths(Some(file), None), source)
+    }
+
+    fn from_explicit_path(
+        result: CertificateResult,
+        source: &CertificateSource,
+    ) -> Result<Self, CertificateFileError> {
         for err in &result.errors {
             warn!(
-                "Failed to load certificate file ({}): {err}",
-                file.simplified_display()
+                "Failed to load certificates ({}): {err}",
+                source.path().simplified_display()
             );
         }
-        let certs =
-            Self::from(result).filter_invalid(&CertificateSource::CertFileArg(file.to_path_buf()));
+        let certs = Self::from(result).filter_invalid(source);
         if certs.0.is_empty() {
             return Err(CertificateFileError::NoValidCertificates(
-                file.to_path_buf(),
+                source.path().to_path_buf(),
             ));
         }
         Ok(certs)
@@ -483,6 +530,10 @@ pub enum CertificateFileError {
     Io(PathBuf, #[source] io::Error),
     #[error("Certificate path is not a file: {}", .0.simplified_display())]
     NotFile(PathBuf),
+    #[error("Failed to read certificate directory `{}`", .0.simplified_display())]
+    DirectoryIo(PathBuf, #[source] io::Error),
+    #[error("Certificate path is not a directory: {}", .0.simplified_display())]
+    NotDirectory(PathBuf),
     #[error("No valid certificates found in: {}", .0.simplified_display())]
     NoValidCertificates(PathBuf),
 }

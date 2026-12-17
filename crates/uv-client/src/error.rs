@@ -10,7 +10,7 @@ use reqwest::Response;
 use serde::Deserialize;
 use tracing::warn;
 
-use crate::base_client::{CertificateSource, TlsCaStores};
+use crate::base_client::CertificateSource;
 use crate::middleware::OfflineError;
 use crate::{FlatIndexError, html};
 use uv_cache::Error as CacheError;
@@ -681,7 +681,7 @@ impl WrappedReqwestError {
         matches!(
             self.context.as_deref(),
             Some(WrappedReqwestErrorContext::TlsCertificateSource(
-                CertificateSource::Stores(TlsCaStores::Bundled)
+                CertificateSource::Bundled
             ))
         )
     }
