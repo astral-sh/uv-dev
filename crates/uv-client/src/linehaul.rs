@@ -1,12 +1,21 @@
 use std::env;
+use std::sync::Arc;
 
+use http::header::USER_AGENT;
+use http::{Extensions, HeaderValue};
+use reqwest::{Request, Response};
+use reqwest_middleware::{Middleware, Next};
 use serde::Serialize;
+use tokio::sync::OnceCell;
 use tracing::instrument;
 
+use uv_cache::Cache;
 use uv_pep508::MarkerEnvironment;
 use uv_platform_tags::{Os, Platform};
 use uv_static::EnvVars;
 use uv_version::version;
+
+mod rustc;
 
 #[derive(Serialize)]
 struct Installer {
@@ -43,7 +52,6 @@ struct System {
 
 /// Linehaul structs were derived from
 /// <https://github.com/pypi/linehaul-cloud-function/blob/1.0.1/linehaul/ua/datastructures.py>.
-/// For the sake of parity, the nullability of all the values was kept intact.
 #[derive(Serialize)]
 pub(crate) struct LineHaul {
     installer: Option<Installer>,
@@ -54,7 +62,6 @@ pub(crate) struct LineHaul {
     cpu: Option<String>,
     openssl_version: Option<String>,
     setuptools_version: Option<String>,
-    rustc_version: Option<String>,
     ci: Option<bool>,
 }
 
@@ -145,9 +152,66 @@ impl LineHaul {
             openssl_version: None,
             // Should probably always be None in uv.
             setuptools_version: None,
-            // Calling rustc --version is likely too slow.
-            rustc_version: None,
             ci: looks_like_ci,
         }
+    }
+
+    pub(crate) fn user_agent(&self, rustc_version: Option<&str>) -> String {
+        #[derive(Serialize)]
+        struct Metadata<'a> {
+            #[serde(flatten)]
+            linehaul: &'a LineHaul,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            rustc_version: Option<&'a str>,
+        }
+
+        let metadata = Metadata {
+            linehaul: self,
+            rustc_version,
+        };
+        match serde_json::to_string(&metadata) {
+            Ok(output) => format!("uv/{} {output}", version()),
+            Err(_) => format!("uv/{}", version()),
+        }
+    }
+}
+
+/// Add the local Rust version to PyPI requests without changing the default
+/// User-Agent sent to other hosts, including cross-origin redirects.
+pub(crate) struct LineHaulMiddleware {
+    pub(crate) linehaul: LineHaul,
+    pub(crate) rustc_version: Arc<OnceCell<Option<String>>>,
+    pub(crate) cache: Cache,
+}
+
+impl LineHaulMiddleware {
+    async fn user_agent(&self) -> Option<HeaderValue> {
+        let version = self
+            .rustc_version
+            .get_or_init(|| rustc::version(&self.cache))
+            .await
+            .as_deref()?;
+        self.linehaul.user_agent(Some(version)).parse().ok()
+    }
+}
+
+#[async_trait::async_trait]
+impl Middleware for LineHaulMiddleware {
+    async fn handle(
+        &self,
+        mut request: Request,
+        extensions: &mut Extensions,
+        next: Next<'_>,
+    ) -> reqwest_middleware::Result<Response> {
+        let url = request.url();
+        if url.scheme() == "https"
+            && url.port().is_none()
+            && matches!(url.host_str(), Some("pypi.org" | "files.pythonhosted.org"))
+            && !request.headers().contains_key(USER_AGENT)
+            && let Some(header) = self.user_agent().await
+        {
+            request.headers_mut().insert(USER_AGENT, header);
+        }
+        next.run(request, extensions).await
     }
 }
