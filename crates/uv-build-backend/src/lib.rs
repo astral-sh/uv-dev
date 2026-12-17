@@ -12,14 +12,19 @@ pub use source_dist::{build_source_dist, list_source_dist};
 use uv_warnings::warn_user_once;
 pub use wheel::{build_editable, build_wheel, list_wheel, metadata};
 
+use fs_err::File;
+use futures::io::AllowStdIo;
 use rustc_hash::FxHashSet;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::io;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use thiserror::Error;
+use tokio_util::compat::{Compat, FuturesAsyncReadCompatExt};
 use tracing::debug;
 use walkdir::DirEntry;
 
@@ -68,7 +73,7 @@ pub enum Error {
         err: walkdir::Error,
     },
     #[error("Failed to write wheel zip archive")]
-    AsyncZip(#[from] async_zip::error::ZipError),
+    Zip(#[from] zip_codec::BuildError<zip_codec::EncodeError>),
     #[error("Failed to write `RECORD` file")]
     Csv(#[from] csv::Error),
     #[error("Failed to write JSON metadata file")]
@@ -104,6 +109,28 @@ impl uv_errors::Hinted for Error {
             Self::PortableGlob { source, .. } => uv_errors::Hinted::hints(source),
             _ => uv_errors::Hints::none(),
         }
+    }
+}
+
+struct ArchiveFile {
+    reader: Compat<AllowStdIo<File>>,
+    size: u64,
+    executable: bool,
+}
+
+impl ArchiveFile {
+    fn open(path: &Path) -> io::Result<Self> {
+        let file = File::open(path)?;
+        let metadata = file.metadata()?;
+        #[cfg(unix)]
+        let executable = metadata.permissions().mode() & 0o111 != 0;
+        #[cfg(not(unix))]
+        let executable = false;
+        Ok(Self {
+            reader: AllowStdIo::new(file).compat(),
+            size: metadata.len(),
+            executable,
+        })
     }
 }
 
@@ -495,9 +522,7 @@ mod tests {
     use async_zip::Compression;
     use async_zip::base::read::mem::ZipFileReader;
     use flate2::bufread::GzDecoder;
-    use fs_err::File;
     use futures::executor::block_on;
-    use futures::io::AllowStdIo;
     use indoc::indoc;
     use insta::{allow_duplicates, assert_snapshot};
     use itertools::Itertools;
@@ -508,7 +533,6 @@ mod tests {
     use tar_codec::{Archive as _, TarArchive, extract::ExtractPolicy};
     use tempfile::TempDir;
     use test_case::test_case;
-    use tokio_util::compat::FuturesAsyncReadCompatExt;
     use uv_distribution_filename::{SourceDistFilename, WheelFilename};
     use uv_errors::{ErrorWithHints, Hinted};
     use uv_fs::{copy_dir_all, relative_to};
@@ -759,7 +783,7 @@ mod tests {
 
         assert!(!archive.file().entries().is_empty());
         for entry in archive.file().entries() {
-            let expected = if entry.dir()? {
+            let expected = if entry.uncompressed_size() == 0 {
                 Compression::Stored
             } else {
                 compression
@@ -910,7 +934,7 @@ mod tests {
         // Check that the wheel is reproducible across platforms.
         assert_snapshot!(
             hex::encode(sha2::Sha256::digest(fs_err::read(&wheel_path).unwrap())),
-            @"bc078876a822eeb12f7bf3f339dc1cb39c64c49cc15f56b1709876960101e96f"
+            @"95ec5dee6996d1c1ea3ff926e9ea4765b28351cd8914d3ce8d211b7b0e4c9ea4"
         );
         assert_snapshot!(build.wheel_contents.join("\n"), @"
         built_by_uv-0.1.0.data/data/

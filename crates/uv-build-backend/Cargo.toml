@@ -31,7 +31,6 @@ uv-toml = { workspace = true }
 uv-warnings = { workspace = true }
 
 astral-tokio-tar = { workspace = true }
-async_zip = { workspace = true }
 base64 = { workspace = true }
 csv = { workspace = true }
 flate2 = { workspace = true, default-features = false }
@@ -55,6 +54,7 @@ toml = { workspace = true }
 tracing = { workspace = true }
 version-ranges = { workspace = true }
 walkdir = { workspace = true }
+zip-codec = { workspace = true }
 
 [lints]
 workspace = true
@@ -70,6 +70,7 @@ schemars = ["dep:schemars", "uv-pypi-types/schemars"]
 uv-preview = { workspace = true, features = ["testing"] }
 
 anstream = { workspace = true }
+async_zip = { workspace = true }
 hex = { workspace = true }
 indoc = { workspace = true }
 insta = { workspace = true }

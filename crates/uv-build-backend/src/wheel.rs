@@ -1,25 +1,27 @@
-use async_zip::base::write::{EntrySeekableWriter, ZipFileWriter};
-use async_zip::{Compression, ZipEntryBuilder};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as base64};
 use fs_err::File;
 use futures::executor::block_on;
-use futures::io::{AsyncSeek, AsyncWrite, AsyncWriteExt};
+use futures::io::AllowStdIo;
 use globset::{GlobSet, GlobSetBuilder};
 use itertools::Itertools;
 use rustc_hash::FxHashSet;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
-use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
-use std::pin::Pin;
-use std::task::{Context, Poll};
-use std::{io, mem};
+use tokio::io::{AsyncSeek, AsyncWrite};
+use tokio_util::compat::FuturesAsyncWriteCompatExt;
+use tokio_util::io::InspectReader;
 use tracing::{debug, trace};
 use walkdir::WalkDir;
+use zip_codec::{
+    ArchiveBuilder as _, Builder, CompressionMethod, EncodeLimits, EntryMetadata, FilePayload,
+    ZipEncoder, builder::BuilderPolicy,
+};
 
 use uv_distribution_filename::WheelFilename;
-use uv_fs::{Simplified, normalize_path};
+use uv_fs::{NamedTempFile, Simplified, normalize_path};
 use uv_globfilter::{GlobDirFilter, PortableGlobParser};
 use uv_platform_tags::{AbiTag, LanguageTag, PlatformTag};
 use uv_preview::PreviewFeature;
@@ -28,20 +30,10 @@ use uv_warnings::warn_user_once;
 
 use crate::metadata::DEFAULT_EXCLUDES;
 use crate::{
-    BuildBackendSettings, DirectoryWriter, Error, FileList, ListWriter, PyProjectToml,
+    ArchiveFile, BuildBackendSettings, DirectoryWriter, Error, FileList, ListWriter, PyProjectToml,
     compare_build_entries, error_on_venv, find_roots, write_directory_once,
     write_file_with_directories,
 };
-
-// Files at or below this size are buffered and written with `write_entry_whole`,
-// which was fastest in wheel-writer benchmarks because it can write final ZIP
-// headers without per-chunk async writes. The 16 MiB limit keeps typical source
-// files on that fast path without buffering very large data files wholesale.
-const WHOLE_FILE_ZIP_ENTRY_LIMIT: u64 = 16 * 1024 * 1024;
-// Buffer size for the large-file streaming fallback. 128 KiB was enough to cut
-// down read/write loop overhead compared to the 8 KiB default while remaining a
-// small fixed allocation for entries that are too large for `write_entry_whole`.
-const ZIP_STREAM_BUFFER_SIZE: usize = 128 * 1024;
 
 /// Build a wheel from the source tree and place it in the output directory.
 pub fn build_wheel(
@@ -74,7 +66,7 @@ pub fn build_wheel(
     }
 
     let temp_file = uv_fs::tempfile_in(wheel_dir)?;
-    let wheel_writer = ZipDirectoryWriter::new_wheel(temp_file.as_file());
+    let wheel_writer = wheel_writer(&temp_file, CompressionMethod::Deflate);
 
     write_wheel(
         source_tree,
@@ -273,7 +265,7 @@ pub fn build_editable(
     }
 
     let temp_file = uv_fs::tempfile_in(wheel_dir)?;
-    let mut wheel_writer = ZipDirectoryWriter::new_editable(temp_file.as_file());
+    let mut wheel_writer = wheel_writer(&temp_file, CompressionMethod::Stored);
 
     debug!("Adding pth file to `{}`", wheel_path.user_display());
     // Check that a module root exists in the directory we're linking from the `.pth` file
@@ -464,39 +456,6 @@ impl RecordEntry {
             size: bytes.len() as u64,
         }
     }
-}
-
-/// Read the input file and write it both to the hasher and the target file.
-///
-/// We're implementing this tee-ing manually since there is no sync `InspectReader` or std tee
-/// function.
-fn write_hashed(
-    path: &str,
-    reader: &mut dyn Read,
-    writer: &mut dyn Write,
-) -> Result<RecordEntry, io::Error> {
-    let mut hasher = Sha256::new();
-    let mut size: u64 = 0;
-    let mut buffer = vec![0; ZIP_STREAM_BUFFER_SIZE];
-    loop {
-        let read = match reader.read(&mut buffer) {
-            Ok(read) => read,
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-            Err(err) => return Err(err),
-        };
-        if read == 0 {
-            // End of file
-            break;
-        }
-        hasher.update(&buffer[..read]);
-        writer.write_all(&buffer[..read])?;
-        size += read as u64;
-    }
-    Ok(RecordEntry {
-        path: path.to_string(),
-        hash: base64.encode(hasher.finalize()),
-        size,
-    })
 }
 
 /// Write the `RECORD` file.
@@ -779,195 +738,59 @@ impl Display for WheelInfo {
 }
 
 /// ZIP archive (wheel) writer.
-struct ZipDirectoryWriter<W: AsyncWrite + AsyncSeek + Unpin> {
-    writer: ZipFileWriter<W>,
-    compression: Compression,
-    /// The entries in the `RECORD` file.
+struct ZipDirectoryWriter<W> {
+    writer: Builder<ZipEncoder<W>>,
     record: Vec<RecordEntry>,
 }
 
-impl<W: AsyncWrite + AsyncSeek + Unpin> ZipDirectoryWriter<W> {
-    // Include the Unix file type bits because `async_zip` writes this mode
-    // directly to the ZIP external attributes. The sync `zip` crate adds
-    // those bits internally when starting file and directory entries.
-    const REGULAR_FILE_MODE: u16 = 0o100_644;
-    const EXECUTABLE_FILE_MODE: u16 = 0o100_755;
-    const DIRECTORY_MODE: u16 = 0o040_755;
-
-    fn entry(path: &str, compression: Compression, mode: u16) -> ZipEntryBuilder {
-        ZipEntryBuilder::new(path.to_string().into(), compression).unix_permissions(mode)
-    }
-
-    /// Add a file with the given name and return a writer for it.
-    fn new_writer<'slf>(
-        &'slf mut self,
-        path: &str,
-        executable_bit: bool,
-    ) -> Result<EntryWriter<'slf, W>, Error> {
-        // Set file permissions: 644 (rw-r--r--) for regular files, 755 (rwxr-xr-x) for executables
-        let mode = if executable_bit {
-            Self::EXECUTABLE_FILE_MODE
-        } else {
-            Self::REGULAR_FILE_MODE
-        };
-        let entry = Self::entry(path, self.compression, mode);
-        let writer = block_on(self.writer.write_entry_seekable(entry))?;
-        Ok(EntryWriter::new(writer))
-    }
-}
-
-struct SyncWriter<W> {
-    writer: W,
-}
-
-impl<W> SyncWriter<W> {
-    fn new(writer: W) -> Self {
-        Self { writer }
-    }
-}
-
-impl<W: Write + Unpin> AsyncWrite for SyncWriter<W> {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        _context: &mut Context<'_>,
-        buffer: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        Poll::Ready(self.get_mut().writer.write(buffer))
-    }
-
-    fn poll_flush(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(self.get_mut().writer.flush())
-    }
-
-    fn poll_close(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        self.poll_flush(context)
-    }
-}
-
-impl<W: Seek + Unpin> AsyncSeek for SyncWriter<W> {
-    fn poll_seek(
-        self: Pin<&mut Self>,
-        _context: &mut Context<'_>,
-        position: SeekFrom,
-    ) -> Poll<io::Result<u64>> {
-        Poll::Ready(self.get_mut().writer.seek(position))
-    }
-}
-
-impl<W: Write + Seek + Unpin> ZipDirectoryWriter<SyncWriter<W>> {
-    /// A wheel writer with deflate compression.
-    fn new_wheel(writer: W) -> Self {
-        Self {
-            writer: ZipFileWriter::new(SyncWriter::new(writer)),
-            compression: Compression::Deflate,
-            record: Vec::new(),
-        }
-    }
-
-    /// A wheel writer with no (stored) compression.
-    ///
-    /// Since editables are temporary, we save time be skipping compression and decompression.
-    fn new_editable(writer: W) -> Self {
-        Self {
-            writer: ZipFileWriter::new(SyncWriter::new(writer)),
-            compression: Compression::Stored,
-            record: Vec::new(),
-        }
-    }
-}
-
-struct EntryWriter<'writer, W: AsyncWrite + AsyncSeek + Unpin> {
-    writer: Option<EntrySeekableWriter<'writer, W>>,
-}
-
-impl<'writer, W: AsyncWrite + AsyncSeek + Unpin> EntryWriter<'writer, W> {
-    fn new(writer: EntrySeekableWriter<'writer, W>) -> Self {
-        Self {
-            writer: Some(writer),
-        }
-    }
-
-    fn close(mut self) -> Result<(), Error> {
-        let Some(writer) = self.writer.take() else {
-            return Ok(());
-        };
-        block_on(writer.close())?;
-        Ok(())
-    }
-}
-
-impl<W: AsyncWrite + AsyncSeek + Unpin> Write for EntryWriter<'_, W> {
-    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        let Some(writer) = self.writer.as_mut() else {
-            return Err(io::Error::other(
-                "wheel ZIP entry writer was already closed",
-            ));
-        };
-        block_on(writer.write(buffer))
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        let Some(writer) = self.writer.as_mut() else {
-            return Ok(());
-        };
-        block_on(writer.flush())
+fn wheel_writer(file: &NamedTempFile, compression: CompressionMethod) -> impl DirectoryWriter + '_ {
+    // Disable zip-codec's default limits so we can build large wheels
+    // and include Unix filenames containing colons.
+    let writer = ZipEncoder::new(AllowStdIo::new(file.as_file()).compat_write())
+        .with_compression(compression)
+        .with_limits(EncodeLimits {
+            entries: usize::MAX,
+            metadata_size: u64::MAX,
+            member_size: u64::MAX,
+            total_size: u64::MAX,
+        })
+        .builder()
+        .with_policy(BuilderPolicy::default().name_validator(None));
+    ZipDirectoryWriter {
+        writer,
+        record: Vec::new(),
     }
 }
 
 impl<W: AsyncWrite + AsyncSeek + Unpin> DirectoryWriter for ZipDirectoryWriter<W> {
     fn write_bytes(&mut self, path: &str, bytes: &[u8]) -> Result<(), Error> {
         trace!("Adding `{}`", path);
-        // Set appropriate permissions for metadata files (644 = rw-r--r--)
-        let entry = Self::entry(path, self.compression, Self::REGULAR_FILE_MODE);
-        block_on(self.writer.write_entry_whole(entry, bytes))?;
-
+        block_on(self.writer.add_file(path, bytes, EntryMetadata::default()))?;
         self.record.push(RecordEntry::from_bytes(path, bytes));
         Ok(())
     }
 
     fn write_file(&mut self, path: &str, file: &Path) -> Result<(), Error> {
         trace!("Adding `{}` from `{}`", path, file.user_display());
-        let metadata = file.metadata()?;
-        // Preserve the executable bit, especially for scripts
-        #[cfg(unix)]
-        let executable_bit = {
-            use std::os::unix::fs::PermissionsExt;
-            metadata.permissions().mode() & 0o111 != 0
-        };
-        // Windows has no executable bit
-        #[cfg(not(unix))]
-        let executable_bit = false;
-        let mode = if executable_bit {
-            Self::EXECUTABLE_FILE_MODE
-        } else {
-            Self::REGULAR_FILE_MODE
-        };
-
-        if metadata.len() <= WHOLE_FILE_ZIP_ENTRY_LIMIT {
-            let bytes = fs_err::read(file)?;
-            let entry = Self::entry(path, self.compression, mode);
-            block_on(self.writer.write_entry_whole(entry, &bytes))?;
-
-            self.record.push(RecordEntry::from_bytes(path, &bytes));
-        } else {
-            let mut reader = BufReader::new(File::open(file)?);
-            let mut writer = self.new_writer(path, executable_bit)?;
-            let record = write_hashed(path, &mut reader, &mut writer)?;
-            writer.close()?;
-            self.record.push(record);
-        }
+        let file = ArchiveFile::open(file)?;
+        let mut hasher = Sha256::new();
+        let reader = InspectReader::new(file.reader, |bytes| hasher.update(bytes));
+        block_on(self.writer.add_file(
+            path,
+            FilePayload::new(file.size, reader),
+            EntryMetadata::default().executable(file.executable),
+        ))?;
+        self.record.push(RecordEntry {
+            path: path.to_string(),
+            hash: base64.encode(hasher.finalize()),
+            size: file.size,
+        });
         Ok(())
     }
 
     fn write_directory(&mut self, directory: &str) -> Result<(), Error> {
         trace!("Adding directory `{}`", directory);
-        let directory = if directory.ends_with('/') {
-            directory.to_string()
-        } else {
-            format!("{directory}/")
-        };
-        let entry = Self::entry(&directory, Compression::Stored, Self::DIRECTORY_MODE);
-        block_on(self.writer.write_entry_whole(entry, &[]))?;
+        block_on(self.writer.add_directory(directory))?;
         Ok(())
     }
 
@@ -975,14 +798,15 @@ impl<W: AsyncWrite + AsyncSeek + Unpin> DirectoryWriter for ZipDirectoryWriter<W
     fn close(mut self, dist_info_dir: &str) -> Result<(), Error> {
         let record_path = format!("{dist_info_dir}/RECORD");
         trace!("Adding `{record_path}`");
-        let record = mem::take(&mut self.record);
         let mut record_bytes = Vec::new();
-        write_record(&mut record_bytes, dist_info_dir, record)?;
-        let entry = Self::entry(&record_path, self.compression, Self::REGULAR_FILE_MODE);
-        block_on(self.writer.write_entry_whole(entry, &record_bytes))?;
-
+        write_record(&mut record_bytes, dist_info_dir, self.record)?;
+        block_on(self.writer.add_file(
+            record_path,
+            record_bytes.as_slice(),
+            EntryMetadata::default(),
+        ))?;
         trace!("Adding central directory");
-        block_on(self.writer.close())?;
+        block_on(self.writer.finish())?;
         Ok(())
     }
 }

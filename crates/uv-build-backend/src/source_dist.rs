@@ -1,13 +1,12 @@
 use crate::metadata::DEFAULT_EXCLUDES;
 use crate::wheel::build_exclude_matcher;
 use crate::{
-    BuildBackendSettings, DirectoryWriter, Error, FileList, ListWriter, PyProjectToml,
+    ArchiveFile, BuildBackendSettings, DirectoryWriter, Error, FileList, ListWriter, PyProjectToml,
     compare_build_entries, error_on_venv, find_roots, write_directory_once,
     write_file_with_directories,
 };
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use fs_err::File;
 use futures::executor::block_on;
 use futures::io::AllowStdIo;
 use globset::{Glob, GlobSet};
@@ -15,13 +14,11 @@ use itertools::Itertools;
 use rustc_hash::FxHashSet;
 use std::io;
 use std::io::Write;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use tar_codec::{ArchiveBuilder as _, Builder, EntryMetadata, FilePayload, TarEncoder};
 use tokio::io::AsyncWrite;
 use tokio_tar::{EntryType, Header};
-use tokio_util::compat::{FuturesAsyncReadCompatExt, FuturesAsyncWriteCompatExt};
+use tokio_util::compat::FuturesAsyncWriteCompatExt;
 use tracing::{debug, trace};
 use uv_distribution_filename::{SourceDistExtension, SourceDistFilename};
 use uv_fs::{Simplified, normalize_path};
@@ -444,23 +441,15 @@ impl<W: AsyncWrite + Unpin + Send> DirectoryWriter for TokioTarWriter<'_, W> {
     }
 
     fn write_file(&mut self, path: &str, file: &Path) -> Result<(), Error> {
-        let metadata = fs_err::metadata(file)?;
+        let file = ArchiveFile::open(file)?;
         let mut header = Header::new_gnu();
         // Work around bug in Python's std tar module
         // https://github.com/python/cpython/issues/141707
         // https://github.com/astral-sh/uv/pull/17043#issuecomment-3636841022
         header.set_entry_type(EntryType::Regular);
-        // Preserve the executable bit, especially for scripts
-        #[cfg(unix)]
-        let executable_bit = metadata.permissions().mode() & 0o111 != 0;
-        // Windows has no executable bit
-        #[cfg(not(unix))]
-        let executable_bit = false;
-
-        header.set_mode(if executable_bit { 0o755 } else { 0o644 });
-        header.set_size(metadata.len());
-        let reader = AllowStdIo::new(File::open(file)?).compat();
-        block_on(self.tar.append_data(&mut header, path, reader))
+        header.set_mode(if file.executable { 0o755 } else { 0o644 });
+        header.set_size(file.size);
+        block_on(self.tar.append_data(&mut header, path, file.reader))
             .map_err(|err| Error::TarWrite(self.path.to_owned(), err))?;
         Ok(())
     }
@@ -492,20 +481,12 @@ impl<W: AsyncWrite + Unpin> DirectoryWriter for TarCodecWriter<'_, W> {
     }
 
     fn write_file(&mut self, path: &str, file: &Path) -> Result<(), Error> {
-        let metadata = fs_err::metadata(file)?;
-        // Preserve the executable bit, especially for scripts
-        #[cfg(unix)]
-        let executable_bit = metadata.permissions().mode() & 0o111 != 0;
-        // Windows has no executable bit
-        #[cfg(not(unix))]
-        let executable_bit = false;
-
-        let reader = AllowStdIo::new(File::open(file)?).compat();
-        let payload = FilePayload::new(metadata.len(), reader);
+        let file = ArchiveFile::open(file)?;
+        let payload = FilePayload::new(file.size, file.reader);
         block_on(self.tar.add_file(
             path,
             payload,
-            EntryMetadata::default().executable(executable_bit),
+            EntryMetadata::default().executable(file.executable),
         ))
         .map_err(|err| Error::TarCodecWrite(self.path.to_owned(), err))?;
         Ok(())
