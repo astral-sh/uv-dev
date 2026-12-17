@@ -488,6 +488,12 @@ pub enum PreviewFeature {
     /// only package names. Requirements and constraints files reject `:none:` but allow `:all:`
     /// with named exceptions, such as `--only-binary :all:` followed by `--no-binary foo`.
     /// On the command line, both flags accept package names, `:all:`, and `:none:`.
+    ///
+    /// The first source that sets either option supplies both, even for a `:none:` reset. uv
+    /// checks the command line, input files, environment variables, then project, user, and
+    /// system configuration, in that order. Within a configuration file, `[pip]` takes
+    /// precedence over top-level settings. Only one requirements, constraints, or overrides
+    /// file may specify build options, including nested files.
     RestrictedBuildOptions,
 }
 

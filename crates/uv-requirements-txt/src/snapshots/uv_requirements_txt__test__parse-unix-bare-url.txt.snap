@@ -330,4 +330,5 @@ RequirementsTxt {
     require_hashes: false,
     no_binary: None,
     only_binary: None,
+    build_options_source: None,
 }

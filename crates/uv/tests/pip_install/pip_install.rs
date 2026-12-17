@@ -4385,6 +4385,35 @@ fn install_no_binary_env() {
     context.assert_not_installed("a");
 }
 
+/// Only a wheel is available for `a`, so installation fails if the file's `--no-binary a`
+/// overrides the command line's `--only-binary a`.
+#[test]
+fn restricted_build_options_cli_overrides_file() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    let requirements = context.temp_dir.child("requirements.txt");
+    requirements.write_str(indoc! {"
+        --no-binary a
+        a
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("-r").arg("requirements.txt")
+        .arg("--index-url").arg(server.index_url())
+        .arg("--preview-features").arg("restricted-build-options")
+        .arg("--only-binary").arg("a")
+        .env(EnvVars::UV_NO_BUILD, "1"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + a==1.0.0
+    ");
+
+    Ok(())
+}
+
 /// Disable builds with an environment variable.
 #[test]
 fn install_no_build_env() {

@@ -17,8 +17,8 @@ use uv_client::{
     DEFAULT_CONNECT_TIMEOUT, DEFAULT_READ_TIMEOUT, DEFAULT_READ_TIMEOUT_UPLOAD, TlsCaStores,
 };
 use uv_configuration::{
-    ExcludeNewerPackage, ProjectBuildBackend, RequiredVersion, RequirementsInput,
-    RequirementsInputError,
+    BuildOptions, ExcludeNewerPackage, NoBinary, NoBuild, ProjectBuildBackend, RequiredVersion,
+    RequirementsInput, RequirementsInputError,
 };
 use uv_dirs::{system_config_file, user_config_dir};
 use uv_distribution_types::{
@@ -165,12 +165,22 @@ impl ParsedOptions {
 
 /// The [`Options`] as loaded from a configuration file on disk.
 #[derive(Debug, Clone)]
-pub struct FilesystemOptions(Options);
+pub struct FilesystemOptions {
+    options: Options,
+    // A configuration file can enable the preview. Save the highest-priority build options
+    // before merging the lists so we can select them once the preview settings are known.
+    pip_build_options: Option<BuildOptions>,
+}
 
 impl FilesystemOptions {
     /// Convert the [`FilesystemOptions`] into [`Options`].
     pub fn into_options(self) -> Options {
-        self.0
+        self.options
+    }
+
+    /// The highest-priority file that specifies a build policy supplies both format options.
+    pub fn into_pip_options(self) -> (Options, Option<BuildOptions>) {
+        (self.options, self.pip_build_options)
     }
 
     /// Validate the configured cutoffs before command-line and environment overrides are applied.
@@ -179,12 +189,12 @@ impl FilesystemOptions {
         preview: Preview,
     ) -> Result<(), MissingExcludeNewerOffset> {
         let require_offset = preview.is_enabled(PreviewFeature::LocalDateExcludeNewer);
-        let options = &mut self.0.top_level;
+        let options = &mut self.options.top_level;
         let top_level = (
             &mut options.exclude_newer,
             options.exclude_newer_package.as_deref_mut(),
         );
-        let pip = self.0.pip.as_mut().map(|pip| {
+        let pip = self.options.pip.as_mut().map(|pip| {
             (
                 &mut pip.exclude_newer,
                 pip.exclude_newer_package.as_deref_mut(),
@@ -212,7 +222,10 @@ impl FilesystemOptions {
 
     /// Resolve the [`FilesystemOptions`] relative to the given root directory.
     pub fn relative_to(self, root_dir: &Path) -> Result<Self, IndexUrlError> {
-        Ok(Self(self.0.relative_to(root_dir)?))
+        Ok(Self {
+            options: self.options.relative_to(root_dir)?,
+            ..self
+        })
     }
 }
 
@@ -220,7 +233,7 @@ impl Deref for FilesystemOptions {
     type Target = Options;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.options
     }
 }
 
@@ -238,7 +251,7 @@ impl FilesystemOptions {
             Ok(parsed) => {
                 tracing::debug!("Found user configuration in: {}", file.display());
                 let options = validate_uv_toml(&file, parsed)?;
-                Ok(Some(Self(options.with_origin(Origin::User))))
+                Ok(Some(Self::from(options.with_origin(Origin::User))))
             }
             Err(Error::Io(err))
                 if matches!(
@@ -265,7 +278,7 @@ impl FilesystemOptions {
 
         tracing::debug!("Found system configuration in: {}", file.display());
         let options = validate_uv_toml(&file, read_file(&file)?)?;
-        Ok(Some(Self(options.with_origin(Origin::System))))
+        Ok(Some(Self::from(options.with_origin(Origin::System))))
     }
 
     /// Find the [`FilesystemOptions`] for the given path.
@@ -317,7 +330,7 @@ impl FilesystemOptions {
 
                 tracing::debug!("Found workspace configuration at `{}`", path.display());
                 let options = validate_uv_toml(&path, parsed)?;
-                return Ok(Some(Self(options.with_origin(Origin::Project))));
+                return Ok(Some(Self::from(options.with_origin(Origin::Project))));
             }
             Err(Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => return Err(err),
@@ -358,7 +371,7 @@ impl FilesystemOptions {
                 let options = parsed.options.relative_to(&std::path::absolute(dir)?)?;
 
                 tracing::debug!("Found workspace configuration at `{}`", path.display());
-                return Ok(Some(Self(options)));
+                return Ok(Some(Self::from(options)));
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => return Err(err.into()),
@@ -373,13 +386,45 @@ impl FilesystemOptions {
         tracing::debug!("Reading user configuration from: {}", path.display());
 
         let options = validate_uv_toml(path, read_file(path)?)?;
-        Ok(Self(options))
+        Ok(Self::from(options))
     }
 }
 
 impl From<Options> for FilesystemOptions {
     fn from(options: Options) -> Self {
-        Self(options)
+        let top_level = &options.top_level;
+        let pip_build_options = if let Some(pip) = &options.pip
+            && (pip.no_build.is_some() || pip.no_binary.is_some() || pip.only_binary.is_some())
+        {
+            Some(BuildOptions::new(
+                NoBinary::from_pip_args(pip.no_binary.clone().unwrap_or_default()),
+                NoBuild::from_pip_args(
+                    pip.only_binary.clone().unwrap_or_default(),
+                    pip.no_build.unwrap_or_default(),
+                ),
+            ))
+        } else if top_level.no_binary.is_some()
+            || top_level.no_build.is_some()
+            || top_level.no_binary_package.is_some()
+            || top_level.no_build_package.is_some()
+        {
+            Some(BuildOptions::new(
+                NoBinary::from_args(
+                    top_level.no_binary,
+                    top_level.no_binary_package.clone().unwrap_or_default(),
+                ),
+                NoBuild::from_args(
+                    top_level.no_build,
+                    top_level.no_build_package.clone().unwrap_or_default(),
+                ),
+            ))
+        } else {
+            None
+        };
+        Self {
+            options,
+            pip_build_options,
+        }
     }
 }
 
