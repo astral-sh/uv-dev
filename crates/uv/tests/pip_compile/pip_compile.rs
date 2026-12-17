@@ -7787,6 +7787,65 @@ fn emit_build_options_from_environment() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn emit_build_options_with_explicit_wheel_requirement_and_source_exception() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/no-wheels.toml");
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("--no-binary a\na\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-header")
+        .arg("--emit-build-options")
+        .args(["--only-binary", "b"])
+        .env(EnvVars::UV_NO_BUILD, "1"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    --only-binary :all:
+    --no-binary a
+    --only-binary b
+
+    a==1.0.0
+        # via -r requirements.in
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// A package omitted by `--no-deps` can still be installed by pip from the output.
+#[test]
+fn emit_build_options_conflicting_explicit_wheel_requirement() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/only-wheels.toml");
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("--no-binary b\na\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--no-deps")
+        .arg("--emit-build-options")
+        .args(["--only-binary", "b"])
+        .env(EnvVars::UV_NO_BUILD, "1"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Cannot emit both `--no-binary b` and `--only-binary b` because pip only honors the last one
+    ");
+
+    Ok(())
+}
+
 /// Respect the `--no-index` flag in a `requirements.txt` file.
 #[test]
 fn no_index_requirements_txt() -> Result<()> {

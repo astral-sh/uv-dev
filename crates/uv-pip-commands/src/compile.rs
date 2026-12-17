@@ -474,6 +474,26 @@ pub async fn pip_compile(
 
     // Combine the `--no-binary` and `--no-build` flags from the requirements files.
     let build_options = build_options.combine(no_binary, no_build);
+    if include_build_options
+        && matches!(format, PipCompileFormat::RequirementsTxt)
+        && let NoBuild::AllWithPackages(wheel_only) = build_options.no_build()
+    {
+        match build_options.no_binary() {
+            NoBinary::All => {
+                return Err(anyhow!(
+                    "Cannot emit both `--no-binary :all:` and `--only-binary :all:` because pip only honors the last one"
+                ));
+            }
+            NoBinary::Packages(source_only) => {
+                if let Some(name) = wheel_only.iter().find(|name| source_only.contains(name)) {
+                    return Err(anyhow!(
+                        "Cannot emit both `--no-binary {name}` and `--only-binary {name}` because pip only honors the last one"
+                    ));
+                }
+            }
+            NoBinary::None => {}
+        }
+    }
 
     // Resolve the flat indexes from `--find-links`.
     let flat_index = FlatIndex::load(&client, &cache, &index_locations).await?;
@@ -676,6 +696,11 @@ pub async fn pip_compile(
 
             // If necessary, include the `--no-binary` and `--only-binary` options.
             if include_build_options {
+                // pip clears named restrictions when it reads a global default.
+                if let NoBuild::AllWithPackages(_) = build_options.no_build() {
+                    writeln!(writer, "--only-binary :all:")?;
+                    wrote_preamble = true;
+                }
                 match build_options.no_binary() {
                     NoBinary::None => {}
                     NoBinary::All => {
@@ -695,7 +720,7 @@ pub async fn pip_compile(
                         writeln!(writer, "--only-binary :all:")?;
                         wrote_preamble = true;
                     }
-                    NoBuild::Packages(packages) => {
+                    NoBuild::Packages(packages) | NoBuild::AllWithPackages(packages) => {
                         for package in packages {
                             writeln!(writer, "--only-binary {package}")?;
                             wrote_preamble = true;

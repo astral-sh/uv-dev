@@ -2304,7 +2304,9 @@ impl std::fmt::Display for PubGrubHint {
             }
             Self::NoBuild { package, option } => {
                 let option = match option {
-                    NoBuild::All => "for all packages (i.e., with `--no-build`)".to_string(),
+                    NoBuild::All | NoBuild::AllWithPackages(_) => {
+                        "for all packages (i.e., with `--no-build`)".to_string()
+                    }
                     NoBuild::Packages(_) => {
                         format!("for `{package}` (i.e., with `--no-build-package {package}`)")
                     }

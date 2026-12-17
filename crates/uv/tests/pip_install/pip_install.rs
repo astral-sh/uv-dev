@@ -4424,6 +4424,39 @@ fn install_no_build_env() {
     context.assert_not_installed("a");
 }
 
+/// A source-only rule in a requirements file cannot cancel an explicit CLI
+/// wheel requirement when the environment also bans source builds.
+#[test]
+fn install_no_build_env_keeps_explicit_wheel_requirement() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/no-wheels.toml");
+    let requirements = context.temp_dir.child("requirements.txt");
+    requirements.write_str(indoc! {r"
+        --no-binary a
+        a
+    "})?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("-r")
+        .arg("requirements.txt")
+        .arg("--only-binary")
+        .arg("a")
+        .env(EnvVars::UV_NO_BUILD, "1"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because a==1.0.0 has no usable wheels and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
+             And because you require a, we can conclude that your requirements are unsatisfiable.
+
+    hint: Wheels are required for `a` because building from source is disabled for all packages (i.e., with `--no-build`)
+    ");
+
+    context.assert_not_installed("a");
+    Ok(())
+}
+
 /// Overlapping usage of `--no-binary` and `--only-binary`
 #[test]
 fn install_only_binary_overrides_no_binary_all() {
