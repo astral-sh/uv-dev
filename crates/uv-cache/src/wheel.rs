@@ -1,3 +1,4 @@
+use std::io;
 use std::path::{Path, PathBuf};
 
 use uv_cache_key::{CanonicalUrl, cache_digest};
@@ -91,11 +92,42 @@ impl AsRef<Path> for WheelCacheKind {
     }
 }
 
+/// Check the files needed to install a cached wheel without walking its full contents.
+/// uv generates `RECORD` before caching the wheel if the original archive omitted it.
+pub(crate) fn has_required_metadata(dist_info: &Path) -> io::Result<bool> {
+    for name in ["WHEEL", "METADATA", "RECORD"] {
+        match fs_err::symlink_metadata(dist_info.join(name)) {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => return Ok(false),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use uv_redacted::SafeUrlError;
 
     use super::*;
+
+    #[test]
+    fn cached_wheel_requires_all_metadata_files() -> io::Result<()> {
+        let dist_info = tempfile::tempdir()?;
+        let path = dist_info.path();
+        fs_err::write(path.join("WHEEL"), "")?;
+        fs_err::write(path.join("METADATA"), "")?;
+        fs_err::write(path.join("RECORD"), "")?;
+        assert!(has_required_metadata(path)?);
+
+        for name in ["WHEEL", "METADATA", "RECORD"] {
+            fs_err::remove_file(path.join(name))?;
+            assert!(!has_required_metadata(path)?, "missing `{name}`");
+            fs_err::write(path.join(name), "")?;
+        }
+        Ok(())
+    }
 
     #[test]
     fn direct_wheel_cache_paths_preserve_http_path_spelling() -> Result<(), SafeUrlError> {

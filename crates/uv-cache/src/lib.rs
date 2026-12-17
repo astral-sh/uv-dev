@@ -441,7 +441,7 @@ impl Cache {
 
     /// Persist an extracted wheel under an ID that uniquely identifies its contents.
     ///
-    /// Reuse an existing archive unless it is missing the wheel's `WHEEL` file.
+    /// Reuse an existing archive only if its `.dist-info` directory contains the required files.
     pub async fn persist_with_id(
         &self,
         temp_dir: tempfile::TempDir,
@@ -458,7 +458,7 @@ impl Cache {
         Ok(id)
     }
 
-    /// Publish an extracted wheel, replacing an existing archive if it lacks `.dist-info/WHEEL`.
+    /// Publish the fresh extraction if a cached wheel is missing required metadata.
     async fn persist_wheel_archive(source: &Path, archive: &CacheEntry) -> io::Result<()> {
         fs_err::create_dir_all(archive.dir())?;
         let Err(err) = uv_fs::rename_with_retry(source, archive.path()).await else {
@@ -472,23 +472,17 @@ impl Cache {
         else {
             return Err(err);
         };
-        let wheel = archive
+        let cached_dist_info = archive
             .path()
-            .join(dist_info.file_name().expect("directory entry has a name"))
-            .join("WHEEL");
-        let has_wheel = || match fs_err::symlink_metadata(&wheel) {
-            Ok(metadata) => Ok(metadata.is_file()),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(err) => Err(err),
-        };
-        if has_wheel()? {
+            .join(dist_info.file_name().expect("directory entry has a name"));
+        if wheel::has_required_metadata(&cached_dist_info)? {
             return Ok(());
         }
 
         // Different wheel cache entries can share an archive. Recheck under the lock so
         // we don't discard a replacement published by another writer while we waited.
         let _lock = archive.shard().lock().await.map_err(io::Error::other)?;
-        if has_wheel()? {
+        if wheel::has_required_metadata(&cached_dist_info)? {
             return Ok(());
         }
         if !fs_err::symlink_metadata(archive.path()).is_ok_and(|metadata| metadata.is_dir()) {
@@ -500,7 +494,7 @@ impl Cache {
         let discarded = tempfile::tempdir_in(archive.dir())?;
         uv_fs::rename_with_retry(archive.path(), discarded.path().join("archive")).await?;
         if let Err(err) = uv_fs::rename_with_retry(source, archive.path()).await
-            && !has_wheel()?
+            && !wheel::has_required_metadata(&cached_dist_info)?
         {
             return Err(err);
         }
