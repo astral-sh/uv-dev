@@ -1,4 +1,4 @@
-# `uv lock --no-cache` retains stale hash for rebuilt local path / direct-URL `.whl`, producing an un-syncable `uv.lock`
+# Relocking a rebuilt wheel retains its original hash
 
 **Issue** astral-sh/uv#24024
 
@@ -6,31 +6,65 @@
 
 ## Summary
 
-On uv 0.13.17 with Python 3.12 on macOS arm64, the reporter replaced a local wheel at the same path with another wheel of the same filename and version. The replacement changed `Requires-Dist` and the SHA-256 digest. `uv lock --no-cache` resolved the new transitive dependency and wrote its metadata while retaining the old `wheels[].hash`. The next `uv sync --no-cache` failed with `Hash mismatch`. The reporter also saw the mismatch with `uv sync --locked --no-cache`.
+When a wheel is replaced at the same path or direct URL with the same filename and version, `uv lock --no-cache` can write dependency metadata and a resolved dependency graph from the replacement while retaining the first wheel's SHA-256. A subsequent `uv sync --no-cache` rejects the replacement with `Hash mismatch`. If only the code changes, `uv lock --check --no-cache` succeeds and sync still rejects the replacement.
 
-The reporter describes the same behavior for wheels at a direct URL. For code-only changes, they report that `uv lock --check --no-cache` and ordinary `uv lock --no-cache` succeed before sync rejects the changed bytes. The attached script demonstrates the local-path case with changed dependency metadata. It was reviewed as text. The other cases and the reported success of `--refresh` are reporter observations. The existing test covers an explicit package upgrade as a way to update a local wheel's digest.
-
-## Draft response
-
-uv keeps the original wheel digest during an ordinary relock, as covered by astral-sh/uv#22083. The bug here is that relocking can use the replacement wheel’s dependency metadata while keeping the original digest. A code-only rebuild can also pass `uv lock --check` because uv normally verifies the wheel bytes during installation. If you intended to replace the wheel, run `uv sync --upgrade-package loc-pkg --no-cache` to update its locked hash and install it.
+The reporter saw this on uv 0.13.17 with Python 3.12 on macOS arm64. Both behaviors reproduced on Linux x86_64 with uv 0.13.12 and CPython 3.12.3, for both a local path and a direct HTTP URL.
 
 ## Classification
 
-Ordinary relocking intentionally preserves the locked wheel digest, and sync correctly rejects replacement bytes. The correctness bug is that relocking can read changed dependency metadata and write a dependency graph for the replacement wheel while retaining the original wheel's digest. The historical test establishes the hash-preservation policy. No prior fix or active tracker for the mixed metadata and digest was found. The report and source inspection support the classification. The reporter's script was reviewed as text and covers the local-path metadata change.
+Keeping a locked wheel's digest during an ordinary relock is intentional behavior covered by astral-sh/uv#22083. The correctness issue is that the relock can combine the replacement wheel's dependency metadata with the original wheel's digest. In the code-only case the lockfile remained byte-for-byte unchanged, and sync enforced the original digest as expected. The reproduction establishes the mixed metadata and digest without identifying the implementation cause.
+
+## Reproduction
+
+Used the installed uv 0.13.12 on Linux x86_64 with CPython 3.12.3. The reported uv 0.13.17 and macOS arm64 combination was outside this run.
+
+A temporary HTTP server on `127.0.0.1` served a Simple index containing two synthetic wheels for `leaf`, versions 1.0.0 and 2.0.0. A standalone project depended on `loc-pkg` 1.0.0 through a relative path to `loc_pkg-1.0.0-py3-none-any.whl`. The direct URL variant used the same project configuration with `url = "http://127.0.0.1:<port>/<case>/loc_pkg-1.0.0-py3-none-any.whl"` in place of `path`, with the synthetic wheel served at that URL. Neither source supplied a hash fragment.
+
+```toml
+[project]
+name = "demo"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["loc-pkg"]
+
+[tool.uv]
+package = false
+
+[[tool.uv.index]]
+name = "fixture"
+url = "http://127.0.0.1:<port>/simple/"
+default = true
+
+[tool.uv.sources]
+loc-pkg = { path = "loc_pkg-1.0.0-py3-none-any.whl" }
+```
+
+For each source, build an initial wheel with `Requires-Dist: leaf==1.0.0` and a module containing `REV = 1`. Run the first lock command below, then replace the wheel in place. In the metadata variant, set `REV = 2` and `Requires-Dist: leaf==2.0.0`. In a fresh project for the code-only variant, set `REV = 2` and leave `Requires-Dist` unchanged. In both variants the archive SHA-256 changes.
+
+```console
+$ uv lock --no-cache
+# Replace the wheel at the same path or URL.
+$ uv lock --check --no-cache
+$ uv lock --no-cache
+$ uv sync --no-cache
+$ uv sync --locked --no-cache
+```
+
+| Wheel replacement | `lock --check --no-cache` before relocking | `lock --no-cache` | Both sync commands |
+| --- | --- | --- | --- |
+| Changed code and `Requires-Dist` | Exit 1 and reports changed requirements | Exit 0. The resolved `leaf` and the wheel's recorded `requires-dist` change to 2.0.0. `wheels[].hash` stays at the original SHA-256. | Exit 1 with `Hash mismatch` |
+| Changed code only | Exit 0 | Exit 0. The lockfile stays byte-for-byte unchanged. | Exit 1 with `Hash mismatch` |
+
+For all four cases, the sync error reported the first wheel's SHA-256 as expected and the replacement's SHA-256 as computed. `uv lock --refresh` preserved the old digest and the following `uv sync` still failed on the tested version, which differs from the reporter's observation. `uv lock --upgrade` recorded the replacement digest and `uv sync` succeeded. Both controls gave the same results with `--no-cache`. For the local-path metadata case, `uv sync --upgrade-package loc-pkg --no-cache` also recorded the replacement digest and installed successfully.
+
+The existing test `lock_wheel_path_relock_hash_mismatch` in `crates/uv/tests/lock/lock.rs` replaces a local wheel with one whose package data differs and whose dependency metadata stays the same. It changes the project's Python requirement to force a relock, asserts that the old digest is retained, checks the frozen sync mismatch, and verifies that a targeted upgrade records the new digest.
 
 ## Related
 
-- astral-sh/uv#22083 (merged) — Don't skip hash checking for requirements that are not being updated. Shipped in uv 0.12.22 and added a test that replaces a local wheel in place, relocks with --no-cache after a project change, preserves the original digest, and expects frozen sync to reject the replacement. An explicit package upgrade updates the digest. The wheel's dependency metadata stays unchanged in that test.
-- astral-sh/uv#475 (closed) — pip-sync doesn't checked if a remote url distribution has changed. This also involved a replacement at an unchanged direct URL. The maintainer closed it after checking cache revalidation with --refresh and --no-cache. It concerned detecting changes to an installed or cached artifact, while this report concerns a digest retained in uv.lock even with a temporary cache.
-- astral-sh/uv#23946 (merged) — Honor archive hashes in file URLs during resolution. Shipped in the reported uv 0.13.17 release. It honors an explicit hash fragment on a file URL during resolution. The reported local-path reproducer supplies no hash fragment and uses a digest inherited from uv.lock.
+- astral-sh/uv#22083 (merged) shipped in uv 0.12.22 and added the local-wheel relock test described above. It preserves hash checking for requirements outside the requested upgrade.
+- astral-sh/uv#475 (closed) concerned revalidation of an installed or cached remote URL distribution after replacement. The maintainer closed it after checking cache revalidation with `--refresh` and `--no-cache`.
+- astral-sh/uv#23946 (merged) shipped in uv 0.13.17 and honors explicit hash fragments on local archive URLs during resolution. These fixtures use wheel hashes recorded by the initial lock.
 
-## Supporting evidence
+## Prior search scope
 
-- `Lock::hash_strategy` maps existing locked hashes to a wheel's URL or absolute local path. The project lock operation carries those hashes into ordinary resolution and releases the selected hashes on an explicit unlocked upgrade. `--no-cache` still uses a temporary cache directory. https://github.com/astral-sh/uv/blob/f4541d1/crates/uv-lock/src/lock/mod.rs#L3150-L3207 https://github.com/astral-sh/uv/blob/f4541d1/crates/uv-lock-operations/src/lock.rs#L731-L765 https://github.com/astral-sh/uv/blob/f4541d1/docs/concepts/cache.md#L204-L216
-- `Lock::package_metadata` adds a specific locked-hash check for source archives. Built wheels fall back to the resolver hash strategy, which still has the locked digest. A known digest can suppress a full-wheel download or read for hashing, allowing metadata lookup to succeed before the bytes are verified at install time. This accounts for both the old digest surviving resolution and the code-only case passing a lock check. https://github.com/astral-sh/uv/blob/f4541d1/crates/uv-lock/src/lock/mod.rs#L6148-L6195 https://github.com/astral-sh/uv/blob/f4541d1/crates/uv-distribution-types/src/hash.rs#L140-L156 https://github.com/astral-sh/uv/blob/0.13.17/crates/uv-distribution/src/distribution_database.rs#L691
-- Resolver output prefers the existing digest for a direct archive URL or local path and attaches dependency metadata from the selected distribution. This can combine the first wheel's digest with the replacement wheel's dependencies. The installation mismatch then protects the digest recorded in the lockfile. https://github.com/astral-sh/uv/blob/0.13.17/crates/uv-resolver/src/resolution/output.rs#L296 https://github.com/astral-sh/uv/blob/0.13.17/crates/uv-resolver/src/resolution/output.rs#L359
-- The release test `lock_wheel_path_relock_hash_mismatch` checks that a targeted `uv sync --upgrade-package` accepts the replacement and records its digest. The lock operation treats refresh as a reason to re-resolve and uses the upgrade setting to decide which hashes to release. https://github.com/astral-sh/uv/blob/0.13.17/crates/uv/tests/lock/lock.rs#L2583 https://github.com/astral-sh/uv/blob/f4541d1/crates/uv-lock-operations/src/validated_lock.rs#L274-L292 https://github.com/astral-sh/uv/blob/f4541d1/crates/uv-lock-operations/src/lock.rs#L748-L765
-
-## Search scope
-
-Searched open and closed issues and open, closed, and merged PRs in astral-sh/uv through authenticated gh. Literal searches included “Hash mismatch,” “stale hash,” “lock --check,” “--no-cache,” “Requires-Dist,” and “locked_hashes.” Conceptual searches covered same-version wheel replacement, local paths and direct URLs, lock validation, cache revalidation, and refreshing pinned hashes. For fixes, checked PR titles and bodies, candidate threads and linked fixes, the 0.12.22 and 0.13.17 changelogs, and the reported release's source and test. GitHub rate-limited some searches, so PR discovery also used the all-state PR listing and changelog references. Ruled out astral-sh/uv#16104 (adding index wheel hashes to pip compile output), astral-sh/uv#23488 and astral-sh/uv#23489 (cached index metadata sidecars), astral-sh/uv#14883 and astral-sh/uv#14993 (missing wheel hashes from a local Simple index), astral-sh/uv#18778 and astral-sh/uv#18786 (enforcing a declared direct-URL hash during pip install), and astral-sh/uv#23816 (build dependency hash checks).
+The earlier triage searched open and closed issues, all pull request states, and the uv 0.12.22 and 0.13.17 changelogs. It found no prior fix or active tracker for mixing the replacement metadata with the original wheel digest. Related work also considered index wheel hashes in pip compile output (astral-sh/uv#16104), cached index metadata sidecars (astral-sh/uv#23488 and astral-sh/uv#23489), absent index wheel hashes (astral-sh/uv#14883 and astral-sh/uv#14993), declared direct URL hashes during pip install (astral-sh/uv#18778 and astral-sh/uv#18786), and build dependency hash checks (astral-sh/uv#23816).

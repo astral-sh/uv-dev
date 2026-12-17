@@ -1,0 +1,4 @@
+{
+  "reproduction": "reproducible",
+  "reason": "Reproduced with uv 0.13.12 and CPython 3.12.3 on Linux x86_64, using both a local wheel path and a direct HTTP URL. After an initial `uv lock --no-cache`, I replaced the wheel at the same location without changing its filename or version. When `Requires-Dist` changed from `leaf==1.0.0` to `leaf==2.0.0`, a second `uv lock --no-cache` exited 0 and recorded `leaf` 2.0.0 while retaining the original wheel SHA-256. With a code-only rebuild, both `uv lock --check --no-cache` and `uv lock --no-cache` exited 0 and left `uv.lock` unchanged. In both cases, `uv sync --no-cache` and `uv sync --locked --no-cache` exited 1 with `Hash mismatch`. On the tested version, `uv lock --upgrade` updated the digest and sync succeeded, while `uv lock --refresh` retained the old digest. The reported uv 0.13.17 on macOS arm64 was outside this run. Findings are recorded in `$TMPDIR/README.md`."
+}
