@@ -272,7 +272,9 @@ fn tls_ca_store_directory_without_valid_certificates() -> Result<()> {
     uv_snapshot!(context.filters(), context.pip_compile()
         .arg("requirements.in")
         .arg("--no-index")
-        .args(["--tls-ca-store", "bundled,dir=certs"]), @"
+        .args(["--tls-ca-store", "bundled,dir=certs"])
+        .env_remove(EnvVars::SSL_CERT_FILE)
+        .env_remove(EnvVars::SSL_CERT_DIR), @"
     exit_code: 2 (failure)
     ----- stderr -----
     error: No valid certificates found in: certs

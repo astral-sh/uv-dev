@@ -212,7 +212,7 @@ impl Certificates {
     /// via the semver-unstable [`ClientBuilder::tls_backend_preconfigured`], which also means
     /// taking ownership of ALPN, SNI, certificate verification, and mTLS configuration that reqwest
     /// otherwise handles for us.
-    pub(crate) fn webpki_roots() -> Self {
+    fn webpki_roots() -> Self {
         // Each [`CertificateDer`] in [`webpki_root_certs::TLS_SERVER_ROOT_CERTS`] borrows from static
         // data, so cloning into the [`Vec`] only copies the fat pointer, not the certificate bytes.
         Self(webpki_root_certs::TLS_SERVER_ROOT_CERTS.to_vec())
