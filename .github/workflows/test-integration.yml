@@ -202,19 +202,21 @@ jobs:
 
       # GitHub-hosted runners no longer support native AArch32 execution.
       # https://blog.github.com/changelog/2026-11-12-actions-for-arm32-linux-windows-retirement/
-      - name: "Set up ARMv7 emulation"
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-        with:
-          platforms: arm
-          # QEMU 8.2+ synthesizes ARMv7 CPU flags. Use 8.1 to expose the host's AArch64 flags.
-          image: tonistiigi/binfmt:qemu-v8.1.5@sha256:2d2918e86e5327d0661f7083d67a95280b0f7be8f77ed79a8418f81d7d90ce6f
-          cache-image: false
-
-      - name: "Install armhf runtime"
+      - name: "Install armhf runtime and QEMU"
         run: |
           sudo dpkg --add-architecture armhf
           echo 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/80-retries > /dev/null
-          sudo apt install -y --update libc6:armhf libgcc-s1:armhf
+
+          # QEMU 8.2+ synthesizes ARMv7 CPU flags. Use Ubuntu 22.04's QEMU to expose the host's AArch64 flags.
+          echo 'deb [arch=arm64] https://ports.ubuntu.com/ubuntu-ports jammy-updates universe' \
+            | sudo tee /etc/apt/sources.list.d/jammy.list
+          sudo apt install -y --update libc6:armhf libgcc-s1:armhf binfmt-support qemu-user-static/jammy-updates
+
+          # QEMU assumes AArch64 hosts can run ARMv7 binaries natively, so register its ARM ELF rule explicitly.
+          # https://github.com/qemu/qemu/blob/v6.2.0/scripts/qemu-binfmt-conf.sh
+          sudo update-binfmts --install qemu-arm /usr/bin/qemu-arm-static \
+            --magic '\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x28\x00' \
+            --mask  '\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff'
 
       - name: "Prepare binary"
         run: |
@@ -236,6 +238,7 @@ jobs:
           fi
 
           # A guest that reports `vfp` would pass without exercising AArch64 `fp` detection.
+          # https://github.com/astral-sh/uv/issues/18509
           "$python_path" - <<'PYTHON'
           with open("/proc/cpuinfo") as cpuinfo:
               features = next(line for line in cpuinfo if line.startswith("Features")).split()
