@@ -441,8 +441,8 @@ impl Cache {
 
     /// Persist a temporary directory to the artifact store under a caller-selected ID.
     ///
-    /// If another writer has already persisted the same ID, discard `temp_dir` and link `path` to
-    /// the existing archive entry. The ID must therefore uniquely identify the directory contents.
+    /// The ID must uniquely identify the directory contents. If the archive already exists,
+    /// restore any missing entries from `temp_dir` before linking `path` to it.
     pub async fn persist_with_id(
         &self,
         temp_dir: tempfile::TempDir,
@@ -453,9 +453,19 @@ impl Cache {
         let archive_entry = self.entry(CacheBucket::Archive, "", &id);
         fs_err::create_dir_all(archive_entry.dir())?;
         if let Err(err) = uv_fs::rename_with_retry(temp_dir.path(), archive_entry.path()).await {
-            if !archive_entry.path().is_dir() {
+            if !fs_err::symlink_metadata(archive_entry.path())
+                .is_ok_and(|metadata| metadata.is_dir())
+            {
                 return Err(err);
             }
+
+            // Another writer may have published the same archive, or a partial cache restore
+            // may have left only its directories. Repair the archive in place because other
+            // cache entries may already point to it.
+            tokio::task::spawn_blocking(move || {
+                archive::repair_archive(temp_dir.path(), archive_entry.path())
+            })
+            .await??;
         }
 
         // Create a symlink to the directory store.
@@ -1601,13 +1611,15 @@ impl Refresh {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::io;
     use std::str::FromStr;
 
     use crate::ArchiveId;
 
-    #[cfg(unix)]
-    use super::CacheBucket;
     use super::{Cache, Link};
+    #[cfg(unix)]
+    use super::{CacheBucket, archive};
 
     #[test]
     fn test_link_round_trip() {
@@ -1632,6 +1644,21 @@ mod tests {
                 archive.canonicalize().unwrap()
             );
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn repair_does_not_follow_archive_symlinks() -> io::Result<()> {
+        let source = tempfile::tempdir()?;
+        let archive = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        fs_err::create_dir(source.path().join("package"))?;
+        fs_err::write(source.path().join("package/module.py"), "")?;
+        uv_fs::create_symlink(outside.path(), archive.path().join("package"))?;
+
+        assert!(archive::repair_archive(source.path(), archive.path()).is_err());
+        assert!(!outside.path().join("module.py").exists());
+        Ok(())
     }
 
     #[test]
