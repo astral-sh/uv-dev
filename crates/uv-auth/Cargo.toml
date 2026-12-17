@@ -35,6 +35,8 @@ http = { workspace = true }
 itertools = { workspace = true }
 percent-encoding = { workspace = true }
 reqsign = { workspace = true }
+reqsign-command-execute-tokio = { workspace = true }
+reqsign-file-read-tokio = { workspace = true }
 reqwest = { workspace = true }
 reqwest-middleware = { workspace = true }
 rustc-hash = { workspace = true }
@@ -49,6 +51,7 @@ url = { workspace = true }
 
 [dev-dependencies]
 insta = { workspace = true }
+reqsign-http-send-reqwest = { workspace = true }
 tempfile = { workspace = true }
 test-case = { workspace = true }
 test-log = { workspace = true }

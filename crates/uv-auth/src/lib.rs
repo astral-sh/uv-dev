@@ -5,7 +5,7 @@ pub use keyring::KeyringProvider;
 pub use middleware::AuthMiddleware;
 pub use oidc::{OidcTokenError, decode_oidc_token};
 pub use prompt::{CredentialsPrompt, CredentialsPromptError};
-pub use providers::AzureEndpointProvider;
+pub use providers::{AzureEndpointProvider, has_cloud_endpoints};
 pub use realm::{Realm, RealmRef};
 pub use service::Service;
 pub use store::{AuthBackend, TextCredentialStore, TomlCredentialError};

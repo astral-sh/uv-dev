@@ -53,16 +53,19 @@ async_http_range_reader = { workspace = true }
 async_zip = { workspace = true, features = ["zstd-read"] }
 bitflags = { workspace = true }
 bytecheck = { workspace = true }
+bytes = { workspace = true }
 crc32fast = { workspace = true }
 fs-err = { workspace = true, features = ["tokio"] }
 futures = { workspace = true }
 hex = { workspace = true }
 h2 = { workspace = true }
 http = { workspace = true }
+http-body-util = { workspace = true }
 itertools = { workspace = true }
 jiff = { workspace = true }
 owo-colors = { workspace = true }
 percent-encoding = { workspace = true }
+reqsign = { workspace = true }
 reqwest = { workspace = true }
 reqwest-middleware = { workspace = true }
 reqwest-retry = { workspace = true }
@@ -87,7 +90,6 @@ zerocopy = { workspace = true }
 
 [dev-dependencies]
 anyhow = { workspace = true }
-http-body-util = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
 indoc = { workspace = true }

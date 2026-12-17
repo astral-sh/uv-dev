@@ -13,7 +13,8 @@ use uv_redacted::SafeUrl;
 use uv_static::EnvVars;
 
 use crate::providers::{
-    AzureEndpointProvider, GcsEndpointProvider, HuggingFaceProvider, S3EndpointProvider,
+    AzureEndpointProvider, CloudContext, GcsEndpointProvider, HuggingFaceProvider,
+    S3EndpointProvider,
 };
 use crate::{
     CredentialsCache, CredentialsPrompt, KeyringProvider,
@@ -185,6 +186,7 @@ pub struct AuthMiddleware {
     only_authenticated: bool,
     /// Optional interactive fallback for requests that require authentication.
     credentials_prompt: Option<CredentialsPrompt>,
+    cloud: CloudContext,
     /// Cached S3 credentials to avoid running the credential helper multiple times.
     s3_credential_state: Mutex<S3CredentialState>,
     /// Cached GCS credentials to avoid running the credential helper multiple times.
@@ -203,6 +205,7 @@ impl Default for AuthMiddleware {
 impl AuthMiddleware {
     pub fn new() -> Self {
         Self {
+            cloud: CloudContext::default(),
             netrc: NetrcMode::default(),
             text_store: TextStoreMode::default(),
             keyring: None,
@@ -243,6 +246,13 @@ impl AuthMiddleware {
         } else {
             TextStoreMode::Disabled
         };
+        self
+    }
+
+    /// Use this HTTP client for requests made by cloud credential providers.
+    #[must_use]
+    pub fn with_cloud_client(mut self, client: impl reqsign::HttpSend) -> Self {
+        self.cloud = CloudContext::new(client);
         self
     }
 
@@ -384,7 +394,7 @@ impl Middleware for AuthMiddleware {
                 .cache()
                 .get_url(SafeUrl::ref_cast(request.url()), &Username::none());
             if let Some(credentials) = credentials.as_ref() {
-                request = credentials.authenticate(request).await?;
+                request = credentials.authenticate(request, &self.cloud).await?;
 
                 // If it's fully authenticated, finish the request
                 if credentials.is_authenticated() {
@@ -475,7 +485,7 @@ impl Middleware for AuthMiddleware {
         if let Some(credentials) = credentials.as_ref() {
             if credentials.is_authenticated() {
                 trace!("Retrying request for `{url}` with credentials from cache {credentials:?}");
-                retry_request = credentials.authenticate(retry_request).await?;
+                retry_request = credentials.authenticate(retry_request, &self.cloud).await?;
                 return self
                     .complete_request(None, retry_request, extensions, next, auth_policy)
                     .await;
@@ -506,7 +516,7 @@ impl Middleware for AuthMiddleware {
         }
 
         if let Some(credentials) = fetched_credentials {
-            retry_request = credentials.authenticate(retry_request).await?;
+            retry_request = credentials.authenticate(retry_request, &self.cloud).await?;
             trace!("Retrying request for `{url}` with {credentials:?}");
             return self
                 .complete_request(
@@ -522,7 +532,7 @@ impl Middleware for AuthMiddleware {
         if let Some(credentials) = credentials.as_ref() {
             if !attempt_has_username {
                 trace!("Retrying request for `{url}` with username from cache {credentials:?}");
-                retry_request = credentials.authenticate(retry_request).await?;
+                retry_request = credentials.authenticate(retry_request, &self.cloud).await?;
                 return self
                     .complete_request(None, retry_request, extensions, next, auth_policy)
                     .await;
@@ -616,7 +626,7 @@ impl AuthMiddleware {
             )
         };
         if let Some(credentials) = maybe_cached_credentials {
-            request = credentials.authenticate(request).await?;
+            request = credentials.authenticate(request, &self.cloud).await?;
             // Do not insert already-cached credentials
             let credentials = None;
             return self
@@ -628,7 +638,7 @@ impl AuthMiddleware {
             SafeUrl::ref_cast(request.url()),
             credentials.as_username().as_ref(),
         ) {
-            request = credentials.authenticate(request).await?;
+            request = credentials.authenticate(request, &self.cloud).await?;
             // Do not insert already-cached credentials
             None
         } else if let Some(credentials) = self
@@ -640,7 +650,7 @@ impl AuthMiddleware {
             )
             .await?
         {
-            request = credentials.authenticate(request).await?;
+            request = credentials.authenticate(request, &self.cloud).await?;
             Some(credentials)
         } else if index.is_some() {
             // If this is a known index, we fall back to checking for the realm.
@@ -648,7 +658,7 @@ impl AuthMiddleware {
                 Realm::from(SafeUrl::ref_cast(request.url())),
                 credentials.to_username(),
             ) {
-                request = credentials.authenticate(request).await?;
+                request = credentials.authenticate(request, &self.cloud).await?;
                 Some(credentials)
             } else {
                 Some(credentials)
@@ -918,10 +928,12 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use http::Method;
+    use reqsign::azure::ClientSecretCredentialProvider;
+    use reqsign_http_send_reqwest::ReqwestHttpSend;
     use reqwest::Client;
     use tempfile::NamedTempFile;
     use test_log::test;
-    use wiremock::matchers::{basic_auth, method, path_regex};
+    use wiremock::matchers::{basic_auth, header, method, path_regex};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use crate::credentials::Password;
@@ -956,6 +968,73 @@ mod tests {
                 .build()
                 .expect("Reqwest client should build"),
         )
+    }
+
+    /// A cached signer must refresh with the client making the request. Its successfully
+    /// loaded credentials can then be reused by either client.
+    #[test(tokio::test)]
+    async fn test_cloud_signer_uses_requesting_client() -> Result<(), Error> {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(header("user-agent", "first-client"))
+            .respond_with(ResponseTemplate::new(403))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(header("user-agent", "second-client"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "test-token",
+                "expires_in": 3600,
+                "token_type": "Bearer"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(header("authorization", "Bearer test-token"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(2)
+            .mount(&server)
+            .await;
+
+        let signer = AzureEndpointProvider::create_signer().with_credential_provider(
+            ClientSecretCredentialProvider::new()
+                .with_authority_host(server.uri())
+                .with_tenant_id("tenant")
+                .with_client_id("client")
+                .with_client_secret("secret"),
+        );
+        let cache = Arc::new(CredentialsCache::new());
+        let url = SafeUrl::parse(&server.uri())?;
+        cache.insert(&url, Arc::new(Authentication::from(signer)));
+
+        let first = test_client_builder()
+            .with(
+                AuthMiddleware::new()
+                    .with_cloud_client(ReqwestHttpSend::new(
+                        Client::builder().user_agent("first-client").build()?,
+                    ))
+                    .with_cache_arc(cache.clone()),
+            )
+            .build();
+        let second = test_client_builder()
+            .with(
+                AuthMiddleware::new()
+                    .with_cloud_client(ReqwestHttpSend::new(
+                        Client::builder().user_agent("second-client").build()?,
+                    ))
+                    .with_cache_arc(cache),
+            )
+            .build();
+
+        assert_matches!(
+            first.get(server.uri()).send().await,
+            Err(reqwest_middleware::Error::Middleware(_))
+        );
+        assert_eq!(second.get(server.uri()).send().await?.status(), 200);
+        assert_eq!(first.get(server.uri()).send().await?.status(), 200);
+        Ok(())
     }
 
     #[test(tokio::test)]

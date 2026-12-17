@@ -1,10 +1,13 @@
 use std::borrow::Cow;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
 use anyhow::{Context, Result};
 use reqsign::aws::DefaultSigner as AwsDefaultSigner;
 use reqsign::azure::DefaultSigner as AzureDefaultSigner;
 use reqsign::google::DefaultSigner as GcsDefaultSigner;
+use reqsign::{Context as SigningContext, OsEnv, Signer, SigningCredential};
+use reqsign_command_execute_tokio::TokioCommandExecute;
+use reqsign_file_read_tokio::TokioFileRead;
 use tracing::debug;
 use url::ParseError;
 
@@ -17,6 +20,32 @@ use crate::Credentials;
 use crate::credentials::Token;
 use crate::index::is_path_prefix;
 use crate::realm::{Realm, RealmRef};
+
+/// The I/O providers used to obtain cloud credentials for one HTTP client.
+///
+/// A signer caches credentials, which can be expensive to obtain from a helper.
+/// Cache it without a client and attach the requesting client's context when signing.
+#[derive(Default)]
+pub(crate) struct CloudContext(OnceLock<SigningContext>);
+
+impl CloudContext {
+    pub(crate) fn new(client: impl reqsign::HttpSend) -> Self {
+        // Use the default file, command and environment providers. Calling
+        // `reqsign::default_context` here would build a second HTTP client.
+        let context = SigningContext::new()
+            .with_env(OsEnv)
+            .with_file_read(TokioFileRead)
+            .with_command_execute(TokioCommandExecute)
+            .with_http_send(client);
+        Self(OnceLock::from(context))
+    }
+
+    pub(crate) fn signer<K: SigningCredential>(&self, signer: &Signer<K>) -> Signer<K> {
+        let context = self.0.get_or_init(reqsign::default_context);
+        // Clones share the cached credentials and the lock that guards refreshes.
+        signer.clone().with_context(context.clone())
+    }
+}
 
 /// The [`Realm`] for the Hugging Face platform.
 static HUGGING_FACE_REALM: LazyLock<Realm> = LazyLock::new(|| {
@@ -92,9 +121,6 @@ impl S3EndpointProvider {
     }
 
     /// Creates a new S3 signer with the configured region.
-    ///
-    /// This is potentially expensive as it may invoke credential helpers, so the result
-    /// should be cached.
     pub(crate) fn create_signer() -> AwsDefaultSigner {
         // TODO(charlie): Can `reqsign` infer the region for us? Profiles, for example,
         // often have a region set already.
@@ -105,7 +131,11 @@ impl S3EndpointProvider {
                     .map(Cow::Owned)
                     .unwrap_or_else(|_| Cow::Borrowed("us-east-1"))
             });
-        reqsign::aws::default_signer("s3", &region)
+        AwsDefaultSigner::new(
+            SigningContext::new(),
+            reqsign::aws::DefaultCredentialProvider::new(),
+            reqsign::aws::RequestSigner::new("s3", &region),
+        )
     }
 }
 
@@ -142,11 +172,12 @@ impl GcsEndpointProvider {
     }
 
     /// Creates a new GCS signer.
-    ///
-    /// This is potentially expensive as it may invoke credential helpers, so the result
-    /// should be cached.
     pub(crate) fn create_signer() -> GcsDefaultSigner {
-        reqsign::google::default_signer("storage.googleapis.com")
+        GcsDefaultSigner::new(
+            SigningContext::new(),
+            reqsign::google::DefaultCredentialProvider::new(),
+            reqsign::google::RequestSigner::new("storage.googleapis.com"),
+        )
     }
 }
 
@@ -183,12 +214,20 @@ impl AzureEndpointProvider {
     }
 
     /// Creates a new Azure signer using the default Azure credential chain.
-    ///
-    /// This is potentially expensive as it may invoke credential helpers, so the result
-    /// should be cached.
     pub(crate) fn create_signer() -> AzureDefaultSigner {
-        reqsign::azure::default_signer()
+        AzureDefaultSigner::new(
+            SigningContext::new(),
+            reqsign::azure::DefaultCredentialProvider::new(),
+            reqsign::azure::RequestSigner::new(),
+        )
     }
+}
+
+/// Whether a cloud endpoint is configured for request signing.
+pub fn has_cloud_endpoints() -> bool {
+    [&S3_ENDPOINT_URL, &GCS_ENDPOINT_URL, &AZURE_ENDPOINT_URL]
+        .into_iter()
+        .any(|endpoint| endpoint.as_ref().is_ok_and(Option::is_some))
 }
 
 /// Returns the configured endpoint [`SafeUrl`], if set and valid.
