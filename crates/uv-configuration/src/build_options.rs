@@ -1,7 +1,11 @@
+use std::{fmt, iter};
+
+use rustc_hash::FxHashSet;
+
 use uv_normalize::PackageName;
 pub use uv_pypi_types::BuildKind;
 
-use crate::{PackageNameSpecifier, PackageNameSpecifiers};
+use crate::{PackageNameSpecifier, split_package_specifiers};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum BuildOutput {
@@ -13,6 +17,8 @@ pub enum BuildOutput {
     Quiet,
 }
 
+/// A rule that names a package takes precedence over a global default.
+/// If both rules name the same package, neither wheels nor source builds are allowed.
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct BuildOptions {
@@ -29,7 +35,7 @@ impl BuildOptions {
     }
 
     #[must_use]
-    pub fn combine(self, no_binary: NoBinary, no_build: NoBuild) -> Self {
+    fn combine(self, no_binary: NoBinary, no_build: NoBuild) -> Self {
         Self {
             no_binary: self.no_binary.combine(no_binary),
             no_build: self.no_build.combine(no_build),
@@ -37,38 +43,24 @@ impl BuildOptions {
     }
 
     pub fn no_binary_package(&self, package_name: &PackageName) -> bool {
-        match &self.no_binary {
-            NoBinary::None => false,
-            NoBinary::All => match &self.no_build {
-                // Allow `all` to be overridden by specific build exclusions
-                NoBuild::Packages(packages) => !packages.contains(package_name),
-                _ => true,
-            },
-            NoBinary::Packages(packages) => packages.contains(package_name),
+        if self.no_binary.packages.contains(package_name) {
+            return true;
         }
+        self.no_binary.all && !self.no_build.packages.contains(package_name)
     }
 
     pub fn no_build_package(&self, package_name: &PackageName) -> bool {
-        match &self.no_build {
-            NoBuild::All => match &self.no_binary {
-                // Allow `all` to be overridden by specific binary exclusions
-                NoBinary::Packages(packages) => !packages.contains(package_name),
-                _ => true,
-            },
-            NoBuild::None => false,
-            NoBuild::Packages(packages) => packages.contains(package_name),
+        if self.no_build.packages.contains(package_name) {
+            return true;
         }
+        self.no_build.all && !self.no_binary.packages.contains(package_name)
     }
 
     pub fn no_build_requirement(&self, package_name: Option<&PackageName>) -> bool {
         match package_name {
             Some(name) => self.no_build_package(name),
-            None => self.no_build_all(),
+            None => self.no_build.all,
         }
-    }
-
-    fn no_build_all(&self) -> bool {
-        matches!(self.no_build, NoBuild::All)
     }
 
     /// Return the [`NoBuild`] strategy to use.
@@ -82,199 +74,212 @@ impl BuildOptions {
     }
 }
 
+/// Keep the sources separate until we know whether the requirements files ban
+/// all builds. That determines which inherited wheel requirements can take effect.
+#[derive(Clone, Default)]
+pub struct PipBuildOptions {
+    pub cli: BuildOptions,
+    pub environment: BuildOptions,
+    /// Files in descending priority within each section.
+    pub pip: Vec<BuildOptions>,
+    pub top_level: Vec<BuildOptions>,
+}
+
+impl PipBuildOptions {
+    /// Resolve the settings from highest to lowest priority, then apply the file's rules.
+    pub fn resolve(mut self, no_binary: NoBinary, no_build: NoBuild) -> BuildOptions {
+        // A named CLI rule overrides the opposite restriction in the environment or config.
+        // Collect wheel requirements from all other sources, including requirements files,
+        // so a global build ban can't hide a conflicting wheel ban for the same package.
+        let mut wheel_only = FxHashSet::from_iter(no_build.packages.iter().cloned());
+        let mut builds_disabled = self.cli.no_build.all || no_build.all;
+        for layer in iter::once(&mut self.environment)
+            .chain(&mut self.pip)
+            .chain(&mut self.top_level)
+        {
+            layer
+                .no_binary
+                .packages
+                .retain(|name| !self.cli.no_build.packages.contains(name));
+            layer
+                .no_build
+                .packages
+                .retain(|name| !self.cli.no_binary.packages.contains(name));
+            wheel_only.extend(layer.no_build.packages.iter().cloned());
+            builds_disabled |= layer.no_build.all;
+        }
+
+        let mut options = self.cli;
+        for mut layer in iter::once(self.environment)
+            .chain(self.pip)
+            .chain(self.top_level)
+        {
+            // A higher-priority build ban overrides a request to build from source,
+            // unless the package is explicitly denied both formats.
+            if options.no_build.all {
+                layer
+                    .no_binary
+                    .packages
+                    .retain(|name| wheel_only.contains(name));
+            }
+            // When both defaults apply, a lower-priority wheel requirement cannot lift
+            // the wheel ban. Keep both restrictions explicit for that package so a later
+            // `--no-binary` in a requirements file cannot enable a source build.
+            if options.no_binary.all && builds_disabled {
+                for name in &layer.no_build.packages {
+                    if !options.no_build.packages.contains(name)
+                        && !options.no_binary.packages.contains(name)
+                        && !layer.no_binary.packages.contains(name)
+                    {
+                        layer.no_binary.packages.push(name.clone());
+                    }
+                }
+            }
+            options = options.combine(layer.no_binary, layer.no_build);
+        }
+        options.combine(no_binary, no_build)
+    }
+}
+
+impl fmt::Debug for PipBuildOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // `--show-settings` reports the effective defaults before reading requirements.
+        self.clone()
+            .resolve(NoBinary::default(), NoBuild::default())
+            .fmt(f)
+    }
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub enum NoBinary {
-    /// Allow installation of any wheel.
-    #[default]
-    None,
-
-    /// Do not allow installation from any wheels.
-    All,
-
-    /// Do not allow installation from the specific wheels.
-    Packages(Vec<PackageName>),
+pub struct NoBinary {
+    /// Disallow pre-built wheels by default.
+    pub all: bool,
+    /// Packages that must be built from source.
+    pub packages: Vec<PackageName>,
 }
 
 impl NoBinary {
-    /// Determine the binary installation strategy to use for the given arguments.
+    fn all() -> Self {
+        Self {
+            all: true,
+            packages: Vec::new(),
+        }
+    }
+
     pub fn from_args(no_binary: Option<bool>, no_binary_package: Vec<PackageName>) -> Self {
         match no_binary {
-            Some(true) => Self::All,
-            Some(false) => Self::None,
-            None => {
-                if no_binary_package.is_empty() {
-                    Self::None
-                } else {
-                    Self::Packages(no_binary_package)
-                }
-            }
+            Some(true) => Self::all(),
+            Some(false) => Self::default(),
+            None => Self {
+                all: false,
+                packages: no_binary_package,
+            },
         }
     }
 
-    /// Determine the binary installation strategy to use for the given arguments from the pip CLI.
+    /// Pip can combine a global default with a named restriction from the same input.
+    /// An explicit `false` clears both.
+    pub fn from_pip_config(all: Option<bool>, packages: Vec<PackageName>) -> Self {
+        match all {
+            Some(false) => Self::default(),
+            all => Self {
+                all: all.unwrap_or_default(),
+                packages,
+            },
+        }
+    }
+
     pub fn from_pip_args(no_binary: Vec<PackageNameSpecifier>) -> Self {
-        let combined = PackageNameSpecifiers::from_iter(no_binary.into_iter());
-        match combined {
-            PackageNameSpecifiers::All => Self::All,
-            PackageNameSpecifiers::None => Self::None,
-            PackageNameSpecifiers::Packages(packages) => Self::Packages(packages),
-        }
+        let (all, packages) = split_package_specifiers(no_binary);
+        Self { all, packages }
     }
 
-    /// Determine the binary installation strategy to use for the given argument from the pip CLI.
-    pub fn from_pip_arg(no_binary: PackageNameSpecifier) -> Self {
-        Self::from_pip_args(vec![no_binary])
+    pub fn from_pip_arg(specifier: PackageNameSpecifier) -> Self {
+        Self::from_pip_args(vec![specifier])
     }
 
-    /// Combine a set of [`NoBinary`] values.
-    #[must_use]
-    pub fn combine(self, other: Self) -> Self {
-        match (self, other) {
-            // If both are `None`, the result is `None`.
-            (Self::None, Self::None) => Self::None,
-            // If either is `All`, the result is `All`.
-            (Self::All, _) | (_, Self::All) => Self::All,
-            // If one is `None`, the result is the other.
-            (Self::Packages(a), Self::None) => Self::Packages(a),
-            (Self::None, Self::Packages(b)) => Self::Packages(b),
-            // If both are `Packages`, the result is the union of the two.
-            (Self::Packages(mut a), Self::Packages(b)) => {
-                a.extend(b);
-                Self::Packages(a)
-            }
-        }
-    }
-
-    /// Extend a [`NoBinary`] value with another.
     pub fn extend(&mut self, other: Self) {
-        match (&mut *self, other) {
-            // If either is `All`, the result is `All`.
-            (Self::All, _) | (_, Self::All) => *self = Self::All,
-            // If both are `None`, the result is `None`.
-            (Self::None, Self::None) => {
-                // Nothing to do.
-            }
-            // If one is `None`, the result is the other.
-            (Self::Packages(_), Self::None) => {
-                // Nothing to do.
-            }
-            (Self::None, Self::Packages(b)) => {
-                // Take ownership of `b`.
-                *self = Self::Packages(b);
-            }
-            // If both are `Packages`, the result is the union of the two.
-            (Self::Packages(a), Self::Packages(b)) => {
-                a.extend(b);
-            }
-        }
+        self.all |= other.all;
+        self.packages.extend(other.packages);
     }
-}
 
-impl NoBinary {
-    /// Returns `true` if all wheels are allowed.
+    #[must_use]
+    fn combine(mut self, other: Self) -> Self {
+        self.extend(other);
+        self
+    }
+
     pub fn is_none(&self) -> bool {
-        matches!(self, Self::None)
+        !self.all && self.packages.is_empty()
     }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub enum NoBuild {
-    /// Allow building wheels from any source distribution.
-    #[default]
-    None,
-
-    /// Do not allow building wheels from any source distribution.
-    All,
-
-    /// Do not allow building wheels from the given package's source distributions.
-    Packages(Vec<PackageName>),
+pub struct NoBuild {
+    /// Disable source builds by default.
+    pub all: bool,
+    /// Packages that must use a pre-built wheel.
+    pub packages: Vec<PackageName>,
 }
 
 impl NoBuild {
-    /// Determine the build strategy to use for the given arguments.
+    pub fn all() -> Self {
+        Self {
+            all: true,
+            packages: Vec::new(),
+        }
+    }
+
     pub fn from_args(no_build: Option<bool>, no_build_package: Vec<PackageName>) -> Self {
         match no_build {
-            Some(true) => Self::All,
-            Some(false) => Self::None,
-            None => {
-                if no_build_package.is_empty() {
-                    Self::None
-                } else {
-                    Self::Packages(no_build_package)
-                }
-            }
+            Some(true) => Self::all(),
+            Some(false) => Self::default(),
+            None => Self {
+                all: false,
+                packages: no_build_package,
+            },
         }
     }
 
-    /// Determine the build strategy to use for the given arguments from the pip CLI.
+    /// Pip can combine a global default with a named restriction from the same input.
+    /// An explicit `false` clears both.
+    pub fn from_pip_config(all: Option<bool>, packages: Vec<PackageName>) -> Self {
+        match all {
+            Some(false) => Self::default(),
+            all => Self {
+                all: all.unwrap_or_default(),
+                packages,
+            },
+        }
+    }
+
     pub fn from_pip_args(only_binary: Vec<PackageNameSpecifier>, no_build: bool) -> Self {
-        if no_build {
-            Self::All
-        } else {
-            let combined = PackageNameSpecifiers::from_iter(only_binary.into_iter());
-            match combined {
-                PackageNameSpecifiers::All => Self::All,
-                PackageNameSpecifiers::None => Self::None,
-                PackageNameSpecifiers::Packages(packages) => Self::Packages(packages),
-            }
+        let (all, packages) = split_package_specifiers(only_binary);
+        Self {
+            all: no_build || all,
+            packages,
         }
     }
 
-    /// Determine the build strategy to use for the given argument from the pip CLI.
-    pub fn from_pip_arg(no_build: PackageNameSpecifier) -> Self {
-        Self::from_pip_args(vec![no_build], false)
+    pub fn from_pip_arg(specifier: PackageNameSpecifier) -> Self {
+        Self::from_pip_args(vec![specifier], false)
     }
 
-    /// Combine a set of [`NoBuild`] values.
-    #[must_use]
-    pub fn combine(self, other: Self) -> Self {
-        match (self, other) {
-            // If both are `None`, the result is `None`.
-            (Self::None, Self::None) => Self::None,
-            // If either is `All`, the result is `All`.
-            (Self::All, _) | (_, Self::All) => Self::All,
-            // If one is `None`, the result is the other.
-            (Self::Packages(a), Self::None) => Self::Packages(a),
-            (Self::None, Self::Packages(b)) => Self::Packages(b),
-            // If both are `Packages`, the result is the union of the two.
-            (Self::Packages(mut a), Self::Packages(b)) => {
-                a.extend(b);
-                Self::Packages(a)
-            }
-        }
-    }
-
-    /// Extend a [`NoBuild`] value with another.
     pub fn extend(&mut self, other: Self) {
-        match (&mut *self, other) {
-            // If either is `All`, the result is `All`.
-            (Self::All, _) | (_, Self::All) => *self = Self::All,
-            // If both are `None`, the result is `None`.
-            (Self::None, Self::None) => {
-                // Nothing to do.
-            }
-            // If one is `None`, the result is the other.
-            (Self::Packages(_), Self::None) => {
-                // Nothing to do.
-            }
-            (Self::None, Self::Packages(b)) => {
-                // Take ownership of `b`.
-                *self = Self::Packages(b);
-            }
-            // If both are `Packages`, the result is the union of the two.
-            (Self::Packages(a), Self::Packages(b)) => {
-                a.extend(b);
-            }
-        }
+        self.all |= other.all;
+        self.packages.extend(other.packages);
     }
-}
 
-impl NoBuild {
-    /// Returns `true` if all builds are allowed.
+    #[must_use]
+    fn combine(mut self, other: Self) -> Self {
+        self.extend(other);
+        self
+    }
+
     pub fn is_none(&self) -> bool {
-        matches!(self, Self::None)
+        !self.all && self.packages.is_empty()
     }
 }
 
@@ -329,22 +334,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn conflicting_global_defaults() -> Result<(), Error> {
+        let wheel = PackageName::from_str("wheel-only")?;
+        let source = PackageName::from_str("source-only")?;
+        let both = PackageName::from_str("both")?;
+        let other = PackageName::from_str("other")?;
+        let options = BuildOptions::new(
+            NoBinary::from_pip_config(Some(true), vec![source.clone(), both.clone()]),
+            NoBuild::from_pip_config(Some(true), vec![wheel.clone(), both.clone()]),
+        );
+
+        // Each named rule overrides the opposite default.
+        assert!(options.no_build_package(&wheel));
+        assert!(!options.no_binary_package(&wheel));
+        assert!(!options.no_build_package(&source));
+        assert!(options.no_binary_package(&source));
+
+        // Equally specific rules apply together.
+        assert!(options.no_build_package(&both));
+        assert!(options.no_binary_package(&both));
+        assert!(options.no_build_package(&other));
+        assert!(options.no_binary_package(&other));
+        Ok(())
+    }
+
+    #[test]
     fn no_build_from_args() -> Result<(), Error> {
         assert_eq!(
             NoBuild::from_pip_args(vec![PackageNameSpecifier::from_str(":all:")?], false),
-            NoBuild::All,
+            NoBuild::all(),
         );
         assert_eq!(
             NoBuild::from_pip_args(vec![PackageNameSpecifier::from_str(":all:")?], true),
-            NoBuild::All,
+            NoBuild::all(),
         );
         assert_eq!(
             NoBuild::from_pip_args(vec![PackageNameSpecifier::from_str(":none:")?], true),
-            NoBuild::All,
+            NoBuild::all(),
         );
         assert_eq!(
             NoBuild::from_pip_args(vec![PackageNameSpecifier::from_str(":none:")?], false),
-            NoBuild::None,
+            NoBuild::default(),
         );
         assert_eq!(
             NoBuild::from_pip_args(
@@ -354,10 +384,10 @@ mod tests {
                 ],
                 false
             ),
-            NoBuild::Packages(vec![
-                PackageName::from_str("foo")?,
-                PackageName::from_str("bar")?
-            ]),
+            NoBuild {
+                all: false,
+                packages: vec![PackageName::from_str("foo")?, PackageName::from_str("bar")?],
+            },
         );
         assert_eq!(
             NoBuild::from_pip_args(
@@ -367,7 +397,10 @@ mod tests {
                 ],
                 false
             ),
-            NoBuild::All,
+            NoBuild {
+                all: true,
+                packages: vec![PackageName::from_str("test")?],
+            },
         );
         assert_eq!(
             NoBuild::from_pip_args(
@@ -378,7 +411,10 @@ mod tests {
                 ],
                 false
             ),
-            NoBuild::Packages(vec![PackageName::from_str("bar")?]),
+            NoBuild {
+                all: false,
+                packages: vec![PackageName::from_str("bar")?],
+            },
         );
 
         Ok(())

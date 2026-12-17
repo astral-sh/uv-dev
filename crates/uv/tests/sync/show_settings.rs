@@ -307,8 +307,14 @@ fn pip_compile_baseline() {
                 {},
             ),
             build_options: BuildOptions {
-                no_binary: None,
-                no_build: None,
+                no_binary: NoBinary {
+                    all: false,
+                    packages: [],
+                },
+                no_build: NoBuild {
+                    all: false,
+                    packages: [],
+                },
             },
             allow_empty_requirements: false,
             strict: false,
@@ -719,8 +725,14 @@ fn pip_install_baseline() {
                 {},
             ),
             build_options: BuildOptions {
-                no_binary: None,
-                no_build: None,
+                no_binary: NoBinary {
+                    all: false,
+                    packages: [],
+                },
+                no_build: NoBuild {
+                    all: false,
+                    packages: [],
+                },
             },
             allow_empty_requirements: false,
             strict: false,
@@ -860,8 +872,14 @@ fn lock_baseline() {
         ),
         settings: ResolverSettings {
             build_options: BuildOptions {
-                no_binary: None,
-                no_build: None,
+                no_binary: NoBinary {
+                    all: false,
+                    packages: [],
+                },
+                no_build: NoBuild {
+                    all: false,
+                    packages: [],
+                },
             },
             config_setting: ConfigSettings(
                 {},
@@ -1001,8 +1019,14 @@ fn version_baseline() {
         settings: ResolverInstallerSettings {
             resolver: ResolverSettings {
                 build_options: BuildOptions {
-                    no_binary: None,
-                    no_build: None,
+                    no_binary: NoBinary {
+                        all: false,
+                        packages: [],
+                    },
+                    no_build: NoBuild {
+                        all: false,
+                        packages: [],
+                    },
                 },
                 config_setting: ConfigSettings(
                     {},
@@ -1184,8 +1208,14 @@ fn tool_install_baseline() {
         settings: ResolverInstallerSettings {
             resolver: ResolverSettings {
                 build_options: BuildOptions {
-                    no_binary: None,
-                    no_build: None,
+                    no_binary: NoBinary {
+                        all: false,
+                        packages: [],
+                    },
+                    no_build: NoBuild {
+                        all: false,
+                        packages: [],
+                    },
                 },
                 config_setting: ConfigSettings(
                     {},
@@ -2135,6 +2165,127 @@ fn resolve_user_configuration() -> anyhow::Result<()> {
         .env(EnvVars::XDG_CONFIG_HOME, xdg.path()), @""
     );
 
+    Ok(())
+}
+
+/// The project overrides the user's `no-build = false`. The system's rule for
+/// `foo` still matters because `--no-binary foo` in a requirements file can
+/// override a global build ban.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "Configuration tests are not yet supported on Windows"
+)]
+fn resolve_pip_no_build_across_files() -> anyhow::Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.pip_compile())
+            .arg("--show-settings")
+            .arg("requirements.in")
+    );
+
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("no-build = true")?;
+    let system = assert_fs::TempDir::new()?;
+    system
+        .child("uv/uv.toml")
+        .write_str(r#"no-build-package = ["foo"]"#)?;
+
+    let configured = diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.pip_compile())
+        .arg("--show-settings")
+        .arg("requirements.in")
+        .env(EnvVars::XDG_CONFIG_DIRS, system.path())
+        .env_remove(EnvVars::UV_NO_SYSTEM_CONFIG), @r#"
+    ...
+                     packages: [],
+                 },
+                 no_build: NoBuild {
+    -                all: false,
+    -                packages: [],
+    +                all: true,
+    +                packages: [
+    +                    PackageName(
+    +                        "foo",
+    +                    ),
+    +                ],
+                 },
+             },
+             allow_empty_requirements: false,
+    ...
+    "#);
+
+    context
+        .user_config_dir
+        .child("uv/uv.toml")
+        .write_str("no-build = false")?;
+    diff_uv_snapshot!(context.filters(), &configured, add_shared_args(context.pip_compile())
+        .arg("--show-settings")
+        .arg("requirements.in")
+        .env(EnvVars::XDG_CONFIG_DIRS, system.path())
+        .env_remove(EnvVars::UV_NO_SYSTEM_CONFIG), @"");
+    Ok(())
+}
+
+/// A user-level `no-binary = false` cannot clear the system's named wheel ban
+/// when the project sets `no-binary = true`.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "Configuration tests are not yet supported on Windows"
+)]
+fn resolve_pip_no_binary_across_files() -> anyhow::Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.pip_compile())
+            .arg("--show-settings")
+            .arg("requirements.in")
+    );
+
+    context
+        .temp_dir
+        .child("uv.toml")
+        .write_str("no-binary = true")?;
+    let system = assert_fs::TempDir::new()?;
+    system
+        .child("uv/uv.toml")
+        .write_str(r#"no-binary-package = ["foo"]"#)?;
+
+    let configured = diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.pip_compile())
+        .arg("--show-settings")
+        .arg("requirements.in")
+        .env(EnvVars::XDG_CONFIG_DIRS, system.path())
+        .env_remove(EnvVars::UV_NO_SYSTEM_CONFIG), @r#"
+    ...
+             ),
+             build_options: BuildOptions {
+                 no_binary: NoBinary {
+    -                all: false,
+    -                packages: [],
+    +                all: true,
+    +                packages: [
+    +                    PackageName(
+    +                        "foo",
+    +                    ),
+    +                ],
+                 },
+                 no_build: NoBuild {
+                     all: false,
+    ...
+    "#);
+
+    context
+        .user_config_dir
+        .child("uv/uv.toml")
+        .write_str("no-binary = false")?;
+    diff_uv_snapshot!(context.filters(), &configured, add_shared_args(context.pip_compile())
+        .arg("--show-settings")
+        .arg("requirements.in")
+        .env(EnvVars::XDG_CONFIG_DIRS, system.path())
+        .env_remove(EnvVars::UV_NO_SYSTEM_CONFIG), @"");
     Ok(())
 }
 
