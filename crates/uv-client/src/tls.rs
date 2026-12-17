@@ -197,6 +197,19 @@ impl Display for InvalidCertificateWarning {
 pub struct Certificates(Vec<CertificateDer<'static>>);
 
 impl Certificates {
+    /// Only the implicit Linux default can fall back to bundled roots.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn system_store_absent() -> bool {
+        // Even an empty `SSL_CERT_FILE` overrides native discovery in `rustls-native-certs`.
+        if env::var_os(EnvVars::SSL_CERT_FILE).is_some()
+            || env::var_os(EnvVars::SSL_CERT_DIR).is_some_and(|value| !value.is_empty())
+        {
+            return false;
+        }
+
+        linux_ca_store_absent(Path::new("/"), &openssl_probe::probe())
+    }
+
     /// Load the bundled Mozilla root certificates.
     ///
     /// We use `webpki-root-certs` (which gives us [`CertificateDer`] values) rather than the more
@@ -499,11 +512,138 @@ pub(crate) fn read_identity(
     })
 }
 
+#[cfg(target_os = "linux")]
+fn linux_ca_store_absent(root: &Path, probe: &openssl_probe::ProbeResult) -> bool {
+    // A discovered CA file or directory may be intentionally empty. Let the system
+    // verifier handle it even if it contains no usable roots.
+    if let Some(path) = probe.cert_file.iter().chain(&probe.cert_dir).next() {
+        debug!("Found system CA store at `{}`", path.user_display());
+        return false;
+    }
+
+    // `openssl-probe` uses `Path::exists`, which hides permission errors and broken
+    // symlinks. Require the directories covering its Linux search paths to be absent
+    // before trusting bundled roots, even if no individual bundle was discovered.
+    // See <https://github.com/rustls/openssl-probe/blob/9181752ff5eab32339111dbdcc6cdc9f5a5eb06e/src/lib.rs#L132-L179>.
+    [
+        "etc/ssl",
+        "etc/pki",
+        "etc/security/certificates",
+        "opt/etc/ssl",
+    ]
+    .iter()
+    .all(|directory| {
+        // Check each component without following symlinks. A dangling ancestor
+        // would otherwise make the whole path look missing.
+        let mut path = root.to_owned();
+        for component in Path::new(directory).components() {
+            path.push(component);
+            match path.symlink_metadata() {
+                Ok(metadata) if metadata.is_dir() => {}
+                Ok(_) => return false,
+                Err(err) => return err.kind() == io::ErrorKind::NotFound,
+            }
+        }
+        false
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
 
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    mod linux_ca_store {
+        use std::fs::Permissions;
+        use std::io;
+        use std::os::unix::fs::PermissionsExt;
+
+        use fs_err::os::unix::fs::symlink;
+        use openssl_probe::ProbeResult;
+
+        use super::linux_ca_store_absent;
+
+        const NO_PATHS: ProbeResult = ProbeResult {
+            cert_file: None,
+            cert_dir: Vec::new(),
+        };
+
+        #[test]
+        fn minimal_image() -> io::Result<()> {
+            let root = tempfile::tempdir()?;
+            fs_err::create_dir_all(root.path().join("etc/security"))?;
+            fs_err::create_dir(root.path().join("opt"))?;
+            assert!(linux_ca_store_absent(root.path(), &NO_PATHS));
+            Ok(())
+        }
+
+        #[test]
+        fn discovered_file() -> io::Result<()> {
+            let root = tempfile::tempdir()?;
+            let file = root.path().join("ca.pem");
+            fs_err::write(&file, "")?;
+            let paths = ProbeResult {
+                cert_file: Some(file),
+                ..NO_PATHS
+            };
+            assert!(!linux_ca_store_absent(root.path(), &paths));
+            Ok(())
+        }
+
+        #[test]
+        fn discovered_directory() -> io::Result<()> {
+            let root = tempfile::tempdir()?;
+            let dir = root.path().join("certs");
+            fs_err::create_dir(&dir)?;
+            let paths = ProbeResult {
+                cert_dir: vec![dir],
+                ..NO_PATHS
+            };
+            assert!(!linux_ca_store_absent(root.path(), &paths));
+            Ok(())
+        }
+
+        #[test]
+        fn empty_store_parent() -> io::Result<()> {
+            let root = tempfile::tempdir()?;
+            fs_err::create_dir_all(root.path().join("etc/pki"))?;
+            assert!(!linux_ca_store_absent(root.path(), &NO_PATHS));
+            Ok(())
+        }
+
+        #[test]
+        fn dangling_bundle() -> io::Result<()> {
+            let root = tempfile::tempdir()?;
+            fs_err::create_dir_all(root.path().join("etc/ssl"))?;
+            symlink("missing", root.path().join("etc/ssl/cert.pem"))?;
+            assert!(!linux_ca_store_absent(root.path(), &NO_PATHS));
+            Ok(())
+        }
+
+        #[test]
+        fn dangling_ancestor() -> io::Result<()> {
+            let root = tempfile::tempdir()?;
+            symlink("missing", root.path().join("opt"))?;
+            assert!(!linux_ca_store_absent(root.path(), &NO_PATHS));
+            Ok(())
+        }
+
+        #[test]
+        fn inaccessible_ancestor() -> io::Result<()> {
+            let root = tempfile::tempdir()?;
+            let dir = root.path().join("etc");
+            fs_err::create_dir(&dir)?;
+            fs_err::set_permissions(&dir, Permissions::from_mode(0o000))?;
+            // A privileged user may still be able to establish that the directory is empty.
+            let can_search = dir.join("ssl").try_exists().is_ok();
+            let absent = linux_ca_store_absent(root.path(), &NO_PATHS);
+            fs_err::set_permissions(&dir, Permissions::from_mode(0o700))?;
+            assert_eq!(absent, can_search);
+            Ok(())
+        }
+    }
 
     fn generate_cert_pem() -> String {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();

@@ -29,6 +29,13 @@ bundled Mozilla root certificates by default.
     [`system-certs-default`](../preview.md#system-certs-default) preview feature to change
     the default now.
 
+    In minimal images that lack the directories where uv looks for system certificates, uv
+    uses the bundled roots.
+
+    An empty or unreadable store still counts as a system store. For example, if `/etc/ssl`
+    exists, uv expects to load system roots even if `/etc/ssl/certs` is missing. uv never
+    retries a failed certificate verification with bundled roots.
+
 To choose which stores uv trusts, use
 [`--tls-ca-store`](../../reference/cli.md#uv-sync--tls-ca-store), set
 [`UV_TLS_CA_STORE`](../../reference/environment.md#uv_tls_ca_store), or configure

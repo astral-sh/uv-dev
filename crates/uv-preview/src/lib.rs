@@ -482,7 +482,9 @@ pub enum PreviewFeature {
     /// datetimes without a UTC offset. The command line and `UV_EXCLUDE_NEWER` still accept
     /// local dates and use the system time zone.
     LocalDateExcludeNewer,
-    /// Enables [system certificates](../concepts/authentication/certificates.md) by default on Linux.
+    /// Prefers the [system CA store](../concepts/authentication/certificates.md) on Linux.
+    /// If the system CA directories are absent, uv uses bundled roots. Explicitly selecting
+    /// `system` disables this fallback.
     SystemCertsDefault,
 }
 

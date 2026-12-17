@@ -5215,12 +5215,15 @@ fn system_certs_default_preview_feature() -> anyhow::Result<()> {
     } else {
         "--no-system-certs"
     };
+    // Even an empty `SSL_CERT_FILE` disables the Linux fallback. This makes the
+    // expected store independent of the test host's CA directories.
     let baseline = capture_uv_snapshot!(
         context.filters(),
         add_shared_args(context.command())
             .args(["cache", "dir", "--show-settings"])
             .args(["--preview-features", "system-certs-default"])
             .arg(expected)
+            .env(EnvVars::SSL_CERT_FILE, "")
             .env_remove(EnvVars::UV_SYSTEM_CERTS)
     );
     diff_uv_snapshot!(
@@ -5229,6 +5232,7 @@ fn system_certs_default_preview_feature() -> anyhow::Result<()> {
         add_shared_args(context.command())
             .args(["cache", "dir", "--show-settings"])
             .args(["--preview-features", "system-certs-default"])
+            .env(EnvVars::SSL_CERT_FILE, "")
             .env_remove(EnvVars::UV_SYSTEM_CERTS),
         @""
     );
@@ -5243,6 +5247,7 @@ fn system_certs_default_preview_feature() -> anyhow::Result<()> {
         &baseline,
         add_shared_args(context.command())
             .args(["cache", "dir", "--show-settings"])
+            .env(EnvVars::SSL_CERT_FILE, "")
             .env_remove(EnvVars::UV_SYSTEM_CERTS),
         @""
     );
@@ -5280,20 +5285,24 @@ fn system_certs_default_preview_feature() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// With all previews enabled, Linux uses the same default store as macOS and Windows.
+/// Enabling all previews prefers the system store on Linux, macOS, and Windows.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn system_certs_all_previews() {
     let context = uv_test::test_context_with_versions!(&[]);
+    // Even an empty `SSL_CERT_FILE` disables the Linux fallback. This makes the
+    // expected store independent of the test host's CA directories.
     let baseline = capture_uv_snapshot!(
         context.filters(),
         add_shared_args(context.command())
+            .env(EnvVars::SSL_CERT_FILE, "")
             .env_remove(EnvVars::UV_SYSTEM_CERTS)
             .args(["cache", "dir", "--show-settings"])
             .arg("--preview")
     );
 
     diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.command())
+        .env(EnvVars::SSL_CERT_FILE, "")
         .env_remove(EnvVars::UV_SYSTEM_CERTS)
         .args(["cache", "dir", "--show-settings"])
         .arg("--preview")

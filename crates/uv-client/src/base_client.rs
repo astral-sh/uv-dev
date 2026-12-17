@@ -868,6 +868,11 @@ impl TlsCaStores {
         if cfg!(any(target_os = "macos", windows))
             || (cfg!(target_os = "linux") && preview.is_enabled(PreviewFeature::SystemCertsDefault))
         {
+            #[cfg(target_os = "linux")]
+            if Certificates::system_store_absent() {
+                debug!("No system CA store found, using bundled Mozilla roots");
+                return Self::Bundled;
+            }
             Self::System
         } else {
             Self::Bundled

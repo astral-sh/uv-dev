@@ -85,6 +85,9 @@ url = { workspace = true }
 webpki-root-certs = { workspace = true }
 zerocopy = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+openssl-probe = { workspace = true }
+
 [dev-dependencies]
 anyhow = { workspace = true }
 http-body-util = { workspace = true }
