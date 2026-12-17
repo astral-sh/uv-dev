@@ -609,6 +609,49 @@ fn cached_index_wheel_hash() -> Result<()> {
     Ok(())
 }
 
+/// Removing the wheel cache entry forces uv to extract the wheel again. The archive ID stays
+/// the same, so the fresh extraction must restore any files missing from the cached archive.
+#[test]
+fn repair_incomplete_wheel_archive() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let wheel = binary_payload_wheel(&context)?;
+    context.pip_install().arg(&wheel).assert().success();
+
+    let archive = fs_err::read_dir(context.cache_bucket(CacheBucket::Archive).path())?
+        .next()
+        .transpose()?
+        .context("missing cached archive")?
+        .path();
+    let dist_info = archive.join("binary_payload-0.1.0.dist-info");
+    let record = dist_info.join("RECORD");
+    let retained_record = context.temp_dir.child("retained-RECORD");
+    fs_err::hard_link(&record, &retained_record)?;
+
+    context.reset_venv();
+    fs_err::remove_dir_all(context.cache_bucket(CacheBucket::Wheels).path())?;
+    fs_err::remove_file(dist_info.join("WHEEL"))?;
+    fs_err::remove_dir_all(archive.join("binary_payload"))?;
+
+    uv_snapshot!(context.filters(), context.pip_install().arg(&wheel), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + binary-payload==0.1.0 (from file://[TEMP_DIR]/binary_payload-0.1.0-py3-none-any.whl)
+    ");
+    assert!(dist_info.join("WHEEL").is_file());
+    assert_eq!(
+        uv_fs::is_same_file_allow_missing(&record, retained_record.path()),
+        Some(true)
+    );
+    assert_eq!(
+        context.read_bytes(context.site_packages().join("binary_payload/native.so")),
+        BINARY_PAYLOAD_CONTENTS,
+    );
+    Ok(())
+}
+
 #[test]
 fn binary_payloads_stay_in_archive_without_zip_validation_local() -> Result<()> {
     let context = uv_test::test_context!("3.12");

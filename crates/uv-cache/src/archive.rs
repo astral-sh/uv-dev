@@ -1,6 +1,9 @@
 use std::convert::Infallible;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+
+use walkdir::WalkDir;
 
 /// A unique identifier for an archive (unzipped wheel) in the cache.
 ///
@@ -67,4 +70,46 @@ impl FromStr for ArchiveId {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(Self(s.to_string()))
     }
+}
+
+/// Restore missing entries in place so readers can keep using the rest of the archive.
+pub(crate) fn repair_archive(source: &Path, archive: &Path) -> io::Result<()> {
+    for entry in WalkDir::new(source).min_depth(1) {
+        let entry = entry?;
+        let relative = entry
+            .path()
+            .strip_prefix(source)
+            .expect("entry is under source");
+        let target = archive.join(relative);
+
+        // Check parents before their children so a symlink in place of a directory stops the repair.
+        match fs_err::symlink_metadata(&target) {
+            Ok(metadata) if metadata.file_type() == entry.file_type() => continue,
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "Unexpected file type in cached archive at `{}`",
+                        target.display()
+                    ),
+                ));
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+
+        let result = if entry.file_type().is_dir() {
+            fs_err::create_dir(&target)
+        } else {
+            fs_err::rename(entry.path(), &target)
+        };
+        // Another writer may have restored this entry since we checked.
+        if let Err(err) = result
+            && !fs_err::symlink_metadata(&target)
+                .is_ok_and(|metadata| metadata.file_type() == entry.file_type())
+        {
+            return Err(err);
+        }
+    }
+    Ok(())
 }
