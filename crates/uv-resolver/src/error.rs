@@ -171,6 +171,7 @@ impl uv_errors::Hinted for ResolveError {
             Self::NoSolution(no_solution) => uv_errors::Hinted::hints(no_solution.as_ref()),
             Self::Client(error) => uv_errors::Hinted::hints(error),
             Self::Distribution(error) => uv_errors::Hinted::hints(error),
+            Self::Dist(_, _, _, error) => uv_errors::Hinted::hints(error.as_ref()),
             Self::Dependencies(error, ..) => uv_errors::Hinted::hints(error.as_ref()),
             _ => uv_errors::Hints::none(),
         }

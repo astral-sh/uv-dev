@@ -1305,11 +1305,9 @@ async fn wheel_metadata_range_not_found() {
     ");
 }
 
-/// A failed metadata read must abort resolution even if uv could skip the index candidate.
+/// Serve an index and a wheel whose response stalls inside the metadata entry.
 #[cfg(feature = "test-python")]
-#[tokio::test]
-async fn index_wheel_metadata_read_timeout() {
-    let context = uv_test::test_context!("3.12").with_fast_http_retry();
+fn stalled_metadata_server(context: &TestContext) -> (String, impl Drop) {
     let filename = "build_tag-1.0.0-1-py2.py3-none-any.whl";
     let wheel =
         Bytes::from(context.read_bytes(context.workspace_root.join("test/links").join(filename)));
@@ -1320,7 +1318,7 @@ async fn index_wheel_metadata_read_timeout() {
         .position(|bytes| bytes == entry)
         .expect("METADATA entry")
         + entry.len();
-    let (server, _guard) = streaming_server(move |request| {
+    streaming_server(move |request| {
         if request.uri().path() == "/build-tag/" {
             let index = format!(r#"<a href="/{filename}">{filename}</a>"#);
             return hyper::Response::builder()
@@ -1328,7 +1326,15 @@ async fn index_wheel_metadata_read_timeout() {
                 .body(http_body_util::Full::new(Bytes::from(index)).boxed());
         }
         hyper::Response::builder().body(delayed_body(wheel.slice(..start), Duration::from_mins(1)))
-    });
+    })
+}
+
+/// A failed metadata read must abort resolution even if uv could skip the index candidate.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn index_wheel_metadata_read_timeout() {
+    let context = uv_test::test_context!("3.12").with_fast_http_retry();
+    let (server, _guard) = stalled_metadata_server(&context);
 
     uv_snapshot!(context.filters(), context
         .pip_install()
@@ -1340,8 +1346,116 @@ async fn index_wheel_metadata_read_timeout() {
     exit_code: 2 (failure)
     ----- stderr -----
     error: Failed to read metadata: http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl
-      cause: Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: [TIME]).
+      cause: Failed to download distribution due to network timeout
+
+    hint: Try increasing `UV_HTTP_TIMEOUT` (current value: [TIME])
     ");
+}
+
+#[cfg(feature = "test-python")]
+fn direct_build_requirement(server: &str) -> String {
+    formatdoc! {
+        r#"
+        [build-system]
+        requires = ["build-tag @ {server}/build_tag-1.0.0-1-py2.py3-none-any.whl"]
+        build-backend = "backend"
+        "#,
+    }
+}
+
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn direct_build_requirement_metadata_timeout() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_fast_http_retry();
+    let (server, _guard) = stalled_metadata_server(&context);
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&direct_build_requirement(&server))?;
+
+    uv_snapshot!(context.filters(), context.build()
+        .arg("--wheel")
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Building wheel...
+    error: Failed to build `[TEMP_DIR]/`
+      cause: Failed to resolve requirements from `build-system.requires`
+      cause: Failed to download `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`
+      cause: Failed to read metadata: http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl
+      cause: Failed to download distribution due to network timeout
+
+    hint: Try increasing `UV_HTTP_TIMEOUT` (current value: [TIME])
+    ");
+
+    Ok(())
+}
+
+/// Without a project name, install has to build metadata to identify the requirement.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn unnamed_requirement_metadata_timeout() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_fast_http_retry();
+    let (server, _guard) = stalled_metadata_server(&context);
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&direct_build_requirement(&server))?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg(".")
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to resolve requirements from `build-system.requires`
+      cause: Failed to download `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`
+      cause: Failed to read metadata: http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl
+      cause: Failed to download distribution due to network timeout
+
+    hint: Try increasing `UV_HTTP_TIMEOUT` (current value: [TIME])
+    ");
+    Ok(())
+}
+
+/// Resolving an sdist's metadata requires another round of build dependency resolution.
+#[cfg(feature = "test-python")]
+#[tokio::test]
+async fn nested_build_requirement_metadata_timeout() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_fast_http_retry();
+    let (server, _guard) = stalled_metadata_server(&context);
+    context.temp_dir.child("pyproject.toml").write_str(indoc! {
+        r#"
+        [build-system]
+        requires = ["nested==1.0"]
+        build-backend = "backend"
+        "#,
+    })?;
+    let nested = context.temp_dir.child("nested-1.0/pyproject.toml");
+    nested.write_str(&direct_build_requirement(&server))?;
+    context
+        .python_command()
+        .args(["-m", "tarfile", "-c", "nested-1.0.tar.gz", "nested-1.0"])
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.build()
+        .args(["--wheel", "--no-index", "--find-links", "."])
+        .env(EnvVars::UV_HTTP_RETRIES, "0"), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    Building wheel...
+    error: Failed to build `[TEMP_DIR]/`
+      cause: Failed to resolve requirements from `build-system.requires`
+      cause: No solution found when resolving: `nested==1.0`
+      cause: Failed to download and build `nested==1.0`
+      cause: Failed to resolve requirements from `build-system.requires`
+      cause: Failed to download `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`
+      cause: Failed to read metadata: http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl
+      cause: Failed to download distribution due to network timeout
+
+    hint: Try increasing `UV_HTTP_TIMEOUT` (current value: [TIME])
+    ");
+    Ok(())
 }
 
 #[tokio::test]
@@ -1359,8 +1473,9 @@ async fn retry_read_timeout_stream() {
       cause: Request failed after 1 retry in [TIME]
       cause: Failed to read metadata: http://[LOCALHOST]/tqdm-0.1-py3-none-any.whl
       cause: Failed to read from zip file
-      cause: an upstream reader returned an error: Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: [TIME]).
-      cause: Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: [TIME]).
+      cause: Failed to download distribution due to network timeout
+
+    hint: Try increasing `UV_HTTP_TIMEOUT` (current value: [TIME])
     ");
 }
 
@@ -1618,7 +1733,9 @@ fn assert_wheel_download_timeout(
         WARN Streaming failed for `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`; downloading wheel to disk (I/O operation failed during extraction)
         error: Failed to download `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`
           cause: Failed to write to the distribution cache
-          cause: Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: [TIME]).
+          cause: Failed to download distribution due to network timeout
+
+        hint: Try increasing `UV_HTTP_TIMEOUT` (current value: [TIME])
         ");
     }
     assert_eq!(requests.full.load(Ordering::Relaxed), full_requests);
@@ -1772,7 +1889,9 @@ fn direct_url_invalid_range_does_not_bypass_retry() {
     WARN Invalid range request response from server that declares HTTP range request support, abandoning resumed download: http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl
     error: Failed to download `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`
       cause: Failed to write to the distribution cache
-      cause: Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: [TIME]).
+      cause: Failed to download distribution due to network timeout
+
+    hint: Try increasing `UV_HTTP_TIMEOUT` (current value: [TIME])
     ");
     assert_eq!(requests.full.load(Ordering::Relaxed), 3);
     assert_eq!(requests.resumed.load(Ordering::Relaxed), 1);

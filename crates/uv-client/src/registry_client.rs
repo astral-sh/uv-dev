@@ -352,11 +352,6 @@ impl RegistryClient {
         self.connectivity
     }
 
-    /// Return the timeout this client is configured with, in seconds.
-    pub fn read_timeout(&self) -> Duration {
-        self.read_timeout
-    }
-
     pub fn credentials_cache(&self) -> &CredentialsCache {
         self.client.uncached().credentials_cache()
     }
@@ -1504,16 +1499,12 @@ impl RegistryClient {
         })
     }
 
-    /// Handle a specific `reqwest` error, and convert it to [`io::Error`].
-    fn handle_response_errors(&self, err: reqwest::Error) -> std::io::Error {
+    /// Convert a response body error to an I/O error, retaining the configured read timeout.
+    pub fn handle_response_errors(&self, err: reqwest::Error) -> std::io::Error {
         if err.is_timeout() {
-            // Assumption: The connect timeout with the 10s default is not the culprit.
             std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                format!(
-                    "Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: {}s).",
-                    self.read_timeout().as_secs()
-                ),
+                crate::DownloadTimeout(self.read_timeout),
             )
         } else {
             std::io::Error::other(err)

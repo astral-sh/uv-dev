@@ -98,6 +98,9 @@ impl uv_errors::Hinted for BuildDispatchError {
             Self::BuildFrontend(err) => err.hints(),
             Self::Plan(error) => error.hints(),
             Self::Resolve(err) | Self::ResolveRequirements { source: err, .. } => err.hints(),
+            Self::Lookahead(
+                uv_requirements::Error::Dist(_, _, err) | uv_requirements::Error::Distribution(err),
+            ) => err.hints(),
             Self::BuildBackend(_)
             | Self::Tags(_)
             | Self::Join(_)
