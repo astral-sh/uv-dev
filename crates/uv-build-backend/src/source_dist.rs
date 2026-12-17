@@ -8,20 +8,20 @@ use crate::{
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use fs_err::File;
-use futures_lite::future::block_on;
+use futures::executor::block_on;
+use futures::io::AllowStdIo;
 use globset::{Glob, GlobSet};
 use itertools::Itertools;
 use rustc_hash::FxHashSet;
 use std::io;
-use std::io::{BufReader, Cursor, Read, Write};
+use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
-use std::pin::Pin;
-use std::task::{Context, Poll};
 use tar_codec::{ArchiveBuilder as _, Builder, EntryMetadata, FilePayload, TarEncoder};
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::AsyncWrite;
 use tokio_tar::{EntryType, Header};
+use tokio_util::compat::{FuturesAsyncReadCompatExt, FuturesAsyncWriteCompatExt};
 use tracing::{debug, trace};
 use uv_distribution_filename::{SourceDistExtension, SourceDistFilename};
 use uv_fs::{Simplified, normalize_path};
@@ -52,16 +52,27 @@ pub fn build_source_dist(
     }
 
     let temp_file = uv_fs::tempfile_in(source_dist_directory)?;
+    let mut gzip = GzEncoder::new(temp_file.as_file(), Compression::default());
     match tar_backend {
         TarBackend::TarCodec => {
-            let writer = TarCodecGzWriter::new(temp_file.as_file(), &source_dist_path);
+            let writer = TarCodecWriter {
+                path: &source_dist_path,
+                tar: TarEncoder::new(AllowStdIo::new(&mut gzip).compat_write()).builder(),
+            };
             write_source_dist(source_tree, writer, uv_version, show_warnings)?;
         }
         TarBackend::TokioTar => {
-            let writer = TokioTarGzWriter::new(temp_file.as_file(), &source_dist_path);
+            let writer = TokioTarWriter {
+                path: &source_dist_path,
+                tar: tokio_tar::Builder::new_non_terminated(
+                    AllowStdIo::new(NoFlush(&mut gzip)).compat_write(),
+                ),
+            };
             write_source_dist(source_tree, writer, uv_version, show_warnings)?;
         }
     }
+    gzip.finish()
+        .map_err(|err| Error::GzipWrite(source_dist_path.clone(), err))?;
     temp_file
         .persist(&source_dist_path)
         .map_err(|err| Error::Persist(source_dist_path.clone(), err.error))?;
@@ -366,88 +377,28 @@ fn write_source_dist(
     Ok(filename)
 }
 
-pub(crate) struct SyncReader<R> {
-    reader: R,
-}
+struct NoFlush<W>(W);
 
-impl<R> SyncReader<R> {
-    pub(crate) fn new(reader: R) -> Self {
-        Self { reader }
+impl<W: Write> Write for NoFlush<W> {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.0.write(buffer)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        // tokio-tar flushes after each entry, which changes the compressed bytes.
+        // Ignore those flushes. The caller finishes gzip after closing the tar archive.
+        Ok(())
     }
 }
 
-impl<R: Read + Unpin> AsyncRead for SyncReader<R> {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        _context: &mut Context<'_>,
-        buffer: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        let read = self.reader.read(buffer.initialize_unfilled())?;
-        buffer.advance(read);
-        Poll::Ready(Ok(()))
-    }
+struct TokioTarWriter<'a, W: AsyncWrite + Unpin + Send> {
+    path: &'a Path,
+    tar: tokio_tar::Builder<W>,
 }
 
-struct SyncWriter<W> {
-    writer: W,
-}
-
-impl<W> SyncWriter<W> {
-    fn new(writer: W) -> Self {
-        Self { writer }
-    }
-
-    fn into_inner(self) -> W {
-        self.writer
-    }
-}
-
-impl<W: Write + Unpin> AsyncWrite for SyncWriter<W> {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        _context: &mut Context<'_>,
-        buffer: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        Poll::Ready(self.writer.write(buffer))
-    }
-
-    fn poll_flush(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        // Per-entry flushes change the deflate stream, even though the tar payload is identical.
-        // The encoder is finalized by `GzEncoder::finish` after the tar archive is closed.
-        Poll::Ready(Ok(()))
-    }
-
-    fn poll_shutdown(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        self.poll_flush(context)
-    }
-}
-
-struct TokioTarGzWriter<W: Write + Unpin + Send> {
-    path: PathBuf,
-    tar: tokio_tar::Builder<SyncWriter<GzEncoder<W>>>,
-}
-
-impl<W: Write + Unpin + Send> TokioTarGzWriter<W> {
-    fn new(writer: W, path: impl Into<PathBuf>) -> Self {
-        let path = path.into();
-        let gzip = GzEncoder::new(writer, Compression::default());
-        let tar = tokio_tar::Builder::new_non_terminated(SyncWriter::new(gzip));
-        Self { path, tar }
-    }
-}
-
-struct TarCodecGzWriter<W: Write + Unpin> {
-    path: PathBuf,
-    tar: Builder<TarEncoder<SyncWriter<GzEncoder<W>>>>,
-}
-
-impl<W: Write + Unpin> TarCodecGzWriter<W> {
-    fn new(writer: W, path: impl Into<PathBuf>) -> Self {
-        let path = path.into();
-        let gzip = GzEncoder::new(writer, Compression::default());
-        let tar = TarEncoder::new(SyncWriter::new(gzip)).builder();
-        Self { path, tar }
-    }
+struct TarCodecWriter<'a, W> {
+    path: &'a Path,
+    tar: Builder<TarEncoder<W>>,
 }
 
 fn normalize_toml10_datetimes(value: &mut toml::Value) {
@@ -476,7 +427,7 @@ fn normalize_toml10_datetimes(value: &mut toml::Value) {
     }
 }
 
-impl<W: Write + Unpin + Send> DirectoryWriter for TokioTarGzWriter<W> {
+impl<W: AsyncWrite + Unpin + Send> DirectoryWriter for TokioTarWriter<'_, W> {
     fn write_bytes(&mut self, path: &str, bytes: &[u8]) -> Result<(), Error> {
         let mut header = Header::new_gnu();
         // Work around bug in Python's std tar module
@@ -487,11 +438,8 @@ impl<W: Write + Unpin + Send> DirectoryWriter for TokioTarGzWriter<W> {
         // Reasonable default to avoid 0o000 permissions, the user's umask will be applied on
         // unpacking.
         header.set_mode(0o644);
-        block_on(
-            self.tar
-                .append_data(&mut header, path, SyncReader::new(Cursor::new(bytes))),
-        )
-        .map_err(|err| Error::TarWrite(self.path.clone(), err))?;
+        block_on(self.tar.append_data(&mut header, path, bytes))
+            .map_err(|err| Error::TarWrite(self.path.to_owned(), err))?;
         Ok(())
     }
 
@@ -511,12 +459,9 @@ impl<W: Write + Unpin + Send> DirectoryWriter for TokioTarGzWriter<W> {
 
         header.set_mode(if executable_bit { 0o755 } else { 0o644 });
         header.set_size(metadata.len());
-        let reader = BufReader::new(File::open(file)?);
-        block_on(
-            self.tar
-                .append_data(&mut header, path, SyncReader::new(reader)),
-        )
-        .map_err(|err| Error::TarWrite(self.path.clone(), err))?;
+        let reader = AllowStdIo::new(File::open(file)?).compat();
+        block_on(self.tar.append_data(&mut header, path, reader))
+            .map_err(|err| Error::TarWrite(self.path.to_owned(), err))?;
         Ok(())
     }
 
@@ -528,28 +473,21 @@ impl<W: Write + Unpin + Send> DirectoryWriter for TokioTarGzWriter<W> {
         header.set_size(0);
         block_on(
             self.tar
-                .append_data(&mut header, directory, SyncReader::new(io::empty())),
+                .append_data(&mut header, directory, tokio::io::empty()),
         )
-        .map_err(|err| Error::TarWrite(self.path.clone(), err))?;
+        .map_err(|err| Error::TarWrite(self.path.to_owned(), err))?;
         Ok(())
     }
 
-    fn close(self, _dist_info_dir: &str) -> Result<(), Error> {
-        let path = self.path;
-        let writer =
-            block_on(self.tar.into_inner()).map_err(|err| Error::TarWrite(path.clone(), err))?;
-        writer
-            .into_inner()
-            .finish()
-            .map_err(|err| Error::TarWrite(path, err))?;
-        Ok(())
+    fn close(mut self, _dist_info_dir: &str) -> Result<(), Error> {
+        block_on(self.tar.finish()).map_err(|err| Error::TarWrite(self.path.to_owned(), err))
     }
 }
 
-impl<W: Write + Unpin> DirectoryWriter for TarCodecGzWriter<W> {
+impl<W: AsyncWrite + Unpin> DirectoryWriter for TarCodecWriter<'_, W> {
     fn write_bytes(&mut self, path: &str, bytes: &[u8]) -> Result<(), Error> {
         block_on(self.tar.add_file(path, bytes, EntryMetadata::default()))
-            .map_err(|err| Error::TarCodecWrite(self.path.clone(), err))?;
+            .map_err(|err| Error::TarCodecWrite(self.path.to_owned(), err))?;
         Ok(())
     }
 
@@ -562,32 +500,24 @@ impl<W: Write + Unpin> DirectoryWriter for TarCodecGzWriter<W> {
         #[cfg(not(unix))]
         let executable_bit = false;
 
-        let reader = BufReader::new(File::open(file)?);
-        let payload = FilePayload::new(metadata.len(), SyncReader::new(reader));
+        let reader = AllowStdIo::new(File::open(file)?).compat();
+        let payload = FilePayload::new(metadata.len(), reader);
         block_on(self.tar.add_file(
             path,
             payload,
             EntryMetadata::default().executable(executable_bit),
         ))
-        .map_err(|err| Error::TarCodecWrite(self.path.clone(), err))?;
+        .map_err(|err| Error::TarCodecWrite(self.path.to_owned(), err))?;
         Ok(())
     }
 
     fn write_directory(&mut self, directory: &str) -> Result<(), Error> {
         block_on(self.tar.add_directory(directory))
-            .map_err(|err| Error::TarCodecWrite(self.path.clone(), err))?;
+            .map_err(|err| Error::TarCodecWrite(self.path.to_owned(), err))?;
         Ok(())
     }
 
     fn close(self, _dist_info_dir: &str) -> Result<(), Error> {
-        let path = self.path;
-        let encoder = block_on(self.tar.finish_into_inner())
-            .map_err(|err| Error::TarCodecWrite(path.clone(), err))?;
-        encoder
-            .into_inner()
-            .into_inner()
-            .finish()
-            .map_err(|err| Error::GzipWrite(path, err))?;
-        Ok(())
+        block_on(self.tar.finish()).map_err(|err| Error::TarCodecWrite(self.path.to_owned(), err))
     }
 }
