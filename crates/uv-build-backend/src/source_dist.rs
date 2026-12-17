@@ -385,8 +385,9 @@ impl<W: Write> Write for NoFlush<W> {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        // tokio-tar flushes after each entry, which changes the compressed bytes.
-        // Ignore those flushes. The caller finishes gzip after closing the tar archive.
+        // tokio-tar flushes after each entry. Forwarding those flushes to gzip
+        // would insert extra DEFLATE blocks and change the sdist checksum.
+        // The caller finishes gzip after closing the tar archive.
         Ok(())
     }
 }
