@@ -484,6 +484,8 @@ impl RequirementsTxt {
                         data.constraints.push(constraint);
                     }
                     data.require_hashes |= sub_constraints.require_hashes;
+                    data.no_binary.extend(sub_constraints.no_binary);
+                    data.only_binary.extend(sub_constraints.only_binary);
                 }
                 RequirementsTxtStatement::RequirementEntry(requirement_entry) => {
                     data.requirements.push(requirement_entry);
