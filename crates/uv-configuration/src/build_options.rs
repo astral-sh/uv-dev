@@ -50,10 +50,11 @@ impl BuildOptions {
 
     pub fn no_build_package(&self, package_name: &PackageName) -> bool {
         match &self.no_build {
-            NoBuild::All => match &self.no_binary {
-                // Allow `all` to be overridden by specific binary exclusions
+            NoBuild::AllWithPackages(packages) if packages.contains(package_name) => true,
+            NoBuild::All | NoBuild::AllWithPackages(_) => match &self.no_binary {
+                // Allow packages with a source-only rule to override the default.
                 NoBinary::Packages(packages) => !packages.contains(package_name),
-                _ => true,
+                NoBinary::All | NoBinary::None => true,
             },
             NoBuild::None => false,
             NoBuild::Packages(packages) => packages.contains(package_name),
@@ -68,7 +69,7 @@ impl BuildOptions {
     }
 
     fn no_build_all(&self) -> bool {
-        matches!(self.no_build, NoBuild::All)
+        matches!(self.no_build, NoBuild::All | NoBuild::AllWithPackages(_))
     }
 
     /// Return the [`NoBuild`] strategy to use.
@@ -188,6 +189,11 @@ pub enum NoBuild {
     /// Do not allow building wheels from any source distribution.
     All,
 
+    /// Disallow source builds by default and for each explicitly listed package.
+    ///
+    /// An explicit build ban cannot be overridden by a source-only exception.
+    AllWithPackages(Vec<PackageName>),
+
     /// Do not allow building wheels from the given package's source distributions.
     Packages(Vec<PackageName>),
 }
@@ -229,26 +235,19 @@ impl NoBuild {
 
     /// Combine a set of [`NoBuild`] values.
     #[must_use]
-    pub fn combine(self, other: Self) -> Self {
-        match (self, other) {
-            // If both are `None`, the result is `None`.
-            (Self::None, Self::None) => Self::None,
-            // If either is `All`, the result is `All`.
-            (Self::All, _) | (_, Self::All) => Self::All,
-            // If one is `None`, the result is the other.
-            (Self::Packages(a), Self::None) => Self::Packages(a),
-            (Self::None, Self::Packages(b)) => Self::Packages(b),
-            // If both are `Packages`, the result is the union of the two.
-            (Self::Packages(mut a), Self::Packages(b)) => {
-                a.extend(b);
-                Self::Packages(a)
-            }
-        }
+    pub fn combine(mut self, other: Self) -> Self {
+        self.extend(other);
+        self
     }
 
     /// Extend a [`NoBuild`] value with another.
     pub fn extend(&mut self, other: Self) {
         match (&mut *self, other) {
+            (Self::AllWithPackages(a), Self::AllWithPackages(b)) => a.extend(b),
+            (Self::AllWithPackages(_), Self::All | Self::None | Self::Packages(_)) => {}
+            (Self::All | Self::None | Self::Packages(_), Self::AllWithPackages(packages)) => {
+                *self = Self::AllWithPackages(packages);
+            }
             // If either is `All`, the result is `All`.
             (Self::All, _) | (_, Self::All) => *self = Self::All,
             // If both are `None`, the result is `None`.

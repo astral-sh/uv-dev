@@ -4403,17 +4403,26 @@ fn resolve_pip_no_build(
     let Some(specifiers) = only_binary else {
         return Ok(configured);
     };
-    let defaults = if overrides_pip_build_defaults(&specifiers) {
-        NoBuild::None
-    } else {
-        match parse_boolish_environment_variable(EnvVars::UV_NO_BUILD)? {
-            Some(true) => NoBuild::All,
-            Some(false) => NoBuild::None,
-            None => NoBuild::from_args(None, environment_packages.unwrap_or_default())
-                .combine(configured),
+    let overrides = overrides_pip_build_defaults(&specifiers);
+    let only_binary = NoBuild::from_pip_args(specifiers, false);
+    if overrides {
+        return Ok(only_binary);
+    }
+    match parse_boolish_environment_variable(EnvVars::UV_NO_BUILD)? {
+        Some(true) => {
+            // A named wheel requirement still applies when the environment bans
+            // source builds by default. Requirements files can add source-only exceptions.
+            if let NoBuild::Packages(packages) = only_binary {
+                Ok(NoBuild::AllWithPackages(packages))
+            } else {
+                Ok(NoBuild::All)
+            }
         }
-    };
-    Ok(NoBuild::from_pip_args(specifiers, false).combine(defaults))
+        Some(false) => Ok(only_binary),
+        None => Ok(only_binary.combine(
+            NoBuild::from_args(None, environment_packages.unwrap_or_default()).combine(configured),
+        )),
+    }
 }
 
 /// Return the indexes from the effective filesystem configuration.
