@@ -188,10 +188,7 @@ jobs:
           ./uv pip install -v anyio
 
   integration-test-linux-armv7-on-aarch64:
-    name: "armv7 on aarch64 linux"
-    # Skip this job because GitHub-hosted Arm64 runners no longer support native AArch32 execution.
-    # https://blog.github.com/changelog/2026-11-12-actions-for-arm32-linux-windows-retirement/
-    if: ${{ false }}
+    name: "armv7 on aarch64 linux (QEMU)"
     timeout-minutes: 20
     runs-on: github-ubuntu-24.04-aarch64-4
     env:
@@ -203,11 +200,23 @@ jobs:
         with:
           name: uv-linux-armv7-gnueabihf-${{ inputs.sha }}
 
-      - name: "Install armhf runtime"
+      # GitHub-hosted runners no longer support native AArch32 execution.
+      # https://blog.github.com/changelog/2026-11-12-actions-for-arm32-linux-windows-retirement/
+      - name: "Install armhf runtime and QEMU"
         run: |
           sudo dpkg --add-architecture armhf
           echo 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/80-retries > /dev/null
-          sudo apt install -y --update libc6:armhf libgcc-s1:armhf
+
+          # QEMU 8.2+ synthesizes ARMv7 CPU flags. Use Ubuntu 22.04's QEMU to expose the host's AArch64 flags.
+          echo 'deb [arch=arm64] https://ports.ubuntu.com/ubuntu-ports jammy-updates universe' \
+            | sudo tee /etc/apt/sources.list.d/jammy.list
+          sudo apt install -y --update libc6:armhf libgcc-s1:armhf binfmt-support qemu-user-static/jammy-updates
+
+          # QEMU assumes AArch64 hosts can run ARMv7 binaries natively, so register its ARM ELF rule explicitly.
+          # https://github.com/qemu/qemu/blob/v6.2.0/scripts/qemu-binfmt-conf.sh
+          sudo update-binfmts --install qemu-arm /usr/bin/qemu-arm-static \
+            --magic '\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x28\x00' \
+            --mask  '\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff'
 
       - name: "Prepare binary"
         run: |
@@ -227,6 +236,14 @@ jobs:
             echo "Found:    $python_path"
             exit 1
           fi
+
+          # A guest that reports `vfp` would pass without exercising AArch64 `fp` detection.
+          # https://github.com/astral-sh/uv/issues/18509
+          "$python_path" - <<'PYTHON'
+          with open("/proc/cpuinfo") as cpuinfo:
+              features = next(line for line in cpuinfo if line.startswith("Features")).split()
+          assert "fp" in features and "vfp" not in features, features
+          PYTHON
 
       - name: "Create a virtual environment"
         run: |
