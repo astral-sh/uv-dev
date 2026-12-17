@@ -4,7 +4,7 @@ use std::num::ParseIntError;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTimeError};
 
-use anyhow::anyhow;
+use anyhow::{Chain, anyhow};
 use http::header::{
     AUTHORIZATION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, LOCATION,
     PROXY_AUTHORIZATION, REFERER, TRANSFER_ENCODING, WWW_AUTHENTICATE,
@@ -25,8 +25,10 @@ use uv_auth::{
 use uv_configuration::ProxyUrlKind;
 use uv_configuration::{Concurrency, KeyringProviderType, ProxyUrl, TrustedHost};
 use uv_distribution_types::IndexCredentialsError;
+use uv_errors::{Hinted, Hints};
 use uv_git::GitHttpSettings;
 use uv_pep508::MarkerEnvironment;
+use uv_platform::{LinuxDistributionId, LinuxOsRelease};
 use uv_platform_tags::Platform;
 use uv_preview::{Preview, PreviewFeature};
 use uv_redacted::SafeUrl;
@@ -74,7 +76,9 @@ fn ping_ack_timeout(read_timeout: Duration) -> Duration {
 #[derive(Debug, Error)]
 pub enum ClientBuildError {
     #[error("failed to build HTTP client")]
-    Reqwest(#[from] reqwest::Error),
+    Reqwest(#[source] reqwest::Error),
+    #[error("failed to build HTTP client")]
+    SystemCertificates(#[source] NoSystemCertificates),
     #[error(transparent)]
     Credentials(#[from] CredentialsFromUrlError),
     #[error(transparent)]
@@ -85,9 +89,64 @@ impl ClientBuildError {
     /// Return whether this is an expected user-facing failure.
     pub fn is_user_failure(&self) -> bool {
         match self {
-            Self::Credentials(_) | Self::IndexCredentials(_) => true,
+            Self::SystemCertificates(_) | Self::Credentials(_) | Self::IndexCredentials(_) => true,
             Self::Reqwest(_) => false,
         }
+    }
+}
+
+impl From<reqwest::Error> for ClientBuildError {
+    fn from(error: reqwest::Error) -> Self {
+        // The platform verifier reports an empty system root store as a general rustls error.
+        if error.is_builder()
+            && Chain::new(&error).any(|cause| {
+                matches!(
+                    cause.downcast_ref::<rustls::Error>(),
+                    Some(rustls::Error::General(message))
+                        if message == "No CA certificates were loaded from the system"
+                )
+            })
+        {
+            Self::SystemCertificates(NoSystemCertificates(error))
+        } else {
+            Self::Reqwest(error)
+        }
+    }
+}
+
+/// The platform verifier could not load usable system CA roots.
+#[derive(Debug, Error)]
+#[error(transparent)]
+pub struct NoSystemCertificates(reqwest::Error);
+
+impl Hinted for NoSystemCertificates {
+    fn hints(&self) -> Hints<'_> {
+        if env::var_os(EnvVars::SSL_CERT_FILE).is_some_and(|path| path.is_empty()) {
+            return Hints::from(
+                "`SSL_CERT_FILE` is set to an empty value. Unset it to allow uv to read the system CA store.",
+            );
+        }
+
+        let distro = LinuxOsRelease::from_env().and_then(|release| release.id);
+        let install_hint = match distro {
+            Some(LinuxDistributionId::Alpine) => {
+                "To install a system CA bundle, run `apk add --no-cache ca-certificates`."
+            }
+            Some(LinuxDistributionId::Debian | LinuxDistributionId::Ubuntu) => {
+                "To install a system CA bundle, run `apt-get update && apt-get install -y ca-certificates`."
+            }
+            Some(
+                LinuxDistributionId::Fedora
+                | LinuxDistributionId::Rocky
+                | LinuxDistributionId::AlmaLinux,
+            ) => "To install a system CA bundle, run `dnf install -y ca-certificates`.",
+            Some(LinuxDistributionId::Other(_)) | None => {
+                "Install or repair the system CA store in the environment running uv."
+            }
+        };
+        Hints::from(format!(
+            "{install_hint} To use bundled Mozilla roots instead, use `--tls-ca-store bundled`."
+        ))
     }
 }
 
@@ -223,7 +282,7 @@ impl Default for BaseClientBuilder<'_> {
             keyring: KeyringProviderType::default(),
             preview: Preview::default(),
             allow_insecure_host: vec![],
-            tls_ca_stores: TlsCaStores::Bundled,
+            tls_ca_stores: TlsCaStores::platform_default(Preview::default()),
             custom_certificates: None,
             connectivity: Connectivity::Online,
             retries: DEFAULT_RETRIES,
@@ -579,14 +638,13 @@ impl<'a> BaseClientBuilder<'a> {
             let _ = write!(user_agent_string, " {output}");
         }
 
-        let custom_certs = self
-            .custom_certificates
-            .as_ref()
-            .map(Certificates::to_reqwest_certs);
-        let certificate_source = if custom_certs.is_some() {
-            CertificateSource::Custom
+        let (certificate_source, custom_certs) = if let Some(custom) = &self.custom_certificates {
+            (CertificateSource::Custom, Some(custom.to_reqwest_certs()))
+        } else if self.is_offline() {
+            // An empty override lets offline clients read the cache without loading a CA store.
+            (CertificateSource::Offline, Some(Vec::new()))
         } else {
-            CertificateSource::Stores(self.tls_ca_stores)
+            (CertificateSource::Stores(self.tls_ca_stores), None)
         };
 
         // Create a secure client that validates certificates.
@@ -805,6 +863,17 @@ pub enum TlsCaStores {
 }
 
 impl TlsCaStores {
+    /// Choose the default store when the user has not selected one.
+    pub fn platform_default(preview: Preview) -> Self {
+        if cfg!(any(target_os = "macos", windows))
+            || (cfg!(target_os = "linux") && preview.is_enabled(PreviewFeature::SystemCertsDefault))
+        {
+            Self::System
+        } else {
+            Self::Bundled
+        }
+    }
+
     /// The `system-certs` setting selects exactly one store.
     pub const fn from_system_certs(system_certs: bool) -> Self {
         if system_certs {
@@ -819,6 +888,8 @@ impl TlsCaStores {
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub(crate) enum CertificateSource {
     Stores(TlsCaStores),
+    /// Offline clients do not load a CA store.
+    Offline,
     /// Custom certificate roots.
     Custom,
     /// An externally constructed client whose certificate roots are unknown.
