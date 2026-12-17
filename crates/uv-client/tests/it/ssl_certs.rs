@@ -1,4 +1,6 @@
 use std::assert_matches;
+#[cfg(target_os = "linux")]
+use std::error::Error as _;
 use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -14,6 +16,8 @@ use tokio::net::{TcpListener, TcpStream};
 
 use uv_cache::Cache;
 use uv_client::{BaseClientBuilder, Certificates, RegistryClientBuilder, TlsCaStores};
+#[cfg(target_os = "linux")]
+use uv_client::{Connectivity, NoSystemCertificates};
 use uv_distribution_types::IndexUrl;
 use uv_errors::{ErrorOptions, Hinted, write_error_chain_with_options};
 use uv_redacted::SafeUrl;
@@ -927,6 +931,22 @@ async fn test_mtls_without_client_cert() -> Result<()> {
     Ok(())
 }
 
+/// Resolving local packages offline must work in Linux images without a CA bundle.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn test_offline_without_system_roots() -> Result<()> {
+    let bundle = NamedTempFile::new()?;
+    let settings = client().ssl_cert_file(bundle.path());
+    async_with_vars(settings.ssl_vars(), async {
+        BaseClientBuilder::default()
+            .connectivity(Connectivity::Offline)
+            .with_tls_ca_stores(TlsCaStores::System)
+            .build()?;
+        Ok(())
+    })
+    .await
+}
+
 /// When `system_certs` is enabled, `SSL_CERT_FILE` still overrides the
 /// certificate source — a valid cert connects successfully.
 #[tokio::test]
@@ -952,6 +972,44 @@ async fn test_system_certs_with_ssl_cert_dir_valid() -> Result<()> {
         .expect_https_connect_succeeds(&cert)
         .await;
     Ok(())
+}
+
+/// An empty native CA bundle reproduces a Linux image without usable system roots.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn test_empty_system_certs_hint() -> Result<()> {
+    let bundle = NamedTempFile::new()?;
+    let settings = client().ssl_cert_file(bundle.path());
+
+    async_with_vars(settings.ssl_vars(), async {
+        let builder = BaseClientBuilder::default().with_tls_ca_stores(TlsCaStores::System);
+        let error = builder
+            .build()
+            .expect_err("system trust requires usable system roots");
+        assert!(error.is_user_failure());
+
+        let Some(cause) = error
+            .source()
+            .and_then(|cause| cause.downcast_ref::<NoSystemCertificates>())
+        else {
+            anyhow::bail!("expected a system certificate cause, got {error:?}");
+        };
+        let hints = cause.hints();
+        let hints = hints.iter().collect::<Vec<_>>();
+        let [hint] = hints.as_slice() else {
+            anyhow::bail!("expected one system certificate hint, got {hints:?}");
+        };
+        // The package installation advice depends on the test host's os-release file.
+        assert!(
+            hint.ends_with("To use bundled Mozilla roots instead, use `--tls-ca-store bundled`."),
+            "missing the bundled certificate alternative in {hint:?}"
+        );
+
+        // `--tls-ca-store bundled` must work without a system CA store.
+        builder.with_tls_ca_stores(TlsCaStores::Bundled).build()?;
+        Ok(())
+    })
+    .await
 }
 
 /// Webpki roots include the CA for pypi.org, so a connection succeeds without
