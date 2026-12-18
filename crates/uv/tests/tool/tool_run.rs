@@ -1884,9 +1884,21 @@ fn tool_run_upgrade_error() {
     ----- stderr -----
     error: `--upgrade` is not supported by `uv tool run`
 
-    hint: Use `uv tool upgrade --all` to upgrade all installed tools
-    hint: Use `uv tool run package@latest` to run the latest version of a tool
-    hint: Use `uv tool run --refresh package` to refresh additional dependencies
+    hint: Use `--refresh` to refresh cached data for this run
+    ");
+}
+
+#[test]
+fn tool_run_upgrade_from() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+
+    uv_snapshot!(context.filters(), context.command()
+        .args(["tool", "uvx", "--upgrade", "--from", "pytest", "py.test"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: `--upgrade` is not supported by `uvx`
+
+    hint: Use `uvx --from pytest@latest py.test` to run the latest version of `pytest`
     ");
 }
 
@@ -1900,10 +1912,51 @@ fn tool_run_reinstall_error() {
     exit_code: 2 (failure)
     ----- stderr -----
     error: `--reinstall` is not supported by `uvx`
+    ");
+}
 
-    hint: Use `uv tool upgrade --all --reinstall` to reinstall all installed tools
-    hint: Use `uvx package@latest` to run the latest version of a tool
-    hint: Use `uv cache prune` to clear cached tool environments
+#[test]
+fn tool_run_reinstall_from_installed() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context.tool_install().arg("pytest").assert().success();
+
+    uv_snapshot!(context.filters(), context.command()
+        .args(["tool", "uvx", "--reinstall", "--from", "pytest", "py.test", "--version"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: `--reinstall` is not supported by `uvx`
+
+    hint: Use `uv tool upgrade pytest --reinstall` to reinstall the tool
+    ");
+}
+
+#[test]
+fn tool_run_upgrade_installed() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context.tool_install().arg("pytest").assert().success();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--upgrade", "pytest", "--version"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: `--upgrade` is not supported by `uv tool run`
+
+    hint: Use `uv tool upgrade pytest` to upgrade the installed tool
+    ");
+}
+
+#[test]
+fn tool_run_reinstall_isolated() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context.tool_install().arg("pytest").assert().success();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--isolated", "--reinstall", "pytest"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: `--reinstall` is not supported by `uv tool run`
+
+    hint: Use `--no-cache` to run the tool in a fresh environment
     ");
 }
 
@@ -1917,13 +1970,14 @@ fn tool_run_upgrade_package_error() {
     ----- stderr -----
     error: `--upgrade-package` is not supported by `uv tool run`
 
-    hint: Use `uv tool run --refresh-package <package> <tool>` to refresh cached data for a package
+    hint: Use `--with 'pluggy==1.4.0'` to specify requirements for this run
     ");
 }
 
 #[test]
 fn tool_run_reinstall_package_error() {
     let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context.tool_install().arg("pytest").assert().success();
 
     uv_snapshot!(context.filters(), context.command()
         .args(["tool", "uvx", "--reinstall-package", "pluggy", "pytest"]), @"
@@ -1931,7 +1985,7 @@ fn tool_run_reinstall_package_error() {
     ----- stderr -----
     error: `--reinstall-package` is not supported by `uvx`
 
-    hint: Use `uvx --refresh-package <package> <tool>` to refresh cached data for a package
+    hint: To reinstall packages in `pytest`, use `uv tool upgrade pytest --reinstall-package pluggy`
     ");
 }
 
@@ -1940,12 +1994,12 @@ fn tool_run_upgrade_group_error() {
     let context = uv_test::test_context!("3.12").with_tool_dirs();
 
     uv_snapshot!(context.filters(), context.tool_run()
-        .args(["--upgrade-group", "dev", "python", "--version"]), @"
+        .args(["--upgrade-group", "dev", "pytest"]), @"
     exit_code: 2 (failure)
     ----- stderr -----
     error: `--upgrade-group` is not supported by `uv tool run`
 
-    hint: Use `uv lock --upgrade-group <group>` to upgrade a dependency group in a project
+    hint: To upgrade dependencies in a project, use `uv lock --upgrade-group dev`
     ");
 }
 

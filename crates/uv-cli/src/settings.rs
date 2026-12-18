@@ -24,15 +24,13 @@ use uv_configuration::{
     InstallOptions, KeyringProviderType, MetadataOutputVersion, Modifications, NoBinary, NoBuild,
     NoSources, Override, PackageOverride, PipCompileFormat, Prerelease, ProjectBuildBackend,
     ProxyUrl, PythonUpgrade, PythonUpgradeSource, Reinstall, RequiredVersion, RequirementsInput,
-    ResolutionMode, TargetTriple, ToolRunCommand, TrustedHost, TrustedPublishing, Upgrade,
-    VersionControlSystem,
+    ResolutionMode, TargetTriple, TrustedHost, TrustedPublishing, Upgrade, VersionControlSystem,
 };
 use uv_distribution_types::{
     ConfigSettings, DependencyMetadata, ExcludeNewerOverride, ExtraBuildVariables, Index,
     IndexLocations, IndexUrl, MinimumLibcVersion, NameRequirementSpecification,
     PackageConfigSettings, Requirement, SupportedVariantProperties,
 };
-use uv_errors::{Hinted, Hints};
 use uv_install_wheel::LinkMode;
 use uv_normalize::{ExtraName, PackageName, PipGroupName};
 use uv_pep440::Version;
@@ -892,98 +890,6 @@ impl RunSettings {
     }
 }
 
-/// Upgrade and reinstall flags shared with commands that manage persistent environments.
-#[derive(Debug, Clone, Copy)]
-enum ToolOperation {
-    Upgrade,
-    UpgradePackage,
-    UpgradeGroup,
-    Reinstall,
-    ReinstallPackage,
-}
-
-impl ToolOperation {
-    fn requested(args: &ResolverInstallerArgs) -> impl Iterator<Item = Self> {
-        [
-            args.upgrade.then_some(Self::Upgrade),
-            (!args.upgrade_package.is_empty()).then_some(Self::UpgradePackage),
-            (!args.upgrade_group.is_empty()).then_some(Self::UpgradeGroup),
-            args.reinstall.reinstall.then_some(Self::Reinstall),
-            (!args.reinstall.reinstall_package.is_empty()).then_some(Self::ReinstallPackage),
-        ]
-        .into_iter()
-        .flatten()
-    }
-
-    fn flag(self) -> &'static str {
-        match self {
-            Self::Upgrade => "--upgrade",
-            Self::UpgradePackage => "--upgrade-package",
-            Self::UpgradeGroup => "--upgrade-group",
-            Self::Reinstall => "--reinstall",
-            Self::ReinstallPackage => "--reinstall-package",
-        }
-    }
-
-    fn hints(self, command: ToolRunCommand, has_requirements: bool) -> Hints<'static> {
-        let mut hints = Hints::from(match self {
-            Self::UpgradePackage | Self::ReinstallPackage => {
-                return Hints::from(format!(
-                    "Use `{command} --refresh-package <package> <tool>` to refresh cached data for a package"
-                ));
-            }
-            Self::UpgradeGroup => {
-                return Hints::from(
-                    "Use `uv lock --upgrade-group <group>` to upgrade a dependency group in a project",
-                );
-            }
-            Self::Upgrade => "Use `uv tool upgrade --all` to upgrade all installed tools",
-            Self::Reinstall => {
-                "Use `uv tool upgrade --all --reinstall` to reinstall all installed tools"
-            }
-        });
-        hints.push(format!(
-            "Use `{command} package@latest` to run the latest version of a tool"
-        ));
-        if has_requirements {
-            hints.push(format!(
-                "Use `{command} --refresh package` to refresh additional dependencies"
-            ));
-        }
-        if let Self::Reinstall = self {
-            hints.push("Use `uv cache prune` to clear cached tool environments");
-        }
-        hints
-    }
-}
-
-/// An upgrade or reinstall flag passed to `uv tool run` or `uvx`.
-#[derive(Debug)]
-pub struct ToolRunFlagError {
-    operation: ToolOperation,
-    command: ToolRunCommand,
-    has_requirements: bool,
-}
-
-impl fmt::Display for ToolRunFlagError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "`{}` is not supported by `{}`",
-            self.operation.flag(),
-            self.command
-        )
-    }
-}
-
-impl std::error::Error for ToolRunFlagError {}
-
-impl Hinted for ToolRunFlagError {
-    fn hints(&self) -> Hints<'_> {
-        self.operation.hints(self.command, self.has_requirements)
-    }
-}
-
 /// The resolved settings to use for a `tool run` invocation.
 #[derive(Debug, Clone)]
 pub struct ToolRunSettings {
@@ -1013,7 +919,6 @@ impl ToolRunSettings {
     pub fn resolve(
         args: ToolRunArgs,
         filesystem: Option<FilesystemOptions>,
-        invocation_source: ToolRunCommand,
         environment: EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let ToolRunArgs {
@@ -1038,16 +943,6 @@ impl ToolRunSettings {
             torch_backend,
             generate_shell_completion: _,
         } = args;
-
-        // Check the CLI before merging configuration so a shared setting like
-        // `upgrade = true` does not prevent tools from running.
-        if let Some(operation) = ToolOperation::requested(&installer).next() {
-            bail!(ToolRunFlagError {
-                operation,
-                command: invocation_source,
-                has_requirements: !with.is_empty() || !with_requirements.is_empty(),
-            });
-        }
 
         let filesystem_install_mirrors = filesystem
             .as_ref()

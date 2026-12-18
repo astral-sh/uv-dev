@@ -27,7 +27,7 @@ use uv_cli::settings;
 use uv_cli::settings::{
     CacheSettings, GlobalSettings, PipCheckSettings, PipCompileSettings, PipFreezeSettings,
     PipInstallSettings, PipListSettings, PipShowSettings, PipSyncSettings, PipTreeSettings,
-    PipUninstallSettings, PublishSettings, ToolRunFlagError, resolve_color,
+    PipUninstallSettings, PublishSettings, resolve_color,
 };
 
 #[cfg(feature = "self-update")]
@@ -1565,13 +1565,22 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 return Ok(ExitStatus::Success);
             }
 
-            // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::ToolRunSettings::resolve(
-                args,
-                filesystem,
+            commands::tool::run::check_flags(
+                args.maintenance_flags(),
                 invocation_source,
-                environment,
+                args.command
+                    .as_ref()
+                    .and_then(|command| command.first())
+                    .and_then(|target| target.to_str()),
+                args.from.as_deref(),
+                args.isolated || environment.isolated.value == Some(true),
+                !args.with.is_empty()
+                    || !args.with_editable.is_empty()
+                    || !args.with_requirements.is_empty(),
             )?;
+
+            // Resolve the settings from the command-line arguments and workspace configuration.
+            let args = settings::ToolRunSettings::resolve(args, filesystem, environment)?;
             show_settings!(args);
 
             // Check for conflicts between offline and refresh.
@@ -3163,9 +3172,7 @@ where
         Err(err) => {
             let error = match err.downcast::<UvError>() {
                 Ok(error) => error,
-                Err(err) if err.is::<ArgumentError>() || err.is::<ToolRunFlagError>() => {
-                    UvError::argument(err)
-                }
+                Err(err) if err.is::<ArgumentError>() => UvError::argument(err),
                 Err(err) => UvError::unexpected(err),
             };
             diagnostics::write_command_error(

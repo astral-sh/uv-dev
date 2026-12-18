@@ -145,6 +145,11 @@ impl InstalledTools {
         self.root.join(name.to_string())
     }
 
+    /// Return the expected path to the installation receipt for a tool.
+    pub fn tool_receipt_path(&self, name: &PackageName) -> PathBuf {
+        self.tool_dir(name).join("uv-receipt.toml")
+    }
+
     /// Return the metadata for all installed tools.
     ///
     /// Directories with invalid package names are skipped with a warning.
@@ -199,7 +204,7 @@ impl InstalledTools {
     ///
     /// Note it is generally incorrect to use this without [`Self::acquire_lock`].
     pub fn get_tool_receipt(&self, name: &PackageName) -> Result<Option<Tool>, Error> {
-        let path = self.tool_dir(name).join("uv-receipt.toml");
+        let path = self.tool_receipt_path(name);
         match ToolReceipt::from_path(&path) {
             Ok(tool_receipt) => Ok(Some(tool_receipt.tool)),
             Err(Error::Io(err)) if err.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -224,7 +229,7 @@ impl InstalledTools {
     /// Note it is generally incorrect to use this without [`Self::acquire_lock`].
     pub fn add_tool_receipt(&self, name: &PackageName, tool: Tool) -> Result<(), Error> {
         let tool_receipt = ToolReceipt::from(tool);
-        let path = self.tool_dir(name).join("uv-receipt.toml");
+        let path = self.tool_receipt_path(name);
 
         debug!(
             "Adding metadata entry for tool `{name}` at `{}`",
