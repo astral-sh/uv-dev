@@ -5815,7 +5815,7 @@ fn tool_install_find_links() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving tool dependencies
-      cause: The only candidate uv found for basic-app is 0.1, which needs to be downloaded from a registry.
+      cause: Only basic-app==0.1 is available, but it needs to be downloaded from a registry.
 
     hint: Packages were unavailable because the network was disabled. When the network is disabled, registry packages may only be read from the cache.
     ");

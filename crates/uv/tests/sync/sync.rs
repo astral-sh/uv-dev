@@ -18093,7 +18093,7 @@ async fn sync_non_pep625_sdist() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: The only candidate uv found for basic-package is 0.1.0, which has a non-PEP 625-compliant source distribution filename.
+      cause: Only basic-package==0.1.0 is available, but it has a non-PEP 625-compliant source distribution filename.
              And because your project depends on basic-package, we can conclude that your project's requirements are unsatisfiable.
     ");
 

@@ -759,17 +759,20 @@ impl PubGrubReportFormatter<'_> {
         ) {
             return None;
         }
+        let reason = self.format_version_reason(reason, false);
+        if *requested == Range::full() {
+            return Some(format!(
+                "Only {package}=={version} is available, but it {reason}."
+            ));
+        }
         // Reduction can produce bounds that are not equivalent to their PEP 440 spelling.
         // For example, the open interval below 1 includes 1rc1, but `<1` excludes it.
-        if *requested != Range::full()
-            && Range::from(requested.to_string().parse::<VersionSpecifiers>().ok()?) != *requested
-        {
+        if Range::from(requested.to_string().parse::<VersionSpecifiers>().ok()?) != *requested {
             return None;
         }
+        let requirement = self.dependency_range(package, requested);
         Some(format!(
-            "The only candidate uv found for {} is {version}, which {}.",
-            self.dependency_range(package, requested),
-            self.format_version_reason(reason, false),
+            "For {requirement}, only version {version} is available, but it {reason}."
         ))
     }
 
