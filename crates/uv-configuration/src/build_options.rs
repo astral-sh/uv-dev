@@ -1,7 +1,7 @@
 use uv_normalize::PackageName;
 pub use uv_pypi_types::BuildKind;
 
-use crate::PackageSelector;
+use crate::{PackageNameSpecifier, PackageSelector};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum BuildOutput {
@@ -11,6 +11,65 @@ pub enum BuildOutput {
     Debug,
     /// Do not display the build backend output.
     Quiet,
+}
+
+/// A format restriction in a requirements file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RequirementsBuildDirective {
+    NoBinary(PackageNameSpecifier),
+    OnlyBinary(PackageNameSpecifier),
+}
+
+/// Only scripts declare boolean build defaults among requirements inputs.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ScriptBuildDirectives {
+    pub no_binary: Option<bool>,
+    pub no_binary_package: Vec<PackageName>,
+    pub no_build: Option<bool>,
+    pub no_build_package: Vec<PackageName>,
+}
+
+/// Effective restrictions from requirements inputs in reader order.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct RequirementsBuildDirectives {
+    wheels: PackageSelector,
+    builds: PackageSelector,
+}
+
+impl From<ScriptBuildDirectives> for RequirementsBuildDirectives {
+    fn from(script: ScriptBuildDirectives) -> Self {
+        Self {
+            wheels: PackageSelector::from_args(script.no_binary, script.no_binary_package),
+            builds: PackageSelector::from_args(script.no_build, script.no_build_package),
+        }
+    }
+}
+
+impl RequirementsBuildDirectives {
+    /// Each line contributes an independent ban. A `:none:` leaves earlier
+    /// bans in effect and a `:all:` absorbs package names on either side.
+    pub fn apply_line_legacy(&mut self, directive: RequirementsBuildDirective) {
+        match directive {
+            RequirementsBuildDirective::NoBinary(rule) => self.wheels.extend(rule.into()),
+            RequirementsBuildDirective::OnlyBinary(rule) => self.builds.extend(rule.into()),
+        }
+    }
+
+    pub fn is_empty_legacy(&self) -> bool {
+        self.wheels.is_none() && self.builds.is_none()
+    }
+
+    pub fn extend(&mut self, later: Self) {
+        self.wheels.extend(later.wheels);
+        self.builds.extend(later.builds);
+    }
+
+    pub fn into_bans(self) -> BuildOptions {
+        BuildOptions {
+            no_binary: self.wheels,
+            no_build: self.builds,
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

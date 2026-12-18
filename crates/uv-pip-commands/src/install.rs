@@ -161,8 +161,7 @@ pub async fn pip_install(
         no_index,
         require_hashes,
         find_links,
-        no_binary,
-        no_build,
+        build_directives,
         extras: _,
     } = uv_resolve_operations::read_requirements(
         requirements,
@@ -175,6 +174,7 @@ pub async fn pip_install(
     )
     .await
     .map_err(UvError::from)?;
+    let requirements_bans = build_directives.into_bans();
 
     override_dependencies.extend(overrides_from_workspace);
 
@@ -457,10 +457,7 @@ pub async fn pip_install(
         .map_err(UvError::from)?;
 
     // Combine the `--no-binary` and `--no-build` flags from the requirements files.
-    let build_options = build_options.combine(BuildOptions {
-        no_binary,
-        no_build,
-    });
+    let build_options = build_options.combine(requirements_bans);
 
     // Resolve the flat indexes from `--find-links`.
     let flat_index = FlatIndex::load(&client, &cache, &index_locations).await?;

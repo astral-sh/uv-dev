@@ -48,7 +48,8 @@ use unscanny::{Pattern, Scanner};
 use uv_client::{BaseClient, ClientBuildError};
 use uv_client::{BaseClientBuilder, Connectivity};
 use uv_configuration::{
-    PackageNameSpecifier, PackageSelector, RequirementsInput, RequirementsInputError,
+    PackageNameSpecifier, RequirementsBuildDirective, RequirementsBuildDirectives,
+    RequirementsInput, RequirementsInputError,
 };
 use uv_distribution_types::{
     Requirement, UnresolvedRequirement, UnresolvedRequirementSpecification,
@@ -97,10 +98,8 @@ enum RequirementsTxtStatement {
     NoIndex,
     /// `--require-hashes`
     RequireHashes,
-    /// `--no-binary`
-    NoBinary(PackageSelector),
-    /// `--only-binary`
-    OnlyBinary(PackageSelector),
+    /// `--no-binary` or `--only-binary`
+    Build(RequirementsBuildDirective),
     /// An unsupported option (e.g., `--trusted-host`).
     UnsupportedOption(UnsupportedOption),
 }
@@ -162,13 +161,36 @@ pub struct RequirementsTxt {
     pub no_index: bool,
     /// Whether all requirements must be hashed, specified with `--require-hashes`.
     pub require_hashes: bool,
-    /// Whether to disallow wheels, specified with `--no-binary`.
-    pub no_binary: PackageSelector,
-    /// Whether to allow only wheels, specified with `--only-binary`.
-    pub only_binary: PackageSelector,
+    /// Restrictions on wheels and builds, in input order.
+    pub build_directives: RequirementsBuildDirectives,
 }
 
 impl RequirementsTxt {
+    /// A file containing only comments or `:none:` directives triggers the
+    /// empty-file warning. Index and hash settings also count as content.
+    pub fn is_empty_legacy(&self) -> bool {
+        let Self {
+            requirements,
+            constraints,
+            editables,
+            index_url,
+            extra_index_urls,
+            find_links,
+            no_index,
+            require_hashes,
+            build_directives,
+        } = self;
+        requirements.is_empty()
+            && constraints.is_empty()
+            && editables.is_empty()
+            && index_url.is_none()
+            && extra_index_urls.is_empty()
+            && find_links.is_empty()
+            && !no_index
+            && !require_hashes
+            && build_directives.is_empty_legacy()
+    }
+
     /// See module level documentation.
     #[instrument(skip_all)]
     pub async fn parse(
@@ -514,11 +536,8 @@ impl RequirementsTxt {
                 RequirementsTxtStatement::RequireHashes => {
                     data.require_hashes = true;
                 }
-                RequirementsTxtStatement::NoBinary(no_binary) => {
-                    data.no_binary.extend(no_binary);
-                }
-                RequirementsTxtStatement::OnlyBinary(only_binary) => {
-                    data.only_binary.extend(only_binary);
+                RequirementsTxtStatement::Build(directive) => {
+                    data.build_directives.apply_line_legacy(directive);
                 }
                 RequirementsTxtStatement::UnsupportedOption(flag) => match requirements_txt {
                     RequirementsInput::Stdin => {
@@ -568,8 +587,7 @@ impl RequirementsTxt {
             find_links,
             no_index,
             require_hashes,
-            no_binary,
-            only_binary,
+            build_directives,
         } = other;
         self.requirements.extend(requirements);
         self.constraints.extend(constraints);
@@ -581,8 +599,7 @@ impl RequirementsTxt {
         self.find_links.extend(find_links);
         self.no_index = self.no_index || no_index;
         self.require_hashes = self.require_hashes || require_hashes;
-        self.no_binary.extend(no_binary);
-        self.only_binary.extend(only_binary);
+        self.build_directives.extend(build_directives);
     }
 }
 
@@ -876,7 +893,7 @@ fn parse_entry(
                 end: s.cursor(),
             }
         })?;
-        RequirementsTxtStatement::NoBinary(specifier.into())
+        RequirementsTxtStatement::Build(RequirementsBuildDirective::NoBinary(specifier))
     } else if s.eat_if("--only-binary") {
         let given = parse_value("--only-binary", content, s, |c: char| !is_terminal(c))?;
         let given = unquote(given)
@@ -892,7 +909,7 @@ fn parse_entry(
                 end: s.cursor(),
             }
         })?;
-        RequirementsTxtStatement::OnlyBinary(specifier.into())
+        RequirementsTxtStatement::Build(RequirementsBuildDirective::OnlyBinary(specifier))
     } else if s.at(char::is_ascii_alphanumeric) || s.at(|char| matches!(char, '.' | '/' | '$')) {
         let source = match requirements_txt {
             RequirementsInput::Local(path) => Some(path.as_path()),
@@ -2095,8 +2112,10 @@ mod test {
                 find_links: [],
                 no_index: false,
                 require_hashes: false,
-                no_binary: None,
-                only_binary: None,
+                build_directives: RequirementsBuildDirectives {
+                    wheels: None,
+                    builds: None,
+                },
             }
             "#);
         });
@@ -2156,14 +2175,16 @@ mod test {
                 find_links: [],
                 no_index: false,
                 require_hashes: false,
-                no_binary: Packages(
-                    [
-                        PackageName(
-                            "flask",
-                        ),
-                    ],
-                ),
-                only_binary: None,
+                build_directives: RequirementsBuildDirectives {
+                    wheels: Packages(
+                        [
+                            PackageName(
+                                "flask",
+                            ),
+                        ],
+                    ),
+                    builds: None,
+                },
             }
             "#);
         });
@@ -2264,8 +2285,10 @@ mod test {
                 find_links: [],
                 no_index: true,
                 require_hashes: false,
-                no_binary: None,
-                only_binary: None,
+                build_directives: RequirementsBuildDirectives {
+                    wheels: None,
+                    builds: None,
+                },
             }
             "#);
         });
@@ -2516,8 +2539,10 @@ mod test {
                 find_links: [],
                 no_index: false,
                 require_hashes: false,
-                no_binary: All,
-                only_binary: None,
+                build_directives: RequirementsBuildDirectives {
+                    wheels: All,
+                    builds: None,
+                },
             }
             "#);
         });
@@ -2883,8 +2908,10 @@ mod test {
                 find_links: [],
                 no_index: false,
                 require_hashes: false,
-                no_binary: None,
-                only_binary: None,
+                build_directives: RequirementsBuildDirectives {
+                    wheels: None,
+                    builds: None,
+                },
             }
             "#);
         });

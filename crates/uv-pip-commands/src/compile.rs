@@ -224,8 +224,7 @@ pub async fn pip_compile(
         no_index,
         require_hashes: _,
         find_links,
-        no_binary,
-        no_build,
+        build_directives,
     } = RequirementsSpecification::from_sources(
         requirements,
         constraints,
@@ -237,6 +236,7 @@ pub async fn pip_compile(
     .await
     .map_err(ResolveError::Requirements)
     .map_err(UvError::from)?;
+    let requirements_bans = build_directives.into_bans();
 
     override_dependencies.extend(overrides_from_workspace);
 
@@ -348,7 +348,7 @@ pub async fn pip_compile(
             python_version.major() == interpreter.python_major()
                 && python_version.minor() == interpreter.python_minor()
         };
-        if no_build.is_none()
+        if requirements_bans.no_build.is_none()
             && python.is_none()
             && python_version.version() != interpreter.python_version()
             && (python_version.patch().is_some() || !matches_without_patch)
@@ -479,10 +479,7 @@ pub async fn pip_compile(
     }
 
     // Combine the `--no-binary` and `--no-build` flags from the requirements files.
-    let build_options = build_options.combine(BuildOptions {
-        no_binary,
-        no_build,
-    });
+    let build_options = build_options.combine(requirements_bans);
 
     // Resolve the flat indexes from `--find-links`.
     let flat_index = FlatIndex::load(&client, &cache, &index_locations).await?;

@@ -37,8 +37,8 @@ use tracing::instrument;
 use uv_cache_key::CanonicalUrl;
 use uv_client::BaseClientBuilder;
 use uv_configuration::{
-    DependencyGroups, ExcludeDependency, Override, PackageOverride, PackageSelector,
-    RequirementsInput,
+    DependencyGroups, ExcludeDependency, Override, PackageOverride, RequirementsBuildDirectives,
+    RequirementsInput, ScriptBuildDirectives,
 };
 use uv_distribution_types::{Index, Requirement};
 use uv_distribution_types::{
@@ -88,10 +88,8 @@ pub struct RequirementsSpecification {
     pub require_hashes: bool,
     /// The `--find-links` locations to use for fetching packages.
     pub find_links: Vec<IndexUrl>,
-    /// The `--no-binary` flags to enforce when selecting distributions.
-    pub no_binary: PackageSelector,
-    /// The `--no-build` flags to enforce when selecting distributions.
-    pub no_build: PackageSelector,
+    /// Restrictions from requirements, constraints, overrides and scripts, in read order.
+    pub build_directives: RequirementsBuildDirectives,
 }
 
 impl RequirementsSpecification {
@@ -176,22 +174,21 @@ impl RequirementsSpecification {
                     .into_iter()
                     .flat_map(|urls| urls.iter().map(|index| Index::from(index.clone()).url))
                     .collect(),
-                no_binary: PackageSelector::from_args(
-                    tool_uv.top_level.no_binary,
-                    tool_uv
+                build_directives: ScriptBuildDirectives {
+                    no_binary: tool_uv.top_level.no_binary,
+                    no_binary_package: tool_uv
                         .top_level
                         .no_binary_package
                         .clone()
                         .unwrap_or_default(),
-                ),
-                no_build: PackageSelector::from_args(
-                    tool_uv.top_level.no_build,
-                    tool_uv
+                    no_build: tool_uv.top_level.no_build,
+                    no_build_package: tool_uv
                         .top_level
                         .no_build_package
                         .clone()
                         .unwrap_or_default(),
-                ),
+                }
+                .into(),
                 ..Self::default()
             }
         } else {
@@ -234,8 +231,7 @@ impl RequirementsSpecification {
                 .into_iter()
                 .map(IndexUrl::from)
                 .collect(),
-            no_binary: requirements_txt.no_binary,
-            no_build: requirements_txt.only_binary,
+            build_directives: requirements_txt.build_directives,
             require_hashes: requirements_txt.require_hashes,
             ..Self::default()
         }
@@ -276,7 +272,7 @@ impl RequirementsSpecification {
                     RequirementsTxt::parse_with_cache(input.clone(), &*CWD, client_builder, cache)
                         .await?;
 
-                if requirements_txt == RequirementsTxt::default() {
+                if requirements_txt.is_empty_legacy() {
                     warn_user!(
                         "Requirements file `{}` does not contain any dependencies",
                         input.user_display()
@@ -397,7 +393,7 @@ impl RequirementsSpecification {
                     )
                     .await?;
 
-                    if requirements_txt == RequirementsTxt::default() {
+                    if requirements_txt.is_empty_legacy() {
                         match input {
                             RequirementsInput::Stdin => {
                                 warn_user!("No dependencies found in stdin");
@@ -604,8 +600,7 @@ impl RequirementsSpecification {
             spec.no_index |= source.no_index;
             spec.extra_index_urls.extend(source.extra_index_urls);
             spec.find_links.extend(source.find_links);
-            spec.no_binary.extend(source.no_binary);
-            spec.no_build.extend(source.no_build);
+            spec.build_directives.extend(source.build_directives);
             spec.require_hashes |= source.require_hashes;
         }
 
@@ -645,8 +640,7 @@ impl RequirementsSpecification {
             spec.no_index |= source.no_index;
             spec.extra_index_urls.extend(source.extra_index_urls);
             spec.find_links.extend(source.find_links);
-            spec.no_binary.extend(source.no_binary);
-            spec.no_build.extend(source.no_build);
+            spec.build_directives.extend(source.build_directives);
             spec.require_hashes |= source.require_hashes;
         }
 
@@ -674,8 +668,7 @@ impl RequirementsSpecification {
             spec.no_index |= source.no_index;
             spec.extra_index_urls.extend(source.extra_index_urls);
             spec.find_links.extend(source.find_links);
-            spec.no_binary.extend(source.no_binary);
-            spec.no_build.extend(source.no_build);
+            spec.build_directives.extend(source.build_directives);
             spec.require_hashes |= source.require_hashes;
         }
 

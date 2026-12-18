@@ -90,6 +90,8 @@ RequirementsTxt {
     find_links: [],
     no_index: false,
     require_hashes: false,
-    no_binary: None,
-    only_binary: None,
+    build_directives: RequirementsBuildDirectives {
+        wheels: None,
+        builds: None,
+    },
 }
