@@ -58,7 +58,8 @@ pub fn find_scripts(
     // Include scripts in hidden directories, such as `.github`.
     ignore::WalkBuilder::hidden(&mut builder, false);
     builder
-        // Respect `.gitignore` files in source archives and other workspaces without `.git`.
+        // Source archives can contain `.gitignore` without `.git`, so apply ignore rules even
+        // outside a Git repository.
         .require_git(false)
         .filter_entry(move |entry| {
             let path = entry.path();
