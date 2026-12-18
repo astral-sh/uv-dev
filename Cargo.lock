@@ -7867,6 +7867,7 @@ dependencies = [
  "serde",
  "serde_ignored",
  "temp-env",
+ "test-case",
  "textwrap",
  "thiserror",
  "toml",

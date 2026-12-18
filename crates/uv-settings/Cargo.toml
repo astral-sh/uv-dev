@@ -11,6 +11,7 @@ license = { workspace = true }
 
 [lib]
 doctest = false
+test = false
 
 [lints]
 workspace = true
@@ -53,6 +54,7 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 temp-env = { workspace = true }
+test-case = { workspace = true }
 
 [features]
 schemars = [
