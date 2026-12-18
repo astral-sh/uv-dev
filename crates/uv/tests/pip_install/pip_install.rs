@@ -4365,7 +4365,7 @@ fn install_no_binary_env() {
       cause: Because a==1.0.0 has no source distribution and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
              And because you require a, we can conclude that your requirements are unsatisfiable.
 
-    hint: A source distribution is required for `a` because using pre-built wheels is disabled for all packages (i.e., with `--no-binary`)
+    hint: A source distribution is required for `a` because using pre-built wheels is disabled for all packages
     ");
 
     context.assert_not_installed("a");
@@ -4381,7 +4381,7 @@ fn install_no_binary_env() {
       cause: Because a==1.0.0 has no source distribution and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
              And because you require a, we can conclude that your requirements are unsatisfiable.
 
-    hint: A source distribution is required for `a` because using pre-built wheels is disabled for `a` (i.e., with `--no-binary-package a`)
+    hint: A source distribution is required for `a` because using pre-built wheels is disabled for this package
     ");
 
     context.assert_not_installed("a");
@@ -4404,7 +4404,7 @@ fn install_no_build_env() {
       cause: Because a==1.0.0 has no usable wheels and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
              And because you require a, we can conclude that your requirements are unsatisfiable.
 
-    hint: Wheels are required for `a` because building from source is disabled for all packages (i.e., with `--no-build`)
+    hint: Wheels are required for `a` because building from source is disabled for all packages
     ");
 
     context.assert_not_installed("a");
@@ -4420,7 +4420,7 @@ fn install_no_build_env() {
       cause: Because a==1.0.0 has no usable wheels and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
              And because you require a, we can conclude that your requirements are unsatisfiable.
 
-    hint: Wheels are required for `a` because building from source is disabled for `a` (i.e., with `--no-build-package a`)
+    hint: Wheels are required for `a` because building from source is disabled for this package
     ");
 
     context.assert_not_installed("a");
@@ -4509,7 +4509,7 @@ fn install_only_binary_all_and_no_binary_all() {
     error: No solution found when resolving dependencies
       cause: Because all versions of anyio have no usable wheels and you require anyio, we can conclude that your requirements are unsatisfiable.
 
-    hint: Wheels are required for `anyio` because building from source is disabled for all packages (i.e., with `--no-build`)
+    hint: Wheels are required for `anyio` because building from source is disabled for all packages
     "
     );
 
@@ -4671,7 +4671,7 @@ fn only_binary_requirements_txt() {
     error: No solution found when resolving dependencies
       cause: Because django-allauth==0.51.0 has no usable wheels and you require django-allauth==0.51.0, we can conclude that your requirements are unsatisfiable.
 
-    hint: Wheels are required for `django-allauth` because building from source is disabled for `django-allauth` (i.e., with `--no-build-package django-allauth`)
+    hint: Wheels are required for `django-allauth` because building from source is disabled for this package
     "
     );
 }

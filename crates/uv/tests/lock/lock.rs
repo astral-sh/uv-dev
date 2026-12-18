@@ -40382,7 +40382,7 @@ fn lock_no_build_first_party_build_dependency() -> Result<()> {
       cause: No solution found when resolving: `basic-package==0.1.0`
       cause: Because basic-package==0.1.0 has no usable wheels and you require basic-package==0.1.0, we can conclude that your requirements are unsatisfiable.
 
-    hint: Wheels are required for `basic-package` because building from source is disabled for all packages (i.e., with `--no-build`)
+    hint: Wheels are required for `basic-package` because building from source is disabled for all packages
     ");
 
     Ok(())

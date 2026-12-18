@@ -2303,30 +2303,26 @@ impl std::fmt::Display for PubGrubHint {
                 }
             }
             Self::NoBuild { package, option } => {
-                let option = match option {
-                    NoBuild::All => "for all packages (i.e., with `--no-build`)".to_string(),
-                    NoBuild::Packages(_) => {
-                        format!("for `{package}` (i.e., with `--no-build-package {package}`)")
-                    }
+                let scope = match option {
+                    NoBuild::All => "all packages",
+                    NoBuild::Packages(_) => "this package",
                     NoBuild::None => unreachable!(),
                 };
                 write!(
                     f,
-                    "Wheels are required for `{}` because building from source is disabled {option}",
+                    "Wheels are required for `{}` because building from source is disabled for {scope}",
                     package.cyan(),
                 )
             }
             Self::NoBinary { package, option } => {
-                let option = match option {
-                    NoBinary::All => "for all packages (i.e., with `--no-binary`)".to_string(),
-                    NoBinary::Packages(_) => {
-                        format!("for `{package}` (i.e., with `--no-binary-package {package}`)")
-                    }
+                let scope = match option {
+                    NoBinary::All => "all packages",
+                    NoBinary::Packages(_) => "this package",
                     NoBinary::None => unreachable!(),
                 };
                 write!(
                     f,
-                    "A source distribution is required for `{}` because using pre-built wheels is disabled {option}",
+                    "A source distribution is required for `{}` because using pre-built wheels is disabled for {scope}",
                     package.cyan(),
                 )
             }
