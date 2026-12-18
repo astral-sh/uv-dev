@@ -50,7 +50,7 @@ fn starlette_below_all_supported_versions() -> Result<()> {
     Ok(())
 }
 
-/// Some FastAPI releases accept Starlette below this pin. Others accept versions above it.
+/// Some `fastapi` releases accept Starlette below this pin. Others accept versions above it.
 #[test]
 fn starlette_between_supported_versions() -> Result<()> {
     let context = uv_test::test_context!("3.12");

@@ -1,10 +1,10 @@
-//! Across these releases, Open WebUI pins five different versions of Chroma.
+//! Across these releases, `open-webui` pins five different versions of Chroma.
 //! All five require `onnxruntime>=1.14.1`. The Faster Whisper versions that
-//! Open WebUI pins require `onnxruntime>=1.14,<2`.
+//! `open-webui` pins require `onnxruntime>=1.14,<2`.
 //!
 //! The [wheel-tag failure report](https://github.com/astral-sh/uv/issues/8280)
 //! does not specify a target. These tests use CPython on macOS arm64. uv ignores
-//! the upper bound in Open WebUI's `Requires-Python`, so the 3.13 resolution
+//! the upper bound in `open-webui`'s `Requires-Python`, so the 3.13 resolution
 //! reaches the transitive wheel failure.
 //!
 //! Version lists come from PyPI's Simple API, keeping all wheels uploaded by
