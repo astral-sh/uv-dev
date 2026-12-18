@@ -21,7 +21,7 @@ use tokio::sync::oneshot;
 use tokio_stream::wrappers::ReceiverStream;
 use tracing::{Level, debug, info, instrument, trace, warn};
 
-use uv_configuration::{Constraints, DependencyModifiers, IndexStrategy};
+use uv_configuration::{Constraints, DependencyModifiers, IndexStrategy, PrereleaseMode};
 use uv_distribution::{
     ArchiveMetadata, DistributionDatabase, Metadata, supported_variant_properties,
 };
@@ -60,7 +60,7 @@ use crate::prioritized_distribution::{
 };
 use crate::pubgrub::{
     ConflictingPins, DependencySource, PubGrubDependency, PubGrubPackage, PubGrubPackageInner,
-    PubGrubPriorities, PubGrubPython, Range, SoleCandidateContext,
+    PubGrubPriorities, PubGrubPython, Range, ReleaseHistory, SoleCandidateContext,
 };
 use crate::python_requirement::PythonRequirement;
 use crate::resolution::{ResolutionGraphBuilder, ResolverOutput};
@@ -2740,9 +2740,45 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             // Build isolation resolves requirements supplied by the package being built.
             Flexibility::Fixed => None,
         };
+        err = NoSolutionError::collapse_proxies(err);
+        // Read requirements before projecting local-version sentinels or simplifying bounds.
+        let history = if let Some(tags) = self.tags.as_ref()
+            && env.marker_environment().is_some()
+            && self.workspace_members.is_empty()
+            // A single returned listing can hide matching releases on a lower-priority index.
+            && self.locations.indexes().exactly_one().is_ok()
+            && self.locations.flat_indexes().next().is_none()
+            && self.options.flexibility != Flexibility::Fixed
+            && self.modifiers.global_overrides().next().is_none()
+            && self.modifiers.scoped_overrides().next().is_none()
+        {
+            ReleaseHistory::from_proof(&err, tags, |name| {
+                if !visited.contains(name)
+                    || fork_indexes.get(name).is_some()
+                    || fork_urls.get(name).is_some()
+                    || self.constraints.get(name).is_some()
+                    || !self.installed_packages.get_packages(name).is_empty()
+                    || self.options.prerelease.mode(name) == PrereleaseMode::Explicit
+                {
+                    return None;
+                }
+                let response = self.index.implicit().get(name)?;
+                let VersionsResponse::Found(maps) = &*response else {
+                    return None;
+                };
+                let [listing] = maps.as_slice() else {
+                    return None;
+                };
+                let known = known_versions.get(name)?;
+                // A shorter inventory could omit a release excluded by an upload-time cutoff.
+                (listing.len() == known.len()).then_some(known.as_ref())
+            })
+        } else {
+            None
+        };
         let mut sole_candidates = SoleCandidateContext::default();
         err = NoSolutionError::collapse_local_version_segments(
-            NoSolutionError::collapse_proxies(err),
+            err,
             &mut sole_candidates.bounded_dependencies,
         );
         err = NoSolutionError::narrow_widened_sets(err, known_versions);
@@ -2877,6 +2913,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             err,
             conflicting_pins,
             bound,
+            history,
             self.index.clone(),
             included_versions,
             available_versions,

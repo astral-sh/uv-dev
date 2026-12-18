@@ -17,9 +17,12 @@ cargo test -p uv --features test-python --test pip_compile resolver_histories::
 
 ## What's in the indexes?
 
-Packse serves synthetic wheels locally. Each fixture retains the real release numbers and metadata
-for the dependency paths under test. Unrelated dependencies are omitted, so the full graph on PyPI
-can produce a different sufficient reason for failure.
+Packse serves synthetic wheels locally. The four histories above retain the real release numbers
+and metadata for the dependency paths under test. Unrelated dependencies are omitted, so the full
+graph on PyPI can produce a different sufficient reason for failure.
+
+[Additional cases](wheel_history.rs) use fictional release histories to distinguish shared wheel
+failures from releases that failed for other reasons.
 
 [Boto3](sdk.rs) and [Open WebUI](open_webui.rs) document the series, artifact selection and target
 assumptions alongside their tests.

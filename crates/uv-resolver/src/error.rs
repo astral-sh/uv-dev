@@ -30,8 +30,8 @@ use crate::fork_urls::ForkUrls;
 use crate::prerelease::PrereleaseSelection;
 use crate::pubgrub::{
     BoundedRequests, ConflictingPins, PubGrubHint, PubGrubPackage, PubGrubPackageInner,
-    PubGrubReportFormatter, Range, RootExclusions, SoleCandidateContext, report_derivation_tree,
-    requests_prerelease,
+    PubGrubReportFormatter, Range, ReleaseHistory, RootExclusions, SoleCandidateContext,
+    report_derivation_tree, requests_prerelease,
 };
 use crate::python_requirement::PythonRequirement;
 use crate::resolution::ConflictingDistributionError;
@@ -434,6 +434,7 @@ pub(crate) struct ConflictingBound {
 
 /// A wrapper around [`pubgrub::error::NoSolutionError`] that displays a resolution failure report.
 pub struct NoSolutionError {
+    history: Option<Box<ReleaseHistory>>,
     error: StackSafeErrorTree,
     conflicting_pins: Option<Box<ConflictingPins>>,
     conflicting_bound: Option<ConflictingBound>,
@@ -475,6 +476,7 @@ impl NoSolutionError {
         error: pubgrub::NoSolutionError<UvDependencyProvider>,
         conflicting_pins: Option<ConflictingPins>,
         conflicting_bound: Option<ConflictingBound>,
+        history: Option<ReleaseHistory>,
         index: InMemoryIndex,
         included_versions: FxHashMap<PackageName, BTreeSet<Version>>,
         available_versions: FxHashMap<PackageName, BTreeSet<Version>>,
@@ -498,6 +500,7 @@ impl NoSolutionError {
             error: StackSafeErrorTree::new(error),
             conflicting_pins: conflicting_pins.map(Box::new),
             conflicting_bound,
+            history: history.map(Box::new),
             index,
             included_versions,
             available_versions,
@@ -875,6 +878,10 @@ impl NoSolutionError {
                 debug!("Full resolver explanation\n{}", detail());
             }
             bound.summary.clone()
+        } else if let Some(history) = &self.history
+            && let Some(env) = self.env.marker_environment()
+        {
+            history.render(env)
         } else if let Some(summary) =
             formatter.explain_python_candidates(&self.error, &self.fork_urls)
         {
@@ -912,6 +919,7 @@ impl std::fmt::Debug for NoSolutionError {
             error,
             conflicting_pins,
             conflicting_bound,
+            history,
             index: _,
             included_versions,
             available_versions,
@@ -936,6 +944,7 @@ impl std::fmt::Debug for NoSolutionError {
             .field("error", error)
             .field("conflicting_pins", conflicting_pins)
             .field("conflicting_bound", conflicting_bound)
+            .field("history", history)
             .field("included_versions", included_versions)
             .field("available_versions", available_versions)
             .field("sole_candidates", sole_candidates)

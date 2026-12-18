@@ -5,3 +5,4 @@ mod fixture;
 mod open_webui;
 mod requests;
 mod sdk;
+mod wheel_history;
