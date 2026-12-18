@@ -29,7 +29,7 @@ use crate::fork_urls::ForkUrls;
 use crate::prerelease::PrereleaseSelection;
 use crate::pubgrub::{
     ConflictingPins, PubGrubHint, PubGrubPackage, PubGrubPackageInner, PubGrubReportFormatter,
-    Range, RootExclusions, report_derivation_tree,
+    Range, RootExclusions, SoleCandidateContext, report_derivation_tree,
 };
 use crate::python_requirement::PythonRequirement;
 use crate::resolution::ConflictingDistributionError;
@@ -441,6 +441,8 @@ pub struct NoSolutionError {
     /// These versions are filtered by [`EnvVars::UV_INTERNAL__TEST_AVAILABLE_VERSION_CUTOFF`] for
     /// deterministic output in tests.
     available_versions: FxHashMap<PackageName, BTreeSet<Version>>,
+    /// Sorted versions used in the fork. Includes installed versions absent from the index.
+    known_versions: FxHashMap<PackageName, Arc<[Version]>>,
     available_indexes: FxHashMap<PackageName, BTreeSet<IndexUrl>>,
     selector: CandidateSelector,
     python_requirement: PythonRequirement,
@@ -468,6 +470,7 @@ impl NoSolutionError {
         index: InMemoryIndex,
         included_versions: FxHashMap<PackageName, BTreeSet<Version>>,
         available_versions: FxHashMap<PackageName, BTreeSet<Version>>,
+        known_versions: FxHashMap<PackageName, Arc<[Version]>>,
         available_indexes: FxHashMap<PackageName, BTreeSet<IndexUrl>>,
         selector: CandidateSelector,
         python_requirement: PythonRequirement,
@@ -490,6 +493,7 @@ impl NoSolutionError {
             index,
             included_versions,
             available_versions,
+            known_versions,
             available_indexes,
             selector,
             python_requirement,
@@ -789,20 +793,6 @@ impl NoSolutionError {
 
     /// Compute the reduced derivation tree, formatted report string, and hints.
     fn compute_report_and_hints(&self) -> (String, IndexSet<PubGrubHint>) {
-        let formatter = PubGrubReportFormatter {
-            conflicting_pins: self.conflicting_pins.as_deref(),
-            included_versions: &self.included_versions,
-            available_versions: &self.available_versions,
-            python_requirement: &self.python_requirement,
-            workspace_members: &self.workspace_members,
-            // In workspaces, members declare their dependencies on separate edges.
-            root_exclusions: self
-                .workspace_members
-                .is_empty()
-                .then_some(&self.root_exclusions),
-            tags: self.tags.as_ref(),
-        };
-
         // Transform the error tree for reporting
         let mut tree = simplify_derivation_tree_markers(
             self.error.clone().into_inner(),
@@ -826,8 +816,16 @@ impl NoSolutionError {
         tree = collapse_unavailable_versions(tree);
         tree = collapse_redundant_depends_on_no_versions(tree);
 
+        let mut sole_candidates = SoleCandidateContext::new(
+            &self.known_versions,
+            &self.fork_urls,
+            &self.fork_indexes,
+            &self.options,
+            &self.index_locations,
+        );
         tree = simplify_derivation_tree_ranges(
             tree,
+            &mut sole_candidates,
             &self.included_versions,
             &self.selector,
             &self.env,
@@ -850,6 +848,21 @@ impl NoSolutionError {
         if should_display_tree {
             display_tree(&tree, "Resolver derivation tree after reduction");
         }
+
+        let formatter = PubGrubReportFormatter {
+            conflicting_pins: self.conflicting_pins.as_deref(),
+            // In workspaces, members declare their dependencies on separate edges.
+            root_exclusions: self
+                .workspace_members
+                .is_empty()
+                .then_some(&self.root_exclusions),
+            included_versions: &self.included_versions,
+            available_versions: &self.available_versions,
+            sole_candidates: Some(&sole_candidates),
+            python_requirement: &self.python_requirement,
+            workspace_members: &self.workspace_members,
+            tags: self.tags.as_ref(),
+        };
 
         // Compare the original request with the listing before reduction simplifies
         // ranges to the versions known to exist. Hints still use the reduced tree.
@@ -901,6 +914,7 @@ impl std::fmt::Debug for NoSolutionError {
             index: _,
             included_versions,
             available_versions,
+            known_versions,
             available_indexes,
             selector,
             python_requirement,
@@ -923,6 +937,7 @@ impl std::fmt::Debug for NoSolutionError {
             .field("root_exclusions", root_exclusions)
             .field("included_versions", included_versions)
             .field("available_versions", available_versions)
+            .field("known_versions", known_versions)
             .field("available_indexes", available_indexes)
             .field("selector", selector)
             .field("python_requirement", python_requirement)
@@ -1983,6 +1998,7 @@ impl std::fmt::Display for NoSolutionHeader {
 /// package.
 fn simplify_derivation_tree_ranges(
     tree: ErrorTree,
+    sole_candidates: &mut SoleCandidateContext<'_>,
     included_versions: &FxHashMap<PackageName, BTreeSet<Version>>,
     candidate_selector: &CandidateSelector,
     resolver_environment: &ResolverEnvironment,
@@ -2001,6 +2017,7 @@ fn simplify_derivation_tree_ranges(
                     ) {
                         *versions1 = simplified;
                     }
+                    sole_candidates.record_request(package1, package2, versions2);
                     if let Some(simplified) = simplify_range(
                         versions2,
                         package2,

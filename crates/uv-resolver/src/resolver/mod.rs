@@ -467,7 +467,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                     &state.pins,
                                     state.fork_urls,
                                     state.fork_indexes,
-                                    &state.known_versions.0,
+                                    state.known_versions.0,
                                     state.env,
                                     &visited,
                                 ));
@@ -2713,7 +2713,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         pins: &FilePins<'_>,
         fork_urls: ForkUrls,
         fork_indexes: ForkIndexes,
-        known_versions: &FxHashMap<PackageName, Arc<[Version]>>,
+        known_versions: FxHashMap<PackageName, Arc<[Version]>>,
         env: ResolverEnvironment,
         visited: &FxHashSet<PackageName>,
     ) -> ResolveError {
@@ -2721,7 +2721,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             Flexibility::Configurable => ConflictingPins::from_proof(
                 &err,
                 &self.requirements,
-                known_versions,
+                &known_versions,
                 pins,
                 &self.index,
             ),
@@ -2730,7 +2730,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         };
         let err = NoSolutionError::collapse_proxies(err);
         let (err, root_exclusions) = NoSolutionError::collapse_local_version_segments(err);
-        let err = NoSolutionError::narrow_widened_sets(err, known_versions);
+        let err = NoSolutionError::narrow_widened_sets(err, &known_versions);
 
         let mut unavailable_packages = FxHashMap::default();
         for package in derivation_tree_packages(&err) {
@@ -2862,6 +2862,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             self.index.clone(),
             included_versions,
             available_versions,
+            known_versions,
             available_indexes,
             self.selector.clone(),
             self.python_requirement.clone(),

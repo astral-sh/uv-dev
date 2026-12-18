@@ -4526,7 +4526,7 @@ fn install_no_binary_env() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Only a==1.0.0 is available, but it has no source distribution.
+      cause: You require a, but only a==1.0.0 is available, and it has no source distribution.
 
     hint: A source distribution is required for `a` because using pre-built wheels is disabled for all packages (i.e., with `--no-binary`)
     ");
@@ -4541,7 +4541,7 @@ fn install_no_binary_env() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Only a==1.0.0 is available, but it has no source distribution.
+      cause: You require a, but only a==1.0.0 is available, and it has no source distribution.
 
     hint: A source distribution is required for `a` because using pre-built wheels is disabled for `a` (i.e., with `--no-binary-package a`)
     ");
@@ -4563,7 +4563,7 @@ fn install_no_build_env() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Only a==1.0.0 is available, but it has no usable wheels.
+      cause: You require a, but only a==1.0.0 is available, and it has no usable wheels.
 
     hint: Wheels are required for `a` because building from source is disabled for all packages (i.e., with `--no-build`)
     ");
@@ -4578,7 +4578,7 @@ fn install_no_build_env() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Only a==1.0.0 is available, but it has no usable wheels.
+      cause: You require a, but only a==1.0.0 is available, and it has no usable wheels.
 
     hint: Wheels are required for `a` because building from source is disabled for `a` (i.e., with `--no-build-package a`)
     ");

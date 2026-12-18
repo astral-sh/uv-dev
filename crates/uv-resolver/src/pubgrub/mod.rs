@@ -5,7 +5,7 @@ pub(crate) use crate::pubgrub::priority::{PubGrubPriorities, PubGrubPriority, Pu
 pub(crate) use crate::pubgrub::range::Range;
 pub use crate::pubgrub::report::PubGrubHint;
 pub(crate) use crate::pubgrub::report::{
-    PubGrubReportFormatter, RootExclusions, report as report_derivation_tree,
+    PubGrubReportFormatter, RootExclusions, SoleCandidateContext, report as report_derivation_tree,
 };
 
 mod conflicting_pins;

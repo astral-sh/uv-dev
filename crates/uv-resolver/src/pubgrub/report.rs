@@ -39,6 +39,8 @@ use crate::{Flexibility, InMemoryIndex, Options, ResolverEnvironment, VersionsRe
 use uv_configuration::EffectiveExcludeNewerSource;
 
 mod python_candidates;
+mod sole_candidate;
+pub(crate) use sole_candidate::SoleCandidateContext;
 
 type ReportDerived = Derived<PubGrubPackage, Range<Version>, UnavailableReason>;
 
@@ -61,6 +63,8 @@ pub(crate) struct PubGrubReportFormatter<'a> {
 
     /// Original exclusions for quoting direct requirements in a proof.
     pub(crate) root_exclusions: Option<&'a RootExclusions>,
+    /// Context for abbreviating a rejection without losing a dependency or availability premise.
+    pub(crate) sole_candidates: Option<&'a SoleCandidateContext<'a>>,
 
     /// The compatible tags for the resolution.
     pub(crate) tags: Option<&'a Tags>,
@@ -213,15 +217,15 @@ impl IterativeReporter {
                                     external,
                                     &current.terms,
                                 ));
-                            } else if let Some(sentence) =
-                                formatter.explain_sole_candidate(derived, external)
-                            {
-                                self.lines.push(sentence);
-                                if !ptr::eq(current, root)
-                                    || !formatter.concludes_anonymous_request(current, external)
-                                {
+                            } else if let Some(candidate) = formatter.explain_sole_candidate(
+                                derived,
+                                external,
+                                ptr::eq(current, root).then_some(current),
+                            ) {
+                                self.lines.push(candidate.message);
+                                if let Some(next) = candidate.next_step {
                                     self.lines.push(
-                                        formatter.and_explain_external(external, &current.terms),
+                                        formatter.and_explain_external(&next, &current.terms),
                                     );
                                 }
                             } else {
@@ -234,16 +238,26 @@ impl IterativeReporter {
                                         DerivationTree::External(prior_external),
                                         DerivationTree::Derived(prior_derived),
                                     ) => {
+                                        let candidate = formatter.explain_sole_candidate(
+                                            prior_derived,
+                                            prior_external,
+                                            None,
+                                        );
+                                        let premise = candidate
+                                            .as_ref()
+                                            .and_then(|candidate| candidate.next_step.as_ref())
+                                            .unwrap_or(prior_external);
                                         tasks.push(Task::Emit(
                                             formatter.and_explain_prior_and_external(
-                                                prior_external,
+                                                premise,
                                                 external,
                                                 &current.terms,
                                             ),
                                         ));
-                                        let task = formatter
-                                            .explain_sole_candidate(prior_derived, prior_external)
-                                            .map_or(Task::Build(prior_derived), Task::Emit);
+                                        let task = candidate
+                                            .map_or(Task::Build(prior_derived), |candidate| {
+                                                Task::Emit(candidate.message)
+                                            });
                                         tasks.push(task);
                                     }
                                     _ => {
@@ -793,99 +807,6 @@ impl PubGrubReportFormatter<'_> {
         PackageRange::availability(package, range, Some(self))
     }
 
-    /// An anonymous root adds no further context once its request has been explained.
-    fn concludes_anonymous_request(
-        &self,
-        conclusion: &ReportDerived,
-        request: &External<PubGrubPackage, Range<Version>, UnavailableReason>,
-    ) -> bool {
-        let External::FromDependencyOf(root, _, _, _) = request else {
-            return false;
-        };
-        matches!(&**root, PubGrubPackageInner::Root(None))
-            && self.workspace_members.is_empty()
-            && conclusion.shared_id.is_none()
-            && conclusion.terms.len() == 1
-            && matches!(conclusion.terms.get(root), Some(Term::Positive(_)))
-    }
-
-    /// Explain why the only version satisfying the next dependency cannot be used.
-    fn explain_sole_candidate(
-        &self,
-        cause: &ReportDerived,
-        next: &External<PubGrubPackage, Range<Version>, UnavailableReason>,
-    ) -> Option<String> {
-        let External::FromDependencyOf(_, _, dependency, requested) = next else {
-            return None;
-        };
-        // A shared step needs a numbered explanation that supports all of its consumers.
-        if cause.shared_id.is_some() || requested.is_singleton_constraint() {
-            return None;
-        }
-        let ((DerivationTree::External(External::NoVersions(package, missing)), rejection)
-        | (rejection, DerivationTree::External(External::NoVersions(package, missing)))) =
-            (cause.cause1.as_ref(), cause.cause2.as_ref())
-        else {
-            return None;
-        };
-        let DerivationTree::External(External::Custom(
-            other,
-            rejected,
-            UnavailableReason::Version(reason),
-        )) = rejection
-        else {
-            return None;
-        };
-        let version = rejected.as_singleton()?;
-        // The availability and rejection must together rule out the whole request, even if
-        // the consumer asks for a broader range than the intermediate proof step.
-        if dependency != package || other != package || requested.difference(missing) != *rejected {
-            return None;
-        }
-        let PubGrubPackageInner::Package { name, .. } = &**package else {
-            return None;
-        };
-        if self.workspace_members.contains(name) {
-            return None;
-        }
-        let bounds = requested.iter().exactly_one().ok()?;
-
-        // A direct URL can establish uniqueness without a registry listing. When we have a
-        // listing, check that the cutoff neither excluded this release nor hid alternatives.
-        if let Some(available) = self.available_versions.get(name)
-            && (!self.included_versions.get(name)?.contains(version)
-                || !available
-                    .range::<Version, _>(bounds)
-                    .eq(iter::once(version)))
-        {
-            return None;
-        }
-        if matches!(
-            reason,
-            UnavailableVersion::IncompatibleDist(
-                IncompatibleDist::Wheel(IncompatibleWheel::ExcludeNewer(_))
-                    | IncompatibleDist::Source(IncompatibleSource::ExcludeNewer(_))
-            )
-        ) {
-            return None;
-        }
-        let reason = self.format_version_reason(reason, false);
-        if *requested == Range::full() {
-            return Some(format!(
-                "Only {package}=={version} is available, but it {reason}."
-            ));
-        }
-        // Reduction can produce bounds that are not equivalent to their PEP 440 spelling.
-        // For example, the open interval below 1 includes 1rc1, but `<1` excludes it.
-        if Range::from(requested.to_string().parse::<VersionSpecifiers>().ok()?) != *requested {
-            return None;
-        }
-        let requirement = self.dependency_range(package, requested);
-        Some(format!(
-            "For {requirement}, only version {version} is available, but it {reason}."
-        ))
-    }
-
     fn format_version_reason(&self, reason: &UnavailableVersion, plural: bool) -> String {
         let mut message = if plural {
             reason.plural_message()
@@ -1259,20 +1180,16 @@ impl PubGrubReportFormatter<'_> {
         let mut trees = vec![derivation_tree];
         while let Some(derivation_tree) = trees.pop() {
             match derivation_tree {
-                DerivationTree::External(External::Custom(package, versions, reason)) => {
-                    if matches!(
-                        reason,
-                        UnavailableReason::Version(UnavailableVersion::IncompatibleDist(
-                            IncompatibleDist::Wheel(IncompatibleWheel::ExcludeNewer(_))
-                                | IncompatibleDist::Source(IncompatibleSource::ExcludeNewer(_))
-                        ))
-                    ) {
-                        if let Some(name) = package.name() {
-                            exclude_newer_ranges
-                                .entry(name.clone())
-                                .and_modify(|set| *set = set.union(versions))
-                                .or_insert_with(|| versions.clone());
-                        }
+                DerivationTree::External(External::Custom(
+                    package,
+                    versions,
+                    UnavailableReason::Version(reason),
+                )) if reason.is_exclude_newer() => {
+                    if let Some(name) = package.name() {
+                        exclude_newer_ranges
+                            .entry(name.clone())
+                            .and_modify(|set| *set = set.union(versions))
+                            .or_insert_with(|| versions.clone());
                     }
                 }
                 DerivationTree::External(_) => {}
@@ -3248,6 +3165,7 @@ mod tests {
                 workspace_members: &self.workspace_members,
                 tags: None,
                 root_exclusions: None,
+                sole_candidates: None,
             }
         }
     }

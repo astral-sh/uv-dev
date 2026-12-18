@@ -4057,7 +4057,8 @@ fn compile_yanked_version_indirect() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: For attrs>20.3.0,<21.2.0, only version 21.1.0 is available, but it was yanked (reason: Installable but not importable on Python 3.4).
+      cause: You require attrs>20.3.0,<21.2.0, but the only available match, attrs==21.1.0, was yanked (reason: Installable but not importable on Python 3.4).
+             The nearest versions uv found below and above that range are 20.3.0 and 21.2.0.
     "
     );
 
@@ -4091,6 +4092,36 @@ fn yanked_release_before_cutoff() -> Result<()> {
              And because you require a, we can conclude that your requirements are unsatisfiable.
 
     hint: `a` was filtered by `exclude-newer` to only include packages uploaded before 2024-02-02T00:00:00Z. The latest version satisfying the requirement is v2.0, published at 2024-02-03T00:00:00Z. Consider using `exclude-newer-package` to override the cutoff for this package.
+    ");
+
+    Ok(())
+}
+
+/// On this index, `b<3` selects the same releases as `b>=2,<3`. Show the range that
+/// `a` declares and the next release its upper bound rules out.
+#[test]
+fn yanked_only_match_for_transitive_requirement() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.a.versions."1.0"]
+        requires = ["b>=2,<3"]
+
+        [packages.b.versions."2.0"]
+        yanked = true
+
+        [packages.b.versions."4.0"]
+    "#})?;
+    context.temp_dir.child("requirements.in").write_str("a")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url").arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: For b>=2,<3, only version 2.0 is available, but it was yanked.
+             The only other version uv found, 4.0, is outside that range.
+             And because all versions of a depend on b>=2,<3 and you require a, we can conclude that your requirements are unsatisfiable.
     ");
 
     Ok(())
