@@ -6,13 +6,17 @@ Issue astral-sh/uv#24061
 
 The reporter ran `uv tool upgrade --all` on Windows x86-64 with uv 0.14.0 (`5fa93ac02`) on December 18, 2026 at 02:59 UTC. It exited successfully with `Nothing to upgrade` and no exact-pin hint. A subsequent `uv tool list` still showed Ruff 0.17.7 and ty 1.4.0. The reporter expected Ruff 0.17.8 and ty 1.5.0 and observed that an isolated unpinned Ruff installation upgraded on Linux with the same uv version. PyPI lists non-yanked `win_amd64` wheels for both newer versions, uploaded before the reported run.
 
+## Windows index findings
+
+The reporter’s verbose output shows uv reading the Windows user configuration and revalidating its cached response for ty on the Aliyun PyPI mirror. The mirror returned a not-modified response, and uv resolved the same versions already installed, Ruff 0.17.7 and ty 1.4.0. The reporter also found that the Aliyun Ruff index had a December 11 `Last-Modified` header, before the December 17 release. With uv 0.14.0, the reporter resolved Ruff 0.17.8 and ty 1.5.0 against the Tsinghua and BFSU mirrors. A full tool upgrade after switching mirrors remains unverified.
+
 ## Classification
 
-Bug report about a silent no-op during an existing tool-upgrade workflow. The saved tool requirements, release cutoffs, effective index settings, preview flags, and Python interpreters on the affected machine are unknown. Those details determine which releases are eligible. A saved cutoff explains the exact output in the controlled experiment. Whether such a cutoff was in use on the affected machine remains open.
+Initial triage classified the silent no-op as a bug report while release eligibility on the affected machine was unknown. The reporter’s comparison points to stale package listings on the configured Aliyun mirror, and the available evidence leaves no confirmed uv defect. The controlled cutoff experiment documents another way to get the same message.
 
 ## Reproduction
 
-**Outcome `needs_more_information`.** Both unpinned tools upgraded on Linux and with the reported Windows binary under Wine. A saved cutoff produced the same symptom on both test platforms. Native Windows and the affected receipts and configuration remain unverified.
+**Original controlled reproduction outcome `needs_more_information`.** Both unpinned tools upgraded on Linux and with the reported Windows binary under Wine. A saved cutoff produced the same symptom on both test platforms. The controlled runs used staged indexes, and the reporter’s native Windows follow-up supplies the mirror evidence above.
 
 Used isolated tool, bin, and cache directories with `UV_NO_CONFIG=1`. The staged fixture used the published wheels with their PyPI upload timestamps. Linux runs used a loopback HTTP index. Windows-binary runs used an on-disk simple index under Wine 9.0 on the Linux host. Each index initially exposed only Ruff 0.17.7 and ty 1.4.0, then exposed Ruff 0.17.8 and ty 1.5.0 at the same index URL after installation. The original requirements were unpinned, as confirmed by `uv tool list --show-version-specifiers` and the fixture receipts.
 
@@ -30,8 +34,6 @@ uv tool list
 - With uv 0.14.0 on Linux and Windows under Wine, adding `--exclude-newer 2026-12-17T09:00:00Z` to both install commands saved a cutoff before both new wheels were uploaded. After staging them, the bare `uv tool upgrade --all` exited 0, printed `Nothing to upgrade` without a pin hint, and left both older versions installed. On both platforms, `uv tool upgrade --all --exclude-newer false` upgraded both tools.
 
 The relevant integration tests are in `crates/uv/tests/tool/tool_upgrade.rs`. `tool_upgrade_all` installs unpinned Babel and python-dotenv from an older index, adds an invalid tool directory, then checks that `--all` using the newer index warns about that directory and upgrades both valid tools. `tool_upgrade_all_tool_install_locks` installs unpinned Babel with `tool-install-locks` enabled and asserts that `--all` upgrades it from the newer index with preview still enabled. `tool_upgrade_recomputes_relative_exclude_newer` installs Black with a three-week cooldown, advances the test clock, and checks both the upgrade and the recomputed cutoff in the receipt. `tool_upgrade_settings` verifies that a saved `lowest-direct` mode yields a successful no-op for a named tool and that `--resolution=highest` permits the upgrade.
-
-Request credential-free output from `uv tool upgrade --all -v` and `uv tool list --show-version-specifiers --show-python` on the affected Windows machine. Also request the original install commands or relevant receipt fields for Ruff and ty, the effective index or mirror, any `exclude-newer` and `exclude-newer-package` values, constraints or resolution mode, and preview settings. The debug output can show whether uv considered each tool and whether each upgrade resolved to a no-op.
 
 ## Related
 
