@@ -822,8 +822,8 @@ fn minimum_libc_direct_url() -> Result<()> {
     ----- stderr -----
     warning: Setting `minimum-libc-version` is experimental and may change without warning. Pass `--preview-features minimum-libc-version` to disable this warning.
     error: No solution found when resolving dependencies
-      cause: Because only demo==2.0.0 is available and demo==2.0.0 has no `platform_machine == 'x86_64' and sys_platform == 'linux'`-compatible wheels, we can conclude that all versions of demo cannot be used.
-             And because your project depends on demo, we can conclude that your project's requirements are unsatisfiable.
+      cause: Your project requires demo, but the selected demo==2.0.0 wheel does not support glibc 2.31 in the required environment (`platform_machine == 'x86_64' and sys_platform == 'linux'`).
+             The wheel is at `http://[LOCALHOST]/demo-2.0.0-cp312-cp312-manylinux_2_34_x86_64.whl`.
     ");
     assert!(!context.temp_dir.child("uv.lock").exists());
 
@@ -865,8 +865,52 @@ fn minimum_libc_direct_url() -> Result<()> {
     ----- stderr -----
     warning: Setting `minimum-libc-version` is experimental and may change without warning. Pass `--preview-features minimum-libc-version` to disable this warning.
     error: No solution found when resolving dependencies
-      cause: Because only demo==2.0.0 is available and demo==2.0.0 has no `platform_machine == 'x86_64' and sys_platform == 'linux'`-compatible wheels, we can conclude that all versions of demo cannot be used.
-             And because your project depends on demo, we can conclude that your project's requirements are unsatisfiable.
+      cause: Your project requires demo, but the selected demo==2.0.0 wheel does not support musl 1.2 in the required environment (`platform_machine == 'x86_64' and sys_platform == 'linux'`).
+             The wheel is at `http://[LOCALHOST]/demo-2.0.0-cp312-cp312-manylinux_2_34_x86_64.whl`.
+    ");
+
+    // With both baselines configured, the wheel covers glibc but still leaves musl unsupported.
+    pyproject_toml.write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["{dependency}"]
+
+        [tool.uv]
+        no-index = true
+        required-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+        minimum-libc-version = {{ glibc = "2.34", musl = "1.2" }}
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    warning: Setting `minimum-libc-version` is experimental and may change without warning. Pass `--preview-features minimum-libc-version` to disable this warning.
+    error: No solution found when resolving dependencies
+      cause: Your project requires demo, but the selected demo==2.0.0 wheel does not support both glibc 2.34 and musl 1.2 on the same architecture in the required environment (`platform_machine == 'x86_64' and sys_platform == 'linux'`).
+             The wheel is at `http://[LOCALHOST]/demo-2.0.0-cp312-cp312-manylinux_2_34_x86_64.whl`.
+    ");
+
+    // Even without the libc requirement, this x86-64 wheel cannot cover aarch64.
+    pyproject_toml.write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["{dependency}"]
+
+        [tool.uv]
+        no-index = true
+        required-environments = ["sys_platform == 'linux' and platform_machine == 'aarch64'"]
+        minimum-libc-version = {{ musl = "1.2" }}
+    "#})?;
+    uv_snapshot!(context.filters(), context.lock(), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    warning: Setting `minimum-libc-version` is experimental and may change without warning. Pass `--preview-features minimum-libc-version` to disable this warning.
+    error: No solution found when resolving dependencies
+      cause: Your project requires demo, but the selected demo==2.0.0 wheel does not support the required environment (`platform_machine == 'aarch64' and sys_platform == 'linux'`).
+             The wheel is at `http://[LOCALHOST]/demo-2.0.0-cp312-cp312-manylinux_2_34_x86_64.whl`.
     ");
     Ok(())
 }

@@ -84,8 +84,8 @@ fn install_local_variant_wheel() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because only ok==1.0.0 is available and ok==1.0.0 has only unsupported wheel variants, we can conclude that all versions of ok cannot be used.
-             And because you require ok, we can conclude that your requirements are unsatisfiable.
+      cause: You require ok, but the selected ok==1.0.0 wheel has a variant that this resolution does not support.
+             The wheel is at `ok-1.0.0-py3-none-any-gpu.whl`.
     ");
     Ok(())
 }
@@ -150,8 +150,33 @@ fn refresh_incompatible_variant_wheel() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because only ok==1.0.0 is available and ok==1.0.0 has no wheels with a matching platform tag (e.g., `manylinux_2_28_x86_64`), we can conclude that all versions of ok cannot be used.
-             And because you require ok, we can conclude that your requirements are unsatisfiable.
+      cause: You require ok, but the selected ok==1.0.0 wheel does not have a matching platform tag (e.g., `manylinux_2_28_x86_64`).
+             The wheel is at `ok-1.0.0-py3-none-win_amd64-null.whl`.
+    ");
+    Ok(())
+}
+
+/// CPython 3.12 accepts both tags individually, but pairs `py3` only with `none`.
+#[test]
+fn direct_variant_wheel_with_incompatible_python_abi_pair() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let variant = null_variant().to_string();
+    let (filename, wheel) = WheelBuilder::new(&"ok".parse()?, &"1.0.0".parse()?)
+        .tag("py3-cp312-manylinux_2_17_x86_64")
+        .variant(&"null".parse()?, &variant)
+        .build();
+    let wheel_path = context.temp_dir.child(filename);
+    wheel_path.write_binary(&wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--preview-features").arg("wheel-variants")
+        .arg("--python-platform").arg("x86_64-manylinux_2_28")
+        .arg(wheel_path.path()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: You require ok, but the selected ok==1.0.0 wheel does not have a compatible combination of Python and ABI tags (e.g., `cp312-cp312`).
+             The wheel is at `ok-1.0.0-py3-cp312-manylinux_2_17_x86_64-null.whl`.
     ");
     Ok(())
 }
@@ -178,8 +203,8 @@ fn install_direct_url_variant_wheel() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because only ok==1.0.0 is available and ok==1.0.0 has only unsupported wheel variants, we can conclude that all versions of ok cannot be used.
-             And because you require ok, we can conclude that your requirements are unsatisfiable.
+      cause: You require ok, but the selected ok==1.0.0 wheel has a variant that this resolution does not support.
+             The wheel is at `http://[LOCALHOST]/ok-1.0.0-py3-none-any-gpu.whl`.
     ");
 
     // A dependency metadata override still needs the cached wheel's variant requirements.
@@ -202,8 +227,8 @@ fn install_direct_url_variant_wheel() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because only ok==1.0.0 is available and ok==1.0.0 has only unsupported wheel variants, we can conclude that all versions of ok cannot be used.
-             And because you require ok, we can conclude that your requirements are unsatisfiable.
+      cause: You require ok, but the selected ok==1.0.0 wheel has a variant that this resolution does not support.
+             The wheel is at `http://[LOCALHOST]/ok-1.0.0-py3-none-any-gpu.whl`.
     ");
 
     uv_snapshot!(context.filters(), context.pip_install()
@@ -249,8 +274,8 @@ fn direct_url_wheel_with_invalid_variant_metadata() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because only ok==1.0.0 is available and ok==1.0.0 has invalid metadata, we can conclude that all versions of ok cannot be used.
-             And because you require ok, we can conclude that your requirements are unsatisfiable.
+      cause: You require ok, but the selected ok==1.0.0 wheel has invalid metadata.
+             The wheel is at `http://[LOCALHOST]/ok-1.0.0-py3-none-any-null.whl`.
 
     hint: Metadata for `ok` (v1.0.0) could not be parsed:
       Failed to parse variant metadata `variant.json`: EOF while parsing an object at line 1 column 1
@@ -313,8 +338,8 @@ fn install_git_path_variant_wheel() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because only ok==1.0.0 is available and ok==1.0.0 has only unsupported wheel variants, we can conclude that all versions of ok cannot be used.
-             And because you require ok, we can conclude that your requirements are unsatisfiable.
+      cause: You require ok, but the selected ok==1.0.0 wheel has a variant that this resolution does not support.
+             The wheel is at `git+file://…#path=ok-1.0.0-py3-none-any-gpu.whl`.
     ");
 
     uv_snapshot!(context.filters(), context.pip_install()
@@ -342,8 +367,8 @@ fn install_git_path_variant_wheel() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because only ok==1.0.0 is available and ok==1.0.0 has only unsupported wheel variants, we can conclude that all versions of ok cannot be used.
-             And because you require ok, we can conclude that your requirements are unsatisfiable.
+      cause: You require ok, but the selected ok==1.0.0 wheel has a variant that this resolution does not support.
+             The wheel is at `git+file://…#path=ok-1.0.0-py3-none-any-gpu.whl`.
     ");
     Ok(())
 }
@@ -611,8 +636,8 @@ fn empty_variants_target_rejects_local_gpu_wheel() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because only ok==1.0.0 is available and ok==1.0.0 has only unsupported wheel variants, we can conclude that all versions of ok cannot be used.
-             And because you require ok, we can conclude that your requirements are unsatisfiable.
+      cause: You require ok, but the selected ok==1.0.0 wheel has a variant that this resolution does not support.
+             The wheel is at `ok-1.0.0-py3-none-any-gpu.whl`.
     ");
     Ok(())
 }

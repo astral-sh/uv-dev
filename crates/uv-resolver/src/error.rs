@@ -783,7 +783,12 @@ impl NoSolutionError {
 
     /// Compute the reduced derivation tree, formatted report string, and hints.
     fn compute_report_and_hints(&self) -> (String, IndexSet<PubGrubHint>) {
+        let fork_requirement = self.env.narrow_python_requirement(&self.python_requirement);
         let formatter = PubGrubReportFormatter {
+            fork_python_target: fork_requirement
+                .as_ref()
+                .unwrap_or(&self.python_requirement)
+                .target(),
             included_versions: &self.included_versions,
             available_versions: &self.available_versions,
             sole_candidates: &self.sole_candidates,

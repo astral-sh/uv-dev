@@ -1317,10 +1317,17 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                     {
                         // ...but the wheel doesn't support it in this fork, it's incompatible.
                         if !env.included_by_marker(wheel_marker.and(environment_marker)) {
+                            let required_libc = self.options.minimum_libc_version.filter(|_| {
+                                let coverage = implied_markers(filename, None);
+                                env.included_by_marker(coverage.and(environment_marker))
+                            });
                             return Ok(Some(ResolverVersion::Unavailable(
                                 version.clone(),
                                 UnavailableVersion::IncompatibleDist(IncompatibleDist::Wheel(
-                                    IncompatibleWheel::MissingPlatform(environment_marker),
+                                    IncompatibleWheel::MissingPlatform {
+                                        marker: environment_marker,
+                                        required_libc,
+                                    },
                                 )),
                             )));
                         }
@@ -1735,7 +1742,10 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                         return Ok(Some(ResolverVersion::Unavailable(
                             candidate.version().clone(),
                             UnavailableVersion::IncompatibleDist(IncompatibleDist::Wheel(
-                                IncompatibleWheel::MissingPlatform(marker),
+                                IncompatibleWheel::MissingPlatform {
+                                    marker,
+                                    required_libc: None,
+                                },
                             )),
                         )));
                     };

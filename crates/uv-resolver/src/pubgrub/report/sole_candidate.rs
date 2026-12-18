@@ -3,9 +3,10 @@ use std::fmt::Display;
 use pubgrub::{DerivationTree, External, Term, VersionSet};
 use rustc_hash::FxHashSet;
 
+use uv_configuration::PrereleaseMode;
 use uv_distribution_types::IndexMetadata;
 use uv_normalize::PackageName;
-use uv_pep440::Version;
+use uv_pep440::{Version, VersionSpecifiers};
 
 use super::{PubGrubReportFormatter, ReportDerived};
 use crate::Flexibility;
@@ -61,16 +62,51 @@ impl PubGrubReportFormatter<'_> {
         if reason.is_exclude_newer() || self.workspace_members.contains(name) {
             return None;
         }
-        let PackageSource::Registry(index) =
-            PackageSource::from_fork(package, self.fork_urls, self.fork_indexes)
-        else {
-            return None;
-        };
+        let unbounded =
+            *required == Range::full() && !self.sole_candidates.bounded_dependencies.contains(name);
+        let concludes_requirement = is_root
+            && step.shared_id.is_none()
+            && step.terms.len() == 1
+            && matches!(step.terms.get(parent), Some(Term::Positive(_)));
+        let root_dependency = concludes_requirement
+            && matches!(&**parent, PubGrubPackageInner::Root(None))
+            && self.workspace_members.is_empty();
 
-        if *required != Range::full()
-            || self.sole_candidates.bounded_dependencies.contains(name)
-            || !self.sole_candidates.single_registry_listings.contains(name)
-        {
+        let index = match PackageSource::from_fork(package, self.fork_urls, self.fork_indexes) {
+            PackageSource::Registry(index) => index,
+            PackageSource::Url(url) => {
+                // Leave extra and marker proxies in the full proof so it can name them.
+                if !matches!(&**package, PubGrubPackageInner::Package { .. })
+                    || (!unbounded && !self.can_quote_wheel_request(name, required, version))
+                {
+                    return None;
+                }
+                let (location, reason) = self.direct_wheel_rejection(url, reason)?;
+                let request = self.dependency_range(package, required);
+                let premise = if root_dependency {
+                    Some(self.required_by_root(request))
+                } else if concludes_requirement
+                    && self.is_single_project_workspace_member(parent)
+                    && parent.marker().is_true()
+                {
+                    Some(format!("Your project requires {request}"))
+                } else {
+                    None
+                };
+                let (lead, includes_dependency) = match premise {
+                    Some(premise) => (format!("{premise}, but the"), true),
+                    None => ("The".to_string(), false),
+                };
+                let message = format!(
+                    "{lead} selected {name}=={version} wheel {reason}.\nThe wheel is at `{location}`."
+                );
+                return Some(CandidateExplanation {
+                    message,
+                    includes_dependency,
+                });
+            }
+        };
+        if !unbounded || !self.sole_candidates.single_registry_listings.contains(name) {
             return None;
         }
         // Only name a release that survives the resolution cutoff.
@@ -80,13 +116,7 @@ impl PubGrubReportFormatter<'_> {
         let source = self.registry_scope(index);
 
         let reason = self.format_version_reason(reason, false);
-        let includes_dependency = matches!(&**parent, PubGrubPackageInner::Root(None))
-            && self.workspace_members.is_empty()
-            && is_root
-            && step.shared_id.is_none()
-            && step.terms.len() == 1
-            && matches!(step.terms.get(parent), Some(Term::Positive(_)));
-        let message = if includes_dependency {
+        let message = if root_dependency {
             let premise = self.required_by_root(package);
             format!(
                 "{premise}, but only {package}=={version} is available{source}, and it {reason}."
@@ -96,8 +126,30 @@ impl PubGrubReportFormatter<'_> {
         };
         Some(CandidateExplanation {
             message,
-            includes_dependency,
+            includes_dependency: root_dependency,
         })
+    }
+
+    /// A listing can trim the endpoints, and explicit pre-release eligibility depends on
+    /// the spelling. Without a listing, check the printed specifier against both
+    /// the projected proof bounds and the wheel. For example, `<=1` admits `1+cpu`.
+    fn can_quote_wheel_request(
+        &self,
+        name: &PackageName,
+        required: &Range<Version>,
+        version: &Version,
+    ) -> bool {
+        !self.included_versions.contains_key(name)
+            && !required.is_singleton_constraint()
+            && self.options.prerelease.mode(name) != PrereleaseMode::Explicit
+            && required
+                .to_string()
+                .parse::<VersionSpecifiers>()
+                .is_ok_and(|specifiers| {
+                    let printed = Range::from(specifiers);
+                    printed.contains(version)
+                        && printed.without_local_version_sentinels() == *required
+                })
     }
 
     fn required_by_root(&self, request: impl Display) -> String {

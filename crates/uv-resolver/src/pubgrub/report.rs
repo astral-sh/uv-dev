@@ -23,6 +23,7 @@ use uv_normalize::PackageName;
 use uv_pep440::{Version, VersionSpecifier, VersionSpecifiers};
 use uv_pep508::{MarkerEnvironment, MarkerExpression, MarkerTree, MarkerValueVersion};
 use uv_platform_tags::{AbiTag, IncompatibleTag, LanguageTag, PlatformTag, Tags};
+use uv_pypi_types::VerbatimParsedUrl;
 
 use crate::candidate_selector::CandidateSelector;
 use crate::error::{ErrorTree, PrefixMatch};
@@ -33,12 +34,13 @@ use crate::prioritized_distribution::{IncompatibleDist, IncompatibleSource, Inco
 use crate::pubgrub::{PubGrubPackage, PubGrubPackageInner, PubGrubPython, Range};
 use crate::python_requirement::{PythonRequirement, PythonRequirementSource};
 use crate::resolver::{
-    MetadataUnavailable, UnavailablePackage, UnavailableReason, UnavailableVersion,
+    MetadataUnavailable, PackageSource, UnavailablePackage, UnavailableReason, UnavailableVersion,
 };
 use crate::{Flexibility, InMemoryIndex, Options, ResolverEnvironment, VersionsResponse};
 use uv_configuration::EffectiveExcludeNewerSource;
 
 mod sole_candidate;
+mod wheel_source;
 pub(crate) use sole_candidate::SoleCandidateContext;
 
 type ReportDerived = Derived<PubGrubPackage, Range<Version>, UnavailableReason>;
@@ -53,6 +55,8 @@ pub(crate) struct PubGrubReportFormatter<'a> {
 
     /// The Python requirement for the resolution.
     pub(crate) python_requirement: &'a PythonRequirement,
+    /// The Python range used to check wheel tags in the failing split.
+    pub(crate) fork_python_target: &'a RequiresPython,
 
     /// The members of the workspace.
     pub(crate) workspace_members: &'a BTreeSet<PackageName>,
@@ -355,6 +359,19 @@ impl ReportFormatter<PubGrubPackage, Range<Version>, UnavailableReason>
                             format!("{}{}", package, padded(" ", &message, ""))
                         }
                         UnavailableReason::Version(reason) => {
+                            if let Some(version) = set.as_singleton()
+                                && let PackageSource::Url(url) = PackageSource::from_fork(
+                                    package,
+                                    self.fork_urls,
+                                    self.fork_indexes,
+                                )
+                                && let Some((location, reason)) =
+                                    self.direct_wheel_rejection(url, reason)
+                            {
+                                return format!(
+                                    "the wheel at `{location}` selected for {package}=={version} {reason}"
+                                );
+                            }
                             let range = self.compatible_range(package, set);
                             format!(
                                 "{range} {}",
@@ -699,6 +716,16 @@ impl PubGrubReportFormatter<'_> {
         range: &'a Range<Version>,
     ) -> PackageRange<'a> {
         PackageRange::availability(package, range, Some(self))
+    }
+
+    fn direct_wheel_rejection(
+        &self,
+        url: &VerbatimParsedUrl,
+        reason: &UnavailableVersion,
+    ) -> Option<(String, String)> {
+        let location = wheel_source::wheel_source(url)?;
+        let reason = reason.direct_wheel_message(self.tags, self.fork_python_target)?;
+        Some((location, reason))
     }
 
     fn format_version_reason(&self, reason: &UnavailableVersion, plural: bool) -> String {
@@ -3065,6 +3092,7 @@ mod tests {
             PubGrubReportFormatter {
                 included_versions: &self.included_versions,
                 available_versions: &self.available_versions,
+                fork_python_target: self.python_requirement.target(),
                 python_requirement: &self.python_requirement,
                 workspace_members: &self.workspace_members,
                 tags: None,

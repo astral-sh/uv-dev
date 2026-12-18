@@ -1,3 +1,5 @@
+use std::fmt::{Display, Formatter};
+
 use serde::{Deserialize, Serialize};
 
 use uv_platform_tags::{LibcVersion, PlatformTag};
@@ -56,5 +58,19 @@ impl MinimumLibcVersion {
             self.glibc.is_none_or(|version| glibc <= version),
             self.musl.is_none(),
         ]
+    }
+}
+
+impl Display for MinimumLibcVersion {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match (self.glibc, self.musl) {
+            (Some(glibc), Some(musl)) => write!(
+                f,
+                "both glibc {glibc} and musl {musl} on the same architecture"
+            ),
+            (Some(glibc), None) => write!(f, "glibc {glibc}"),
+            (None, Some(musl)) => write!(f, "musl {musl}"),
+            (None, None) => f.write_str("no libc baseline"),
+        }
     }
 }

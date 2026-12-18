@@ -8691,6 +8691,41 @@ fn compile_constraints_incompatible_url() -> Result<()> {
     Ok(())
 }
 
+/// Both wheels satisfy the parent's version range. The constraint selects the CPython 3.11
+/// wheel even though the index also has a compatible CPython 3.12 wheel.
+#[test]
+fn compile_transitive_constraint_incompatible_wheel() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.parent.versions."1.0"]
+        requires = ["child>=2,<3"]
+
+        [packages.child.versions."2.0"]
+        sdist = false
+        wheel_tags = ["cp311-none-any", "cp312-none-any"]
+    "#})?;
+    let url = server.file_url("child-2.0-cp311-none-any.whl");
+    let requirements_in = context.temp_dir.child("requirements.in");
+    requirements_in.write_str("parent")?;
+    let constraints_txt = context.temp_dir.child("constraints.txt");
+    constraints_txt.write_str(&format!("child @ {url}"))?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--constraint").arg("constraints.txt")
+        .arg("--python-version").arg("3.12")
+        .arg("--index-url").arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: The selected child==2.0 wheel has no tags matching Python >=3.12.
+             The wheel is at `http://[LOCALHOST]/…/child-2.0-cp311-none-any.whl`.
+             And because all versions of parent depend on child>=2,<3 and you require parent, we can conclude that your requirements are unsatisfiable.
+    ");
+
+    Ok(())
+}
+
 /// Resolve a package from a `requirements.in` file, respecting the `--index-url` in a
 /// `requirements.in` file. The resolution should fail, since the package doesn't exist at the
 #[test]

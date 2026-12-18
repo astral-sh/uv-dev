@@ -6,7 +6,7 @@ use std::sync::Arc;
 use reqwest::StatusCode;
 
 use uv_distribution::Error as DistributionError;
-use uv_distribution_types::{Requirement, RequirementSource};
+use uv_distribution_types::{Requirement, RequirementSource, RequiresPython};
 use uv_metadata::Error as WheelMetadataError;
 use uv_normalize::{ExtraName, PackageName};
 use uv_pep440::{Version, VersionSpecifiers};
@@ -157,6 +157,29 @@ impl UnavailableVersion {
             Self::Offline => format!("needs {self}"),
             Self::RequiresPython(..) => format!("requires {self}"),
             Self::Network(..) => format!("could not be fetched from the network (`{self}`)"),
+        }
+    }
+
+    /// A rejection that describes the wheel file named in a direct requirement.
+    pub(crate) fn direct_wheel_message(
+        &self,
+        tags: Option<&Tags>,
+        fork_python_target: &RequiresPython,
+    ) -> Option<String> {
+        match self {
+            Self::IncompatibleDist(IncompatibleDist::Wheel(wheel)) => {
+                wheel.direct_message(tags, fork_python_target)
+            }
+            Self::InvalidMetadata | Self::InconsistentMetadata | Self::InvalidStructure => {
+                Some(self.singular_message())
+            }
+            Self::UnsatisfiableDependency(_)
+            | Self::Offline
+            | Self::RequiresPython(_)
+            | Self::Network(_)
+            | Self::IncompatibleDist(IncompatibleDist::Source(_) | IncompatibleDist::Unavailable) => {
+                None
+            }
         }
     }
 
