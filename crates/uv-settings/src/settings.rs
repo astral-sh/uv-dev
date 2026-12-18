@@ -873,6 +873,18 @@ impl ResolverInstallerOptions {
     }
 }
 
+impl crate::EnvironmentOptions {
+    pub fn require_build_hashes(&self, cli: Option<bool>) -> Option<bool> {
+        ResolverInstallerSchema::merge_require_build_hashes(cli, self.require_build_hashes)
+    }
+
+    /// Like other CLI package selections, these names extend file declarations.
+    /// The environment supplies a list only when the CLI omits one.
+    pub fn no_sources_package(&self, cli: Option<Vec<PackageName>>) -> Option<Vec<PackageName>> {
+        cli.or_else(|| self.no_sources_package.clone())
+    }
+}
+
 impl From<ResolverInstallerSchema> for ResolverInstallerOptions {
     fn from(value: ResolverInstallerSchema) -> Self {
         let ResolverInstallerSchema {

@@ -12,9 +12,7 @@ use uv_configuration::{
 use uv_distribution_types::{ConfigSettings, Index, PackageConfigSettings, Requirement};
 use uv_normalize::PackageName;
 use uv_python_types::SystemPythonRequest;
-use uv_settings::{
-    BuildPackageList, Combine, EnvFlag, IndexOptions, PipOptions, ResolverInstallerOptions,
-};
+use uv_settings::{BuildPackageList, EnvFlag, IndexOptions, PipOptions, ResolverInstallerOptions};
 use uv_static::{EnvVars, parse_boolish_environment_variable};
 use uv_warnings::owo_colors::OwoColorize;
 use uv_warnings::warn_user_once;
@@ -499,9 +497,8 @@ impl IndexArgs {
         let default_index = default_index
             .and_then(Maybe::into_option)
             .map(|index| index.resolve(configured_indexes))
-            .transpose()?
-            .map(|index| vec![index]);
-        let index = index
+            .transpose()?;
+        let mut index = index
             .map(|indexes| {
                 indexes
                     .into_iter()
@@ -512,8 +509,12 @@ impl IndexArgs {
             })
             .transpose()?;
 
+        if let Some(default_index) = default_index {
+            index.get_or_insert_default().insert(0, default_index);
+        }
+
         Ok(IndexOptions {
-            index: default_index.combine(index),
+            index,
             proxy_index: None,
             index_url: index_url.and_then(Maybe::into_option),
             extra_index_url: extra_index_url

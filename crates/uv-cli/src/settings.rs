@@ -47,10 +47,10 @@ use uv_redacted::SafeUrl;
 use uv_settings::{
     Combine, EnvFlag, EnvironmentOptions, FilesystemOptions, FrozenFlag, FrozenSource,
     IndexOptions, LockCheck, LockedFlag, LockedSource, MalwareCheckSettings, Options,
-    PipIndexOptions, PipOptions, PreviewFeaturesOption, PreviewOption, PublishOptions,
-    PythonInstallMirrors, PythonListKinds, ResolverInstallerOptions, ResolverInstallerSchema,
-    ResolverInstallerSettings, ResolverSettings, TlsCaStore, resolve_build_hash_checking,
-    resolve_prerelease,
+    PipIndexOptions, PipOptionLayer, PipOptions, PreviewFeaturesOption, PreviewOption,
+    PublishOptions, PythonInstallMirrors, PythonListKinds, ResolverInstallerOptions,
+    ResolverInstallerSchema, ResolverInstallerSettings, ResolverSettings, TlsCaStore,
+    resolve_build_hash_checking, resolve_prerelease,
 };
 use uv_static::{EnvVars, parse_boolish_environment_variable};
 use uv_torch::{AmdGpuArchitecture, TorchMode};
@@ -129,19 +129,19 @@ impl GlobalSettings {
                 environment
                     .concurrency
                     .downloads
-                    .combine(workspace.and_then(|workspace| workspace.globals.concurrent_downloads))
+                    .or(workspace.and_then(|workspace| workspace.globals.concurrent_downloads))
                     .map(NonZeroUsize::get)
                     .unwrap_or(Concurrency::DEFAULT_DOWNLOADS),
                 environment
                     .concurrency
                     .builds
-                    .combine(workspace.and_then(|workspace| workspace.globals.concurrent_builds))
+                    .or(workspace.and_then(|workspace| workspace.globals.concurrent_builds))
                     .map(NonZeroUsize::get)
                     .unwrap_or_else(Concurrency::threads),
                 environment
                     .concurrency
                     .installs
-                    .combine(workspace.and_then(|workspace| workspace.globals.concurrent_installs))
+                    .or(workspace.and_then(|workspace| workspace.globals.concurrent_installs))
                     .map(NonZeroUsize::get)
                     .unwrap_or_else(Concurrency::threads),
                 environment
@@ -160,8 +160,8 @@ impl GlobalSettings {
                 "python-downloads",
             )?
             .map(PythonDownloads::from)
-            .combine(env(env::UV_PYTHON_DOWNLOADS))
-            .combine(workspace.and_then(|workspace| workspace.globals.python_downloads))
+            .or(env(env::UV_PYTHON_DOWNLOADS))
+            .or(workspace.and_then(|workspace| workspace.globals.python_downloads))
             .unwrap_or_default(),
             // Disable the progress bar with `RUST_LOG` to avoid progress fragments interleaving
             // with log messages.
@@ -237,7 +237,7 @@ fn resolve_python_preference(
         PythonPreference::OnlySystem
     } else {
         args.python_preference
-            .combine(workspace.and_then(|workspace| workspace.globals.python_preference))
+            .or(workspace.and_then(|workspace| workspace.globals.python_preference))
             .unwrap_or_default()
     })
 }
@@ -473,8 +473,8 @@ impl CacheSettings {
             no_cache: args
                 .no_cache
                 .then_some(true)
-                .combine(environment.no_cache.value)
-                .combine(workspace.and_then(|workspace| workspace.globals.no_cache))
+                .or(environment.no_cache.value)
+                .or(workspace.and_then(|workspace| workspace.globals.no_cache))
                 .unwrap_or(false),
             cache_dir: args
                 .cache_dir
@@ -3441,6 +3441,7 @@ impl PipCompileSettings {
             .as_ref()
             .and_then(|configuration| configuration.minimum_libc_version);
 
+        let config = PipConfiguration::new(filesystem);
         Ok(Self {
             format,
             src_file,
@@ -3449,13 +3450,12 @@ impl PipCompileSettings {
                 build_constraints,
                 environment.build_constraints.clone(),
             ),
-            build_hash_checking: resolve_pip_build_hash_checking(
+            build_hash_checking: config.build_hash_checking(
                 flag(
                     require_build_hashes,
                     no_require_build_hashes,
                     "require-build-hashes",
                 )?,
-                filesystem.as_ref(),
                 &environment,
             ),
             overrides: requirement_files(overrides, environment.overrides.clone()),
@@ -3468,8 +3468,8 @@ impl PipCompileSettings {
             required_environments,
             minimum_libc_version,
             refresh: Refresh::try_from(refresh)?,
-            settings: PipSettings::combine(
-                PipOptions {
+            settings: {
+                let args = PipOptions {
                     python: python.and_then(Maybe::into_option),
                     system: SystemPythonArgs { system, no_system }.resolve()?,
                     extra,
@@ -3506,12 +3506,11 @@ impl PipCompileSettings {
                     )?,
                     annotation_style,
                     torch_backend,
-                    ..resolver.into_pip_options(configured_indexes(filesystem.as_ref()))?
+                    ..resolver.into_pip_options(config.shared_indexes())?
                 }
-                .combine(PipOptions::try_from(build)?),
-                filesystem,
-                environment,
-            )?,
+                .combine(PipOptions::try_from(build)?);
+                config.resolve(args, environment)?
+            },
         })
     }
 }
@@ -3569,6 +3568,7 @@ impl PipSyncSettings {
             check,
         } = *args;
 
+        let config = PipConfiguration::new(filesystem);
         Ok(Self {
             src_file,
             constraints: requirement_files(constraints, environment.constraints.clone()),
@@ -3576,13 +3576,12 @@ impl PipSyncSettings {
                 build_constraints,
                 environment.build_constraints.clone(),
             ),
-            build_hash_checking: resolve_pip_build_hash_checking(
+            build_hash_checking: config.build_hash_checking(
                 flag(
                     require_build_hashes,
                     no_require_build_hashes,
                     "require-build-hashes",
                 )?,
-                filesystem.as_ref(),
                 &environment,
             ),
             dry_run: if check {
@@ -3592,8 +3591,8 @@ impl PipSyncSettings {
             },
             output_format,
             refresh: Refresh::try_from(refresh)?,
-            settings: PipSettings::combine(
-                PipOptions {
+            settings: {
+                let args = PipOptions {
                     python: python.and_then(Maybe::into_option),
                     system: SystemPythonArgs { system, no_system }.resolve()?,
                     break_system_packages: break_system_packages.resolve()?,
@@ -3613,12 +3612,11 @@ impl PipSyncSettings {
                     all_extras: flag(all_extras, no_all_extras, "all-extras")?,
                     group: Some(group),
                     torch_backend,
-                    ..installer.into_pip_options(configured_indexes(filesystem.as_ref()))?
+                    ..installer.into_pip_options(config.shared_indexes())?
                 }
-                .combine(PipOptions::try_from(build)?),
-                filesystem,
-                environment,
-            )?,
+                .combine(PipOptions::try_from(build)?);
+                config.resolve(args, environment)?
+            },
         })
     }
 }
@@ -3742,6 +3740,7 @@ impl PipInstallSettings {
             Vec::new()
         };
 
+        let config = PipConfiguration::new(filesystem);
         Ok(Self {
             package,
             requirements,
@@ -3753,13 +3752,12 @@ impl PipInstallSettings {
                 build_constraints,
                 environment.build_constraints.clone(),
             ),
-            build_hash_checking: resolve_pip_build_hash_checking(
+            build_hash_checking: config.build_hash_checking(
                 flag(
                     require_build_hashes,
                     no_require_build_hashes,
                     "require-build-hashes",
                 )?,
-                filesystem.as_ref(),
                 &environment,
             ),
             dry_run: if check {
@@ -3786,8 +3784,8 @@ impl PipInstallSettings {
                 no_editable_package,
             ),
             refresh: Refresh::try_from(refresh)?,
-            settings: PipSettings::combine(
-                PipOptions {
+            settings: {
+                let args = PipOptions {
                     python: python.and_then(Maybe::into_option),
                     system: SystemPythonArgs { system, no_system }.resolve()?,
                     break_system_packages: break_system_packages.resolve()?,
@@ -3803,12 +3801,11 @@ impl PipInstallSettings {
                     require_hashes: hash_checking.require_hashes()?,
                     verify_hashes: hash_checking.verify_hashes()?,
                     torch_backend,
-                    ..installer.into_pip_options(configured_indexes(filesystem.as_ref()))?
+                    ..installer.into_pip_options(config.shared_indexes())?
                 }
-                .combine(PipOptions::try_from(build)?),
-                filesystem,
-                environment,
-            )?,
+                .combine(PipOptions::try_from(build)?);
+                config.resolve(args, environment)?
+            },
         })
     }
 }
@@ -4347,26 +4344,6 @@ impl BreakSystemPackagesArgs {
     }
 }
 
-/// Resolve the `uv pip` build-hash policy from CLI, environment, and configuration settings.
-fn resolve_pip_build_hash_checking(
-    require_build_hashes: Option<bool>,
-    filesystem: Option<&FilesystemOptions>,
-    environment: &EnvironmentOptions,
-) -> HashCheckingMode {
-    let configured = filesystem.and_then(|filesystem| {
-        filesystem
-            .pip
-            .as_ref()
-            .and_then(|pip| pip.require_build_hashes)
-            .or(filesystem.top_level.require_build_hashes)
-    });
-    resolve_build_hash_checking(
-        require_build_hashes
-            .or(environment.require_build_hashes)
-            .or(configured),
-    )
-}
-
 /// Return whether the CLI overrides the defaults for `--no-binary` or `--only-binary`.
 ///
 /// `:all:` and `:none:` replace the defaults from the environment and configuration.
@@ -4511,18 +4488,14 @@ fn apply_resolver_installer_env_defaults(
     options.variants_target = options
         .variants_target
         .or_else(|| environment.variants_target.clone());
-    options.require_build_hashes = options
-        .require_build_hashes
-        .or(environment.require_build_hashes);
+    options.require_build_hashes = environment.require_build_hashes(options.require_build_hashes);
     options.no_binary_package = options
         .no_binary_package
         .combine(environment.no_binary_package.clone().map(Into::into));
     options.no_build_package = options
         .no_build_package
         .combine(environment.no_build_package.clone().map(Into::into));
-    options.no_sources_package = options
-        .no_sources_package
-        .or(environment.no_sources_package.clone());
+    options.no_sources_package = environment.no_sources_package(options.no_sources_package);
     options
 }
 
@@ -4593,15 +4566,76 @@ impl PipSettings {
         filesystem: Option<FilesystemOptions>,
         environment: EnvironmentOptions,
     ) -> Result<Self> {
+        PipConfiguration::new(filesystem).resolve(args, environment)
+    }
+}
+
+/// Configured pip settings after applying the pip namespace over shared keys.
+struct PipConfiguration {
+    layer: PipOptionLayer,
+    no_binary: NoBinary,
+    no_build: NoBuild,
+    install_mirrors: PythonInstallMirrors,
+    // CLI index names are looked up in the shared namespace only.
+    shared_indexes: Option<Vec<Index>>,
+}
+
+impl PipConfiguration {
+    fn new(filesystem: Option<FilesystemOptions>) -> Self {
         let Options {
-            top_level,
+            mut top_level,
             pip,
-            install_mirrors: filesystem_install_mirrors,
+            install_mirrors,
             ..
         } = filesystem
             .map(FilesystemOptions::into_options)
             .unwrap_or_default();
+        let shared_indexes = top_level.index.take();
+        let (layer, no_binary, no_build) =
+            PipOptionLayer::configured(pip.unwrap_or_default(), top_level);
+        Self {
+            layer,
+            no_binary,
+            no_build,
+            install_mirrors,
+            shared_indexes,
+        }
+    }
 
+    fn shared_indexes(&self) -> &[Index] {
+        self.shared_indexes.as_deref().unwrap_or_default()
+    }
+
+    /// Build commands emit the preview warning before resolving interpreter arguments.
+    fn build_hash_checking(
+        &self,
+        cli: Option<bool>,
+        environment: &EnvironmentOptions,
+    ) -> HashCheckingMode {
+        resolve_build_hash_checking(
+            environment
+                .require_build_hashes(cli)
+                .or(self.layer.options.require_build_hashes),
+        )
+    }
+
+    fn resolve(self, mut args: PipOptions, environment: EnvironmentOptions) -> Result<PipSettings> {
+        let Self {
+            mut layer,
+            no_binary,
+            no_build,
+            shared_indexes,
+            install_mirrors: filesystem_install_mirrors,
+        } = self;
+        layer.inherit_shared_indexes(shared_indexes);
+        args.no_sources_package = environment.no_sources_package(args.no_sources_package);
+        let (command_line, directives) = PipOptionLayer::command_line(args);
+        let PipOptionLayer {
+            options,
+            build_isolation,
+            upgrade,
+            reinstall,
+        } = command_line.combine(layer);
         let PipOptions {
             python,
             system,
@@ -4617,12 +4651,8 @@ impl PipSettings {
             index_strategy,
             torch_backend,
             keyring_provider,
-            no_build,
-            no_binary,
-            only_binary,
-            no_build_isolation,
+            // Read by build_hash_checking only on commands that build packages.
             require_build_hashes: _,
-            no_build_isolation_package,
             extra_build_dependencies,
             extra_build_variables,
             strict,
@@ -4634,7 +4664,7 @@ impl PipSettings {
             allow_empty_requirements,
             resolution,
             prerelease,
-            prerelease_package: _,
+            prerelease_package,
             fork_strategy,
             dependency_metadata,
             output_file,
@@ -4663,314 +4693,112 @@ impl PipSettings {
             verify_hashes,
             no_sources,
             no_sources_package,
-            upgrade,
-            upgrade_package,
-            reinstall,
-            reinstall_package,
             exclude_newer_package,
-        } = pip.unwrap_or_default();
-
-        let ResolverInstallerSchema {
-            index: top_level_index,
-            proxy_index: top_level_proxy_index,
-            index_url: top_level_index_url,
-            extra_index_url: top_level_extra_index_url,
-            no_index: top_level_no_index,
-            find_links: top_level_find_links,
-            index_strategy: top_level_index_strategy,
-            keyring_provider: top_level_keyring_provider,
-            resolution: top_level_resolution,
-            prerelease: top_level_prerelease,
-            prerelease_package: top_level_prerelease_package,
-            fork_strategy: top_level_fork_strategy,
-            dependency_metadata: top_level_dependency_metadata,
-            config_settings: top_level_config_settings,
-            config_settings_package: top_level_config_settings_package,
-            no_build_isolation: top_level_no_build_isolation,
-            no_build_isolation_package: top_level_no_build_isolation_package,
-            extra_build_dependencies: top_level_extra_build_dependencies,
-            extra_build_variables: top_level_extra_build_variables,
-            exclude_newer: top_level_exclude_newer,
-            link_mode: top_level_link_mode,
-            compile_bytecode: top_level_compile_bytecode,
-            no_sources: top_level_no_sources,
-            no_sources_package: top_level_no_sources_package,
-            upgrade: top_level_upgrade,
-            upgrade_package: top_level_upgrade_package,
-            reinstall: top_level_reinstall,
-            reinstall_package: top_level_reinstall_package,
-            no_build: top_level_no_build,
-            no_build_package: top_level_no_build_package,
-            no_binary: top_level_no_binary,
-            no_binary_package: top_level_no_binary_package,
-            exclude_newer_package: top_level_exclude_newer_package,
-            torch_backend: top_level_torch_backend,
-            require_build_hashes: _,
-        } = top_level;
-
-        // Merge the top-level options (`tool.uv`) with the pip-specific options (`tool.uv.pip`),
-        // preferring the latter.
-        //
-        // For example, prefer `tool.uv.pip.index-url` over `tool.uv.index-url`.
-        let index = index.combine(top_level_index);
-        let proxy_index = proxy_index.combine(top_level_proxy_index);
-        let no_index = no_index.combine(top_level_no_index);
-        let index_url = index_url.combine(top_level_index_url);
-        let extra_index_url = extra_index_url.combine(top_level_extra_index_url);
-        let find_links = find_links.combine(top_level_find_links);
-        let index_strategy = index_strategy.combine(top_level_index_strategy);
-        let keyring_provider = keyring_provider.combine(top_level_keyring_provider);
-        let resolution = resolution.combine(top_level_resolution);
-        let prerelease = prerelease.combine(top_level_prerelease);
-        let prerelease_package = args
-            .prerelease_package
-            .combine(top_level_prerelease_package)
-            .unwrap_or_default();
-        let fork_strategy = fork_strategy.combine(top_level_fork_strategy);
-        let dependency_metadata = dependency_metadata.combine(top_level_dependency_metadata);
-        let config_settings = config_settings.combine(top_level_config_settings);
-        let config_settings_package =
-            config_settings_package.combine(top_level_config_settings_package);
-        let no_build_isolation = no_build_isolation.combine(top_level_no_build_isolation);
-        let no_build_isolation_package =
-            no_build_isolation_package.combine(top_level_no_build_isolation_package);
-        let extra_build_dependencies =
-            extra_build_dependencies.combine(top_level_extra_build_dependencies);
-        let extra_build_variables = extra_build_variables.combine(top_level_extra_build_variables);
-        let exclude_newer = args
-            .exclude_newer
-            .combine(exclude_newer)
-            .combine(top_level_exclude_newer);
-        let exclude_newer_package = args
-            .exclude_newer_package
-            .combine(exclude_newer_package)
-            .combine(top_level_exclude_newer_package)
-            .unwrap_or_default();
-        let link_mode = link_mode.combine(top_level_link_mode);
-        let compile_bytecode = compile_bytecode.combine(top_level_compile_bytecode);
-        let no_binary =
-            NoBinary::from_pip_args(no_binary.unwrap_or_default()).combine(NoBinary::from_args(
-                top_level_no_binary,
-                top_level_no_binary_package.unwrap_or_default(),
-            ));
-        let no_build = NoBuild::from_pip_args(
-            only_binary.unwrap_or_default(),
-            no_build.unwrap_or_default(),
-        )
-        .combine(NoBuild::from_args(
-            top_level_no_build,
-            top_level_no_build_package.unwrap_or_default(),
-        ));
-        let no_sources = no_sources.combine(top_level_no_sources);
-        let no_sources_package = no_sources_package.combine(top_level_no_sources_package);
-        let upgrade = upgrade.combine(top_level_upgrade);
-        let upgrade_package = upgrade_package.combine(top_level_upgrade_package);
-        let reinstall = reinstall.combine(top_level_reinstall);
-        let reinstall_package = reinstall_package.combine(top_level_reinstall_package);
-        let torch_backend = torch_backend.combine(top_level_torch_backend);
-        let args_no_sources_package = args
-            .no_sources_package
-            .or(environment.no_sources_package.clone());
-
-        // Keep all CLI indexes ahead of file-based indexes, including the legacy URL options.
+            // Normalized by PipOptionLayer before merging the invocation.
+            no_binary: _,
+            no_build: _,
+            no_build_isolation: _,
+            no_build_isolation_package: _,
+            only_binary: _,
+            reinstall: _,
+            reinstall_package: _,
+            upgrade: _,
+            upgrade_package: _,
+        } = options;
         let indexes = IndexOptions {
-            index: Some(
-                args.index
-                    .into_iter()
-                    .flatten()
-                    .chain(args.extra_index_url.into_iter().flatten().map(Index::from))
-                    .chain(args.index_url.into_iter().map(Index::from))
-                    .chain(index.into_iter().flatten())
-                    .collect(),
-            ),
-            extra_index_url,
+            index,
+            proxy_index,
             index_url,
-            proxy_index: args.proxy_index.combine(proxy_index),
-            find_links: args.find_links.combine(find_links),
-            no_index: args.no_index.combine(no_index),
+            extra_index_url,
+            no_index,
+            find_links,
         };
 
-        Ok(Self {
+        Ok(PipSettings {
             index_options: environment.pip_indexes(indexes)?,
             extras: ExtrasSpecification::from_args(
-                args.extra.combine(extra).unwrap_or_default(),
-                args.no_extra.combine(no_extra).unwrap_or_default(),
+                extra.unwrap_or_default(),
+                no_extra.unwrap_or_default(),
                 // TODO(blueraft): support no_default_extras
                 false,
                 // TODO(blueraft): support only_extra
                 vec![],
-                args.all_extras.combine(all_extras).unwrap_or_default(),
+                all_extras.unwrap_or_default(),
             ),
 
-            groups: args.group.combine(group).unwrap_or_default(),
-            dependency_mode: if args.no_deps.combine(no_deps).unwrap_or_default() {
+            groups: group.unwrap_or_default(),
+            dependency_mode: if no_deps.unwrap_or_default() {
                 DependencyMode::Direct
             } else {
                 DependencyMode::Transitive
             },
-            resolution: args.resolution.combine(resolution).unwrap_or_default(),
+            resolution: resolution.unwrap_or_default(),
             prerelease: resolve_prerelease(
-                args.prerelease.combine(prerelease).unwrap_or_default(),
-                prerelease_package,
+                prerelease.unwrap_or_default(),
+                prerelease_package.unwrap_or_default(),
             ),
-            fork_strategy: args
-                .fork_strategy
-                .combine(fork_strategy)
-                .unwrap_or_default(),
+            fork_strategy: fork_strategy.unwrap_or_default(),
             variants_target: environment.variants_target,
             dependency_metadata: DependencyMetadata::from_entries(
-                args.dependency_metadata
-                    .combine(dependency_metadata)
-                    .unwrap_or_default(),
+                dependency_metadata.unwrap_or_default(),
             ),
-            output_file: args.output_file.combine(output_file),
-            no_strip_extras: args
-                .no_strip_extras
-                .combine(no_strip_extras)
-                .unwrap_or_default(),
-            no_strip_markers: args
-                .no_strip_markers
-                .combine(no_strip_markers)
-                .unwrap_or_default(),
-            no_annotate: args.no_annotate.combine(no_annotate).unwrap_or_default(),
-            no_header: args.no_header.combine(no_header).unwrap_or_default(),
-            custom_compile_command: args.custom_compile_command.combine(custom_compile_command),
-            annotation_style: args
-                .annotation_style
-                .combine(annotation_style)
-                .unwrap_or_default(),
-            index_strategy: args
-                .index_strategy
-                .combine(index_strategy)
-                .unwrap_or_default(),
-            keyring_provider: args
-                .keyring_provider
-                .combine(keyring_provider)
-                .unwrap_or_default(),
-            generate_hashes: args
-                .generate_hashes
-                .combine(generate_hashes)
-                .unwrap_or_default(),
-            allow_empty_requirements: args
-                .allow_empty_requirements
-                .combine(allow_empty_requirements)
-                .unwrap_or_default(),
-            build_isolation: BuildIsolation::from_args(
-                args.no_build_isolation,
-                args.no_build_isolation_package.unwrap_or_default(),
-            )
-            .combine(BuildIsolation::from_args(
-                no_build_isolation,
-                no_build_isolation_package.unwrap_or_default(),
-            ))
-            .unwrap_or_default(),
-            extra_build_dependencies: args
-                .extra_build_dependencies
-                .combine(extra_build_dependencies)
-                .unwrap_or_default(),
-            extra_build_variables: args
-                .extra_build_variables
-                .combine(extra_build_variables)
-                .unwrap_or_default(),
-            config_setting: args
-                .config_settings
-                .combine(config_settings)
-                .unwrap_or_default(),
-            config_settings_package: args
-                .config_settings_package
-                .combine(config_settings_package)
-                .unwrap_or_default(),
-            torch_backend: args.torch_backend.combine(torch_backend),
+            output_file,
+            no_strip_extras: no_strip_extras.unwrap_or_default(),
+            no_strip_markers: no_strip_markers.unwrap_or_default(),
+            no_annotate: no_annotate.unwrap_or_default(),
+            no_header: no_header.unwrap_or_default(),
+            custom_compile_command,
+            annotation_style: annotation_style.unwrap_or_default(),
+            index_strategy: index_strategy.unwrap_or_default(),
+            keyring_provider: keyring_provider.unwrap_or_default(),
+            generate_hashes: generate_hashes.unwrap_or_default(),
+            allow_empty_requirements: allow_empty_requirements.unwrap_or_default(),
+            build_isolation: build_isolation.unwrap_or_default(),
+            extra_build_dependencies: extra_build_dependencies.unwrap_or_default(),
+            extra_build_variables: extra_build_variables.unwrap_or_default(),
+            config_setting: config_settings.unwrap_or_default(),
+            config_settings_package: config_settings_package.unwrap_or_default(),
+            torch_backend,
             cuda_driver_version: environment.cuda_driver_version.clone(),
             amd_gpu_architecture: environment.amd_gpu_architecture,
-            python_version: args.python_version.combine(python_version),
-            python_platform: args.python_platform.combine(python_platform),
-            universal: args.universal.combine(universal).unwrap_or_default(),
+            python_version,
+            python_platform,
+            universal: universal.unwrap_or_default(),
             exclude_newer: ExcludeNewer::from_args(
                 exclude_newer,
-                exclude_newer_package.into_iter().map(Into::into).collect(),
-            ),
-            no_emit_package: args
-                .no_emit_package
-                .combine(no_emit_package)
-                .unwrap_or_default(),
-            emit_index_url: args
-                .emit_index_url
-                .combine(emit_index_url)
-                .unwrap_or_default(),
-            emit_find_links: args
-                .emit_find_links
-                .combine(emit_find_links)
-                .unwrap_or_default(),
-            emit_build_options: args
-                .emit_build_options
-                .combine(emit_build_options)
-                .unwrap_or_default(),
-            emit_marker_expression: args
-                .emit_marker_expression
-                .combine(emit_marker_expression)
-                .unwrap_or_default(),
-            emit_index_annotation: args
-                .emit_index_annotation
-                .combine(emit_index_annotation)
-                .unwrap_or_default(),
-            link_mode: args.link_mode.combine(link_mode),
-            hash_checking: HashCheckingMode::from_args(
-                args.require_hashes.combine(require_hashes),
-                args.verify_hashes.combine(verify_hashes),
-            ),
-            python: args.python.combine(python),
-            system: args.system.combine(system).unwrap_or_default(),
-            break_system_packages: args
-                .break_system_packages
-                .combine(break_system_packages)
-                .unwrap_or_default(),
-            target: args.target.combine(target).map(Target::from),
-            prefix: args.prefix.combine(prefix).map(Prefix::from),
-            compile_bytecode: args
-                .compile_bytecode
-                .combine(compile_bytecode)
-                .unwrap_or_default(),
-            sources: NoSources::from_args(
-                args.no_sources.combine(no_sources),
-                args_no_sources_package
-                    .combine(no_sources_package)
-                    .unwrap_or_default(),
-            ),
-            strict: args.strict.combine(strict).unwrap_or_default(),
-            upgrade: Upgrade::from_args(
-                args.upgrade,
-                args.upgrade_package
+                exclude_newer_package
+                    .unwrap_or_default()
                     .into_iter()
-                    .flatten()
-                    .map(Requirement::from)
+                    .map(Into::into)
                     .collect(),
-                Vec::new(),
-            )
-            .combine(Upgrade::from_args(
-                upgrade,
-                upgrade_package
-                    .into_iter()
-                    .flatten()
-                    .map(Requirement::from)
-                    .collect(),
-                Vec::new(),
-            ))
-            .unwrap_or_default(),
-            reinstall: Reinstall::from_args(
-                args.reinstall,
-                args.reinstall_package.unwrap_or_default(),
-            )
-            .combine(Reinstall::from_args(
-                reinstall,
-                reinstall_package.unwrap_or_default(),
-            ))
-            .unwrap_or_default(),
+            ),
+            no_emit_package: no_emit_package.unwrap_or_default(),
+            emit_index_url: emit_index_url.unwrap_or_default(),
+            emit_find_links: emit_find_links.unwrap_or_default(),
+            emit_build_options: emit_build_options.unwrap_or_default(),
+            emit_marker_expression: emit_marker_expression.unwrap_or_default(),
+            emit_index_annotation: emit_index_annotation.unwrap_or_default(),
+            link_mode,
+            hash_checking: HashCheckingMode::from_args(require_hashes, verify_hashes),
+            python,
+            system: system.unwrap_or_default(),
+            break_system_packages: break_system_packages.unwrap_or_default(),
+            target: target.map(Target::from),
+            prefix: prefix.map(Prefix::from),
+            compile_bytecode: compile_bytecode.unwrap_or_default(),
+            sources: NoSources::from_args(no_sources, no_sources_package.unwrap_or_default()),
+            strict: strict.unwrap_or_default(),
+            upgrade: upgrade.unwrap_or_default(),
+            reinstall: reinstall.unwrap_or_default(),
             build_options: BuildOptions::new(
-                resolve_pip_no_binary(args.no_binary, environment.no_binary_package, no_binary)?,
+                resolve_pip_no_binary(
+                    directives.no_binary,
+                    environment.no_binary_package,
+                    no_binary,
+                )?,
                 resolve_pip_no_build(
-                    args.no_build,
-                    args.only_binary,
+                    directives.no_build,
+                    directives.only_binary,
                     environment.no_build_package,
                     no_build,
                 )?,
@@ -5066,7 +4894,7 @@ impl PublishSettings {
             (args.username, args.password)
         };
 
-        let attestations = args.attestations.combine(attestations);
+        let attestations = args.attestations.or(attestations);
         let attestations = if args.no_attestations {
             Attestations::Never
         } else if uv_preview::is_enabled(PreviewFeature::PypiAttestations) {
@@ -5086,16 +4914,16 @@ impl PublishSettings {
             no_attestations: args.no_attestations,
             publish_url: args
                 .publish_url
-                .combine(publish_url)
+                .or(publish_url)
                 .unwrap_or_else(|| SafeUrl::parse(PYPI_PUBLISH_URL).unwrap()),
             trusted_publishing: args
                 .trusted_publishing
-                .combine(trusted_publishing)
+                .or(trusted_publishing)
                 .unwrap_or_default(),
             attestations,
             keyring_provider: args
                 .keyring_provider
-                .combine(keyring_provider)
+                .or(keyring_provider)
                 .unwrap_or_default(),
             // `--check-url` and `UV_PUBLISH_CHECK_URL` are parsed before `--directory` takes
             // effect, so resolve local paths again in the new working directory.
@@ -5103,7 +4931,7 @@ impl PublishSettings {
                 .check_url
                 .map(|url| url.relative_to(&current_dir()?))
                 .transpose()?
-                .combine(check_url),
+                .or(check_url),
             index: args.index,
             index_locations: environment.resolve_index_locations(indexes)?,
         })
