@@ -43,7 +43,8 @@ impl SanitizedArchivePath {
             }
         }
 
-        // Rebuilding can turn a normal component like `C:module.py` into a Windows prefix.
+        // Normalizing `dir/../C:module.py` can expose a Windows drive prefix, so check that the
+        // rebuilt path is still relative to the extraction root.
         if let Some(Component::Prefix(_) | Component::RootDir) = path.components().next() {
             return Ok(None);
         }
