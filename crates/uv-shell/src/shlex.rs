@@ -159,25 +159,6 @@ pub(crate) fn path_argument(path: &Path) -> Cow<'_, Path> {
     Cow::Borrowed(path)
 }
 
-/// Quote a path, if necessary, for safe use in `PowerShell` and `cmd`.
-pub fn shlex_windows(executable: impl AsRef<Path>, shell: Shell) -> String {
-    // Convert to a display path.
-    let executable = executable.as_ref().user_display().to_string();
-
-    // Wrap the executable in quotes (and a `&` invocation on PowerShell), if it contains spaces.
-    if executable.contains(' ') {
-        if shell == Shell::Powershell {
-            // For PowerShell, wrap in a `&` invocation.
-            format!("& \"{executable}\"")
-        } else {
-            // Otherwise, assume `cmd`, which doesn't need the `&`.
-            format!("\"{executable}\"")
-        }
-    } else {
-        executable
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Shell, shlex_argument, shlex_join, shlex_path, shlex_posix};
