@@ -10002,7 +10002,8 @@ fn add_warn_index_url() -> Result<()> {
     uv_snapshot!(context.filters(), context.add().arg("idna").arg("--index-url").arg("https://pypi.org/simple"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: Indexes specified via `--index-url` will not be persisted to the `pyproject.toml` file; use `--default-index` instead.
+    warning: Indexes specified via `--index-url` will not be persisted to the `pyproject.toml` file
+      hint: Use `--default-index` instead
     Resolved 2 packages in [TIME]
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
@@ -10067,7 +10068,8 @@ fn add_warn_index_url() -> Result<()> {
     uv_snapshot!(context.filters(), context.add().arg("iniconfig").arg("--extra-index-url").arg("https://test.pypi.org/simple"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    warning: Indexes specified via `--extra-index-url` will not be persisted to the `pyproject.toml` file; use `--index` instead.
+    warning: Indexes specified via `--extra-index-url` will not be persisted to the `pyproject.toml` file
+      hint: Use `--index` instead
     error: Failed to add dependencies
       cause: No solution found when resolving dependencies
       cause: Because only idna==2.7 is available and your project depends on idna>=3.6, we can conclude that your project's requirements are unsatisfiable.
@@ -11685,7 +11687,8 @@ fn add_index_with_ambiguous_relative_path() -> Result<()> {
     uv_snapshot!(context.filters(), context.add().arg("iniconfig").arg("--index").arg("test-index"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    warning: Relative paths passed to `--index` or `--default-index` should be disambiguated from index names (use `[PREFIX]test-index`). Support for ambiguous values will be removed in the future
+    warning: Relative paths passed to `--index` or `--default-index` should be disambiguated from index names. Support for ambiguous values will be removed in the future
+      hint: Use `[PREFIX]test-index`
     error: Directory not found for index: file://[TEMP_DIR]/test-index
     ");
 
@@ -11693,7 +11696,8 @@ fn add_index_with_ambiguous_relative_path() -> Result<()> {
     uv_snapshot!(context.filters(), context.add().arg("iniconfig").arg("--index").arg("test-index"), @r"
     exit_code: 2 (failure)
     ----- stderr -----
-    warning: Relative paths passed to `--index` or `--default-index` should be disambiguated from index names (use `[PREFIX]test-index` or `[PREFIX]test-index`). Support for ambiguous values will be removed in the future
+    warning: Relative paths passed to `--index` or `--default-index` should be disambiguated from index names. Support for ambiguous values will be removed in the future
+      hint: Use `[PREFIX]test-index` or `[PREFIX]test-index`
     error: Directory not found for index: file://[TEMP_DIR]/test-index
     ");
 
