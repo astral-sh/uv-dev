@@ -29,7 +29,7 @@ use crate::fork_urls::ForkUrls;
 use crate::prerelease::PrereleaseSelection;
 use crate::pubgrub::{
     PubGrubHint, PubGrubPackage, PubGrubPackageInner, PubGrubReportFormatter, Range,
-    report_derivation_tree,
+    ReleaseHistory, report_derivation_tree,
 };
 use crate::python_requirement::PythonRequirement;
 use crate::resolution::ConflictingDistributionError;
@@ -425,6 +425,7 @@ fn narrow_to_known(set: &Range<Version>, versions: &[Version]) -> Range<Version>
 
 /// A wrapper around [`pubgrub::error::NoSolutionError`] that displays a resolution failure report.
 pub struct NoSolutionError {
+    history: Option<Box<ReleaseHistory>>,
     error: StackSafeErrorTree,
     index: InMemoryIndex,
     /// The versions that were available for each package after `exclude-newer` filtering.
@@ -461,6 +462,7 @@ impl NoSolutionError {
     /// Create a new [`NoSolutionError`] from a [`pubgrub::NoSolutionError`].
     pub(crate) fn new(
         error: pubgrub::NoSolutionError<UvDependencyProvider>,
+        history: Option<ReleaseHistory>,
         index: InMemoryIndex,
         included_versions: FxHashMap<PackageName, BTreeSet<Version>>,
         available_versions: FxHashMap<PackageName, BTreeSet<Version>>,
@@ -481,6 +483,7 @@ impl NoSolutionError {
     ) -> Self {
         Self {
             error: StackSafeErrorTree::new(error),
+            history: history.map(Box::new),
             index,
             included_versions,
             available_versions,
@@ -828,7 +831,10 @@ impl NoSolutionError {
             display_tree(&tree, "Resolver derivation tree after reduction");
         }
 
-        let report = report_derivation_tree(&tree, &formatter);
+        let report = match (&self.history, self.env.marker_environment()) {
+            (Some(history), Some(env)) => history.render(env),
+            _ => report_derivation_tree(&tree, &formatter),
+        };
 
         let inherited_exclude_newer_ranges = FxHashMap::default();
         let mut hints = IndexSet::default();
@@ -861,6 +867,7 @@ impl std::fmt::Debug for NoSolutionError {
         // Include every field except `index` (no Debug) and `cached` (derived).
         let Self {
             error,
+            history,
             index: _,
             included_versions,
             available_versions,
@@ -882,6 +889,7 @@ impl std::fmt::Debug for NoSolutionError {
         } = self;
         f.debug_struct("NoSolutionError")
             .field("error", error)
+            .field("history", history)
             .field("included_versions", included_versions)
             .field("available_versions", available_versions)
             .field("available_indexes", available_indexes)

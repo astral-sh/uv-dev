@@ -45,93 +45,16 @@ fn transitive_wheel_missing_across_open_webui_releases() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because onnxruntime>=1.14.1 has no wheels with a matching Python ABI tag (e.g., `cp313`) and all of:
-                 chromadb>=0.4.24,<=0.5.0
-                 chromadb>=0.5.4,<=0.5.5
-                 chromadb==0.5.9
-             depend on onnxruntime>=1.14.1, we can conclude that all of:
-                 chromadb>=0.4.24,<=0.5.0
-                 chromadb>=0.5.4,<=0.5.5
-                 chromadb==0.5.9
-              cannot be used.
-             And because open-webui>=0.3.13,<=0.3.30 depends on chromadb==0.5.5 and only the following versions of open-webui are available:
-                 open-webui<=0.3.30
-                 open-webui>=0.3.31.dev1
-             we can conclude that open-webui>=0.3.13,<0.3.31.dev1 cannot be used. (1)
+      cause: You require open-webui for CPython 3.13 on macOS aarch64.
+             Every matching release pins a version of chromadb that requires onnxruntime>=1.14.1.
+             For that requirement, uv found no usable wheel matching the target Python and ABI tags (e.g., `cp313-cp313`).
 
-             Because onnxruntime>=1.14.1 has no wheels with a matching Python ABI tag (e.g., `cp313`) and all of:
-                 chromadb>=0.4.24,<=0.5.0
-                 chromadb>=0.5.4,<=0.5.5
-                 chromadb==0.5.9
-             depend on onnxruntime>=1.14.1, we can conclude that all of:
-                 chromadb>=0.4.24,<=0.5.0
-                 chromadb>=0.5.4,<=0.5.5
-                 chromadb==0.5.9
-              cannot be used.
-             And because open-webui>=0.3.31.dev1 depends on chromadb==0.5.9, we can conclude that open-webui>=0.3.31.dev1 cannot be used.
-             And because we know from (1) that open-webui>=0.3.13,<0.3.31.dev1 cannot be used, we can conclude that open-webui>=0.3.13 cannot be used. (2)
-
-             Because onnxruntime>=1.14.1 has no wheels with a matching Python ABI tag (e.g., `cp313`) and all of:
-                 chromadb>=0.4.24,<=0.5.0
-                 chromadb>=0.5.4,<=0.5.5
-                 chromadb==0.5.9
-             depend on onnxruntime>=1.14.1, we can conclude that all of:
-                 chromadb>=0.4.24,<=0.5.0
-                 chromadb>=0.5.4,<=0.5.5
-                 chromadb==0.5.9
-              cannot be used.
-             And because open-webui<=0.1.125 depends on chromadb==0.4.24, we can conclude that open-webui<=0.1.125 cannot be used.
-             And because we know from (2) that open-webui>=0.3.13 cannot be used, we can conclude that all of:
-                 open-webui<=0.1.125
-                 open-webui>=0.3.13
-              cannot be used.
-             And because only the following versions of open-webui are available:
-                 open-webui<=0.1.125
-                 open-webui>=0.2.0
-             we can conclude that all of:
-                 open-webui<0.2.0
-                 open-webui>=0.3.13
-              cannot be used. (3)
-
-             Because onnxruntime>=1.14.1 has no wheels with a matching Python ABI tag (e.g., `cp313`) and all of:
-                 chromadb==0.5.0
-                 chromadb>=0.5.4,<=0.5.5
-                 chromadb==0.5.9
-             depend on onnxruntime>=1.14.1, we can conclude that all of:
-                 chromadb==0.5.0
-                 chromadb>=0.5.4,<=0.5.5
-                 chromadb==0.5.9
-              cannot be used.
-             And because open-webui>=0.2.0,<=0.3.10 depends on chromadb==0.5.0, we can conclude that open-webui>=0.2.0,<=0.3.10 cannot be used.
-             And because we know from (3) that all of:
-                 open-webui<0.2.0
-                 open-webui>=0.3.13
-              cannot be used, we can conclude that all of:
-                 open-webui<=0.3.10
-                 open-webui>=0.3.13
-              cannot be used.
-             And because only the following versions of open-webui are available:
-                 open-webui<=0.3.10
-                 open-webui==0.3.12
-                 open-webui>=0.3.13
-             we can conclude that all of:
-                 open-webui<0.3.12
-                 open-webui>0.3.12
-              cannot be used. (4)
-
-             Because onnxruntime>=1.14.1 has no wheels with a matching Python ABI tag (e.g., `cp313`) and all of:
-                 chromadb>=0.5.4,<=0.5.5
-                 chromadb==0.5.9
-             depend on onnxruntime>=1.14.1, we can conclude that all of:
-                 chromadb>=0.5.4,<=0.5.5
-                 chromadb==0.5.9
-              cannot be used.
-             And because open-webui==0.3.12 depends on chromadb==0.5.4, we can conclude that open-webui==0.3.12 cannot be used.
-             And because we know from (4) that all of:
-                 open-webui<0.3.12
-                 open-webui>0.3.12
-              cannot be used, we can conclude that all versions of open-webui cannot be used.
-             And because you require open-webui, we can conclude that your requirements are unsatisfiable.
+               open-webui releases  chromadb
+               0.1.124–0.1.125      0.4.24
+               0.2.0–0.3.10         0.5.0
+               0.3.12               0.5.4
+               0.3.13–0.3.30        0.5.5
+               0.3.31.dev1–0.3.32   0.5.9
 
     hint: You require CPython 3.13 (`cp313`), but we only found wheels for `onnxruntime` (v1.19.2) with the following Python ABI tags: `cp38`, `cp39`, `cp310`, `cp311`, `cp312`
     ");
