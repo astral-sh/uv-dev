@@ -45,7 +45,8 @@ pub(crate) struct RegistryVariantsJson {
 /// The contents of a [`PrioritizedDist`], boxed to keep the outer type small.
 #[derive(Debug, Clone)]
 struct PrioritizedDistInner {
-    /// The highest-priority source distribution. Between compatible source distributions this priority is arbitrary.
+    /// The highest-priority source distribution. Among compatible files with the same hash
+    /// priority, keep the first one encountered.
     source: Option<(RegistrySourceDist, SourceDistCompatibility)>,
     /// The highest-priority wheel index. When present, it is
     /// guaranteed to be a valid index into `wheels`.
@@ -858,10 +859,10 @@ impl WheelCompatibility {
         matches!(self, Self::Incompatible(IncompatibleWheel::ExcludeNewer(_)))
     }
 
-    /// Return `true` if the current compatibility is more compatible than another.
+    /// Return whether this wheel should replace the current choice.
     ///
-    /// Compatible wheels are always higher more compatible than incompatible wheels.
-    /// Compatible wheel ordering is determined by tag priority.
+    /// A compatible wheel wins over an incompatible wheel or an unchecked variant. Compare
+    /// compatible wheels by hash match, then tag priority, then build tag.
     fn is_more_compatible(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Compatible(_, _, _), Self::Incompatible(_) | Self::Variant(..)) => true,
@@ -899,11 +900,13 @@ impl SourceDistCompatibility {
         )
     }
 
-    /// Return the higher priority compatibility.
+    /// Return whether this source distribution should replace the current choice.
     ///
-    /// Compatible source distributions are always higher priority than incompatible source distributions.
-    /// Compatible source distribution priority is arbitrary.
-    /// Incompatible source distribution priority selects a source distribution that was "closest" to being usable.
+    /// Prefer compatible files, then the better hash match.
+    ///
+    /// If both source distributions are incompatible, neither is eligible for
+    /// installation. Rank their incompatibility reasons to decide which one to
+    /// report in an error if no distribution for this version is usable.
     fn is_more_compatible(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Compatible(_), Self::Incompatible(_)) => true,
