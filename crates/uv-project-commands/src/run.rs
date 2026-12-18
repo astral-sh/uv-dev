@@ -37,12 +37,13 @@ use uv_environment_operations::{
     ProjectEnvironment, ProjectEnvironmentTarget, ScriptEnvironment, sync_from_lock,
     update_environment,
 };
+use uv_errors::Hinted;
 use uv_fs::which::is_executable;
 use uv_fs::{PythonExt, Simplified, create_symlink};
 use uv_install_operations::loggers::{DefaultInstallLogger, SummaryInstallLogger};
 use uv_installer::{InstallationStrategy, SatisfiesResult, SitePackages};
 use uv_lock::{Installable, Lock};
-use uv_lock_operations::{LockError, LockMode, LockOperation, LockTarget};
+use uv_lock_operations::{LockError, LockMode, LockOperation, LockTarget, MissingLockfileSource};
 use uv_normalize::{DefaultExtras, DefaultGroups, PackageName};
 use uv_preview::Preview;
 use uv_python_discovery::ConfigDiscovery;
@@ -326,36 +327,30 @@ pub async fn run(
             // If no lockfile is found, error for `--locked` and `--frozen` when provided
             // via CLI. For environment variables, warn instead to avoid
             // breaking users who set `UV_LOCKED=1` globally.
-            if let LockCheck::Enabled(lock_check) = lock_check {
-                match lock_check {
-                    LockedSource::Cli(_) => {
-                        return Err(UvError::user(anyhow::anyhow!(
-                            "Unable to find lockfile for Python script, but `{lock_check}` was provided. To create a lockfile, run `{}`.",
-                            "uv lock --script".green(),
-                        )).into());
-                    }
-                    LockedSource::Env => {
-                        warn_user!(
-                            "No lockfile found for Python script (ignoring `{lock_check}`); run `{}` to generate a lockfile",
-                            "uv lock --script".green(),
-                        );
-                    }
+            let missing_lockfile = |source| {
+                LockError::MissingScriptLockfile(
+                    source,
+                    script.as_script().map(|script| script.path.clone()),
+                )
+            };
+            if let LockCheck::Enabled(source) = lock_check {
+                let error = missing_lockfile(MissingLockfileSource::Locked(source));
+                match source {
+                    LockedSource::Cli(_) => return Err(UvError::from(error).into()),
+                    LockedSource::Env => warn_user!(
+                        "No lockfile found for Python script (ignoring `{source}`)";
+                        hint: error.hints()
+                    ),
                 }
             }
-            if let Some(frozen_source) = frozen {
-                match frozen_source {
-                    FrozenSource::Cli(_) => {
-                        return Err(UvError::user(anyhow::anyhow!(
-                            "Unable to find lockfile for Python script, but `{frozen_source}` was provided. To create a lockfile, run `{}`.",
-                            "uv lock --script".green(),
-                        )).into());
-                    }
-                    FrozenSource::Env => {
-                        warn_user!(
-                            "No lockfile found for Python script (ignoring `--frozen`); run `{}` to generate a lockfile",
-                            "uv lock --script".green(),
-                        );
-                    }
+            if let Some(source) = frozen {
+                let error = missing_lockfile(MissingLockfileSource::Frozen(source));
+                match source {
+                    FrozenSource::Cli(_) => return Err(UvError::from(error).into()),
+                    FrozenSource::Env => warn_user!(
+                        "No lockfile found for Python script (ignoring `{source}`)";
+                        hint: error.hints()
+                    ),
                 }
             }
 
