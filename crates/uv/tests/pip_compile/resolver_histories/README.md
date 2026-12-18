@@ -17,14 +17,23 @@ cargo test -p uv --features test-python --test pip_compile resolver_histories::
 
 ## What's in the indexes?
 
-Packse serves synthetic wheels locally. Each fixture retains the real release numbers and metadata for the dependency paths under test. Unrelated dependencies are omitted, so the full graph on PyPI can produce a different sufficient reason for failure.
+Packse serves synthetic wheels locally. Each fixture retains the real release numbers and metadata
+for the dependency paths under test. Unrelated dependencies are omitted, so the full graph on PyPI
+can produce a different sufficient reason for failure.
 
-[Boto3](sdk.rs) and [Open WebUI](open_webui.rs) document the series, artifact selection and target assumptions alongside their tests.
+[Boto3](sdk.rs) and [Open WebUI](open_webui.rs) document the series, artifact selection and target
+assumptions alongside their tests.
 
 ### FastAPI and Requests
 
-To reproduce [the FastAPI](fastapi.toml) and [Requests](requests.toml) listings, use the wheel and sdist filenames from PyPI's Simple API. Keep stable versions with files uploaded by the end of June 1, 2025 UTC. Use the filename to identify the version as uv sees it. For example, the only file listed under urllib3 0.2 is `urllib3-0.3.tar.gz`.
+To reproduce [the FastAPI](fastapi.toml) and [Requests](requests.toml) listings, use the wheel and
+sdist filenames from PyPI's Simple API. Keep stable versions with files uploaded by the end of June
+1, 2025 UTC. Use the filename to identify the version as uv sees it. For example, the only file
+listed under urllib3 0.2 is `urllib3-0.3.tar.gz`.
 
-Keep each release's Python requirement and yank reason. The cutoff applies to upload dates. PyPI reports the yank status at capture time.
+Keep each release's Python requirement and yank reason. The cutoff applies to upload dates. PyPI
+reports the yank status at capture time.
 
-For the 45 releases matching `fastapi>=0.100,<0.116`, retain each wheel's Starlette requirement. For the 21 matching `requests>=2.20`, retain the urllib3 requirement. Read these from the wheels' `.metadata` sidecars. Each TOML table groups consecutive versions with the same retained metadata.
+For the 45 releases matching `fastapi>=0.100,<0.116`, retain each wheel's Starlette requirement. For
+the 21 matching `requests>=2.20`, retain the urllib3 requirement. Read these from the wheels'
+`.metadata` sidecars. Each TOML table groups consecutive versions with the same retained metadata.
