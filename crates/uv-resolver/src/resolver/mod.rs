@@ -2746,7 +2746,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             && env.marker_environment().is_some()
             && self.workspace_members.is_empty()
             // A single returned listing can hide matching releases on a lower-priority index.
-            && self.locations.indexes().exactly_one().is_ok()
+            && let Ok(index) = self.locations.indexes().exactly_one()
             && self.locations.flat_indexes().next().is_none()
             && self.options.flexibility != Flexibility::Fixed
             && self.modifiers.global_overrides().next().is_none()
@@ -2769,6 +2769,10 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 let [listing] = maps.as_slice() else {
                     return None;
                 };
+                // A backend can route a dependency to an index outside the configured search.
+                if listing.index()? != index.url() {
+                    return None;
+                }
                 let known = known_versions.get(name)?;
                 // A shorter inventory could omit a release excluded by an upload-time cutoff.
                 (listing.len() == known.len()).then_some(known.as_ref())
