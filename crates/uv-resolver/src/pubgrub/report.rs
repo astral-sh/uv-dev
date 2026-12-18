@@ -39,6 +39,7 @@ use crate::{Flexibility, InMemoryIndex, Options, ResolverEnvironment, VersionsRe
 use uv_configuration::EffectiveExcludeNewerSource;
 
 mod sole_candidate;
+mod wheel_source;
 pub(crate) use sole_candidate::{OriginalRequests, SoleCandidateContext};
 
 type ReportDerived = Derived<PubGrubPackage, Range<Version>, UnavailableReason>;
@@ -353,6 +354,14 @@ impl ReportFormatter<PubGrubPackage, Range<Version>, UnavailableReason>
                             format!("{}{}", package, padded(" ", &message, ""))
                         }
                         UnavailableReason::Version(reason) => {
+                            if let Some(version) = set.as_singleton()
+                                && let Some((location, reason)) =
+                                    self.direct_wheel_rejection(package, reason)
+                            {
+                                return format!(
+                                    "the wheel at `{location}` selected for {package}=={version} {reason}"
+                                );
+                            }
                             let range = self.compatible_range(package, set);
                             format!(
                                 "{range} {}",
@@ -700,11 +709,20 @@ impl PubGrubReportFormatter<'_> {
     }
 
     fn format_version_reason(&self, reason: &UnavailableVersion, plural: bool) -> String {
-        let mut message = if plural {
+        let message = if plural {
             reason.plural_message()
         } else {
             reason.singular_message()
         };
+        self.with_version_context(reason, message)
+    }
+
+    /// Return a predicate for a named wheel, including an example of the target tag if known.
+    fn format_direct_wheel_reason(&self, reason: &UnavailableVersion) -> Option<String> {
+        Some(self.with_version_context(reason, reason.direct_wheel_message()?))
+    }
+
+    fn with_version_context(&self, reason: &UnavailableVersion, mut message: String) -> String {
         if let Some(context) =
             reason.context_message(self.tags, self.python_requirement.target().abi_tag())
         {

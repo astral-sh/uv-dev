@@ -822,8 +822,8 @@ fn minimum_libc_direct_url() -> Result<()> {
     ----- stderr -----
     warning: Setting `minimum-libc-version` is experimental and may change without warning. Pass `--preview-features minimum-libc-version` to disable this warning.
     error: No solution found when resolving dependencies
-      cause: Because only demo==2.0.0 is available and demo==2.0.0 has no `platform_machine == 'x86_64' and sys_platform == 'linux'`-compatible wheels, we can conclude that all versions of demo cannot be used.
-             And because your project depends on demo, we can conclude that your project's requirements are unsatisfiable.
+      cause: Your project requires demo, but the selected demo==2.0.0 wheel does not support the required environment (`platform_machine == 'x86_64' and sys_platform == 'linux'`).
+             The wheel is at `http://[LOCALHOST]/demo-2.0.0-cp312-cp312-manylinux_2_34_x86_64.whl`.
     ");
     assert!(!context.temp_dir.child("uv.lock").exists());
 
@@ -865,8 +865,8 @@ fn minimum_libc_direct_url() -> Result<()> {
     ----- stderr -----
     warning: Setting `minimum-libc-version` is experimental and may change without warning. Pass `--preview-features minimum-libc-version` to disable this warning.
     error: No solution found when resolving dependencies
-      cause: Because only demo==2.0.0 is available and demo==2.0.0 has no `platform_machine == 'x86_64' and sys_platform == 'linux'`-compatible wheels, we can conclude that all versions of demo cannot be used.
-             And because your project depends on demo, we can conclude that your project's requirements are unsatisfiable.
+      cause: Your project requires demo, but the selected demo==2.0.0 wheel does not support the required environment (`platform_machine == 'x86_64' and sys_platform == 'linux'`).
+             The wheel is at `http://[LOCALHOST]/demo-2.0.0-cp312-cp312-manylinux_2_34_x86_64.whl`.
     ");
     Ok(())
 }
