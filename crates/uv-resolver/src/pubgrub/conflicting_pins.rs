@@ -1,6 +1,7 @@
 //! A resolution failure where one direct pin rules out another.
 
 use std::fmt::{self, Display};
+use std::sync::Arc;
 
 use itertools::Itertools;
 use pubgrub::{DerivationTree, External, VersionSet};
@@ -51,6 +52,7 @@ impl ConflictingPins {
     pub(crate) fn from_proof(
         tree: &ErrorTree,
         requests: &[Requirement],
+        known_versions: &FxHashMap<PackageName, Arc<[Version]>>,
         pins: &FilePins<'_>,
         index: &InMemoryIndex,
     ) -> Option<Self> {
@@ -83,8 +85,15 @@ impl ConflictingPins {
             return None;
         }
 
+        // An override can give two builds the same effective dependency even when their
+        // metadata differs. One build's metadata cannot explain such a merged edge.
+        let name = from.name()?;
+        if !matches_only_exact_version(from_pin, known_versions.get(name)?) {
+            return None;
+        }
+
         // Use the metadata selected for this solve, including user-supplied dependency metadata.
-        let (_, id) = pins.dist_and_id(from.name()?, from_pin.version())?;
+        let (_, id) = pins.dist_and_id(name, from_pin.version())?;
         let response = index.distributions().get(id)?;
         let MetadataResponse::Found(archive) = response.as_ref() else {
             return None;
@@ -92,13 +101,24 @@ impl ConflictingPins {
         let declared = declared_specifiers(&archive.metadata.requires_dist, to, required)?;
 
         Some(Self {
-            package: from.name()?.clone(),
+            package: name.clone(),
             package_pin: from_pin.clone(),
             dependency: to.name()?.clone(),
             dependency_pin: to_pin.clone(),
             requires: declared.clone(),
         })
     }
+}
+
+/// Check an equality pin against the fork's sorted, deduplicated versions.
+fn matches_only_exact_version(pin: &VersionSpecifier, versions: &[Version]) -> bool {
+    let Ok(position) = versions.binary_search(pin.version()) else {
+        return false;
+    };
+    // Any other matches are local builds that sort immediately after the public version.
+    versions
+        .get(position + 1)
+        .is_none_or(|next| !pin.contains(next))
 }
 
 /// Match a proof edge to a unique, unconditional registry requirement.
@@ -162,4 +182,19 @@ fn three_leaves(tree: &ErrorTree) -> Option<[&ErrorExternal; 3]> {
         return None;
     };
     Some([leaf, left, right])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_only_exact_version;
+
+    #[test]
+    fn public_pin_also_matches_a_local_build() -> Result<(), Box<dyn std::error::Error>> {
+        let public = "==1.0".parse()?;
+        let versions = ["1".parse()?, "1+cpu".parse()?, "1.post1".parse()?];
+        assert!(matches_only_exact_version(&public, &versions[..1]));
+        assert!(!matches_only_exact_version(&public, &versions));
+        assert!(matches_only_exact_version(&"==1+cpu".parse()?, &versions));
+        Ok(())
+    }
 }

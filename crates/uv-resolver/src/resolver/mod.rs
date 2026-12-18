@@ -2718,9 +2718,13 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         visited: &FxHashSet<PackageName>,
     ) -> ResolveError {
         let conflicting_pins = match self.options.flexibility {
-            Flexibility::Configurable => {
-                ConflictingPins::from_proof(&err, &self.requirements, pins, &self.index)
-            }
+            Flexibility::Configurable => ConflictingPins::from_proof(
+                &err,
+                &self.requirements,
+                known_versions,
+                pins,
+                &self.index,
+            ),
             // Build isolation resolves requirements supplied by the package being built.
             Flexibility::Fixed => None,
         };
