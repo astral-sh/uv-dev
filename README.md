@@ -26,7 +26,7 @@ astral-sh/uv#8525 reports the same managed Python extraction EOF after an interr
 
 ## Investigation status
 
-A maintainer asked whether the reporter had brought the stall to the corporate TLS middleware vendor for investigation. They described HTTP Range retries as a possible workaround for some interrupted transfers. Vendor contact and the cause of the stall remain unconfirmed.
+A maintainer asked whether the reporter had brought the stall to the corporate TLS middleware vendor for investigation. They described HTTP Range retries as a possible workaround for some interrupted transfers. The reporter indicated that they had yet to raise the stall with their internal security team. Direct vendor contact and the cause of the stall remain unconfirmed.
 
 ## Related
 
