@@ -7860,6 +7860,7 @@ dependencies = [
 name = "uv-settings"
 version = "0.0.110"
 dependencies = [
+ "anyhow",
  "clap",
  "fs-err",
  "schemars",

@@ -39,6 +39,7 @@ uv-version = { workspace = true }
 uv-warnings = { workspace = true }
 uv-workspace = { workspace = true }
 
+anyhow = { workspace = true }
 clap = { workspace = true }
 fs-err = { workspace = true }
 schemars = { workspace = true, optional = true }

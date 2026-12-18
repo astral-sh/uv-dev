@@ -83,8 +83,6 @@ struct PipOptionLayer {
 }
 
 impl PipOptionLayer {
-    /// Name lookup uses only shared index declarations. Add them to the
-    /// configured pip indexes once the CLI names have been resolved.
     fn normalize(mut options: PipOptions) -> Self {
         Self {
             build_isolation: BuildIsolation::from_args(

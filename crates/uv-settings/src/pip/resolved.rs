@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use anyhow::Result;
+
 use uv_configuration::{
     AnnotationStyle, BreakSystemPackagesRequest, BuildIsolation, CompileBytecodeRequest,
     DependencyMode, ExcludeNewer, ExtrasSpecification, ForkStrategy, HashCheckingMode,
@@ -19,7 +21,7 @@ use uv_workspace::pyproject::ExtraBuildDependencies;
 
 use super::{PipConfiguration, PipOptionLayer};
 use crate::{
-    Combine, EnvironmentOptions, Error, FilesystemOptions, IndexOptions, PipBuildDirectives,
+    Combine, EnvironmentOptions, FilesystemOptions, IndexOptions, PipBuildDirectives,
     PipBuildInputs, PipIndexOptions, PipOptions, PythonInstallMirrors, resolve_prerelease,
 };
 
@@ -89,7 +91,7 @@ impl PipSettings {
         args: PipOptions,
         filesystem: Option<FilesystemOptions>,
         environment: EnvironmentOptions,
-    ) -> Result<Self, Error> {
+    ) -> Result<Self> {
         PipConfiguration::new(filesystem).resolve(args, None, environment)
     }
 }
@@ -102,13 +104,15 @@ impl PipConfiguration {
         mut args: PipOptions,
         directives: Option<PipBuildDirectives>,
         environment: EnvironmentOptions,
-    ) -> Result<PipSettings, Error> {
+    ) -> Result<PipSettings> {
         let Self {
             mut layer,
             configured_bans,
             shared_indexes,
             install_mirrors: filesystem_install_mirrors,
         } = self;
+        // Name lookup uses only shared index declarations. Add them to the
+        // configured pip indexes once the CLI names have been resolved.
         layer.options.index = PipOptions::merge_index(layer.options.index.take(), shared_indexes);
         args.no_sources_package = environment.no_sources_package(args.no_sources_package);
         let command_line = PipOptionLayer::command_line(args);

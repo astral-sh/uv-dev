@@ -184,7 +184,10 @@ fn warn_if_deprecated_prerelease_mode(prerelease: PrereleaseMode) -> PrereleaseM
 }
 
 /// Normalize the global and per-package prerelease modes, warning about deprecated values.
-pub(crate) fn resolve_prerelease(global: PrereleaseMode, mut package: PrereleasePackage) -> Prerelease {
+pub(crate) fn resolve_prerelease(
+    global: PrereleaseMode,
+    mut package: PrereleasePackage,
+) -> Prerelease {
     for mode in package.values_mut() {
         *mode = warn_if_deprecated_prerelease_mode(*mode);
     }
