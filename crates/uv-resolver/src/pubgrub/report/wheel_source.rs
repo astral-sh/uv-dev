@@ -18,14 +18,14 @@ pub(super) fn wheel_source(source: &VerbatimParsedUrl) -> Option<String> {
             path.install_path.portable_display().to_string()
         }
         ParsedUrl::GitPath(git) if git.ext == DistExtension::Wheel => {
-            let url = SafeUrl::from(git.url.clone());
+            let url = git.url.url();
             let repository = if matches!(url.path(), "" | "/") {
                 ""
             } else {
                 "…"
             };
             let path = git.install_path.portable_display();
-            format!("git+{}/{repository}#path={path}", server(&url))
+            format!("git+{}/{repository}#path={path}", server(url))
         }
         ParsedUrl::Archive(_)
         | ParsedUrl::Path(_)
@@ -77,6 +77,11 @@ mod tests {
         "git+https://user:password@host/private@rev?signature=secret#path=dist/pkg-1-py3-none-any.whl&token=secret",
         Some("git+https://host/…#path=dist/pkg-1-py3-none-any.whl");
         "wheel_in_repository"
+    )]
+    #[test_case(
+        "git+https://host/@rev#path=dist/pkg-1-py3-none-any.whl",
+        Some("git+https://host/#path=dist/pkg-1-py3-none-any.whl");
+        "repository_at_server_root"
     )]
     #[test_case("git+https://host/pkg-1-py3-none-any.whl", None; "repository_named_like_wheel")]
     #[test_case("https://host/pkg-1.tar.gz?file=pkg-1-py3-none-any.whl", None; "source_archive")]

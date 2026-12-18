@@ -198,7 +198,7 @@ impl IncompatibleDist {
                     None => format!("has {self}"),
                 },
                 IncompatibleWheel::RequiresPython(..) => format!("requires {self}"),
-                IncompatibleWheel::MissingPlatform(_) => format!("has {self}"),
+                IncompatibleWheel::MissingPlatform { .. } => format!("has {self}"),
             },
             Self::Source(incompatibility) => match incompatibility {
                 IncompatibleSource::NoBuild => format!("has {self}"),
@@ -227,7 +227,7 @@ impl IncompatibleDist {
                     None => format!("have {self}"),
                 },
                 IncompatibleWheel::RequiresPython(..) => format!("require {self}"),
-                IncompatibleWheel::MissingPlatform(_) => format!("have {self}"),
+                IncompatibleWheel::MissingPlatform { .. } => format!("have {self}"),
             },
             Self::Source(incompatibility) => match incompatibility {
                 IncompatibleSource::NoBuild => format!("have {self}"),
@@ -250,35 +250,26 @@ impl IncompatibleDist {
         tags: Option<&Tags>,
         requires_python: Option<AbiTag>,
     ) -> Option<String> {
-        match self {
-            Self::Wheel(incompatibility) => match incompatibility {
-                IncompatibleWheel::Tag(IncompatibleTag::Python) => {
-                    let tag = tags?.python_tag().as_ref().map(ToString::to_string)?;
-                    Some(format!("(e.g., `{tag}`)", tag = tag.cyan()))
-                }
-                IncompatibleWheel::Tag(IncompatibleTag::Abi) => {
-                    let tag = tags?.abi_tag().as_ref().map(ToString::to_string)?;
-                    Some(format!("(e.g., `{tag}`)", tag = tag.cyan()))
-                }
-                IncompatibleWheel::Tag(IncompatibleTag::FreethreadedAbi) => None,
-                IncompatibleWheel::Tag(IncompatibleTag::AbiPythonVersion) => {
-                    let tag = requires_python?;
-                    Some(format!("(e.g., `{tag}`)", tag = tag.cyan()))
-                }
-                IncompatibleWheel::Tag(IncompatibleTag::Platform) => {
-                    let tag = tags?.platform_tag().map(ToString::to_string)?;
-                    Some(format!("(e.g., `{tag}`)", tag = tag.cyan()))
-                }
-                IncompatibleWheel::Tag(IncompatibleTag::Invalid) => None,
-                IncompatibleWheel::Tag(IncompatibleTag::Variant) => None,
-                IncompatibleWheel::NoBinary => None,
-                IncompatibleWheel::Yanked(..) => None,
-                IncompatibleWheel::ExcludeNewer(..) => None,
-                IncompatibleWheel::RequiresPython(..) => None,
-                IncompatibleWheel::MissingPlatform(..) => None,
-            },
-            Self::Source(..) => None,
-            Self::Unavailable => None,
+        let Self::Wheel(IncompatibleWheel::Tag(tag)) = self else {
+            return None;
+        };
+        let example = wheel_tag_example(*tag, tags, requires_python)?;
+        Some(format!("(e.g., `{}`)", example.cyan()))
+    }
+}
+
+fn wheel_tag_example(
+    tag: IncompatibleTag,
+    tags: Option<&Tags>,
+    requires_python: Option<AbiTag>,
+) -> Option<String> {
+    match tag {
+        IncompatibleTag::Python => Some(tags?.python_tag()?.to_string()),
+        IncompatibleTag::Abi => Some(tags?.abi_tag()?.to_string()),
+        IncompatibleTag::AbiPythonVersion => Some(requires_python?.to_string()),
+        IncompatibleTag::Platform => Some(tags?.platform_tag()?.to_string()),
+        IncompatibleTag::Invalid | IncompatibleTag::Variant | IncompatibleTag::FreethreadedAbi => {
+            None
         }
     }
 }
@@ -294,6 +285,13 @@ fn wheel_tag_requirement(tag: IncompatibleTag) -> Option<&'static str> {
         IncompatibleTag::FreethreadedAbi => Some("a free-threading compatible ABI tag"),
         IncompatibleTag::AbiPythonVersion => Some("a matching Python version tag"),
         IncompatibleTag::Platform => Some("a matching platform tag"),
+    }
+}
+
+fn missing_tag_message(requirement: &str, example: Option<String>) -> String {
+    match example {
+        Some(example) => format!("does not have {requirement} (e.g., `{}`)", example.cyan()),
+        None => format!("does not have {requirement}"),
     }
 }
 
@@ -329,7 +327,7 @@ impl Display for IncompatibleDist {
                 IncompatibleWheel::RequiresPython(python, _) => {
                     write!(f, "Python {python}")
                 }
-                IncompatibleWheel::MissingPlatform(marker) => {
+                IncompatibleWheel::MissingPlatform { marker, .. } => {
                     if let Some(platform) = required_platform(*marker) {
                         write!(f, "no {platform}-compatible wheels")
                     } else {
@@ -394,28 +392,52 @@ pub enum IncompatibleWheel {
     /// The use of binary wheels is disabled.
     NoBinary,
     /// Wheels are not available for the current platform.
-    MissingPlatform(MarkerTree),
+    MissingPlatform {
+        marker: MarkerTree,
+        /// The libc requirement that prevents a direct wheel from covering this environment.
+        required_libc: Option<MinimumLibcVersion>,
+    },
 }
 
 impl IncompatibleWheel {
     /// Describe the incompatibility of a particular wheel named by the requirement.
-    pub(crate) fn direct_message(&self) -> Option<String> {
+    pub(crate) fn direct_message(
+        &self,
+        tags: Option<&Tags>,
+        python: &RequiresPython,
+    ) -> Option<String> {
         match self {
-            // Either tag can match individually without the pair being supported.
-            Self::Tag(IncompatibleTag::Abi) => {
-                Some("does not have a compatible combination of Python and ABI tags".to_string())
-            }
             Self::Tag(IncompatibleTag::AbiPythonVersion) => {
-                Some("has no tags matching the target Python version".to_string())
+                Some(if python.specifiers().is_empty() {
+                    "has no tags matching the target Python version".to_string()
+                } else {
+                    format!("has no tags matching Python {python}")
+                })
             }
+            // Either tag can match individually without the pair being supported.
+            Self::Tag(IncompatibleTag::Abi) => Some(missing_tag_message(
+                "a compatible combination of Python and ABI tags",
+                tags.and_then(|tags| Some(format!("{}-{}", tags.python_tag()?, tags.abi_tag()?))),
+            )),
             Self::Tag(tag) => Some(match wheel_tag_requirement(*tag) {
-                Some(requirement) => format!("does not have {requirement}"),
+                Some(requirement) => {
+                    missing_tag_message(requirement, wheel_tag_example(*tag, tags, None))
+                }
                 None => "has a variant that this resolution does not support".to_string(),
             }),
-            Self::MissingPlatform(marker) => Some(match required_platform(*marker) {
-                Some(platform) => format!("does not support the required environment ({platform})"),
-                None => "does not support the required environment".to_string(),
-            }),
+            Self::MissingPlatform {
+                marker,
+                required_libc,
+            } => {
+                let environment = required_platform(*marker).map_or_else(
+                    || "the required environment".to_string(),
+                    |platform| format!("the required environment ({platform})"),
+                );
+                Some(match required_libc {
+                    Some(libc) => format!("does not support {libc} in {environment}"),
+                    None => format!("does not support {environment}"),
+                })
+            }
             Self::RequiresPython(..) | Self::NoBinary | Self::Yanked(_) | Self::ExcludeNewer(_) => {
                 None
             }
@@ -993,7 +1015,7 @@ impl IncompatibleWheel {
                         timestamp_other < timestamp_self
                     }
                 },
-                Self::MissingPlatform(_)
+                Self::MissingPlatform { .. }
                 | Self::NoBinary
                 | Self::RequiresPython(_, _)
                 | Self::Tag(_)
@@ -1002,7 +1024,7 @@ impl IncompatibleWheel {
             Self::Tag(tag_self) => match other {
                 Self::ExcludeNewer(_) => false,
                 Self::Tag(tag_other) => tag_self > tag_other,
-                Self::MissingPlatform(_)
+                Self::MissingPlatform { .. }
                 | Self::NoBinary
                 | Self::RequiresPython(_, _)
                 | Self::Yanked(_) => true,
@@ -1011,13 +1033,13 @@ impl IncompatibleWheel {
                 Self::ExcludeNewer(_) | Self::Tag(_) => false,
                 // Version specifiers cannot be reasonably compared
                 Self::RequiresPython(_, _) => false,
-                Self::MissingPlatform(_) | Self::NoBinary | Self::Yanked(_) => true,
+                Self::MissingPlatform { .. } | Self::NoBinary | Self::Yanked(_) => true,
             },
             Self::Yanked(_) => match other {
                 Self::ExcludeNewer(_) | Self::Tag(_) | Self::RequiresPython(_, _) => false,
                 // Yanks with a reason are more helpful for errors
                 Self::Yanked(yanked_other) => matches!(yanked_other, Yanked::Reason(_)),
-                Self::MissingPlatform(_) | Self::NoBinary => true,
+                Self::MissingPlatform { .. } | Self::NoBinary => true,
             },
             Self::NoBinary => match other {
                 Self::ExcludeNewer(_)
@@ -1025,9 +1047,9 @@ impl IncompatibleWheel {
                 | Self::RequiresPython(_, _)
                 | Self::Yanked(_) => false,
                 Self::NoBinary => false,
-                Self::MissingPlatform(_) => true,
+                Self::MissingPlatform { .. } => true,
             },
-            Self::MissingPlatform(_) => false,
+            Self::MissingPlatform { .. } => false,
         }
     }
 }

@@ -8907,11 +8907,12 @@ fn compile_transitive_constraint_incompatible_wheel() -> Result<()> {
     uv_snapshot!(context.filters(), context.pip_compile()
         .arg("requirements.in")
         .arg("--constraint").arg("constraints.txt")
+        .arg("--python-version").arg("3.12")
         .arg("--index-url").arg(server.index_url()), @"
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: The selected child==2.0 wheel has no tags matching the target Python version (e.g., `cp312`).
+      cause: The selected child==2.0 wheel has no tags matching Python >=3.12.
              The wheel is at `http://[LOCALHOST]/…/child-2.0-cp311-none-any.whl`.
              And because all versions of parent depend on child>=2,<3 and you require parent, we can conclude that your requirements are unsatisfiable.
     ");

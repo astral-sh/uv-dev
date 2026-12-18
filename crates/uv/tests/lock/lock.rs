@@ -47706,10 +47706,51 @@ fn lock_unsupported_wheel_url_requires_python() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Your project requires numpy, but the selected numpy==2.3.5 wheel has no tags matching the target Python version (e.g., `cp312`).
+      cause: Your project requires numpy, but the selected numpy==2.3.5 wheel has no tags matching Python >=3.12.
              The wheel is at `https://files.pythonhosted.org/…/numpy-2.3.5-cp311-cp311-macosx_14_0_arm64.whl`.
     ");
 
+    Ok(())
+}
+
+/// The marker on `b` creates a Python 3.13 split where the CPython 3.12 wheel for `a` is unusable.
+#[cfg(feature = "test-universal")]
+#[test]
+fn lock_direct_wheel_in_narrowed_python_fork() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let version = "1.0.0".parse()?;
+    let (filename, wheel) = WheelBuilder::new(&"a".parse()?, &version)
+        .tag("cp312-cp312-win_amd64")
+        .build();
+    context.temp_dir.child(&filename).write_binary(&wheel)?;
+    let (other, wheel) = WheelBuilder::new(&"b".parse()?, &version).build();
+    context.temp_dir.child(other).write_binary(&wheel)?;
+
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+        [project]
+        name = "project"
+        version = "0.1.0"
+        requires-python = ">=3.12"
+        dependencies = ["a", "b; python_version >= '3.13'"]
+
+        [tool.uv.sources]
+        a = {{ path = "{filename}" }}
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.lock()
+        .arg("--no-index")
+        .arg("--find-links").arg("."), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies for split (markers: python_full_version >= '3.13')
+      cause: Your project requires a, but the selected a==1.0.0 wheel has no tags matching Python >=3.13.
+             The wheel is at `a-1.0.0-cp312-cp312-win_amd64.whl`.
+
+    hint: While the active Python version is 3.12, the resolution failed for other Python versions supported by your project. Consider limiting your project's supported Python versions using `requires-python`.
+    ");
     Ok(())
 }
 
