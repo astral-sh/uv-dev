@@ -157,6 +157,20 @@ pub enum ResolutionDiagnostic {
     },
 }
 
+impl uv_errors::Hinted for ResolutionDiagnostic {
+    fn hints(&self) -> uv_errors::Hints<'_> {
+        match self {
+            Self::MissingLowerBound { package_name } => uv_errors::Hints::from(format!(
+                "To avoid outdated versions with `--resolution lowest`, set a lower bound with a constraint. \
+                In projects, add `{package_name}>=<version>` to `tool.uv.constraint-dependencies`",
+            )),
+            Self::MissingExtra { .. } | Self::MissingGroup { .. } | Self::YankedVersion { .. } => {
+                uv_errors::Hints::none()
+            }
+        }
+    }
+}
+
 impl Diagnostic for ResolutionDiagnostic {
     /// Convert the diagnostic into a user-facing message.
     fn message(&self) -> String {
@@ -177,11 +191,7 @@ impl Diagnostic for ResolutionDiagnostic {
                 }
             }
             Self::MissingLowerBound { package_name: name } => {
-                format!(
-                    "The transitive dependency `{name}` is unpinned. \
-                    Consider setting a lower bound with a constraint when using \
-                    `--resolution lowest` to avoid using outdated versions."
-                )
+                format!("The transitive dependency `{name}` is unpinned")
             }
         }
     }

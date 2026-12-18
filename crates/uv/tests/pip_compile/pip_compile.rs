@@ -14713,7 +14713,8 @@ fn compile_index_url_unsafe_lowest() -> Result<()> {
         # via -r requirements.in
 
     ----- stderr -----
-    warning: The direct dependency `anyio` is unpinned. Consider setting a lower bound when using `--resolution lowest` or `--resolution lowest-direct` to avoid using outdated versions.
+    warning: The direct dependency `anyio` is unpinned
+      hint: Consider setting a lower bound when using `--resolution lowest` to avoid using outdated versions
     Resolved 1 package in [TIME]
     "
     );
@@ -17274,7 +17275,8 @@ fn compile_lowest_extra_unpinned_warning() -> Result<()> {
         #   a
 
     ----- stderr -----
-    warning: The direct dependency `a` is unpinned. Consider setting a lower bound when using `--resolution lowest` or `--resolution lowest-direct` to avoid using outdated versions.
+    warning: The direct dependency `a` is unpinned
+      hint: Consider setting a lower bound when using `--resolution lowest` to avoid using outdated versions
     Resolved 3 packages in [TIME]
     "
     );
