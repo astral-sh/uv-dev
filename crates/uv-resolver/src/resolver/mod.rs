@@ -2772,9 +2772,10 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             };
             if let Some(response) = versions_response {
                 if let VersionsResponse::Found(ref version_maps) = *response {
-                    // Only retain proof packages with one listing for the sole-release
-                    // explanation. Copies on different indexes can fail for different reasons.
+                    // The proof identifies the rejected version. An installed copy or a
+                    // second index can supply different metadata for that same version.
                     if version_maps.len() == 1
+                        && self.installed_packages.get_packages(name).is_empty()
                         && let Some(versions) = known_versions.0.remove(name)
                     {
                         report_versions.0.insert(name.clone(), versions);
