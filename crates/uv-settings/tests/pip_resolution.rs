@@ -2,8 +2,9 @@
 //! permitted. Check each permission independently, since successful wheel
 //! selection says nothing about permission to run a build backend.
 
-use std::error::Error;
 use std::slice;
+
+use anyhow::Result;
 
 use uv_configuration::PackageNameSpecifier::{All, None as Reset, Package};
 use uv_configuration::RequirementsBuildDirective::{NoBinary, OnlyBinary};
@@ -11,10 +12,10 @@ use uv_configuration::{
     BuildOptions, PackageNameSpecifier, RequirementsBuildDirective, RequirementsBuildDirectives,
 };
 use uv_normalize::PackageName;
-
-use super::PipBuildEnvironment;
-use crate::pip::PipOptionLayer;
-use crate::{BuildEnvironment, Options, PipConfiguration, PipOptions};
+use uv_settings::{
+    EnvironmentOptions, Options, PipBuildEnvironment, PipConfiguration, PipOptions, PipSettings,
+};
+use uv_static::EnvVars;
 
 #[derive(Clone, Copy, Debug)]
 enum Input<'a> {
@@ -35,7 +36,7 @@ enum Format {
 use Format::{Source, Wheel};
 
 #[test]
-fn which_formats_can_resolve() -> Result<(), Box<dyn Error>> {
+fn which_formats_can_resolve() -> Result<()> {
     let name: PackageName = "basic-package".parse()?;
     let basic = Package(name.clone());
     let named = slice::from_ref(&basic);
@@ -91,28 +92,49 @@ fn which_formats_can_resolve() -> Result<(), Box<dyn Error>> {
     ];
 
     for &(inputs, expected) in cases {
-        let options = resolve(inputs, PipBuildEnvironment::Apply)?;
+        let options = resolve_build_options(inputs, PipBuildEnvironment::Apply)?;
         assert_eq!(permitted(&options, &name), expected, "inputs {inputs:?}");
     }
 
     // The named exception leaves the build ban in force for other packages.
     let unrelated = "unrelated".parse()?;
     assert_eq!(
-        permitted(&resolve(with_env, PipBuildEnvironment::Apply)?, &unrelated),
+        permitted(
+            &resolve_build_options(with_env, PipBuildEnvironment::Apply)?,
+            &unrelated
+        ),
         [Wheel]
     );
     Ok(())
 }
 
 #[test]
-fn ignoring_build_environment_still_honors_invocation_bans() -> Result<(), Box<dyn Error>> {
+fn ignoring_build_environment_still_honors_invocation_bans() -> Result<()> {
     let name = "basic-package".parse()?;
-    let options = resolve(&[UvNoBuild(true)], PipBuildEnvironment::Ignore)?;
+    let options = resolve_build_options(&[UvNoBuild(true)], PipBuildEnvironment::Ignore)?;
     assert_eq!(permitted(&options, &name), [Wheel, Source]);
 
-    let options = resolve(&[CliNoBuild(true)], PipBuildEnvironment::Ignore)?;
+    let options = resolve_build_options(&[CliNoBuild(true)], PipBuildEnvironment::Ignore)?;
     assert_eq!(permitted(&options, &name), [Wheel]);
     Ok(())
+}
+
+#[test]
+fn resolve_rejects_late_build_hash_flag() {
+    for required in [true, false] {
+        let args = PipOptions {
+            require_build_hashes: Some(required),
+            ..PipOptions::default()
+        };
+        let error = resolve(args, None, PipBuildEnvironment::Apply, None)
+            .expect_err("An explicit build hash flag must go through the earlier policy step");
+        assert!(
+            error
+                .to_string()
+                .contains("PipConfiguration::build_hash_checking"),
+            "{error}"
+        );
+    }
 }
 
 fn permitted(options: &BuildOptions, name: &PackageName) -> Vec<Format> {
@@ -126,18 +148,13 @@ fn permitted(options: &BuildOptions, name: &PackageName) -> Vec<Format> {
     formats
 }
 
-fn resolve(
+fn resolve_build_options(
     inputs: &[Input<'_>],
     build_environment: PipBuildEnvironment,
-) -> Result<BuildOptions, Box<dyn Error>> {
+) -> Result<BuildOptions> {
     let mut cli = PipOptions::default();
-    let mut env = BuildEnvironment {
-        no_binary: Ok(None),
-        no_build: Ok(None),
-        no_binary_package: None,
-        no_build_package: None,
-    };
-    let mut filesystem = None;
+    let mut uv_no_build = None;
+    let mut config = None;
     let mut requirements = RequirementsBuildDirectives::default();
     for &input in inputs {
         match input {
@@ -150,8 +167,8 @@ fn resolve(
                 .get_or_insert_default()
                 .extend_from_slice(names),
             CliNoBuild(value) => cli.no_build = Some(value),
-            UvNoBuild(value) => env.no_build = Ok(Some(value)),
-            Config(file) => filesystem = Some(toml::from_str::<Options>(file)?.into()),
+            UvNoBuild(value) => uv_no_build = Some(value),
+            Config(file) => config = Some(file),
             Requirements(directives) => {
                 for directive in directives {
                     requirements.apply_line_legacy(directive.clone());
@@ -159,10 +176,33 @@ fn resolve(
             }
         }
     }
-    let config = PipConfiguration::new(filesystem);
-    let (_, directives) = PipOptionLayer::command_line(cli);
-    let invocation = config
-        .configured_bans
-        .select(directives, build_environment, env)?;
-    Ok(invocation.resolve(requirements))
+    let settings = resolve(cli, config, build_environment, uv_no_build)?;
+    Ok(settings.build_options.resolve(requirements))
+}
+
+fn resolve(
+    args: PipOptions,
+    config: Option<&str>,
+    build_environment: PipBuildEnvironment,
+    uv_no_build: Option<bool>,
+) -> Result<PipSettings> {
+    // Hold the environment lock through resolution. Index settings also
+    // consult process variables after EnvironmentOptions has been parsed.
+    temp_env::with_vars_unset(EnvVars::all_names(), || {
+        temp_env::with_var(
+            EnvVars::UV_NO_BUILD,
+            uv_no_build.map(|value| value.to_string()),
+            || {
+                let filesystem = config
+                    .map(toml::from_str::<Options>)
+                    .transpose()?
+                    .map(Into::into);
+                PipConfiguration::new(filesystem).resolve(
+                    args,
+                    build_environment,
+                    EnvironmentOptions::new()?,
+                )
+            },
+        )
+    })
 }

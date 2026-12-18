@@ -167,6 +167,3 @@ impl fmt::Debug for PipBuildInputs {
             .fmt(f)
     }
 }
-
-#[cfg(test)]
-mod tests;

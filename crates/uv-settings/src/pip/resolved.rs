@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 
 use uv_configuration::{
     AnnotationStyle, BreakSystemPackagesRequest, BuildIsolation, CompileBytecodeRequest,
@@ -87,12 +87,21 @@ pub struct PipSettings {
 
 impl PipConfiguration {
     /// Apply the invocation over these file defaults, including any explicit build restrictions.
+    ///
+    /// Build commands must pass the invocation's `require_build_hashes` flag
+    /// to [`Self::build_hash_checking`] before validating interpreter arguments
+    /// so the preview warning is emitted even if those arguments are invalid.
+    /// This method returns an error if the flag is supplied in `args`.
     pub fn resolve(
         self,
         mut args: PipOptions,
         build_environment: PipBuildEnvironment,
         environment: EnvironmentOptions,
     ) -> Result<PipSettings> {
+        ensure!(
+            args.require_build_hashes.is_none(),
+            "Pass `require_build_hashes` to `PipConfiguration::build_hash_checking` before calling `resolve`"
+        );
         let Self {
             mut layer,
             configured_bans,
@@ -125,7 +134,7 @@ impl PipConfiguration {
             index_strategy,
             torch_backend,
             keyring_provider,
-            // Read by build_hash_checking only on commands that build packages.
+            // The configured value participates in the earlier build_hash_checking step.
             require_build_hashes: _,
             extra_build_dependencies,
             extra_build_variables,

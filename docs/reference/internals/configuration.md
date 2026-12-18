@@ -21,7 +21,7 @@ To explain the second row, you need to see two decisions together.
    names `idna` in a wheel ban, so uv can run its build backend.
 
 The [0.14 wheel requirement change][wheels] exposed this interaction. Start with
-`which_formats_can_resolve` in `crates/uv-settings/src/pip/build/tests.rs`. Changing a rule
+`which_formats_can_resolve` in `crates/uv-settings/tests/pip_resolution.rs`. Changing a rule
 should change the permissions in the affected rows. To see whether the backend actually
 runs, read `pip_build_default_absorbs_named_cli_ban` in
 `crates/uv/tests/pip_install/pip_install.rs`.
