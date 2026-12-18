@@ -12,6 +12,8 @@ use uv_tool::{InstalledTools, Tool, ToolEntrypoint};
 use uv_command_support::ExitStatus;
 use uv_command_support::Printer;
 
+use crate::ownership::owned_executables;
+
 /// Uninstall a tool.
 pub async fn uninstall(name: Vec<PackageName>, printer: Printer) -> Result<ExitStatus> {
     let installed_tools = InstalledTools::from_settings()?.init()?;
@@ -47,7 +49,7 @@ async fn do_uninstall(
     names: Vec<PackageName>,
     printer: Printer,
 ) -> Result<()> {
-    let mut dangling = false;
+    let mut removed_environment = false;
     let mut entrypoints = if names.is_empty() {
         let mut entrypoints = vec![];
         for (name, receipt) in installed_tools.tools()? {
@@ -55,7 +57,7 @@ async fn do_uninstall(
                 // If the tool is not installed properly, attempt to remove the environment anyway.
                 match installed_tools.remove_environment(&name) {
                     Ok(()) => {
-                        dangling = true;
+                        removed_environment = true;
                         writeln!(
                             printer.stderr(),
                             "Removed dangling environment for `{name}`"
@@ -75,7 +77,8 @@ async fn do_uninstall(
                 }
             };
 
-            entrypoints.extend(uninstall_tool(&name, &receipt, installed_tools).await?);
+            entrypoints.extend(uninstall_tool(&name, &receipt, installed_tools, printer).await?);
+            removed_environment = true;
         }
         entrypoints
     } else {
@@ -85,7 +88,7 @@ async fn do_uninstall(
                 // If the tool is not installed properly, attempt to remove the environment anyway.
                 match installed_tools.remove_environment(&name) {
                     Ok(()) => {
-                        dangling = true;
+                        removed_environment = true;
                         writeln!(
                             printer.stderr(),
                             "Removed dangling environment for `{name}`"
@@ -103,15 +106,16 @@ async fn do_uninstall(
                 }
             };
 
-            entrypoints.extend(uninstall_tool(&name, &receipt, installed_tools).await?);
+            entrypoints.extend(uninstall_tool(&name, &receipt, installed_tools, printer).await?);
+            removed_environment = true;
         }
         entrypoints
     };
     entrypoints.sort_unstable_by(|a, b| a.name.cmp(&b.name));
 
     if entrypoints.is_empty() {
-        // If we removed at least one dangling environment, there's no need to summarize.
-        if !dangling {
+        // An environment without owned executables is reported separately.
+        if !removed_environment {
             writeln!(printer.stderr(), "Nothing to uninstall")?;
         }
         return Ok(());
@@ -136,16 +140,29 @@ async fn uninstall_tool(
     name: &PackageName,
     receipt: &Tool,
     tools: &InstalledTools,
+    printer: Printer,
 ) -> Result<Vec<ToolEntrypoint>> {
-    // Remove the tool itself.
-    tools.remove_environment(name)?;
+    let owned = owned_executables(
+        tools,
+        name,
+        receipt
+            .entrypoints()
+            .iter()
+            .map(|entry| entry.install_path.clone()),
+    )?;
+    let entrypoints: Vec<_> = receipt
+        .entrypoints()
+        .iter()
+        .filter(|entry| owned.contains(&entry.install_path))
+        .cloned()
+        .collect();
 
     #[cfg(windows)]
     let itself = std::env::current_exe().ok();
 
-    // Remove the tool's entrypoints.
-    let entrypoints = receipt.entrypoints();
-    for entrypoint in entrypoints {
+    // Remove confirmed launchers first. Partial environment cleanup can delete
+    // the installed scripts we need to identify launcher copies on Windows.
+    for entrypoint in &entrypoints {
         debug!(
             "Removing executable: {}",
             entrypoint.install_path.user_display()
@@ -153,7 +170,7 @@ async fn uninstall_tool(
 
         #[cfg(windows)]
         if itself.as_ref().is_some_and(|itself| {
-            std::path::absolute(&entrypoint.install_path).is_ok_and(|target| *itself == target)
+            crate::ownership::same_destination(&entrypoint.install_path, itself)
         }) {
             self_replace::self_delete()?;
             continue;
@@ -173,5 +190,9 @@ async fn uninstall_tool(
         }
     }
 
-    Ok(entrypoints.to_vec())
+    tools.remove_environment(name)?;
+    if entrypoints.is_empty() {
+        writeln!(printer.stderr(), "Removed environment for `{name}`")?;
+    }
+    Ok(entrypoints)
 }
