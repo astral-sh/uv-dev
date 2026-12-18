@@ -15674,7 +15674,8 @@ fn yanks_with_distinct_rejections() -> Result<()> {
         r#"
         [packages.client.versions]
         1 = { yanked = "Bad metadata" }
-        2 = { requires = ["core>=2"] }
+        2 = { requires = ["core!=1"] }
+        "2.1" = { requires = ["core==2"] }
         3 = { yanked = "Bad metadata" }
         4 = { yanked = "Wrong wheel tags" }
         5 = { yanked = true }
@@ -15689,19 +15690,40 @@ fn yanks_with_distinct_rejections() -> Result<()> {
     context
         .temp_dir
         .child("requirements.in")
-        .write_str("client<7\ncore<2\n")?;
+        .write_str("client<7\ncore==1\n")?;
     uv_snapshot!(context.filters(), context.pip_compile()
         .arg("requirements.in")
         .arg("--index-url").arg(server.index_url()), @"
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: The eligible releases matching client<7 require core>=2, which rules out the requested core<2.
+      cause: The eligible releases matching client<7 require core!=1, which rules out the requested core==1.
              client 1 was yanked (reason: Bad metadata).
              client 3 was yanked (reason: Bad metadata).
              client 4 was yanked (reason: Wrong wheel tags).
              2 more releases were yanked. Run with `--verbose` to see all yank details.
     ");
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .env("RUST_LOG", "uv_resolver::error=debug")
+        .arg("requirements.in")
+        .arg("--index-url").arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    DEBUG Candidates considered
+    client 1 was yanked (reason: Bad metadata).
+    client 2 requires core!=1.
+    For client 2.1, only core version 2 or its local builds match.
+    client 3 was yanked (reason: Bad metadata).
+    client 4 was yanked (reason: Wrong wheel tags).
+    client 5 and 6 were yanked.
+    error: No solution found when resolving dependencies
+      cause: The eligible releases matching client<7 require core!=1, which rules out the requested core==1.
+             client 1 was yanked (reason: Bad metadata).
+             client 3 was yanked (reason: Bad metadata).
+             client 4 was yanked (reason: Wrong wheel tags).
+             2 more releases were yanked.
+    ");
+
     Ok(())
 }
 

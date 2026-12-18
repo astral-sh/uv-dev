@@ -135,8 +135,7 @@ impl<'a> History<'a> {
             return None;
         }
 
-        if let Ok(interval) = ranges.encoded_versions().iter().exactly_one() {
-            let bound = quote(interval)?;
+        if let Some(bound) = quote_requirement(&ranges) {
             return Some(format!(
                 "The eligible releases matching {parent_request} require {child}{bound}, which rules out the requested {child_request}."
             ));
