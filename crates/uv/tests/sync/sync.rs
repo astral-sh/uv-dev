@@ -14442,6 +14442,33 @@ fn sync_frozen_script_index_config_file_hint() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn sync_script_init_command() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+
+    context.temp_dir.child("scripts").create_dir_all()?;
+    uv_snapshot!(context.filters(), context.sync()
+        .env(EnvVars::BASH_VERSION, "5")
+        .args(["--directory", "scripts", "--script", "my script.py"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: Failed to read `my script.py` (not found); run `uv init --script 'scripts/my script.py'` to create a PEP 723 script
+    ");
+
+    context
+        .temp_dir
+        .child("scripts/my script.py")
+        .write_str("print(1)")?;
+    uv_snapshot!(context.filters(), context.sync()
+        .env(EnvVars::BASH_VERSION, "5")
+        .args(["--directory", "scripts", "--script", "my script.py"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: `my script.py` does not contain a PEP 723 metadata tag; run `uv init --script 'scripts/my script.py'` to initialize the script
+    ");
+    Ok(())
+}
+
 /// Frozen script locks are read before selecting or creating the script environment.
 #[test]
 fn sync_frozen_script_lockfile_before_environment() -> Result<()> {
