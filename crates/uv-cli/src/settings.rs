@@ -44,12 +44,12 @@ use uv_python_types::{
 };
 use uv_redacted::SafeUrl;
 use uv_settings::{
-    Combine, EnvFlag, EnvironmentOptions, FilesystemOptions, FrozenFlag, FrozenSource,
-    IndexOptions, LockCheck, LockedFlag, LockedSource, MalwareCheckSettings, Options,
+    AuditOptions, Combine, EnvFlag, EnvironmentOptions, FilesystemOptions, FrozenFlag,
+    FrozenSource, IndexOptions, LockCheck, LockedFlag, LockedSource, MalwareCheckSettings, Options,
     PipBuildDirectives, PipBuildInputs, PipConfiguration, PipIndexOptions, PipOptionLayer,
     PipOptions, PreviewFeaturesOption, PreviewOption, PublishOptions, PythonInstallMirrors,
     PythonListKinds, ResolverInstallerOptions, ResolverInstallerSchema, ResolverInstallerSettings,
-    ResolverSettings, TlsCaStore, resolve_prerelease,
+    ResolverSettings, TlsCaStore, resolve_insecure_hosts, resolve_prerelease,
 };
 use uv_static::EnvVars;
 use uv_torch::{AmdGpuArchitecture, TorchMode};
@@ -343,23 +343,16 @@ impl NetworkSettings {
             custom_certificate_file,
         )?;
 
-        let allow_insecure_host = args
-            .allow_insecure_host
-            .as_ref()
-            .map(|allow_insecure_host| {
-                allow_insecure_host
+        let allow_insecure_host = resolve_insecure_hosts(
+            args.allow_insecure_host.as_ref().map(|hosts| {
+                hosts
                     .iter()
-                    .filter_map(|value| value.clone().into_option())
-            })
-            .into_iter()
-            .flatten()
-            .chain(
-                workspace
-                    .and_then(|workspace| workspace.globals.allow_insecure_host.clone())
-                    .into_iter()
-                    .flatten(),
-            )
-            .collect();
+                    .cloned()
+                    .filter_map(Maybe::into_option)
+                    .collect()
+            }),
+            workspace.and_then(|workspace| workspace.globals.allow_insecure_host.clone()),
+        );
         let http_proxy = workspace.and_then(|workspace| workspace.globals.http_proxy.clone());
         let https_proxy = workspace.and_then(|workspace| workspace.globals.https_proxy.clone());
         let no_proxy = workspace.and_then(|workspace| workspace.globals.no_proxy.clone());
@@ -1298,6 +1291,34 @@ impl ToolListSettings {
     }
 }
 
+impl AuditCommonArgs {
+    /// Both explicit audit commands inherit vulnerability suppressions.
+    /// The malware check and its endpoint apply only to automatic checks.
+    fn with_configured_ignores(self, filesystem: Option<&FilesystemOptions>) -> Self {
+        let cli = AuditOptions {
+            ignore: (!self.ignore.is_empty()).then_some(self.ignore),
+            ignore_until_fixed: (!self.ignore_until_fixed.is_empty())
+                .then_some(self.ignore_until_fixed),
+            ..AuditOptions::default()
+        };
+        let configured = filesystem
+            .and_then(|options| options.audit.clone())
+            .unwrap_or_default();
+
+        let AuditOptions {
+            ignore,
+            ignore_until_fixed,
+            malware_check: _,
+            malware_check_url: _,
+        } = cli.combine(configured);
+        Self {
+            ignore: ignore.unwrap_or_default(),
+            ignore_until_fixed: ignore_until_fixed.unwrap_or_default(),
+            ..self
+        }
+    }
+}
+
 /// The resolved settings to use for a `tool audit` invocation.
 #[derive(Debug, Clone)]
 pub struct ToolAuditSettings {
@@ -1317,43 +1338,27 @@ impl ToolAuditSettings {
         filesystem: Option<FilesystemOptions>,
         environment: &EnvironmentOptions,
     ) -> Self {
-        let ToolAuditArgs {
-            name,
-            all,
-            audit:
-                AuditCommonArgs {
-                    offline: _,
-                    output_format,
-                    ignore,
-                    ignore_until_fixed,
-                    service_format,
-                    service_url,
-                },
-        } = args;
+        let ToolAuditArgs { name, all, audit } = args;
 
-        let audit = filesystem
-            .as_ref()
-            .and_then(|options| options.audit.clone())
-            .unwrap_or_default();
-
-        let ignore = ignore
-            .into_iter()
-            .chain(audit.ignore.unwrap_or_default())
-            .map(VulnerabilityID::new)
-            .collect();
-        let ignore_until_fixed = ignore_until_fixed
-            .into_iter()
-            .chain(audit.ignore_until_fixed.unwrap_or_default())
-            .map(VulnerabilityID::new)
-            .collect();
+        let AuditCommonArgs {
+            offline: _,
+            output_format,
+            ignore,
+            ignore_until_fixed,
+            service_format,
+            service_url,
+        } = audit.with_configured_ignores(filesystem.as_ref());
 
         Self {
             names: if all { vec![] } else { name },
             output_format,
             service_format,
             service_url,
-            ignore,
-            ignore_until_fixed,
+            ignore: ignore.into_iter().map(VulnerabilityID::new).collect(),
+            ignore_until_fixed: ignore_until_fixed
+                .into_iter()
+                .map(VulnerabilityID::new)
+                .collect(),
             filesystem: configured_resolver_installer_options(filesystem, environment),
         }
     }
@@ -3159,15 +3164,7 @@ impl AuditSettings {
             no_locked,
             frozen,
             no_frozen,
-            audit:
-                AuditCommonArgs {
-                    offline: _,
-                    output_format,
-                    ignore,
-                    ignore_until_fixed,
-                    service_format,
-                    service_url,
-                },
+            audit,
             build,
             resolver,
         } = args;
@@ -3176,10 +3173,14 @@ impl AuditSettings {
             .as_ref()
             .map_or_default(|fs| fs.install_mirrors.clone());
 
-        let filesystem_audit = filesystem
-            .as_ref()
-            .and_then(|fs| fs.audit.clone())
-            .unwrap_or_default();
+        let AuditCommonArgs {
+            offline: _,
+            output_format,
+            ignore,
+            ignore_until_fixed,
+            service_format,
+            service_url,
+        } = audit.with_configured_ignores(filesystem.as_ref());
 
         let no_dev = no_dev || environment.no_dev.value == Some(true);
 
@@ -3226,19 +3227,11 @@ impl AuditSettings {
             output_format,
             service_format,
             service_url,
-            ignore: {
-                let config_ignore = filesystem_audit.ignore.unwrap_or_default();
-                let mut merged = ignore;
-                merged.extend(config_ignore);
-                merged.into_iter().map(VulnerabilityID::new).collect()
-            },
-            ignore_until_fixed: {
-                let config_ignore_until_fixed =
-                    filesystem_audit.ignore_until_fixed.unwrap_or_default();
-                let mut merged = ignore_until_fixed;
-                merged.extend(config_ignore_until_fixed);
-                merged.into_iter().map(VulnerabilityID::new).collect()
-            },
+            ignore: ignore.into_iter().map(VulnerabilityID::new).collect(),
+            ignore_until_fixed: ignore_until_fixed
+                .into_iter()
+                .map(VulnerabilityID::new)
+                .collect(),
         })
     }
 }
@@ -4404,6 +4397,8 @@ fn configured_resolver_installer_options(
     filesystem: Option<FilesystemOptions>,
     environment: &EnvironmentOptions,
 ) -> ResolverInstallerOptions {
+    // Environment indexes combine with file defaults. A saved tool receipt
+    // takes priority over these indexes when upgrading that tool.
     let options = filesystem
         .map(FilesystemOptions::into_options)
         .map(|options| ResolverInstallerOptions::from(options.top_level))
@@ -4418,18 +4413,17 @@ fn apply_resolver_installer_env_defaults(
     mut options: ResolverInstallerOptions,
     environment: &EnvironmentOptions,
 ) -> ResolverInstallerOptions {
-    options.variants_target = options
-        .variants_target
-        .or_else(|| environment.variants_target.clone());
-    options.require_build_hashes = environment.require_build_hashes(options.require_build_hashes);
-    options.no_binary_package = options
-        .no_binary_package
-        .combine(environment.build.no_binary_package.clone().map(Into::into));
-    options.no_build_package = options
-        .no_build_package
-        .combine(environment.build.no_build_package.clone().map(Into::into));
+    // A CLI source-package list replaces the environment list. The result
+    // still extends any file or receipt declarations.
     options.no_sources_package = environment.no_sources_package(options.no_sources_package);
-    options
+
+    options.combine(ResolverInstallerOptions {
+        variants_target: environment.variants_target.clone(),
+        require_build_hashes: environment.require_build_hashes,
+        no_binary_package: environment.build.no_binary_package.clone().map(Into::into),
+        no_build_package: environment.build.no_build_package.clone().map(Into::into),
+        ..ResolverInstallerOptions::default()
+    })
 }
 
 /// The resolved settings to use for an invocation of the `pip` CLI.

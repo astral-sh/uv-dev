@@ -353,6 +353,7 @@ impl TlsOptions {
 
 /// Global settings, relevant to all invocations.
 #[derive(Debug, Clone, Default, Deserialize, CombineOptions, OptionsMetadata)]
+#[combine(share)]
 #[serde(try_from = "GlobalOptionsWire", rename_all = "kebab-case")]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schemars", schemars(!try_from))]
@@ -875,10 +876,6 @@ impl ResolverInstallerOptions {
 }
 
 impl crate::EnvironmentOptions {
-    pub fn require_build_hashes(&self, cli: Option<bool>) -> Option<bool> {
-        ResolverInstallerSchema::merge_require_build_hashes(cli, self.require_build_hashes)
-    }
-
     /// Like other CLI package selections, these names extend file declarations.
     /// The environment supplies a list only when the CLI omits one.
     pub fn no_sources_package(&self, cli: Option<Vec<PackageName>>) -> Option<Vec<PackageName>> {

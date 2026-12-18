@@ -3357,7 +3357,8 @@ fn allow_insecure_host() -> anyhow::Result<()> {
     let requirements_in = context.temp_dir.child("requirements.in");
     requirements_in.write_str("anyio>3.0.0")?;
 
-    diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.pip_compile())
+    let env = diff_uv_snapshot!(context.filters(), &baseline, add_shared_args(context.pip_compile())
+        .env(EnvVars::UV_INSECURE_HOST, "env.example.org")
         .arg("--show-settings")
         .arg("requirements.in"), @r#"
     ...
@@ -3366,6 +3367,11 @@ fn allow_insecure_host() -> anyhow::Result<()> {
              no_proxy: None,
     -        allow_insecure_host: [],
     +        allow_insecure_host: [
+    +            Host {
+    +                scheme: None,
+    +                host: "env.example.org",
+    +                port: None,
+    +            },
     +            Host {
     +                scheme: None,
     +                host: "google.com",
@@ -3383,6 +3389,25 @@ fn allow_insecure_host() -> anyhow::Result<()> {
     ...
     "#
     );
+
+    // The CLI replaces the environment selection and still inherits the configured hosts.
+    diff_uv_snapshot!(context.filters(), &env, add_shared_args(context.pip_compile())
+        .env(EnvVars::UV_INSECURE_HOST, "env.example.org")
+        .arg("--allow-insecure-host")
+        .arg("cli.example.org")
+        .arg("--show-settings")
+        .arg("requirements.in"), @r#"
+    ...
+             allow_insecure_host: [
+                 Host {
+                     scheme: None,
+    -                host: "env.example.org",
+    +                host: "cli.example.org",
+                     port: None,
+                 },
+                 Host {
+    ...
+    "#);
 
     Ok(())
 }

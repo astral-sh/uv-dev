@@ -1,7 +1,7 @@
 use uv_configuration::{
     BuildIsolation, BuildOptions, CompileBytecodeRequest, ExcludeNewer, ForkStrategy,
     HashCheckingMode, IndexStrategy, KeyringProviderType, NoSources, PackageSelector, Prerelease,
-    PrereleaseMode, PrereleasePackage, Reinstall, ResolutionMode, Upgrade,
+    PrereleaseMode, PrereleasePackage, Reinstall, ResolutionMode, TrustedHost, Upgrade,
 };
 use uv_distribution_types::{
     ConfigSettings, DependencyMetadata, ExtraBuildVariables, IndexLocations, PackageConfigSettings,
@@ -14,7 +14,7 @@ use uv_torch::{AmdGpuArchitecture, TorchMode};
 use uv_warnings::warn_user_once;
 use uv_workspace::pyproject::ExtraBuildDependencies;
 
-use crate::{IndexSettingsError, ResolverInstallerOptions};
+use crate::{GlobalOptions, IndexSettingsError, ResolverInstallerOptions};
 
 /// The CLI flag that requested a lock check.
 #[derive(Debug, Clone, Copy)]
@@ -304,4 +304,13 @@ pub(crate) fn resolve_build_hash_checking(require_build_hashes: Option<bool>) ->
         );
     }
     HashCheckingMode::Require
+}
+
+/// An explicit CLI host list replaces `UV_INSECURE_HOST`. Both extend the
+/// configured list of hosts for which certificate verification is disabled.
+pub fn resolve_insecure_hosts(
+    invocation: Option<Vec<TrustedHost>>,
+    configured: Option<Vec<TrustedHost>>,
+) -> Vec<TrustedHost> {
+    GlobalOptions::merge_allow_insecure_host(invocation, configured).unwrap_or_default()
 }
