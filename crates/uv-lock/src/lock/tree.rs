@@ -444,9 +444,9 @@ impl<'env> TreeDisplay<'env> {
                 roots
             } else {
                 let mut roots = if invert {
-                    // A leaf cycle has no package without incoming edges, so choose one
-                    // deterministic package from each strongly connected component
-                    // without incoming edges from another component.
+                    // `--invert` starts at the leaves of the dependency graph. Treat each
+                    // strongly connected component as a single node so a cycle with no
+                    // outside dependencies counts as a leaf.
                     let components = tarjan_scc(&graph);
                     let component_by_node = components
                         .iter()
@@ -459,10 +459,10 @@ impl<'env> TreeDisplay<'env> {
                     components
                         .iter()
                         .enumerate()
-                        // Filter to components with no outgoing edges, i.e. leaves.
+                        // If `a` depends on `b`, the inverted edge is `b -> a`.
+                        // Reject `a`'s component as a leaf if `b` is outside it.
                         .filter(|(component_index, component)| {
                             component.iter().all(|node| {
-                                // Incoming direction, since the graph was already reverse.
                                 graph
                                     .edges_directed(*node, Direction::Incoming)
                                     .all(|edge| {
@@ -470,7 +470,8 @@ impl<'env> TreeDisplay<'env> {
                                     })
                             })
                         })
-                        // Pick an arbitrary but deterministic node as actual leave.
+                        // The choice of root within a cycle is arbitrary. Pick the smallest
+                        // `PackageId` to make it deterministic.
                         .filter_map(|(_, component)| {
                             component
                                 .iter()
