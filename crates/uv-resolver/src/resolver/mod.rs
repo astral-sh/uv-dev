@@ -2709,7 +2709,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
     fn convert_no_solution_err(
         &self,
-        err: pubgrub::NoSolutionError<UvDependencyProvider>,
+        mut err: pubgrub::NoSolutionError<UvDependencyProvider>,
         pins: &FilePins<'_>,
         fork_urls: ForkUrls,
         fork_indexes: ForkIndexes,
@@ -2724,10 +2724,10 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             // Build isolation resolves requirements supplied by the package being built.
             Flexibility::Fixed => None,
         };
-        let (err, requested_exclusions) = NoSolutionError::collapse_local_version_segments(
-            NoSolutionError::collapse_proxies(err),
-        );
-        let err = NoSolutionError::narrow_widened_sets(err, known_versions);
+        err = NoSolutionError::collapse_local_version_segments(NoSolutionError::collapse_proxies(
+            err,
+        ));
+        err = NoSolutionError::narrow_widened_sets(err, known_versions);
 
         let mut unavailable_packages = FxHashMap::default();
         for package in derivation_tree_packages(&err) {
@@ -2858,7 +2858,6 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             self.index.clone(),
             included_versions,
             available_versions,
-            requested_exclusions,
             available_indexes,
             self.selector.clone(),
             self.python_requirement.clone(),

@@ -53,9 +53,6 @@ pub(crate) struct PubGrubReportFormatter<'a> {
     /// See [`crate::error::NoSolutionError::available_versions`].
     pub(crate) available_versions: &'a FxHashMap<PackageName, BTreeSet<Version>>,
 
-    /// Unambiguous `!=` requests from the solver's proof.
-    pub(crate) requested_exclusions: &'a RequestedExclusions,
-
     /// The Python requirement for the resolution.
     pub(crate) python_requirement: &'a PythonRequirement,
 
@@ -64,43 +61,6 @@ pub(crate) struct PubGrubReportFormatter<'a> {
 
     /// The compatible tags for the resolution.
     pub(crate) tags: Option<&'a Tags>,
-}
-
-/// For each package with a disjoint request, the `!=` specifier that matches every such
-/// request in the proof. `None` if they have no single `!=` spelling.
-#[derive(Debug, Default, Clone)]
-pub(crate) struct RequestedExclusions(FxHashMap<PackageName, Option<VersionSpecifier>>);
-
-impl RequestedExclusions {
-    pub(crate) fn record(&mut self, package: &PubGrubPackage, range: &Range<Version>) {
-        let Some(name) = package.name_no_root() else {
-            return;
-        };
-
-        // Different requests can simplify to the same hole, e.g., `!=1` and `!=1,!=3`
-        // when version 3 is unpublished. Contiguous ranges cannot simplify to a hole.
-        let range = range.encoded_versions();
-        if range.iter().nth(1).is_none() {
-            return;
-        }
-
-        self.0
-            .entry(name.clone())
-            .and_modify(|recorded| {
-                if let Some(specifier) = recorded
-                    && Ranges::from(specifier.clone()) != *range
-                {
-                    *recorded = None;
-                }
-            })
-            .or_insert_with(|| {
-                let (Bound::Unbounded, Bound::Excluded(version)) = range.iter().next()? else {
-                    return None;
-                };
-                let specifier = format!("!={version}").parse::<VersionSpecifier>().ok()?;
-                (Ranges::from(specifier.clone()) == *range).then_some(specifier)
-            });
-    }
 }
 
 /// Render a PubGrub report without recursive tree traversal.
@@ -1683,6 +1643,11 @@ fn requested_ranges(derivation_tree: &ErrorTree) -> FxHashMap<&PackageName, Vec<
 
 /// Return `true` if a requested range includes a pre-release version explicitly.
 fn requests_prerelease(range: &Range<Version>) -> bool {
+    // The `.dev0` bounds on either side of a wildcard exclusion are implicit.
+    if excluded_prefix(range).is_some() {
+        return false;
+    }
+
     range.iter().any(|(start, end)| {
         // Ignore, e.g., `>=2.4.dev0,<2.5.dev0`, which is the desugared form of `==2.4.*`.
         if PrefixMatch::from_range(start, end).is_some() {
@@ -1706,6 +1671,20 @@ fn requests_prerelease(range: &Range<Version>) -> bool {
             Bound::Unbounded => false,
         }
     })
+}
+
+/// Recognize a single excluded prefix, e.g., `<1.4.dev0` or `>=1.5.dev0` for `!=1.4.*`.
+fn excluded_prefix(range: &Range<Version>) -> Option<&Version> {
+    let ((Bound::Unbounded, Bound::Excluded(lower)), (Bound::Included(upper), Bound::Unbounded)) =
+        range.iter().collect_tuple()?
+    else {
+        return None;
+    };
+    if lower.epoch() != upper.epoch() {
+        return None;
+    }
+    PrefixMatch::from_range(Bound::Included(lower), Bound::Excluded(upper))?;
+    Some(lower)
 }
 
 /// Return `true` for the excluded `.dev0` upper bounds used to desugar compatible releases.
@@ -2921,15 +2900,24 @@ impl std::fmt::Display for PackageRange<'_> {
             return write!(f, "{package} ∅");
         }
 
+        if self.kind == PackageRangeKind::Dependency
+            && let Some(prefix) = excluded_prefix(self.range)
+            && let Some(version) = prefix.only_release_at_precision(prefix.release().len())
+        {
+            return write!(f, "{package}!={version}.*");
+        }
+
         let segments: Vec<_> = self.range.iter().collect();
+        if segments.len() == 2
+            && self.kind == PackageRangeKind::Dependency
+            && let Some(version) = self.range.complement().as_singleton()
+        {
+            return write!(f, "{package}!={version}");
+        }
+
         if segments.len() > 1 {
             match self.kind {
-                PackageRangeKind::Dependency => {
-                    if let Some(specifier) = self.not_equal_specifier() {
-                        return write!(f, "{package}{specifier}");
-                    }
-                    write!(f, "one of:")?;
-                }
+                PackageRangeKind::Dependency => write!(f, "one of:")?,
                 PackageRangeKind::Compatibility => write!(f, "all of:")?,
                 PackageRangeKind::Available => write!(f, "are available:")?,
             }
@@ -2992,33 +2980,6 @@ fn compatible_release_from_range(lower: &Version, upper: &Version) -> Option<Ver
 }
 
 impl PackageRange<'_> {
-    /// Use the recorded specifier only if it describes the displayed hole and selects the
-    /// same published versions.
-    fn not_equal_specifier(&self) -> Option<&VersionSpecifier> {
-        let formatter = self.formatter?;
-        let name = self.package.name()?;
-        let specifier = formatter.requested_exclusions.0.get(name)?.as_ref()?;
-        let version = specifier.version();
-        if !self.range.iter().eq([
-            (Bound::Unbounded, Bound::Excluded(version)),
-            (Bound::Excluded(version), Bound::Unbounded),
-        ]) {
-            return None;
-        }
-        if !version.is_local() {
-            // A hole at exactly `1.0` admits `1.0+cpu`, while `!=1.0` excludes it.
-            // Any local builds sort immediately after the public version.
-            let versions = formatter.available_versions.get(name)?;
-            let next = versions
-                .range((Bound::Excluded(version), Bound::Unbounded))
-                .next();
-            if next.is_some_and(|next| !specifier.contains(next)) {
-                return None;
-            }
-        }
-        Some(specifier)
-    }
-
     fn depends_on<'a>(
         &'a self,
         package: &'a PubGrubPackage,
@@ -3116,7 +3077,6 @@ mod tests {
     use std::str::FromStr;
 
     use pubgrub::{DefaultStringReporter, Reporter};
-    use test_case::test_case;
     use uv_distribution_types::{
         IndexName, IndexStatusCodeStrategy, ProxyIndex, ProxyIndexUpstream, RequiresPython,
     };
@@ -3142,7 +3102,6 @@ mod tests {
     struct FormatterFixture {
         included_versions: FxHashMap<PackageName, BTreeSet<Version>>,
         available_versions: FxHashMap<PackageName, BTreeSet<Version>>,
-        requested_exclusions: RequestedExclusions,
         python_requirement: PythonRequirement,
         workspace_members: BTreeSet<PackageName>,
     }
@@ -3166,7 +3125,6 @@ mod tests {
             Self {
                 included_versions: FxHashMap::default(),
                 available_versions: FxHashMap::default(),
-                requested_exclusions: RequestedExclusions::default(),
                 python_requirement: PythonRequirement::from_marker_environment(
                     &marker_environment,
                     RequiresPython::greater_than_equal_version(&Version::new([3_u64, 12])),
@@ -3180,7 +3138,6 @@ mod tests {
                 conflicting_pins: None,
                 included_versions: &self.included_versions,
                 available_versions: &self.available_versions,
-                requested_exclusions: &self.requested_exclusions,
                 python_requirement: &self.python_requirement,
                 workspace_members: &self.workspace_members,
                 tags: None,
@@ -3337,74 +3294,6 @@ mod tests {
         Ok(())
     }
 
-    // Published versions can make distinct requests render as the same two ranges.
-    // Abbreviating those ranges must not identify a different requirement.
-    #[test_case(&["!=1,!=2"], Some(&["0", "1", "3"]); "unpublished_exclusion")]
-    #[test_case(&["!=1,!=2.*"], Some(&["0", "1", "3"]); "wildcard")]
-    #[test_case(&["!=1", "!=1,!=2"], Some(&["0", "1", "3"]); "ambiguous")]
-    #[test_case(&["!=1,!=2", "!=1"], Some(&["0", "1", "3"]); "ambiguous_reversed")]
-    #[test_case(&["!=1"], Some(&["0", "1", "1+local", "2"]); "local_build")]
-    #[test_case(&["!=1"], None; "no_listing")]
-    fn do_not_abbreviate_projected_exclusion(
-        requests: &[&str],
-        available: Option<&[&str]>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let mut fixture = FormatterFixture::new();
-        let name = PackageName::from_str("example")?;
-        let package = PubGrubPackage::base(name.clone());
-        if let Some(available) = available {
-            let versions = available
-                .iter()
-                .map(|v| v.parse())
-                .collect::<Result<_, _>>()?;
-            fixture.available_versions.insert(name, versions);
-        }
-        for request in requests {
-            fixture.requested_exclusions.record(
-                &package,
-                &Range::from(request.parse::<VersionSpecifiers>()?),
-            );
-        }
-
-        let projected = Range::singleton("1".parse()?).complement();
-        let formatter = fixture.formatter();
-        assert_eq!(
-            formatter.dependency_range(&package, &projected).to_string(),
-            "one of:\n    example<1\n    example>1\n"
-        );
-        Ok(())
-    }
-
-    #[test_case("1+cpu", "example!=1+cpu"; "local")]
-    #[test_case("1", "one of:\n    example<1\n    example>1\n"; "public")]
-    fn display_singleton_complement(
-        version: &str,
-        dependency: &str,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let mut fixture = FormatterFixture::new();
-        let name = PackageName::from_str("example")?;
-        let package = PubGrubPackage::base(name.clone());
-        let range = Range::singleton(version.parse()?).complement();
-        fixture
-            .available_versions
-            .insert(name, ["1".parse()?].into());
-        fixture.requested_exclusions.record(&package, &range);
-        let formatter = fixture.formatter();
-        assert_eq!(
-            formatter.dependency_range(&package, &range).to_string(),
-            dependency
-        );
-        assert_eq!(
-            formatter.compatible_range(&package, &range).to_string(),
-            format!("all of:\n    example<{version}\n    example>{version}\n")
-        );
-        assert_eq!(
-            formatter.availability_range(&package, &range).to_string(),
-            format!("are available:\n    example<{version}\n    example>{version}\n")
-        );
-        Ok(())
-    }
-
     #[test]
     fn compatible_release_intervals_round_trip() -> Result<(), Box<dyn std::error::Error>> {
         for text in [
@@ -3518,6 +3407,25 @@ mod tests {
             )),
             "all versions of parent depend on example~=1.4.5"
         );
+    }
+
+    #[test]
+    fn excluded_prefix_requires_a_single_wildcard_gap() -> Result<(), Box<dyn std::error::Error>> {
+        let package = PubGrubPackage::base("example".parse()?);
+        let range = Range::from("!=2!1.4.*".parse::<VersionSpecifiers>()?);
+        assert_eq!(
+            PackageRange::dependency(&package, &range, None).to_string(),
+            "example!=2!1.4.*"
+        );
+        assert!(!requests_prerelease(&range));
+
+        let range = Range::from("!=1.4.*,>=1.0a1".parse::<VersionSpecifiers>()?);
+        assert!(excluded_prefix(&range).is_none());
+        assert!(requests_prerelease(&range));
+
+        let range = Range::from("!=1.4.*,!=1.5.*".parse::<VersionSpecifiers>()?);
+        assert!(excluded_prefix(&range).is_none());
+        Ok(())
     }
 
     #[test]
