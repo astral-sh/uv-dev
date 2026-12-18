@@ -1,6 +1,17 @@
 [alias]
 dev = "run --package uv-dev --features dev"
 
+# Hawk measures reachability from uv's binaries. The imported libraries below
+# expose upstream APIs beyond what those two binaries call.
+check-visibility = [
+    "hawk", "check",
+    "--exclude-crate", "uv_axoupdater",
+    "--exclude-crate", "uv_http_range_reader",
+    "--exclude-crate", "uv_reqwest",
+    "--exclude-crate", "uv_reqwest_middleware",
+    "--exclude-crate", "uv_reqwest_retry",
+]
+
 [env]
 # Let snapshot tests run directly without invoking Cargo to locate the workspace.
 INSTA_WORKSPACE_ROOT = { value = ".", relative = true }
