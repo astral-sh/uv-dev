@@ -339,8 +339,8 @@ def get_scheme(use_sysconfig_scheme: bool):
         scheme_name = _infer_prefix()
         paths = sysconfig.get_paths(scheme=scheme_name)
 
-        # Logic here is very arbitrary, we're doing it for compatibility, don't ask.
-        # 1. Pip historically uses a special header path in virtual environments.
+        # Override the `sysconfig` include path to match `pip`'s longstanding convention
+        # of installing headers under `include/site/pythonX.Y` in virtual environments.
         if running_under_virtualenv():
             python_xy = f"python{get_major_minor_version()}"
             paths["include"] = os.path.join(sys.prefix, "include", "site", python_xy)
