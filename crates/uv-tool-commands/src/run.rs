@@ -20,7 +20,7 @@ use uv_cache_info::Timestamp;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::{
     Concurrency, Constraints, DependencyMode, DependencyModifiers, Excludes, GitLfsSetting,
-    Overrides, TargetTriple, ToolRunCommand, ToolRunFlag,
+    Overrides, TargetTriple, ToolRunCommand, ToolRunFlag, ToolRunFlagError, ToolRunTarget,
 };
 use uv_distribution::LoweredExtraBuildDependencies;
 use uv_distribution_types::InstalledDist;
@@ -32,7 +32,7 @@ use uv_errors::{HintOrdering, Hinted, Hints};
 use uv_installer::{BuildSettings, InstallationStrategy, SatisfiesResult, SitePackages};
 use uv_normalize::PackageName;
 use uv_pep440::{VersionSpecifier, VersionSpecifiers};
-use uv_pep508::{MarkerTree, VersionOrUrl};
+use uv_pep508::MarkerTree;
 use uv_preview::Preview;
 use uv_python_discovery::ConfigDiscovery;
 use uv_python_discovery::PythonInstallation;
@@ -127,176 +127,31 @@ fn find_verbose_flag(args: &[std::ffi::OsString]) -> Option<&str> {
     })
 }
 
-/// Warn about upgrade and reinstall flags while still running the tool.
-pub fn warn_deprecated_flags<'a>(
-    flags: impl Iterator<Item = ToolRunFlag<'a>>,
+/// Report each deprecated flag once the runner knows whether it can reuse an installed tool.
+/// A receipt alone cannot establish that the interpreter and dependencies are compatible.
+struct ToolRunWarnings {
     command: ToolRunCommand,
-    target: Option<&str>,
-    from: Option<&str>,
-    isolated: bool,
-    has_requirements: bool,
-) {
-    let mut shown = FxHashSet::default();
-    for flag in flags {
-        let reason = match flag {
-            ToolRunFlag::Upgrade => "Tools cannot be upgraded",
-            ToolRunFlag::Reinstall => "Tools cannot be reinstalled",
-            ToolRunFlag::UpgradePackage(_) => "Packages cannot be upgraded",
-            ToolRunFlag::ReinstallPackage(_) => "Packages cannot be reinstalled",
-            ToolRunFlag::UpgradeGroup(_) => "Dependency groups cannot be upgraded",
-        };
-        warn_user_once!(
-            "{reason} via `{command}`. Use of `{}` in `{command}` will become an error in a future release",
-            flag.as_str();
-            hint: flag_hint(flag, command, target, from, isolated, has_requirements)
-                .filter(|hint| shown.insert(hint.clone()))
-                .into_iter().collect::<Hints<'_>>()
-        );
-    }
+    flags: Vec<ToolRunFlag>,
 }
 
-/// Suggest an alternative without resolving dependencies or creating an environment.
-fn flag_hint(
-    flag: ToolRunFlag<'_>,
-    command: ToolRunCommand,
-    target: Option<&str>,
-    from: Option<&str>,
-    isolated: bool,
-    has_requirements: bool,
-) -> Option<String> {
-    let target = target?;
-    if is_python_script(from.unwrap_or(target)) {
-        return None;
-    }
-    let ToolRequest::Package {
-        target: package, ..
-    } = ToolRequest::parse(target, from).ok()?
-    else {
-        // Interpreter requests such as `python3.12` and `--from pypy` have no tool to maintain.
-        return None;
-    };
-
-    // Only suggest modifying an installation for a plain package request. An explicit
-    // version, extra, or additional requirement may need a different environment.
-    let name = match package {
-        Target::Latest(..) => return None,
-        Target::Version(..) => None,
-        Target::Unspecified(value) => PackageName::from_str(value).ok(),
-    };
-    let installed = name.as_ref().filter(|name| {
-        !isolated
-            && !has_requirements
-            && InstalledTools::from_settings()
-                .is_ok_and(|tools| tools.tool_receipt_path(name).is_file())
-    });
-
-    match flag {
-        ToolRunFlag::Upgrade => {
-            if let Some(name) = installed {
-                return Some(format!(
-                    "Use `uv tool upgrade {name}` to upgrade the installed tool"
-                ));
-            }
-            let Some(name) = name.filter(|_| !has_requirements) else {
-                return Some("Use `--refresh` to refresh cached data for this run".to_string());
+impl ToolRunWarnings {
+    fn emit(self, target: &ToolRunTarget) {
+        let mut shown = FxHashSet::default();
+        for flag in self.flags {
+            let error = ToolRunFlagError {
+                command: self.command,
+                flag,
+                target: target.clone(),
             };
-            // An executable supplied with `--from` can be an arbitrary string.
-            let latest = if from.is_some() {
-                PackageName::from_str(target).ok()?;
-                format!("--from {name}@latest {target}")
-            } else {
-                format!("{target}@latest")
-            };
-            Some(format!(
-                "Use `{command} {latest}` to run the latest version of `{name}`"
-            ))
+            warn_user_once_with_chain!(
+                &error,
+                error
+                    .hints()
+                    .iter()
+                    .filter(|hint| shown.insert((*hint).to_owned()))
+                    .collect::<Hints<'_>>()
+            );
         }
-        ToolRunFlag::Reinstall => Some(if let Some(name) = installed {
-            format!("Use `uv tool upgrade {name} --reinstall` to reinstall the tool")
-        } else {
-            let flags = if isolated {
-                "--no-cache"
-            } else {
-                "--isolated --no-cache"
-            };
-            format!("Use `{flags}` to run the tool in a fresh environment")
-        }),
-        ToolRunFlag::UpgradePackage(packages) => {
-            // Never echo arbitrary URLs or marker expressions into a shell command.
-            if packages.iter().any(|package| {
-                matches!(package.version_or_url, Some(VersionOrUrl::Url(_)))
-                    || !package.marker.is_true()
-            }) {
-                return None;
-            }
-            let requirements = packages.iter().map(|package| {
-                if package.version_or_url.is_none() && package.extras.is_empty() {
-                    package.name.to_string()
-                } else {
-                    format!("'{package}'")
-                }
-            });
-            if let Some(name) = installed {
-                let packages = requirements.format(" --upgrade-package ");
-                return Some(format!(
-                    "To upgrade packages in `{name}`, use `uv tool upgrade {name} --upgrade-package {packages}`"
-                ));
-            }
-            if packages
-                .iter()
-                .any(|package| package.version_or_url.is_some() || !package.extras.is_empty())
-            {
-                let packages = requirements.format(" --with ");
-                return Some(format!(
-                    "Use `--with {packages}` to specify requirements for this run"
-                ));
-            }
-            Some(refresh_packages(
-                packages.iter().map(|package| &package.name),
-            ))
-        }
-        ToolRunFlag::ReinstallPackage(packages) => Some(if let Some(name) = installed {
-            let packages = packages.iter().format(" --reinstall-package ");
-            format!(
-                "To reinstall packages in `{name}`, use `uv tool upgrade {name} --reinstall-package {packages}`"
-            )
-        } else {
-            refresh_packages(packages.iter())
-        }),
-        ToolRunFlag::UpgradeGroup(groups) => {
-            let groups = groups.iter().format(" --upgrade-group ");
-            Some(format!(
-                "To upgrade dependencies in a project, use `uv lock --upgrade-group {groups}`"
-            ))
-        }
-    }
-}
-
-fn refresh_packages<'a>(packages: impl Iterator<Item = &'a PackageName>) -> String {
-    let packages = packages.format(" --refresh-package ");
-    format!("Use `--refresh-package {packages}` to refresh cached package data for this run")
-}
-
-/// Whether the target looks like a Python script rather than a package source.
-fn is_python_script(target: &str) -> bool {
-    let has_script_extension = Path::new(target)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("py") || ext.eq_ignore_ascii_case("pyw"));
-    if !has_script_extension {
-        return false;
-    }
-
-    // A package source can end in `.py`, including named and unnamed Git requirements.
-    // Bare names like `script.py` remain ambiguous and should still receive the script hint.
-    match RequirementsSpecification::parse_package(target) {
-        Ok(requirement) => matches!(
-            requirement.requirement,
-            UnresolvedRequirement::Named(Requirement {
-                source: RequirementSource::Registry { .. },
-                ..
-            })
-        ),
-        Err(_) => true,
     }
 }
 
@@ -318,6 +173,7 @@ pub async fn run(
     settings: ResolverInstallerSettings,
     client_builder: BaseClientBuilder<'_>,
     invocation_source: ToolRunCommand,
+    maintenance_flags: Vec<ToolRunFlag>,
     isolated: bool,
     python_preference: PythonPreference,
     python_arch: Option<PythonArchitecture>,
@@ -331,6 +187,29 @@ pub async fn run(
     no_env_file: bool,
     preview: Preview,
 ) -> anyhow::Result<ExitStatus> {
+    /// Whether the target looks like a Python script rather than a package source.
+    fn is_python_script(target: &str) -> bool {
+        let has_script_extension = Path::new(target)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("py") || ext.eq_ignore_ascii_case("pyw"));
+        if !has_script_extension {
+            return false;
+        }
+
+        // A package source can end in `.py`, including named and unnamed Git requirements.
+        // Bare names like `script.py` remain ambiguous and should still receive the script hint.
+        match RequirementsSpecification::parse_package(target) {
+            Ok(requirement) => matches!(
+                requirement.requirement,
+                UnresolvedRequirement::Named(Requirement {
+                    source: RequirementSource::Registry { .. },
+                    ..
+                })
+            ),
+            Err(_) => true,
+        }
+    }
+
     if settings.resolver.torch_backend.is_some() {
         warn_user_once!(
             "The `--torch-backend` option is experimental and may change without warning."
@@ -442,6 +321,10 @@ pub async fn run(
     // Get or create a compatible environment in which to execute the tool.
     let result = Box::pin(get_or_create_environment(
         &request,
+        ToolRunWarnings {
+            command: invocation_source,
+            flags: maintenance_flags,
+        },
         with,
         constraints,
         overrides,
@@ -880,6 +763,62 @@ enum ToolRequirement {
 }
 
 impl ToolRequirement {
+    /// Choose which alternatives to suggest for a deprecated tool run flag.
+    /// A version pin or extra requirement can be satisfied by an installed tool today
+    /// but cease to be satisfied after an upgrade.
+    fn maintenance_target(
+        &self,
+        request: &ToolRequest<'_>,
+        isolated: bool,
+        spec: &RequirementsSpecification,
+    ) -> ToolRunTarget {
+        let Self::Package {
+            executable,
+            requirement,
+        } = self
+        else {
+            return ToolRunTarget::Python;
+        };
+        if request.is_latest() {
+            return ToolRunTarget::Latest;
+        }
+        if isolated {
+            return ToolRunTarget::Isolated;
+        }
+        let RequirementSource::Registry { specifier, .. } = &requirement.source else {
+            return ToolRunTarget::Constrained;
+        };
+        if !specifier.is_empty()
+            || !requirement.extras.is_empty()
+            || !spec.requirements.is_empty()
+            || !spec.constraints.is_empty()
+            || !spec.overrides.is_empty()
+            || !spec.excludes.is_empty()
+        {
+            return ToolRunTarget::Constrained;
+        }
+        let name = requirement.name.clone();
+        if let ToolRequest::Package {
+            executable: Some(_),
+            ..
+        } = request
+        {
+            // An explicit executable may contain arbitrary shell syntax.
+            if PackageName::from_str(executable).is_err() {
+                return ToolRunTarget::Constrained;
+            }
+            ToolRunTarget::From {
+                name,
+                executable: executable.clone(),
+            }
+        } else {
+            ToolRunTarget::Package {
+                name,
+                executable: executable.clone(),
+            }
+        }
+    }
+
     fn executable(&self) -> &str {
         match self {
             Self::Python { executable, .. } => executable,
@@ -903,6 +842,7 @@ impl std::fmt::Display for ToolRequirement {
 /// [`PythonEnvironment`]. Otherwise, gets or creates a [`CachedEnvironment`].
 async fn get_or_create_environment(
     request: &ToolRequest<'_>,
+    warnings: ToolRunWarnings,
     with: &[RequirementsSource],
     constraints: &[RequirementsSource],
     overrides: &[RequirementsSource],
@@ -1243,6 +1183,22 @@ async fn get_or_create_environment(
     )
     .await?;
 
+    let warn = |installed: Option<&PackageName>| {
+        if warnings.flags.is_empty() {
+            return;
+        }
+        let mut target = from.maintenance_target(request, isolated, &spec);
+        if let Some(name) = installed
+            && matches!(
+                target,
+                ToolRunTarget::Package { .. } | ToolRunTarget::From { .. }
+            )
+        {
+            target = ToolRunTarget::Installed(name.clone());
+        }
+        warnings.emit(&target);
+    };
+
     // Check if the tool is already installed in a compatible environment.
     if !isolated && !request.is_latest() {
         let installed_tools = InstalledTools::from_settings()?.init()?;
@@ -1320,12 +1276,15 @@ async fn get_or_create_environment(
                         Ok(SatisfiesResult::Fresh { .. })
                     ) {
                         debug!("Using existing tool `{}`", requirement.name);
+                        warn(Some(&requirement.name));
                         return Ok((from, environment.into_environment()));
                     }
                 }
             }
         }
     }
+
+    warn(None);
 
     // Create a `RequirementsSpecification` from the resolved requirements, to avoid re-resolving.
     let spec = EnvironmentSpecification::from(RequirementsSpecification {

@@ -1971,6 +1971,51 @@ fn tool_run_upgrade_installed() {
     warning: Tools cannot be upgraded via `uv tool run`. Use of `--upgrade` in `uv tool run` will become an error in a future release
       hint: Use `uv tool upgrade pytest` to upgrade the installed tool
     ");
+
+    // Upgrading the installed tool could break the pin, even though it satisfies it now.
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--upgrade", "pytest@8.1.1", "--version"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    pytest 8.1.1
+
+    ----- stderr -----
+    warning: Tools cannot be upgraded via `uv tool run`. Use of `--upgrade` in `uv tool run` will become an error in a future release
+      hint: Use `--refresh` to refresh cached data for this run
+    ");
+}
+
+#[test]
+fn tool_run_reinstall_other_python() {
+    let context = uv_test::test_context_with_versions!(&["3.12", "3.13"])
+        .with_filtered_counts()
+        .with_tool_dirs();
+
+    // The receipt exists, but this installation cannot satisfy the requested interpreter.
+    context
+        .tool_install()
+        .args(["--python", "3.13", "--no-index", "--find-links"])
+        .arg(context.workspace_root.join("test/links"))
+        .arg("simple-launcher")
+        .assert()
+        .success();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--python", "3.12", "--no-index", "--find-links"])
+        .arg(context.workspace_root.join("test/links"))
+        .args(["--reinstall", "simple_launcher"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+
+    ----- stderr -----
+    warning: Tools cannot be reinstalled via `uv tool run`. Use of `--reinstall` in `uv tool run` will become an error in a future release
+      hint: Use `--isolated --no-cache` to run the tool in a fresh environment
+    Resolved [N] packages in [TIME]
+    Prepared [N] packages in [TIME]
+    Installed [N] packages in [TIME]
+     + simple-launcher==0.1.0
+    ");
 }
 
 #[test]

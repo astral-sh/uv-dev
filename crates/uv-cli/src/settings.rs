@@ -24,7 +24,8 @@ use uv_configuration::{
     InstallOptions, KeyringProviderType, MetadataOutputVersion, Modifications, NoBinary, NoBuild,
     NoSources, Override, PackageOverride, PipCompileFormat, Prerelease, ProjectBuildBackend,
     ProxyUrl, PythonUpgrade, PythonUpgradeSource, Reinstall, RequiredVersion, RequirementsInput,
-    ResolutionMode, TargetTriple, TrustedHost, TrustedPublishing, Upgrade, VersionControlSystem,
+    ResolutionMode, TargetTriple, ToolRunFlag, TrustedHost, TrustedPublishing, Upgrade,
+    VersionControlSystem,
 };
 use uv_distribution_types::{
     ConfigSettings, DependencyMetadata, ExcludeNewerOverride, ExtraBuildVariables, Index,
@@ -893,6 +894,7 @@ impl RunSettings {
 /// The resolved settings to use for a `tool run` invocation.
 #[derive(Debug, Clone)]
 pub struct ToolRunSettings {
+    pub maintenance_flags: Vec<ToolRunFlag>,
     pub command: Option<Vec<OsString>>,
     pub from: Option<String>,
     pub with: Vec<String>,
@@ -921,6 +923,7 @@ impl ToolRunSettings {
         filesystem: Option<FilesystemOptions>,
         environment: EnvironmentOptions,
     ) -> anyhow::Result<Self> {
+        let maintenance_flags = args.maintenance_flags().collect();
         let ToolRunArgs {
             command,
             from,
@@ -964,6 +967,7 @@ impl ToolRunSettings {
         let no_env_file = no_env_file || environment.no_env_file.value == Some(true);
 
         Ok(Self {
+            maintenance_flags,
             command: command.map(|ExternalCommand::Cmd(command)| command),
             from,
             with: with
