@@ -1642,7 +1642,7 @@ fn requested_ranges(derivation_tree: &ErrorTree) -> FxHashMap<&PackageName, Vec<
 }
 
 /// Return `true` if a requested range includes a pre-release version explicitly.
-fn requests_prerelease(range: &Range<Version>) -> bool {
+pub(crate) fn requests_prerelease(range: &Range<Version>) -> bool {
     // The `.dev0` bounds on either side of a wildcard exclusion are implicit.
     if excluded_prefix(range).is_some() {
         return false;

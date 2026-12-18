@@ -1,12 +1,11 @@
 use std::ops::Bound;
 
 use itertools::Itertools;
-use pubgrub::{DerivationTree, External, Term};
+use pubgrub::{DerivationTree, External, Term, VersionSet};
 use rustc_hash::FxHashMap;
 
 use uv_configuration::PrereleaseMode;
 use uv_distribution_types::{IndexLocations, RequiresPython};
-use uv_normalize::PackageName;
 use uv_pep440::{Version, VersionSpecifiers};
 use uv_pypi_types::ParsedUrl;
 
@@ -15,7 +14,7 @@ use crate::error::ErrorExternal;
 use crate::fork_indexes::ForkIndexes;
 use crate::fork_urls::ForkUrls;
 use crate::pubgrub::{PubGrubPackage, PubGrubPackageInner, Range};
-use crate::resolver::{KnownVersions, UnavailableReason, UnavailableVersion};
+use crate::resolver::{KnownVersions, PackageSource, UnavailableReason, UnavailableVersion};
 use crate::{Flexibility, Options};
 
 /// The source and requirement behind a sole-version rejection.
@@ -124,6 +123,7 @@ impl PubGrubReportFormatter<'_> {
         let projected = requested.without_local_version_sentinels();
         if !requested.contains(version)
             || reduced.iter().exactly_one().is_err()
+            || requested.is_disjoint(reduced)
             || (*requested != Range::full()
                 && Range::from(projected.to_string().parse::<VersionSpecifiers>().ok()?)
                     != *requested)
@@ -131,7 +131,8 @@ impl PubGrubReportFormatter<'_> {
             return None;
         }
 
-        let (source, neighbors) = self.availability(context, name, version, requested, reduced)?;
+        let (source, neighbors) =
+            self.availability(context, package, version, requested, reduced)?;
         let request = self.dependency_range(package, &projected);
         let reason = self.format_version_reason(reason, false);
         let concludes_root_request = matches!(&**parent, PubGrubPackageInner::Root(None))
@@ -190,24 +191,33 @@ impl PubGrubReportFormatter<'_> {
     fn availability(
         &self,
         context: &SoleCandidateContext<'_>,
-        name: &PackageName,
+        package: &PubGrubPackage,
         version: &Version,
         requested: &Range<Version>,
         reduced: &Range<Version>,
     ) -> Option<(&'static str, String)> {
-        if let Some(url) = context.fork_urls.get(name) {
-            let source = match &url.parsed_url {
-                ParsedUrl::Path(_) | ParsedUrl::Directory(_) => " at the specified path",
-                ParsedUrl::GitPath(_) | ParsedUrl::GitDirectory(_) => {
-                    " from the specified Git source"
+        let source =
+            match PackageSource::from_fork(package, context.fork_urls, context.fork_indexes) {
+                PackageSource::Url(url) => {
+                    let source = match &url.parsed_url {
+                        ParsedUrl::Path(_) | ParsedUrl::Directory(_) => " at the specified path",
+                        ParsedUrl::GitPath(_) | ParsedUrl::GitDirectory(_) => {
+                            " from the specified Git source"
+                        }
+                        ParsedUrl::Archive(_) => " at the specified URL",
+                    };
+                    return Some((source, String::new()));
                 }
-                ParsedUrl::Archive(_) => " at the specified URL",
+                PackageSource::Registry(Some(_)) => " on the specified index",
+                PackageSource::Registry(None) if context.multiple_indexes => {
+                    " from the sources uv searched"
+                }
+                PackageSource::Registry(None) => "",
             };
-            return Some((source, String::new()));
-        }
 
-        // An interval has one match if neither neighbor matches. The solver knows
-        // about installed versions even if they're absent from the index.
+        // The encoded and reduced intervals overlap. If neither neighbor matches
+        // either interval, no other known version (including installed ones) can match.
+        let name = package.name_no_root()?;
         let (below, above) = context.known_versions.split_around(name, version)?;
         let lower = below.last();
         let upper = above.first();
@@ -234,13 +244,6 @@ impl PubGrubReportFormatter<'_> {
         }
 
         // Show where the other releases fall without implying they're installable.
-        let source = if context.fork_indexes.get(name).is_some() {
-            " on the specified index"
-        } else if context.multiple_indexes {
-            " from the sources uv searched"
-        } else {
-            ""
-        };
         let neighbors = match (lower, upper) {
             (None, None) => String::new(),
             (Some(lower), Some(upper)) => format!(
@@ -265,7 +268,8 @@ impl PubGrubReportFormatter<'_> {
     }
 }
 
-/// Find the only version left by an availability premise and the reason for its rejection.
+/// Find a single-version rejection that, together with an absence of versions,
+/// covers the consumer's reduced requirement.
 fn sole_rejected_version<'a>(
     cause: &'a ReportDerived,
     dependency: &PubGrubPackage,
@@ -290,9 +294,9 @@ fn sole_rejected_version<'a>(
         return None;
     };
     let version = rejected.as_singleton()?;
-    // The availability and rejection must together rule out the whole request, even if
-    // the consumer asks for a broader range than the intermediate proof step.
-    if dependency != package || other != package || reduced.difference(missing) != *rejected {
+    // Projection can remove a match at an inclusive endpoint (e.g., 1+cpu from <=1).
+    // Check coverage here and establish the sole match using the encoded request.
+    if dependency != package || other != package || !reduced.subset_of(&missing.union(rejected)) {
         return None;
     }
 

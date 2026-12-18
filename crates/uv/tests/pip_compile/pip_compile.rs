@@ -4127,6 +4127,37 @@ fn yanked_only_match_for_transitive_requirement() -> Result<()> {
     Ok(())
 }
 
+/// `a<=1.0` admits local builds of 1.0 even though they sort after the public version.
+#[test]
+fn only_match_at_local_upper_endpoint() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.a.versions."1.0+cpu"]
+        sdist = false
+        wheel_tags = ["py2-none-any"]
+
+        [packages.a.versions."2.0"]
+    "#})?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("a<=1.0")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url").arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: You require a<=1.0, but the only available match, a==1.0+cpu, has no wheels with a matching Python implementation tag (e.g., `cp312`).
+             The only other version uv found, 2.0, is outside that range.
+
+    hint: You require CPython 3.12 (`cp312`), but we only found wheels for `a` (v1.0+cpu) with the following Python implementation tag: `py2`
+    ");
+
+    Ok(())
+}
+
 /// Two releases of `app` need a yanked version of `leaf`, one unconditionally and one
 /// for the `tools` extra. A third release of `app` constrains `leaf` only on older Python
 /// versions. That conditional requirement should not obscure either yanked match.
@@ -8269,6 +8300,36 @@ fn offline_registry() -> Result<()> {
     Resolved 6 packages in [TIME]
     "
     );
+
+    Ok(())
+}
+
+/// The index lets uv simplify `==1.*` to `>=1.dev0`, but that lower bound is
+/// implicit. Enabling pre-releases can't help with this yanked release.
+#[test]
+fn yanked_only_match_for_wildcard_with_prereleases_disabled() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.a.versions."0"]
+
+        [packages.a.versions."1.5"]
+        yanked = true
+    "#})?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("a==1.*")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--prerelease").arg("disallow")
+        .arg("--index-url").arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: You require a==1.*, but the only available match, a==1.5, was yanked.
+             The only other version uv found, 0, is outside that range.
+    ");
 
     Ok(())
 }
