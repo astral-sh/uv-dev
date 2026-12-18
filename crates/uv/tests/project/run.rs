@@ -367,6 +367,40 @@ fn run_script_lock_hint_legacy_working_directory() -> Result<()> {
     Ok(())
 }
 
+/// `--locked` overrides `UV_FROZEN` for `uv run`, but the suggested `uv lock` inherits both settings.
+#[test]
+fn run_script_lock_hint_inherited_modes() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context.temp_dir.child("main.py").write_str(indoc! {r#"
+        # /// script
+        # requires-python = ">=3.12"
+        # dependencies = []
+        # ///
+    "#})?;
+
+    uv_snapshot!(context.filters(), context.run()
+        .env(EnvVars::UV_LOCKED, "1")
+        .env(EnvVars::UV_FROZEN, "1")
+        .args(["--locked", "main.py"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    warning: Ignoring `UV_FROZEN` because `--locked` was provided
+    error: Unable to find lockfile for Python script, but `--locked` was provided
+
+    hint: To create a lockfile, run `uv lock --no-locked --no-frozen --script main.py`
+    ");
+
+    context
+        .lock()
+        .env(EnvVars::UV_LOCKED, "1")
+        .env(EnvVars::UV_FROZEN, "1")
+        .args(["--no-locked", "--no-frozen", "--script", "main.py"])
+        .assert()
+        .success();
+    assert!(context.temp_dir.child("main.py.lock").exists());
+    Ok(())
+}
+
 /// Run a PEP 723-compatible script. The script should take precedence over the workspace
 /// dependencies.
 #[test]
@@ -505,7 +539,7 @@ fn run_pep723_script() -> Result<()> {
 
     ----- stderr -----
     warning: No lockfile found for Python script (ignoring `UV_LOCKED=1`)
-      hint: To create a lockfile, run `uv lock --script main.py`
+      hint: To create a lockfile, run `uv lock --no-locked --script main.py`
     ");
 
     // If the script can't be resolved, we should reference the script.

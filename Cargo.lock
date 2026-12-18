@@ -7000,6 +7000,7 @@ dependencies = [
  "uv-scripts",
  "uv-settings",
  "uv-shell",
+ "uv-static",
  "uv-types",
  "uv-warnings",
  "uv-workspace",
