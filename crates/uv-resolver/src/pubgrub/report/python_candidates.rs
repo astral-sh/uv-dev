@@ -42,6 +42,7 @@ impl PubGrubReportFormatter<'_> {
                     None
                 }
             })?;
+        let requested = &requested.without_local_version_sentinels();
         if requested.iter().count() != 1 {
             return None;
         }

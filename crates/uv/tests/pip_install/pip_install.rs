@@ -3136,7 +3136,7 @@ fn many_excluded_releases_absent_from_index() {
       cause: Because all of:
                  dependency<=1.5.0
                  dependency>=2.5.0
-              have no usable wheels and you require dependency!=2 (8 further exclusions omitted), we can conclude that your requirements are unsatisfiable.
+              have no usable wheels and you require dependency!=2, !=4, !=5, !=6, !=7, !=8, !=9, !=10, !=11, we can conclude that your requirements are unsatisfiable.
 
     hint: Wheels are required for `dependency` because building from source is disabled for `dependency` (i.e., with `--no-build-package dependency`)
     ");

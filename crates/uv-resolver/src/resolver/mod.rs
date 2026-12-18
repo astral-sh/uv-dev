@@ -2729,7 +2729,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             Flexibility::Fixed => None,
         };
         let err = NoSolutionError::collapse_proxies(err);
-        let (err, root_exclusions, original_requests) =
+        let (err, original_requests) =
             NoSolutionError::collapse_local_version_segments(err, self.python_requirement.target());
         let err = NoSolutionError::narrow_widened_sets(err, &known_versions.0);
 
@@ -2868,7 +2868,6 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         ResolveError::NoSolution(Box::new(NoSolutionError::new(
             err,
             conflicting_pins,
-            root_exclusions,
             self.index.clone(),
             included_versions,
             available_versions,
