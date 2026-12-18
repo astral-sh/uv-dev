@@ -14,6 +14,21 @@ use wiremock::{
     matchers::{method, path},
 };
 
+/// The recovery command from `uv python install` also works with managed discovery disabled.
+#[test]
+fn python_list_downloads_with_system_preference() {
+    let context = uv_test::test_context_with_versions!(&[]).with_collapsed_whitespace();
+
+    uv_snapshot!(context.filters(), context.python_list()
+        .args(["--only-downloads", "--all-versions", "--managed-python"])
+        .arg("cpython-3.14.0-windows-x86_64-none")
+        .env(EnvVars::UV_NO_MANAGED_PYTHON, "1"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    cpython-3.14.0-windows-x86_64-none <download available>
+    ");
+}
+
 #[test]
 fn python_list_default_arch() {
     let context = uv_test::test_context_with_versions!(&[]).with_collapsed_whitespace();
