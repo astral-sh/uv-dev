@@ -50,8 +50,20 @@ pub(super) struct Receipt {
     source: Source,
     version: Version,
     provider: Provider,
+    #[serde(default)]
+    install_layout: Layout,
     #[serde(default = "modify_path_default")]
     modify_path: bool,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Layout {
+    Flat,
+    CargoHome,
+    Hierarchical,
+    #[default]
+    Unspecified,
 }
 
 /// Receipts created before cargo-dist 0.23 always configured the shell.
@@ -106,6 +118,7 @@ impl Receipt {
         let version = Version::parse(env!("CARGO_PKG_VERSION"))?;
         Ok(Self {
             install_prefix: directory.to_owned(),
+            install_layout: Layout::Flat,
             binaries: Executable::ALL.to_vec(),
             source: Source::compiled()?,
             provider: Provider::Uv {
@@ -114,6 +127,25 @@ impl Receipt {
             version,
             modify_path,
         })
+    }
+
+    pub(super) fn belongs_to(&self, directory: &Path) -> bool {
+        let same = |path: &Path| uv_fs::is_same_file_allow_missing(path, directory) == Some(true);
+        match self.install_layout {
+            Layout::Flat => same(&self.install_prefix),
+            Layout::CargoHome | Layout::Hierarchical => same(&self.install_prefix.join("bin")),
+            Layout::Unspecified => {
+                // Old receipts may record either the prefix or the bin directory itself.
+                same(&self.install_prefix)
+                    || (!self.install_prefix.join(Executable::Uv.name()).exists()
+                        && same(&self.install_prefix.join("bin")))
+            }
+        }
+    }
+
+    pub(super) fn read(path: &Path) -> Result<Self> {
+        serde_json::from_slice(&fs_err::read(path)?)
+            .with_context(|| format!("Invalid install receipt at `{}`", path.display()))
     }
 
     pub(super) fn write(&self, path: &Path) -> Result<()> {
@@ -133,6 +165,14 @@ impl SharedReceipt {
         &self.path
     }
 
+    pub(super) async fn for_install() -> Result<Self> {
+        let path = shared_paths()?
+            .into_iter()
+            .next()
+            .context("Missing receipt directory")?;
+        Self::lock(path).await
+    }
+
     pub(super) async fn lock(path: PathBuf) -> Result<Self> {
         let parent = path.parent().context("Missing receipt directory")?;
         fs_err::create_dir_all(parent)?;
@@ -148,7 +188,7 @@ impl SharedReceipt {
 
 /// The first location is the default for new receipts. A user may set
 /// `XDG_CONFIG_HOME` after installing into the platform's default location.
-fn shared_paths() -> Result<Vec<PathBuf>> {
+pub(super) fn shared_paths() -> Result<Vec<PathBuf>> {
     const NAME: &str = "uv-receipt.json";
     if std::env::var_os("AXOUPDATER_CONFIG_WORKING_DIR").is_some() {
         return Ok(vec![std::env::current_dir()?.join(NAME)]);
