@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::mem;
 
 use uv_configuration::{
-    ExcludeDependency, NormalizedConstraints, Override, PrereleaseMode,
-    specifier_opts_into_prereleases,
+    ExcludeDependency, NormalizedConstraints, Override, PackageOverride, PrereleaseMode,
+    allows_yanked, specifier_opts_into_prereleases,
 };
 use uv_distribution_types::{Requirement, RequirementSource, ResolutionLookups, StaticMetadata};
 use uv_normalize::PackageName;
@@ -51,6 +51,30 @@ impl Lock {
             uv_preview::is_enabled(PreviewFeature::LockfileNormalization),
         );
         self
+    }
+
+    /// Exact pins and explicit prerelease specifiers can admit candidates before their parent
+    /// is selected. An ordinary range only applies when resolving the parent's dependencies.
+    fn affects_candidate_selection(
+        &self,
+        scope: &PackageOverride<Requirement>,
+        lookups: &ResolutionLookups,
+    ) -> bool {
+        scope.dependencies.iter().any(|requirement| {
+            if !self
+                .packages_for_name(&requirement.name)
+                .iter()
+                .any(|package| matches!(package.id.source, Source::Registry(_)))
+            {
+                // Validation cannot reconstruct a registry lookup discarded during backtracking.
+                // Keep the scope so a later edit introducing a pin or prerelease is noticed.
+                return lookups.candidate_policy.contains(&requirement.name);
+            }
+            let RequirementSource::Registry { specifier, .. } = &requirement.source else {
+                return false;
+            };
+            allows_yanked(specifier.iter()) || specifier.iter().any(specifier_opts_into_prereleases)
+        })
     }
 
     /// Return whether a plain version bound is satisfied by every locked version.
@@ -102,15 +126,11 @@ pub(super) struct ManifestFilter {
 impl ManifestFilter {
     /// Select locked packages and settings consulted during resolution, including backtracking.
     fn from_resolution(lock: &Lock, mut lookups: ResolutionLookups) -> Self {
-        // Scoped overrides also affect global candidate selection. Retain all
-        // scopes (including empty ones) for a parent with a declaration for a consulted name.
-        // Its exclusions can suppress those contributions, even if the parent never resolves.
+        // Retain all scopes for a parent that affects candidate selection. A version-specific
+        // scope or exclusion can suppress its contribution even if the parent never resolves.
         for entry in &lock.manifest.overrides {
             if let Override::Package(scope) = entry
-                && scope
-                    .dependencies
-                    .iter()
-                    .any(|requirement| lookups.candidate_policy.contains(&requirement.name))
+                && lock.affects_candidate_selection(scope, &lookups)
             {
                 lookups
                     .scoped_overrides
@@ -134,7 +154,7 @@ impl ManifestFilter {
     ///
     /// New settings outside this set take effect when another change triggers resolution. Keeping
     /// retained keys ensures changes and removals invalidate the lock even for backtracked packages.
-    pub(super) fn from_lock(lock: &Lock) -> Self {
+    pub(super) fn from_lock(lock: &Lock, overrides: &[Override<Requirement>]) -> Self {
         let mut filter = Self {
             packages: lock
                 .packages
@@ -157,6 +177,20 @@ impl ManifestFilter {
                 ..ResolutionLookups::default()
             },
         };
+        if uv_preview::is_enabled(PreviewFeature::ResolutionInputs) {
+            // A previously omitted range may now admit yanked releases or prereleases of a
+            // locked child. Compare the incoming overrides for that parent as well.
+            for entry in overrides {
+                if let Override::Package(scope) = entry
+                    && lock.affects_candidate_selection(scope, &filter.lookups)
+                {
+                    filter
+                        .lookups
+                        .scoped_overrides
+                        .insert(scope.package.name().clone());
+                }
+            }
+        }
         for entry in &lock.manifest.overrides {
             match entry {
                 Override::Requirement(requirement) => {
