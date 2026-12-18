@@ -1,0 +1,4 @@
+{
+  "reproduction": "needs_more_information",
+  "reason": "With a staged index and unpinned installs, `uv tool upgrade --all` upgraded Ruff 0.17.7 to 0.17.8 and ty 1.4.0 to 1.5.0 on Linux and with the reported uv 0.14.0 Windows x86-64 build under Wine. Saving an `exclude-newer` cutoff before both uploads reproduced `Nothing to upgrade` with no pin hint and both versions unchanged. Overriding the cutoff upgraded both tools. Native Windows remains untested. To determine whether the same mechanism applies, request credential-free verbose output, the original install requirements or relevant receipt settings, the effective index and preview settings, and each tool’s Python version. Findings are recorded in `$TMPDIR/README.md`."
+}
