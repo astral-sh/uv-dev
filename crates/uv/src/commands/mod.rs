@@ -71,6 +71,8 @@ pub(crate) use uv_python_commands as python;
 pub(crate) mod reporters;
 #[cfg(feature = "self-update")]
 mod self_update;
+#[cfg(feature = "self-update")]
+pub(crate) mod standalone;
 pub(crate) use uv_tool_commands as tool;
 mod venv;
 mod version;

@@ -29,6 +29,11 @@ mod requirements;
 #[cfg(unix)]
 mod resource_limits;
 
+#[cfg(all(
+    feature = "self-update",
+    any(not(windows), feature = "windows-gui-bin")
+))]
+mod self_install;
 #[cfg(feature = "self-update")]
 mod self_update;
 
