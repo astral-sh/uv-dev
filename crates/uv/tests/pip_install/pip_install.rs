@@ -3095,6 +3095,55 @@ fn excluded_wildcard_does_not_request_prereleases() {
     ");
 }
 
+/// Only one exclusion affects this index. Both still apply if the user adds
+/// an index that has more releases.
+#[test]
+fn excluded_release_absent_from_index() {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("excluded/excluded-only-compatible-version.toml");
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("a!=2.0.0,!=1!4.0.*")
+        .arg("b>=2,<3"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because a<=1.0.0 depends on b==1.0.0 and a>=3.0.0 depends on b==3.0.0, we can conclude that all of:
+                 a<=1.0.0
+                 a>=3.0.0
+             depend on one of:
+                 b==1.0.0
+                 b==3.0.0
+
+             And because you require a!=2.0.0, !=1!4.0.* and b>=2,<3, we can conclude that your requirements are unsatisfiable.
+    ");
+}
+
+#[test]
+fn many_excluded_releases_absent_from_index() {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::new("wheels/alternative-dependencies-only-no-build.toml");
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--index-url")
+        .arg(server.index_url())
+        .arg("--only-binary")
+        .arg("dependency")
+        .arg("dependency!=2,!=4,!=5,!=6,!=7,!=8,!=9,!=10,!=11"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because all of:
+                 dependency<=1.5.0
+                 dependency>=2.5.0
+              have no usable wheels and you require dependency!=2 (8 further exclusions omitted), we can conclude that your requirements are unsatisfiable.
+
+    hint: Wheels are required for `dependency` because building from source is disabled for `dependency` (i.e., with `--no-build-package dependency`)
+    ");
+}
+
 /// Install a package without using the remote index
 #[test]
 fn install_no_index() {

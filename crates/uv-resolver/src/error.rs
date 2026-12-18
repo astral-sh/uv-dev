@@ -29,7 +29,7 @@ use crate::fork_urls::ForkUrls;
 use crate::prerelease::PrereleaseSelection;
 use crate::pubgrub::{
     ConflictingPins, PubGrubHint, PubGrubPackage, PubGrubPackageInner, PubGrubReportFormatter,
-    Range, report_derivation_tree,
+    Range, RootExclusions, report_derivation_tree,
 };
 use crate::python_requirement::PythonRequirement;
 use crate::resolution::ConflictingDistributionError;
@@ -427,6 +427,7 @@ fn narrow_to_known(set: &Range<Version>, versions: &[Version]) -> Range<Version>
 pub struct NoSolutionError {
     error: StackSafeErrorTree,
     conflicting_pins: Option<Box<ConflictingPins>>,
+    root_exclusions: RootExclusions,
     index: InMemoryIndex,
     /// The versions that were available for each package after `exclude-newer` filtering.
     ///
@@ -463,6 +464,7 @@ impl NoSolutionError {
     pub(crate) fn new(
         error: pubgrub::NoSolutionError<UvDependencyProvider>,
         conflicting_pins: Option<ConflictingPins>,
+        root_exclusions: RootExclusions,
         index: InMemoryIndex,
         included_versions: FxHashMap<PackageName, BTreeSet<Version>>,
         available_versions: FxHashMap<PackageName, BTreeSet<Version>>,
@@ -484,6 +486,7 @@ impl NoSolutionError {
         Self {
             error: StackSafeErrorTree::new(error),
             conflicting_pins: conflicting_pins.map(Box::new),
+            root_exclusions,
             index,
             included_versions,
             available_versions,
@@ -541,8 +544,13 @@ impl NoSolutionError {
     /// The `[max]` sentinel is used to represent the maximum local version of a package, to
     /// implement PEP 440 semantics for local version equality. For example, `1.0.0+foo` needs to
     /// satisfy `==1.0.0`.
-    pub(crate) fn collapse_local_version_segments(derivation_tree: ErrorTree) -> ErrorTree {
-        transform_derivation_tree(
+    ///
+    /// Returns the original direct exclusions for display alongside the projected tree.
+    pub(crate) fn collapse_local_version_segments(
+        derivation_tree: ErrorTree,
+    ) -> (ErrorTree, RootExclusions) {
+        let mut root_exclusions = RootExclusions::default();
+        let tree = transform_derivation_tree(
             derivation_tree,
             |external| match external {
                 external @ External::NotRoot(_, _) => Some(DerivationTree::External(external)),
@@ -557,6 +565,11 @@ impl NoSolutionError {
                     )))
                 }
                 External::FromDependencyOf(package1, versions1, package2, versions2) => {
+                    if matches!(&*package1, PubGrubPackageInner::Root(_))
+                        && let Some(name) = package2.name_no_root()
+                    {
+                        root_exclusions.record(name, &versions2);
+                    }
                     let versions1 = versions1.without_local_version_sentinels();
                     let versions2 = versions2.without_local_version_sentinels();
                     Some(DerivationTree::External(External::FromDependencyOf(
@@ -594,7 +607,8 @@ impl NoSolutionError {
                 }
             },
         )
-        .expect("derivation tree should contain at least one term")
+        .expect("derivation tree should contain at least one term");
+        (tree, root_exclusions)
     }
 
     /// Shrinks widened version sets in the derivation tree back onto the known versions.
@@ -781,6 +795,11 @@ impl NoSolutionError {
             available_versions: &self.available_versions,
             python_requirement: &self.python_requirement,
             workspace_members: &self.workspace_members,
+            // In workspaces, members declare their dependencies on separate edges.
+            root_exclusions: self
+                .workspace_members
+                .is_empty()
+                .then_some(&self.root_exclusions),
             tags: self.tags.as_ref(),
         };
 
@@ -878,6 +897,7 @@ impl std::fmt::Debug for NoSolutionError {
         let Self {
             error,
             conflicting_pins,
+            root_exclusions,
             index: _,
             included_versions,
             available_versions,
@@ -900,6 +920,7 @@ impl std::fmt::Debug for NoSolutionError {
         f.debug_struct("NoSolutionError")
             .field("error", error)
             .field("conflicting_pins", conflicting_pins)
+            .field("root_exclusions", root_exclusions)
             .field("included_versions", included_versions)
             .field("available_versions", available_versions)
             .field("available_indexes", available_indexes)
@@ -2380,7 +2401,8 @@ mod tests {
         let thread = std::thread::Builder::new()
             .stack_size(256 * 1024)
             .spawn(|| {
-                let tree = NoSolutionError::collapse_local_version_segments(deep_derivation_tree());
+                let (tree, _) =
+                    NoSolutionError::collapse_local_version_segments(deep_derivation_tree());
                 drop_derivation_tree(tree);
             })?;
 
