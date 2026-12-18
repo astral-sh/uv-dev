@@ -99,7 +99,8 @@ fn normalize_git_path(url: &mut SafeUrl, kind: GitUrlKind) {
 
     // Repositories can generally be accessed with or without a `.git` suffix.
     if let Some((prefix, suffix)) = url.path().rsplit_once('@') {
-        // In a parsed upstream, `@` belongs to the transport path.
+        // Strip `.git` before `@ref` only in a source URL. In a parsed upstream, `@` is part
+        // of the path, so `pkg.git@tenant` and `pkg@tenant` must keep distinct cache keys.
         if let GitUrlKind::Source = kind
             && has_git_extension(prefix)
         {
