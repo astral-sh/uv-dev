@@ -4057,7 +4057,7 @@ fn compile_yanked_version_indirect() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: The only candidate uv found for attrs>20.3.0,<21.2.0 is 21.1.0, which was yanked (reason: Installable but not importable on Python 3.4).
+      cause: For attrs>20.3.0,<21.2.0, only version 21.1.0 is available, but it was yanked (reason: Installable but not importable on Python 3.4).
     "
     );
 
@@ -16549,7 +16549,7 @@ fn universal_required_environment() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies for split (markers: platform_machine != 'ppc64')
-      cause: The only candidate uv found for a is 1.0.0, which has no `platform_machine == 'arm64'`-compatible wheels.
+      cause: Only a==1.0.0 is available, but it has no `platform_machine == 'arm64'`-compatible wheels.
              And because project depends on a, we can conclude that your requirements are unsatisfiable.
     ");
 
@@ -16610,7 +16610,7 @@ fn universal_required_environment_find_links_no_build() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies for split (markers: sys_platform == 'win32')
-      cause: The only candidate uv found for a is 1.0.0, which has no Windows-compatible wheels.
+      cause: Only a==1.0.0 is available, but it has no Windows-compatible wheels.
              And because project depends on a, we can conclude that your requirements are unsatisfiable.
     ");
 

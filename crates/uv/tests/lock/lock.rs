@@ -9861,7 +9861,7 @@ fn lock_requires_python_wheels_stable_abi() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: The only candidate uv found for a is 1.0.0, which has no wheels with a matching Python version tag (e.g., `cp312`).
+      cause: Only a==1.0.0 is available, but it has no wheels with a matching Python version tag (e.g., `cp312`).
              And because your project depends on a, we can conclude that your project's requirements are unsatisfiable.
 
     hint: Wheels are available for `a` (v1.0.0) with the following Python ABI tag: `abi3`
@@ -47706,7 +47706,7 @@ fn lock_unsupported_wheel_url_requires_python() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: The only candidate uv found for numpy is 2.3.5, which has no wheels with a matching Python version tag (e.g., `cp312`).
+      cause: Only numpy==2.3.5 is available, but it has no wheels with a matching Python version tag (e.g., `cp312`).
              And because your project depends on numpy, we can conclude that your project's requirements are unsatisfiable.
     ");
 
@@ -47746,7 +47746,7 @@ fn lock_unsupported_wheel_url_supported_platform() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies for split (markers: sys_platform == 'win32')
-      cause: The only candidate uv found for numpy is 2.3.5, which has no Windows-compatible wheels.
+      cause: Only numpy==2.3.5 is available, but it has no Windows-compatible wheels.
              And because your project depends on numpy, we can conclude that your project's requirements are unsatisfiable.
     ");
 
@@ -47776,7 +47776,7 @@ fn lock_unsupported_wheel_url_required_platform() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: The only candidate uv found for numpy is 2.3.5, which has no Windows-compatible wheels.
+      cause: Only numpy==2.3.5 is available, but it has no Windows-compatible wheels.
              And because your project depends on numpy, we can conclude that your project's requirements are unsatisfiable.
     ");
 
@@ -48010,7 +48010,7 @@ fn lock_required_environment_macos_release() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies for split (markers: python_full_version >= '3.12' and platform_machine == 'arm64' and platform_release < '25' and sys_platform == 'darwin')
-      cause: The only candidate uv found for a is 2.0.0, which has no `platform_machine == 'arm64' and sys_platform == 'darwin'`-compatible wheels.
+      cause: Only a==2.0.0 is available, but it has no `platform_machine == 'arm64' and sys_platform == 'darwin'`-compatible wheels.
              And because your project depends on a, we can conclude that your project's requirements are unsatisfiable.
     ");
     Ok(())
@@ -48279,7 +48279,7 @@ fn lock_required_environment_wheel_url_fork() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies for split (markers: platform_machine == 'x86_64')
-      cause: The only candidate uv found for a is 1.0.0, which has no Linux-compatible wheels.
+      cause: Only a==1.0.0 is available, but it has no Linux-compatible wheels.
              And because your project depends on a, we can conclude that your project's requirements are unsatisfiable.
     ");
 
@@ -48364,7 +48364,7 @@ fn lock_required_environment_cycle_reports_resolution_error() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies for split (markers: platform_machine != 'ppc64')
-      cause: The only candidate uv found for a is 1.0.0, which has no `platform_machine == 'arm64'`-compatible wheels.
+      cause: Only a==1.0.0 is available, but it has no `platform_machine == 'arm64'`-compatible wheels.
              And because pkg-a depends on a and your workspace requires pkg-a, we can conclude that your workspace's requirements are unsatisfiable.
     "
     );
