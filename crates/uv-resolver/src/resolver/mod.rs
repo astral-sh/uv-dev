@@ -60,7 +60,7 @@ use crate::prioritized_distribution::{
 };
 use crate::pubgrub::{
     ConflictingPins, DependencySource, PubGrubDependency, PubGrubPackage, PubGrubPackageInner,
-    PubGrubPriorities, PubGrubPython, Range,
+    PubGrubPriorities, PubGrubPython, Range, SoleCandidateContext,
 };
 use crate::python_requirement::PythonRequirement;
 use crate::resolution::{ResolutionGraphBuilder, ResolverOutput};
@@ -467,7 +467,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                     &state.pins,
                                     state.fork_urls,
                                     state.fork_indexes,
-                                    state.known_versions,
+                                    &state.known_versions.0,
                                     state.env,
                                     &visited,
                                 ));
@@ -2709,11 +2709,11 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
     fn convert_no_solution_err(
         &self,
-        err: pubgrub::NoSolutionError<UvDependencyProvider>,
+        mut err: pubgrub::NoSolutionError<UvDependencyProvider>,
         pins: &FilePins<'_>,
         fork_urls: ForkUrls,
         fork_indexes: ForkIndexes,
-        mut known_versions: KnownVersions,
+        known_versions: &FxHashMap<PackageName, Arc<[Version]>>,
         env: ResolverEnvironment,
         visited: &FxHashSet<PackageName>,
     ) -> ResolveError {
@@ -2721,17 +2721,19 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             Flexibility::Configurable => ConflictingPins::from_proof(
                 &err,
                 &self.requirements,
-                &known_versions.0,
+                known_versions,
                 pins,
                 &self.index,
             ),
             // Build isolation resolves requirements supplied by the package being built.
             Flexibility::Fixed => None,
         };
-        let err = NoSolutionError::collapse_proxies(err);
-        let (err, original_requests) =
-            NoSolutionError::collapse_local_version_segments(err, self.python_requirement.target());
-        let err = NoSolutionError::narrow_widened_sets(err, &known_versions.0);
+        let mut sole_candidates = SoleCandidateContext::default();
+        err = NoSolutionError::collapse_local_version_segments(
+            NoSolutionError::collapse_proxies(err),
+            &mut sole_candidates.bounded_dependencies,
+        );
+        err = NoSolutionError::narrow_widened_sets(err, known_versions);
 
         let mut unavailable_packages = FxHashMap::default();
         for package in derivation_tree_packages(&err) {
@@ -2758,7 +2760,6 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         }
 
         let mut available_indexes = FxHashMap::default();
-        let mut report_versions = KnownVersions::default();
         let mut included_versions = FxHashMap::default();
         let mut available_versions = FxHashMap::default();
 
@@ -2785,13 +2786,15 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             };
             if let Some(response) = versions_response {
                 if let VersionsResponse::Found(ref version_maps) = *response {
-                    // The proof identifies the rejected version. An installed copy or a
-                    // second index can supply different metadata for that same version.
-                    if version_maps.len() == 1
+                    // An installed copy or a second listing can have different metadata
+                    // for the same version. Its rejection may not apply to this index.
+                    if let [version_map] = version_maps.as_slice()
+                        && version_map.len() == 1
                         && self.installed_packages.get_packages(name).is_empty()
-                        && let Some(versions) = known_versions.0.remove(name)
                     {
-                        report_versions.0.insert(name.clone(), versions);
+                        sole_candidates
+                            .single_registry_listings
+                            .insert(name.clone());
                     }
 
                     // Track included and available versions, across all indexes.
@@ -2872,8 +2875,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             self.index.clone(),
             included_versions,
             available_versions,
-            report_versions,
-            original_requests,
+            sole_candidates,
             available_indexes,
             self.selector.clone(),
             self.python_requirement.clone(),
@@ -2914,29 +2916,12 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
     }
 }
 
-/// Sorted, deduplicated versions known to this fork from registry listings and installed packages.
-/// They let the solver widen version sets across gaps and the reporter identify adjacent releases.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct KnownVersions(FxHashMap<PackageName, Arc<[Version]>>);
+/// All known versions for each package, from the version maps and the installed packages,
+/// used to keep the version sets in the partial solution minimal.
+#[derive(Clone, Default)]
+struct KnownVersions(FxHashMap<PackageName, Arc<[Version]>>);
 
 impl KnownVersions {
-    #[cfg(test)]
-    pub(crate) fn singleton(name: PackageName, version: Version) -> Self {
-        Self(FxHashMap::from_iter([(name, Arc::from([version]))]))
-    }
-
-    /// Return the versions below and above `version` in ascending order, excluding
-    /// `version` itself. Returns `None` if this fork does not know the given version.
-    pub(crate) fn split_around(
-        &self,
-        name: &PackageName,
-        version: &Version,
-    ) -> Option<(&[Version], &[Version])> {
-        let versions = self.0.get(name)?;
-        let position = versions.binary_search(version).ok()?;
-        Some((&versions[..position], &versions[position + 1..]))
-    }
-
     /// Returns the sorted, deduplicated candidate universe used to widen version sets.
     ///
     /// Results are cached on the first call per package.

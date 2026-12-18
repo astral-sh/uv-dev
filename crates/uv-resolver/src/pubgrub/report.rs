@@ -23,6 +23,7 @@ use uv_normalize::PackageName;
 use uv_pep440::{Version, VersionSpecifier, VersionSpecifiers};
 use uv_pep508::{MarkerEnvironment, MarkerExpression, MarkerTree, MarkerValueVersion};
 use uv_platform_tags::{AbiTag, IncompatibleTag, LanguageTag, PlatformTag, Tags};
+use uv_pypi_types::VerbatimParsedUrl;
 
 use crate::candidate_selector::CandidateSelector;
 use crate::error::{ErrorTree, PrefixMatch};
@@ -33,7 +34,7 @@ use crate::prioritized_distribution::{IncompatibleDist, IncompatibleSource, Inco
 use crate::pubgrub::{ConflictingPins, PubGrubPackage, PubGrubPackageInner, PubGrubPython, Range};
 use crate::python_requirement::{PythonRequirement, PythonRequirementSource};
 use crate::resolver::{
-    MetadataUnavailable, UnavailablePackage, UnavailableReason, UnavailableVersion,
+    MetadataUnavailable, PackageSource, UnavailablePackage, UnavailableReason, UnavailableVersion,
 };
 use crate::{Flexibility, InMemoryIndex, Options, ResolverEnvironment, VersionsResponse};
 use uv_configuration::EffectiveExcludeNewerSource;
@@ -41,7 +42,7 @@ use uv_configuration::EffectiveExcludeNewerSource;
 mod python_candidates;
 mod sole_candidate;
 mod wheel_source;
-pub(crate) use sole_candidate::{OriginalRequests, SoleCandidateContext};
+pub(crate) use sole_candidate::SoleCandidateContext;
 
 type ReportDerived = Derived<PubGrubPackage, Range<Version>, UnavailableReason>;
 
@@ -65,7 +66,11 @@ pub(crate) struct PubGrubReportFormatter<'a> {
     /// Original exclusions for quoting direct requirements in a proof.
     pub(crate) root_exclusions: RootExclusions,
     /// Context for abbreviating a rejection without losing a dependency or availability premise.
-    pub(crate) sole_candidates: Option<&'a SoleCandidateContext<'a>>,
+    pub(crate) sole_candidates: &'a SoleCandidateContext,
+    pub(crate) options: &'a Options,
+    pub(crate) index_locations: &'a IndexLocations,
+    pub(crate) fork_urls: &'a ForkUrls,
+    pub(crate) fork_indexes: &'a ForkIndexes,
 
     /// The compatible tags for the resolution.
     pub(crate) tags: Option<&'a Tags>,
@@ -179,6 +184,16 @@ impl IterativeReporter {
             match task {
                 Task::Build(current) => {
                     tasks.push(Task::Finish(current.shared_id));
+                    if let Some((dependency, candidate)) =
+                        formatter.explain_sole_candidate(current, ptr::eq(current, root))
+                    {
+                        self.lines.push(candidate.message);
+                        if !candidate.includes_dependency {
+                            self.lines
+                                .push(formatter.and_explain_external(dependency, &current.terms));
+                        }
+                        continue;
+                    }
                     match (current.cause1.as_ref(), current.cause2.as_ref()) {
                         (
                             DerivationTree::External(external1),
@@ -199,17 +214,6 @@ impl IterativeReporter {
                                     external,
                                     &current.terms,
                                 ));
-                            } else if let Some(candidate) = formatter.explain_sole_candidate(
-                                derived,
-                                external,
-                                ptr::eq(current, root).then_some(current),
-                            ) {
-                                self.lines.push(candidate.message);
-                                if let Some(next) = candidate.next_step {
-                                    self.lines.push(
-                                        formatter.and_explain_external(&next, &current.terms),
-                                    );
-                                }
                             } else {
                                 match (derived.cause1.as_ref(), derived.cause2.as_ref()) {
                                     (
@@ -220,26 +224,26 @@ impl IterativeReporter {
                                         DerivationTree::External(prior_external),
                                         DerivationTree::Derived(prior_derived),
                                     ) => {
-                                        let candidate = formatter.explain_sole_candidate(
-                                            prior_derived,
-                                            prior_external,
-                                            None,
+                                        let candidate =
+                                            formatter.explain_sole_candidate(derived, false);
+                                        let continuation =
+                                            if candidate.as_ref().is_some_and(|(_, explanation)| {
+                                                explanation.includes_dependency
+                                            }) {
+                                                formatter
+                                                    .and_explain_external(external, &current.terms)
+                                            } else {
+                                                formatter.and_explain_prior_and_external(
+                                                    prior_external,
+                                                    external,
+                                                    &current.terms,
+                                                )
+                                            };
+                                        tasks.push(Task::Emit(continuation));
+                                        let task = candidate.map_or(
+                                            Task::Build(prior_derived),
+                                            |(_, candidate)| Task::Emit(candidate.message),
                                         );
-                                        let premise = candidate
-                                            .as_ref()
-                                            .and_then(|candidate| candidate.next_step.as_ref())
-                                            .unwrap_or(prior_external);
-                                        tasks.push(Task::Emit(
-                                            formatter.and_explain_prior_and_external(
-                                                premise,
-                                                external,
-                                                &current.terms,
-                                            ),
-                                        ));
-                                        let task = candidate
-                                            .map_or(Task::Build(prior_derived), |candidate| {
-                                                Task::Emit(candidate.message)
-                                            });
                                         tasks.push(task);
                                     }
                                     _ => {
@@ -425,8 +429,13 @@ impl ReportFormatter<PubGrubPackage, Range<Version>, UnavailableReason>
                         }
                         UnavailableReason::Version(reason) => {
                             if let Some(version) = set.as_singleton()
+                                && let PackageSource::Url(url) = PackageSource::from_fork(
+                                    package,
+                                    self.fork_urls,
+                                    self.fork_indexes,
+                                )
                                 && let Some((location, reason)) =
-                                    self.direct_wheel_rejection(package, reason)
+                                    self.direct_wheel_rejection(url, reason)
                             {
                                 return format!(
                                     "the wheel at `{location}` selected for {package}=={version} {reason}"
@@ -756,9 +765,14 @@ impl PubGrubReportFormatter<'_> {
         self.with_version_context(reason, message)
     }
 
-    /// Return a predicate for a named wheel, including an example of the target tag if known.
-    fn format_direct_wheel_reason(&self, reason: &UnavailableVersion) -> Option<String> {
-        Some(self.with_version_context(reason, reason.direct_wheel_message()?))
+    fn direct_wheel_rejection(
+        &self,
+        url: &VerbatimParsedUrl,
+        reason: &UnavailableVersion,
+    ) -> Option<(String, String)> {
+        let location = wheel_source::wheel_source(url)?;
+        let reason = self.with_version_context(reason, reason.direct_wheel_message()?);
+        Some((location, reason))
     }
 
     fn with_version_context(&self, reason: &UnavailableVersion, mut message: String) -> String {
@@ -875,21 +889,24 @@ impl PubGrubReportFormatter<'_> {
         derivation_tree: &ErrorTree,
         index: &InMemoryIndex,
         selector: &CandidateSelector,
-        index_locations: &IndexLocations,
         index_capabilities: &IndexCapabilities,
         available_indexes: &FxHashMap<PackageName, BTreeSet<IndexUrl>>,
         unavailable_packages: &FxHashMap<PackageName, UnavailablePackage>,
         incomplete_packages: &FxHashMap<PackageName, BTreeMap<Version, MetadataUnavailable>>,
-        fork_urls: &ForkUrls,
-        fork_indexes: &ForkIndexes,
         env: &ResolverEnvironment,
         current_environment: &MarkerEnvironment,
         tags: Option<&Tags>,
         workspace_members: &BTreeSet<PackageName>,
-        options: &Options,
         inherited_exclude_newer_ranges: &FxHashMap<PackageName, Range<Version>>,
         output_hints: &mut IndexSet<PubGrubHint>,
     ) {
+        let Self {
+            options,
+            index_locations,
+            fork_urls,
+            fork_indexes,
+            ..
+        } = *self;
         // Check for disjoint target hints (only applicable to universal resolution).
         if let Some(markers) = env.fork_markers() {
             // TODO(konsti): This is a crude approximation to telling the user the difference
@@ -1660,7 +1677,7 @@ fn requested_ranges(derivation_tree: &ErrorTree) -> FxHashMap<&PackageName, Vec<
 }
 
 /// Return `true` if a requested range includes a pre-release version explicitly.
-pub(crate) fn requests_prerelease(range: &Range<Version>) -> bool {
+fn requests_prerelease(range: &Range<Version>) -> bool {
     // The `.dev0` bounds on either side of a wildcard exclusion are implicit.
     if excluded_prefix(range).is_some() {
         return false;
@@ -3113,8 +3130,6 @@ mod tests {
     use uv_redacted::policy::Stripped;
 
     use super::*;
-    use crate::error::NoSolutionError;
-    use crate::resolver::KnownVersions;
 
     fn derived(
         cause1: DerivationTree<PubGrubPackage, Range<Version>, UnavailableReason>,
@@ -3130,6 +3145,11 @@ mod tests {
     }
 
     struct FormatterFixture {
+        sole_candidates: SoleCandidateContext,
+        options: Options,
+        index_locations: IndexLocations,
+        fork_urls: ForkUrls,
+        fork_indexes: ForkIndexes,
         included_versions: FxHashMap<PackageName, BTreeSet<Version>>,
         available_versions: FxHashMap<PackageName, BTreeSet<Version>>,
         python_requirement: PythonRequirement,
@@ -3153,6 +3173,11 @@ mod tests {
             })
             .expect("valid marker environment");
             Self {
+                sole_candidates: SoleCandidateContext::default(),
+                options: Options::default(),
+                index_locations: IndexLocations::default(),
+                fork_urls: ForkUrls::default(),
+                fork_indexes: ForkIndexes::default(),
                 included_versions: FxHashMap::default(),
                 available_versions: FxHashMap::default(),
                 python_requirement: PythonRequirement::from_marker_environment(
@@ -3172,7 +3197,11 @@ mod tests {
                 workspace_members: &self.workspace_members,
                 tags: None,
                 root_exclusions: RootExclusions::default(),
-                sole_candidates: None,
+                sole_candidates: &self.sole_candidates,
+                options: &self.options,
+                index_locations: &self.index_locations,
+                fork_urls: &self.fork_urls,
+                fork_indexes: &self.fork_indexes,
             }
         }
     }
@@ -3462,23 +3491,23 @@ mod tests {
         );
     }
 
-    /// The registry lists only `child==1rc1`, which has invalid metadata.
-    fn assert_full_sole_candidate_report(requested: &Range<Version>, shared_id: Option<usize>) {
+    #[test]
+    fn shared_sole_candidate_keeps_its_numbered_reference() {
         let name = PackageName::from_str("child").expect("valid name");
         let version: Version = "1rc1".parse().expect("valid version");
         let child = PubGrubPackage::base(name.clone());
         let release = Range::singleton(version.clone());
-        let gap = External::NoVersions(child.clone(), requested.difference(&release));
+        let gap = External::NoVersions(child.clone(), release.complement());
         let rejection = External::Custom(
             child.clone(),
             release,
             UnavailableReason::Version(UnavailableVersion::InvalidMetadata),
         );
         let rejected = DerivationTree::Derived(Derived {
-            terms: Map::from_iter([(child.clone(), Term::Positive(requested.clone()))]),
+            terms: Map::from_iter([(child.clone(), Term::Positive(Range::full()))]),
             cause1: DerivationTree::External(gap).into(),
             cause2: DerivationTree::External(rejection).into(),
-            shared_id,
+            shared_id: Some(1),
         });
 
         let required_by = |parent: &str| {
@@ -3486,56 +3515,27 @@ mod tests {
                 PubGrubPackage::base(parent.parse().expect("valid name")),
                 Range::full(),
                 child.clone(),
-                requested.clone(),
+                Range::full(),
             );
             derived(rejected.clone(), DerivationTree::External(dependency), None)
         };
-        let tree = if shared_id.is_some() {
-            derived(required_by("a"), required_by("b"), None)
-        } else {
-            required_by("a")
-        };
+        let tree = derived(required_by("a"), required_by("b"), None);
 
-        let fixture = FormatterFixture::new();
-        let (tree, requests) = NoSolutionError::collapse_local_version_segments(
-            tree,
-            fixture.python_requirement.target(),
-        );
-        let known = KnownVersions::singleton(name.clone(), version.clone());
+        let mut fixture = FormatterFixture::new();
+        fixture
+            .sole_candidates
+            .single_registry_listings
+            .insert(name.clone());
         let listing = FxHashMap::from_iter([(name, BTreeSet::from([version]))]);
-        let urls = ForkUrls::default();
-        let indexes = ForkIndexes::default();
-        let options = Options::default();
-        let context = SoleCandidateContext::new(
-            &known,
-            &urls,
-            &indexes,
-            &requests,
-            &options,
-            &IndexLocations::default(),
-        );
         let formatter = PubGrubReportFormatter {
             included_versions: &listing,
             available_versions: &listing,
-            sole_candidates: Some(&context),
             ..fixture.formatter()
         };
         assert_eq!(
             report(&tree, &formatter),
             DefaultStringReporter::report_with_formatter(&tree, &formatter)
         );
-    }
-
-    #[test]
-    fn sole_candidate_must_match_the_printed_request() {
-        // The open interval contains 1rc1. The PEP 440 specifier `<1` excludes it.
-        let requested = Range::strictly_lower_than(Version::new([1_u64]));
-        assert_full_sole_candidate_report(&requested, None);
-    }
-
-    #[test]
-    fn shared_sole_candidate_keeps_its_numbered_reference() {
-        assert_full_sole_candidate_report(&Range::full(), Some(1));
     }
 
     #[test]
