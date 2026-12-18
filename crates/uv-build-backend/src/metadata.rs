@@ -837,7 +837,8 @@ impl PyProjectToml {
                 }
             }
 
-            // The glob order may be unstable
+            // Glob traversal order can vary, so sort the license files to keep the generated
+            // metadata reproducible.
             license_files.sort();
 
             (None, license_expression, license_files)
