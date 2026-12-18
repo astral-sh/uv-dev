@@ -1,4 +1,5 @@
 mod build;
+mod resolved;
 
 use uv_configuration::{BuildIsolation, HashCheckingMode, Reinstall, Upgrade};
 use uv_distribution_types::{Index, Requirement};
@@ -8,17 +9,17 @@ use crate::{
     Combine, EnvironmentOptions, FilesystemOptions, PipOptions, PythonInstallMirrors,
     ResolverInstallerOptions, ResolverInstallerSchema, resolve_build_hash_checking,
 };
-pub use build::{
-    CliFormatBan, ConfiguredBans, PipBuildDirectives, PipBuildInputs, PipBuildResolution,
-};
+use build::ConfiguredBans;
+pub use build::{CliFormatBan, PipBuildDirectives, PipBuildInputs, PipBuildResolution};
+pub use resolved::PipSettings;
 
 /// Configured pip settings after applying the pip namespace over shared keys.
 pub struct PipConfiguration {
-    pub layer: PipOptionLayer,
-    pub configured_bans: ConfiguredBans,
-    pub install_mirrors: PythonInstallMirrors,
+    layer: PipOptionLayer,
+    configured_bans: ConfiguredBans,
+    install_mirrors: PythonInstallMirrors,
     // CLI index names are looked up in the shared namespace only.
-    pub shared_indexes: Option<Vec<Index>>,
+    shared_indexes: Option<Vec<Index>>,
 }
 
 impl PipConfiguration {
@@ -69,25 +70,21 @@ impl PipConfiguration {
 /// lower-priority source. Normalize the global flag and its package list
 /// together while the source boundary is still available.
 #[derive(CombineOptions)]
-pub struct PipOptionLayer {
+struct PipOptionLayer {
     #[combine(policy_from = ResolverInstallerOptions)]
-    pub build_isolation: Option<BuildIsolation>,
+    build_isolation: Option<BuildIsolation>,
     #[combine(policy_from = ResolverInstallerOptions)]
-    pub upgrade: Option<Upgrade>,
+    upgrade: Option<Upgrade>,
     #[combine(policy_from = ResolverInstallerOptions)]
-    pub reinstall: Option<Reinstall>,
+    reinstall: Option<Reinstall>,
     /// Remaining fields use the same policies for file and CLI inputs.
     #[combine(Combine::combine)]
-    pub options: PipOptions,
+    options: PipOptions,
 }
 
 impl PipOptionLayer {
     /// Name lookup uses only shared index declarations. Add them to the
     /// configured pip indexes once the CLI names have been resolved.
-    pub fn inherit_shared_indexes(&mut self, indexes: Option<Vec<Index>>) {
-        self.options.index = PipOptions::merge_index(self.options.index.take(), indexes);
-    }
-
     fn normalize(mut options: PipOptions) -> Self {
         Self {
             build_isolation: BuildIsolation::from_args(
@@ -117,7 +114,7 @@ impl PipOptionLayer {
     }
 
     /// Place every CLI index, including legacy URL options, ahead of file indexes.
-    pub fn command_line(mut args: PipOptions) -> Self {
+    fn command_line(mut args: PipOptions) -> Self {
         if args.extra_index_url.is_some() || args.index_url.is_some() {
             let indexes = args.index.get_or_insert_default();
             indexes.extend(

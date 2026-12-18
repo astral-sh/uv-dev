@@ -13,7 +13,7 @@ use crate::{BuildEnvironment, PipOptions, ResolverInstallerSchema};
 
 /// Both namespaces contribute bans. The command must select which of these
 /// defaults apply before it can resolve against requirements.
-pub struct ConfiguredBans(PipBuildInputs);
+pub(super) struct ConfiguredBans(PipBuildInputs);
 
 impl ConfiguredBans {
     /// For example, `pip.no-build = false` leaves a shared `no-build = true` in effect.
@@ -45,7 +45,7 @@ impl ConfiguredBans {
     }
 
     /// Only commands with build arguments apply the corresponding environment defaults.
-    pub fn select(
+    pub(super) fn select(
         self,
         cli: Option<PipBuildDirectives>,
         env: BuildEnvironment,
