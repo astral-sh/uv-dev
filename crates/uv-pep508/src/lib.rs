@@ -559,12 +559,11 @@ fn looks_like_unnamed_requirement(cursor: &mut Cursor) -> bool {
         return true;
     }
 
-    // Ex) `foo.tar.gz`
-    if looks_like_archive(url) {
-        return true;
-    }
-
-    false
+    // Ex) `foo.tar.gz` or `foo.tar.gz#sha256=...`
+    looks_like_archive(url)
+        || url
+            .split_once('#')
+            .is_some_and(|(path, _)| looks_like_archive(path))
 }
 
 /// Returns `true` if a file looks like an archive.
