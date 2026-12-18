@@ -1555,7 +1555,7 @@ fn requests_prerelease(range: &Range<Version>) -> bool {
 }
 
 /// Recognize a single excluded prefix, e.g., `<1.4.dev0` or `>=1.5.dev0` for `!=1.4.*`.
-fn excluded_prefix(range: &Range<Version>) -> Option<&Version> {
+fn excluded_prefix(range: &Ranges<Version>) -> Option<&Version> {
     let ((Bound::Unbounded, Bound::Excluded(lower)), (Bound::Included(upper), Bound::Unbounded)) =
         range.iter().collect_tuple()?
     else {
@@ -2775,7 +2775,34 @@ impl std::fmt::Display for PackageRange<'_> {
         {
             return write!(f, "{member}");
         }
-        let package = self.package;
+        NamedRange {
+            package: self.package,
+            range: self.range,
+            kind: self.kind,
+        }
+        .fmt(f)
+    }
+}
+
+/// Display a dependency range without a package name so its specifiers can be parsed back.
+pub(super) fn display_dependency_range(range: &Ranges<Version>) -> impl std::fmt::Display + '_ {
+    NamedRange {
+        package: "",
+        range,
+        kind: PackageRangeKind::Dependency,
+    }
+}
+
+#[derive(Debug)]
+struct NamedRange<'a, P> {
+    package: P,
+    range: &'a Ranges<Version>,
+    kind: PackageRangeKind,
+}
+
+impl<P: std::fmt::Display> std::fmt::Display for NamedRange<'_, P> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let package = &self.package;
 
         if self.range.is_empty() {
             return write!(f, "{package} ∅");

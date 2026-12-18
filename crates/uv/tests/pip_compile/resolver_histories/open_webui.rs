@@ -45,7 +45,7 @@ fn transitive_wheel_missing_across_open_webui_releases() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: You require open-webui for CPython 3.13 on macOS (arm64).
+      cause: You require open-webui for CPython 3.13 on macOS aarch64.
              Every matching release pins a version of chromadb that requires onnxruntime>=1.14.1.
              For that requirement, uv found no usable wheel matching the target Python and ABI tags (e.g., `cp313-cp313`).
 

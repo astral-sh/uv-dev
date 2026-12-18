@@ -9,26 +9,30 @@ use super::fixture;
 const ROUTES: &str = r#"
 app = [
     { versions = "1", requires = ["left==1"] },
-    { versions = "2", requires = ["left==2"] },
-    { versions = "3", requires = ["right==1"] },
+    { versions = "1.1", requires = ["left==2"] },
+    { versions = "1.2", requires = ["right==1"] },
 ]
 left = [
     { versions = "1", requires = ["leaf>=2"] },
     { versions = "2", requires = ["leaf<2"] },
 ]
-right = [{ versions = "1", requires = ["leaf>=2"] }]
+right = [{ versions = "1", requires = ["leaf>=2.0"] }]
 leaf = [
     { versions = "1", wheel-tags = ["py3-none-win_amd64"] },
     { versions = "2", wheel-tags = ["py2-none-any"] },
 ]
 "#;
 
-/// The shared requirement excludes the middle release, which needs a different wheel.
+/// The first and last releases need the same wheel even though their dependencies spell the
+/// lower bound differently. The intervening release needs a different wheel.
 #[test]
 fn different_pins_and_targets() -> Result<()> {
     let context = uv_test::test_context!("3.12");
     let server = fixture::server(ROUTES)?;
-    context.temp_dir.child("requirements.in").write_str("app")?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("app==1.*")?;
 
     uv_snapshot!(context.filters(), context.pip_compile()
         .arg("requirements.in")
@@ -38,7 +42,7 @@ fn different_pins_and_targets() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: You require app for CPython 3.12 on macOS (arm64).
+      cause: You require app==1.* for CPython 3.12 on macOS aarch64.
              These dependency failures rule out every matching app release.
 
              Every release in this table requires leaf>=2 through the pinned dependency shown below.
@@ -46,13 +50,13 @@ fn different_pins_and_targets() -> Result<()> {
 
                app releases  Pinned dependency
                1             left==1
-               3             right==1
+               1.2           right==1
 
              Every release in this table pins a version of left that requires leaf<2.
              For that requirement, uv found no usable wheel matching the target platform (e.g., `macosx_13_0_arm64`).
 
                app releases  left
-               2             2
+               1.1           2
 
     hint: You require CPython 3.12 (`cp312`), but we only found wheels for `leaf` (v2) with the following Python implementation tag: `py2`
     hint: Wheels are available for `leaf` (v1) on the following platform: `win_amd64`
@@ -110,7 +114,7 @@ fn wheel_failure_does_not_explain_yanked_application() -> Result<()> {
     Ok(())
 }
 
-/// A longer list of pins still explains the failure in full when they all lead to one cause.
+/// Every pin stays visible even when `RUST_LOG` filters out debug output.
 #[test]
 fn many_pins_share_one_failure() -> Result<()> {
     let context = uv_test::test_context!("3.12");
@@ -127,13 +131,14 @@ fn many_pins_share_one_failure() -> Result<()> {
             { versions = "8", requires = ["middle==18"] },
             { versions = "9", requires = ["middle==19"] },
         ]
-        middle = [{ versions = "11 12 13 14 15 16 17 18 19", requires = ["leaf"] }]
+        middle = [{ versions = "11 12 13 14 15 16 17 18 19", requires = ["leaf~=1.0"] }]
         leaf = [{ versions = "1", wheel-tags = ["py2-none-any"] }]
         "#,
     )?;
     context.temp_dir.child("requirements.in").write_str("app")?;
 
     uv_snapshot!(context.filters(), context.pip_compile()
+        .env("RUST_LOG", "warn").arg("-v")
         .arg("requirements.in")
         .arg("--python").arg("3.12")
         .arg("--python-platform").arg("aarch64-apple-darwin")
@@ -141,16 +146,20 @@ fn many_pins_share_one_failure() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: You require app for CPython 3.12 on macOS (arm64).
-             Every matching release pins a version of middle that requires leaf.
+      cause: You require app for CPython 3.12 on macOS aarch64.
+             Every matching release pins a version of middle that requires leaf~=1.0.
              For that requirement, uv found no usable wheel matching the target Python tags (e.g., `cp312`).
 
                app releases  middle
                1             11
-               …             …
+               2             12
+               3             13
+               4             14
+               5             15
+               6             16
+               7             17
+               8             18
                9             19
-
-             Run with `-v` to see which version each app release pins.
 
     hint: You require CPython 3.12 (`cp312`), but we only found wheels for `leaf` (v1) with the following Python implementation tag: `py2`
     ");
