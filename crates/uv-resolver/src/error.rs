@@ -441,7 +441,7 @@ pub struct NoSolutionError {
     /// These versions are filtered by [`EnvVars::UV_INTERNAL__TEST_AVAILABLE_VERSION_CUTOFF`] for
     /// deterministic output in tests.
     available_versions: FxHashMap<PackageName, BTreeSet<Version>>,
-    /// Sorted versions for proof packages with one listing, including installed versions.
+    /// Sorted versions for proof packages with one listing and no installed copy.
     known_versions: KnownVersions,
     original_requests: OriginalRequests,
     available_indexes: FxHashMap<PackageName, BTreeSet<IndexUrl>>,

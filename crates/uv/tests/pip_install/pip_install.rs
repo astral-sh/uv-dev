@@ -7434,6 +7434,56 @@ fn requires_python_source_dist_installed_incompatible_registry() {
     );
 }
 
+/// The wheel on the pinned index supports Python 3.11. The installed copy of the same version
+/// requires Python 3.12 or newer.
+#[test]
+fn requires_python_from_installed_copy_with_pinned_index() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml("[packages.a.versions.'1']")?;
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(&formatdoc! {r#"
+            [project]
+            name = "project"
+            version = "0.1.0"
+            dependencies = ["a"]
+
+            [tool.uv.sources]
+            a = {{ index = "internal" }}
+
+            [[tool.uv.index]]
+            name = "internal"
+            url = "{}"
+            explicit = true
+        "#, server.index_url()})?;
+
+    let installed = context.site_packages().join("a-1.dist-info");
+    fs::create_dir_all(&installed)?;
+    fs::write(
+        installed.join("METADATA"),
+        indoc! {"
+            Metadata-Version: 2.1
+            Name: a
+            Version: 1
+            Requires-Python: >=3.12
+        "},
+    )?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("-r").arg("pyproject.toml")
+        .arg("--upgrade")
+        .arg("--python-version").arg("3.11"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because a==1 requires Python >=3.12 and only a==1 is available, we can conclude that all versions of a cannot be used.
+             And because project depends on a, we can conclude that your requirements are unsatisfiable.
+    ");
+
+    Ok(())
+}
+
 /// Install with `--no-build-isolation`, to disable isolation during PEP 517 builds.
 #[test]
 fn no_build_isolation() -> Result<()> {
