@@ -597,7 +597,8 @@ fn install_script(
     let mut start = vec![0; placeholder_python.len()];
     match script.read_exact(&mut start) {
         Ok(()) => {}
-        // Ignore scripts shorter than the buffer.
+        // A script shorter than the buffer cannot start with `#!python`. Ignore the short
+        // read and install the script without rewriting its shebang.
         Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => {}
         Err(err) => return Err(Error::Io(err)),
     }
