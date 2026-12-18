@@ -17192,7 +17192,8 @@ fn lock_upgrade_group_legacy_dev_dependencies() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release; use `dependency-groups.dev` instead
+    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release
+      hint: Use `dependency-groups.dev` instead
     Resolved 4 packages in [TIME]
     ");
 
@@ -17212,7 +17213,8 @@ fn lock_upgrade_group_legacy_dev_dependencies() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--upgrade-group").arg("dev"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release; use `dependency-groups.dev` instead
+    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release
+      hint: Use `dependency-groups.dev` instead
     Resolved 4 packages in [TIME]
     Updated anyio v2.0.0 -> v4.3.0
     ");
@@ -26163,7 +26165,8 @@ fn lock_metadata_free_frozen_filtered_dependency_selections() -> Result<()> {
         .arg("--offline"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release; use `dependency-groups.dev` instead
+    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release
+      hint: Use `dependency-groups.dev` instead
     Resolved 1 package in [TIME]
     ");
 
@@ -26189,7 +26192,8 @@ fn lock_metadata_free_frozen_filtered_dependency_selections() -> Result<()> {
         .arg("dev"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release; use `dependency-groups.dev` instead
+    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release
+      hint: Use `dependency-groups.dev` instead
     Checked in [TIME]
     ");
 
@@ -30070,7 +30074,8 @@ fn lock_empty_dev_dependencies() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release; use `dependency-groups.dev` instead
+    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release
+      hint: Use `dependency-groups.dev` instead
     Resolved 2 packages in [TIME]
     ");
 
@@ -30118,7 +30123,8 @@ fn lock_empty_dev_dependencies() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release; use `dependency-groups.dev` instead
+    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release
+      hint: Use `dependency-groups.dev` instead
     Resolved 2 packages in [TIME]
     ");
 
@@ -30127,7 +30133,8 @@ fn lock_empty_dev_dependencies() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked").arg("--offline").arg("--no-cache"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release; use `dependency-groups.dev` instead
+    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release
+      hint: Use `dependency-groups.dev` instead
     Resolved 2 packages in [TIME]
     ");
 
@@ -30135,7 +30142,8 @@ fn lock_empty_dev_dependencies() -> Result<()> {
     uv_snapshot!(context.filters(), context.sync().arg("--frozen"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release; use `dependency-groups.dev` instead
+    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release
+      hint: Use `dependency-groups.dev` instead
     Prepared 1 package in [TIME]
     Installed 1 package in [TIME]
      + iniconfig==2.0.0
@@ -36830,7 +36838,8 @@ fn lock_group_requires_dev_dep() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release; use `dependency-groups.dev` instead
+    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release
+      hint: Use `dependency-groups.dev` instead
     error: Project `myproject` has malformed dependency groups
       cause: `[tool.uv.dependency-groups]` specifies the `dev` group, but only `tool.uv.dev-dependencies` was found. To reference the `dev` group, remove the `tool.uv.dev-dependencies` section and add any development dependencies to the `dev` entry in the `[dependency-groups]` table instead.
     ");
@@ -37057,7 +37066,8 @@ fn lock_group_include_dev() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock(), @r#"
     exit_code: 2 (failure)
     ----- stderr -----
-    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release; use `dependency-groups.dev` instead
+    warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release
+      hint: Use `dependency-groups.dev` instead
     error: Project `project` has malformed dependency groups
       cause: Group `foo` includes the `dev` group (`include = "dev"`), but only `tool.uv.dev-dependencies` was found. To reference the `dev` group via an `include`, remove the `tool.uv.dev-dependencies` section and add any development dependencies to the `dev` entry in the `[dependency-groups]` table instead.
     "#);
