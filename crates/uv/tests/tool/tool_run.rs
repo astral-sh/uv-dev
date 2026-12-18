@@ -2908,6 +2908,23 @@ fn tool_run_verbatim_name() {
 }
 
 #[test]
+fn uvx_run_quoted_arguments() {
+    let context = uv_test::test_context!("3.12");
+    uv_snapshot!(context.filters(), context.command()
+        .env(EnvVars::BASH_VERSION, "5")
+        .args(["tool", "uvx", "--no-index", "run", "ruff", "my file.py"]), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: Failed to run tool
+      cause: No solution found when resolving tool dependencies
+      cause: Because run was not found in the provided package locations and you require run, we can conclude that your requirements are unsatisfiable.
+
+    hint: Packages were unavailable because index lookups were disabled and no additional package locations were provided (try: `--find-links <uri>`)
+    hint: `uvx run ruff 'my file.py'` invokes the `run` package. Did you mean `uvx ruff 'my file.py'`?
+    ");
+}
+
+#[test]
 fn tool_run_with_existing_py_script() -> anyhow::Result<()> {
     let context = uv_test::test_context!("3.12").with_filtered_counts();
     context.temp_dir.child("script.py").touch()?;
@@ -2926,7 +2943,18 @@ fn tool_run_with_existing_py_script() -> anyhow::Result<()> {
     ----- stderr -----
     error: It looks like you tried to run a Python script at `[TEMP_DIR]/script.py`, which is not supported by `uv tool run`
 
-    hint: Use `uv run [TEMP_DIR]/script.py` instead
+    hint: Use `uv run script.py` instead
+    ");
+
+    context.temp_dir.child("scripts/my script.py").touch()?;
+    uv_snapshot!(context.filters(), context.tool_run()
+        .env(EnvVars::BASH_VERSION, "5")
+        .args(["--directory", "scripts", "my script.py"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: It looks like you tried to run a Python script at `my script.py`, which is not supported by `uv tool run`
+
+    hint: Use `uv run 'scripts/my script.py'` instead
     ");
     Ok(())
 }
