@@ -40,6 +40,7 @@ use uv_fs::Simplified;
 use uv_normalize::PackageName;
 use uv_pep440::Version;
 use uv_pep508::Requirement;
+use uv_pypi_types::Yanked;
 use uv_redacted::SafeUrl;
 use uv_static::EnvVars;
 
@@ -12472,7 +12473,7 @@ fn shadowed_scoped_override_candidate_policy() -> Result<()> {
                     Version::from_str("2.0.0")?,
                     PackageMetadata {
                         wheel: Some(ArtifactMetadata::default()),
-                        yanked: true,
+                        yanked: Yanked::Bool(true),
                         ..PackageMetadata::default()
                     },
                 ),

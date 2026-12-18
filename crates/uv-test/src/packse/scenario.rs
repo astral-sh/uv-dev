@@ -19,6 +19,7 @@ use uv_macros::DeserializeUntagged;
 use uv_normalize::{ExtraName, PackageName};
 use uv_pep440::{Version, VersionSpecifiers};
 use uv_pep508::{MarkerTree, Requirement};
+use uv_pypi_types::Yanked;
 use uv_python_types::PythonVersion;
 
 /// A complete Packse scenario definition.
@@ -113,9 +114,9 @@ pub struct PackageMetadata {
     )]
     pub wheel: Option<ArtifactMetadata>,
 
-    /// Whether this version is yanked.
+    /// Whether this version is yanked, optionally with a reason.
     #[serde(default)]
-    pub yanked: bool,
+    pub yanked: Yanked,
 
     /// Specific wheel tags to produce (e.g., `["cp312-abi3-win_amd64"]`).
     /// An empty list means produce only the default `py3-none-any` wheel.
