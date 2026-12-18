@@ -14338,7 +14338,9 @@ fn lock_exclusion() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--locked"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `--locked` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--locked` was provided
+
+    hint: To create a lockfile, run `uv lock` or `uv sync` without the flag
     ");
 
     Ok(())
@@ -17001,7 +17003,8 @@ fn lock_upgrade_group_frozen() -> Result<()> {
         @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: The lockfile at `uv.lock` was only checked for validity, not whether it is up-to-date, because `--frozen` was provided; use `--check` instead
+    warning: The lockfile at `uv.lock` was only checked for validity, not whether it is up-to-date, because `--frozen` was provided
+      hint: Run `uv lock --check` to check whether the lockfile is up to date
     "
     );
 
@@ -19973,7 +19976,9 @@ fn check_no_lock() -> Result<()> {
         .arg("--check"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `--check` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--check` was provided
+
+    hint: To create a lockfile, run `uv lock` or `uv sync` without the flag
     ");
     Ok(())
 }
@@ -39267,6 +39272,21 @@ fn lock_relative_project() -> Result<()> {
         );
     });
 
+    // The freshness check needs to select the same project from outside its directory.
+    uv_snapshot!(context.filters(), context.lock().arg("--frozen").arg("--project").arg("../project").current_dir(&peer), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    warning: The lockfile at `[TEMP_DIR]/project/uv.lock` was only checked for validity, not whether it is up-to-date, because `--frozen` was provided
+      hint: Run `uv lock --check --project [TEMP_DIR]/project` to check whether the lockfile is up to date
+    ");
+
+    uv_snapshot!(context.filters(), context.lock().args(["--directory", "project", "--frozen"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    warning: The lockfile at `uv.lock` was only checked for validity, not whether it is up-to-date, because `--frozen` was provided
+      hint: Run `uv lock --check --directory project` to check whether the lockfile is up to date
+    ");
+
     // Re-run with `--locked`.
     uv_snapshot!(context.filters(), context.lock().arg("--locked").arg("--project").arg("../project").current_dir(&peer), @"
     exit_code: 0 (success)
@@ -40894,6 +40914,13 @@ fn lock_script() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     Resolved 3 packages in [TIME]
+    ");
+
+    uv_snapshot!(context.filters(), context.lock().args(["--script", "script.py", "--frozen"]), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    warning: The lockfile at `script.py.lock` was only checked for validity, not whether it is up-to-date, because `--frozen` was provided
+      hint: Run `uv lock --check --script script.py` to check whether the lockfile is up to date
     ");
 
     let lock = context.read("script.py.lock");
@@ -48167,7 +48194,8 @@ fn lock_no_frozen() -> Result<()> {
         .arg("--check-exists"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: The lockfile at `uv.lock` was only checked for validity, not whether it is up-to-date, because `--check-exists` was provided; use `--check` instead
+    warning: The lockfile at `uv.lock` was only checked for validity, not whether it is up-to-date, because `--check-exists` was provided
+      hint: Run `uv lock --check` to check whether the lockfile is up to date
     ");
     assert_eq!(context.read("uv.lock"), lock);
 
@@ -48241,7 +48269,8 @@ fn lock_frozen_overrides_locked_environment() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     warning: Ignoring `UV_LOCKED` because `--frozen` was provided
-    warning: The lockfile at `uv.lock` was only checked for validity, not whether it is up-to-date, because `--frozen` was provided; use `--check` instead
+    warning: The lockfile at `uv.lock` was only checked for validity, not whether it is up-to-date, because `--frozen` was provided
+      hint: Run `uv lock --check` to check whether the lockfile is up to date
     ");
     assert_eq!(context.read("uv.lock"), lock);
 
@@ -48251,7 +48280,8 @@ fn lock_frozen_overrides_locked_environment() -> Result<()> {
     exit_code: 0 (success)
     ----- stderr -----
     warning: Ignoring `UV_LOCKED` because `--check-exists` was provided
-    warning: The lockfile at `uv.lock` was only checked for validity, not whether it is up-to-date, because `--check-exists` was provided; use `--check` instead
+    warning: The lockfile at `uv.lock` was only checked for validity, not whether it is up-to-date, because `--check-exists` was provided
+      hint: Run `uv lock --check` to check whether the lockfile is up to date
     ");
     assert_eq!(context.read("uv.lock"), lock);
 
@@ -48274,19 +48304,25 @@ fn lock_frozen_errors_report_source() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--frozen"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--frozen` was provided
+
+    hint: To create a lockfile, run `uv lock` or `uv sync` without the flag
     ");
 
     uv_snapshot!(context.filters(), context.lock().arg("--check-exists"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `--check-exists` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `--check-exists` was provided
+
+    hint: To create a lockfile, run `uv lock` or `uv sync` without the flag
     ");
 
     uv_snapshot!(context.filters(), context.lock().env(EnvVars::UV_FROZEN, "1"), @"
     exit_code: 1 (failure)
     ----- stderr -----
-    error: Unable to find lockfile at `uv.lock`, but `UV_FROZEN=1` was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag.
+    error: Unable to find lockfile at `uv.lock`, but `UV_FROZEN=1` was provided
+
+    hint: To create a lockfile, unset `UV_FROZEN` and run `uv lock` or `uv sync`
     ");
 
     context.lock().assert().success();
@@ -48358,14 +48394,16 @@ fn lock_frozen_warning() -> Result<()> {
     uv_snapshot!(context.filters(), context.lock().arg("--frozen"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: The lockfile at `uv.lock` was only checked for validity, not whether it is up-to-date, because `--frozen` was provided; use `--check` instead
+    warning: The lockfile at `uv.lock` was only checked for validity, not whether it is up-to-date, because `--frozen` was provided
+      hint: Run `uv lock --check` to check whether the lockfile is up to date
     ");
 
     // Running `uv lock` with `UV_FROZEN=1` should show a warning.
     uv_snapshot!(context.filters(), context.lock().env(EnvVars::UV_FROZEN, "1"), @"
     exit_code: 0 (success)
     ----- stderr -----
-    warning: The lockfile at `uv.lock` was only checked for validity, not whether it is up-to-date, because `UV_FROZEN=1` was provided; use `--check` instead
+    warning: The lockfile at `uv.lock` was only checked for validity, not whether it is up-to-date, because `UV_FROZEN=1` was provided
+      hint: Run `uv lock --check` to check whether the lockfile is up to date
     ");
 
     Ok(())

@@ -13,6 +13,7 @@ use uv_dispatch::UniversalState;
 use uv_environment_operations::{
     ProjectEnvironmentPolicy, ProjectEnvironmentTarget, ProjectInterpreter,
 };
+use uv_fs::Simplified;
 use uv_git_types::GitOid;
 use uv_lock::{Lock, Package};
 use uv_lock_operations::{
@@ -30,6 +31,8 @@ use uv_python_types::{PythonArchitecture, PythonDownloads, PythonPreference, Pyt
 use uv_resolve_operations::loggers::DefaultResolveLogger;
 use uv_scripts::Pep723Script;
 use uv_settings::{FrozenSource, LockCheck, PythonInstallMirrors, ResolverSettings};
+use uv_shell::suggestion::{UV_COMMAND_DIR, uv_command_path};
+use uv_shell::{Shell, shlex_path};
 use uv_warnings::warn_user;
 use uv_workspace::{DiscoveryOptions, VirtualProject, WorkspaceCache};
 
@@ -185,8 +188,12 @@ pub async fn lock(
         Ok(lock) => {
             if let Some(frozen_source) = frozen {
                 warn_user!(
-                    "The lockfile at `uv.lock` was only checked for validity, not whether it is up-to-date, because {} was provided; use `--check` instead",
-                    MissingLockfileSource::from(frozen_source)
+                    "The lockfile at `{}` was only checked for validity, not whether it is up-to-date, because {} was provided",
+                    target.lock_path().user_display(), MissingLockfileSource::from(frozen_source);
+                    hint: lock_check_command(target, project_dir).map_or_else(
+                        || "Use `--check` instead to check whether the lockfile is up to date".to_string(),
+                        |command| format!("Run `{command}` to check whether the lockfile is up to date"),
+                    )
                 );
             }
 
@@ -226,6 +233,29 @@ pub async fn lock(
         }
         Err(err) => Err(UvError::from(err).into()),
     }
+}
+
+/// Suggest a freshness check for the same target, including the directory used
+/// to resolve relative configuration paths.
+fn lock_check_command(target: LockTarget<'_>, project_dir: &Path) -> Option<String> {
+    let mut command = String::from("uv lock --check");
+    let directory = UV_COMMAND_DIR.as_deref().unwrap_or(&uv_fs::CWD);
+    if directory.simplified() != uv_fs::CWD.simplified() {
+        let cwd = uv_command_path(&uv_fs::CWD)?;
+        command.push_str(" --directory ");
+        command.push_str(&cwd);
+    }
+    let (option, path) = match target {
+        LockTarget::Workspace(_) if project_dir.simplified() == uv_fs::CWD.simplified() => {
+            return Some(command);
+        }
+        LockTarget::Workspace(_) => ("--project", project_dir),
+        LockTarget::Script(script) => ("--script", script.path.as_path()),
+    };
+    let path = path.simplified();
+    let path = path.strip_prefix(uv_fs::CWD.simplified()).unwrap_or(path);
+    let path = shlex_path(path, Shell::from_env())?;
+    Some(format!("{command} {option} {path}"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
