@@ -771,37 +771,27 @@ trait InstallableExt<'lock>: Installable<'lock> {
                     continue;
                 }
 
-                let dep_dist = self.lock().package(dep.index);
-
                 // Add the dependency to the graph.
                 let dep_index = match inverse[dep.index.0] {
-                    None => {
-                        let index = petgraph.add_node(
-                            self.package_to_node(
-                                dep_dist,
+                    Some(index) if !matches!(&petgraph[index], Node::Excluded { .. }) => index,
+                    existing => {
+                        let node = self
+                            .package_to_node(
+                                self.lock().package(dep.index),
                                 tags,
                                 build_options,
                                 install_options,
                                 marker_env,
                             )
-                            .await?,
-                        );
-                        inverse[dep.index.0] = Some(index);
-                        index
-                    }
-                    Some(index) => {
-                        if matches!(&petgraph[index], Node::Excluded { .. }) {
-                            petgraph[index] = self
-                                .package_to_node(
-                                    dep_dist,
-                                    tags,
-                                    build_options,
-                                    install_options,
-                                    marker_env,
-                                )
-                                .await?;
+                            .await?;
+                        if let Some(index) = existing {
+                            petgraph[index] = node;
+                            index
+                        } else {
+                            let index = petgraph.add_node(node);
+                            inverse[dep.index.0] = Some(index);
+                            index
                         }
-                        index
                     }
                 };
 
