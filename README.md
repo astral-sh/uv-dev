@@ -19,15 +19,11 @@ Locking selects Pympler 1.1 and pywin32 312. Sync selects CPython 3.13.12+freeth
 
 astral-sh/uv#9711 is the canonical discussion. astral-sh/uv#9425 covers a similar interpreter-specific wheel gap; merged astral-sh/uv#10046 fixed only a narrower local-version/platform case.
 
-## Maintainer direction: PEP 780 ABI marker
+## Maintainer direction for the PEP 780 ABI marker
 
-Maintainer konstin identifies PEP 780 (https://peps.python.org/pep-0780/) as the proposed solution: use the expression `"free_threaded::True" in sys_abi_info` in `required-environments` to express the free-threaded requirement. This gives investigation a concrete marker-based direction beyond the original observation that the inspected marker model cannot distinguish the two interpreter builds.
+The reported failure exposes a gap between wheel ABI tags and the environment markers uv uses to split a universal resolution. Maintainer konstin proposed using `"free_threaded::True" in sys_abi_info` in `required-environments` to express the missing free-threaded requirement. The published PEP includes that expression. [Maintainer comment](https://github.com/astral-sh/uv/issues/23239#issuecomment-6917384789) · [PEP 780](https://peps.python.org/pep-0780/)
 
-rgommers confirms PEP 780 as the intended solution and reports that a substantial PEP revision had been posted about ten days earlier. As of the November 16, 2026 comment, rgommers expects submission for pronouncement soon unless concerns arise, citing the discussion at https://discuss.python.org/t/pep-780-abi-features-as-environment-markers/86013/56. This is an attributed expectation about the standards process, not confirmation that submission or acceptance has occurred.
-
-The discussion identifies a solution direction, not a shipped uv fix or a tested configuration for uv 0.13.8. Neither comment supplies an implementation pull request, supported uv version, or successful reproduction result. Investigate PEP 780 support in marker parsing, ABI coverage inference during universal resolution, and required-environment checks before treating the expression as an available workaround. Formal PEP status and implementation availability were not independently checked in this update.
-
-Sources: konstin's and rgommers' November 16, 2026 comments on astral-sh/uv#23239, https://github.com/astral-sh/uv/issues/23239#issuecomment-6917384789 and https://github.com/astral-sh/uv/issues/23239#issuecomment-6925586664.
+Following the November revision discussed by PEP coauthor rgommers, konsti-openai reported on December 18 that PEP 780 was in submission with the Packaging Council and expressed hope that uv could support the marker once the PEP lands. The published PEP still lists its status as Draft. Using the expression for this case depends on uv adding support for it in marker parsing and wheel coverage checks during resolution. [PEP discussion](https://discuss.python.org/t/pep-780-abi-features-as-environment-markers/86013/56) · [December 18 discussion](https://github.com/astral-sh/uv/issues/23239#issuecomment-7846646912) · [PEP 780 status](https://peps.python.org/pep-0780/)
 
 ## Impact and cross-project context
 
@@ -41,7 +37,9 @@ Source: reporter comment at https://github.com/astral-sh/uv/issues/23239#issueco
 
 The reporter also asks how to tell which environments a universal lockfile can install into and what validation backs that coverage. They cite nab as a design example, describing it as listing each valid environment combination and validating the lockfile against that list. [December 18 reporter comment](https://github.com/astral-sh/uv/issues/23239#issuecomment-7843951003)
 
-The uv documentation distinguishes the environments considered by the resolver (`environments`) from the environments for which it must find wheels when a dependency has no source distribution (`required-environments`). PEP 780 would let uv express the free-threaded requirement. The broader question is how uv should report which environments a given lockfile covers and what checks were performed for them. [uv resolution documentation](https://docs.astral.sh/uv/concepts/resolution/#required-environments)
+`environments` limits the environments considered by the resolver. `required-environments` lets a project declare targets for which resolution must find wheels when a dependency has no source distribution. The target markers can include the Python implementation. [uv resolution documentation](https://docs.astral.sh/uv/concepts/resolution/#required-environments)
+
+konsti-openai explains that packages widely support uv's tier 1 platforms, so most users can leave the targets unspecified. At sync time, installability for the selected extras and dependency groups depends on compatible wheels or usable source distributions. The contributor suggested summarizing coverage from the lockfile's wheels and permitted source distributions as a possible way to answer the reporter's broader question. That idea concerns how uv presents coverage, while PEP 780 addresses how uv could express the specific free-threaded requirement. [December 18 discussion](https://github.com/astral-sh/uv/issues/23239#issuecomment-7846646912)
 
 ## Prior triage draft response (historical)
 
