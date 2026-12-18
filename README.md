@@ -10,7 +10,7 @@ On macOS 27.2.1 on Apple Silicon, the reporter ran `uv python install cpython-3.
 
 A full transfer with `curl --http1.1` also stalled. The reporter resumed it with `curl -C -`, verified the completed archive with `gzip -t` and `tar -tzf`, and ran the interpreter after extracting it manually. The request is to retain partial downloads and resume them with HTTP Range. The cause of the stall remains unconfirmed.
 
-A second user reports the same issue on uv 0.13.17. Their platform, Python archive, and exact error are unknown.
+A second user reports the same issue on uv 0.13.17. Their platform, Python archive, and exact error are unknown. They report working around it by setting `UV_NATIVE_TLS=1` and `UV_PYTHON_INSTALL_MIRROR=https://github.com/astral-sh/python-build-standalone/releases/download` together. The effect of each setting is unknown.
 
 astral-sh/uv#8525 is the closest match for resuming an interrupted managed Python download. astral-sh/uv#9274 and astral-sh/uv#9753 added whole-download retries. astral-sh/uv#21570 added HTTP Range resumption for wheels.
 
@@ -23,6 +23,10 @@ Please add the consistent cutoff and the successful `curl -C -` result to astral
 ## Classification
 
 astral-sh/uv#8525 reports the same managed Python extraction EOF after an interrupted transfer and explicitly asks uv to continue the download. Its closing change, astral-sh/uv#9274, added full-download retries. uv 0.13.15 still starts a fresh GET for interpreter archives, while the later Range implementation in astral-sh/uv#21570 covers wheels. The requested interpreter resume behavior remains outstanding.
+
+## Investigation status
+
+A maintainer asked whether the reporter had brought the stall to the corporate TLS middleware vendor for investigation. They described HTTP Range retries as a possible workaround for some interrupted transfers. Vendor contact and the cause of the stall remain unconfirmed.
 
 ## Related
 
