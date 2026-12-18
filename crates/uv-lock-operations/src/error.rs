@@ -26,6 +26,7 @@ use uv_python_discovery::PythonSelectionError;
 use uv_requirements::ScriptRequirementsError;
 use uv_resolve_operations::Error as ResolveError;
 use uv_settings::{FrozenSource, LockedSource};
+use uv_static::{EnvVars, parse_boolish_environment_variable};
 use uv_types::HashStrategyError;
 use uv_workspace::dependency_groups::DependencyGroupError;
 use uv_workspace::{DefaultGroupsError, WorkspaceError};
@@ -321,7 +322,18 @@ impl Hinted for LockError {
                 let Some(path) = uv_shell::suggestion::uv_command_path(path) else {
                     return Hints::none();
                 };
-                let command = format!("uv lock --script {path}");
+                // The next `uv lock` inherits both variables, even if a CLI flag took
+                // precedence here. Either mode would prevent it from writing the lockfile.
+                let mut command = String::from("uv lock");
+                for (variable, flag) in [
+                    (EnvVars::UV_LOCKED, " --no-locked"),
+                    (EnvVars::UV_FROZEN, " --no-frozen"),
+                ] {
+                    if let Ok(Some(true)) = parse_boolish_environment_variable(variable) {
+                        command.push_str(flag);
+                    }
+                }
+                let command = format!("{command} --script {path}");
                 Hints::from(
                     Hint::new(format!("To create a lockfile, run `{}`", command.green()))
                         .with_wrapping(!path.contains('`')),
