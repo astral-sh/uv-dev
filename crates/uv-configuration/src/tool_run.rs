@@ -50,7 +50,7 @@ impl Display for ToolRunFlag {
 /// The tool environment for which to suggest an alternative to a maintenance flag.
 #[derive(Debug, Clone)]
 pub enum ToolRunTarget {
-    /// An installed tool that satisfies the run's requirements.
+    /// An installed copy of a tool requested by name.
     Installed(PackageName),
     /// A bare package request that can use `@latest`. Keep the executable's spelling.
     Package {
@@ -70,6 +70,8 @@ pub enum ToolRunTarget {
     Isolated,
     Python,
     Latest,
+    /// No usable tool name, e.g., a script or a missing command.
+    Unknown,
 }
 
 /// An upgrade or reinstall requested via `uv tool run` or `uvx`.
@@ -77,33 +79,23 @@ pub enum ToolRunTarget {
 /// The flag identifies the requested operation. The target determines whether
 /// the hint should update an installed tool or affect only this invocation.
 #[derive(Debug, thiserror::Error)]
-#[error("{reason} via `{command}`. Use of `{flag}` in `{command}` will become an error in a future release", reason = .flag.reason())]
+#[error("`{flag}` is not supported by `{command}`")]
 pub struct ToolRunFlagError {
     pub flag: ToolRunFlag,
     pub command: ToolRunCommand,
     pub target: ToolRunTarget,
 }
 
-impl ToolRunFlag {
-    fn reason(&self) -> &'static str {
-        match self {
-            Self::Upgrade => "Tools cannot be upgraded",
-            Self::Reinstall => "Tools cannot be reinstalled",
-            Self::UpgradePackage(_) => "Packages cannot be upgraded",
-            Self::ReinstallPackage(_) => "Packages cannot be reinstalled",
-            Self::UpgradeGroup(_) => "Dependency groups cannot be upgraded",
-        }
-    }
-}
-
 impl Hinted for ToolRunFlagError {
     fn hints(&self) -> Hints<'_> {
         let command = self.command;
         match (&self.flag, &self.target) {
-            (_, ToolRunTarget::Python | ToolRunTarget::Latest) => Hints::none(),
+            (_, ToolRunTarget::Python | ToolRunTarget::Latest | ToolRunTarget::Unknown) => {
+                Hints::none()
+            }
             (ToolRunFlag::Upgrade, target) => target.upgrade_hint(command),
             (ToolRunFlag::Reinstall, ToolRunTarget::Installed(name)) => Hints::from(format!(
-                "Use `uv tool upgrade {name} --reinstall` to reinstall the tool"
+                "To reinstall the installed copy, use `uv tool upgrade {name} --reinstall`"
             )),
             (
                 ToolRunFlag::Reinstall | ToolRunFlag::ReinstallPackage(_),
@@ -155,7 +147,9 @@ impl ToolRunTarget {
                 with,
                 format_args!("--from {name}@latest {executable}"),
             ),
-            Self::Constrained | Self::Isolated | Self::Python | Self::Latest => Hints::none(),
+            Self::Constrained | Self::Isolated | Self::Python | Self::Latest | Self::Unknown => {
+                Hints::none()
+            }
         }
     }
 }

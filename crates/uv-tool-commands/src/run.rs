@@ -11,7 +11,6 @@ use anyhow::{Context, bail};
 use console::Term;
 use itertools::Itertools;
 use owo_colors::OwoColorize;
-use rustc_hash::FxHashSet;
 use tokio::process::Command;
 use tracing::{debug, warn};
 
@@ -20,7 +19,7 @@ use uv_cache_info::Timestamp;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::{
     Concurrency, Constraints, DependencyMode, DependencyModifiers, Excludes, GitLfsSetting,
-    Overrides, TargetTriple, ToolRunCommand, ToolRunFlag, ToolRunFlagError, ToolRunTarget,
+    Overrides, TargetTriple, ToolRunCommand, ToolRunFlagError, ToolRunTarget,
 };
 use uv_distribution::LoweredExtraBuildDependencies;
 use uv_distribution_types::InstalledDist;
@@ -127,32 +126,24 @@ fn find_verbose_flag(args: &[std::ffi::OsString]) -> Option<&str> {
     })
 }
 
-/// Report each deprecated flag once the runner knows whether it can reuse an installed tool.
-/// A receipt alone cannot establish that the interpreter and dependencies are compatible.
-struct ToolRunWarnings {
-    command: ToolRunCommand,
-    flags: Vec<ToolRunFlag>,
-}
-
-impl ToolRunWarnings {
-    fn emit(self, target: &ToolRunTarget) {
-        let mut shown = FxHashSet::default();
-        for flag in self.flags {
-            let error = ToolRunFlagError {
-                command: self.command,
-                flag,
-                target: target.clone(),
-            };
-            warn_user_once_with_chain!(
-                &error,
-                error
-                    .hints()
-                    .iter()
-                    .filter(|hint| shown.insert((*hint).to_owned()))
-                    .collect::<Hints<'_>>()
-            );
-        }
+/// Classify unsupported flags before resolving a tool environment. Only suggest
+/// changing an installation if its receipt covers the requested `--with` packages.
+/// An unreadable receipt must not obscure the argument error.
+pub fn settings_error(mut error: anyhow::Error) -> anyhow::Error {
+    let Some(flag_error) = error.downcast_mut::<ToolRunFlagError>() else {
+        return error;
+    };
+    if let ToolRunTarget::Package { name, with, .. } | ToolRunTarget::From { name, with, .. } =
+        &flag_error.target
+        && let Ok(tools) = InstalledTools::from_settings()
+        && let Ok(Some(tool)) = tools.get_tool_receipt(name)
+        && with
+            .iter()
+            .all(|package| tool.requirements().contains(&package.clone().into()))
+    {
+        flag_error.target = ToolRunTarget::Installed(name.clone());
     }
+    UvError::argument(error).into()
 }
 
 /// Run a command.
@@ -173,7 +164,6 @@ pub async fn run(
     settings: ResolverInstallerSettings,
     client_builder: BaseClientBuilder<'_>,
     invocation_source: ToolRunCommand,
-    maintenance_flags: Vec<ToolRunFlag>,
     isolated: bool,
     python_preference: PythonPreference,
     python_arch: Option<PythonArchitecture>,
@@ -321,10 +311,6 @@ pub async fn run(
     // Get or create a compatible environment in which to execute the tool.
     let result = Box::pin(get_or_create_environment(
         &request,
-        ToolRunWarnings {
-            command: invocation_source,
-            flags: maintenance_flags,
-        },
         with,
         constraints,
         overrides,
@@ -763,78 +749,6 @@ enum ToolRequirement {
 }
 
 impl ToolRequirement {
-    /// Choose which alternatives to suggest for a deprecated tool run flag.
-    /// An extra package supplied by `--with` can accompany `@latest`. A pin on the
-    /// tool itself would conflict with it, even if the installed version satisfies the pin.
-    fn maintenance_target(
-        &self,
-        request: &ToolRequest<'_>,
-        isolated: bool,
-        with: &[RequirementsSource],
-        spec: &RequirementsSpecification,
-    ) -> ToolRunTarget {
-        let Self::Package {
-            executable,
-            requirement,
-        } = self
-        else {
-            return ToolRunTarget::Python;
-        };
-        if request.is_latest() {
-            return ToolRunTarget::Latest;
-        }
-        if isolated {
-            return ToolRunTarget::Isolated;
-        }
-        let RequirementSource::Registry { specifier, .. } = &requirement.source else {
-            return ToolRunTarget::Constrained;
-        };
-        if !specifier.is_empty()
-            || !requirement.extras.is_empty()
-            || !requirement.marker.is_true()
-            || with
-                .iter()
-                .any(|source| !matches!(source, RequirementsSource::Package(_)))
-            || !spec.constraints.is_empty()
-            || !spec.overrides.is_empty()
-            || !spec.excludes.is_empty()
-        {
-            return ToolRunTarget::Constrained;
-        }
-        let name = requirement.name.clone();
-        let mut with = Vec::with_capacity(spec.requirements.len());
-        for extra in &spec.requirements {
-            let UnresolvedRequirement::Named(package) = &extra.requirement else {
-                return ToolRunTarget::Constrained;
-            };
-            if package.name == name {
-                return ToolRunTarget::Constrained;
-            }
-            with.push(package.clone().into());
-        }
-        if let ToolRequest::Package {
-            executable: Some(_),
-            ..
-        } = request
-        {
-            // An explicit executable may contain arbitrary shell syntax.
-            if PackageName::from_str(executable).is_err() {
-                return ToolRunTarget::Constrained;
-            }
-            ToolRunTarget::From {
-                name,
-                executable: executable.clone(),
-                with,
-            }
-        } else {
-            ToolRunTarget::Package {
-                name,
-                executable: executable.clone(),
-                with,
-            }
-        }
-    }
-
     fn executable(&self) -> &str {
         match self {
             Self::Python { executable, .. } => executable,
@@ -858,7 +772,6 @@ impl std::fmt::Display for ToolRequirement {
 /// [`PythonEnvironment`]. Otherwise, gets or creates a [`CachedEnvironment`].
 async fn get_or_create_environment(
     request: &ToolRequest<'_>,
-    warnings: ToolRunWarnings,
     with: &[RequirementsSource],
     constraints: &[RequirementsSource],
     overrides: &[RequirementsSource],
@@ -1199,22 +1112,6 @@ async fn get_or_create_environment(
     )
     .await?;
 
-    let warn = |installed: Option<&PackageName>| {
-        if warnings.flags.is_empty() {
-            return;
-        }
-        let mut target = from.maintenance_target(request, isolated, with, &spec);
-        if let Some(name) = installed
-            && matches!(
-                target,
-                ToolRunTarget::Package { .. } | ToolRunTarget::From { .. }
-            )
-        {
-            target = ToolRunTarget::Installed(name.clone());
-        }
-        warnings.emit(&target);
-    };
-
     // Check if the tool is already installed in a compatible environment.
     if !isolated && !request.is_latest() {
         let installed_tools = InstalledTools::from_settings()?.init()?;
@@ -1292,15 +1189,12 @@ async fn get_or_create_environment(
                         Ok(SatisfiesResult::Fresh { .. })
                     ) {
                         debug!("Using existing tool `{}`", requirement.name);
-                        warn(Some(&requirement.name));
                         return Ok((from, environment.into_environment()));
                     }
                 }
             }
         }
     }
-
-    warn(None);
 
     // Create a `RequirementsSpecification` from the resolved requirements, to avoid re-resolving.
     let spec = EnvironmentSpecification::from(RequirementsSpecification {

@@ -24,8 +24,8 @@ use uv_configuration::{
     InstallOptions, KeyringProviderType, MetadataOutputVersion, Modifications, NoBinary, NoBuild,
     NoSources, Override, PackageOverride, PipCompileFormat, Prerelease, ProjectBuildBackend,
     ProxyUrl, PythonUpgrade, PythonUpgradeSource, Reinstall, RequiredVersion, RequirementsInput,
-    ResolutionMode, TargetTriple, ToolRunFlag, TrustedHost, TrustedPublishing, Upgrade,
-    VersionControlSystem,
+    ResolutionMode, TargetTriple, ToolRunCommand, ToolRunFlagError, ToolRunTarget, TrustedHost,
+    TrustedPublishing, Upgrade, VersionControlSystem,
 };
 use uv_distribution_types::{
     ConfigSettings, DependencyMetadata, ExcludeNewerOverride, ExtraBuildVariables, Index,
@@ -39,7 +39,8 @@ use uv_pep508::{MarkerTree, RequirementOrigin};
 use uv_preview::{Preview, PreviewFeature};
 use uv_pypi_types::SupportedEnvironments;
 use uv_python_types::{
-    Prefix, PythonArchitecture, PythonDownloads, PythonPreference, PythonVersion, Target,
+    Prefix, PythonArchitecture, PythonDownloads, PythonPreference, PythonRequest, PythonVersion,
+    Target,
 };
 use uv_redacted::SafeUrl;
 use uv_settings::{
@@ -894,7 +895,6 @@ impl RunSettings {
 /// The resolved settings to use for a `tool run` invocation.
 #[derive(Debug, Clone)]
 pub struct ToolRunSettings {
-    pub maintenance_flags: Vec<ToolRunFlag>,
     pub command: Option<Vec<OsString>>,
     pub from: Option<String>,
     pub with: Vec<String>,
@@ -916,14 +916,97 @@ pub struct ToolRunSettings {
     pub no_env_file: bool,
 }
 
+impl ToolRunArgs {
+    /// Identify safe alternatives to an unsupported flag before resolving the tool.
+    /// Keep explicit `--with` requirements in the suggestion without reading files or resolving URLs.
+    fn maintenance_target(&self, environment: &EnvironmentOptions) -> ToolRunTarget {
+        let Some(executable) = self
+            .command
+            .as_ref()
+            .and_then(|cmd| cmd.first())
+            .and_then(|arg| arg.to_str())
+        else {
+            return ToolRunTarget::Unknown;
+        };
+        let source = self.from.as_deref().unwrap_or(executable);
+        if Path::new(source)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("py") || ext.eq_ignore_ascii_case("pyw"))
+        {
+            return ToolRunTarget::Unknown;
+        }
+        match PythonRequest::try_from_tool_name(source) {
+            Ok(Some(_)) => return ToolRunTarget::Python,
+            Err(_) => return ToolRunTarget::Unknown,
+            Ok(None) => {}
+        }
+        if source.ends_with("@latest") {
+            return ToolRunTarget::Latest;
+        }
+        if self.isolated || environment.isolated.value == Some(true) {
+            return ToolRunTarget::Isolated;
+        }
+        if self.python.is_some()
+            || self.python_platform.is_some()
+            || !self.with_editable.is_empty()
+            || !self.with_requirements.is_empty()
+            || !self.constraints.is_empty()
+            || !self.overrides.is_empty()
+            || environment.constraints.is_some()
+            || environment.overrides.is_some()
+        {
+            return ToolRunTarget::Constrained;
+        }
+        let Ok(name) = PackageName::from_str(source) else {
+            return ToolRunTarget::Constrained;
+        };
+        let mut with = Vec::new();
+        for value in self.with.iter().cloned().flatten() {
+            let Ok(package) = uv_pep508::Requirement::from_str(&value) else {
+                return ToolRunTarget::Constrained;
+            };
+            if package.name == name {
+                return ToolRunTarget::Constrained;
+            }
+            with.push(package);
+        }
+        if self.from.is_some() {
+            // `--from` accepts arbitrary commands. Only interpolate simple executable names.
+            if PackageName::from_str(executable).is_err() {
+                return ToolRunTarget::Unknown;
+            }
+            ToolRunTarget::From {
+                name,
+                executable: executable.to_owned(),
+                with,
+            }
+        } else {
+            ToolRunTarget::Package {
+                name,
+                executable: executable.to_owned(),
+                with,
+            }
+        }
+    }
+}
+
 impl ToolRunSettings {
     /// Resolve the [`ToolRunSettings`] from the CLI and filesystem configuration.
     pub fn resolve(
         args: ToolRunArgs,
         filesystem: Option<FilesystemOptions>,
+        invocation_source: ToolRunCommand,
         environment: EnvironmentOptions,
     ) -> anyhow::Result<Self> {
-        let maintenance_flags = args.maintenance_flags().collect();
+        // After merging settings, we cannot distinguish these flags from shared configuration.
+        if let Some(flag) = args.maintenance_flags().next() {
+            bail!(ToolRunFlagError {
+                command: invocation_source,
+                flag,
+                target: args.maintenance_target(&environment),
+            });
+        }
+
         let ToolRunArgs {
             command,
             from,
@@ -967,7 +1050,6 @@ impl ToolRunSettings {
         let no_env_file = no_env_file || environment.no_env_file.value == Some(true);
 
         Ok(Self {
-            maintenance_flags,
             command: command.map(|ExternalCommand::Cmd(command)| command),
             from,
             with: with
@@ -5110,6 +5192,35 @@ mod tests {
     use crate::{IndexArgs, RegistryClientArgs};
 
     use super::*;
+
+    #[test]
+    fn tool_run_rejects_explicit_upgrade_package() -> anyhow::Result<()> {
+        use crate::{Cli, Commands, ToolCommand, ToolNamespace};
+        use clap::Parser;
+        use uv_configuration::ToolRunFlag;
+
+        let cli = Cli::try_parse_from(["uv", "tool", "run", "-P", "pluggy", "pytest"])?;
+        let Commands::Tool(ToolNamespace {
+            command: ToolCommand::Run(args),
+        }) = *cli.command
+        else {
+            bail!("Expected `uv tool run`");
+        };
+        let error = ToolRunSettings::resolve(
+            args,
+            None,
+            ToolRunCommand::ToolRun,
+            EnvironmentOptions::new()?,
+        )
+        .expect_err("Explicit upgrade requests must be rejected during settings resolution")
+        .downcast::<ToolRunFlagError>()?;
+        let ToolRunFlag::UpgradePackage(packages) = error.flag else {
+            bail!("Expected `--upgrade-package`");
+        };
+        assert_eq!(packages.len(), 1);
+        assert_eq!(packages[0].name, PackageName::from_str("pluggy")?);
+        Ok(())
+    }
 
     #[test]
     fn upgrade_settings_target_only_requested_package() -> anyhow::Result<()> {
