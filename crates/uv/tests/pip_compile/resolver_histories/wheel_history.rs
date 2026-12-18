@@ -85,14 +85,14 @@ fn wheel_failure_does_not_explain_yanked_application() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because leaf==1 has no wheels with a matching Python implementation tag (e.g., `cp312`) and only leaf==1 is available, we can conclude that all versions of leaf cannot be used.
+      cause: Only leaf==1 is available, but it has no wheels with a matching Python implementation tag (e.g., `cp312`).
              And because all versions of middle depend on leaf, we can conclude that all versions of middle cannot be used.
              And because app<=1 depends on middle==1 and only the following versions of app are available:
                  app<=1
                  app>=2
              we can conclude that app<2 cannot be used. (1)
 
-             Because leaf==1 has no wheels with a matching Python implementation tag (e.g., `cp312`) and only leaf==1 is available, we can conclude that all versions of leaf cannot be used.
+             Only leaf==1 is available, but it has no wheels with a matching Python implementation tag (e.g., `cp312`).
              And because middle>=2 depends on leaf and app==2 depends on middle==2, we can conclude that app==2 cannot be used.
              And because we know from (1) that app<2 cannot be used, we can conclude that app<=2 cannot be used.
              And because only the following versions of app are available:
@@ -189,14 +189,14 @@ fn later_index_has_a_release_without_the_pin() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because leaf==1 has no wheels with a matching Python implementation tag (e.g., `cp312`) and only leaf==1 is available, we can conclude that all versions of leaf cannot be used.
+      cause: Only leaf==1 is available from the sources uv searched, but it has no wheels with a matching Python implementation tag (e.g., `cp312`).
              And because all versions of middle depend on leaf, we can conclude that all versions of middle cannot be used.
              And because app<=1 depends on middle==1 and only the following versions of app are available:
                  app<=1
                  app>=2
              we can conclude that app<2 cannot be used. (1)
 
-             Because leaf==1 has no wheels with a matching Python implementation tag (e.g., `cp312`) and only leaf==1 is available, we can conclude that all versions of leaf cannot be used.
+             Only leaf==1 is available from the sources uv searched, but it has no wheels with a matching Python implementation tag (e.g., `cp312`).
              And because middle>=2 depends on leaf and app>=2 depends on middle==2, we can conclude that app>=2 cannot be used.
              And because we know from (1) that app<2 cannot be used, we can conclude that all versions of app cannot be used.
              And because you require app, we can conclude that your requirements are unsatisfiable.
