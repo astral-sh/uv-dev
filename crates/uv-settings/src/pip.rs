@@ -10,7 +10,7 @@ use crate::{
     ResolverInstallerOptions, ResolverInstallerSchema, resolve_build_hash_checking,
 };
 use build::{ConfiguredBans, PipBuildDirectives};
-pub use build::{PipBuildEnvironment, PipBuildInputs, PipBuildResolution};
+pub use build::{PipBuildEnvironment, PipBuildInputs};
 pub use resolved::PipSettings;
 
 /// Configured pip settings after applying the pip namespace over shared keys.

@@ -164,5 +164,5 @@ fn resolve(
     let invocation = config
         .configured_bans
         .select(directives, build_environment, env)?;
-    Ok(invocation.resolve(requirements).options)
+    Ok(invocation.resolve(requirements))
 }

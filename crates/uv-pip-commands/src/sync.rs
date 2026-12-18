@@ -330,7 +330,7 @@ pub async fn pip_sync(
         .map_err(UvError::from)?;
 
     // Combine the `--no-binary` and `--no-build` flags from the requirements files.
-    let build_options = build_inputs.resolve(build_directives).options;
+    let build_options = build_inputs.resolve(build_directives);
 
     // Resolve the flat indexes from `--find-links`.
     let flat_index = FlatIndex::load(&client, &cache, &index_locations).await?;

@@ -46,7 +46,7 @@ use uv_resolver::{
     InMemoryIndex, OptionsBuilder, Prerelease, PythonRequirement, ResolutionMode,
     ResolverEnvironment,
 };
-use uv_settings::{PipBuildInputs, PipBuildResolution, PipIndexOptions, PythonInstallMirrors};
+use uv_settings::{PipBuildInputs, PipIndexOptions, PythonInstallMirrors};
 use uv_static::EnvVars;
 use uv_torch::{AmdGpuArchitecture, TorchMode, TorchStrategy};
 use uv_types::{HashStrategy, SourceTreeEditablePolicy};
@@ -237,10 +237,6 @@ pub async fn pip_compile(
     .map_err(ResolveError::Requirements)
     .map_err(UvError::from)?;
 
-    let PipBuildResolution {
-        options: build_options,
-        requirements_restrict_builds,
-    } = build_inputs.resolve(build_directives);
     override_dependencies.extend(overrides_from_workspace);
 
     // Reject `pylock.toml` files, which are valid outputs but not inputs.
@@ -344,14 +340,14 @@ pub async fn pip_compile(
     );
 
     if let Some(python_version) = python_version.as_ref() {
-        // If the requested version does not match the version we're using warn the user
-        // _unless_ they have not specified a patch version and that is the only difference
-        // _or_ if builds are disabled
         let matches_without_patch = {
             python_version.major() == interpreter.python_major()
                 && python_version.minor() == interpreter.python_minor()
         };
-        if !requirements_restrict_builds
+        // Warn if the automatically selected build interpreter differs from the target
+        // version at the requested precision. Only build bans from the requirements
+        // inputs suppress this warning, even if they name just one package.
+        if build_directives.no_build().is_none()
             && python.is_none()
             && python_version.version() != interpreter.python_version()
             && (python_version.patch().is_some() || !matches_without_patch)
@@ -363,6 +359,8 @@ pub async fn pip_compile(
             );
         }
     }
+
+    let build_options = build_inputs.resolve(build_directives);
 
     // Create the shared state.
     let state = SharedState::default();

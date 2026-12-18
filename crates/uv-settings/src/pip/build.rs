@@ -149,22 +149,12 @@ pub struct PipBuildInputs {
     builds: FormatRestrictions,
 }
 
-pub struct PipBuildResolution {
-    pub options: BuildOptions,
-    /// Only restrictions in requirements inputs suppress the Python version
-    /// mismatch warning during compilation.
-    pub requirements_restrict_builds: bool,
-}
-
 impl PipBuildInputs {
-    pub fn resolve(self, requirements: RequirementsBuildDirectives) -> PipBuildResolution {
+    pub fn resolve(self, requirements: RequirementsBuildDirectives) -> BuildOptions {
         let requirements = requirements.into_bans();
-        PipBuildResolution {
-            requirements_restrict_builds: !requirements.no_build.is_none(),
-            options: BuildOptions {
-                no_binary: self.wheels.resolve_legacy(requirements.no_binary),
-                no_build: self.builds.resolve_legacy(requirements.no_build),
-            },
+        BuildOptions {
+            no_binary: self.wheels.resolve_legacy(requirements.no_binary),
+            no_build: self.builds.resolve_legacy(requirements.no_build),
         }
     }
 }
@@ -174,7 +164,6 @@ impl fmt::Debug for PipBuildInputs {
         // --show-settings displays invocation defaults without opening requirements.
         self.clone()
             .resolve(RequirementsBuildDirectives::default())
-            .options
             .fmt(f)
     }
 }
