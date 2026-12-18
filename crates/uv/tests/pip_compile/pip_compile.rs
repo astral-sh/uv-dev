@@ -4057,8 +4057,12 @@ fn compile_yanked_version_indirect() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: You require attrs>20.3.0,<21.2.0, but the only available match, attrs==21.1.0, was yanked (reason: Installable but not importable on Python 3.4).
-             The nearest versions uv found below and above that range are 20.3.0 and 21.2.0.
+      cause: Because attrs==21.1.0 was yanked (reason: Installable but not importable on Python 3.4) and only the following versions of attrs are available:
+                 attrs<=20.3.0
+                 attrs==21.1.0
+                 attrs>=21.2.0
+             we can conclude that attrs>20.3.0,<21.2.0 cannot be used.
+             And because you require attrs>20.3.0,<21.2.0, we can conclude that your requirements are unsatisfiable.
     "
     );
 
@@ -4092,120 +4096,6 @@ fn yanked_release_before_cutoff() -> Result<()> {
              And because you require a, we can conclude that your requirements are unsatisfiable.
 
     hint: `a` was filtered by `exclude-newer` to only include packages uploaded before 2024-02-02T00:00:00Z. The latest version satisfying the requirement is v2.0, published at 2024-02-03T00:00:00Z. Consider using `exclude-newer-package` to override the cutoff for this package.
-    ");
-
-    Ok(())
-}
-
-/// On this index, `b<=3` selects the same releases as `b>=2,<=3`. Show the range that
-/// `a` declares and the next release its upper bound rules out.
-#[test]
-fn yanked_only_match_for_transitive_requirement() -> Result<()> {
-    let context = uv_test::test_context!("3.12");
-    let server = PackseServer::from_inline_toml(indoc! {r#"
-        [packages.a.versions."1.0"]
-        requires = ["b>=2,<=3"]
-
-        [packages.b.versions."2.0"]
-        yanked = true
-
-        [packages.b.versions."4.0"]
-    "#})?;
-    context.temp_dir.child("requirements.in").write_str("a")?;
-
-    uv_snapshot!(context.filters(), context.pip_compile()
-        .arg("requirements.in")
-        .arg("--index-url").arg(server.index_url()), @"
-    exit_code: 1 (failure)
-    ----- stderr -----
-    error: No solution found when resolving dependencies
-      cause: For b>=2,<=3, only version 2.0 is available, but it was yanked.
-             The only other version uv found, 4.0, is outside that range.
-             And because all versions of a depend on b>=2,<=3 and you require a, we can conclude that your requirements are unsatisfiable.
-    ");
-
-    Ok(())
-}
-
-/// `a<=1.0` admits local builds of 1.0 even though they sort after the public version.
-#[test]
-fn only_match_at_local_upper_endpoint() -> Result<()> {
-    let context = uv_test::test_context!("3.12");
-    let server = PackseServer::from_inline_toml(indoc! {r#"
-        [packages.a.versions."1.0+cpu"]
-        sdist = false
-        wheel_tags = ["py2-none-any"]
-
-        [packages.a.versions."2.0"]
-    "#})?;
-    context
-        .temp_dir
-        .child("requirements.in")
-        .write_str("a<=1.0")?;
-
-    uv_snapshot!(context.filters(), context.pip_compile()
-        .arg("requirements.in")
-        .arg("--index-url").arg(server.index_url()), @"
-    exit_code: 1 (failure)
-    ----- stderr -----
-    error: No solution found when resolving dependencies
-      cause: You require a<=1.0, but the only available match, a==1.0+cpu, has no wheels with a matching Python implementation tag (e.g., `cp312`).
-             The only other version uv found, 2.0, is outside that range.
-
-    hint: You require CPython 3.12 (`cp312`), but we only found wheels for `a` (v1.0+cpu) with the following Python implementation tag: `py2`
-    ");
-
-    Ok(())
-}
-
-/// Two releases of `app` need a yanked version of `leaf`, one unconditionally and one
-/// for the `tools` extra. A third release of `app` constrains `leaf` only on older Python
-/// versions. That conditional requirement should not obscure either yanked match.
-#[test]
-#[cfg(feature = "test-universal")]
-fn yanked_only_match_for_base_and_extra() -> Result<()> {
-    let context = uv_test::test_context!("3.12");
-    let server = PackseServer::from_inline_toml(indoc! {r#"
-        [packages.app.versions."1"]
-        requires = ["leaf<2"]
-        extras.tools = []
-
-        [packages.app.versions."2"]
-        extras.tools = ["leaf>=2"]
-
-        [packages.app.versions."3"]
-        extras.tools = ["leaf==3; python_version < '3.13'"]
-
-        [packages.leaf.versions."1"]
-        yanked = true
-
-        [packages.leaf.versions."2"]
-        yanked = true
-    "#})?;
-    context
-        .temp_dir
-        .child("requirements.in")
-        .write_str("app[tools]")?;
-
-    uv_snapshot!(context.filters(), context.pip_compile()
-        .arg("requirements.in")
-        .arg("--universal")
-        .arg("--index-url").arg(server.index_url()), @"
-    exit_code: 1 (failure)
-    ----- stderr -----
-    error: No solution found when resolving dependencies
-      cause: For leaf<2, only version 1 is available, but it was yanked.
-             The only other version uv found, 2, is outside that range.
-             And because app<=1 depends on leaf<2, we can conclude that app<=1 cannot be used. (1)
-
-             For leaf>=2, only version 2 is available, but it was yanked.
-             The only other version uv found, 1, is outside that range.
-             And because app[tools]==2 depends on leaf>=2, we can conclude that app[tools]==2 cannot be used.
-             And because we know from (1) that app<=1 cannot be used, we can conclude that app[tools]<=2 cannot be used. (2)
-
-             Because there is no version of leaf{python_full_version < '3.13'}==3 and app[tools]>=3 depends on leaf{python_full_version < '3.13'}==3, we can conclude that app[tools]>=3 cannot be used.
-             And because we know from (2) that app[tools]<=2 cannot be used, we can conclude that all versions of app[tools] cannot be used.
-             And because you require app[tools], we can conclude that your requirements are unsatisfiable.
     ");
 
     Ok(())
@@ -8300,70 +8190,6 @@ fn offline_registry() -> Result<()> {
     Resolved 6 packages in [TIME]
     "
     );
-
-    Ok(())
-}
-
-/// The index lets uv simplify `==1.*` to `>=1.dev0`, but that lower bound is
-/// implicit. Enabling pre-releases can't help with this yanked release.
-#[test]
-fn yanked_only_match_for_wildcard_with_prereleases_disabled() -> Result<()> {
-    let context = uv_test::test_context!("3.12");
-    let server = PackseServer::from_inline_toml(indoc! {r#"
-        [packages.a.versions."0"]
-
-        [packages.a.versions."1.5"]
-        yanked = true
-    "#})?;
-    context
-        .temp_dir
-        .child("requirements.in")
-        .write_str("a==1.*")?;
-
-    uv_snapshot!(context.filters(), context.pip_compile()
-        .arg("requirements.in")
-        .arg("--prerelease").arg("disallow")
-        .arg("--index-url").arg(server.index_url()), @"
-    exit_code: 1 (failure)
-    ----- stderr -----
-    error: No solution found when resolving dependencies
-      cause: You require a==1.*, but the only available match, a==1.5, was yanked.
-             The only other version uv found, 0, is outside that range.
-    ");
-
-    Ok(())
-}
-
-/// Both bounds opt into pre-releases under the policy for `a`. Quoting the range
-/// as `a==1.*` would make pre-releases ineligible under that same policy.
-#[test]
-fn yanked_release_with_package_specific_prerelease_policy() -> Result<()> {
-    let context = uv_test::test_context!("3.12");
-    let server = PackseServer::from_inline_toml(indoc! {r#"
-        [packages.a.versions."0"]
-
-        [packages.a.versions."1.5"]
-        yanked = true
-    "#})?;
-    context
-        .temp_dir
-        .child("requirements.in")
-        .write_str("a>=1.dev0,<2.dev0")?;
-
-    uv_snapshot!(context.filters(), context.pip_compile()
-        .arg("requirements.in")
-        .arg("--prerelease").arg("allow")
-        .arg("--prerelease-package").arg("a=explicit")
-        .arg("--index-url").arg(server.index_url()), @"
-    exit_code: 1 (failure)
-    ----- stderr -----
-    error: No solution found when resolving dependencies
-      cause: Because a==1.5 was yanked and only the following versions of a are available:
-                 a<1.dev0
-                 a==1.5
-             we can conclude that a>=1.dev0 cannot be used.
-             And because you require a>=1.dev0, we can conclude that your requirements are unsatisfiable.
-    ");
 
     Ok(())
 }
@@ -15842,8 +15668,8 @@ fn no_binary_only_binary() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: You require source-distribution<=0.0.1, but the only available match, source-distribution==0.0.1, has no usable wheels.
-             The other versions uv found are all above that range. The nearest is 0.0.2.
+      cause: Because source-distribution==0.0.1 has no usable wheels and only source-distribution>=0.0.1 is available, we can conclude that source-distribution<=0.0.1 cannot be used.
+             And because you require source-distribution<=0.0.1, we can conclude that your requirements are unsatisfiable.
 
     hint: Wheels are required for `source-distribution` because building from source is disabled for all packages (i.e., with `--no-build`)
     "
