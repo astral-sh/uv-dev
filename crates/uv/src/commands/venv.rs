@@ -31,7 +31,8 @@ use uv_python_types::{
 };
 use uv_resolver::{ExcludeNewer, FlatIndex};
 use uv_settings::PythonInstallMirrors;
-use uv_shell::{Shell, shlex_posix, shlex_windows};
+use uv_shell::suggestion::SHELL_CWD;
+use uv_shell::{Shell, shlex_path};
 use uv_types::{
     AnyErrorBuild, BuildContext, BuildIsolation, BuildStack, HashStrategy, SourceTreeEditablePolicy,
 };
@@ -394,31 +395,42 @@ pub(crate) async fn venv(
         venv.scripts().to_path_buf()
     };
 
-    // Determine the appropriate activation command.
-    let activation = match Shell::from_env() {
-        None => None,
-        Some(Shell::Bash | Shell::Zsh) => {
-            Some(format!("source {}", shlex_posix(scripts.join("activate"))))
-        }
-        Some(Shell::Ksh) => Some(format!(". {}", shlex_posix(scripts.join("activate")))),
-        Some(Shell::Fish) => Some(format!(
-            "source {}",
-            shlex_posix(scripts.join("activate.fish"))
-        )),
-        Some(Shell::Nushell) => Some(format!(
-            "overlay use {}",
-            shlex_posix(scripts.join("activate.nu"))
-        )),
-        Some(Shell::Csh) => Some(format!(
-            "source {}",
-            shlex_posix(scripts.join("activate.csh"))
-        )),
-        Some(Shell::Powershell) => Some(shlex_windows(scripts.join("activate"), Shell::Powershell)),
-        Some(Shell::Cmd) => Some(shlex_windows(scripts.join("activate"), Shell::Cmd)),
-    };
-    if let Some(act) = activation {
+    if let Some(shell) = Shell::from_env()
+        && let Some(act) = activation_command(&scripts, shell)
+    {
         writeln!(printer.stderr(), "Activate with: {}", act.green())?;
     }
 
     Ok(ExitStatus::Success)
+}
+
+/// Format the command used to activate the environment in the user's shell.
+fn activation_command(scripts: &Path, shell: Shell) -> Option<String> {
+    let (prefix, script) = match shell {
+        Shell::Bash | Shell::Zsh => ("source ", "activate"),
+        Shell::Ksh => (". ", "activate"),
+        Shell::Fish => ("source ", "activate.fish"),
+        Shell::Nushell => ("overlay use ", "activate.nu"),
+        Shell::Csh => ("source ", "activate.csh"),
+        Shell::Powershell if cfg!(unix) => ("", "activate.ps1"),
+        Shell::Powershell | Shell::Cmd => ("", "activate"),
+    };
+    let path = scripts.join(script);
+    let path = path.simplified();
+    let path = SHELL_CWD
+        .as_deref()
+        .and_then(|cwd| path.strip_prefix(cwd.simplified()).ok())
+        .unwrap_or(path);
+    // Unix shells on Windows expect forward slashes when sourcing a script.
+    let argument = if cfg!(windows) && !matches!(shell, Shell::Powershell | Shell::Cmd) {
+        shlex_path(path.to_str()?.replace('\\', "/"), Some(shell))?
+    } else {
+        shlex_path(path, Some(shell))?
+    };
+    // A quoted executable is a string literal in PowerShell until invoked with `&`.
+    if shell == Shell::Powershell && argument.starts_with('\'') {
+        Some(format!("& {argument}"))
+    } else {
+        Some(format!("{prefix}{argument}"))
+    }
 }

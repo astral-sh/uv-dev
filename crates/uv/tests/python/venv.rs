@@ -77,6 +77,25 @@ fn create_venv() {
 
 #[test]
 #[cfg(unix)]
+fn create_venv_powershell_quoted_path() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&["3.12"]);
+
+    context.temp_dir.child("sub").create_dir_all()?;
+    uv_snapshot!(context.filters(), context.venv()
+        .args(["--python", "3.12", "Alice's $env"])
+        .env(EnvVars::UV_WORKING_DIR, "sub")
+        .env(EnvVars::PS_MODULE_PATH, "test"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Using CPython 3.12.[X] interpreter at: [PYTHON-3.12]
+    Creating virtual environment at: Alice's $env
+    Activate with: & 'sub/Alice''s $env/bin/activate.ps1'
+    ");
+    Ok(())
+}
+
+#[test]
+#[cfg(unix)]
 fn create_venv_ksh() {
     let context = uv_test::test_context_with_versions!(&["3.12"]);
 
