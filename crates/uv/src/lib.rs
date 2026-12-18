@@ -150,6 +150,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
 
     // Switch directories as early as possible.
     if let Some(directory) = directory.as_ref() {
+        std::sync::LazyLock::force(&uv_shell::suggestion::SHELL_CWD);
         std::env::set_current_dir(directory)?;
     }
 

@@ -1,6 +1,7 @@
 mod configuration;
 mod runnable;
 mod shlex;
+pub mod suggestion;
 #[cfg(windows)]
 mod windows;
 

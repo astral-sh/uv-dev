@@ -148,7 +148,7 @@ pub fn shlex_path(path: impl AsRef<Path>, shell: Option<Shell>) -> Option<String
 }
 
 /// Prepare a literal path argument before shell quoting.
-fn path_argument(path: &Path) -> Cow<'_, Path> {
+pub(crate) fn path_argument(path: &Path) -> Cow<'_, Path> {
     if path.as_os_str().is_empty() {
         return Cow::Borrowed(Path::new("."));
     }
