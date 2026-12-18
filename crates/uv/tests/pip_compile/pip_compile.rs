@@ -20717,6 +20717,48 @@ fn compile_missing_python_version() -> Result<()> {
     Ok(())
 }
 
+/// Moving the wheel requirement from the file to the CLI leaves the build
+/// restriction unchanged. Only the file directive suppresses the fallback warning.
+#[test]
+fn compile_python_fallback_warning_depends_on_build_option_source() -> Result<()> {
+    let context = uv_test::test_context!("3.13");
+    let requirements = context.temp_dir.child("requirements.in");
+    let mut compile = context.pip_compile();
+    compile
+        .arg("requirements.in")
+        .args(["--python-version", "3.13.99"])
+        .arg("--no-index")
+        .arg("--find-links")
+        .arg(context.workspace_root.join("test/links"))
+        .args(["--no-header", "--no-annotate"]);
+
+    requirements.write_str(indoc! {"
+        --only-binary :all:
+        basic-package==0.1.0
+    "})?;
+    uv_snapshot!(context.filters(), &mut compile, @r"
+    exit_code: 0 (success)
+    ----- stdout -----
+    basic-package==0.1.0
+
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    ");
+
+    requirements.write_str("basic-package==0.1.0")?;
+    uv_snapshot!(context.filters(), compile.args(["--only-binary", ":all:"]), @r"
+    exit_code: 0 (success)
+    ----- stdout -----
+    basic-package==0.1.0
+
+    ----- stderr -----
+    warning: The requested Python version 3.13.[X] is not available; 3.13.[X] will be used to build dependencies instead.
+    Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
 #[cfg(feature = "test-python-managed")]
 #[test]
 fn compile_missing_python_version_patch_fallback() -> Result<()> {

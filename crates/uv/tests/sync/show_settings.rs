@@ -5967,6 +5967,57 @@ fn build_policy_package_lists_clear_environment_and_config() -> anyhow::Result<(
     Ok(())
 }
 
+/// uv merges configuration sections by key before interpreting `upgrade` and `upgrade-package`
+/// together. Disabling the top-level `upgrade` in `[pip]` leaves `sniffio` selected.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "Configuration tests are not yet supported on Windows"
+)]
+fn pip_upgrade_inherits_top_level_package() -> anyhow::Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let baseline = capture_uv_snapshot!(
+        context.filters(),
+        add_shared_args(context.pip_compile()).args(["--show-settings", "requirements.in"])
+    );
+
+    let config = context.temp_dir.child("uv.toml");
+    config.write_str(indoc::indoc! {r#"
+        upgrade = true
+        upgrade-package = ["sniffio"]
+
+        [pip]
+        upgrade = false
+    "#})?;
+
+    diff_uv_snapshot!(
+        context.filters(),
+        &baseline,
+        add_shared_args(context.pip_compile()).args(["--show-settings", "requirements.in"]),
+        @r#"
+    ...
+                 Verify,
+             ),
+             upgrade: Upgrade {
+    -            strategy: None,
+    +            strategy: Some(
+    +                {
+    +                    PackageName(
+    +                        "sniffio",
+    +                    ),
+    +                },
+    +                {},
+    +            ),
+                 constraints: {},
+             },
+             reinstall: None,
+    ...
+    "#
+    );
+
+    Ok(())
+}
+
 /// Track the interactions between `upgrade` and `upgrade-package` across the `uv pip` CLI and a
 /// configuration file.
 #[test]
