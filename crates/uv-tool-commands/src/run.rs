@@ -11,6 +11,7 @@ use anyhow::{Context, bail};
 use console::Term;
 use itertools::Itertools;
 use owo_colors::OwoColorize;
+use rustc_hash::FxHashSet;
 use tokio::process::Command;
 use tracing::{debug, warn};
 
@@ -19,7 +20,7 @@ use uv_cache_info::Timestamp;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::{
     Concurrency, Constraints, DependencyMode, DependencyModifiers, Excludes, GitLfsSetting,
-    Overrides, TargetTriple, ToolRunCommand,
+    Overrides, TargetTriple, ToolRunCommand, ToolRunFlag,
 };
 use uv_distribution::LoweredExtraBuildDependencies;
 use uv_distribution_types::InstalledDist;
@@ -31,7 +32,7 @@ use uv_errors::{HintOrdering, Hinted, Hints};
 use uv_installer::{BuildSettings, InstallationStrategy, SatisfiesResult, SitePackages};
 use uv_normalize::PackageName;
 use uv_pep440::{VersionSpecifier, VersionSpecifiers};
-use uv_pep508::MarkerTree;
+use uv_pep508::{MarkerTree, VersionOrUrl};
 use uv_preview::Preview;
 use uv_python_discovery::ConfigDiscovery;
 use uv_python_discovery::PythonInstallation;
@@ -126,6 +127,179 @@ fn find_verbose_flag(args: &[std::ffi::OsString]) -> Option<&str> {
     })
 }
 
+/// Warn about upgrade and reinstall flags while still running the tool.
+pub fn warn_deprecated_flags<'a>(
+    flags: impl Iterator<Item = ToolRunFlag<'a>>,
+    command: ToolRunCommand,
+    target: Option<&str>,
+    from: Option<&str>,
+    isolated: bool,
+    has_requirements: bool,
+) {
+    let mut shown = FxHashSet::default();
+    for flag in flags {
+        let reason = match flag {
+            ToolRunFlag::Upgrade => "Tools cannot be upgraded",
+            ToolRunFlag::Reinstall => "Tools cannot be reinstalled",
+            ToolRunFlag::UpgradePackage(_) => "Packages cannot be upgraded",
+            ToolRunFlag::ReinstallPackage(_) => "Packages cannot be reinstalled",
+            ToolRunFlag::UpgradeGroup(_) => "Dependency groups cannot be upgraded",
+        };
+        warn_user_once!(
+            "{reason} via `{command}`. Use of `{}` in `{command}` will become an error in a future release",
+            flag.as_str();
+            hint: flag_hint(flag, command, target, from, isolated, has_requirements)
+                .filter(|hint| shown.insert(hint.clone()))
+                .into_iter().collect::<Hints<'_>>()
+        );
+    }
+}
+
+/// Suggest an alternative without resolving dependencies or creating an environment.
+fn flag_hint(
+    flag: ToolRunFlag<'_>,
+    command: ToolRunCommand,
+    target: Option<&str>,
+    from: Option<&str>,
+    isolated: bool,
+    has_requirements: bool,
+) -> Option<String> {
+    let target = target?;
+    if is_python_script(from.unwrap_or(target)) {
+        return None;
+    }
+    let ToolRequest::Package {
+        target: package, ..
+    } = ToolRequest::parse(target, from).ok()?
+    else {
+        // Interpreter requests such as `python3.12` and `--from pypy` have no tool to maintain.
+        return None;
+    };
+
+    // Only suggest modifying an installation for a plain package request. An explicit
+    // version, extra, or additional requirement may need a different environment.
+    let name = match package {
+        Target::Latest(..) => return None,
+        Target::Version(..) => None,
+        Target::Unspecified(value) => PackageName::from_str(value).ok(),
+    };
+    let installed = name.as_ref().filter(|name| {
+        !isolated
+            && !has_requirements
+            && InstalledTools::from_settings()
+                .is_ok_and(|tools| tools.tool_receipt_path(name).is_file())
+    });
+
+    match flag {
+        ToolRunFlag::Upgrade => {
+            if let Some(name) = installed {
+                return Some(format!(
+                    "Use `uv tool upgrade {name}` to upgrade the installed tool"
+                ));
+            }
+            let Some(name) = name.filter(|_| !has_requirements) else {
+                return Some("Use `--refresh` to refresh cached data for this run".to_string());
+            };
+            // An executable supplied with `--from` can be an arbitrary string.
+            let latest = if from.is_some() {
+                PackageName::from_str(target).ok()?;
+                format!("--from {name}@latest {target}")
+            } else {
+                format!("{target}@latest")
+            };
+            Some(format!(
+                "Use `{command} {latest}` to run the latest version of `{name}`"
+            ))
+        }
+        ToolRunFlag::Reinstall => Some(if let Some(name) = installed {
+            format!("Use `uv tool upgrade {name} --reinstall` to reinstall the tool")
+        } else {
+            let flags = if isolated {
+                "--no-cache"
+            } else {
+                "--isolated --no-cache"
+            };
+            format!("Use `{flags}` to run the tool in a fresh environment")
+        }),
+        ToolRunFlag::UpgradePackage(packages) => {
+            // Never echo arbitrary URLs or marker expressions into a shell command.
+            if packages.iter().any(|package| {
+                matches!(package.version_or_url, Some(VersionOrUrl::Url(_)))
+                    || !package.marker.is_true()
+            }) {
+                return None;
+            }
+            let requirements = packages.iter().map(|package| {
+                if package.version_or_url.is_none() && package.extras.is_empty() {
+                    package.name.to_string()
+                } else {
+                    format!("'{package}'")
+                }
+            });
+            if let Some(name) = installed {
+                let packages = requirements.format(" --upgrade-package ");
+                return Some(format!(
+                    "To upgrade packages in `{name}`, use `uv tool upgrade {name} --upgrade-package {packages}`"
+                ));
+            }
+            if packages
+                .iter()
+                .any(|package| package.version_or_url.is_some() || !package.extras.is_empty())
+            {
+                let packages = requirements.format(" --with ");
+                return Some(format!(
+                    "Use `--with {packages}` to specify requirements for this run"
+                ));
+            }
+            Some(refresh_packages(
+                packages.iter().map(|package| &package.name),
+            ))
+        }
+        ToolRunFlag::ReinstallPackage(packages) => Some(if let Some(name) = installed {
+            let packages = packages.iter().format(" --reinstall-package ");
+            format!(
+                "To reinstall packages in `{name}`, use `uv tool upgrade {name} --reinstall-package {packages}`"
+            )
+        } else {
+            refresh_packages(packages.iter())
+        }),
+        ToolRunFlag::UpgradeGroup(groups) => {
+            let groups = groups.iter().format(" --upgrade-group ");
+            Some(format!(
+                "To upgrade dependencies in a project, use `uv lock --upgrade-group {groups}`"
+            ))
+        }
+    }
+}
+
+fn refresh_packages<'a>(packages: impl Iterator<Item = &'a PackageName>) -> String {
+    let packages = packages.format(" --refresh-package ");
+    format!("Use `--refresh-package {packages}` to refresh cached package data for this run")
+}
+
+/// Whether the target looks like a Python script rather than a package source.
+fn is_python_script(target: &str) -> bool {
+    let has_script_extension = Path::new(target)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("py") || ext.eq_ignore_ascii_case("pyw"));
+    if !has_script_extension {
+        return false;
+    }
+
+    // A package source can end in `.py`, including named and unnamed Git requirements.
+    // Bare names like `script.py` remain ambiguous and should still receive the script hint.
+    match RequirementsSpecification::parse_package(target) {
+        Ok(requirement) => matches!(
+            requirement.requirement,
+            UnresolvedRequirement::Named(Requirement {
+                source: RequirementSource::Registry { .. },
+                ..
+            })
+        ),
+        Err(_) => true,
+    }
+}
+
 /// Run a command.
 #[expect(clippy::fn_params_excessive_bools)]
 pub async fn run(
@@ -157,29 +331,6 @@ pub async fn run(
     no_env_file: bool,
     preview: Preview,
 ) -> anyhow::Result<ExitStatus> {
-    /// Whether the target looks like a Python script rather than a package source.
-    fn is_python_script(target: &str) -> bool {
-        let has_script_extension = Path::new(target)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("py") || ext.eq_ignore_ascii_case("pyw"));
-        if !has_script_extension {
-            return false;
-        }
-
-        // A package source can end in `.py`, including named and unnamed Git requirements.
-        // Bare names like `script.py` remain ambiguous and should still receive the script hint.
-        match RequirementsSpecification::parse_package(target) {
-            Ok(requirement) => matches!(
-                requirement.requirement,
-                UnresolvedRequirement::Named(Requirement {
-                    source: RequirementSource::Registry { .. },
-                    ..
-                })
-            ),
-            Err(_) => true,
-        }
-    }
-
     if settings.resolver.torch_backend.is_some() {
         warn_user_once!(
             "The `--torch-backend` option is experimental and may change without warning."

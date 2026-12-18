@@ -24,8 +24,7 @@ use uv_configuration::{
     InstallOptions, KeyringProviderType, MetadataOutputVersion, Modifications, NoBinary, NoBuild,
     NoSources, Override, PackageOverride, PipCompileFormat, Prerelease, ProjectBuildBackend,
     ProxyUrl, PythonUpgrade, PythonUpgradeSource, Reinstall, RequiredVersion, RequirementsInput,
-    ResolutionMode, TargetTriple, ToolRunCommand, TrustedHost, TrustedPublishing, Upgrade,
-    VersionControlSystem,
+    ResolutionMode, TargetTriple, TrustedHost, TrustedPublishing, Upgrade, VersionControlSystem,
 };
 use uv_distribution_types::{
     ConfigSettings, DependencyMetadata, ExcludeNewerOverride, ExtraBuildVariables, Index,
@@ -51,7 +50,7 @@ use uv_settings::{
 };
 use uv_static::EnvVars;
 use uv_torch::{AmdGpuArchitecture, TorchMode};
-use uv_warnings::{Hints, warn_user_once};
+use uv_warnings::warn_user_once;
 use uv_workspace::pyproject::{DependencyType, ExtraBuildDependencies, OverrideDependency};
 
 use crate::comma::CommaSeparatedRequirements;
@@ -891,71 +890,6 @@ impl RunSettings {
     }
 }
 
-/// Upgrade and reinstall flags shared with commands that manage persistent environments.
-#[derive(Debug, Clone, Copy)]
-enum ToolOperation {
-    Upgrade,
-    UpgradePackage,
-    UpgradeGroup,
-    Reinstall,
-    ReinstallPackage,
-}
-
-impl ToolOperation {
-    fn requested(args: &ResolverInstallerArgs) -> impl Iterator<Item = Self> {
-        [
-            args.upgrade.then_some(Self::Upgrade),
-            (!args.upgrade_package.is_empty()).then_some(Self::UpgradePackage),
-            (!args.upgrade_group.is_empty()).then_some(Self::UpgradeGroup),
-            args.reinstall.reinstall.then_some(Self::Reinstall),
-            (!args.reinstall.reinstall_package.is_empty()).then_some(Self::ReinstallPackage),
-        ]
-        .into_iter()
-        .flatten()
-    }
-
-    fn flag(self) -> &'static str {
-        match self {
-            Self::Upgrade => "--upgrade",
-            Self::UpgradePackage => "--upgrade-package",
-            Self::UpgradeGroup => "--upgrade-group",
-            Self::Reinstall => "--reinstall",
-            Self::ReinstallPackage => "--reinstall-package",
-        }
-    }
-
-    fn hints(self, command: ToolRunCommand, has_requirements: bool) -> Hints<'static> {
-        let mut hints = Hints::from(match self {
-            Self::UpgradePackage | Self::ReinstallPackage => {
-                return Hints::from(format!(
-                    "Use `{command} --refresh-package <package> <tool>` to refresh cached data for a package"
-                ));
-            }
-            Self::UpgradeGroup => {
-                return Hints::from(
-                    "Use `uv lock --upgrade-group <group>` to upgrade a dependency group in a project",
-                );
-            }
-            Self::Upgrade => "Use `uv tool upgrade --all` to upgrade all installed tools",
-            Self::Reinstall => {
-                "Use `uv tool upgrade --all --reinstall` to reinstall all installed tools"
-            }
-        });
-        hints.push(format!(
-            "Use `{command} package@latest` to run the latest version of a tool"
-        ));
-        if has_requirements {
-            hints.push(format!(
-                "Use `{command} --refresh package` to refresh additional dependencies"
-            ));
-        }
-        if let Self::Reinstall = self {
-            hints.push("Use `uv cache prune` to clear cached tool environments");
-        }
-        hints
-    }
-}
-
 /// The resolved settings to use for a `tool run` invocation.
 #[derive(Debug, Clone)]
 pub struct ToolRunSettings {
@@ -985,7 +919,6 @@ impl ToolRunSettings {
     pub fn resolve(
         args: ToolRunArgs,
         filesystem: Option<FilesystemOptions>,
-        invocation_source: ToolRunCommand,
         environment: EnvironmentOptions,
     ) -> anyhow::Result<Self> {
         let ToolRunArgs {
@@ -1010,25 +943,6 @@ impl ToolRunSettings {
             torch_backend,
             generate_shell_completion: _,
         } = args;
-
-        // Check explicit flags before merging configuration shared with other commands.
-        let has_requirements = !with.is_empty() || !with_requirements.is_empty();
-        for operation in ToolOperation::requested(&installer) {
-            let reason = match operation {
-                ToolOperation::Upgrade | ToolOperation::UpgradePackage => {
-                    "Tools cannot be upgraded"
-                }
-                ToolOperation::UpgradeGroup => "Dependency groups cannot be upgraded",
-                ToolOperation::Reinstall | ToolOperation::ReinstallPackage => {
-                    "Tools cannot be reinstalled"
-                }
-            };
-            warn_user_once!(
-                "{reason} via `{invocation_source}`. Use of `{}` in `{invocation_source}` will become an error in a future release",
-                operation.flag();
-                hint: operation.hints(invocation_source, has_requirements)
-            );
-        }
 
         let filesystem_install_mirrors = filesystem
             .as_ref()

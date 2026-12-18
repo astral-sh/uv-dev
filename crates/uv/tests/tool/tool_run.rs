@@ -1890,8 +1890,7 @@ fn tool_run_upgrade_warn() {
 
     ----- stderr -----
     warning: Tools cannot be upgraded via `uv tool run`. Use of `--upgrade` in `uv tool run` will become an error in a future release
-      hint: Use `uv tool upgrade --all` to upgrade all installed tools
-      hint: Use `uv tool run package@latest` to run the latest version of a tool
+      hint: Use `uv tool run pytest@latest` to run the latest version of `pytest`
     Resolved [N] packages in [TIME]
     Prepared [N] packages in [TIME]
     Installed [N] packages in [TIME]
@@ -1913,9 +1912,7 @@ fn tool_run_upgrade_warn() {
 
     ----- stderr -----
     warning: Tools cannot be upgraded via `uv tool run`. Use of `--upgrade` in `uv tool run` will become an error in a future release
-      hint: Use `uv tool upgrade --all` to upgrade all installed tools
-      hint: Use `uv tool run package@latest` to run the latest version of a tool
-      hint: Use `uv tool run --refresh package` to refresh additional dependencies
+      hint: Use `--refresh` to refresh cached data for this run
     Resolved [N] packages in [TIME]
     Prepared [N] packages in [TIME]
     Installed [N] packages in [TIME]
@@ -1939,9 +1936,64 @@ fn tool_run_reinstall_warn() {
 
     ----- stderr -----
     warning: Tools cannot be reinstalled via `uvx`. Use of `--reinstall` in `uvx` will become an error in a future release
-      hint: Use `uv tool upgrade --all --reinstall` to reinstall all installed tools
-      hint: Use `uvx package@latest` to run the latest version of a tool
-      hint: Use `uv cache prune` to clear cached tool environments
+    ");
+}
+
+#[test]
+fn tool_run_reinstall_from_installed() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context.tool_install().arg("pytest").assert().success();
+
+    uv_snapshot!(context.filters(), context.command()
+        .args(["tool", "uvx", "--reinstall", "--from", "pytest", "py.test", "--version"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    pytest 8.1.1
+
+    ----- stderr -----
+    warning: Tools cannot be reinstalled via `uvx`. Use of `--reinstall` in `uvx` will become an error in a future release
+      hint: Use `uv tool upgrade pytest --reinstall` to reinstall the tool
+    ");
+}
+
+#[test]
+fn tool_run_upgrade_installed() {
+    let context = uv_test::test_context!("3.12").with_tool_dirs();
+    context.tool_install().arg("pytest").assert().success();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--upgrade", "pytest", "--version"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    pytest 8.1.1
+
+    ----- stderr -----
+    warning: Tools cannot be upgraded via `uv tool run`. Use of `--upgrade` in `uv tool run` will become an error in a future release
+      hint: Use `uv tool upgrade pytest` to upgrade the installed tool
+    ");
+}
+
+#[test]
+fn tool_run_reinstall_isolated() {
+    let context = uv_test::test_context!("3.12")
+        .with_filtered_counts()
+        .with_tool_dirs();
+
+    uv_snapshot!(context.filters(), context.tool_run()
+        .args(["--no-index", "--find-links"])
+        .arg(context.workspace_root.join("test/links"))
+        .args(["--isolated", "--reinstall", "simple_launcher"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Hi from the simple launcher!
+
+    ----- stderr -----
+    warning: Tools cannot be reinstalled via `uv tool run`. Use of `--reinstall` in `uv tool run` will become an error in a future release
+      hint: Use `--no-cache` to run the tool in a fresh environment
+    Resolved [N] packages in [TIME]
+    Prepared [N] packages in [TIME]
+    Installed [N] packages in [TIME]
+     + simple-launcher==0.1.0
     ");
 }
 
@@ -1962,10 +2014,9 @@ fn tool_run_package_flags() {
     Hi from the simple launcher!
 
     ----- stderr -----
-    warning: Tools cannot be upgraded via `uv tool run`. Use of `--upgrade-package` in `uv tool run` will become an error in a future release
-      hint: Use `uv tool run --refresh-package <package> <tool>` to refresh cached data for a package
-    warning: Tools cannot be reinstalled via `uv tool run`. Use of `--reinstall-package` in `uv tool run` will become an error in a future release
-      hint: Use `uv tool run --refresh-package <package> <tool>` to refresh cached data for a package
+    warning: Packages cannot be upgraded via `uv tool run`. Use of `--upgrade-package` in `uv tool run` will become an error in a future release
+      hint: Use `--refresh-package simple-launcher` to refresh cached package data for this run
+    warning: Packages cannot be reinstalled via `uv tool run`. Use of `--reinstall-package` in `uv tool run` will become an error in a future release
     Resolved [N] packages in [TIME]
     Prepared [N] packages in [TIME]
     Installed [N] packages in [TIME]
@@ -1985,7 +2036,6 @@ fn tool_run_upgrade_group_warn() {
 
     ----- stderr -----
     warning: Dependency groups cannot be upgraded via `uv tool run`. Use of `--upgrade-group` in `uv tool run` will become an error in a future release
-      hint: Use `uv lock --upgrade-group <group>` to upgrade a dependency group in a project
     Resolved in [TIME]
     Checked in [TIME]
     ");

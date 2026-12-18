@@ -19,7 +19,7 @@ use uv_configuration::{
     ExcludeNewerPackageEntry, ExportFormat, ForkStrategy, IndexStrategy, KeyringProviderType,
     ListFormat, MetadataOutputVersion, PackageNameSpecifier, PipCompileFormat, PipInstallFormat,
     PrereleaseMode, PrereleasePackageEntry, ProjectBuildBackend, PythonListFormat, ResolutionMode,
-    SyncFormat, TargetTriple, TreeFormat, TrustedHost, TrustedPublishing, VersionBump,
+    SyncFormat, TargetTriple, ToolRunFlag, TreeFormat, TrustedHost, TrustedPublishing, VersionBump,
     VersionBumpSpec, VersionControlSystem, VersionFormat,
 };
 use uv_distribution_types::{
@@ -5354,6 +5354,26 @@ pub struct ToolRunArgs {
 
     #[arg(long, hide = true)]
     pub generate_shell_completion: Option<clap_complete_command::Shell>,
+}
+
+impl ToolRunArgs {
+    /// Check explicit flags before merging settings shared with other commands.
+    pub fn maintenance_flags(&self) -> impl Iterator<Item = ToolRunFlag<'_>> {
+        let args = &self.installer;
+        [
+            args.upgrade.then_some(ToolRunFlag::Upgrade),
+            (!args.upgrade_package.is_empty())
+                .then_some(ToolRunFlag::UpgradePackage(&args.upgrade_package)),
+            (!args.upgrade_group.is_empty())
+                .then_some(ToolRunFlag::UpgradeGroup(&args.upgrade_group)),
+            args.reinstall.reinstall.then_some(ToolRunFlag::Reinstall),
+            (!args.reinstall.reinstall_package.is_empty()).then_some(
+                ToolRunFlag::ReinstallPackage(&args.reinstall.reinstall_package),
+            ),
+        ]
+        .into_iter()
+        .flatten()
+    }
 }
 
 #[derive(Args)]
