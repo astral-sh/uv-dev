@@ -172,6 +172,15 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             return None;
         }
         let name = package.name_no_root()?;
+        // A Torch backend can set its own index strategy and search order.
+        if self
+            .options
+            .torch_backend
+            .as_ref()
+            .is_some_and(|backend| backend.applies_to(name))
+        {
+            return None;
+        }
         let response = self.index.implicit().get(name)?;
         let VersionsResponse::Found(maps) = response.as_ref() else {
             return None;
@@ -181,7 +190,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             .filter_map(VersionMap::index)
             .exactly_one()
             .ok()?;
-        let mut search = self.locations.indexes().enumerate();
+        let mut search = self.locations.fetch_indexes().enumerate();
         let (position, index) = search.find(|(_, index)| index.url() == found)?;
         search.next()?;
 
