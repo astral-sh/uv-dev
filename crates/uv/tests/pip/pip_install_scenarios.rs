@@ -4193,8 +4193,8 @@ fn python_greater_than_current_excluded() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: For a>=2.0.0, uv considered 3 candidates. None support Python 3.9.[X].
-             a==2.0.0 has the lowest requirement (Python 3.10 or later).
+      cause: No available version matching a>=2.0.0 supports Python 3.9.[X].
+             a==2.0.0 has the lowest Python requirement (>=3.10).
     ");
 
     context.assert_not_installed("a");
