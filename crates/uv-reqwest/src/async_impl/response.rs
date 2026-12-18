@@ -536,11 +536,11 @@ mod tests {
     async fn text_utf8_lossy_ignores_declared_charset() -> Result<(), Box<dyn std::error::Error>> {
         let response = Builder::new()
             .header("content-type", "text/plain; charset=windows-1252")
-            .body(b"caf\xe9".as_slice())?;
+            .body(b"\xe9".as_slice())?;
 
         assert_eq!(
             Response::from(response).text_utf8_lossy().await?,
-            "caf\u{fffd}"
+            "\u{fffd}"
         );
         Ok(())
     }
