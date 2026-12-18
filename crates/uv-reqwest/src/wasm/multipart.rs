@@ -218,9 +218,9 @@ impl Part {
     fn blob(&self, mime_type: Option<&Mime>) -> crate::Result<web_sys::Blob> {
         use web_sys::Blob;
         use web_sys::BlobPropertyBag;
-        let mut properties = BlobPropertyBag::new();
+        let properties = BlobPropertyBag::new();
         if let Some(mime) = mime_type {
-            properties.type_(mime.as_ref());
+            properties.set_type(mime.as_ref());
         }
 
         let js_value = self

@@ -56,6 +56,16 @@ impl Response {
         self.http.headers_mut()
     }
 
+    /// Client-side metadata attached to this response.
+    pub fn extensions(&self) -> &http::Extensions {
+        self.http.extensions()
+    }
+
+    /// Attach metadata, such as the attempt count from retry middleware.
+    pub fn extensions_mut(&mut self) -> &mut http::Extensions {
+        self.http.extensions_mut()
+    }
+
     /// Get the content-length of this response, if known.
     ///
     /// Reasons it may not be known:
