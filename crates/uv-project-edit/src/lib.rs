@@ -1,5 +1,6 @@
 //! Edit project and script metadata while preserving TOML formatting.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::str::FromStr;
 use std::{fmt, mem};
@@ -13,13 +14,18 @@ use toml_edit::{
 };
 
 use uv_cache_key::CanonicalUrl;
-use uv_configuration::AddBoundsKind;
+use uv_configuration::{AddBoundsKind, Override};
 use uv_distribution_types::{Index, IndexFormat, IndexUrl};
 use uv_fs::{PortablePath, is_same_file_allow_missing, try_relative_to_if};
 use uv_normalize::{ExtraName, GroupName, PackageName};
 use uv_pep440::{Version, VersionParseError};
 use uv_pep508::{MarkerTree, Requirement, VersionOrUrl};
-use uv_workspace::pyproject::{DependencyType, Source};
+use uv_pypi_types::{RequiresDist, VerbatimParsedUrl};
+use uv_workspace::Workspace;
+use uv_workspace::dependency_groups::{
+    DependencyGroupError, FlatDependencyGroup, FlatDependencyGroups,
+};
+use uv_workspace::pyproject::{DependencyType, ExtraBuildDependencies, PyProjectToml, Source};
 
 /// Raw and mutable representation of a `pyproject.toml`.
 ///
@@ -57,6 +63,15 @@ pub enum Error {
     MalformedDependencies,
     #[error("Sources in `pyproject.toml` are malformed")]
     MalformedSources,
+    #[error(transparent)]
+    DependencyGroups(#[from] Box<DependencyGroupError>),
+    #[error(
+        "Workspace member `{member}` still uses the scoped source for `{name}`. Move the source to the member's `tool.uv.sources` before removing the root dependency."
+    )]
+    InheritedScopedSource {
+        name: PackageName,
+        member: PackageName,
+    },
     #[error("Workspace in `pyproject.toml` is malformed")]
     MalformedWorkspace,
     #[error("Expected a dependency at index {0}")]
@@ -952,10 +967,7 @@ impl PyProjectTomlMut {
             return Ok(Vec::new());
         };
 
-        let requirements = remove_dependency(name, dependencies);
-        self.remove_source(name)?;
-
-        Ok(requirements)
+        Ok(remove_dependency(name, dependencies))
     }
 
     /// Removes all occurrences of development dependencies with the given name.
@@ -980,10 +992,7 @@ impl PyProjectTomlMut {
             return Ok(Vec::new());
         };
 
-        let requirements = remove_dependency(name, dev_dependencies);
-        self.remove_source(name)?;
-
-        Ok(requirements)
+        Ok(remove_dependency(name, dev_dependencies))
     }
 
     /// Removes all occurrences of optional dependencies in the group with the given name.
@@ -1021,10 +1030,7 @@ impl PyProjectTomlMut {
             return Ok(Vec::new());
         };
 
-        let requirements = remove_dependency(name, optional_dependencies);
-        self.remove_source(name)?;
-
-        Ok(requirements)
+        Ok(remove_dependency(name, optional_dependencies))
     }
 
     /// Removes all occurrences of the dependency in the group with the given name.
@@ -1062,19 +1068,153 @@ impl PyProjectTomlMut {
             return Ok(Vec::new());
         };
 
-        let requirements = remove_dependency(name, group_dependencies);
-        self.remove_source(name)?;
-
-        Ok(requirements)
+        Ok(remove_dependency(name, group_dependencies))
     }
 
-    /// Remove a matching source from `tool.uv.sources`, if it exists.
-    fn remove_source(&mut self, name: &PackageName) -> Result<(), Error> {
-        // If the dependency is still in use, don't remove the source.
-        if !self.find_dependency(name, None).is_empty() {
+    /// Clean up sources after removing dependencies. When editing a workspace root,
+    /// check all members that inherit its sources, including unselected extras and groups.
+    pub fn remove_unused_sources(
+        &mut self,
+        mut names: Vec<PackageName>,
+        workspace: Option<&Workspace>,
+        extra_build_dependencies: &ExtraBuildDependencies,
+    ) -> Result<(), Error> {
+        let Some(workspace) = workspace else {
+            for name in names {
+                if self.find_dependency(&name, None).is_empty() {
+                    self.remove_sources(&name, &[])?;
+                }
+            }
+            return Ok(());
+        };
+
+        if names.is_empty() {
             return Ok(());
         }
+        let root: PyProjectToml = toml::from_str(&self.to_string()).map_err(Box::new)?;
+        // Cleanup removes array entries by position. Use the same source list as
+        // the edited document, even when it differs from the workspace snapshot.
+        let Some(sources) = root
+            .tool
+            .as_ref()
+            .and_then(|tool| tool.uv.as_ref())
+            .and_then(|uv| uv.sources.as_ref())
+        else {
+            return Ok(());
+        };
+        names.retain(|name| sources.inner().contains_key(name));
+        if names.is_empty() {
+            return Ok(());
+        }
+        let mut root = SourceUses::new(self.doc.clone(), &root, workspace.install_path(), false);
+        // Count workspace constraints, overrides, and extra build dependencies at the root.
+        // uv resolves them against the root sources even for members with their own sources.
+        root.additional.extend(
+            extra_build_dependencies
+                .values()
+                .flatten()
+                .map(|dep| dep.requirement.clone()),
+        );
+        root.additional.extend(workspace.constraints());
+        root.additional.extend(
+            workspace
+                .build_constraints()
+                .into_iter()
+                .map(|entry| entry.into_parts().0),
+        );
+        for entry in workspace.overrides() {
+            match entry {
+                Override::Requirement(requirement) => root.additional.push(requirement),
+                Override::Package(package) => root.additional.extend(package.dependencies),
+            }
+        }
+        let mut candidates = Vec::new();
+        for name in names.into_iter().unique() {
+            let sources = &sources.inner()[&name];
+            let used: Vec<_> = sources
+                .iter()
+                .map(|source| root.uses(&name, source, None))
+                .collect::<Result<_, _>>()?;
+            if used.contains(&false) {
+                candidates.push((name, sources, used));
+            }
+        }
 
+        let mut original_groups = None;
+        for (member_name, member) in workspace.packages() {
+            if candidates.is_empty() {
+                break;
+            }
+            if member.root() == workspace.install_path() {
+                continue;
+            }
+            let pyproject = member.pyproject_toml();
+            let overrides = pyproject
+                .tool
+                .as_ref()
+                .and_then(|tool| tool.uv.as_ref())
+                .and_then(|uv| uv.sources.as_ref());
+            let inherited: Vec<_> = candidates
+                .iter_mut()
+                .filter(|(name, _, _)| {
+                    !overrides.is_some_and(|sources| sources.inner().contains_key(name))
+                })
+                .collect();
+            if inherited.is_empty() {
+                continue;
+            }
+            let builds =
+                pyproject.is_package(!workspace.required_members().contains_key(member_name));
+            let document = pyproject.raw.parse().map_err(Box::new)?;
+            let mut member = SourceUses::new(document, pyproject, member.root(), builds);
+            for (name, sources, used) in inherited {
+                for (source, used) in sources.iter().zip(used) {
+                    if *used || !member.uses(name, source, Some(source.marker()))? {
+                        continue;
+                    }
+                    // A projectless root can supply scoped sources for members alone.
+                    // Reject the edit if it removed a requirement from the source's own
+                    // root group, including via an included group.
+                    let invalidated = if root.pyproject.project.is_some() {
+                        source.group().is_some() || source.extra().is_some()
+                    } else if let Some(group) = source.group() {
+                        let groups = if let Some(groups) = &original_groups {
+                            groups
+                        } else {
+                            original_groups.insert(
+                                FlatDependencyGroups::from_pyproject_toml(
+                                    workspace.install_path(),
+                                    workspace.pyproject_toml(),
+                                )
+                                .map_err(Box::new)?,
+                            )
+                        };
+                        groups.get(group).is_some_and(|group| {
+                            group.requirements.iter().any(|req| req.name == *name)
+                        })
+                    } else {
+                        false
+                    };
+                    if invalidated {
+                        return Err(Error::InheritedScopedSource {
+                            name: name.clone(),
+                            member: member_name.clone(),
+                        });
+                    }
+                    *used = true;
+                }
+            }
+            candidates.retain(|(_, _, used)| used.contains(&false));
+        }
+
+        for (name, _, used) in candidates {
+            self.remove_sources(&name, &used)?;
+        }
+        Ok(())
+    }
+
+    /// Remove unused entries without reformatting the other sources for the package.
+    fn remove_sources(&mut self, name: &PackageName, used: &[bool]) -> Result<(), Error> {
         if let Some(sources) = self
             .doc
             .get_mut("tool")
@@ -1090,6 +1230,21 @@ impl PyProjectTomlMut {
             .transpose()?
         {
             if let Some(key) = find_source(name, sources) {
+                if used.contains(&true) {
+                    let entries = sources.get_mut(&key).ok_or(Error::MalformedSources)?;
+                    for (index, used) in used.iter().enumerate().rev() {
+                        if !used {
+                            if let Some(entries) = entries.as_array_mut() {
+                                remove_array_entry(index, entries);
+                            } else if let Some(entries) = entries.as_array_of_tables_mut() {
+                                entries.remove(index);
+                            } else {
+                                return Err(Error::MalformedSources);
+                            }
+                        }
+                    }
+                    return Ok(());
+                }
                 sources.remove(&key);
 
                 // Remove the `tool.uv.sources` table if it is empty.
@@ -1586,34 +1741,38 @@ fn remove_dependency(name: &PackageName, deps: &mut Array) -> Vec<Requirement> {
 }
 
 fn remove_dependency_at(index: usize, deps: &mut Array) -> Option<Requirement> {
-    if let Some(prefix) = deps
-        .get(index)
-        .and_then(|item| item.decor().prefix().and_then(|s| s.as_str()))
-        .filter(|s| !s.is_empty())
-    {
-        let prefix = prefix.to_string();
-        if let Some(next) = deps.get(index + 1)
-            && let Some(existing) = next.decor().prefix().and_then(|s| s.as_str())
-        {
-            // Transfer removed item's prefix to the next item's prefix.
-            let existing = existing.to_string();
-            if let Some(next) = deps.get_mut(index + 1) {
-                next.decor_mut().set_prefix(format!("{prefix}{existing}"));
-            }
-        } else if let Some(next) = deps.get_mut(index + 1) {
-            // Next item exists but has no prefix; use ours directly.
-            next.decor_mut().set_prefix(&prefix);
-        } else if let Some(existing) = deps.trailing().as_str() {
-            // No next item; move comments to the array trailing.
-            deps.set_trailing(format!("{prefix}{existing}"));
-        } else {
-            deps.set_trailing(&prefix);
-        }
-    }
-
-    deps.remove(index)
+    remove_array_entry(index, deps)
         .as_str()
         .and_then(|req| Requirement::from_str(req).ok())
+}
+
+/// In TOML arrays a comment after a comma belongs to the next entry's prefix.
+fn remove_array_entry(index: usize, entries: &mut Array) -> Value {
+    let removed = entries.remove(index);
+    if let Some(prefix) = removed.decor().prefix().and_then(RawString::as_str)
+        && !prefix.is_empty()
+    {
+        let attach = |existing: Option<&str>| {
+            let existing = existing.unwrap_or_default();
+            if !prefix.contains('#') && !existing.contains('#') {
+                return existing.to_string();
+            }
+            // The following entry or closing bracket may already supply a newline.
+            let prefix = if existing.starts_with(['\r', '\n']) {
+                prefix.trim_end()
+            } else {
+                prefix
+            };
+            format!("{prefix}{existing}")
+        };
+        if let Some(next) = entries.get_mut(index) {
+            let prefix = attach(next.decor().prefix().and_then(RawString::as_str));
+            next.decor_mut().set_prefix(prefix);
+        } else {
+            entries.set_trailing(attach(entries.trailing().as_str()));
+        }
+    }
+    removed
 }
 
 /// Returns a `Vec` containing the all dependencies with the given name, along with their positions
@@ -1641,6 +1800,135 @@ fn same_requirement_declaration(left: &Requirement, right: &Requirement) -> bool
         && left.extras == right.extras
         && left.version_or_url == right.version_or_url
         && left.marker == right.marker
+}
+
+/// The requirements that can select a workspace source.
+struct SourceUses<'a> {
+    root: &'a Path,
+    pyproject: &'a PyProjectToml,
+    requirements: Option<Box<[Requirement<VerbatimParsedUrl>]>>,
+    dynamic_dependencies: bool,
+    dynamic_build_dependencies: bool,
+    groups: Option<BTreeMap<GroupName, FlatDependencyGroup>>,
+    additional: Vec<Requirement<VerbatimParsedUrl>>,
+}
+
+impl<'a> SourceUses<'a> {
+    fn new(
+        document: DocumentMut,
+        pyproject: &'a PyProjectToml,
+        root: &'a Path,
+        builds: bool,
+    ) -> Self {
+        let build_system = document.get("build-system");
+        // An external backend can request additional dependencies via PEP 517 hooks.
+        // Don't invoke a member's backend to decide whether to drop an inherited source.
+        let dynamic_build_dependencies = builds
+            && build_system.is_none_or(|section| {
+                section.get("build-backend").and_then(Item::as_str) != Some("uv_build")
+                    || section.get("backend-path").is_some()
+            });
+        let additional = build_system
+            .and_then(|section| section.get("requires"))
+            .and_then(Item::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|value| value.as_str()?.parse().ok())
+            .collect();
+        // Use the resolver's lenient PEP 621 parser, including its extra markers. If static
+        // metadata is unavailable, keep sources that the backend might use.
+        let mut dynamic_dependencies = false;
+        let requirements = if pyproject.project.is_none() {
+            Some(Box::default())
+        } else {
+            toml_edit::de::from_document::<uv_pypi_types::PyProjectToml>(document)
+                .ok()
+                .and_then(|mut metadata| {
+                    // If production dependencies come from the backend (including Poetry),
+                    // keep unscoped sources but inspect any static extras independently.
+                    let project = metadata.project.as_mut()?;
+                    let poetry = project.dependencies.is_none()
+                        && metadata
+                            .tool
+                            .as_ref()
+                            .is_some_and(|tool| tool.poetry.is_some());
+                    let dynamic = project.dynamic.get_or_insert_default();
+                    dynamic_dependencies =
+                        poetry || dynamic.iter().any(|field| field == "dependencies");
+                    if dynamic_dependencies {
+                        if poetry && project.optional_dependencies.is_none() {
+                            return None;
+                        }
+                        dynamic.retain(|field| field != "dependencies");
+                        project.dependencies.get_or_insert_default();
+                    }
+                    RequiresDist::from_pyproject_toml(metadata).ok()
+                })
+                .map(|metadata| metadata.requires_dist)
+        };
+        Self {
+            root,
+            pyproject,
+            requirements,
+            dynamic_dependencies,
+            dynamic_build_dependencies,
+            groups: None,
+            additional,
+        }
+    }
+
+    /// At the root, scope validation requires a matching declaration regardless of markers.
+    /// For members, consider only requirements whose markers overlap the source marker.
+    fn uses(
+        &mut self,
+        name: &PackageName,
+        source: &Source,
+        marker: Option<MarkerTree>,
+    ) -> Result<bool, Error> {
+        if marker.is_some_and(MarkerTree::is_false) {
+            return Ok(false);
+        }
+        let applies = |req: &Requirement<VerbatimParsedUrl>| {
+            &req.name == name && marker.is_none_or(|marker| !marker.is_disjoint(req.marker))
+        };
+        if source.group().is_none() {
+            let required = self.requirements.as_ref().is_none_or(|requirements| {
+                requirements.iter().any(|req| {
+                    applies(req)
+                        && source.extra().is_none_or(|extra| {
+                            req.marker.top_level_extra_name().as_deref() == Some(extra)
+                        })
+                })
+            });
+            if required || source.extra().is_some() {
+                return Ok(required);
+            }
+            if self.dynamic_dependencies
+                || self.dynamic_build_dependencies
+                || self.additional.iter().any(applies)
+            {
+                return Ok(true);
+            }
+        }
+
+        // Only resolve groups when they could decide whether to keep this source.
+        // A frozen edit need not validate unrelated groups.
+        let groups = if let Some(groups) = &self.groups {
+            groups
+        } else {
+            self.groups.insert(
+                FlatDependencyGroups::from_pyproject_toml(self.root, self.pyproject)
+                    .map_err(Box::new)?
+                    .into_iter()
+                    .collect(),
+            )
+        };
+        let in_group = |group: &FlatDependencyGroup| group.requirements.iter().any(applies);
+        Ok(match source.group() {
+            Some(group) => groups.get(group).is_some_and(in_group),
+            None => groups.values().any(in_group),
+        })
+    }
 }
 
 /// Returns the key in `tool.uv.sources` that matches the given package name.
