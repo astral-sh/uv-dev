@@ -2,7 +2,7 @@ use std::hash::BuildHasherDefault;
 use std::sync::Arc;
 
 use rustc_hash::FxHasher;
-use uv_distribution_types::{IndexUrl, VariantsJsonContent};
+use uv_distribution_types::{IndexMetadata, IndexUrl, VariantsJsonContent};
 use uv_normalize::PackageName;
 use uv_once_map::{RegisteredEntry, RegisteredOnceMap};
 use uv_resolver_types::DistributionMetadataIndex;
@@ -43,6 +43,18 @@ impl InMemoryIndex {
     /// Returns a reference to the package metadata map.
     pub(crate) fn explicit(&self) -> &FxOnceMap<(PackageName, IndexUrl), Arc<VersionsResponse>> {
         &self.0.explicit
+    }
+
+    /// Return the versions response if the lookup for this source has completed.
+    pub(crate) fn versions(
+        &self,
+        name: &PackageName,
+        index: Option<&IndexMetadata>,
+    ) -> Option<Arc<VersionsResponse>> {
+        match index {
+            Some(index) => self.explicit().get(&(name.clone(), index.url().clone())),
+            None => self.implicit().get(name),
+        }
     }
 
     /// Returns a reference to the distribution metadata map.

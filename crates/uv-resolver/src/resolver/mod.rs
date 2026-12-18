@@ -2777,24 +2777,16 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                 // we represent the state of the resolver at the time of failure.
                 continue;
             }
-            let versions_response = if let Some(index) = fork_indexes.get(name) {
-                self.index
-                    .explicit()
-                    .get(&(name.clone(), index.url().clone()))
-            } else {
-                self.index.implicit().get(name)
-            };
-            if let Some(response) = versions_response {
+            if let Some(response) = self.index.versions(name, fork_indexes.get(name)) {
                 if let VersionsResponse::Found(ref version_maps) = *response {
                     // An installed copy or a second listing can have different metadata
                     // for the same version. Its rejection may not apply to this index.
                     if let [version_map] = version_maps.as_slice()
-                        && version_map.len() == 1
                         && self.installed_packages.get_packages(name).is_empty()
                     {
                         sole_candidates
-                            .single_registry_listings
-                            .insert(name.clone());
+                            .registry_listing_sizes
+                            .insert(name.clone(), version_map.len());
                     }
 
                     // Track included and available versions, across all indexes.
@@ -2947,13 +2939,7 @@ impl KnownVersions {
             return None;
         };
         if !self.0.contains_key(name) {
-            let response = if let Some(index_metadata) = index_metadata {
-                index
-                    .explicit()
-                    .get(&(name.clone(), index_metadata.url().clone()))?
-            } else {
-                index.implicit().get(name)?
-            };
+            let response = index.versions(name, index_metadata)?;
             let VersionsResponse::Found(ref version_maps) = *response else {
                 return None;
             };

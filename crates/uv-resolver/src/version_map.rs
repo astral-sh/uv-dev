@@ -161,6 +161,30 @@ impl VersionMap {
         }
     }
 
+    /// Return the nearest versions strictly below and above `version`, including releases
+    /// excluded by an upload-time cutoff. The queried version need not be in the map.
+    pub(crate) fn neighbors(&self, version: &Version) -> (Option<&Version>, Option<&Version>) {
+        let above = (Bound::Excluded(version), Bound::Unbounded);
+        match &self.inner {
+            VersionMapInner::Eager(eager) => {
+                let lower = eager.map.range(..version).next_back();
+                let upper = eager.map.range(above).next();
+                (
+                    lower.map(|(version, _)| version),
+                    upper.map(|(version, _)| version),
+                )
+            }
+            VersionMapInner::Lazy(lazy) => {
+                let lower = lazy.map.range(..version).last();
+                let upper = lazy.map.range(above).first();
+                (
+                    lower.map(|entry| &entry.version),
+                    upper.map(|entry| &entry.version),
+                )
+            }
+        }
+    }
+
     /// Returns versions with at least one file not excluded by an upload-time cutoff, in ascending
     /// order.
     ///
@@ -469,8 +493,8 @@ impl VersionMapLazyIndex {
         self.entries.iter().map(|entry| &entry.version)
     }
 
-    fn range(&self, range: BoundingRange<'_>) -> &[VersionMapLazyEntry] {
-        let start = match range.min {
+    fn range(&self, range: impl RangeBounds<Version>) -> &[VersionMapLazyEntry] {
+        let start = match range.start_bound() {
             Bound::Included(version) => self
                 .entries
                 .partition_point(|entry| entry.version < *version),
@@ -479,7 +503,7 @@ impl VersionMapLazyIndex {
                 .partition_point(|entry| entry.version <= *version),
             Bound::Unbounded => 0,
         };
-        let end = match range.max {
+        let end = match range.end_bound() {
             Bound::Included(version) => self
                 .entries
                 .partition_point(|entry| entry.version <= *version),

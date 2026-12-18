@@ -10,6 +10,7 @@ use pubgrub::{DerivationTree, Derived, External, Map, Ranges, Term};
 use rustc_hash::{FxHashMap, FxHashSet};
 use tracing::{debug, trace};
 
+use uv_configuration::{Prerelease, PrereleaseMode};
 use uv_distribution_types::{
     DerivationChain, DistErrorKind, IndexCapabilities, IndexLocations, IndexUrl, RequestedDist,
 };
@@ -28,8 +29,9 @@ use crate::fork_indexes::ForkIndexes;
 use crate::fork_urls::ForkUrls;
 use crate::prerelease::PrereleaseSelection;
 use crate::pubgrub::{
-    ConflictingPins, PubGrubHint, PubGrubPackage, PubGrubPackageInner, PubGrubReportFormatter,
-    Range, RootExclusions, SoleCandidateContext, report_derivation_tree,
+    BoundedRequests, ConflictingPins, PubGrubHint, PubGrubPackage, PubGrubPackageInner,
+    PubGrubReportFormatter, Range, RootExclusions, SoleCandidateContext, report_derivation_tree,
+    requests_prerelease,
 };
 use crate::python_requirement::PythonRequirement;
 use crate::resolution::ConflictingDistributionError;
@@ -544,7 +546,8 @@ impl NoSolutionError {
     ///
     /// The `[max]` sentinel is used to represent the maximum local version of a package, to
     /// implement PEP 440 semantics for local version equality. For example, `1.0.0+foo` needs to
-    /// satisfy `==1.0.0`.
+    /// satisfy `==1.0.0`. Dependency requests retain their sentinels until
+    /// [`prepare_report_tree`] records the bounds used by the resolver.
     pub(crate) fn collapse_local_version_segments(
         derivation_tree: ErrorTree,
         bounded_dependencies: &mut FxHashSet<PackageName>,
@@ -792,6 +795,8 @@ impl NoSolutionError {
             included_versions: &self.included_versions,
             available_versions: &self.available_versions,
             sole_candidates: &self.sole_candidates,
+            bounded_requests: BoundedRequests::default(),
+            index: &self.index,
             options: &self.options,
             index_locations: &self.index_locations,
             fork_urls: &self.fork_urls,
@@ -825,6 +830,7 @@ impl NoSolutionError {
             tree,
             &self.included_versions,
             &self.selector,
+            &self.options.prerelease,
             &self.env,
         );
 
@@ -864,7 +870,6 @@ impl NoSolutionError {
         let mut hints = IndexSet::default();
         formatter.generate_hints(
             &tree,
-            &self.index,
             &self.selector,
             &self.index_capabilities,
             &self.available_indexes,
@@ -1607,7 +1612,7 @@ fn collapse_redundant_depends_on_no_versions(tree: ErrorTree) -> ErrorTree {
     )
 }
 
-/// Project dependency bounds and markers for display, recording direct requests before
+/// Project dependency bounds and markers for display, recording requests before
 /// their local version bounds are lost.
 ///
 /// For example, when there's a dependency like `foo ; python_version >= '3.11'` and
@@ -1622,19 +1627,31 @@ fn prepare_report_tree(tree: ErrorTree, formatter: &mut PubGrubReportFormatter<'
                 External::NotRoot(package, _) | External::NoVersions(package, _) => {
                     package.simplify_markers(python_requirement);
                 }
-                External::FromDependencyOf(package, _, dependency, request) => {
-                    // Workspace members declare their requirements on edges below the root.
-                    if formatter.workspace_members.is_empty()
-                        && matches!(&**package, PubGrubPackageInner::Root(_))
-                        && let Some(name) = dependency.name_no_root()
-                    {
-                        formatter
-                            .root_exclusions
-                            .record(name, request.encoded_versions());
-                    }
-                    *request = request.without_local_version_sentinels();
+                External::FromDependencyOf(parent, _, package, required) => {
+                    parent.simplify_markers(python_requirement);
                     package.simplify_markers(python_requirement);
-                    dependency.simplify_markers(python_requirement);
+                    if let Some(name) = package.name_no_root() {
+                        // Workspace members declare their requirements on edges below the root.
+                        if formatter.workspace_members.is_empty()
+                            && matches!(&**parent, PubGrubPackageInner::Root(_))
+                        {
+                            formatter
+                                .root_exclusions
+                                .record(name, required.encoded_versions());
+                        }
+                        if formatter
+                            .sole_candidates
+                            .bounded_dependencies
+                            .contains(name)
+                            && formatter
+                                .sole_candidates
+                                .registry_listing_sizes
+                                .contains_key(name)
+                        {
+                            formatter.bounded_requests.record(parent, package, required);
+                        }
+                    }
+                    *required = required.without_local_version_sentinels();
                 }
                 External::Custom(package, _, _) => package.simplify_markers(python_requirement),
             }
@@ -1984,6 +2001,7 @@ fn simplify_derivation_tree_ranges(
     tree: ErrorTree,
     included_versions: &FxHashMap<PackageName, BTreeSet<Version>>,
     candidate_selector: &CandidateSelector,
+    prerelease: &Prerelease,
     resolver_environment: &ResolverEnvironment,
 ) -> ErrorTree {
     map_derivation_tree(
@@ -2007,7 +2025,18 @@ fn simplify_derivation_tree_ranges(
                         candidate_selector,
                         resolver_environment,
                     ) {
-                        *versions2 = simplified;
+                        // A sole-candidate report can quote a requirement spanning one interval.
+                        // If `==1.*` becomes `>=1.dev0`, the accompanying hint would describe
+                        // the implicit bound as an explicit request for pre-releases.
+                        let implies_prerelease_request = package2
+                            .name_no_root()
+                            .is_some_and(|name| prerelease.mode(name) == PrereleaseMode::Disallow)
+                            && versions2.iter().exactly_one().is_ok()
+                            && requests_prerelease(&simplified)
+                            && !requests_prerelease(versions2);
+                        if !implies_prerelease_request {
+                            *versions2 = simplified;
+                        }
                     }
                 }
                 External::NoVersions(package, versions) => {

@@ -39,14 +39,15 @@ use crate::resolver::{
 use crate::{Flexibility, InMemoryIndex, Options, ResolverEnvironment, VersionsResponse};
 use uv_configuration::EffectiveExcludeNewerSource;
 
+mod bounded;
 mod python_candidates;
 mod sole_candidate;
 mod wheel_source;
+pub(crate) use bounded::BoundedRequests;
 pub(crate) use sole_candidate::SoleCandidateContext;
 
 type ReportDerived = Derived<PubGrubPackage, Range<Version>, UnavailableReason>;
 
-#[derive(Debug)]
 pub(crate) struct PubGrubReportFormatter<'a> {
     /// Direct pins and their conflicting dependency, verified against the original declarations.
     pub(crate) conflicting_pins: Option<&'a ConflictingPins>,
@@ -67,6 +68,8 @@ pub(crate) struct PubGrubReportFormatter<'a> {
     pub(crate) root_exclusions: RootExclusions,
     /// Context for abbreviating a rejection without losing a dependency or availability premise.
     pub(crate) sole_candidates: &'a SoleCandidateContext,
+    pub(crate) bounded_requests: BoundedRequests,
+    pub(crate) index: &'a InMemoryIndex,
     pub(crate) options: &'a Options,
     pub(crate) index_locations: &'a IndexLocations,
     pub(crate) fork_urls: &'a ForkUrls,
@@ -887,7 +890,6 @@ impl PubGrubReportFormatter<'_> {
     pub(crate) fn generate_hints(
         &self,
         derivation_tree: &ErrorTree,
-        index: &InMemoryIndex,
         selector: &CandidateSelector,
         index_capabilities: &IndexCapabilities,
         available_indexes: &FxHashMap<PackageName, BTreeSet<IndexUrl>>,
@@ -901,6 +903,7 @@ impl PubGrubReportFormatter<'_> {
         output_hints: &mut IndexSet<PubGrubHint>,
     ) {
         let Self {
+            index,
             options,
             index_locations,
             fork_urls,
@@ -1677,7 +1680,7 @@ fn requested_ranges(derivation_tree: &ErrorTree) -> FxHashMap<&PackageName, Vec<
 }
 
 /// Return `true` if a requested range includes a pre-release version explicitly.
-fn requests_prerelease(range: &Range<Version>) -> bool {
+pub(crate) fn requests_prerelease(range: &Range<Version>) -> bool {
     // The `.dev0` bounds on either side of a wildcard exclusion are implicit.
     if excluded_prefix(range).is_some() {
         return false;
@@ -2740,7 +2743,6 @@ enum PackageRangeKind {
 }
 
 /// A [`Range`] and [`PubGrubPackage`] combination for display.
-#[derive(Debug)]
 struct PackageRange<'a> {
     package: &'a PubGrubPackage,
     range: &'a Range<Version>,
@@ -3044,7 +3046,6 @@ impl PackageRange<'_> {
 }
 
 /// A representation of A depends on B (and C).
-#[derive(Debug)]
 struct DependsOn<'a> {
     package: &'a PackageRange<'a>,
     dependency1: PackageRange<'a>,
@@ -3146,6 +3147,7 @@ mod tests {
 
     struct FormatterFixture {
         sole_candidates: SoleCandidateContext,
+        index: InMemoryIndex,
         options: Options,
         index_locations: IndexLocations,
         fork_urls: ForkUrls,
@@ -3174,6 +3176,7 @@ mod tests {
             .expect("valid marker environment");
             Self {
                 sole_candidates: SoleCandidateContext::default(),
+                index: InMemoryIndex::default(),
                 options: Options::default(),
                 index_locations: IndexLocations::default(),
                 fork_urls: ForkUrls::default(),
@@ -3198,6 +3201,8 @@ mod tests {
                 tags: None,
                 root_exclusions: RootExclusions::default(),
                 sole_candidates: &self.sole_candidates,
+                bounded_requests: BoundedRequests::default(),
+                index: &self.index,
                 options: &self.options,
                 index_locations: &self.index_locations,
                 fork_urls: &self.fork_urls,
@@ -3524,8 +3529,8 @@ mod tests {
         let mut fixture = FormatterFixture::new();
         fixture
             .sole_candidates
-            .single_registry_listings
-            .insert(name.clone());
+            .registry_listing_sizes
+            .insert(name.clone(), 1);
         let listing = FxHashMap::from_iter([(name, BTreeSet::from([version]))]);
         let formatter = PubGrubReportFormatter {
             included_versions: &listing,
