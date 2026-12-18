@@ -1377,7 +1377,8 @@ fn resolve_requirement(
         Err(err) => return Err(err.into()),
     };
 
-    // Ignore the PEP 508 source by clearing the URL.
+    // Return the source separately for `tool.uv.sources`. Clear the URL on the PEP 508
+    // requirement so the dependency string doesn't repeat it.
     let mut processed_requirement = uv_pep508::Requirement::from(requirement);
     processed_requirement.clear_url();
 
