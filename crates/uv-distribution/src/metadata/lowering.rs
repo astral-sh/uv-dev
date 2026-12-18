@@ -640,6 +640,37 @@ pub enum LoweringError {
     RelativeTo(io::Error),
 }
 
+impl LoweringError {
+    pub(super) fn is_user_failure(&self) -> bool {
+        match self {
+            Self::Workspace(error) => error.is_user_failure(),
+            Self::MissingWorkspaceSource(_)
+            | Self::NonWorkspaceSource(..)
+            | Self::UndeclaredWorkspacePackage(_)
+            | Self::InvalidWorkspaceSource(_)
+            | Self::MoreThanOneGitRef
+            | Self::GitUrlParse(_)
+            | Self::MissingIndex { .. }
+            | Self::ProxyIndexSource { .. }
+            | Self::WorkspaceMember
+            | Self::InvalidUrl(_)
+            | Self::IndexCredentials(_)
+            | Self::InvalidVerbatimUrl(_)
+            | Self::ForbiddenFragment(_)
+            | Self::MissingGitSource(..)
+            | Self::WorkspaceFalse
+            | Self::WorkspaceSourceNotRoot { .. }
+            | Self::EditableFile(_)
+            | Self::PackagedFile(_)
+            | Self::GitFile(_)
+            | Self::GitDirectory(_)
+            | Self::ParsedUrl(_)
+            | Self::NonUtf8Path(_)
+            | Self::RelativeTo(_) => true,
+        }
+    }
+}
+
 impl uv_errors::Hinted for LoweringError {
     fn hints(&self) -> uv_errors::Hints<'_> {
         match self {
