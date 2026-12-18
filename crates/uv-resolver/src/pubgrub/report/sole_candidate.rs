@@ -5,10 +5,10 @@ use pubgrub::{DerivationTree, External, Term};
 use rustc_hash::FxHashMap;
 
 use uv_configuration::PrereleaseMode;
-use uv_distribution_types::IndexLocations;
+use uv_distribution_types::{IndexLocations, RequiresPython};
 use uv_normalize::PackageName;
 use uv_pep440::{Version, VersionSpecifiers};
-use uv_pypi_types::{ConflictItem, ParsedUrl};
+use uv_pypi_types::ParsedUrl;
 
 use super::{PubGrubReportFormatter, ReportDerived};
 use crate::error::ErrorExternal;
@@ -50,39 +50,28 @@ impl<'a> SoleCandidateContext<'a> {
 }
 
 /// Capture effective requirements before simplification drops local-version or index bounds.
-/// If a dependency has several distinct ranges in the proof, decline to quote one.
+/// Identify dependencies by the same marker conditions, extras and groups as the
+/// formatted proof. If several distinct ranges apply, decline to quote one.
 #[derive(Debug, Default)]
-pub(crate) struct OriginalRequests(FxHashMap<Dependency, Option<Range<Version>>>);
-
-/// Marker simplification can merge requests, but each extra or group can impose its own range.
-#[derive(Debug, Eq, Hash, PartialEq)]
-struct Dependency {
-    /// Absent for a root requirement.
-    parent: Option<ConflictItem>,
-    package: ConflictItem,
-}
-
-impl Dependency {
-    fn new(parent: &PubGrubPackage, package: &PubGrubPackage) -> Option<Self> {
-        Some(Self {
-            parent: parent.conflicting_item().map(|item| item.to_owned()),
-            package: package.conflicting_item()?.to_owned(),
-        })
-    }
-}
+pub(crate) struct OriginalRequests(
+    FxHashMap<(PubGrubPackage, PubGrubPackage), Option<Range<Version>>>,
+);
 
 impl OriginalRequests {
     pub(crate) fn record(
         &mut self,
-        parent: &PubGrubPackage,
-        package: &PubGrubPackage,
+        mut parent: PubGrubPackage,
+        mut package: PubGrubPackage,
         required: &Range<Version>,
+        requires_python: &RequiresPython,
     ) {
-        let Some(dependency) = Dependency::new(parent, package) else {
+        if !matches!(&*package, PubGrubPackageInner::Package { .. }) {
             return;
-        };
+        }
+        parent.simplify_markers(requires_python);
+        package.simplify_markers(requires_python);
         self.0
-            .entry(dependency)
+            .entry((parent, package))
             .and_modify(|saved| {
                 if saved.as_ref() != Some(required) {
                     *saved = None;
@@ -95,7 +84,7 @@ impl OriginalRequests {
     }
 
     fn get(&self, parent: &PubGrubPackage, package: &PubGrubPackage) -> Option<&Range<Version>> {
-        self.0.get(&Dependency::new(parent, package)?)?.as_ref()
+        self.0.get(&(parent.clone(), package.clone()))?.as_ref()
     }
 }
 

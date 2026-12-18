@@ -4127,9 +4127,11 @@ fn yanked_only_match_for_transitive_requirement() -> Result<()> {
     Ok(())
 }
 
-/// One release requires `leaf` unconditionally. The other only needs it for the
-/// `tools` extra. Name the sole match for the range each one declares.
+/// Two releases of `app` need a yanked version of `leaf`, one unconditionally and one
+/// for the `tools` extra. A third release of `app` constrains `leaf` only on older Python
+/// versions. That conditional requirement should not obscure either yanked match.
 #[test]
+#[cfg(feature = "test-universal")]
 fn yanked_only_match_for_base_and_extra() -> Result<()> {
     let context = uv_test::test_context!("3.12");
     let server = PackseServer::from_inline_toml(indoc! {r#"
@@ -4139,6 +4141,9 @@ fn yanked_only_match_for_base_and_extra() -> Result<()> {
 
         [packages.app.versions."2"]
         extras.tools = ["leaf>=2"]
+
+        [packages.app.versions."3"]
+        extras.tools = ["leaf==3; python_version < '3.13'"]
 
         [packages.leaf.versions."1"]
         yanked = true
@@ -4153,6 +4158,7 @@ fn yanked_only_match_for_base_and_extra() -> Result<()> {
 
     uv_snapshot!(context.filters(), context.pip_compile()
         .arg("requirements.in")
+        .arg("--universal")
         .arg("--index-url").arg(server.index_url()), @"
     exit_code: 1 (failure)
     ----- stderr -----
@@ -4163,8 +4169,11 @@ fn yanked_only_match_for_base_and_extra() -> Result<()> {
 
              For leaf>=2, only version 2 is available, but it was yanked.
              The only other version uv found, 1, is outside that range.
-             And because app[tools]>=2 depends on leaf>=2, we can conclude that app[tools]>=2 cannot be used.
-             And because we know from (1) that app<=1 cannot be used, we can conclude that all versions of app[tools] cannot be used.
+             And because app[tools]==2 depends on leaf>=2, we can conclude that app[tools]==2 cannot be used.
+             And because we know from (1) that app<=1 cannot be used, we can conclude that app[tools]<=2 cannot be used. (2)
+
+             Because there is no version of leaf{python_full_version < '3.13'}==3 and app[tools]>=3 depends on leaf{python_full_version < '3.13'}==3, we can conclude that app[tools]>=3 cannot be used.
+             And because we know from (2) that app[tools]<=2 cannot be used, we can conclude that all versions of app[tools] cannot be used.
              And because you require app[tools], we can conclude that your requirements are unsatisfiable.
     ");
 

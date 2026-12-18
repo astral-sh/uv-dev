@@ -12,6 +12,7 @@ use tracing::trace;
 
 use uv_distribution_types::{
     DerivationChain, DistErrorKind, IndexCapabilities, IndexLocations, IndexUrl, RequestedDist,
+    RequiresPython,
 };
 use uv_macros::DebugNoInline;
 use uv_normalize::PackageName;
@@ -549,6 +550,7 @@ impl NoSolutionError {
     /// Return the effective requests alongside the tree so a reporter can check the original bounds.
     pub(crate) fn collapse_local_version_segments(
         derivation_tree: ErrorTree,
+        requires_python: &RequiresPython,
     ) -> (ErrorTree, OriginalRequests) {
         let mut original_requests = OriginalRequests::default();
         let tree = transform_derivation_tree(
@@ -566,7 +568,12 @@ impl NoSolutionError {
                     )))
                 }
                 External::FromDependencyOf(package1, versions1, package2, versions2) => {
-                    original_requests.record(&package1, &package2, &versions2);
+                    original_requests.record(
+                        package1.clone(),
+                        package2.clone(),
+                        &versions2,
+                        requires_python,
+                    );
                     let versions1 = versions1.without_local_version_sentinels();
                     let versions2 = versions2.without_local_version_sentinels();
                     Some(DerivationTree::External(External::FromDependencyOf(
@@ -806,7 +813,7 @@ impl NoSolutionError {
         // Transform the error tree for reporting
         let mut tree = simplify_derivation_tree_markers(
             self.error.clone().into_inner(),
-            &self.python_requirement,
+            self.python_requirement.target(),
         );
         let should_display_tree = std::env::var_os(EnvVars::UV_INTERNAL__SHOW_DERIVATION_TREE)
             .is_some()
@@ -1478,7 +1485,7 @@ fn collapse_redundant_depends_on_no_versions(tree: ErrorTree) -> ErrorTree {
 /// the error message.
 fn simplify_derivation_tree_markers(
     tree: ErrorTree,
-    python_requirement: &PythonRequirement,
+    python_requirement: &RequiresPython,
 ) -> ErrorTree {
     map_derivation_tree(
         tree,
@@ -2255,8 +2262,10 @@ mod tests {
         let thread = std::thread::Builder::new()
             .stack_size(256 * 1024)
             .spawn(|| {
-                let (tree, _) =
-                    NoSolutionError::collapse_local_version_segments(deep_derivation_tree());
+                let (tree, _) = NoSolutionError::collapse_local_version_segments(
+                    deep_derivation_tree(),
+                    &RequiresPython::greater_than_equal_version(&Version::new([3_u64, 12])),
+                );
                 drop_derivation_tree(tree);
             })?;
 

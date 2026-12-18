@@ -3293,7 +3293,7 @@ mod tests {
     }
 
     /// The only release of `child` at its wheel URL is 1rc1, which has invalid metadata.
-    fn assert_full_sole_candidate_report(requested: Range<Version>, shared_id: Option<usize>) {
+    fn assert_full_sole_candidate_report(requested: &Range<Version>, shared_id: Option<usize>) {
         let name = PackageName::from_str("child").expect("valid name");
         let wheel = "https://example.org/child-1rc1-py3-none-any.whl";
         let url = VerbatimParsedUrl::parse_url(wheel, None).expect("valid wheel URL");
@@ -3331,7 +3331,11 @@ mod tests {
             required_by("a")
         };
 
-        let (tree, requests) = NoSolutionError::collapse_local_version_segments(tree);
+        let fixture = FormatterFixture::new();
+        let (tree, requests) = NoSolutionError::collapse_local_version_segments(
+            tree,
+            fixture.python_requirement.target(),
+        );
         let known = KnownVersions::default();
         let indexes = ForkIndexes::default();
         let options = Options::default();
@@ -3343,7 +3347,6 @@ mod tests {
             &options,
             &IndexLocations::default(),
         );
-        let fixture = FormatterFixture::new();
         let formatter = PubGrubReportFormatter {
             sole_candidates: Some(&context),
             ..fixture.formatter()
@@ -3358,12 +3361,12 @@ mod tests {
     fn sole_candidate_must_match_the_printed_request() {
         // The open interval contains 1rc1. The PEP 440 specifier `<1` excludes it.
         let requested = Range::strictly_lower_than(Version::new([1_u64]));
-        assert_full_sole_candidate_report(requested, None);
+        assert_full_sole_candidate_report(&requested, None);
     }
 
     #[test]
     fn shared_sole_candidate_keeps_its_numbered_reference() {
-        assert_full_sole_candidate_report(Range::full(), Some(1));
+        assert_full_sole_candidate_report(&Range::full(), Some(1));
     }
 
     #[test]

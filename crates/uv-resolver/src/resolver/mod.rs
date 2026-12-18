@@ -2716,7 +2716,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         visited: &FxHashSet<PackageName>,
     ) -> ResolveError {
         let err = NoSolutionError::collapse_proxies(err);
-        let (err, original_requests) = NoSolutionError::collapse_local_version_segments(err);
+        let (err, original_requests) =
+            NoSolutionError::collapse_local_version_segments(err, self.python_requirement.target());
         let err = NoSolutionError::narrow_widened_sets(err, &known_versions.0);
 
         let mut unavailable_packages = FxHashMap::default();
