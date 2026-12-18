@@ -7909,7 +7909,8 @@ fn emit_build_options_only_binary_all() -> Result<()> {
     Ok(())
 }
 
-/// Each requirement line is an independent ban. An included `:none:` leaves `:all:` in effect.
+/// Included directives take effect at the `-r` line. Each line is independent, so the included
+/// `:none:` leaves the earlier `:all:` in effect.
 #[test]
 fn pip_build_included_reset_contributes_no_ban() -> Result<()> {
     let context = uv_test::test_context!("3.13");
@@ -7922,7 +7923,9 @@ fn pip_build_included_reset_contributes_no_ban() -> Result<()> {
         .child("requirements.in")
         .write_str(indoc! {"
         --only-binary :all:
+        --no-binary before-include
         -r reset.txt
+        --no-binary after-include
         basic-package==0.1.0
     "})?;
 
@@ -7935,7 +7938,9 @@ fn pip_build_included_reset_contributes_no_ban() -> Result<()> {
     exit_code: 0 (success)
     ----- stdout -----
     --only-binary :all:
+    --no-binary before-include
     --no-binary from-include
+    --no-binary after-include
 
     basic-package==0.1.0
         # via -r requirements.in

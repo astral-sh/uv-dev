@@ -55,10 +55,6 @@ impl RequirementsBuildDirectives {
         }
     }
 
-    pub fn is_empty_legacy(&self) -> bool {
-        self.wheels.is_none() && self.builds.is_none()
-    }
-
     pub fn extend(&mut self, later: Self) {
         self.wheels.extend(later.wheels);
         self.builds.extend(later.builds);

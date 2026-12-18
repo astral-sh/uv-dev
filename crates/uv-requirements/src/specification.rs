@@ -272,7 +272,7 @@ impl RequirementsSpecification {
                     RequirementsTxt::parse_with_cache(input.clone(), &*CWD, client_builder, cache)
                         .await?;
 
-                if requirements_txt.is_empty_legacy() {
+                if requirements_txt == RequirementsTxt::default() {
                     warn_user!(
                         "Requirements file `{}` does not contain any dependencies",
                         input.user_display()
@@ -393,7 +393,7 @@ impl RequirementsSpecification {
                     )
                     .await?;
 
-                    if requirements_txt.is_empty_legacy() {
+                    if requirements_txt == RequirementsTxt::default() {
                         match input {
                             RequirementsInput::Stdin => {
                                 warn_user!("No dependencies found in stdin");

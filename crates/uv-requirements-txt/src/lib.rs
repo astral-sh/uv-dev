@@ -166,31 +166,6 @@ pub struct RequirementsTxt {
 }
 
 impl RequirementsTxt {
-    /// A file containing only comments or `:none:` directives triggers the
-    /// empty-file warning. Index and hash settings also count as content.
-    pub fn is_empty_legacy(&self) -> bool {
-        let Self {
-            requirements,
-            constraints,
-            editables,
-            index_url,
-            extra_index_urls,
-            find_links,
-            no_index,
-            require_hashes,
-            build_directives,
-        } = self;
-        requirements.is_empty()
-            && constraints.is_empty()
-            && editables.is_empty()
-            && index_url.is_none()
-            && extra_index_urls.is_empty()
-            && find_links.is_empty()
-            && !no_index
-            && !require_hashes
-            && build_directives.is_empty_legacy()
-    }
-
     /// See module level documentation.
     #[instrument(skip_all)]
     pub async fn parse(
