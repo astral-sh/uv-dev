@@ -14268,7 +14268,7 @@ async fn add_auth_policy_never_with_url_credentials_ignored() -> Result<()> {
     ----- stderr -----
     error: Failed to add dependencies
       cause: No solution found when resolving dependencies
-      cause: Because anyio==4.3.0 could not be fetched from the network (`401 Unauthorized`) and only anyio==4.3.0 is available, we can conclude that all versions of anyio cannot be used.
+      cause: The only candidate uv found for anyio is 4.3.0, which could not be fetched from the network (`401 Unauthorized`).
              And because your project depends on anyio, we can conclude that your project's requirements are unsatisfiable.
 
     hint: Metadata for `anyio` (v4.3.0) could not be fetched; the server returned: `401 Unauthorized`
