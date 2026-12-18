@@ -35,13 +35,10 @@ impl Display for ConflictingPins {
             dependency_pin,
             requires,
         } = self;
-        writeln!(
-            f,
-            "You requested {package}{package_pin} and {dependency}{dependency_pin}."
-        )?;
         write!(
             f,
-            "{package}{package_pin} requires {dependency}{}.",
+            "You requested {package}{package_pin} and {dependency}{dependency_pin}, \
+             but {package}{package_pin} requires {dependency}{}. These versions can't be used together.",
             requires.iter().format(",")
         )
     }
