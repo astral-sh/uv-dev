@@ -41,7 +41,8 @@ use uv_python_types::{
 };
 use uv_requirements::{RequirementsSource, RequirementsSpecification};
 use uv_settings::{PythonInstallMirrors, ResolverInstallerOptions, ToolOptions};
-use uv_shell::WindowsRunnable;
+use uv_shell::suggestion::uv_command_path;
+use uv_shell::{Shell, WindowsRunnable, shlex_join};
 use uv_static::EnvVars;
 use uv_tool::{InstalledTools, entrypoint_paths};
 use uv_warnings::{warn_user_once, warn_user_once_with_chain};
@@ -69,7 +70,7 @@ use uv_settings::ResolverSettings;
 #[derive(Debug)]
 enum ToolRunUsageContext {
     UvxRun {
-        arguments: String,
+        message: String,
     },
     Verbose {
         verbose_flag: String,
@@ -90,12 +91,7 @@ pub struct ToolRunUsageError {
 impl uv_errors::Hinted for ToolRunUsageError {
     fn hints(&self) -> uv_errors::Hints<'_> {
         uv_errors::Hints::from(match &self.context {
-            ToolRunUsageContext::UvxRun { arguments } => format!(
-                "`{}` invokes the `{}` package. Did you mean `{}`?",
-                format!("uvx run {arguments}").green(),
-                "run".cyan(),
-                format!("uvx {arguments}").green()
-            ),
+            ToolRunUsageContext::UvxRun { message } => message.clone(),
             ToolRunUsageContext::Verbose {
                 verbose_flag,
                 target,
@@ -110,6 +106,19 @@ impl uv_errors::Hinted for ToolRunUsageError {
         })
         .with_ordering(HintOrdering::Last)
     }
+}
+
+/// Use the same suggestion for the interactive prompt and the resolution error.
+fn uvx_run_hint(args: &[OsString]) -> String {
+    let Some(arguments) = shlex_join(args, Shell::from_env()) else {
+        return "`uvx run` invokes the `run` package. Did you mean to omit `run`?".to_string();
+    };
+    format!(
+        "`{}` invokes the `{}` package. Did you mean `{}`?",
+        format!("uvx run {arguments}").green(),
+        "run".cyan(),
+        format!("uvx {arguments}").green()
+    )
 }
 
 /// Check if the given arguments contain a verbose flag (e.g., `--verbose`, `-v`, `-vv`, etc.)
@@ -256,13 +265,7 @@ pub async fn run(
     {
         let term = Term::stderr();
         if term.is_term() {
-            let rest = args.iter().map(|s| s.to_string_lossy()).join(" ");
-            let prompt = format!(
-                "`{}` invokes the `{}` package. Did you mean `{}`?",
-                format!("uvx run {rest}").green(),
-                "run".cyan(),
-                format!("uvx {rest}").green()
-            );
+            let prompt = uvx_run_hint(args);
             let confirmation = uv_console::confirm(&prompt, &term, true)?;
             if confirmation {
                 let Some((next_target, next_args)) = args.split_first() else {
@@ -339,12 +342,13 @@ pub async fn run(
             };
             // If the user ran `uvx run ...`, the `run` is likely a mistake. Show a dedicated hint.
             if uvx_run {
-                let rest = args.iter().map(|s| s.to_string_lossy()).join(" ");
                 return Err(err
                     .map_user(|cause| {
                         ToolRunUsageError {
                             cause,
-                            context: ToolRunUsageContext::UvxRun { arguments: rest },
+                            context: ToolRunUsageContext::UvxRun {
+                                message: uvx_run_hint(args),
+                            },
                         }
                         .into()
                     })
@@ -1336,10 +1340,12 @@ impl uv_errors::Hinted for ToolRunScriptError {
                 package_name.cyan(),
                 format!("{invocation} --from {} {target}", package_name.cyan()).green(),
             ),
-            Self::TargetScriptExists { path, .. } => format!(
-                "Use `{}` instead",
-                format!("uv run {}", path.display()).green(),
-            ),
+            Self::TargetScriptExists { path, .. } => {
+                let Some(path) = uv_command_path(path) else {
+                    return uv_errors::Hints::none();
+                };
+                format!("Use `{}` instead", format!("uv run {path}").green())
+            }
             Self::TargetScriptMissing {
                 package_name,
                 target,
