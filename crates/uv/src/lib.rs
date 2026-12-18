@@ -1566,12 +1566,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
             }
 
             // Resolve the settings from the command-line arguments and workspace configuration.
-            let args = settings::ToolRunSettings::resolve(
-                args,
-                filesystem,
-                invocation_source,
-                environment,
-            )?;
+            let args = settings::ToolRunSettings::resolve(args, filesystem, environment)?;
             show_settings!(args);
 
             // Check for conflicts between offline and refresh.
@@ -1644,6 +1639,7 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
                 args.settings,
                 client_builder,
                 invocation_source,
+                args.maintenance_flags,
                 args.isolated,
                 globals.python_preference,
                 globals.python_arch,

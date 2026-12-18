@@ -19,7 +19,7 @@ use uv_configuration::{
     ExcludeNewerPackageEntry, ExportFormat, ForkStrategy, IndexStrategy, KeyringProviderType,
     ListFormat, MetadataOutputVersion, PackageNameSpecifier, PipCompileFormat, PipInstallFormat,
     PrereleaseMode, PrereleasePackageEntry, ProjectBuildBackend, PythonListFormat, ResolutionMode,
-    SyncFormat, TargetTriple, TreeFormat, TrustedHost, TrustedPublishing, VersionBump,
+    SyncFormat, TargetTriple, ToolRunFlag, TreeFormat, TrustedHost, TrustedPublishing, VersionBump,
     VersionBumpSpec, VersionControlSystem, VersionFormat,
 };
 use uv_distribution_types::{
@@ -5175,6 +5175,15 @@ pub enum ToolCommand {
 }
 
 #[derive(Args)]
+#[command(
+    // These shared flags are deprecated for `uv tool run` and `uvx`. Keep parsing
+    // them so we can warn users without advertising them in help.
+    mut_arg("upgrade", |arg| arg.hide(true)),
+    mut_arg("upgrade_package", |arg| arg.hide(true)),
+    mut_arg("upgrade_group", |arg| arg.hide(true)),
+    mut_arg("reinstall", |arg| arg.hide(true)),
+    mut_arg("reinstall_package", |arg| arg.hide(true))
+)]
 pub struct ToolRunArgs {
     /// The command to run.
     ///
@@ -5345,6 +5354,25 @@ pub struct ToolRunArgs {
 
     #[arg(long, hide = true)]
     pub generate_shell_completion: Option<clap_complete_command::Shell>,
+}
+
+impl ToolRunArgs {
+    /// Capture only explicit CLI requests, before merging configuration shared with other commands.
+    pub(crate) fn maintenance_flags(&self) -> impl Iterator<Item = ToolRunFlag> + '_ {
+        let args = &self.installer;
+        [
+            args.upgrade.then_some(ToolRunFlag::Upgrade),
+            (!args.upgrade_package.is_empty())
+                .then(|| ToolRunFlag::UpgradePackage(args.upgrade_package.clone())),
+            (!args.upgrade_group.is_empty())
+                .then(|| ToolRunFlag::UpgradeGroup(args.upgrade_group.clone())),
+            args.reinstall.reinstall.then_some(ToolRunFlag::Reinstall),
+            (!args.reinstall.reinstall_package.is_empty())
+                .then(|| ToolRunFlag::ReinstallPackage(args.reinstall.reinstall_package.clone())),
+        ]
+        .into_iter()
+        .flatten()
+    }
 }
 
 #[derive(Args)]

@@ -24,7 +24,7 @@ use uv_configuration::{
     InstallOptions, KeyringProviderType, MetadataOutputVersion, Modifications, NoBinary, NoBuild,
     NoSources, Override, PackageOverride, PipCompileFormat, Prerelease, ProjectBuildBackend,
     ProxyUrl, PythonUpgrade, PythonUpgradeSource, Reinstall, RequiredVersion, RequirementsInput,
-    ResolutionMode, TargetTriple, ToolRunCommand, TrustedHost, TrustedPublishing, Upgrade,
+    ResolutionMode, TargetTriple, ToolRunFlag, TrustedHost, TrustedPublishing, Upgrade,
     VersionControlSystem,
 };
 use uv_distribution_types::{
@@ -894,6 +894,7 @@ impl RunSettings {
 /// The resolved settings to use for a `tool run` invocation.
 #[derive(Debug, Clone)]
 pub struct ToolRunSettings {
+    pub maintenance_flags: Vec<ToolRunFlag>,
     pub command: Option<Vec<OsString>>,
     pub from: Option<String>,
     pub with: Vec<String>,
@@ -920,9 +921,9 @@ impl ToolRunSettings {
     pub fn resolve(
         args: ToolRunArgs,
         filesystem: Option<FilesystemOptions>,
-        invocation_source: ToolRunCommand,
         environment: EnvironmentOptions,
     ) -> anyhow::Result<Self> {
+        let maintenance_flags = args.maintenance_flags().collect();
         let ToolRunArgs {
             command,
             from,
@@ -946,42 +947,6 @@ impl ToolRunSettings {
             generate_shell_completion: _,
         } = args;
 
-        let tool_hints = |reinstall: bool| {
-            let mut hints = if reinstall {
-                uv_warnings::Hints::from(
-                    "Use `uv tool upgrade --all --reinstall` to reinstall all installed tools",
-                )
-            } else {
-                uv_warnings::Hints::from(
-                    "Use `uv tool upgrade --all` to upgrade all installed tools",
-                )
-            };
-            hints.push(format!(
-                "Use `{invocation_source} package@latest` to run the latest version of a tool"
-            ));
-            if !with.is_empty() || !with_requirements.is_empty() {
-                hints.push(format!(
-                    "Use `{invocation_source} --refresh package` to refresh additional dependencies"
-                ));
-            }
-            if reinstall {
-                hints.push("Use `uv cache prune` to clear cached tool environments");
-            }
-            hints
-        };
-        if installer.upgrade || !installer.upgrade_package.is_empty() {
-            warn_user_once!(
-                "Tools cannot be upgraded via `{invocation_source}`";
-                hint: tool_hints(false)
-            );
-        }
-        if installer.reinstall.reinstall || !installer.reinstall.reinstall_package.is_empty() {
-            warn_user_once!(
-                "Tools cannot be reinstalled via `{invocation_source}`";
-                hint: tool_hints(true)
-            );
-        }
-
         let filesystem_install_mirrors = filesystem
             .as_ref()
             .map_or_default(|options| options.install_mirrors.clone());
@@ -1002,6 +967,7 @@ impl ToolRunSettings {
         let no_env_file = no_env_file || environment.no_env_file.value == Some(true);
 
         Ok(Self {
+            maintenance_flags,
             command: command.map(|ExternalCommand::Cmd(command)| command),
             from,
             with: with
