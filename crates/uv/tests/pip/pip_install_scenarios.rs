@@ -5238,11 +5238,8 @@ fn package_only_yanked_in_range() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because a==1.0.0 was yanked and only the following versions of a are available:
-                 a<=0.1.0
-                 a==1.0.0
-             we can conclude that a>0.1.0 cannot be used.
-             And because you require a>0.1.0, we can conclude that your requirements are unsatisfiable.
+      cause: You require a>0.1.0. The only match, a==1.0.0, was yanked.
+             The lower bound excludes the only other release, 0.1.0.
     ");
 
     // Since there are other versions of `a` available, yanked versions should not be selected without explicit opt-in.
@@ -5419,11 +5416,9 @@ fn transitive_package_only_yanked_in_range() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because b==1.0.0 was yanked and only the following versions of b are available:
-                 b<=0.1
-                 b==1.0.0
-             we can conclude that b>0.1 cannot be used.
-             And because all versions of a depend on b>0.1 and you require a, we can conclude that your requirements are unsatisfiable.
+      cause: Resolving any version of a requires b>0.1. The only match, b==1.0.0, was yanked.
+             The lower bound excludes the only other release, 0.1.0.
+             And because you require a, we can conclude that your requirements are unsatisfiable.
     ");
 
     // Yanked versions should not be installed, even if they are the only valid version in a range.

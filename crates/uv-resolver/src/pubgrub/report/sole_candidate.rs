@@ -1,7 +1,7 @@
 use std::fmt::Display;
 
 use pubgrub::{DerivationTree, External, Term, VersionSet};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use uv_distribution_types::IndexMetadata;
 use uv_normalize::PackageName;
@@ -17,8 +17,8 @@ use crate::resolver::{PackageSource, UnavailableReason, UnavailableVersion};
 pub(crate) struct SoleCandidateContext {
     /// Packages with any bounded request in the proof before simplification.
     pub(crate) bounded_dependencies: FxHashSet<PackageName>,
-    /// Packages with a single version on one registry and no installed copy.
-    pub(crate) single_registry_listings: FxHashSet<PackageName>,
+    /// Raw release counts for packages with one registry listing and no installed copy.
+    pub(crate) registry_listing_sizes: FxHashMap<PackageName, usize>,
 }
 
 pub(super) struct CandidateExplanation {
@@ -67,14 +67,15 @@ impl PubGrubReportFormatter<'_> {
             return None;
         };
 
-        if *required != Range::full()
-            || self.sole_candidates.bounded_dependencies.contains(name)
-            || !self.sole_candidates.single_registry_listings.contains(name)
-        {
-            return None;
-        }
+        let &listing_size = self.sole_candidates.registry_listing_sizes.get(name)?;
         // Only name a release that survives the resolution cutoff.
         if !self.included_versions.get(name)?.contains(version) {
+            return None;
+        }
+        if self.sole_candidates.bounded_dependencies.contains(name) {
+            return self.explain_bounded_match(step, is_root, edge, version, reason, index);
+        }
+        if *required != Range::full() || listing_size != 1 {
             return None;
         }
         let source = self.registry_scope(index);
@@ -99,8 +100,7 @@ impl PubGrubReportFormatter<'_> {
             includes_dependency,
         })
     }
-
-    fn required_by_root(&self, request: impl Display) -> String {
+    pub(super) fn required_by_root(&self, request: impl Display) -> String {
         if self.options.flexibility == Flexibility::Fixed {
             // The enclosing build or venv error explains why this package is required.
             format!("{request} is required")
@@ -109,7 +109,7 @@ impl PubGrubReportFormatter<'_> {
         }
     }
 
-    fn registry_scope(&self, index: Option<&IndexMetadata>) -> &'static str {
+    pub(super) fn registry_scope(&self, index: Option<&IndexMetadata>) -> &'static str {
         match index {
             Some(_) => " on the specified index",
             None if self.index_locations.indexes().nth(1).is_some() => {
@@ -120,28 +120,31 @@ impl PubGrubReportFormatter<'_> {
     }
 }
 
-/// Find an unshared deduction that rules out the whole request with two facts.
+/// Find the rejection and any availability fact that together rule out the reduced request.
 fn sole_rejected_version<'a>(
     cause: &'a ErrorTree,
     dependency: &PubGrubPackage,
     reduced: &Range<Version>,
 ) -> Option<(&'a Version, &'a UnavailableVersion)> {
-    let DerivationTree::Derived(derived) = cause else {
-        return None;
+    let (rejection, missing) = match cause {
+        DerivationTree::External(_) => (cause, None),
+        DerivationTree::Derived(derived) => {
+            // A shared step needs a numbered explanation that supports all of its consumers.
+            if derived.shared_id.is_some() {
+                return None;
+            }
+            let ((DerivationTree::External(External::NoVersions(package, missing)), rejection)
+            | (rejection, DerivationTree::External(External::NoVersions(package, missing)))) =
+                (derived.cause1.as_ref(), derived.cause2.as_ref())
+            else {
+                return None;
+            };
+            if package != dependency {
+                return None;
+            }
+            (rejection, Some(missing))
+        }
     };
-    // A shared step needs a numbered explanation that supports all of its consumers.
-    if derived.shared_id.is_some() {
-        return None;
-    }
-    let ((DerivationTree::External(External::NoVersions(package, missing)), rejection)
-    | (rejection, DerivationTree::External(External::NoVersions(package, missing)))) =
-        (derived.cause1.as_ref(), derived.cause2.as_ref())
-    else {
-        return None;
-    };
-    if package != dependency {
-        return None;
-    }
     let DerivationTree::External(External::Custom(
         other,
         rejected,
@@ -151,7 +154,14 @@ fn sole_rejected_version<'a>(
         return None;
     };
     let version = rejected.as_singleton()?;
-    if other != dependency || !reduced.subset_of(&missing.union(rejected)) {
+    // Projection can remove a match at an inclusive endpoint (e.g., 1+cpu from <=1).
+    // Check coverage here and establish the sole match using the encoded request.
+    let covered = match missing {
+        Some(missing) => reduced.subset_of(&missing.union(rejected)),
+        // A range reduced to the rejected version has no separate availability step.
+        None => reduced == rejected,
+    };
+    if other != dependency || !covered {
         return None;
     }
 
