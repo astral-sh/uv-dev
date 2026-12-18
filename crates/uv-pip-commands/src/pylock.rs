@@ -65,7 +65,7 @@ pub(crate) async fn read_pylock_toml(
         ),
         RequirementsInput::Remote(url) => {
             let client = client_builder.build().map_err(UvError::from)?;
-            let response = client.for_host(url).get(url.clone()).send().await?;
+            let response = client.get(url.clone()).send().await?;
             response.error_for_status_ref()?;
             let content = response.text_utf8_lossy().await?;
             (std::env::current_dir()?, content)

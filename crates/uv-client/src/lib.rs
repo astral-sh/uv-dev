@@ -1,8 +1,7 @@
 pub use base_client::{
     AuthIntegration, BaseClient, BaseClientBuilder, ClientBuildError, DEFAULT_CONNECT_TIMEOUT,
     DEFAULT_MAX_REDIRECTS, DEFAULT_READ_TIMEOUT, DEFAULT_READ_TIMEOUT_UPLOAD, DEFAULT_RETRIES,
-    ExtraMiddleware, NoSystemCertificates, RedirectClientWithMiddleware, RedirectPolicy,
-    RequestBuilder, RetryParsingError, TlsCaStores, fetch_with_url_fallback,
+    ExtraMiddleware, NoSystemCertificates, RetryParsingError, TlsCaStores, fetch_with_url_fallback,
 };
 pub use cached_client::{CacheControl, CachedClient, CachedClientError, DataWithCachePolicy};
 pub use download::{BoundedDownload, DownloadTooLarge};
@@ -27,6 +26,7 @@ mod flat_index;
 mod html;
 mod httpcache;
 mod linehaul;
+mod listing;
 mod middleware;
 mod registry_client;
 mod remote_metadata;

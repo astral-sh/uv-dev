@@ -16,6 +16,7 @@ use tokio::sync::{Mutex, Semaphore};
 use tracing::{Instrument, Span, debug, info_span, instrument, trace, warn};
 use uv_http_range_reader::AsyncHttpRangeReader;
 use uv_reqwest::{Proxy, Response};
+use uv_reqwest_middleware::ClientWithMiddleware;
 
 use uv_auth::{CredentialsCache, Indexes};
 use uv_cache::{Cache, CacheBucket, CacheEntry, WheelCache};
@@ -44,15 +45,17 @@ use uv_torch::TorchStrategy;
 use uv_warnings::warn_user_once;
 
 use self::registry_wheel_request::RegistryWheelRequest;
-use crate::base_client::{BaseClientBuilder, ClientBuildError, ExtraMiddleware, RedirectPolicy};
+use crate::base_client::{BaseClientBuilder, ClientBuildError, ExtraMiddleware};
 use crate::cached_client::CacheControl;
+use crate::error::RangeFallback;
 use crate::flat_index::FlatIndexEntry;
 use crate::html::SimpleDetailHTML;
+use crate::listing::{ListingGrants, ParsedListing, sidecar_url};
 use crate::remote_metadata::wheel_metadata_from_remote_zip;
 use crate::rkyvutil::OwnedArchive;
 use crate::{
     BaseClient, BoundedDownload, CachedClient, DownloadTooLarge, Error, ErrorKind, FlatIndexClient,
-    RedirectClientWithMiddleware, RetryState,
+    RetryState,
 };
 
 mod registry_wheel_request;
@@ -93,7 +96,7 @@ impl<'a> RegistryClientBuilder<'a> {
             index_strategy: IndexStrategy::default(),
             torch_backend: None,
             cache,
-            base_client_builder: base_client_builder.redirect(RedirectPolicy::RetriggerMiddleware),
+            base_client_builder: base_client_builder.registry_redirects(),
             metadata_range_request,
         }
     }
@@ -155,18 +158,6 @@ impl<'a> RegistryClientBuilder<'a> {
     #[must_use]
     pub fn proxy(mut self, proxy: Proxy) -> Self {
         self.base_client_builder = self.base_client_builder.proxy(proxy);
-        self
-    }
-
-    /// Allows credentials to be propagated on cross-origin redirects.
-    ///
-    /// WARNING: This should only be available for tests. In production code, propagating credentials
-    /// during cross-origin redirects can lead to security vulnerabilities including credential
-    /// leakage to untrusted domains.
-    #[cfg(test)]
-    #[must_use]
-    fn allow_cross_origin_credentials(mut self) -> Self {
-        self.base_client_builder = self.base_client_builder.allow_cross_origin_credentials();
         self
     }
 
@@ -246,6 +237,7 @@ impl<'a> RegistryClientBuilder<'a> {
             builder.build()?
         };
 
+        let direct_client = builder.wrap_without_redirects(&client);
         let read_timeout = client.read_timeout();
         let connectivity = client.connectivity();
 
@@ -259,6 +251,7 @@ impl<'a> RegistryClientBuilder<'a> {
             cache: self.cache,
             connectivity,
             client,
+            direct_client,
             read_timeout,
             flat_indexes: Arc::default(),
             parse_concurrency: Arc::new(Semaphore::new(
@@ -281,6 +274,7 @@ pub struct RegistryClient {
     torch_backend: Option<TorchStrategy>,
     /// The underlying HTTP client.
     client: CachedClient,
+    direct_client: ClientWithMiddleware,
     /// Used for the remote wheel METADATA cache.
     cache: Cache,
     /// The connectivity mode to use.
@@ -338,8 +332,40 @@ impl RegistryClient {
     }
 
     /// Return the [`BaseClient`] used by this client.
-    pub fn uncached_client(&self, url: &SafeUrl) -> &RedirectClientWithMiddleware {
-        self.client.uncached().for_host(url)
+    pub fn uncached_client(&self) -> &BaseClient {
+        self.client.uncached()
+    }
+
+    /// A client for GitHub commit lookups, which authenticate only to the specified endpoint.
+    pub fn client_without_redirects(&self) -> &ClientWithMiddleware {
+        &self.direct_client
+    }
+
+    /// Lock entries omit userinfo. Only a unique configured identity can restore it.
+    pub(crate) fn artifact_grant_source<'a>(&'a self, index: &'a IndexUrl) -> Option<&'a SafeUrl> {
+        let url = index.url();
+        if !url.username().is_empty() || url.password().is_some() {
+            return Some(url);
+        }
+        let mut declarations = self
+            .indexes
+            .index_declarations()
+            .iter()
+            .chain(self.indexes.flat_indexes())
+            .chain(self.indexes.proxy_indexes())
+            .filter(|configured| configured.url().without_credentials().as_ref() == url);
+        let Some(first) = declarations.next() else {
+            return Some(url);
+        };
+        for other in declarations {
+            if other.raw_url() != first.raw_url()
+                || (other.name != first.name
+                    && other.credentials().ok()? != first.credentials().ok()?)
+            {
+                return None;
+            }
+        }
+        Some(first.raw_url())
     }
 
     /// Return the [`GitHttpSettings`] for fetching from the given URL.
@@ -563,7 +589,7 @@ impl RegistryClient {
             return Ok(entries.get(package_name).cloned().unwrap_or_default());
         }
 
-        let client = FlatIndexClient::new(self.cached_client(), self.connectivity, &self.cache);
+        let client = FlatIndexClient::new(self, &self.cache);
 
         // Fetch the entries for the index.
         let (entries, _) = client
@@ -647,7 +673,7 @@ impl RegistryClient {
         let result = if matches!(index, IndexUrl::Path(_)) {
             self.fetch_local_simple_detail(package_name, &url).await
         } else {
-            self.fetch_remote_simple_detail(package_name, &url, &cache_entry, cache_control)
+            self.fetch_remote_simple_detail(package_name, index, &url, &cache_entry, cache_control)
                 .await
         };
 
@@ -687,12 +713,13 @@ impl RegistryClient {
     async fn fetch_remote_simple_detail(
         &self,
         package_name: &PackageName,
+        index: &IndexUrl,
         url: &SafeUrl,
         cache_entry: &CacheEntry,
         cache_control: CacheControl,
     ) -> Result<OwnedArchive<SimpleDetailMetadata>, Error> {
         let simple_request = self
-            .uncached_client(url)
+            .uncached_client()
             .get(url.clone())
             .header("Accept-Encoding", "gzip, deflate, zstd")
             .header("Accept", MediaType::pypi())
@@ -702,24 +729,11 @@ impl RegistryClient {
             })?;
         let parse_simple_response = |response: Response, _: &mut RetryState| {
             async {
-                // Use the response URL, rather than the request URL, as the base for relative URLs.
-                // This ensures that we handle redirects and other URL transformations correctly.
-                let url = SafeUrl::from_url(response.url().clone());
-
-                let content_type = response
-                    .headers()
-                    .get("content-type")
-                    .ok_or_else(|| Error::from(ErrorKind::MissingContentType(url.clone())))?;
-                let content_type = content_type.to_str().map_err(|err| {
-                    Error::from(ErrorKind::InvalidContentTypeHeader(url.clone(), err))
-                })?;
-                let media_type = content_type.split(';').next().unwrap_or(content_type);
-                let media_type = MediaType::from_str(media_type).ok_or_else(|| {
-                    Error::from(ErrorKind::UnsupportedMediaType(
-                        url.clone(),
-                        media_type.to_string(),
-                    ))
-                })?;
+                // Relative file links resolve against the full URL, which can contain a signature.
+                let base = SafeUrl::from_url(response.url().clone());
+                let url = SafeUrl::from_url(response.diagnostic_url().into_owned());
+                let media_type = MediaType::from_response(&response, &url)?;
+                let grants = ListingGrants::from_response(self, index, &response);
 
                 let package_name = package_name.clone();
                 match media_type {
@@ -732,16 +746,15 @@ impl RegistryClient {
                             )
                         })?;
 
-                        self.parse_simple_body(bytes.len(), move || {
+                        self.parse_simple_body(bytes.len(), grants, move || {
                             let data: PypiSimpleDetail = serde_json::from_slice(bytes.as_ref())
                                 .map_err(|err| Error::from_json_err(err, url.clone()))?;
-                            let unarchived = SimpleDetailMetadata::from_pypi_files(
+                            Ok(SimpleDetailMetadata::from_pypi_files(
                                 data.files,
                                 &package_name,
                                 data.project_status,
-                                &url,
-                            );
-                            OwnedArchive::from_unarchived(&unarchived)
+                                &base,
+                            ))
                         })
                         .await
                     }
@@ -753,10 +766,9 @@ impl RegistryClient {
                                 self.client.certificate_source(),
                             )
                         })?;
-                        self.parse_simple_body(text.len(), move || {
-                            let unarchived =
-                                SimpleDetailMetadata::from_html(&text, &package_name, &url)?;
-                            OwnedArchive::from_unarchived(&unarchived)
+                        self.parse_simple_body(text.len(), grants, move || {
+                            SimpleDetailMetadata::from_html(&text, &package_name, &base)
+                                .map_err(|err| Error::from_html_err(err, url))
                         })
                         .await
                     }
@@ -774,7 +786,7 @@ impl RegistryClient {
                 parse_simple_response,
             )
             .await?;
-        Ok(simple)
+        Ok(simple.publish(self))
     }
 
     /// Offload large remote index parsing so sibling HTTP futures can make progress.
@@ -786,8 +798,29 @@ impl RegistryClient {
     async fn parse_simple_body(
         &self,
         body_size: usize,
-        parse: impl FnOnce() -> Result<OwnedArchive<SimpleDetailMetadata>, Error> + Send + 'static,
-    ) -> Result<OwnedArchive<SimpleDetailMetadata>, Error> {
+        mut grants: Option<Box<ListingGrants>>,
+        parse: impl FnOnce() -> Result<SimpleDetailMetadata, Error> + Send + 'static,
+    ) -> Result<ParsedListing<OwnedArchive<SimpleDetailMetadata>>, Error> {
+        let parse = move || {
+            let detail = parse()?;
+            if let Some(grants) = &mut grants {
+                for version in &detail.versions {
+                    let files = &version.files;
+                    for file in files
+                        .wheels
+                        .iter()
+                        .chain(&files.source_dists)
+                        .chain(&files.variant_jsons)
+                    {
+                        grants.advertise(&file.url, file.dist_info_metadata);
+                    }
+                }
+            }
+            Ok(ParsedListing {
+                detail: OwnedArchive::from_unarchived(&detail)?,
+                grants,
+            })
+        };
         // Small responses are cheaper to parse inline than to dispatch to another thread.
         if body_size < 512 * 1024 {
             return parse();
@@ -838,7 +871,8 @@ impl RegistryClient {
                 return Err(Error::from(ErrorKind::Io(err)));
             }
         };
-        let metadata = SimpleDetailMetadata::from_html(&text, package_name, url)?;
+        let metadata = SimpleDetailMetadata::from_html(&text, package_name, url)
+            .map_err(|err| Error::from_html_err(err, url.clone()))?;
         OwnedArchive::from_unarchived(&metadata)
     }
 
@@ -896,58 +930,32 @@ impl RegistryClient {
             Connectivity::Offline => CacheControl::AllowStale,
         };
 
-        let parse_simple_response = |response: Response, _: &mut RetryState| {
-            async {
-                // Use the response URL, rather than the request URL, as the base for relative URLs.
-                // This ensures that we handle redirects and other URL transformations correctly.
-                let url = SafeUrl::from_url(response.url().clone());
+        let parse_simple_response = |response: Response, _: &mut RetryState| async {
+            let url = SafeUrl::from_url(response.diagnostic_url().into_owned());
+            let media_type = MediaType::from_response(&response, &url)?;
 
-                let content_type = response
-                    .headers()
-                    .get("content-type")
-                    .ok_or_else(|| Error::from(ErrorKind::MissingContentType(url.clone())))?;
-                let content_type = content_type.to_str().map_err(|err| {
-                    Error::from(ErrorKind::InvalidContentTypeHeader(url.clone(), err))
-                })?;
-                let media_type = content_type.split(';').next().unwrap_or(content_type);
-                let media_type = MediaType::from_str(media_type).ok_or_else(|| {
-                    Error::from(ErrorKind::UnsupportedMediaType(
-                        url.clone(),
-                        media_type.to_string(),
-                    ))
-                })?;
+            let metadata = match media_type {
+                MediaType::PypiV1Json => {
+                    let bytes = response.bytes().await.map_err(|err| {
+                        ErrorKind::from_reqwest(url.clone(), err, self.client.certificate_source())
+                    })?;
+                    let data: PypiSimpleIndex = serde_json::from_slice(bytes.as_ref())
+                        .map_err(|err| Error::from_json_err(err, url.clone()))?;
+                    SimpleIndexMetadata::from_pypi_index(data)
+                }
+                MediaType::PypiV1Html | MediaType::TextHtml => {
+                    let text = response.text_utf8_lossy().await.map_err(|err| {
+                        ErrorKind::from_reqwest(url.clone(), err, self.client.certificate_source())
+                    })?;
+                    SimpleIndexMetadata::from_html(&text, &url)?
+                }
+            };
 
-                let metadata = match media_type {
-                    MediaType::PypiV1Json => {
-                        let bytes = response.bytes().await.map_err(|err| {
-                            ErrorKind::from_reqwest(
-                                url.clone(),
-                                err,
-                                self.client.certificate_source(),
-                            )
-                        })?;
-                        let data: PypiSimpleIndex = serde_json::from_slice(bytes.as_ref())
-                            .map_err(|err| Error::from_json_err(err, url.clone()))?;
-                        SimpleIndexMetadata::from_pypi_index(data)
-                    }
-                    MediaType::PypiV1Html | MediaType::TextHtml => {
-                        let text = response.text_utf8_lossy().await.map_err(|err| {
-                            ErrorKind::from_reqwest(
-                                url.clone(),
-                                err,
-                                self.client.certificate_source(),
-                            )
-                        })?;
-                        SimpleIndexMetadata::from_html(&text, &url)?
-                    }
-                };
-
-                OwnedArchive::from_unarchived(&metadata)
-            }
+            OwnedArchive::from_unarchived(&metadata)
         };
 
         let simple_request = self
-            .uncached_client(url)
+            .uncached_client()
             .get(url.clone())
             .header("Accept-Encoding", "gzip, deflate, zstd")
             .header("Accept", MediaType::pypi())
@@ -1056,15 +1064,11 @@ impl RegistryClient {
             verify_metadata_hashes(&url, &bytes, &file.hashes)?;
             Ok::<Vec<u8>, Error>(bytes.to_vec())
         };
-        let request = self
-            .uncached_client(&url)
-            .get(url.clone())
-            .build()
-            .map_err(|err| {
-                ErrorKind::from_reqwest(url.clone(), err, self.client.certificate_source())
-            })?;
-        Ok(self
-            .cached_client()
+        let client = self.artifact_client(Some(self.indexes.effective_url(index)), &url);
+        let request = client.uncached().get(url.clone()).build().map_err(|err| {
+            ErrorKind::from_reqwest(url.clone(), err, self.client.certificate_source())
+        })?;
+        Ok(client
             .get_serde_with_retry(request, &cache_entry, cache_control, response_callback)
             .await?)
     }
@@ -1198,9 +1202,7 @@ impl RegistryClient {
 
         // If the metadata file is available at its own url (PEP 658), download it from there.
         if let Some(hashes) = &file.dist_info_metadata {
-            let mut url = url;
-            let path = format!("{}.metadata", url.path());
-            url.set_path(&path);
+            let url = sidecar_url(url);
 
             let cache_entry = self.cache.entry(
                 CacheBucket::Wheels,
@@ -1240,15 +1242,11 @@ impl RegistryClient {
                         ))
                     })
             };
-            let req = self
-                .uncached_client(&url)
-                .get(url.clone())
-                .build()
-                .map_err(|err| {
-                    ErrorKind::from_reqwest(url.clone(), err, self.client.certificate_source())
-                })?;
-            Ok(self
-                .cached_client()
+            let client = self.artifact_client(Some(effective_index), &url);
+            let req = client.uncached().get(url.clone()).build().map_err(|err| {
+                ErrorKind::from_reqwest(url.clone(), err, self.client.certificate_source())
+            })?;
+            Ok(client
                 .get_serde_with_retry(req, &cache_entry, cache_control, response_callback)
                 .await?)
         } else {
@@ -1369,10 +1367,11 @@ impl RegistryClient {
             lock_entry.lock().await.map_err(ErrorKind::CacheLock)?
         };
 
+        let client = self.artifact_client(effective_index, url);
         // Attempt to fetch via a range request.
         if effective_index.is_none_or(|index| capabilities.supports_range_requests(index)) {
-            let req = self
-                .uncached_client(url)
+            let req = client
+                .uncached()
                 .head(url.clone())
                 .header(
                     "accept-encoding",
@@ -1404,14 +1403,21 @@ impl RegistryClient {
             // fetch the file from the remote zip.
             let read_metadata_range_request = |response: Response, _: &mut RetryState| {
                 async {
+                    // Start every range GET at the artifact URL. The storage URL returned
+                    // by HEAD may have been signed for that method alone.
+                    let head_redirects = response.redirect_count();
                     let mut reader = AsyncHttpRangeReader::from_head_response(
-                        self.uncached_client(url).clone(),
+                        client.uncached().middleware_client().clone(),
                         response,
                         url.clone().into_unsafe_url(),
                         headers.clone(),
                     )
                     .await
-                    .map_err(|err| ErrorKind::AsyncHttpRangeReader(url.clone(), err))?;
+                    .map_err(|err| ErrorKind::AsyncHttpRangeReader {
+                        url: url.clone(),
+                        head_redirects,
+                        source: err,
+                    })?;
                     // The range reader bounds every request by the length from HEAD.
                     // Check it before prefetching the ZIP directory.
                     if let Some(expected) = download_limit
@@ -1433,8 +1439,7 @@ impl RegistryClient {
                 .instrument(info_span!("read_metadata_range_request", wheel = %filename))
             };
 
-            let result = self
-                .cached_client()
+            let result = client
                 .get_serde_with_retry(
                     req,
                     &cache_entry,
@@ -1447,33 +1452,35 @@ impl RegistryClient {
             match result {
                 Ok(metadata) => return Ok(metadata),
                 Err(err) => {
-                    if err.is_http_range_requests_unsupported(url, effective_index) {
-                        if self.metadata_range_request == MetadataRangeRequest::Require {
-                            return Err(ErrorKind::MetadataRangeRequestsRequired(
-                                url.clone(),
-                                Box::new(err),
-                            )
-                            .into());
-                        }
-
-                        // The range request version failed. Fall back to streaming the file to search
-                        // for the METADATA file.
-                        warn!("Range requests not supported for `{filename}`; streaming wheel");
-
-                        // Mark the index as not supporting range requests.
-                        if let Some(index) = effective_index {
-                            capabilities.set_no_range_requests(index.clone());
-                        }
-                    } else {
+                    let Some(fallback) = err.range_fallback(url, effective_index) else {
                         return Err(err);
+                    };
+                    if self.metadata_range_request == MetadataRangeRequest::Require {
+                        return Err(ErrorKind::MetadataRangeRequestsRequired(
+                            url.clone(),
+                            Box::new(err),
+                        )
+                        .into());
+                    }
+
+                    match fallback {
+                        RangeFallback::Index => {
+                            warn!("Range requests not supported for `{filename}`; streaming wheel");
+                            if let Some(index) = effective_index {
+                                capabilities.set_no_range_requests(index.clone());
+                            }
+                        }
+                        RangeFallback::Wheel => {
+                            debug!("Range requests unavailable for `{filename}`, streaming wheel");
+                        }
                     }
                 }
             }
         }
 
         // Create a request to stream the file.
-        let req = self
-            .uncached_client(url)
+        let req = client
+            .uncached()
             .get(url.clone())
             .header(
                 // `reqwest` defaults to accepting compressed responses.
@@ -1507,7 +1514,7 @@ impl RegistryClient {
             .instrument(info_span!("read_metadata_stream", wheel = %filename))
         };
 
-        self.cached_client()
+        client
             .get_serde_with_retry(req, &cache_entry, cache_control, read_metadata_stream)
             .await
             .map_err(crate::Error::from)
@@ -1975,13 +1982,16 @@ impl SimpleDetailMetadata {
     }
 
     /// Read the [`SimpleDetailMetadata`] from an HTML index.
-    fn from_html(text: &str, package_name: &PackageName, url: &SafeUrl) -> Result<Self, Error> {
+    fn from_html(
+        text: &str,
+        package_name: &PackageName,
+        url: &SafeUrl,
+    ) -> Result<Self, crate::html::Error> {
         let SimpleDetailHTML {
             project_status,
             base,
             files,
-        } = SimpleDetailHTML::parse(text, url)
-            .map_err(|err| Error::from_html_err(err, url.clone()))?;
+        } = SimpleDetailHTML::parse(text, url)?;
 
         Ok(Self::from_pypi_files(
             files,
@@ -2034,6 +2044,20 @@ enum MediaType {
 }
 
 impl MediaType {
+    fn from_response(response: &Response, url: &SafeUrl) -> Result<Self, Error> {
+        let header = response
+            .headers()
+            .get(uv_reqwest::header::CONTENT_TYPE)
+            .ok_or_else(|| ErrorKind::MissingContentType(url.clone()))?;
+        let value = header
+            .to_str()
+            .map_err(|err| ErrorKind::InvalidContentTypeHeader(url.clone(), err))?;
+        let media_type = value.split(';').next().unwrap_or(value);
+        Self::from_str(media_type).ok_or_else(|| {
+            ErrorKind::UnsupportedMediaType(url.clone(), media_type.to_string()).into()
+        })
+    }
+
     /// Parse a media type from a string, returning `None` if the media type is not supported.
     fn from_str(s: &str) -> Option<Self> {
         match s {
@@ -2202,6 +2226,33 @@ mod tests {
         ResponseTemplate::new(200)
             .set_body_raw(body.into(), "application/vnd.pypi.simple.v1+json")
             .insert_header("cache-control", "max-age=3600")
+    }
+
+    #[tokio::test]
+    async fn simple_index_parse_error_reports_only_the_redirect_origin() -> Result<(), Error> {
+        let index = MockServer::start().await;
+        let storage = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(302).insert_header(
+                "Location",
+                format!("{}/private-path?signature=token", storage.uri()),
+            ))
+            .mount(&index)
+            .await;
+        Mock::given(path("/private-path"))
+            .respond_with(simple_response("invalid JSON"))
+            .mount(&storage)
+            .await;
+
+        let client =
+            RegistryClientBuilder::new(BaseClientBuilder::default(), Cache::temp()?).build()?;
+        let error = client
+            .fetch_simple_index(&IndexUrl::from_str(&index.uri())?)
+            .await
+            .expect_err("invalid JSON");
+        let origin = SafeUrl::parse(&storage.uri())?;
+        assert_matches!(error.kind(), crate::ErrorKind::BadJson { url, .. } if url == &origin);
+        Ok(())
     }
 
     #[tokio::test]
@@ -2400,7 +2451,7 @@ mod tests {
         )?;
 
         let response = client
-            .uncached_client(&physical_artifact)
+            .uncached_client()
             .get(physical_artifact)
             .send()
             .await?;
@@ -2426,7 +2477,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_redirect_to_server_with_credentials() -> Result<(), Error> {
+    async fn test_redirect_does_not_forward_credentials_to_another_server() -> Result<(), Error> {
         let username = "user";
         let password = "password";
 
@@ -2447,14 +2498,12 @@ mod tests {
 
         let cache = Cache::temp()?;
         let registry_client = RegistryClientBuilder::new(BaseClientBuilder::default(), cache)
-            .allow_cross_origin_credentials()
             .build()
             .expect("failed to build registry client");
         let client = registry_client.cached_client().uncached();
 
         assert_eq!(
             client
-                .for_host(&redirect_server_url)
                 .get(redirect_server_url.clone())
                 .send()
                 .await?
@@ -2468,14 +2517,9 @@ mod tests {
         let _ = url.set_password(Some(password));
 
         assert_eq!(
-            client
-                .for_host(&redirect_server_url)
-                .get(url)
-                .send()
-                .await?
-                .status(),
-            200,
-            "Requests should succeed if credentials are present"
+            client.get(url).send().await?.status(),
+            401,
+            "Credentials for the redirector must not authenticate the request to the destination"
         );
 
         Ok(())
@@ -2508,7 +2552,6 @@ mod tests {
 
         let cache = Cache::temp()?;
         let registry_client = RegistryClientBuilder::new(BaseClientBuilder::default(), cache)
-            .allow_cross_origin_credentials()
             .build()
             .expect("failed to build registry client");
         let client = registry_client.cached_client().uncached();
@@ -2518,7 +2561,7 @@ mod tests {
         let _ = url.set_password(Some(password));
 
         assert_eq!(
-            client.for_host(&url).get(url).send().await?.status(),
+            client.get(url).send().await?.status(),
             200,
             "Requests should succeed for relative URL"
         );
@@ -2552,7 +2595,6 @@ mod tests {
 
         let cache = Cache::temp()?;
         let registry_client = RegistryClientBuilder::new(BaseClientBuilder::default(), cache)
-            .allow_cross_origin_credentials()
             .build()
             .expect("failed to build registry client");
         let client = registry_client.cached_client().uncached();
@@ -2563,7 +2605,7 @@ mod tests {
         let _ = url.set_password(Some(password));
 
         assert_eq!(
-            client.for_host(&url).get(url).send().await?.status(),
+            client.get(url).send().await?.status(),
             200,
             "Requests should succeed for relative URL"
         );

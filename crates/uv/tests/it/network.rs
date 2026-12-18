@@ -13,6 +13,8 @@ use http::StatusCode;
 use http::header::{
     ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, HeaderValue, IF_RANGE, RANGE,
 };
+#[cfg(feature = "test-python")]
+use http::header::{AUTHORIZATION, LOCATION, WWW_AUTHENTICATE};
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, StreamBody};
 use hyper::body::Frame;
@@ -26,7 +28,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use wiremock::matchers::{any, method};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-#[cfg(feature = "test-pypi")]
+#[cfg(any(feature = "test-pypi", feature = "test-python"))]
 use uv_redacted::SafeUrl;
 use uv_static::EnvVars;
 #[cfg(all(feature = "test-python", feature = "test-universal"))]
@@ -1655,7 +1657,7 @@ enum RangeResponse {
     #[cfg(feature = "test-python")]
     Oversized,
     Unsatisfiable,
-    Forbidden,
+    Unavailable,
 }
 
 #[derive(Default)]
@@ -1755,10 +1757,10 @@ fn wheel_response(
                         .header(CONTENT_RANGE, format!("bytes {start}-{end}/{size}"))
                         .body(delayed_body(bytes.into(), Duration::from_mins(1)));
                 }
-                RangeResponse::Forbidden => {
-                    let problem_json = r#"{"status": 403, "title": "Forbidden", "detail": "This file is blocked by policy."}"#;
+                RangeResponse::Unavailable => {
+                    let problem_json = r#"{"status": 503, "title": "Service unavailable", "detail": "The storage server is offline."}"#;
                     return response
-                        .status(StatusCode::FORBIDDEN)
+                        .status(StatusCode::SERVICE_UNAVAILABLE)
                         .header(CONTENT_TYPE, "application/problem+json")
                         .header(CONTENT_LENGTH, problem_json.len())
                         .body(http_body_util::Full::new(Bytes::from(problem_json)).boxed());
@@ -2098,6 +2100,74 @@ fn direct_url_content_length_mismatch() -> Result<()> {
     Ok(())
 }
 
+/// A resumed GET has to answer its own challenge using the credential
+/// from the listing that advertised the wheel.
+#[cfg(feature = "test-python")]
+#[test]
+fn registry_resume_after_authenticated_listing() {
+    const FILENAME: &str = "build_tag-1.0.0-1-py2.py3-none-any.whl";
+
+    let context = uv_test::test_context!("3.12");
+    let wheel =
+        Bytes::from(context.read_bytes(context.workspace_root.join("test/links").join(FILENAME)));
+    let requests = Arc::new(DownloadRequests::default());
+    let resume_challenges = Arc::new(AtomicUsize::new(0));
+    let (files, _files_guard) = streaming_server({
+        let requests = requests.clone();
+        let resume_challenges = resume_challenges.clone();
+        move |request| {
+            let response = hyper::Response::builder();
+            if request.headers().get(AUTHORIZATION)
+                != Some(&HeaderValue::from_static("Basic OnRva2Vu"))
+            {
+                if request.headers().contains_key(IF_RANGE) {
+                    resume_challenges.fetch_add(1, Ordering::Relaxed);
+                }
+                return response
+                    .status(StatusCode::UNAUTHORIZED)
+                    .header(WWW_AUTHENTICATE, "Basic")
+                    .body(http_body_util::Empty::new().boxed());
+            }
+            if request.uri().path() == "/listing/" {
+                let listing = format!(r#"<a href="/{FILENAME}?build=1">{FILENAME}</a>"#);
+                return response
+                    .header(CONTENT_TYPE, "text/html")
+                    .body(http_body_util::Full::new(Bytes::from(listing)).boxed());
+            }
+            assert_eq!(request.uri().path(), format!("/{FILENAME}"));
+            assert_eq!(request.uri().query(), Some("build=1"));
+            wheel_response(&request, &wheel, RangeResponse::Supported, 1, &requests)
+        }
+    });
+    let mut listing = SafeUrl::parse(&files).unwrap().join("/listing/").unwrap();
+    listing.set_password(Some("token")).unwrap();
+    let (index, _index_guard) = streaming_server(move |_| {
+        hyper::Response::builder()
+            .status(StatusCode::FOUND)
+            .header(LOCATION, listing.as_str())
+            .body(http_body_util::Empty::new().boxed())
+    });
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--index-url").arg(index)
+        .arg("build-tag==1.0.0")
+        .env_remove(EnvVars::UV_EXCLUDE_NEWER)
+        .env(EnvVars::UV_HTTP_TIMEOUT, "1")
+        .env(EnvVars::UV_HTTP_RETRIES, "1")
+        .env(EnvVars::UV_INTERNAL__TEST_NO_HTTP_RETRY_DELAY, "true")
+        .env(EnvVars::RUST_LOG, "warn"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Resolved 1 package in [TIME]
+    WARN Streaming failed for `build-tag==1.0.0`; downloading wheel to disk (I/O operation failed during extraction)
+    Prepared 1 package in [TIME]
+    Installed 1 package in [TIME]
+     + build-tag==1.0.0
+    ");
+    assert_eq!(resume_challenges.load(Ordering::Relaxed), 1);
+    assert_eq!(requests.resumed.load(Ordering::Relaxed), 1);
+}
+
 #[test]
 fn direct_url_range_resume() -> Result<()> {
     assert_wheel_download(RangeResponse::Supported, 1, 3, 1)
@@ -2239,11 +2309,12 @@ fn direct_url_range_size_mismatch() {
     assert_eq!(requests.full.load(Ordering::Relaxed), 3);
 }
 
-/// A failed resumed download shows the RFC 9457 Problem Details from the range response.
+/// Resuming a partial wheel spends the final retry. A 503 on the range request
+/// must surface its Problem Details without sending the range again.
 #[test]
 fn direct_url_range_resume_problem_details() {
     let context = uv_test::test_context!("3.12");
-    let (server, _guard, requests, _) = wheel_server(&context, RangeResponse::Forbidden, 1);
+    let (server, _guard, requests, _) = wheel_server(&context, RangeResponse::Unavailable, 1);
 
     let wheel_url = format!("{server}/build_tag-1.0.0-1-py2.py3-none-any.whl");
     uv_snapshot!(context.filters(), context
@@ -2259,8 +2330,8 @@ fn direct_url_range_resume_problem_details() {
     WARN Streaming failed for `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`; downloading wheel to disk (I/O operation failed during extraction)
     error: Failed to download `build-tag @ http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl`
       cause: Failed to fetch: http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl
-      cause: Server message: Forbidden, This file is blocked by policy.
-      cause: HTTP status client error (403 Forbidden) for url (http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl)
+      cause: Server message: Service unavailable, The storage server is offline.
+      cause: HTTP status server error (503 Service Unavailable) for url (http://[LOCALHOST]/build_tag-1.0.0-1-py2.py3-none-any.whl)
     ");
     assert_eq!(requests.full.load(Ordering::Relaxed), 3);
     assert_eq!(requests.resumed.load(Ordering::Relaxed), 1);

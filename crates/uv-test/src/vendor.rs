@@ -214,7 +214,6 @@ async fn ensure_cached_artifact(artifact: &VendorArtifact, path: &Path) -> Resul
         .parse()
         .with_context(|| format!("invalid vendor artifact URL `{}`", artifact.url))?;
     let response = client
-        .for_host(&url)
         .get(url)
         .send()
         .await

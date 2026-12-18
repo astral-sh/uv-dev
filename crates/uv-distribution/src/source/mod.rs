@@ -24,8 +24,8 @@ use uv_auth::CredentialsCache;
 use uv_cache::{Cache, CacheBucket, CacheCleanup, CacheEntry, CacheShard, Removal, WheelCache};
 use uv_cache_info::CacheInfo;
 use uv_client::{
-    BaseClientBuilder, BoundedDownload, CacheControl, CachedClientError, Connectivity,
-    DataWithCachePolicy, DownloadTooLarge, RegistryClient, RetryState,
+    BaseClientBuilder, BoundedDownload, CacheControl, Connectivity, DataWithCachePolicy,
+    DownloadTooLarge, RetryState,
 };
 use uv_configuration::{BuildKind, BuildOutput, NoSources};
 use uv_distribution_filename::{SourceDistExtension, WheelFilename};
@@ -46,7 +46,7 @@ use uv_redacted::SafeUrl;
 use uv_types::{BuildContext, BuildKey, BuildStack, SourceBuildTrait};
 use uv_workspace::pyproject::ToolUvSources;
 
-use crate::distribution_database::{ManagedClient, RegistryArtifactRequest};
+use crate::distribution_database::{ArtifactCache, ManagedClient, RegistryArtifactRequest};
 use crate::error::Error;
 use crate::hash::{ArtifactHashPolicy, HTTP_DEFAULT_HASH_ALGORITHMS, verify_hashes};
 use crate::metadata::{ArchiveMetadata, GitWorkspaceMember, Metadata};
@@ -947,21 +947,15 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
             .boxed_local()
             .instrument(info_span!("download", source_dist = %source))
         };
-        let req = Self::request(url.clone(), client.unmanaged)?;
-        let revision = client
-            .managed(|client| {
-                client.cached_client().get_serde_with_retry(
-                    req,
-                    &cache_entry,
-                    cache_control.clone(),
-                    download,
-                )
-            })
-            .await
-            .map_err(|err| match err {
-                CachedClientError::Callback { err, .. } => err,
-                CachedClientError::Client(err) => Error::Client(err),
-            })?;
+        let artifact = client.artifact_download(index, url);
+        let revision = artifact
+            .fetch(
+                ArtifactCache::Allow,
+                &cache_entry,
+                cache_control.clone(),
+                download,
+            )
+            .await?;
 
         let expected_size = match source {
             BuildableSource::Dist(SourceDist::Registry(dist)) if dist.size_is_authoritative => {
@@ -988,22 +982,8 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
             hashes.verify_required(source, revision.hashes())?;
             Ok(revision)
         } else {
-            client
-                .managed(async |client| {
-                    client
-                        .cached_client()
-                        .skip_cache_with_retry(
-                            Self::request(url.clone(), client)?,
-                            &cache_entry,
-                            cache_control,
-                            download,
-                        )
-                        .await
-                        .map_err(|err| match err {
-                            CachedClientError::Callback { err, .. } => err,
-                            CachedClientError::Client(err) => Error::Client(err),
-                        })
-                })
+            artifact
+                .fetch(ArtifactCache::Bypass, &cache_entry, cache_control, download)
                 .await
         }
     }
@@ -2020,13 +2000,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
             match self
                 .build_context
                 .git()
-                .github_fast_path(
-                    resource.git,
-                    client
-                        .unmanaged
-                        .uncached_client(resource.git.url())
-                        .raw_client(),
-                )
+                .github_fast_path(resource.git, client.unmanaged.client_without_redirects())
                 .await
             {
                 Ok(Some(precise)) => {
@@ -2324,10 +2298,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         if let Some(precise) = self
             .build_context
             .git()
-            .github_fast_path(
-                git,
-                client.unmanaged.uncached_client(git.url()).raw_client(),
-            )
+            .github_fast_path(git, client.unmanaged.client_without_redirects())
             .await?
         {
             debug!("Resolved to precise commit via GitHub fast path: {source}");
@@ -2388,11 +2359,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
 
         let content = client
             .managed(async |client| {
-                let response = client
-                    .uncached_client(git.url())
-                    .get(url.clone())
-                    .send()
-                    .await?;
+                let response = client.uncached_client().get(url.clone()).send().await?;
 
                 // If the `pyproject.toml` does not exist, the GitHub API will return a 404.
                 if response.status() == StatusCode::NOT_FOUND {
@@ -2536,21 +2503,8 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
             .instrument(info_span!("download", source_dist = %source))
         };
         client
-            .managed(async |client| {
-                client
-                    .cached_client()
-                    .skip_cache_with_retry(
-                        Self::request(url.clone(), client)?,
-                        &cache_entry,
-                        cache_control.clone(),
-                        download,
-                    )
-                    .await
-                    .map_err(|err| match err {
-                        CachedClientError::Callback { err, .. } => err,
-                        CachedClientError::Client(err) => Error::Client(err),
-                    })
-            })
+            .artifact_download(index, url)
+            .fetch(ArtifactCache::Bypass, &cache_entry, cache_control, download)
             .await
     }
 
@@ -2990,24 +2944,6 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         validate_metadata(source, &metadata)?;
 
         Ok(Some(metadata))
-    }
-
-    /// Returns a GET [`uv_reqwest::Request`] for the given URL.
-    fn request(
-        url: SafeUrl,
-        client: &RegistryClient,
-    ) -> Result<uv_reqwest::Request, uv_reqwest::Error> {
-        client
-            .uncached_client(&url)
-            .get(url)
-            .header(
-                // `reqwest` defaults to accepting compressed responses.
-                // Specify identity encoding to get consistent .whl downloading
-                // behavior from servers. ref: https://github.com/pypa/pip/pull/1688
-                "accept-encoding",
-                uv_reqwest::header::HeaderValue::from_static("identity"),
-            )
-            .build()
     }
 }
 

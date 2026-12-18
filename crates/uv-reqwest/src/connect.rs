@@ -322,7 +322,7 @@ where {
     #[cfg(feature = "__rustls")]
     pub(crate) fn new_rustls_tls(
         mut http: HttpConnector,
-        tls: rustls::ClientConfig,
+        tls: RustlsConfigs,
         proxies: Arc<Vec<ProxyMatcher>>,
         user_agent: Option<HeaderValue>,
         #[cfg(any(
@@ -359,21 +359,8 @@ where {
         http.set_nodelay(nodelay);
         http.enforce_http(false);
 
-        let (tls, tls_proxy) = if proxies.is_empty() {
-            let tls = Arc::new(tls);
-            (tls.clone(), tls)
-        } else {
-            let mut tls_proxy = tls.clone();
-            tls_proxy.alpn_protocols.clear();
-            (Arc::new(tls), Arc::new(tls_proxy))
-        };
-
         ConnectorBuilder {
-            inner: Inner::RustlsTls {
-                http,
-                tls,
-                tls_proxy,
-            },
+            inner: Inner::RustlsTls { http, tls },
             proxies,
             verbose: verbose::OFF,
             nodelay,
@@ -484,6 +471,50 @@ pub(crate) struct ConnectorService {
     windows_named_pipe: Option<Arc<std::ffi::OsStr>>,
 }
 
+#[cfg(feature = "__rustls")]
+#[derive(Clone)]
+pub(crate) struct RustlsConfigs {
+    pub(crate) origin: Arc<rustls::ClientConfig>,
+    forward_proxy: Arc<rustls::ClientConfig>,
+    tunnel_proxy: Arc<rustls::ClientConfig>,
+}
+
+#[cfg(feature = "__rustls")]
+impl RustlsConfigs {
+    pub(crate) fn new(
+        config: rustls::ClientConfig,
+        has_proxies: bool,
+        allow_invalid_origin_certs: bool,
+    ) -> Self {
+        let forward_proxy = Arc::new(config);
+        let tunnel_proxy = if has_proxies {
+            // CONNECT is sent as HTTP/1.1 regardless of the origin's protocol.
+            let mut tunnel = forward_proxy.as_ref().clone();
+            tunnel.alpn_protocols.clear();
+            Arc::new(tunnel)
+        } else {
+            forward_proxy.clone()
+        };
+        let origin = if allow_invalid_origin_certs {
+            let mut origin = forward_proxy.as_ref().clone();
+            origin
+                .dangerous()
+                .set_certificate_verifier(Arc::new(crate::tls::NoVerifier));
+            // A session established without verification must never enter
+            // the proxy's session cache, even for the same server name.
+            origin.resumption = rustls::client::Resumption::disabled();
+            Arc::new(origin)
+        } else {
+            forward_proxy.clone()
+        };
+        Self {
+            origin,
+            forward_proxy,
+            tunnel_proxy,
+        }
+    }
+}
+
 #[derive(Clone)]
 enum Inner {
     #[cfg(not(feature = "__tls"))]
@@ -493,8 +524,7 @@ enum Inner {
     #[cfg(feature = "__rustls")]
     RustlsTls {
         http: HttpConnector,
-        tls: Arc<rustls::ClientConfig>,
-        tls_proxy: Arc<rustls::ClientConfig>,
+        tls: RustlsConfigs,
     },
 }
 
@@ -542,12 +572,12 @@ impl ConnectorService {
                 }
             }
             #[cfg(feature = "__rustls")]
-            Inner::RustlsTls { http, tls, .. } => {
+            Inner::RustlsTls { http, tls } => {
                 if dst.scheme() == Some(&Scheme::HTTPS) {
                     use std::convert::TryFrom;
                     use tokio_rustls::TlsConnector as RustlsConnector;
 
-                    let tls = tls.clone();
+                    let tls = tls.origin.clone();
                     let host = dst.host().ok_or("no host in url")?.to_string();
                     let conn = socks::connect(proxy, dst, dns, &self.resolver, http).await?;
                     let conn = TokioIo::new(conn);
@@ -640,7 +670,7 @@ impl ConnectorService {
                 }
             }
             #[cfg(feature = "__rustls")]
-            Inner::RustlsTls { http, tls, .. } => {
+            Inner::RustlsTls { http, tls } => {
                 let mut http = http;
 
                 // Disable Nagle's algorithm for TLS handshake
@@ -650,6 +680,11 @@ impl ConnectorService {
                     http.set_nodelay(true);
                 }
 
+                let tls = if is_proxy {
+                    tls.forward_proxy
+                } else {
+                    tls.origin
+                };
                 let mut http = hyper_rustls::HttpsConnector::from((http, tls));
                 let io = http.call(dst).await?;
 
@@ -739,7 +774,7 @@ impl ConnectorService {
             }
             #[cfg(feature = "__rustls")]
             Inner::RustlsTls { tls, .. } => {
-                let mut http = hyper_rustls::HttpsConnector::from((svc, tls));
+                let mut http = hyper_rustls::HttpsConnector::from((svc, tls.origin));
                 let io = http.call(dst).await?;
 
                 if let hyper_rustls::MaybeHttpsStream::Https(stream) = io {
@@ -817,11 +852,7 @@ impl ConnectorService {
                 }
             }
             #[cfg(feature = "__rustls")]
-            Inner::RustlsTls {
-                http,
-                tls,
-                tls_proxy,
-            } => {
+            Inner::RustlsTls { http, tls } => {
                 if dst.scheme() == Some(&Scheme::HTTPS) {
                     use rustls_pki_types::ServerName;
                     use std::convert::TryFrom;
@@ -829,7 +860,8 @@ impl ConnectorService {
 
                     transport_log!(trace, "tunneling HTTPS over proxy");
                     let http = http.clone();
-                    let inner = hyper_rustls::HttpsConnector::from((http, tls_proxy.clone()));
+                    let inner =
+                        hyper_rustls::HttpsConnector::from((http, tls.tunnel_proxy.clone()));
                     // TODO: we could cache constructing this
                     let mut tunnel =
                         hyper_util::client::legacy::connect::proxy::Tunnel::new(proxy_dst, inner);
@@ -850,7 +882,7 @@ impl ConnectorService {
                     let host = dst.host().ok_or("no host in url")?.to_string();
                     let server_name = ServerName::try_from(host.as_str().to_owned())
                         .map_err(|_| "Invalid Server Name")?;
-                    let io = RustlsConnector::from(tls.clone())
+                    let io = RustlsConnector::from(tls.origin.clone())
                         .connect(server_name, TokioIo::new(tunneled))
                         .await?;
 

@@ -11,9 +11,7 @@ use owo_colors::OwoColorize;
 use tracing::{debug, info, trace};
 use uv_auth::{Credentials, CredentialsPrompt, CredentialsPromptError};
 use uv_cache::Cache;
-use uv_client::{
-    AuthIntegration, BaseClient, BaseClientBuilder, RedirectPolicy, RegistryClientBuilder,
-};
+use uv_client::{AuthIntegration, BaseClient, BaseClientBuilder, RegistryClientBuilder};
 use uv_command_support::{ExitStatus, Printer, UvError};
 use uv_configuration::{Attestations, KeyringProviderType, TrustedPublishing};
 use uv_distribution_types::{IndexLocations, IndexUrl};
@@ -128,7 +126,7 @@ pub async fn publish(
         .credentials_prompt(credentials_prompt.clone())
         // Disable automatic redirect, as the streaming publish request is not cloneable.
         // Rely on custom redirect logic instead.
-        .redirect(RedirectPolicy::NoRedirect)
+        .no_redirect()
         .read_timeout(environment.http_read_timeout_upload)
         .connect_timeout(environment.http_connect_timeout)
         .client_name("upload")

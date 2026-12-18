@@ -4,14 +4,13 @@ use std::future::Future;
 use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{ready, Context, Poll};
+use std::task::{Context, Poll};
 use std::time::Duration;
 use std::{collections::HashMap, convert::TryInto, net::SocketAddr};
 use std::{fmt, str};
 
 use super::request::{Request, RequestBuilder};
 use super::response::Response;
-use super::Body;
 #[cfg(feature = "http3")]
 use crate::async_impl::h3_client::connect::{H3ClientConfig, H3Connector};
 #[cfg(feature = "http3")]
@@ -32,10 +31,9 @@ use crate::cookie::service::CookieService;
 #[cfg(feature = "hickory-dns")]
 use crate::dns::hickory::HickoryDnsResolver;
 use crate::dns::{gai::GaiResolver, DnsResolverWithOverrides, DynResolver, Resolve};
-use crate::error::{self, BoxError};
-use crate::into_url::try_uri;
+use crate::error::BoxError;
 use crate::proxy::Matcher as ProxyMatcher;
-use crate::redirect::{self, TowerRedirectPolicy};
+use crate::redirect;
 #[cfg(feature = "__rustls")]
 use crate::tls::CertificateRevocationList;
 #[cfg(feature = "__tls")]
@@ -44,20 +42,18 @@ use crate::tls::{self, TlsBackend};
 use crate::Certificate;
 #[cfg(any(feature = "__native-tls", feature = "__rustls"))]
 use crate::Identity;
-use crate::{IntoUrl, Method, Proxy, Url};
+use crate::{IntoUrl, Method, Proxy};
 
-use http::header::{Entry, HeaderMap, HeaderValue, ACCEPT, PROXY_AUTHORIZATION, USER_AGENT};
+use http::header::{HeaderMap, HeaderValue, ACCEPT, PROXY_AUTHORIZATION, USER_AGENT};
 use http::uri::Scheme;
 use http::Uri;
 use hyper_util::client::legacy::connect::HttpConnector;
 #[cfg(feature = "__native-tls")]
 use native_tls_crate::TlsConnector;
-use pin_project_lite::pin_project;
 #[cfg(feature = "http3")]
 use quinn::TransportConfig;
 #[cfg(feature = "http3")]
 use quinn::VarInt;
-use tokio::time::Sleep;
 use tower::util::BoxCloneSyncServiceLayer;
 use tower::{Layer, Service};
 #[cfg(any(
@@ -67,7 +63,12 @@ use tower::{Layer, Service};
     feature = "deflate"
 ))]
 use tower_http::decompression::Decompression;
-use tower_http::follow_redirect::FollowRedirect;
+
+mod execution;
+mod timeout;
+mod transport;
+pub use execution::{Execution, HopSender};
+pub use transport::Pending;
 
 /// An asynchronous `Client` to make Requests with.
 ///
@@ -165,6 +166,8 @@ struct Config {
     hostname_verification: bool,
     #[cfg(feature = "__tls")]
     certs_verification: bool,
+    #[cfg(feature = "__rustls")]
+    allow_invalid_origin_certs: bool,
     #[cfg(feature = "__tls")]
     tls_sni: bool,
     #[cfg(feature = "__rustls")]
@@ -293,6 +296,8 @@ impl ClientBuilder {
                 hostname_verification: true,
                 #[cfg(feature = "__tls")]
                 certs_verification: true,
+                #[cfg(feature = "__rustls")]
+                allow_invalid_origin_certs: false,
                 #[cfg(feature = "__tls")]
                 tls_sni: true,
                 #[cfg(feature = "__rustls")]
@@ -413,6 +418,18 @@ impl ClientBuilder {
             return Err(err);
         }
 
+        #[cfg(all(feature = "__rustls", feature = "__native-tls"))]
+        if config.allow_invalid_origin_certs
+            && matches!(
+                config.tls,
+                TlsBackend::NativeTls | TlsBackend::BuiltNativeTls(_)
+            )
+        {
+            return Err(crate::error::builder(
+                "origin certificate exceptions require the rustls backend",
+            ));
+        }
+
         let mut proxies = config.proxies;
         if config.auto_sys_proxy {
             proxies.push(ProxyMatcher::system());
@@ -470,7 +487,7 @@ impl ClientBuilder {
 
                     if let Some(max_idle_timeout) = quic_max_idle_timeout {
                         transport_config.max_idle_timeout(Some(
-                            max_idle_timeout.try_into().map_err(error::builder)?,
+                            max_idle_timeout.try_into().map_err(crate::error::builder)?,
                         ));
                     }
 
@@ -513,7 +530,7 @@ impl ClientBuilder {
                         Ok(connector) => Ok(Some(connector)),
                         Err(err) => {
                             if let HttpVersionPref::Http3 = http_version_pref {
-                                Err(error::builder(err))
+                                Err(crate::error::builder(err))
                             } else {
                                 Ok(None)
                             }
@@ -641,10 +658,14 @@ impl ClientBuilder {
                 ),
                 #[cfg(feature = "__rustls")]
                 TlsBackend::BuiltRustls(conn) => {
-                    let conn = *conn;
+                    let conn = crate::connect::RustlsConfigs::new(
+                        *conn,
+                        !proxies.is_empty(),
+                        config.allow_invalid_origin_certs,
+                    );
                     #[cfg(feature = "http3")]
                     {
-                        let mut h3_tls = conn.clone();
+                        let mut h3_tls = conn.origin.as_ref().clone();
                         h3_tls.alpn_protocols = vec!["h3".into()];
 
                         h3_connector = build_h3_connector(
@@ -717,8 +738,7 @@ impl ClientBuilder {
 
                     // Allow user to have installed a runtime default.
                     // If not, we ship with _our_ recommended default.
-                    let provider = rustls::crypto::CryptoProvider::get_default()
-                        .cloned()
+                    let provider = rustls::crypto::CryptoProvider::get_default().cloned()
                         .unwrap_or_else(default_rustls_crypto_provider);
 
                     // Build TLS config
@@ -842,9 +862,14 @@ impl ClientBuilder {
                         }
                     }
 
+                    let tls = crate::connect::RustlsConfigs::new(
+                        tls,
+                        !proxies.is_empty(),
+                        config.allow_invalid_origin_certs,
+                    );
                     #[cfg(feature = "http3")]
                     {
-                        let mut h3_tls = tls.clone();
+                        let mut h3_tls = tls.origin.as_ref().clone();
                         h3_tls.enable_early_data = config.tls_enable_early_data;
 
                         // h3 ALPN is required over QUIC for HTTP/3
@@ -1005,31 +1030,17 @@ impl ClientBuilder {
         let proxies_maybe_http_custom_headers =
             proxies.iter().any(|p| p.maybe_has_http_custom_headers());
 
-        let redirect_policy_desc = if config.redirect_policy.is_default() {
-            None
-        } else {
-            Some(format!("{:?}", config.redirect_policy))
-        };
-
         let hyper_client = builder.build(connector_builder.build(config.connector_layers));
         let hyper_service = HyperService {
             hyper: hyper_client,
         };
 
-        let redirect_policy = {
-            let mut p = TowerRedirectPolicy::new(config.redirect_policy);
-            p.with_referer(config.referer)
-                .with_https_only(config.https_only);
-            p
-        };
-
         let retry_policy = config.retry_policy.into_policy();
 
-        let svc = tower::retry::Retry::new(retry_policy.clone(), hyper_service);
+        let hyper = tower::retry::Retry::new(retry_policy.clone(), hyper_service);
 
         #[cfg(feature = "cookies")]
-        let svc = CookieService::new(svc, config.cookie_store.clone());
-        let hyper = FollowRedirect::with_policy(svc, redirect_policy.clone());
+        let hyper = CookieService::new(hyper, config.cookie_store.clone());
         #[cfg(any(
             feature = "gzip",
             feature = "brotli",
@@ -1066,7 +1077,6 @@ impl ClientBuilder {
                         let svc = tower::retry::Retry::new(retry_policy, h3_service);
                         #[cfg(feature = "cookies")]
                         let svc = CookieService::new(svc, config.cookie_store);
-                        let svc = FollowRedirect::with_policy(svc, redirect_policy);
                         #[cfg(any(
                             feature = "gzip",
                             feature = "brotli",
@@ -1101,7 +1111,7 @@ impl ClientBuilder {
                 proxies_maybe_http_auth,
                 proxies_maybe_http_custom_headers,
                 https_only: config.https_only,
-                redirect_policy_desc,
+                redirect_policy: Arc::new(config.redirect_policy),
             }),
         })
     }
@@ -2036,6 +2046,33 @@ impl ClientBuilder {
         self.tls_danger_accept_invalid_certs(accept_invalid_certs)
     }
 
+    /// Allow invalid destination certificates while keeping the configured
+    /// certificate verifier for HTTPS proxies. Defaults to `false`.
+    ///
+    /// # Warning
+    ///
+    /// With this option enabled, an attacker can impersonate any destination
+    /// this client contacts. Applications with exceptions for specific hosts
+    /// should use [`Execution::send_with`] to select this client only for
+    /// those destinations.
+    ///
+    /// When reqwest builds the TLS configuration, the proxy still uses the
+    /// configured trust roots and hostname checks. The global
+    /// [`Self::tls_danger_accept_invalid_certs`] option disables certificate
+    /// verification for both proxies and destinations.
+    ///
+    /// If you supply a preconfigured rustls backend, the proxy uses the
+    /// verifier from that backend.
+    ///
+    /// Enabling this option disables TLS session resumption for destinations.
+    /// [`Self::build`] returns an error if the selected backend is native TLS.
+    #[cfg(feature = "__rustls")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "rustls")))]
+    pub fn tls_danger_accept_invalid_origin_certs(mut self, accept: bool) -> ClientBuilder {
+        self.config.allow_invalid_origin_certs = accept;
+        self
+    }
+
     /// Controls the use of TLS server name indication.
     ///
     /// Defaults to `true`.
@@ -2614,86 +2651,6 @@ impl Client {
         self.execute_request(request)
     }
 
-    pub(super) fn execute_request(&self, req: Request) -> Pending {
-        let (method, url, mut headers, body, version, extensions) = req.pieces();
-        if url.scheme() != "http" && url.scheme() != "https" {
-            return Pending::new_err(error::url_bad_scheme(url));
-        }
-
-        // check if we're in https_only mode and check the scheme of the current URL
-        if self.inner.https_only && url.scheme() != "https" {
-            return Pending::new_err(error::url_bad_scheme(url));
-        }
-
-        // insert default headers in the request headers
-        // without overwriting already appended headers.
-        for (key, value) in &self.inner.headers {
-            if let Entry::Vacant(entry) = headers.entry(key) {
-                entry.insert(value.clone());
-            }
-        }
-
-        let uri = match try_uri(&url) {
-            Ok(uri) => uri,
-            _ => return Pending::new_err(error::url_invalid_uri(url)),
-        };
-
-        let body = body.unwrap_or_else(Body::empty);
-
-        self.proxy_auth(&uri, &mut headers);
-        self.proxy_custom_headers(&uri, &mut headers);
-
-        let builder = hyper::Request::builder()
-            .method(method.clone())
-            .uri(uri)
-            .version(version);
-
-        let in_flight = match version {
-            #[cfg(feature = "http3")]
-            http::Version::HTTP_3 if self.inner.h3_client.is_some() => {
-                let mut req = builder.body(body).expect("valid request parts");
-                *req.headers_mut() = headers.clone();
-                let mut h3 = self.inner.h3_client.as_ref().unwrap().clone();
-                ResponseFuture::H3(h3.call(req))
-            }
-            _ => {
-                let mut req = builder.body(body).expect("valid request parts");
-                *req.headers_mut() = headers.clone();
-                let mut hyper = self.inner.hyper.clone();
-                ResponseFuture::Default(hyper.call(req))
-            }
-        };
-
-        let total_timeout = self
-            .inner
-            .total_timeout
-            .fetch(&extensions)
-            .copied()
-            .map(tokio::time::sleep)
-            .map(Box::pin);
-
-        let read_timeout_fut = self
-            .inner
-            .read_timeout
-            .map(tokio::time::sleep)
-            .map(Box::pin);
-
-        Pending {
-            inner: PendingInner::Request(Box::pin(PendingRequest {
-                method,
-                url,
-                headers,
-
-                client: self.inner.clone(),
-
-                in_flight,
-                total_timeout,
-                read_timeout_fut,
-                read_timeout: self.inner.read_timeout,
-            })),
-        }
-    }
-
     fn proxy_auth(&self, dst: &Uri, headers: &mut HeaderMap) {
         if !self.inner.proxies_maybe_http_auth {
             return;
@@ -2901,6 +2858,9 @@ impl Config {
 
         #[cfg(feature = "__rustls")]
         {
+            if self.allow_invalid_origin_certs {
+                f.field("tls_danger_accept_invalid_origin_certs", &true);
+            }
             f.field("tls_sslkeylogfile", &self.tls_sslkeylogfile);
         }
 
@@ -2949,13 +2909,8 @@ type MaybeDecompression<T> = T;
 ))]
 type MaybeDecompression<T> = Decompression<T>;
 
-type LayeredService<T> = MaybeDecompression<
-    FollowRedirect<
-        MaybeCookieService<tower::retry::Retry<crate::retry::Policy, T>>,
-        TowerRedirectPolicy,
-    >,
->;
-type LayeredFuture<T> = <LayeredService<T> as Service<http::Request<Body>>>::Future;
+type LayeredService<T> =
+    MaybeDecompression<MaybeCookieService<tower::retry::Retry<crate::retry::Policy, T>>>;
 
 struct ClientRef {
     accepts: Accepts,
@@ -2972,7 +2927,7 @@ struct ClientRef {
     proxies_maybe_http_auth: bool,
     proxies_maybe_http_custom_headers: bool,
     https_only: bool,
-    redirect_policy_desc: Option<String>,
+    redirect_policy: Arc<redirect::Policy>,
 }
 
 impl ClientRef {
@@ -2993,8 +2948,8 @@ impl ClientRef {
             f.field("proxies", &self.proxies);
         }
 
-        if let Some(s) = &self.redirect_policy_desc {
-            f.field("redirect_policy", s);
+        if !self.redirect_policy.is_default() {
+            f.field("redirect_policy", &self.redirect_policy);
         }
 
         if self.referer {
@@ -3007,154 +2962,6 @@ impl ClientRef {
 
         if let Some(ref d) = self.read_timeout {
             f.field("read_timeout", d);
-        }
-    }
-}
-
-pin_project! {
-    pub struct Pending {
-        #[pin]
-        inner: PendingInner,
-    }
-}
-
-enum PendingInner {
-    Request(Pin<Box<PendingRequest>>),
-    Error(Option<crate::Error>),
-}
-
-pin_project! {
-    struct PendingRequest {
-        method: Method,
-        url: Url,
-        headers: HeaderMap,
-
-        client: Arc<ClientRef>,
-
-        #[pin]
-        in_flight: ResponseFuture,
-        #[pin]
-        total_timeout: Option<Pin<Box<Sleep>>>,
-        #[pin]
-        read_timeout_fut: Option<Pin<Box<Sleep>>>,
-        read_timeout: Option<Duration>,
-    }
-}
-
-// The size difference depends on the enabled middleware. PendingRequest is
-// already boxed, so boxing the default variant would allocate twice per request.
-#[allow(clippy::large_enum_variant)]
-enum ResponseFuture {
-    Default(LayeredFuture<HyperService>),
-    #[cfg(feature = "http3")]
-    H3(LayeredFuture<H3Client>),
-}
-
-impl PendingRequest {
-    fn in_flight(self: Pin<&mut Self>) -> Pin<&mut ResponseFuture> {
-        self.project().in_flight
-    }
-
-    fn total_timeout(self: Pin<&mut Self>) -> Pin<&mut Option<Pin<Box<Sleep>>>> {
-        self.project().total_timeout
-    }
-
-    fn read_timeout(self: Pin<&mut Self>) -> Pin<&mut Option<Pin<Box<Sleep>>>> {
-        self.project().read_timeout_fut
-    }
-}
-
-impl Pending {
-    pub(super) fn new_err(err: crate::Error) -> Pending {
-        Pending {
-            inner: PendingInner::Error(Some(err)),
-        }
-    }
-
-    fn inner(self: Pin<&mut Self>) -> Pin<&mut PendingInner> {
-        self.project().inner
-    }
-}
-
-impl Future for Pending {
-    type Output = Result<Response, crate::Error>;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let inner = self.inner();
-        match inner.get_mut() {
-            PendingInner::Request(ref mut req) => Pin::new(req).poll(cx),
-            PendingInner::Error(ref mut err) => Poll::Ready(Err(err
-                .take()
-                .expect("Pending error polled more than once"))),
-        }
-    }
-}
-
-impl Future for PendingRequest {
-    type Output = Result<Response, crate::Error>;
-
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        if let Some(delay) = self.as_mut().total_timeout().as_mut().as_pin_mut() {
-            if let Poll::Ready(()) = delay.poll(cx) {
-                return Poll::Ready(Err(
-                    crate::error::request(crate::error::TimedOut).with_url(self.url.clone())
-                ));
-            }
-        }
-
-        if let Some(delay) = self.as_mut().read_timeout().as_mut().as_pin_mut() {
-            if let Poll::Ready(()) = delay.poll(cx) {
-                return Poll::Ready(Err(
-                    crate::error::request(crate::error::TimedOut).with_url(self.url.clone())
-                ));
-            }
-        }
-
-        let res = match self.as_mut().in_flight().get_mut() {
-            ResponseFuture::Default(r) => match ready!(Pin::new(r).poll(cx)) {
-                Err(e) => {
-                    return Poll::Ready(Err(e.if_no_url(|| self.url.clone())));
-                }
-                Ok(res) => res.map(super::body::boxed),
-            },
-            #[cfg(feature = "http3")]
-            ResponseFuture::H3(r) => match ready!(Pin::new(r).poll(cx)) {
-                Err(e) => {
-                    return Poll::Ready(Err(crate::error::request(e).with_url(self.url.clone())));
-                }
-                Ok(res) => res.map(super::body::boxed),
-            },
-        };
-
-        if let Some(url) = &res
-            .extensions()
-            .get::<tower_http::follow_redirect::RequestUri>()
-        {
-            self.url = match Url::parse(&url.0.to_string()) {
-                Ok(url) => url,
-                Err(e) => return Poll::Ready(Err(crate::error::decode(e))),
-            }
-        };
-
-        let res = Response::new(
-            res,
-            self.url.clone(),
-            self.total_timeout.take(),
-            self.read_timeout,
-        );
-        Poll::Ready(Ok(res))
-    }
-}
-
-impl fmt::Debug for Pending {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self.inner {
-            PendingInner::Request(ref req) => f
-                .debug_struct("Pending")
-                .field("method", &req.method)
-                .field("url", &req.url)
-                .finish(),
-            PendingInner::Error(ref err) => f.debug_struct("Pending").field("error", err).finish(),
         }
     }
 }

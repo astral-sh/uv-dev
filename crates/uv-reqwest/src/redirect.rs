@@ -3,18 +3,52 @@
 //! By default, a `Client` will automatically handle HTTP redirects, having a
 //! maximum redirect chain of 10 hops. To customize this behavior, a
 //! `redirect::Policy` can be used with a `ClientBuilder`.
+//!
+//! Ordinary redirects resolve `Location` as an RFC 3986 URI reference.
+//! If the resolved target cannot be represented by [`Url`] without changing
+//! the host, path, or query, the caller receives the 3xx response. This
+//! includes noncanonical IPv4 aliases and signed queries that would be
+//! re-encoded. [`Policy::registry`] uses uv's URL resolution rules.
+//!
+//! On an origin change (scheme, host, or port), reqwest removes authentication,
+//! explicit cookies, `Host`, fields with sensitive header values, and user
+//! extensions. The destination's transport applies its own proxy and cookie
+//! settings. An HTTPS to HTTP redirect also removes any `Referer`.
+//!
+//! Userinfo in a redirect target is removed before dispatch. Only
+//! [`Policy::registry`] uses it to authenticate to the destination.
 
-use std::fmt;
-use std::{error::Error as StdError, sync::Arc};
+use std::{error::Error as StdError, fmt};
 
-use crate::header::{AUTHORIZATION, COOKIE, PROXY_AUTHORIZATION, REFERER, WWW_AUTHENTICATE};
-use http::{HeaderMap, HeaderValue};
-use hyper::StatusCode;
+use crate::{StatusCode, Url};
 
-use crate::{async_impl, Url};
-use tower_http::follow_redirect::policy::{
-    Action as TowerAction, Attempt as TowerAttempt, Policy as TowerPolicy,
-};
+mod chain;
+mod location;
+mod retarget;
+
+pub(crate) use chain::{Chain, Transition};
+pub(crate) use location::redact_url;
+
+const REGISTRY_MAX_REDIRECTS: usize = 10;
+
+/// A redirect accepted by policy, before credentials are attached to the next request.
+#[derive(Clone, Copy)]
+#[non_exhaustive]
+pub struct Redirect<'a> {
+    /// Base URL used to resolve the redirect, without userinfo.
+    pub from: &'a Url,
+    /// Resolved redirect target. May contain server-supplied credentials.
+    pub to: &'a Url,
+}
+
+impl fmt::Debug for Redirect<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Redirect")
+            .field("from", &self.from.origin())
+            .field("to", &self.to.origin())
+            .finish_non_exhaustive()
+    }
+}
 
 /// A type that controls the policy on how to handle the following of redirects.
 ///
@@ -58,6 +92,44 @@ impl Policy {
     pub fn none() -> Self {
         Self {
             inner: PolicyKind::None,
+        }
+    }
+
+    /// Follow redirects with the semantics used by uv package registries.
+    ///
+    /// Except for 303, redirects keep the method and replay the body, even
+    /// across origins. A 303 discards the body and uses GET (or keeps HEAD).
+    /// If a redirect requires a body that cannot be replayed, the caller
+    /// receives the redirect response.
+    ///
+    /// Returns the last response after following ten redirects. Before that
+    /// limit, a missing or invalid `Location` is an error. The original URL
+    /// fragment (such as an artifact hash) is available to the sender on
+    /// each redirected request. The effective URL in the final [`Response`](crate::Response)
+    /// excludes the fragment, as on the wire.
+    ///
+    /// After the usual cross-origin header stripping, userinfo in
+    /// `Location` supplies Basic credentials for the destination, including
+    /// a password with an empty username. Senders can check
+    /// [`Request::redirect_count`](crate::Request::redirect_count)
+    /// before sharing credentials with subsequent requests. To
+    /// require encryption, enable [`ClientBuilder::https_only`](crate::ClientBuilder::https_only).
+    /// Registry redirects only update a caller-supplied `Referer` within
+    /// the same origin, since previous URLs may contain signed queries.
+    ///
+    /// Install this policy directly on a client or operation. Delegating
+    /// to its [`redirect`](Self::redirect) method from a custom policy
+    /// applies only its decision about whether to follow a given hop.
+    pub fn registry() -> Self {
+        Self {
+            inner: PolicyKind::Registry,
+        }
+    }
+
+    fn profile(&self) -> Profile {
+        match self.inner {
+            PolicyKind::Registry => Profile::Registry,
+            PolicyKind::Custom(_) | PolicyKind::Limit(_) | PolicyKind::None => Profile::Standard,
         }
     }
 
@@ -139,11 +211,14 @@ impl Policy {
                     attempt.follow()
                 }
             }
-            PolicyKind::None => attempt.stop(),
+            PolicyKind::Registry if attempt.previous.len() <= REGISTRY_MAX_REDIRECTS => {
+                attempt.follow()
+            }
+            PolicyKind::None | PolicyKind::Registry => attempt.stop(),
         }
     }
 
-    pub(crate) fn check(&self, status: StatusCode, next: &Url, previous: &[Url]) -> ActionKind {
+    fn check(&self, status: StatusCode, next: &Url, previous: &[Url]) -> ActionKind {
         self.redirect(Attempt {
             status,
             next,
@@ -208,6 +283,7 @@ impl<'a> Attempt<'a> {
 enum PolicyKind {
     Custom(Box<dyn Fn(Attempt) -> Action + Send + Sync + 'static>),
     Limit(usize),
+    Registry,
     None,
 }
 
@@ -223,32 +299,16 @@ impl fmt::Debug for PolicyKind {
             PolicyKind::Custom(..) => f.pad("Custom"),
             PolicyKind::Limit(max) => f.debug_tuple("Limit").field(&max).finish(),
             PolicyKind::None => f.pad("None"),
+            PolicyKind::Registry => f.pad("Registry"),
         }
     }
 }
 
-// pub(crate)
-
 #[derive(Debug)]
-pub(crate) enum ActionKind {
+enum ActionKind {
     Follow,
     Stop,
     Error(Box<dyn StdError + Send + Sync>),
-}
-
-pub(crate) fn remove_sensitive_headers(headers: &mut HeaderMap, next: &Url, previous: &[Url]) {
-    if let Some(previous) = previous.last() {
-        let cross_host = next.host_str() != previous.host_str()
-            || next.port_or_known_default() != previous.port_or_known_default()
-            || next.scheme() != previous.scheme();
-        if cross_host {
-            headers.remove(AUTHORIZATION);
-            headers.remove(COOKIE);
-            headers.remove("cookie2");
-            headers.remove(PROXY_AUTHORIZATION);
-            headers.remove(WWW_AUTHENTICATE);
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -262,95 +322,10 @@ impl fmt::Display for TooManyRedirects {
 
 impl StdError for TooManyRedirects {}
 
-#[derive(Clone)]
-pub(crate) struct TowerRedirectPolicy {
-    policy: Arc<Policy>,
-    referer: bool,
-    urls: Vec<Url>,
-    https_only: bool,
-}
-
-impl TowerRedirectPolicy {
-    pub(crate) fn new(policy: Policy) -> Self {
-        Self {
-            policy: Arc::new(policy),
-            referer: false,
-            urls: Vec::new(),
-            https_only: false,
-        }
-    }
-
-    pub(crate) fn with_referer(&mut self, referer: bool) -> &mut Self {
-        self.referer = referer;
-        self
-    }
-
-    pub(crate) fn with_https_only(&mut self, https_only: bool) -> &mut Self {
-        self.https_only = https_only;
-        self
-    }
-}
-
-fn make_referer(next: &Url, previous: &Url) -> Option<HeaderValue> {
-    if next.scheme() == "http" && previous.scheme() == "https" {
-        return None;
-    }
-
-    let mut referer = previous.clone();
-    let _ = referer.set_username("");
-    let _ = referer.set_password(None);
-    referer.set_fragment(None);
-    referer.as_str().parse().ok()
-}
-
-impl TowerPolicy<async_impl::body::Body, crate::Error> for TowerRedirectPolicy {
-    fn redirect(&mut self, attempt: &TowerAttempt<'_>) -> Result<TowerAction, crate::Error> {
-        let previous_url =
-            Url::parse(&attempt.previous().to_string()).expect("Previous URL must be valid");
-
-        let next_url = match Url::parse(&attempt.location().to_string()) {
-            Ok(url) => url,
-            Err(e) => return Err(crate::error::builder(e)),
-        };
-
-        self.urls.push(previous_url.clone());
-
-        match self.policy.check(attempt.status(), &next_url, &self.urls) {
-            ActionKind::Follow => {
-                if next_url.scheme() != "http" && next_url.scheme() != "https" {
-                    return Err(crate::error::url_bad_scheme(next_url));
-                }
-
-                if self.https_only && next_url.scheme() != "https" {
-                    return Err(crate::error::redirect(
-                        crate::error::url_bad_scheme(next_url.clone()),
-                        next_url,
-                    ));
-                }
-                Ok(TowerAction::Follow)
-            }
-            ActionKind::Stop => Ok(TowerAction::Stop),
-            ActionKind::Error(e) => Err(crate::error::redirect(e, previous_url)),
-        }
-    }
-
-    fn on_request(&mut self, req: &mut http::Request<async_impl::body::Body>) {
-        if let Ok(next_url) = Url::parse(&req.uri().to_string()) {
-            remove_sensitive_headers(req.headers_mut(), &next_url, &self.urls);
-            if self.referer {
-                if let Some(previous_url) = self.urls.last() {
-                    if let Some(v) = make_referer(&next_url, previous_url) {
-                        req.headers_mut().insert(REFERER, v);
-                    }
-                }
-            }
-        };
-    }
-
-    // This must be implemented to make 307 and 308 redirects work
-    fn clone_body(&self, body: &async_impl::body::Body) -> Option<async_impl::body::Body> {
-        body.try_clone()
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Profile {
+    Standard,
+    Registry,
 }
 
 #[test]
@@ -407,48 +382,4 @@ fn test_redirect_policy_custom() {
         ActionKind::Stop => (),
         other => panic!("unexpected {other:?}"),
     }
-}
-
-#[test]
-fn test_remove_sensitive_headers() {
-    use hyper::header::{HeaderValue, ACCEPT, AUTHORIZATION, COOKIE};
-
-    let mut headers = HeaderMap::new();
-    headers.insert(ACCEPT, HeaderValue::from_static("*/*"));
-    headers.insert(AUTHORIZATION, HeaderValue::from_static("let me in"));
-    headers.insert(COOKIE, HeaderValue::from_static("foo=bar"));
-
-    let next = Url::parse("http://initial-domain.com/path").unwrap();
-    let mut prev = vec![Url::parse("http://initial-domain.com/new_path").unwrap()];
-    let mut filtered_headers = headers.clone();
-
-    remove_sensitive_headers(&mut headers, &next, &prev);
-    assert_eq!(headers, filtered_headers);
-
-    prev.push(Url::parse("http://new-domain.com/path").unwrap());
-    filtered_headers.remove(AUTHORIZATION);
-    filtered_headers.remove(COOKIE);
-
-    remove_sensitive_headers(&mut headers, &next, &prev);
-    assert_eq!(headers, filtered_headers);
-}
-
-#[test]
-fn test_remove_sensitive_headers_on_scheme_downgrade_same_host_port() {
-    use hyper::header::{HeaderValue, ACCEPT, AUTHORIZATION, COOKIE};
-
-    let mut headers = HeaderMap::new();
-    headers.insert(ACCEPT, HeaderValue::from_static("*/*"));
-    headers.insert(AUTHORIZATION, HeaderValue::from_static("let me in"));
-    headers.insert(COOKIE, HeaderValue::from_static("foo=bar"));
-
-    let next = Url::parse("http://initial-domain.com:8443/path").unwrap();
-    let prev = vec![Url::parse("https://initial-domain.com:8443/new_path").unwrap()];
-
-    let mut filtered_headers = headers.clone();
-    filtered_headers.remove(AUTHORIZATION);
-    filtered_headers.remove(COOKIE);
-
-    remove_sensitive_headers(&mut headers, &next, &prev);
-    assert_eq!(headers, filtered_headers);
 }

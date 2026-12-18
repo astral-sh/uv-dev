@@ -40,7 +40,7 @@ pub(crate) async fn validate_zip(
     };
 
     let response = client
-        .uncached_client(&archive.url)
+        .uncached_client()
         .get(archive.url.clone())
         .send()
         .await?;

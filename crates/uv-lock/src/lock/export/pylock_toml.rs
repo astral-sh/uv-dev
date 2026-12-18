@@ -442,6 +442,9 @@ struct PylockTomlSdist {
     size: Option<u64>,
     #[serde(deserialize_with = "deserialize_hashes")]
     hashes: Hashes,
+    /// Missing hashes are fetched from the index that advertised this particular file.
+    #[serde(skip)]
+    hash_source_index: Option<Box<IndexUrl>>,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -464,6 +467,9 @@ struct PylockTomlWheel {
     size: Option<u64>,
     #[serde(deserialize_with = "deserialize_hashes")]
     hashes: Hashes,
+    /// Missing hashes are fetched from the index that advertised this particular file.
+    #[serde(skip)]
+    hash_source_index: Option<Box<IndexUrl>>,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -1041,7 +1047,7 @@ impl<'lock> PylockToml {
                     archive.path.as_ref(),
                     install_path,
                 )?;
-                jobs.push((&mut archive.hashes, source, archive.size));
+                jobs.push((&mut archive.hashes, source, archive.size, None));
             }
             if let Some(sdist) = &mut package.sdist
                 && sdist.hashes.is_empty()
@@ -1053,7 +1059,12 @@ impl<'lock> PylockToml {
                     sdist.path.as_ref(),
                     install_path,
                 )?;
-                jobs.push((&mut sdist.hashes, source, sdist.size));
+                jobs.push((
+                    &mut sdist.hashes,
+                    source,
+                    sdist.size,
+                    sdist.hash_source_index.as_deref(),
+                ));
             }
             for wheel in package.wheels.iter_mut().flatten() {
                 if wheel.hashes.is_empty() {
@@ -1064,15 +1075,20 @@ impl<'lock> PylockToml {
                         wheel.path.as_ref(),
                         install_path,
                     )?;
-                    jobs.push((&mut wheel.hashes, source, wheel.size));
+                    jobs.push((
+                        &mut wheel.hashes,
+                        source,
+                        wheel.size,
+                        wheel.hash_source_index.as_deref(),
+                    ));
                 }
             }
         }
 
         // Fetch and hash the files.
         let hashed = futures::stream::iter(jobs)
-            .map(|(destination, source, size)| async move {
-                let hashes = Hashes::from(client.hash_file(&source, size).await?);
+            .map(|(destination, source, size, index)| async move {
+                let hashes = Hashes::from(client.hash_file(index, &source, size).await?);
                 Ok::<_, PylockTomlErrorKind>((destination, hashes))
             })
             .buffer_unordered(concurrency)
@@ -1571,6 +1587,11 @@ impl PylockTomlWheel {
             path: None,
             size: index_locations.file_size(&wheel.index, &wheel.file),
             hashes: Hashes::from(&wheel.file.hashes),
+            hash_source_index: wheel
+                .file
+                .hashes
+                .is_empty()
+                .then(|| Box::new(wheel.index.clone())),
         })
     }
 
@@ -1764,6 +1785,11 @@ impl PylockTomlSdist {
             path: None,
             size: index_locations.file_size(&sdist.index, &sdist.file),
             hashes: Hashes::from(&sdist.file.hashes),
+            hash_source_index: sdist
+                .file
+                .hashes
+                .is_empty()
+                .then(|| Box::new(sdist.index.clone())),
         })
     }
 

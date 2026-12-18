@@ -79,13 +79,6 @@ impl Error {
         self
     }
 
-    pub(crate) fn if_no_url(mut self, f: impl FnOnce() -> Url) -> Self {
-        if self.inner.url.is_none() {
-            self.inner.url = Some(f());
-        }
-        self
-    }
-
     /// Strip the related url from this error (if, for example, it contains
     /// sensitive information)
     pub fn without_url(mut self) -> Self {
@@ -211,6 +204,17 @@ impl Error {
         }
     }
 
+    /// Number of redirects followed before the failing HTTP status.
+    ///
+    /// Returns `None` for errors without an HTTP status.
+    #[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))]
+    pub fn redirect_count(&self) -> Option<usize> {
+        match &self.inner.kind {
+            Kind::Status(_, context) => Some(context.redirects),
+            _ => None,
+        }
+    }
+
     /// Returns true if the error is related to a protocol upgrade request
     pub fn is_upgrade(&self) -> bool {
         matches!(self.inner.kind, Kind::Upgrade)
@@ -277,14 +281,14 @@ impl fmt::Display for Error {
                 target_arch = "wasm32",
                 any(target_os = "unknown", target_os = "none")
             )))]
-            Kind::Status(ref code, ref reason) => {
+            Kind::Status(ref code, ref context) => {
                 let prefix = if code.is_client_error() {
                     "HTTP status client error"
                 } else {
                     debug_assert!(code.is_server_error());
                     "HTTP status server error"
                 };
-                if let Some(reason) = reason {
+                if let Some(reason) = &context.reason {
                     write!(
                         f,
                         "{prefix} ({} {})",
@@ -331,7 +335,7 @@ pub(crate) enum Kind {
     Request,
     Redirect,
     #[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))]
-    Status(StatusCode, Option<hyper::ext::ReasonPhrase>),
+    Status(StatusCode, StatusContext),
     #[cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none")))]
     Status(StatusCode),
     Body,
@@ -365,10 +369,18 @@ pub(crate) fn redirect<E: Into<BoxError>>(e: E, url: Url) -> Error {
     Error::new(Kind::Redirect, Some(e)).with_url(url)
 }
 
+#[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))]
+#[derive(Debug)]
+pub(crate) struct StatusContext {
+    pub(crate) reason: Option<hyper::ext::ReasonPhrase>,
+    pub(crate) redirects: usize,
+}
+
 pub(crate) fn status_code(
     url: Url,
     status: StatusCode,
-    #[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))] reason: Option<hyper::ext::ReasonPhrase>,
+    #[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))]
+    context: StatusContext,
 ) -> Error {
     Error::new(
         Kind::Status(
@@ -377,7 +389,7 @@ pub(crate) fn status_code(
                 target_arch = "wasm32",
                 any(target_os = "unknown", target_os = "none")
             )))]
-            reason,
+            context,
         ),
         None::<Error>,
     )

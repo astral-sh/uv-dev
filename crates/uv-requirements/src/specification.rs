@@ -764,7 +764,6 @@ async fn read_file(
         RequirementsInput::Remote(url) => {
             let client = client_builder.build()?;
             let response = client
-                .for_host(url)
                 .get(url.clone())
                 .send()
                 .await

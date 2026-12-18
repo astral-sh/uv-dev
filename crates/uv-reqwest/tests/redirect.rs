@@ -215,6 +215,57 @@ async fn test_redirect_removes_sensitive_headers() {
 }
 
 #[tokio::test]
+async fn registry_password_only_location() {
+    use uv_reqwest::redirect::Policy;
+
+    let files = server::http(|req| async move {
+        assert_eq!(req.headers()["authorization"], "Basic OnRva2Vu");
+        assert_eq!(req.uri(), "/wheel");
+        http::Response::default()
+    });
+    let addr = files.addr();
+    let index = server::http(move |_| async move {
+        http::Response::builder()
+            .status(302)
+            .header("location", format!("http://:to%6Ben@{addr}/wheel"))
+            .body(Body::default())
+            .unwrap()
+    });
+
+    let client = uv_reqwest::Client::builder()
+        .no_proxy()
+        .redirect(Policy::registry())
+        .build()
+        .unwrap();
+    let request = client
+        .get(format!("http://{}/simple", index.addr()))
+        .basic_auth("caller", Some("password"))
+        .build()
+        .unwrap();
+    let response = client
+        .execution(request)
+        .send_with(async |hop| {
+            // Middleware that clones or adapts a request must see the same provenance.
+            let adapted = http::Request::<Body>::try_from(hop.try_clone().unwrap())?;
+            let hop = uv_reqwest::Request::try_from(adapted)?;
+            let expected = match hop.url().path() {
+                "/simple" => 0,
+                "/wheel" => 1,
+                path => panic!("unexpected hop {path}"),
+            };
+            assert_eq!(hop.redirect_count(), expected);
+            assert!(hop.headers()["authorization"].is_sensitive());
+            assert_eq!(hop.url().password(), None);
+            client.execute(hop).await
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.url().as_str(), format!("http://{addr}/wheel"));
+}
+
+#[tokio::test]
 async fn test_redirect_policy_can_return_errors() {
     let server = server::http(move |req| async move {
         assert_eq!(req.uri(), "/loop");
@@ -302,6 +353,31 @@ async fn test_invalid_location_stops_redirect_gh484() {
 }
 
 #[tokio::test]
+async fn malformed_location_does_not_retarget_post() {
+    let destination = server::http(|_| async { http::Response::default() });
+    let addr = destination.addr();
+    let origin = server::http(move |req| async move {
+        assert_eq!(req.uri(), "/upload");
+        http::Response::builder()
+            .status(307)
+            .header("location", format!(r"\\{addr}\receive"))
+            .body(Body::default())
+            .unwrap()
+    });
+
+    let response = uv_reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .post(format!("http://{}/upload", origin.addr()))
+        .body("origin-only")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 307);
+}
+
+#[tokio::test]
 async fn test_invalid_scheme_is_rejected() {
     let server = server::http(move |_req| async move {
         http::Response::builder()
@@ -379,36 +455,42 @@ async fn test_redirect_https_only_enforced_gh1312() {
 
 #[tokio::test]
 async fn test_redirect_limit_to_1() {
-    let server = server::http(move |req| async move {
-        let i: i32 = req
-            .uri()
-            .path()
-            .rsplit('/')
-            .next()
-            .unwrap()
-            .parse::<i32>()
-            .unwrap();
-        assert!(req.uri().path().ends_with(&format!("/redirect/{i}")));
-        http::Response::builder()
-            .status(302)
-            .header("location", format!("/redirect/{}", i + 1))
-            .body(Body::default())
-            .unwrap()
-    });
-    // The number at the end of the uri indicates the total number of redirections
-    let url = format!("http://{}/redirect/0", server.addr());
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
 
+    let requests = Arc::new(AtomicUsize::new(0));
+    let count = requests.clone();
+    let server = server::http(move |req| {
+        let number = count.fetch_add(1, Ordering::SeqCst);
+        async move {
+            match number {
+                0 => assert_eq!(req.uri(), "/index"),
+                1 => assert_eq!(req.uri(), "/signed/path-secret?secret"),
+                _ => panic!("followed too many redirects"),
+            }
+            http::Response::builder()
+                .status(302)
+                .header("location", "/signed/path-secret?secret")
+                .body(Body::default())
+                .unwrap()
+        }
+    });
+
+    let origin = format!("http://{}/", server.addr());
     let client = uv_reqwest::Client::builder()
+        .no_proxy()
         .redirect(uv_reqwest::redirect::Policy::limited(1))
         .build()
         .unwrap();
-    let res = client.get(&url).send().await.unwrap_err();
-    // If the maximum limit is 1, then the final uri should be /redirect/1
-    assert_eq!(
-        res.url().unwrap().as_str(),
-        format!("http://{}/redirect/1", server.addr()).as_str()
-    );
-    assert!(res.is_redirect());
+    let err = client
+        .get(format!("{origin}index"))
+        .send()
+        .await
+        .unwrap_err();
+    assert!(err.is_redirect());
+    assert_eq!(requests.load(Ordering::SeqCst), 2);
+    assert_eq!(err.url().unwrap().as_str(), origin);
+    assert!(!format!("{err:?}").contains("secret"));
 }
 
 #[tokio::test]

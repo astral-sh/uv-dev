@@ -1,6 +1,6 @@
+use std::borrow::Cow;
 use std::fmt;
 use std::net::SocketAddr;
-use std::pin::Pin;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -9,7 +9,6 @@ use hyper::{HeaderMap, StatusCode, Version};
 use hyper_util::client::legacy::connect::HttpInfo;
 #[cfg(feature = "json")]
 use serde::de::DeserializeOwned;
-use tokio::time::Sleep;
 use url::Url;
 
 use super::body::Body;
@@ -25,27 +24,43 @@ use mime::Mime;
 /// A Response to a submitted `Request`.
 pub struct Response {
     pub(super) res: hyper::Response<ResponseBody>,
-    // Boxed to save space (11 words to 1 word), and it's not accessed
-    // frequently internally.
-    url: Box<Url>,
+    target: Box<ResponseTarget>,
 }
+
+// Keep the effective URL available to callers, but don't echo secrets from
+// server-supplied paths or queries when rendering an error.
+struct ResponseTarget {
+    url: Url,
+    redirects: usize,
+}
+
+impl ResponseTarget {
+    fn diagnostic_url(&self) -> Cow<'_, Url> {
+        if self.redirects == 0 {
+            Cow::Borrowed(&self.url)
+        } else {
+            Cow::Owned(crate::redirect::redact_url(self.url.clone()))
+        }
+    }
+}
+
+#[derive(Clone)]
+struct RedirectCount(usize);
 
 impl Response {
     pub(super) fn new(
         res: hyper::Response<ResponseBody>,
         url: Url,
-        total_timeout: Option<Pin<Box<Sleep>>>,
+        redirects: usize,
         read_timeout: Option<Duration>,
     ) -> Response {
         let (parts, body) = res.into_parts();
-        let res = hyper::Response::from_parts(
-            parts,
-            super::body::response(body, total_timeout, read_timeout),
-        );
+        let res =
+            hyper::Response::from_parts(parts, super::body::response(body, None, read_timeout));
 
         Response {
             res,
-            url: Box::new(url),
+            target: Box::new(ResponseTarget { url, redirects }),
         }
     }
 
@@ -107,7 +122,25 @@ impl Response {
     /// Get the final `Url` of this `Response`.
     #[inline]
     pub fn url(&self) -> &Url {
-        &self.url
+        &self.target.url
+    }
+
+    /// URL for reporting requests to a server-selected destination.
+    ///
+    /// After a redirect this contains only the origin. The initial request
+    /// URL may itself contain secrets. Apply your application's redaction
+    /// rules to it before logging.
+    pub fn diagnostic_url(&self) -> Cow<'_, Url> {
+        self.target.diagnostic_url()
+    }
+
+    /// Number of redirects followed before this response.
+    pub fn redirect_count(&self) -> usize {
+        self.target.redirects
+    }
+
+    pub(super) fn set_redirect_count(&mut self, redirects: usize) {
+        self.target.redirects = redirects;
     }
 
     /// Get the remote address used to get this `Response`.
@@ -263,9 +296,10 @@ impl Response {
     #[cfg(feature = "json")]
     #[cfg_attr(docsrs, doc(cfg(feature = "json")))]
     pub async fn json<T: DeserializeOwned>(self) -> crate::Result<T> {
-        let (full, url) = self.do_bytes().await?;
+        let (full, target) = self.do_bytes().await?;
 
-        serde_json::from_slice(&full).map_err(|err| crate::error::decode(err).with_url(*url))
+        serde_json::from_slice(&full)
+            .map_err(|err| crate::error::decode(err).with_url(target.diagnostic_url().into_owned()))
     }
 
     /// Get the full response body as `Bytes`.
@@ -372,13 +406,8 @@ impl Response {
     /// # fn main() {}
     /// ```
     pub fn error_for_status(self) -> crate::Result<Self> {
-        let status = self.status();
-        let reason = self.extensions().get::<hyper::ext::ReasonPhrase>().cloned();
-        if status.is_client_error() || status.is_server_error() {
-            Err(crate::error::status_code(*self.url, status, reason))
-        } else {
-            Ok(self)
-        }
+        self.error_for_status_ref()?;
+        Ok(self)
     }
 
     /// Turn a reference to a response into an error if the server returned an error.
@@ -404,9 +433,15 @@ impl Response {
     /// ```
     pub fn error_for_status_ref(&self) -> crate::Result<&Self> {
         let status = self.status();
-        let reason = self.extensions().get::<hyper::ext::ReasonPhrase>().cloned();
         if status.is_client_error() || status.is_server_error() {
-            Err(crate::error::status_code(*self.url.clone(), status, reason))
+            Err(crate::error::status_code(
+                self.diagnostic_url().into_owned(),
+                status,
+                crate::error::StatusContext {
+                    reason: self.extensions().get::<hyper::ext::ReasonPhrase>().cloned(),
+                    redirects: self.redirect_count(),
+                },
+            ))
         } else {
             Ok(self)
         }
@@ -423,12 +458,14 @@ impl Response {
     pub(crate) fn body_mut(&mut self) -> &mut ResponseBody {
         self.res.body_mut()
     }
-    async fn do_bytes(self) -> crate::Result<(Bytes, Box<Url>)> {
+    async fn do_bytes(self) -> crate::Result<(Bytes, Box<ResponseTarget>)> {
         use http_body_util::BodyExt;
 
         match BodyExt::collect(self.res.into_body()).await {
-            Ok(buf) => Ok((buf.to_bytes(), self.url)),
-            Err(err) => Err(crate::error::decode(err).with_url(*self.url)),
+            Ok(buf) => Ok((buf.to_bytes(), self.target)),
+            Err(err) => {
+                Err(crate::error::decode(err).with_url(self.target.diagnostic_url().into_owned()))
+            }
         }
     }
 }
@@ -436,7 +473,7 @@ impl Response {
 impl fmt::Debug for Response {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.debug_struct("Response")
-            .field("url", &self.url().as_str())
+            .field("url", &self.diagnostic_url().as_str())
             .field("status", &self.status())
             .field("headers", self.headers())
             .finish()
@@ -463,10 +500,14 @@ impl<T: Into<Body>> From<http::Response<T>> for Response {
             .remove::<ResponseUrl>()
             .unwrap_or_else(|| ResponseUrl(Url::parse("http://no.url.provided.local").unwrap()));
         let url = url.0;
+        let redirects = parts
+            .extensions
+            .remove::<RedirectCount>()
+            .map_or(0, |count| count.0);
         let res = hyper::Response::from_parts(parts, ResponseBody::new(body.map_err(Into::into)));
         Response {
             res,
-            url: Box::new(url),
+            target: Box::new(ResponseTarget { url, redirects }),
         }
     }
 }
@@ -475,7 +516,10 @@ impl<T: Into<Body>> From<http::Response<T>> for Response {
 // It's supposed to be the inverse of the conversion above.
 impl From<Response> for http::Response<Body> {
     fn from(r: Response) -> http::Response<Body> {
-        let (parts, body) = r.res.into_parts();
+        let (mut parts, body) = r.res.into_parts();
+        if r.target.redirects != 0 {
+            parts.extensions.insert(RedirectCount(r.target.redirects));
+        }
         let body = Body::wrap(body);
         http::Response::from_parts(parts, body)
     }

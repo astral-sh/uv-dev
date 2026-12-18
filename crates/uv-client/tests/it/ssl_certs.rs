@@ -13,6 +13,8 @@ use temp_env::async_with_vars;
 use tempfile::{NamedTempFile, TempDir};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use wiremock::matchers::method;
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use uv_cache::Cache;
 use uv_client::{BaseClientBuilder, Certificates, RegistryClientBuilder, TlsCaStores};
@@ -485,7 +487,6 @@ async fn send_request_to_with_cert(
     client
         .cached_client()
         .uncached()
-        .for_host(url)
         .get(url.clone())
         .send()
         .await
@@ -538,7 +539,8 @@ async fn test_insecure_host_is_scoped_to_each_request() -> Result<()> {
     let client = BaseClientBuilder::default()
         .allow_insecure_host(vec![registry.to_string().parse()?])
         .build()?
-        .for_all_hosts();
+        .middleware_client()
+        .clone();
 
     client
         .get(format!("https://{registry}"))
@@ -550,6 +552,31 @@ async fn test_insecure_host_is_scoped_to_each_request() -> Result<()> {
     let response = client.get(format!("https://{signer}")).send().await;
     assert_fatal_reqwest_error(&response);
     let _ = signer_task.await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_http_redirect_to_allowlisted_https_server() -> Result<()> {
+    let cert = TestCertificate::new()?;
+    let (server_task, server) = start_https_user_agent_server(&cert.server).await?;
+    let location = format!("https://{server}/");
+    let index = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(307).insert_header("Location", location.as_str()))
+        .expect(1)
+        .mount(&index)
+        .await;
+
+    let client = BaseClientBuilder::default()
+        .allow_insecure_host(vec![server.to_string().parse()?])
+        .build()?;
+    let response = client
+        .get(SafeUrl::parse(&index.uri())?)
+        .send()
+        .await?
+        .error_for_status()?;
+    assert_eq!(response.url().as_str(), location);
+    server_task.await??;
     Ok(())
 }
 
@@ -1080,17 +1107,17 @@ async fn test_system_and_bundled_certs() -> Result<()> {
         let builder = BaseClientBuilder::default().with_tls_ca_stores(TlsCaStores::System);
         let pypi = SafeUrl::from_str("https://pypi.org/")?;
         let system = builder.build()?;
-        assert_fatal_reqwest_error(&system.for_host(&pypi).get(pypi.clone()).send().await);
+        assert_fatal_reqwest_error(&system.get(pypi.clone()).send().await);
 
         let client = builder
             .with_tls_ca_stores(TlsCaStores::SystemAndBundled)
             .build()?;
         let (server_task, addr) = start_https_user_agent_server(&cert.server).await?;
         let url = SafeUrl::from_str(&format!("https://{addr}"))?;
-        client.for_host(&url).get(url.clone()).send().await?;
+        client.get(url.clone()).send().await?;
         server_task.await??;
 
-        client.for_host(&pypi).get(pypi.clone()).send().await?;
+        client.get(pypi.clone()).send().await?;
         Ok(())
     })
     .await
@@ -1106,6 +1133,6 @@ async fn test_custom_certs_replace_system_and_bundled_certs() -> Result<()> {
         .custom_certificates(Certificates::from_file(&cert.trust_path)?)
         .build()?;
     let url = SafeUrl::from_str("https://pypi.org/")?;
-    assert_fatal_reqwest_error(&client.for_host(&url).get(url.clone()).send().await);
+    assert_fatal_reqwest_error(&client.get(url.clone()).send().await);
     Ok(())
 }

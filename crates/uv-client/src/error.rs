@@ -1,14 +1,14 @@
 use std::fmt::{Display, Formatter};
 use std::ops::Deref;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_zip::error::ZipError;
 use owo_colors::OwoColorize;
 use serde::Deserialize;
 use tracing::warn;
 use uv_http_range_reader::AsyncHttpRangeReaderError;
-use uv_reqwest::Response;
+use uv_reqwest::{Response, StatusCode};
 
 use crate::base_client::{CertificateSource, TlsCaStores};
 use crate::middleware::OfflineError;
@@ -139,6 +139,25 @@ impl ProblemDetails {
     }
 }
 
+/// How broadly to apply a streaming fallback after a metadata range request fails.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum RangeFallback {
+    /// The original HEAD probe showed a lack of range support.
+    Index,
+    /// The failure may be specific to one storage destination.
+    Wheel,
+}
+
+impl RangeFallback {
+    fn from_head(redirect_count: Option<usize>) -> Self {
+        if redirect_count == Some(0) {
+            Self::Index
+        } else {
+            Self::Wheel
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Error {
     kind: Box<ErrorKind>,
@@ -204,12 +223,8 @@ impl Error {
                 | uv_metadata::Error::AsyncZip(ZipError::UpstreamReadError(error)),
             )
             | ErrorKind::Zip(_, ZipError::UpstreamReadError(error)) => {
-                // The range reader shares the I/O error across reads, so `source()`
-                // skips the middleware error that carries the HTTP status.
                 if let Some(AsyncHttpRangeReaderError::IoError(io)) = range_reader_error(error) {
-                    io.get_ref()
-                        .and_then(|source| source.downcast_ref::<uv_reqwest_middleware::Error>())
-                        .is_some_and(request_is_user_failure)
+                    range_request_error(io).is_some_and(request_is_user_failure)
                 } else {
                     !uv_extract::is_transport_error(error)
                 }
@@ -220,7 +235,7 @@ impl Error {
             ErrorKind::Git(error) => error.is_user_failure(),
             ErrorKind::WrappedReqwestError(_, error) => error.is_user_failure(),
             ErrorKind::Flat(error) => error.is_user_failure(),
-            ErrorKind::AsyncHttpRangeReader(..)
+            ErrorKind::AsyncHttpRangeReader { .. }
             | ErrorKind::CacheWrite(_)
             | ErrorKind::CacheLock(_)
             | ErrorKind::Io(_)
@@ -245,8 +260,8 @@ impl Error {
         self.retries
     }
 
-    /// Return the time taken for network requests, including retries, backoff and jitter,
-    /// before this error was returned.
+    /// Time to failure, including retries and backoff. For cached requests this
+    /// includes cache I/O and consuming the response.
     pub fn duration(&self) -> Duration {
         self.duration
     }
@@ -261,8 +276,9 @@ impl Error {
         &self.kind
     }
 
-    pub(crate) fn with_retries(mut self, retries: u32) -> Self {
+    pub(crate) fn with_retries(mut self, retries: u32, duration: Duration) -> Self {
         self.retries = retries;
+        self.duration = duration;
         self
     }
 
@@ -280,26 +296,12 @@ impl Error {
     pub(crate) fn from_reqwest_middleware(
         url: SafeUrl,
         err: uv_reqwest_middleware::Error,
-        start: Instant,
         certificate_source: CertificateSource,
     ) -> Self {
-        if let uv_reqwest_middleware::Error::Middleware(ref underlying) = err {
-            if let Some(offline_err) = underlying.downcast_ref::<OfflineError>() {
-                return ErrorKind::Offline(offline_err.url().to_string()).into();
-            }
-            if let Some(uv_reqwest_retry::RetryError::WithRetries { retries, .. }) =
-                underlying.downcast_ref::<uv_reqwest_retry::RetryError>()
-            {
-                let retries = *retries;
-                return Self::new(
-                    ErrorKind::WrappedReqwestError(
-                        url,
-                        WrappedReqwestError::from(err).with_certificate_source(certificate_source),
-                    ),
-                    retries,
-                    start.elapsed(),
-                );
-            }
+        if let uv_reqwest_middleware::Error::Middleware(cause) = &err
+            && let Some(offline) = cause.downcast_ref::<OfflineError>()
+        {
+            return ErrorKind::Offline(offline.url().to_string()).into();
         }
         Self::from(ErrorKind::WrappedReqwestError(
             url,
@@ -328,111 +330,78 @@ impl Error {
         )
     }
 
-    /// Returns `true` if the error is due to the server not supporting HTTP range requests.
-    pub(crate) fn is_http_range_requests_unsupported(
+    /// Determine whether a full GET can be tried in place of a range request.
+    pub(crate) fn range_fallback(
         &self,
         url: &SafeUrl,
         index: Option<&IndexUrl>,
-    ) -> bool {
-        match &*self.kind {
-            // The server doesn't support range requests (as reported by the `HEAD` check).
-            ErrorKind::AsyncHttpRangeReader(
-                _,
-                AsyncHttpRangeReaderError::HttpRangeRequestUnsupported,
-            ) => {
-                return true;
+    ) -> Option<RangeFallback> {
+        // An error can surface during the HEAD probe or later, while reading the ZIP.
+        let (error, scope) = match self.kind() {
+            ErrorKind::WrappedReqwestError(_, err) => {
+                let err = WrappedReqwestError::reqwest_error(err)?;
+                // Registries can reject HEAD with 405, 404, 403 (PyPICloud), or 400 (Alibaba Cloud).
+                return matches!(
+                    err.status()?,
+                    StatusCode::METHOD_NOT_ALLOWED
+                        | StatusCode::NOT_FOUND
+                        | StatusCode::FORBIDDEN
+                        | StatusCode::BAD_REQUEST
+                )
+                .then(|| RangeFallback::from_head(err.redirect_count()));
             }
-
-            // The server doesn't support range requests (it doesn't return the necessary headers).
-            ErrorKind::AsyncHttpRangeReader(
+            ErrorKind::AsyncHttpRangeReader {
+                source,
+                head_redirects,
+                ..
+            } => (source, RangeFallback::from_head(Some(*head_redirects))),
+            ErrorKind::Zip(_, ZipError::UpstreamReadError(io))
+            | ErrorKind::Metadata(
                 _,
-                AsyncHttpRangeReaderError::ContentLengthMissing
-                | AsyncHttpRangeReaderError::ContentRangeMissing,
+                uv_metadata::Error::Io(io)
+                | uv_metadata::Error::AsyncZip(ZipError::UpstreamReadError(io)),
             ) => {
-                return true;
+                // The reader can issue several GETs to different storage URLs.
+                // It doesn't report the route of a malformed range response.
+                (range_reader_error(io)?, RangeFallback::Wheel)
             }
-
-            // The server advertises range request support, but doesn't implement it correctly.
-            ErrorKind::AsyncHttpRangeReader(
-                _,
-                AsyncHttpRangeReaderError::RangeMismatch { .. }
-                | AsyncHttpRangeReaderError::ResponseTooShort { .. }
-                | AsyncHttpRangeReaderError::ResponseTooLong { .. },
-            ) => {
-                let url = if let Some(index) = index {
-                    index.url()
-                } else {
-                    url
-                };
+            _ => return None,
+        };
+        match error {
+            AsyncHttpRangeReaderError::HttpRangeRequestUnsupported
+            | AsyncHttpRangeReaderError::ContentLengthMissing
+            | AsyncHttpRangeReaderError::ContentRangeMissing => Some(scope),
+            AsyncHttpRangeReaderError::ContentRangeParser(_)
+            | AsyncHttpRangeReaderError::RangeMismatch { .. }
+            | AsyncHttpRangeReaderError::ResponseTooShort { .. }
+            | AsyncHttpRangeReaderError::ResponseTooLong { .. } => {
+                let url = index.map_or(url, IndexUrl::url);
                 warn!(
                     "Invalid range request response from server that declares HTTP range request \
                     support, falling back to streaming: {url}"
                 );
-                return true;
+                Some(RangeFallback::Wheel)
             }
-
-            // The server returned a "Method Not Allowed" error, indicating it doesn't support
-            // HEAD requests, so we can't check for range requests.
-            ErrorKind::WrappedReqwestError(_, err) if let Some(status) = err.status() => {
-                // If the server doesn't support HEAD requests, we can't check for range
-                // requests.
-                if status == uv_reqwest::StatusCode::METHOD_NOT_ALLOWED {
-                    return true;
+            AsyncHttpRangeReaderError::IoError(io) => {
+                // A signed storage URL may permit a full GET but reject Range.
+                // The registry can still support ranges on other wheels.
+                let err = WrappedReqwestError::reqwest_error(range_request_error(io)?)?;
+                if err.redirect_count()? == 0 {
+                    return None;
                 }
-
-                // In some cases, registries return a 404 for HEAD requests when they're not
-                // supported. In the worst case, we'll now just proceed to attempt to stream the
-                // entire file, so it's fine to be somewhat lenient here.
-                if status == uv_reqwest::StatusCode::NOT_FOUND {
-                    return true;
-                }
-
-                // In some cases, registries (like PyPICloud) return a 403 for HEAD requests
-                // when they're not supported. Again, it's better to be lenient here.
-                if status == uv_reqwest::StatusCode::FORBIDDEN {
-                    return true;
-                }
-
-                // In some cases, registries (like Alibaba Cloud) return a 400 for HEAD requests
-                // when they're not supported. Again, it's better to be lenient here.
-                if status == uv_reqwest::StatusCode::BAD_REQUEST {
-                    return true;
-                }
+                matches!(
+                    err.status()?,
+                    StatusCode::BAD_REQUEST
+                        | StatusCode::UNAUTHORIZED
+                        | StatusCode::FORBIDDEN
+                        | StatusCode::NOT_FOUND
+                        | StatusCode::METHOD_NOT_ALLOWED
+                        | StatusCode::RANGE_NOT_SATISFIABLE
+                )
+                .then_some(RangeFallback::Wheel)
             }
-
-            // The server doesn't support range requests, but we only discovered this while
-            // unzipping due to erroneous server behavior.
-            ErrorKind::Zip(_, ZipError::UpstreamReadError(err))
-                if let Some(error) = range_reader_error(err) =>
-            {
-                match error {
-                    AsyncHttpRangeReaderError::HttpRangeRequestUnsupported
-                    | AsyncHttpRangeReaderError::ContentLengthMissing
-                    | AsyncHttpRangeReaderError::ContentRangeMissing => {
-                        return true;
-                    }
-                    AsyncHttpRangeReaderError::RangeMismatch { .. }
-                    | AsyncHttpRangeReaderError::ResponseTooShort { .. }
-                    | AsyncHttpRangeReaderError::ResponseTooLong { .. } => {
-                        let url = if let Some(index) = index {
-                            index.url()
-                        } else {
-                            url
-                        };
-                        warn!(
-                            "Invalid range request response from server that declares HTTP \
-                            range request support, falling back to streaming: {url}"
-                        );
-                        return true;
-                    }
-                    _ => {}
-                }
-            }
-
-            _ => {}
+            _ => None,
         }
-
-        false
     }
 
     /// Returns `true` if the error is due to the server not supporting HTTP streaming. Most
@@ -448,6 +417,12 @@ impl Error {
 
 fn range_reader_error(error: &std::io::Error) -> Option<&AsyncHttpRangeReaderError> {
     error.get_ref()?.downcast_ref()
+}
+
+// The range reader shares the I/O error across reads, so `source()` skips
+// the middleware error that carries the HTTP status.
+fn range_request_error(io: &std::io::Error) -> Option<&uv_reqwest_middleware::Error> {
+    io.get_ref()?.downcast_ref()
 }
 
 impl Hinted for Error {
@@ -562,8 +537,12 @@ pub enum ErrorKind {
     #[error("Received some unexpected HTML from `{}`", url)]
     BadHtml { source: html::Error, url: SafeUrl },
 
-    #[error("Failed to read zip with range requests: {0}")]
-    AsyncHttpRangeReader(SafeUrl, #[source] AsyncHttpRangeReaderError),
+    #[error("Failed to read zip with range requests: {url}")]
+    AsyncHttpRangeReader {
+        url: SafeUrl,
+        head_redirects: usize,
+        source: AsyncHttpRangeReaderError,
+    },
 
     #[error("Wheel metadata range requests are required, but not supported for: {0}")]
     MetadataRangeRequestsRequired(SafeUrl, #[source] Box<Error>),

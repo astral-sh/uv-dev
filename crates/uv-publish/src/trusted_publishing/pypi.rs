@@ -19,7 +19,7 @@ pub(crate) struct PyPIPublishingService<'a> {
 impl<'a> PyPIPublishingService<'a> {
     pub(crate) fn new(registry: &'a SafeUrl, client: &BaseClient) -> Self {
         Self {
-            client: client.for_all_hosts(),
+            client: client.middleware_client().clone(),
             registry,
         }
     }

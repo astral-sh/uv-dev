@@ -6,18 +6,24 @@ use async_zip::base::read::mem::ZipFileReader;
 use async_zip::base::write::ZipFileWriter;
 use async_zip::error::ZipError;
 use async_zip::{Compression, ZipEntryBuilder};
+use test_case::test_case;
+use uv_reqwest::Method;
 use uv_reqwest::header::{
     ACCEPT_RANGES, AUTHORIZATION, CONTENT_LENGTH, CONTENT_RANGE, HeaderName, LOCATION, RANGE,
 };
-use wiremock::matchers::{basic_auth, header_exists, header_regex, method, path};
+use wiremock::matchers::{basic_auth, header_exists, header_regex, method, path, query_param};
 use wiremock::{Match, Mock, MockServer, Request, ResponseTemplate};
 
 use uv_cache::Cache;
 use uv_client::{BaseClientBuilder, MetadataRangeRequest, RegistryClientBuilder};
 use uv_distribution_filename::WheelFilename;
-use uv_distribution_types::{BuiltDist, DirectUrlBuiltDist, IndexCapabilities};
+use uv_distribution_types::{
+    BuiltDist, CanonicalFileLocation, DirectUrlBuiltDist, File, IndexCapabilities, IndexUrl,
+    RegistryBuiltDist, RegistryBuiltWheel,
+};
 use uv_git::GitResolver;
 use uv_pep508::VerbatimUrl;
+use uv_pypi_types::HashDigests;
 use uv_redacted::SafeUrl;
 
 #[tokio::test]
@@ -131,19 +137,6 @@ async fn remote_metadata_redirect_same_origin() -> Result<()> {
         .named("ranged GET request to the redirecting wheel URL")
         .mount(&server)
         .await;
-    // A streaming retry should be sent to the source when the range request cannot be used.
-    Mock::given(method("GET"))
-        .and(path("/artifact"))
-        .and(basic_auth("source-user", "source-password"))
-        .and(header_missing(RANGE))
-        .respond_with(
-            ResponseTemplate::new(303)
-                .insert_header(LOCATION, format!("{}/head-wheel", server.uri())),
-        )
-        .expect(1)
-        .named("streaming fallback GET request to the redirecting wheel URL")
-        .mount(&server)
-        .await;
     // The redirected `HEAD` request should retain credentials on the same origin.
     Mock::given(method("HEAD"))
         .and(path("/head-wheel"))
@@ -157,29 +150,17 @@ async fn remote_metadata_redirect_same_origin() -> Result<()> {
         .named("HEAD request to the same-origin redirect target")
         .mount(&server)
         .await;
-    let ranged_wheel = wheel.clone();
-    // The range request should not be sent to the redirect target.
     Mock::given(method("GET"))
         .and(path("/head-wheel"))
         .and(basic_auth("source-user", "source-password"))
         .and(header_exists(RANGE.as_str()))
-        .respond_with(move |request: &Request| wheel_range_response(request, &ranged_wheel))
-        .expect(0)
+        .respond_with(move |request: &Request| wheel_range_response(request, &wheel))
+        .expect(1)
         .named("ranged GET request to the same-origin redirect target")
         .mount(&server)
         .await;
-    // The streaming retry should follow the redirect with the source credentials intact.
-    Mock::given(method("GET"))
-        .and(path("/head-wheel"))
-        .and(basic_auth("source-user", "source-password"))
-        .and(header_missing(RANGE))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(wheel, "application/octet-stream"))
-        .expect(1)
-        .named("streaming GET request to the same-origin redirect target")
-        .mount(&server)
-        .await;
 
-    assert_wheel_metadata_readable(&server).await?;
+    assert_wheel_metadata_readable(&server, MetadataRangeRequest::Require).await?;
 
     Ok(())
 }
@@ -209,19 +190,9 @@ async fn remote_metadata_redirect_cross_origin() -> Result<()> {
         .and(path("/artifact"))
         .and(basic_auth("source-user", "source-password"))
         .and(header_exists(RANGE.as_str()))
-        .respond_with(ResponseTemplate::new(303).insert_header(LOCATION, target.clone()))
-        .expect(1)
-        .named("ranged GET request to the redirecting wheel URL")
-        .mount(&source_server)
-        .await;
-    // A streaming retry should be sent to the source when the range request cannot be used.
-    Mock::given(method("GET"))
-        .and(path("/artifact"))
-        .and(basic_auth("source-user", "source-password"))
-        .and(header_missing(RANGE))
         .respond_with(ResponseTemplate::new(303).insert_header(LOCATION, target))
         .expect(1)
-        .named("streaming fallback GET request to the redirecting wheel URL")
+        .named("ranged GET request to the redirecting wheel URL")
         .mount(&source_server)
         .await;
     // The redirected `HEAD` request should omit the source credentials on the new origin.
@@ -237,29 +208,17 @@ async fn remote_metadata_redirect_cross_origin() -> Result<()> {
         .named("unauthenticated HEAD request to the cross-origin redirect target")
         .mount(&target_server)
         .await;
-    let ranged_wheel = wheel.clone();
-    // The range request should not be sent to the cross-origin redirect target.
     Mock::given(method("GET"))
         .and(path("/head-wheel"))
         .and(header_missing(AUTHORIZATION))
         .and(header_exists(RANGE.as_str()))
-        .respond_with(move |request: &Request| wheel_range_response(request, &ranged_wheel))
-        .expect(0)
+        .respond_with(move |request: &Request| wheel_range_response(request, &wheel))
+        .expect(1)
         .named("unauthenticated ranged GET request to the cross-origin redirect target")
         .mount(&target_server)
         .await;
-    // The streaming retry should follow the redirect without forwarding source credentials.
-    Mock::given(method("GET"))
-        .and(path("/head-wheel"))
-        .and(header_missing(AUTHORIZATION))
-        .and(header_missing(RANGE))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(wheel, "application/octet-stream"))
-        .expect(1)
-        .named("unauthenticated streaming GET request to the cross-origin redirect target")
-        .mount(&target_server)
-        .await;
 
-    assert_wheel_metadata_readable(&source_server).await?;
+    assert_wheel_metadata_readable(&source_server, MetadataRangeRequest::Require).await?;
 
     Ok(())
 }
@@ -271,8 +230,15 @@ async fn remote_metadata_redirect_cross_origin() -> Result<()> {
 async fn remote_metadata_redirect_method_specific_target() -> Result<()> {
     let source_server = MockServer::start().await;
     let target_server = MockServer::start().await;
-    // Separate the metadata from the central directory so reading it requires multiple ranges.
+    // A streaming scan must pass the payload to reach METADATA. Padding separates
+    // METADATA from the central directory, so a range reader must seek twice.
     let mut writer = ZipFileWriter::new(Vec::new());
+    writer
+        .write_entry_whole(
+            ZipEntryBuilder::new("ok/payload.bin".into(), Compression::Stored),
+            &vec![0; 960 * 1024],
+        )
+        .await?;
     writer
         .write_entry_whole(
             ZipEntryBuilder::new("ok-1.0.0.dist-info/METADATA".into(), Compression::Stored),
@@ -282,20 +248,20 @@ async fn remote_metadata_redirect_method_specific_target() -> Result<()> {
     writer
         .write_entry_whole(
             ZipEntryBuilder::new("padding".into(), Compression::Stored),
-            &[0; 32_768],
+            &vec![0; 64 * 1024],
         )
         .await?;
     let wheel = writer.close().await?;
     let wheel_len = wheel.len();
     let head_target = authenticated_url(
         &target_server.uri(),
-        "/head-wheel",
+        "/head-wheel?sig=head-only",
         "head-user",
         "head-password",
     )?;
     let get_target = authenticated_url(
         &target_server.uri(),
-        "/get-wheel",
+        "/get-wheel?sig=get-only",
         "get-user",
         "get-password",
     )?;
@@ -314,25 +280,16 @@ async fn remote_metadata_redirect_method_specific_target() -> Result<()> {
         .and(path("/artifact"))
         .and(basic_auth("source-user", "source-password"))
         .and(header_exists(RANGE.as_str()))
-        .respond_with(ResponseTemplate::new(303).insert_header(LOCATION, get_target.clone()))
-        .expect(1)
-        .named("ranged GET request to the redirecting wheel URL")
-        .mount(&source_server)
-        .await;
-    // The streaming retry should receive the same signed `GET` target.
-    Mock::given(method("GET"))
-        .and(path("/artifact"))
-        .and(basic_auth("source-user", "source-password"))
-        .and(header_missing(RANGE))
         .respond_with(ResponseTemplate::new(303).insert_header(LOCATION, get_target))
-        .expect(1)
-        .named("streaming fallback GET request to the redirecting wheel URL")
+        .expect(2)
+        .named("ranged GET request to the redirecting wheel URL")
         .mount(&source_server)
         .await;
     // The redirected probe should use the credentials embedded in the signed `HEAD` target.
     Mock::given(method("HEAD"))
         .and(path("/head-wheel"))
         .and(basic_auth("head-user", "head-password"))
+        .and(query_param("sig", "head-only"))
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header(ACCEPT_RANGES, "bytes")
@@ -342,25 +299,14 @@ async fn remote_metadata_redirect_method_specific_target() -> Result<()> {
         .named("HEAD request to the method-specific HEAD redirect target")
         .mount(&target_server)
         .await;
-    let ranged_wheel = wheel.clone();
-    // The range request should not be sent to the signed `GET` target.
     Mock::given(method("GET"))
         .and(path("/get-wheel"))
         .and(basic_auth("get-user", "get-password"))
+        .and(query_param("sig", "get-only"))
         .and(header_exists(RANGE.as_str()))
-        .respond_with(move |request: &Request| wheel_range_response(request, &ranged_wheel))
-        .expect(0)
+        .respond_with(move |request: &Request| wheel_range_response(request, &wheel))
+        .expect(2)
         .named("ranged GET request to the method-specific GET redirect target")
-        .mount(&target_server)
-        .await;
-    // The streaming retry should use the credentials embedded in the signed `GET` target.
-    Mock::given(method("GET"))
-        .and(path("/get-wheel"))
-        .and(basic_auth("get-user", "get-password"))
-        .and(header_missing(RANGE))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(wheel, "application/octet-stream"))
-        .expect(1)
-        .named("streaming GET request to the method-specific GET redirect target")
         .mount(&target_server)
         .await;
     // A `GET` request should not reuse the signed `HEAD` target.
@@ -380,8 +326,25 @@ async fn remote_metadata_redirect_method_specific_target() -> Result<()> {
         .mount(&target_server)
         .await;
 
-    assert_wheel_metadata_readable(&source_server).await?;
+    assert_wheel_metadata_readable(&source_server, MetadataRangeRequest::Require).await?;
 
+    let mut transferred = 0;
+    for request in target_server
+        .received_requests()
+        .await
+        .context("recorded storage requests")?
+    {
+        if request.method == Method::GET {
+            let range = request.headers.get(RANGE).context("full wheel download")?;
+            let (start, end) =
+                parse_byte_range(range.to_str()?, wheel_len).context("invalid range")?;
+            transferred += end - start + 1;
+        }
+    }
+    assert!(
+        transferred < wheel_len,
+        "range requests transferred {transferred} bytes for a {wheel_len}-byte wheel"
+    );
     Ok(())
 }
 
@@ -432,7 +395,7 @@ async fn remote_metadata_bounded_ranges() -> Result<()> {
         .mount(&server)
         .await;
 
-    assert_wheel_metadata_readable(&server).await
+    assert_wheel_metadata_readable(&server, MetadataRangeRequest::Require).await
 }
 
 #[tokio::test]
@@ -488,7 +451,7 @@ async fn remote_metadata_rejects_overflowing_zip64_size() -> Result<()> {
         .mount(&server)
         .await;
 
-    let error = assert_wheel_metadata_readable(&server)
+    let error = assert_wheel_metadata_readable(&server, MetadataRangeRequest::Require)
         .await
         .expect_err("the overflowing entry size should be rejected");
     let Some(ZipError::InvalidEntryDataRange) = error
@@ -500,78 +463,160 @@ async fn remote_metadata_rejects_overflowing_zip64_size() -> Result<()> {
     Ok(())
 }
 
-/// A redirect target may reject range requests while allowing a full download. The range request
-/// should not reach the target; metadata should be read after retrying the source without a `Range`
-/// header.
+/// A wheel whose storage endpoint needs a streaming fallback must not disable
+/// range reads for the next wheel from the same index.
+#[test_case(200; "storage ignores Range")]
+#[test_case(206; "malformed Content-Range")]
+#[test_case(403; "signature rejects Range")]
 #[tokio::test]
-async fn remote_metadata_redirect_range_forbidden() -> Result<()> {
-    let source_server = MockServer::start().await;
-    let target_server = MockServer::start().await;
-    let wheel = wheel()?;
-    let target = format!("{}/wheel", target_server.uri());
-    // The initial metadata probe should authenticate to the source and receive a redirect.
+async fn remote_metadata_range_fallback_is_local_to_redirected_wheel(status: u16) -> Result<()> {
+    let server = MockServer::start().await;
+    let storage = MockServer::start().await;
+    let first = wheel()?;
+    let second_filename = "ok-2.0.0-py3-none-any.whl";
+    let second = fs_err::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test/links")
+            .join(second_filename),
+    )?;
+
+    Mock::given(path("/first"))
+        .and(basic_auth("source-user", "source-password"))
+        .respond_with(ResponseTemplate::new(303).insert_header(LOCATION, storage.uri()))
+        .expect(3)
+        .mount(&server)
+        .await;
     Mock::given(method("HEAD"))
-        .and(path("/artifact"))
-        .and(basic_auth("source-user", "source-password"))
-        .respond_with(ResponseTemplate::new(303).insert_header(LOCATION, target.clone()))
-        .expect(1)
-        .mount(&source_server)
-        .await;
-    // The range reader should retry the source with an authenticated range request.
-    Mock::given(method("GET"))
-        .and(path("/artifact"))
-        .and(basic_auth("source-user", "source-password"))
-        .and(header_exists(RANGE.as_str()))
-        .respond_with(ResponseTemplate::new(303).insert_header(LOCATION, target.clone()))
-        .expect(1)
-        .named("ranged GET request to the redirecting wheel URL")
-        .mount(&source_server)
-        .await;
-    // A streaming retry should be sent to the source when the range request cannot be used.
-    Mock::given(method("GET"))
-        .and(path("/artifact"))
-        .and(basic_auth("source-user", "source-password"))
-        .and(header_missing(RANGE))
-        .respond_with(ResponseTemplate::new(303).insert_header(LOCATION, target))
-        .expect(1)
-        .named("streaming fallback GET request to the redirecting wheel URL")
-        .mount(&source_server)
-        .await;
-    // The redirected `HEAD` request should omit the source credentials, and its response should
-    // advertise range support.
-    Mock::given(method("HEAD"))
-        .and(path("/wheel"))
         .and(header_missing(AUTHORIZATION))
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header(ACCEPT_RANGES, "bytes")
-                .insert_header(CONTENT_LENGTH, wheel.len().to_string()),
+                .insert_header(CONTENT_LENGTH, first.len().to_string()),
         )
         .expect(1)
-        .mount(&target_server)
+        .mount(&storage)
         .await;
-    // The range request should not be sent to the redirect target.
+    let mut rejected_range = ResponseTemplate::new(status).set_body_bytes(first.clone());
+    if status == 206 {
+        rejected_range = rejected_range.insert_header(CONTENT_RANGE, "bytes ?/invalid");
+    }
     Mock::given(method("GET"))
-        .and(path("/wheel"))
         .and(header_missing(AUTHORIZATION))
         .and(header_exists(RANGE.as_str()))
-        .respond_with(ResponseTemplate::new(403))
-        .expect(0)
-        .named("forbidden range request to the redirect target")
-        .mount(&target_server)
+        .respond_with(rejected_range)
+        .expect(1)
+        .mount(&storage)
         .await;
-    // The streaming retry should follow the redirect without forwarding source credentials.
     Mock::given(method("GET"))
-        .and(path("/wheel"))
         .and(header_missing(AUTHORIZATION))
         .and(header_missing(RANGE))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(wheel, "application/octet-stream"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(first))
         .expect(1)
-        .named("streaming GET request to the redirect target")
-        .mount(&target_server)
+        .mount(&storage)
         .await;
 
-    assert_wheel_metadata_readable(&source_server).await
+    Mock::given(method("HEAD"))
+        .and(path("/second"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header(ACCEPT_RANGES, "bytes")
+                .insert_header(CONTENT_LENGTH, second.len().to_string()),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/second"))
+        .and(header_exists(RANGE.as_str()))
+        .respond_with(move |request: &Request| wheel_range_response(request, &second))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let index = IndexUrl::from_str(&server.uri())?;
+    let client =
+        RegistryClientBuilder::new(BaseClientBuilder::default(), Cache::temp()?.init().await?)
+            .build()?;
+    let capabilities = IndexCapabilities::default();
+    let git = GitResolver::default();
+    let first_url = authenticated_url(&server.uri(), "/first", "source-user", "source-password")?;
+    let first = registry_wheel(&index, "ok-1.0.0-py3-none-any.whl", &first_url)?;
+    client
+        .wheel_metadata(&first, &git, &capabilities, None)
+        .await?;
+
+    let second = registry_wheel(&index, second_filename, &format!("{}/second", server.uri()))?;
+    client
+        .wheel_metadata(&second, &git, &capabilities, None)
+        .await?;
+    Ok(())
+}
+
+/// A wheel advertised without PEP 658 metadata.
+fn registry_wheel(index: &IndexUrl, filename: &str, url: &str) -> Result<BuiltDist> {
+    let wheel = RegistryBuiltWheel {
+        filename: WheelFilename::from_str(filename)?,
+        file: Box::new(File {
+            dist_info_metadata: None,
+            filename: filename.into(),
+            hashes: HashDigests::empty(),
+            requires_python: None,
+            size: None,
+            upload_time_utc_ms: None,
+            location: CanonicalFileLocation::from_lockfile(SafeUrl::parse(url)?.into()),
+            yanked: None,
+        }),
+        index: index.clone(),
+        size_is_authoritative: false,
+    };
+    Ok(BuiltDist::Registry(RegistryBuiltDist {
+        wheels: vec![wheel],
+        best_wheel_index: 0,
+        sdist: None,
+    }))
+}
+
+/// A storage error can reach the user through the range reader, I/O layer and ZIP reader.
+#[tokio::test]
+async fn remote_metadata_redirect_error_redacts_storage_url() -> Result<()> {
+    let index = MockServer::start().await;
+    let storage = MockServer::start().await;
+    Mock::given(method("HEAD"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header(ACCEPT_RANGES, "bytes")
+                .insert_header(CONTENT_LENGTH, "65536"),
+        )
+        .mount(&index)
+        .await;
+    Mock::given(method("GET"))
+        .and(header_exists(RANGE.as_str()))
+        .respond_with(ResponseTemplate::new(302).insert_header(
+            LOCATION,
+            format!("{}/secret-path?sig=secret-token", storage.uri()),
+        ))
+        .expect(1)
+        .mount(&index)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/secret-path"))
+        .and(header_exists(RANGE.as_str()))
+        .and(header_missing(AUTHORIZATION))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount(&storage)
+        .await;
+
+    let error = assert_wheel_metadata_readable(&index, MetadataRangeRequest::Fallback)
+        .await
+        .expect_err("storage failure must reach the caller");
+    let diagnostic = format!("{error:#}");
+    assert!(
+        diagnostic.contains("500") && diagnostic.contains(&storage.uri()),
+        "{diagnostic}"
+    );
+    assert!(!diagnostic.contains("secret-"), "{diagnostic}");
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -589,16 +634,25 @@ fn header_missing(header: HeaderName) -> HeaderMissing {
 }
 
 /// Loads the wheel fixture served by each redirect target.
-fn wheel() -> Result<Vec<u8>> {
+pub(super) fn wheel() -> Result<Vec<u8>> {
     Ok(fs_err::read(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test/links/ok-1.0.0-py3-none-any.whl"),
     )?)
 }
 
 /// Reads wheel metadata through the authenticated source URL shared by each redirect scenario.
-async fn assert_wheel_metadata_readable(source_server: &MockServer) -> Result<()> {
+async fn assert_wheel_metadata_readable(
+    source_server: &MockServer,
+    range_request: MetadataRangeRequest,
+) -> Result<()> {
     let cache = Cache::temp()?.init().await?;
-    let client = RegistryClientBuilder::new(BaseClientBuilder::default(), cache).build()?;
+    let client = RegistryClientBuilder::new(
+        BaseClientBuilder::default()
+            .retries(0)
+            .metadata_range_request(range_request),
+        cache,
+    )
+    .build()?;
     let url = authenticated_url(
         &source_server.uri(),
         "/artifact",
@@ -633,7 +687,7 @@ fn authenticated_url(base: &str, path: &str, username: &str, password: &str) -> 
 }
 
 /// Serves a byte range from the wheel fixture, as an artifact host would.
-fn wheel_range_response(request: &Request, wheel: &[u8]) -> ResponseTemplate {
+pub(super) fn wheel_range_response(request: &Request, wheel: &[u8]) -> ResponseTemplate {
     let Some((start, end)) = request
         .headers
         .get(RANGE)

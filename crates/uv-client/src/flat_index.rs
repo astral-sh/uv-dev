@@ -13,7 +13,8 @@ use uv_small_str::SmallString;
 
 use crate::cached_client::{CacheControl, CachedClientError};
 use crate::html::SimpleDetailHTML;
-use crate::{CachedClient, Connectivity, Error, ErrorKind, OwnedArchive, RetryState};
+use crate::listing::{ListingGrants, ParsedListing};
+use crate::{Connectivity, Error, ErrorKind, OwnedArchive, RegistryClient, RetryState};
 
 #[derive(Debug, thiserror::Error)]
 pub enum FlatIndexError {
@@ -121,19 +122,14 @@ impl FlatIndexEntries {
 /// remote HTML indexes).
 #[derive(Debug, Clone)]
 pub struct FlatIndexClient<'a> {
-    client: &'a CachedClient,
-    connectivity: Connectivity,
+    client: &'a RegistryClient,
     cache: &'a Cache,
 }
 
 impl<'a> FlatIndexClient<'a> {
     /// Create a new [`FlatIndexClient`].
-    pub fn new(client: &'a CachedClient, connectivity: Connectivity, cache: &'a Cache) -> Self {
-        Self {
-            client,
-            connectivity,
-            cache,
-        }
+    pub fn new(client: &'a RegistryClient, cache: &'a Cache) -> Self {
+        Self { client, cache }
     }
 
     /// Read the directories and flat remote indexes from `--find-links`.
@@ -205,7 +201,7 @@ impl<'a> FlatIndexClient<'a> {
             "html",
             format!("{}.msgpack", cache_digest(url)),
         );
-        let cache_control = match self.connectivity {
+        let cache_control = match self.client.connectivity() {
             Connectivity::Online => CacheControl::from(
                 self.cache
                     .freshness(&cache_entry, None, None)
@@ -214,35 +210,44 @@ impl<'a> FlatIndexClient<'a> {
             Connectivity::Offline => CacheControl::AllowStale,
         };
 
-        let flat_index_request = self
-            .client
+        let client = self.client.cached_client();
+        let flat_index_request = client
             .uncached()
-            .for_host(url)
             .get(url.clone())
             .header("Accept-Encoding", "gzip")
             .header("Accept", "text/html")
             .build()
             .map_err(|err| {
-                ErrorKind::from_reqwest(url.clone(), err, self.client.certificate_source())
+                ErrorKind::from_reqwest(url.clone(), err, client.certificate_source())
             })?;
         let parse_simple_response = |response: Response, _: &mut RetryState| {
             async {
-                // Use the response URL, rather than the request URL, as the base for relative URLs.
-                // This ensures that we handle redirects and other URL transformations correctly.
-                let url = SafeUrl::from_url(response.url().clone());
-
+                let base = SafeUrl::from_url(response.url().clone());
+                let url = SafeUrl::from_url(response.diagnostic_url().into_owned());
+                let mut grants = ListingGrants::from_response(self.client, flat_index, &response);
                 let text = response.text_utf8_lossy().await.map_err(|err| {
-                    ErrorKind::from_reqwest(url.clone(), err, self.client.certificate_source())
+                    ErrorKind::from_reqwest(url.clone(), err, client.certificate_source())
                 })?;
-                let unarchived = Self::parse_html(&text, &url)
-                    .map_err(|err| Error::from_html_err(err, url.clone()))?;
-                OwnedArchive::from_unarchived(&unarchived)
+                let unarchived =
+                    Self::parse_html(&text, &base).map_err(|err| Error::from_html_err(err, url))?;
+                if let Some(grants) = &mut grants {
+                    for file in &unarchived {
+                        if IndexEntryFilename::try_from_normalized_filename(&file.filename)
+                            .is_some()
+                        {
+                            grants.advertise(&file.location, file.dist_info_metadata.is_some());
+                        }
+                    }
+                }
+                Ok::<_, Error>(ParsedListing {
+                    detail: OwnedArchive::from_unarchived(&unarchived)?,
+                    grants,
+                })
             }
             .boxed_local()
             .instrument(info_span!("parse_flat_index_html", url = % url))
         };
-        let response = self
-            .client
+        let response = client
             .get_cacheable_with_retry(
                 flat_index_request,
                 &cache_entry,
@@ -251,7 +256,8 @@ impl<'a> FlatIndexClient<'a> {
             )
             .await;
         match response {
-            Ok(files) => {
+            Ok(listing) => {
+                let files = listing.publish(self.client);
                 let files = files.iter().map(|file| {
                     rkyv::deserialize::<VerbatimFile, rkyv::rancor::Error>(file)
                         .expect("archived version always deserializes")
@@ -294,7 +300,7 @@ impl<'a> FlatIndexClient<'a> {
                 Ok(file) => Some(file),
                 Err(err) => {
                     // Ignore files with unparsable version specifiers.
-                    debug!("Skipping file in `{}`: {err}", url);
+                    debug!("Skipping file: {err}");
                     None
                 }
             })

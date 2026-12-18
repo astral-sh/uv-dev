@@ -29,13 +29,7 @@ async fn test_user_agent_has_version() -> Result<()> {
 
     // Send request to our dummy server
     let url = SafeUrl::from_str(&format!("http://{addr}"))?;
-    let res = client
-        .cached_client()
-        .uncached()
-        .for_host(&url)
-        .get(url)
-        .send()
-        .await?;
+    let res = client.cached_client().uncached().get(url).send().await?;
 
     // Check the HTTP status
     assert!(res.status().is_success());
@@ -88,13 +82,7 @@ async fn test_user_agent_has_subcommand() -> Result<()> {
 
     // Send request to our dummy server
     let url = SafeUrl::from_str(&format!("http://{addr}"))?;
-    let res = client
-        .cached_client()
-        .uncached()
-        .for_host(&url)
-        .get(url)
-        .send()
-        .await?;
+    let res = client.cached_client().uncached().get(url).send().await?;
 
     // Check the HTTP status
     assert!(res.status().is_success());
@@ -183,13 +171,7 @@ async fn test_user_agent_has_linehaul() -> Result<()> {
 
     // Send request to our dummy server
     let url = SafeUrl::from_str(&format!("http://{addr}"))?;
-    let res = client
-        .cached_client()
-        .uncached()
-        .for_host(&url)
-        .get(url)
-        .send()
-        .await?;
+    let res = client.cached_client().uncached().get(url).send().await?;
 
     // Check the HTTP status
     assert!(res.status().is_success());

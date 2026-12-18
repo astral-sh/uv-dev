@@ -13,6 +13,7 @@ use uv_reqwest::{Request, Response};
 use zerocopy::byteorder::little_endian::{U32, U64};
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
+use uv_auth::AuthenticatedListing;
 use uv_cache::{CacheEntry, Freshness};
 use uv_fastid::Id;
 use uv_fs::write_atomic;
@@ -115,35 +116,41 @@ pub enum CachedClientError<CallbackError: std::error::Error + 'static> {
     },
 }
 
-impl<CallbackError: std::error::Error + 'static> CachedClientError<CallbackError> {
-    /// Attach the combined number of retries to the error context, discarding the previous count.
-    fn with_retries(self, retries: u32) -> Self {
-        match self {
-            Self::Client(err) => Self::Client(err.with_retries(retries)),
-            Self::Callback {
-                retries: _,
-                err,
-                duration,
-            } => Self::Callback {
-                retries,
-                err,
-                duration,
-            },
-        }
-    }
+/// The failure that ended a cache attempt, before attaching operation totals.
+enum AttemptError<E> {
+    Client(Error),
+    Callback(E),
+}
 
-    fn retries(&self) -> u32 {
-        match self {
-            Self::Client(err) => err.retries(),
-            Self::Callback { retries, .. } => *retries,
-        }
-    }
-
+impl<E: std::error::Error + 'static> AttemptError<E> {
     fn error(&self) -> &(dyn std::error::Error + 'static) {
         match self {
             Self::Client(err) => err,
-            Self::Callback { err, .. } => err,
+            Self::Callback(err) => err,
         }
+    }
+
+    fn finish(self, retries: u32, duration: Duration) -> CachedClientError<E> {
+        match self {
+            Self::Client(err) => CachedClientError::Client(err.with_retries(retries, duration)),
+            Self::Callback(err) => CachedClientError::Callback {
+                retries,
+                duration,
+                err,
+            },
+        }
+    }
+}
+
+impl<E> From<Error> for AttemptError<E> {
+    fn from(err: Error) -> Self {
+        Self::Client(err)
+    }
+}
+
+impl<E> From<ErrorKind> for AttemptError<E> {
+    fn from(err: ErrorKind) -> Self {
+        Self::Client(err.into())
     }
 }
 
@@ -228,6 +235,41 @@ impl CachedClient {
     pub(crate) fn certificate_source(&self) -> CertificateSource {
         self.0.certificate_source()
     }
+}
+
+/// One cache operation can revalidate an entry, refetch a corrupt payload,
+/// and resume a partial download. All its sends share a retry budget.
+struct CacheOperation<'a> {
+    client: &'a BaseClient,
+    retries: RetryState,
+}
+
+impl<'a> CacheOperation<'a> {
+    fn new(client: &'a BaseClient, request: &Request) -> Self {
+        Self {
+            client,
+            retries: RetryState::start(client.retry_policy(), request.url().clone()),
+        }
+    }
+
+    async fn run<T, E: std::error::Error + 'static>(
+        mut self,
+        request: Request,
+        attempt: impl AsyncFn(&mut Self, Request) -> Result<T, AttemptError<E>>,
+    ) -> Result<T, CachedClientError<E>> {
+        let start = Instant::now();
+        loop {
+            let req = request.try_clone().expect("HTTP request must be cloneable");
+            let err = match attempt(&mut self, req).await {
+                Ok(payload) => return Ok(payload),
+                Err(err) => err,
+            };
+            let Some(delay) = self.retries.should_retry(err.error(), 0) else {
+                return Err(err.finish(self.retries.total_retries(), start.elapsed()));
+            };
+            self.retries.sleep_backoff(delay).await;
+        }
+    }
 
     /// Make a cached request with a custom response transformation while using
     /// the `Cacheable` trait to (de)serialize cached responses.
@@ -245,16 +287,14 @@ impl CachedClient {
     async fn get_cacheable<
         Payload: Cacheable + 'static,
         CallBackError: std::error::Error + 'static,
-        Callback: AsyncFnOnce(Response) -> Result<Payload, CallBackError>,
+        Callback: AsyncFnOnce(Response, &mut RetryState) -> Result<Payload, CallBackError>,
     >(
-        &self,
+        &mut self,
         req: Request,
         cache_entry: &CacheEntry,
         cache_control: CacheControl,
         response_callback: Callback,
-    ) -> Result<Payload::Target, CachedClientError<CallBackError>> {
-        let start = Instant::now();
-
+    ) -> Result<Payload::Target, AttemptError<CallBackError>> {
         if matches!(cache_control, CacheControl::AllowStale) {
             let (req, cached) = self
                 .read_and_decode_stale_cache::<Payload>(req, cache_entry)
@@ -280,15 +320,8 @@ impl CachedClient {
                 }
             }
 
-            let (response, cache_policy) = self.fresh_request(req, cache_control).await?;
             return self
-                .run_response_callback(
-                    cache_entry,
-                    cache_policy,
-                    start,
-                    response,
-                    response_callback,
-                )
+                .fetch_and_cache(req, cache_entry, cache_control, response_callback)
                 .await;
         }
 
@@ -382,13 +415,14 @@ impl CachedClient {
                 response,
                 cache_policy,
             } => {
-                // If we got a modified response, but it's a 304, then a validator failed (e.g., the
-                // ETag didn't match). We need to make a fresh request.
+                // A 304 is unusable if validation failed or the account may have changed.
                 if response.status() == http::StatusCode::NOT_MODIFIED {
-                    warn!(
-                        "Server returned unusable 304 for: {}",
-                        SafeUrl::from_url(fresh_req.url().clone())
-                    );
+                    if AuthenticatedListing::from_response(&response).is_none() {
+                        warn!(
+                            "Server returned unusable 304 for: {}",
+                            SafeUrl::from_url(fresh_req.url().clone())
+                        );
+                    }
                     self.resend_and_heal_cache(
                         fresh_req,
                         cache_entry,
@@ -400,7 +434,6 @@ impl CachedClient {
                     self.run_response_callback(
                         cache_entry,
                         cache_policy,
-                        start,
                         response,
                         response_callback,
                     )
@@ -410,78 +443,54 @@ impl CachedClient {
         }
     }
 
-    /// Make a request without checking whether the cache is fresh.
-    async fn skip_cache<
-        Payload: Serialize + DeserializeOwned + Send + 'static,
+    async fn fetch_and_cache<
+        Payload: Cacheable,
         CallBackError: std::error::Error + 'static,
-        Callback: AsyncFnOnce(Response) -> Result<Payload, CallBackError>,
+        Callback: AsyncFnOnce(Response, &mut RetryState) -> Result<Payload, CallBackError>,
     >(
-        &self,
+        &mut self,
         req: Request,
         cache_entry: &CacheEntry,
         cache_control: CacheControl,
         response_callback: Callback,
-    ) -> Result<Payload, CachedClientError<CallBackError>> {
-        let start = Instant::now();
+    ) -> Result<Payload::Target, AttemptError<CallBackError>> {
         let (response, cache_policy) = self.fresh_request(req, cache_control).await?;
-
-        let payload = self
-            .run_response_callback(cache_entry, cache_policy, start, response, async |resp| {
-                let payload = response_callback(resp).await?;
-                Ok(SerdeCacheable { inner: payload })
-            })
-            .await?;
-
-        Ok(payload)
+        self.run_response_callback(cache_entry, cache_policy, response, response_callback)
+            .await
     }
 
     async fn resend_and_heal_cache<
         Payload: Cacheable,
         CallBackError: std::error::Error + 'static,
-        Callback: AsyncFnOnce(Response) -> Result<Payload, CallBackError>,
+        Callback: AsyncFnOnce(Response, &mut RetryState) -> Result<Payload, CallBackError>,
     >(
-        &self,
+        &mut self,
         req: Request,
         cache_entry: &CacheEntry,
         cache_control: CacheControl,
         response_callback: Callback,
-    ) -> Result<Payload::Target, CachedClientError<CallBackError>> {
+    ) -> Result<Payload::Target, AttemptError<CallBackError>> {
         let _ = fs_err::tokio::remove_file(&cache_entry.path()).await;
-        let start = Instant::now();
-        let (response, cache_policy) = self.fresh_request(req, cache_control).await?;
-        self.run_response_callback(
-            cache_entry,
-            cache_policy,
-            start,
-            response,
-            response_callback,
-        )
-        .await
+        // Allocate the repair request only when the cached payload cannot be used.
+        Box::pin(self.fetch_and_cache(req, cache_entry, cache_control, response_callback)).await
     }
 
     async fn run_response_callback<
         Payload: Cacheable,
         CallBackError: std::error::Error + 'static,
-        Callback: AsyncFnOnce(Response) -> Result<Payload, CallBackError>,
+        Callback: AsyncFnOnce(Response, &mut RetryState) -> Result<Payload, CallBackError>,
     >(
-        &self,
+        &mut self,
         cache_entry: &CacheEntry,
         cache_policy: Option<Box<CachePolicy>>,
-        start: Instant,
         response: Response,
         response_callback: Callback,
-    ) -> Result<Payload::Target, CachedClientError<CallBackError>> {
+    ) -> Result<Payload::Target, AttemptError<CallBackError>> {
         let new_cache = info_span!("new_cache", file = %cache_entry.path().display());
-        let data = response_callback(response)
+        let data = response_callback(response, &mut self.retries)
             .boxed_local()
             .await
-            .map_err(|err| CachedClientError::Callback {
-                // These retries are already counted in RetryState, so don't count them again.
-                // The outer loop fills in the total before returning the error to the caller.
-                retries: 0,
-                err,
-                duration: start.elapsed(),
-            })?;
+            .map_err(AttemptError::Callback)?;
         let Some(cache_policy) = cache_policy else {
             return Ok(data.into_target());
         };
@@ -513,7 +522,7 @@ impl CachedClient {
         let path = cache_entry.path().to_path_buf();
         let span = Span::current();
         let (req, cached) = self
-            .0
+            .client
             .cache_read_runtime()
             .spawn_blocking(move || {
                 span.in_scope(|| {
@@ -585,7 +594,7 @@ impl CachedClient {
         cache_entry: &CacheEntry,
     ) -> (Request, Result<Option<Payload::Target>, Error>) {
         let path = cache_entry.path().to_path_buf();
-        self.0
+        self.client
             .cache_read_runtime()
             .spawn_blocking(move || {
                 let cached = DataWithCachePolicy::from_path_sync(&path).and_then(|cached| {
@@ -602,7 +611,7 @@ impl CachedClient {
     }
 
     async fn send_cached_handle_stale(
-        &self,
+        &mut self,
         req: Request,
         cache_control: CacheControl,
         cached: DataWithCachePolicy,
@@ -610,41 +619,20 @@ impl CachedClient {
     ) -> Result<CachedResponse, Error> {
         let url = SafeUrl::from_url(req.url().clone());
         debug!("Sending revalidation request for: {url}");
-        let start = Instant::now();
-        let mut response = self
-            .0
-            .execute(req)
+        let response = self
+            .send(req, &url, cache_control)
             .instrument(info_span!("revalidation_request", url = %url))
-            .await
-            .map_err(|err| {
-                Error::from_reqwest_middleware(url.clone(), err, start, self.certificate_source())
-            })?;
-        trace!(
-            "Received response for revalidation request with status {} for: {}",
-            response.status(),
-            url
-        );
+            .await?;
 
-        // Check for HTTP error status and extract problem details if available
-        let retry_count = response
-            .extensions()
-            .get::<uv_reqwest_retry::RetryCount>()
-            .map(|retries| retries.value());
-
-        if let Err(status_error) = response.error_for_status_ref() {
-            let problem_details = ProblemDetails::try_from_response(response).await;
-            return Err(Error::new(
-                ErrorKind::from_reqwest_with_problem_details(url, status_error, problem_details),
-                retry_count.unwrap_or_default(),
-                start.elapsed(),
-            ));
-        }
-
-        // If the user set a custom `Cache-Control` header, override it.
-        if let CacheControl::Override(header) = &cache_control {
-            response
-                .headers_mut()
-                .insert(http::header::CACHE_CONTROL, header.clone());
+        // The cached bytes may belong to another account. Fetch a fresh body
+        // before using the redirect credential to authorize any listed files.
+        if response.status() == http::StatusCode::NOT_MODIFIED
+            && AuthenticatedListing::from_response(&response).is_some()
+        {
+            return Ok(CachedResponse::ModifiedOrNew {
+                response,
+                cache_policy: None,
+            });
         }
 
         match cached
@@ -673,44 +661,14 @@ impl CachedClient {
 
     #[instrument(skip_all, fields(url = %SafeUrl::from_url(req.url().clone())))]
     async fn fresh_request(
-        &self,
+        &mut self,
         req: Request,
         cache_control: CacheControl,
     ) -> Result<(Response, Option<Box<CachePolicy>>), Error> {
         let url = SafeUrl::from_url(req.url().clone());
         debug!("Sending fresh {} request for: {}", req.method(), url);
         let cache_policy_builder = CachePolicyBuilder::new(&req);
-        let start = Instant::now();
-        let mut response = self.0.execute(req).await.map_err(|err| {
-            Error::from_reqwest_middleware(url.clone(), err, start, self.certificate_source())
-        })?;
-        trace!(
-            "Received response for fresh request with status {} for: {}",
-            response.status(),
-            url
-        );
-
-        // If the user set a custom `Cache-Control` header, override it.
-        if let CacheControl::Override(header) = &cache_control {
-            response
-                .headers_mut()
-                .insert(http::header::CACHE_CONTROL, header.clone());
-        }
-
-        let retry_count = response
-            .extensions()
-            .get::<uv_reqwest_retry::RetryCount>()
-            .map(|retries| retries.value());
-
-        if let Err(status_error) = response.error_for_status_ref() {
-            let problem_details = ProblemDetails::try_from_response(response).await;
-            return Err(Error::new(
-                ErrorKind::from_reqwest_with_problem_details(url, status_error, problem_details),
-                retry_count.unwrap_or_default(),
-                start.elapsed(),
-            ));
-        }
-
+        let response = self.send(req, &url, cache_control).await?;
         let cache_policy = cache_policy_builder.build(&response);
         let cache_policy = if cache_policy.to_archived().is_storable() {
             Some(Box::new(cache_policy))
@@ -720,7 +678,37 @@ impl CachedClient {
         Ok((response, cache_policy))
     }
 
-    /// Perform a [`CachedClient::get_serde`] request with a default retry strategy.
+    async fn send(
+        &mut self,
+        request: Request,
+        url: &SafeUrl,
+        control: CacheControl,
+    ) -> Result<Response, Error> {
+        let mut response = self
+            .retries
+            .execute(self.client.middleware_client(), request)
+            .await
+            .map_err(|err| {
+                Error::from_reqwest_middleware(url.clone(), err, self.client.certificate_source())
+            })?;
+        trace!("Received HTTP {} for {url}", response.status());
+        if let Err(err) = response.error_for_status_ref() {
+            let details = ProblemDetails::try_from_response(response).await;
+            return Err(
+                ErrorKind::from_reqwest_with_problem_details(url.clone(), err, details).into(),
+            );
+        }
+        if let CacheControl::Override(header) = control {
+            response
+                .headers_mut()
+                .insert(http::header::CACHE_CONTROL, header);
+        }
+        Ok(response)
+    }
+}
+
+impl CachedClient {
+    /// Fetch or revalidate a cached serde payload, retrying transient failures.
     ///
     /// The callback shares the request's [`RetryState`]. It must use that state for any retries
     /// it performs and send subsequent requests through [`RetryState::send`].
@@ -750,9 +738,7 @@ impl CachedClient {
         Ok(payload)
     }
 
-    /// Perform a [`CachedClient::get_cacheable`] request with a default retry strategy.
-    ///
-    /// See: <https://github.com/TrueLayer/reqwest-middleware/blob/8a494c165734e24c62823714843e1c9347027e8a/reqwest-retry/src/middleware.rs#L137>
+    /// Share retries between fetching, revalidation and reading the response body.
     #[instrument(skip_all)]
     pub(crate) async fn get_cacheable_with_retry<
         Payload: Cacheable + 'static,
@@ -765,39 +751,17 @@ impl CachedClient {
         cache_control: CacheControl,
         response_callback: Callback,
     ) -> Result<Payload::Target, CachedClientError<CallBackError>> {
-        let mut retry_state = RetryState::start(self.uncached().retry_policy(), req.url().clone());
-        loop {
-            let fresh_req = req.try_clone().expect("HTTP request must be cloneable");
-            let result = self
-                .get_cacheable(
-                    fresh_req,
-                    cache_entry,
-                    cache_control.clone(),
-                    async |response| {
-                        retry_state
-                            .handle_response(response, &response_callback)
-                            .await
-                    },
-                )
-                .await;
-
-            match result {
-                Ok(ok) => return Ok(ok),
-                Err(err)
-                    if let Some(backoff) = retry_state.should_retry(err.error(), err.retries()) =>
-                {
-                    retry_state.sleep_backoff(backoff).await;
-                }
-                Err(err) => return Err(err.with_retries(retry_state.total_retries())),
-            }
-        }
+        CacheOperation::new(self.uncached(), &req)
+            .run(req, async |op, req| {
+                op.get_cacheable(req, cache_entry, cache_control.clone(), &response_callback)
+                    .await
+            })
+            .await
     }
 
-    /// Perform a [`CachedClient::skip_cache`] request with a default retry strategy.
+    /// Fetch and cache a payload without consulting an existing cache entry.
     ///
     /// The callback shares the request's [`RetryState`], as in [`Self::get_serde_with_retry`].
-    ///
-    /// See: <https://github.com/TrueLayer/reqwest-middleware/blob/8a494c165734e24c62823714843e1c9347027e8a/reqwest-retry/src/middleware.rs#L137>
     pub async fn skip_cache_with_retry<
         Payload: Serialize + DeserializeOwned + Send + 'static,
         CallBackError: std::error::Error + 'static,
@@ -809,32 +773,20 @@ impl CachedClient {
         cache_control: CacheControl,
         response_callback: Callback,
     ) -> Result<Payload, CachedClientError<CallBackError>> {
-        let mut retry_state = RetryState::start(self.uncached().retry_policy(), req.url().clone());
-        loop {
-            let fresh_req = req.try_clone().expect("HTTP request must be cloneable");
-            let result = self
-                .skip_cache(
-                    fresh_req,
+        CacheOperation::new(self.uncached(), &req)
+            .run(req, async |op, req| {
+                op.fetch_and_cache(
+                    req,
                     cache_entry,
                     cache_control.clone(),
-                    async |response| {
-                        retry_state
-                            .handle_response(response, &response_callback)
-                            .await
+                    async |response, retries| {
+                        let inner = response_callback(response, retries).await?;
+                        Ok(SerdeCacheable { inner })
                     },
                 )
-                .await;
-
-            match result {
-                Ok(ok) => return Ok(ok),
-                Err(err)
-                    if let Some(backoff) = retry_state.should_retry(err.error(), err.retries()) =>
-                {
-                    retry_state.sleep_backoff(backoff).await;
-                }
-                Err(err) => return Err(err.with_retries(retry_state.total_retries())),
-            }
-        }
+                .await
+            })
+            .await
     }
 }
 

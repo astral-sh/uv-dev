@@ -14,6 +14,7 @@ autotests = true
 include = [
     "README.md",
     "UPSTREAM.md",
+    "DESIGN.md",
     "Cargo.toml",
     "LICENSE-APACHE",
     "LICENSE-MIT",
@@ -125,7 +126,8 @@ percent-encoding = { version = "2.3", default-features = false, features = ["std
 tokio = { version = "1.0", default-features = false, features = ["net", "time"] }
 tower = { version = "0.5.2", default-features = false, features = ["retry", "timeout", "util"] }
 tower-service = { version = "0.3", default-features = false }
-tower-http = { version = "0.6.8", default-features = false, features = ["follow-redirect"] }
+tower-http = { version = "0.6.8", default-features = false, optional = true }
+iri-string = { version = "0.7", default-features = false, features = ["std"] }
 pin-project-lite = { version = "0.2.11", default-features = false }
 
 # Optional deps...
