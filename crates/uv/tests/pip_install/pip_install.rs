@@ -1740,10 +1740,109 @@ werkzeug==3.0.1
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because flask>=3.0.2 depends on click>=8.1.3 and you require click==7.0.0, we can conclude that your requirements and flask>=3.0.2 are incompatible.
-             And because you require flask==3.0.2, we can conclude that your requirements are unsatisfiable.
+      cause: You requested flask==3.0.2 and click==7.0.0.
+             flask==3.0.2 requires click>=8.1.3.
     "
     );
+
+    Ok(())
+}
+
+/// Show the input pins and the specifier used in the release's metadata.
+#[test]
+fn conflicting_pins_declared_specifiers() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.a.versions."1.0.0"]
+        requires = ["b~=2.0"]
+
+        [packages.b.versions."1.0.0"]
+        [packages.b.versions."2.0.0"]
+    "#})?;
+
+    uv_snapshot!(context.pip_install()
+        .arg("--index-url").arg(server.index_url())
+        .arg("a==1").arg("b==1.0"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: You requested a==1 and b==1.0.
+             a==1 requires b~=2.0.
+    ");
+
+    Ok(())
+}
+
+/// The proof has two root pins, but the pin on `b` comes from a constraint file.
+#[test]
+fn conflicting_pins_from_constraint() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server =
+        PackseServer::new("incompatible_versions/transitive-incompatible-with-root-version.toml");
+    context
+        .temp_dir
+        .child("constraints.txt")
+        .write_str("b==1")?;
+
+    uv_snapshot!(context.pip_install()
+        .arg("--index-url").arg(server.index_url())
+        .arg("-c").arg("constraints.txt")
+        .arg("a==1").arg("b"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because all versions of a depend on b==2.0.0 and you require a==1.0.0, we can conclude that you require b==2.0.0.
+             And because you require b==1, we can conclude that your requirements are unsatisfiable.
+    ");
+
+    Ok(())
+}
+
+/// The effective root pin for `a` differs from the requested pin.
+#[test]
+fn conflicting_pins_from_override() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server =
+        PackseServer::new("incompatible_versions/transitive-incompatible-with-root-version.toml");
+    context.temp_dir.child("overrides.txt").write_str("a==1")?;
+
+    uv_snapshot!(context.pip_install()
+        .arg("--index-url").arg(server.index_url())
+        .arg("--override").arg("overrides.txt")
+        .arg("a==2").arg("b==1"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because all versions of a depend on b==2.0.0 and you require a==1.0.0, we can conclude that you require b==2.0.0.
+             And because you require b==1, we can conclude that your requirements are unsatisfiable.
+    ");
+
+    Ok(())
+}
+
+/// A group can supply both pins even when the root is anonymous.
+#[test]
+fn conflicting_pins_from_unnamed_project_group() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server =
+        PackseServer::new("incompatible_versions/transitive-incompatible-with-root-version.toml");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+        [dependency-groups]
+        lint = ["a==1", "b==1"]
+    "#})?;
+
+    uv_snapshot!(context.pip_install()
+        .arg("--index-url").arg(server.index_url())
+        .arg("--group").arg("lint"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because all versions of a depend on b==2.0.0 and you require a==1.0.0, we can conclude that you require b==2.0.0.
+             And because you require b==1, we can conclude that your requirements are unsatisfiable.
+    ");
 
     Ok(())
 }

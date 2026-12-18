@@ -59,8 +59,8 @@ use crate::prioritized_distribution::{
     PythonRequirementKind, RegistryVariantsJson, implied_markers,
 };
 use crate::pubgrub::{
-    DependencySource, PubGrubDependency, PubGrubPackage, PubGrubPackageInner, PubGrubPriorities,
-    PubGrubPython, Range,
+    ConflictingPins, DependencySource, PubGrubDependency, PubGrubPackage, PubGrubPackageInner,
+    PubGrubPriorities, PubGrubPython, Range,
 };
 use crate::python_requirement::PythonRequirement;
 use crate::resolution::{ResolutionGraphBuilder, ResolverOutput};
@@ -92,7 +92,9 @@ use crate::resolver::system::SystemDependency;
 pub(crate) use crate::resolver::urls::Urls;
 use crate::universal_marker::UniversalMarker;
 use crate::yanks::AllowedYanks;
-use crate::{DependencyMode, Exclusions, FlatIndex, Options, ResolutionMode, VersionMap, marker};
+use crate::{
+    DependencyMode, Exclusions, FlatIndex, Flexibility, Options, ResolutionMode, VersionMap, marker,
+};
 pub(crate) use provider::MetadataUnavailable;
 pub(crate) use resolution::{
     Resolution, ResolutionDependencyEdge, ResolutionNode, ResolutionNodeId, ResolutionPackage,
@@ -462,11 +464,11 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                 // If unit propagation failed, there is no solution.
                                 return Err(self.convert_no_solution_err(
                                     err,
+                                    &state.pins,
                                     state.fork_urls,
                                     state.fork_indexes,
                                     &state.known_versions.0,
                                     state.env,
-                                    self.current_environment.clone(),
                                     &visited,
                                 ));
                             }
@@ -2708,13 +2710,20 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
     fn convert_no_solution_err(
         &self,
         mut err: pubgrub::NoSolutionError<UvDependencyProvider>,
+        pins: &FilePins<'_>,
         fork_urls: ForkUrls,
         fork_indexes: ForkIndexes,
         known_versions: &FxHashMap<PackageName, Arc<[Version]>>,
         env: ResolverEnvironment,
-        current_environment: MarkerEnvironment,
         visited: &FxHashSet<PackageName>,
     ) -> ResolveError {
+        let conflicting_pins = match self.options.flexibility {
+            Flexibility::Configurable => {
+                ConflictingPins::from_proof(&err, &self.requirements, pins, &self.index)
+            }
+            // Build isolation resolves requirements supplied by the package being built.
+            Flexibility::Fixed => None,
+        };
         err = NoSolutionError::collapse_local_version_segments(NoSolutionError::collapse_proxies(
             err,
         ));
@@ -2845,6 +2854,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
         ResolveError::NoSolution(Box::new(NoSolutionError::new(
             err,
+            conflicting_pins,
             self.index.clone(),
             included_versions,
             available_versions,
@@ -2858,7 +2868,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             fork_urls,
             fork_indexes,
             env,
-            current_environment,
+            self.current_environment.clone(),
             self.tags.clone(),
             self.workspace_members.clone(),
             self.options.clone(),
