@@ -5,6 +5,7 @@ use std::error::Error;
 use std::fmt::Write;
 use std::iter;
 use std::ops::Bound;
+use std::ptr;
 
 use indexmap::{IndexMap, IndexSet};
 use itertools::Itertools;
@@ -59,8 +60,8 @@ pub(crate) struct PubGrubReportFormatter<'a> {
 
 /// Render a PubGrub report without recursive tree traversal.
 ///
-/// This preserves the output and shared-node reference behavior of
-/// [`pubgrub::DefaultStringReporter`], whose recursive entry point is private.
+/// The iterative traversal follows [`pubgrub::DefaultStringReporter`] for numbering and referencing
+/// shared deductions.
 pub(crate) fn report(
     derivation_tree: &ErrorTree,
     formatter: &PubGrubReportFormatter<'_>,
@@ -121,6 +122,17 @@ impl IterativeReporter {
                                     external,
                                     &current.terms,
                                 ));
+                            } else if let Some(sentence) =
+                                formatter.explain_sole_candidate(derived, external)
+                            {
+                                self.lines.push(sentence);
+                                if !ptr::eq(current, root)
+                                    || !formatter.concludes_anonymous_request(current, external)
+                                {
+                                    self.lines.push(
+                                        formatter.and_explain_external(external, &current.terms),
+                                    );
+                                }
                             } else {
                                 match (derived.cause1.as_ref(), derived.cause2.as_ref()) {
                                     (
@@ -138,7 +150,10 @@ impl IterativeReporter {
                                                 &current.terms,
                                             ),
                                         ));
-                                        tasks.push(Task::Build(prior_derived));
+                                        let task = formatter
+                                            .explain_sole_candidate(prior_derived, prior_external)
+                                            .map_or(Task::Build(prior_derived), Task::Emit);
+                                        tasks.push(task);
                                     }
                                     _ => {
                                         tasks.push(Task::Emit(
@@ -323,20 +338,10 @@ impl ReportFormatter<PubGrubPackage, Range<Version>, UnavailableReason>
                         }
                         UnavailableReason::Version(reason) => {
                             let range = self.compatible_range(package, set);
-                            let message = if range.plural() {
-                                reason.plural_message()
-                            } else {
-                                reason.singular_message()
-                            };
-                            let context = reason.context_message(
-                                self.tags,
-                                self.python_requirement.target().abi_tag(),
-                            );
-                            if let Some(context) = context {
-                                format!("{}{}{}", range, padded(" ", &message, " "), context)
-                            } else {
-                                format!("{}{}", range, padded(" ", &message, ""))
-                            }
+                            format!(
+                                "{range} {}",
+                                self.format_version_reason(reason, range.plural())
+                            )
                         }
                     }
                 }
@@ -676,6 +681,111 @@ impl PubGrubReportFormatter<'_> {
         range: &'a Range<Version>,
     ) -> PackageRange<'a> {
         PackageRange::availability(package, range, Some(self))
+    }
+
+    /// An anonymous root adds no further context once its request has been explained.
+    fn concludes_anonymous_request(
+        &self,
+        conclusion: &ReportDerived,
+        request: &External<PubGrubPackage, Range<Version>, UnavailableReason>,
+    ) -> bool {
+        let External::FromDependencyOf(root, _, _, _) = request else {
+            return false;
+        };
+        matches!(&**root, PubGrubPackageInner::Root(None))
+            && self.workspace_members.is_empty()
+            && conclusion.shared_id.is_none()
+            && conclusion.terms.len() == 1
+            && matches!(conclusion.terms.get(root), Some(Term::Positive(_)))
+    }
+
+    /// Explain why the only version satisfying the next dependency cannot be used.
+    fn explain_sole_candidate(
+        &self,
+        cause: &ReportDerived,
+        next: &External<PubGrubPackage, Range<Version>, UnavailableReason>,
+    ) -> Option<String> {
+        let External::FromDependencyOf(_, _, dependency, requested) = next else {
+            return None;
+        };
+        // A shared step needs a numbered explanation that supports all of its consumers.
+        if cause.shared_id.is_some() || requested.is_singleton_constraint() {
+            return None;
+        }
+        let ((DerivationTree::External(External::NoVersions(package, missing)), rejection)
+        | (rejection, DerivationTree::External(External::NoVersions(package, missing)))) =
+            (cause.cause1.as_ref(), cause.cause2.as_ref())
+        else {
+            return None;
+        };
+        let DerivationTree::External(External::Custom(
+            other,
+            rejected,
+            UnavailableReason::Version(reason),
+        )) = rejection
+        else {
+            return None;
+        };
+        let version = rejected.as_singleton()?;
+        // The availability and rejection must together rule out the whole request, even if
+        // the consumer asks for a broader range than the intermediate proof step.
+        if dependency != package || other != package || requested.difference(missing) != *rejected {
+            return None;
+        }
+        let PubGrubPackageInner::Package { name, .. } = &**package else {
+            return None;
+        };
+        if self.workspace_members.contains(name) {
+            return None;
+        }
+        let bounds = requested.iter().exactly_one().ok()?;
+
+        // A direct URL can establish uniqueness without a registry listing. When we have a
+        // listing, check that the cutoff neither excluded this release nor hid alternatives.
+        if let Some(available) = self.available_versions.get(name)
+            && (!self.included_versions.get(name)?.contains(version)
+                || !available
+                    .range::<Version, _>(bounds)
+                    .eq(iter::once(version)))
+        {
+            return None;
+        }
+        if matches!(
+            reason,
+            UnavailableVersion::IncompatibleDist(
+                IncompatibleDist::Wheel(IncompatibleWheel::ExcludeNewer(_))
+                    | IncompatibleDist::Source(IncompatibleSource::ExcludeNewer(_))
+            )
+        ) {
+            return None;
+        }
+        // Reduction can produce bounds that are not equivalent to their PEP 440 spelling.
+        // For example, the open interval below 1 includes 1rc1, but `<1` excludes it.
+        if *requested != Range::full()
+            && Range::from(requested.to_string().parse::<VersionSpecifiers>().ok()?) != *requested
+        {
+            return None;
+        }
+        Some(format!(
+            "The only candidate uv found for {} is {version}, which {}.",
+            self.dependency_range(package, requested),
+            self.format_version_reason(reason, false),
+        ))
+    }
+
+    fn format_version_reason(&self, reason: &UnavailableVersion, plural: bool) -> String {
+        let mut message = if plural {
+            reason.plural_message()
+        } else {
+            reason.singular_message()
+        };
+        if let Some(context) =
+            reason.context_message(self.tags, self.python_requirement.target().abi_tag())
+        {
+            message.push(' ');
+            message.push_str(&context);
+        }
+        message
     }
 
     /// Format two external incompatibilities, combining them if possible.

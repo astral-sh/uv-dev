@@ -4057,14 +4057,79 @@ fn compile_yanked_version_indirect() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because attrs==21.1.0 was yanked (reason: Installable but not importable on Python 3.4) and only the following versions of attrs are available:
-                 attrs<=20.3.0
-                 attrs==21.1.0
-                 attrs>=21.2.0
-             we can conclude that attrs>20.3.0,<21.2.0 cannot be used.
-             And because you require attrs>20.3.0,<21.2.0, we can conclude that your requirements are unsatisfiable.
+      cause: The only candidate uv found for attrs>20.3.0,<21.2.0 is 21.1.0, which was yanked (reason: Installable but not importable on Python 3.4).
     "
     );
+
+    Ok(())
+}
+
+/// The only release before the cutoff was yanked. A second release would satisfy the
+/// same request if the cutoff were relaxed.
+#[test]
+fn yanked_release_before_cutoff() -> Result<()> {
+    let context = uv_test::test_context!("3.12").with_exclude_newer("2024-02-02T00:00:00Z");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.a.versions."1.0"]
+        yanked = true
+        sdist = false
+        wheel = { upload_time = "2024-02-01T00:00:00Z" }
+
+        [packages.a.versions."2.0"]
+        sdist = false
+        wheel = { upload_time = "2024-02-03T00:00:00Z" }
+    "#})?;
+    context.temp_dir.child("requirements.in").write_str("a")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url").arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because a==1.0 was yanked and only a==1.0 is available, we can conclude that all versions of a cannot be used.
+             And because you require a, we can conclude that your requirements are unsatisfiable.
+
+    hint: `a` was filtered by `exclude-newer` to only include packages uploaded before 2024-02-02T00:00:00Z. The latest version satisfying the requirement is v2.0, published at 2024-02-03T00:00:00Z. Consider using `exclude-newer-package` to override the cutoff for this package.
+    ");
+
+    Ok(())
+}
+
+/// The pre-release sorts below the final release, but cannot satisfy the specifier `a<1`.
+/// Both releases match the unbounded request and each fails for a different reason.
+#[test]
+fn incompatible_pre_release_and_final() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.a.versions."1rc1"]
+        sdist = false
+        wheel_tags = ["py2-none-any"]
+
+        [packages.a.versions."1"]
+        requires_python = ">=3.13"
+    "#})?;
+    context.temp_dir.child("requirements.in").write_str("a")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--prerelease").arg("allow")
+        .arg("--index-url").arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because a==1rc1 has no wheels with a matching Python implementation tag (e.g., `cp312`) and only the following versions of a are available:
+                 a==1rc1
+                 a>=1
+             we can conclude that a<1 cannot be used. (1)
+
+             Because the current Python version (3.12.[X]) does not satisfy Python>=3.13 and a==1 depends on Python>=3.13, we can conclude that a==1 cannot be used.
+             And because only a<=1 is available, we can conclude that a>=1 cannot be used.
+             And because we know from (1) that a<1 cannot be used, we can conclude that all versions of a cannot be used.
+             And because you require a, we can conclude that your requirements are unsatisfiable.
+
+    hint: You require CPython 3.12 (`cp312`), but we only found wheels for `a` (v1rc1) with the following Python implementation tag: `py2`
+    ");
 
     Ok(())
 }
@@ -16433,7 +16498,7 @@ fn universal_required_environment() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies for split (markers: platform_machine != 'ppc64')
-      cause: Because a==1.0.0 has no `platform_machine == 'arm64'`-compatible wheels and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
+      cause: The only candidate uv found for a is 1.0.0, which has no `platform_machine == 'arm64'`-compatible wheels.
              And because project depends on a, we can conclude that your requirements are unsatisfiable.
     ");
 
@@ -16494,7 +16559,7 @@ fn universal_required_environment_find_links_no_build() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies for split (markers: sys_platform == 'win32')
-      cause: Because a==1.0.0 has no Windows-compatible wheels and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
+      cause: The only candidate uv found for a is 1.0.0, which has no Windows-compatible wheels.
              And because project depends on a, we can conclude that your requirements are unsatisfiable.
     ");
 

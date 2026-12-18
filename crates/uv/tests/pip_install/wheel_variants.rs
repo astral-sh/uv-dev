@@ -949,8 +949,7 @@ async fn registry_variant_wheels_are_not_selectable() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because ok==2.0.0 has only unsupported wheel variants and only ok==2.0.0 is available, we can conclude that all versions of ok cannot be used.
-             And because you require ok, we can conclude that your requirements are unsatisfiable.
+      cause: The only candidate uv found for ok is 2.0.0, which has only unsupported wheel variants.
     "
     );
     uv_snapshot!(context.filters(), context.pip_install()
