@@ -1,5 +1,7 @@
+use std::borrow::Cow;
+
 use uv_git::GitResolver;
-use uv_pep508::VerbatimUrl;
+use uv_pep508::{VerbatimUrl, expand_env_vars};
 use uv_pypi_types::{ParsedGitDirectoryUrl, ParsedGitPathUrl, ParsedUrl, VerbatimParsedUrl};
 use uv_redacted::SafeUrl;
 
@@ -57,48 +59,108 @@ pub(crate) fn url_to_precise(url: VerbatimParsedUrl, git: &GitResolver) -> Verba
 fn apply_redirect(url: &VerbatimUrl, redirect: SafeUrl) -> VerbatimUrl {
     let redirect = VerbatimUrl::from_url(redirect);
 
-    // The redirect should be the "same" URL, but with a specific commit hash added after the `@`.
-    // We take advantage of this to preserve as much of the verbatim representation as possible.
-    if let Some(given) = url.given() {
-        let (given, fragment) = given
-            .split_once('#')
-            .map_or((given, None), |(prefix, suffix)| (prefix, Some(suffix)));
-        if let Some(precise_suffix) = redirect
-            .raw()
-            .path()
-            .rsplit_once('@')
-            .map(|(_, suffix)| suffix.to_owned())
-        {
-            // If there was an `@` in the original representation...
-            if let Some((.., parsed_suffix)) = url.raw().path().rsplit_once('@') {
-                if let Some((given_prefix, given_suffix)) = given.rsplit_once('@') {
-                    // And the portion after the `@` is stable between the parsed and given representations...
-                    if given_suffix == parsed_suffix {
-                        // Preserve everything that precedes the `@` in the precise representation.
-                        let given = format!("{given_prefix}@{precise_suffix}");
-                        let given = if let Some(fragment) = fragment {
-                            format!("{given}#{fragment}")
-                        } else {
-                            given
-                        };
-                        return redirect.with_given(given);
-                    }
-                }
-            } else {
-                // If there was no `@` in the original representation, we can just append the
-                // precise suffix to the given representation.
-                let given = format!("{given}@{precise_suffix}");
-                let given = if let Some(fragment) = fragment {
-                    format!("{given}#{fragment}")
-                } else {
-                    given
-                };
-                return redirect.with_given(given);
-            }
-        }
+    let Some(given) = url.given() else {
+        return redirect;
+    };
+    let Some((target, commit)) = redirect
+        .as_str()
+        .split(['?', '#'])
+        .next()
+        .and_then(|url| url.rsplit_once('@'))
+    else {
+        return redirect;
+    };
+    let implicit_git = redirect.scheme().strip_prefix("git+") == Some(url.scheme());
+    let implicit_file = implicit_git && url.scheme() == "file";
+    // Appending the commit changes the file extension, so the reader needs
+    // the explicit Git transport and the encoded path from the resolved URL.
+    if implicit_file && !given.contains("${") {
+        return redirect;
     }
 
-    redirect
+    let (base, fragment) = split_suffix(given, '#');
+    // File requirements can contain a literal question mark in the filename.
+    // For Git URLs, the resolver discards the query before fetching the repository.
+    let (base, query) = if implicit_file {
+        (base, "")
+    } else {
+        split_suffix(base, '?')
+    };
+    let repository = if let Some((_, reference)) = url.raw().path().rsplit_once('@') {
+        let Some((repository, requested)) = base.rsplit_once('@') else {
+            return redirect;
+        };
+        if reference != expand_env_vars(requested) {
+            return redirect;
+        }
+        repository
+    } else {
+        base
+    };
+    // A variable in the discarded query can supply part of the fragment.
+    // Making Git explicit can also change the meaning of selectors like #path.
+    let from_query = expand_env_vars(query).contains('#');
+    let fragment = match redirect.fragment() {
+        Some(value) if from_query || (implicit_git && !fragment.contains("${")) => {
+            Cow::Owned(format!("#{value}"))
+        }
+        None if from_query || implicit_git => Cow::Borrowed(""),
+        _ => Cow::Borrowed(fragment),
+    };
+    let given = if implicit_file {
+        format!(
+            "{}@{commit}{fragment}",
+            local_git_template(repository, target)
+        )
+    } else if implicit_git {
+        format!("git+{repository}@{commit}{fragment}")
+    } else {
+        format!("{repository}@{commit}{fragment}")
+    };
+    redirect.with_given(given)
+}
+
+/// Locate the query or fragment in a verbatim URL. A variable can
+/// supply the whole suffix, including its leading delimiter.
+fn split_suffix(given: &str, separator: char) -> (&str, &str) {
+    let end = given.find(separator).unwrap_or(given.len());
+    let path = &given[..end];
+    for (index, _) in path.match_indices("${") {
+        let rest = &path[index + 2..];
+        let Some(end) = rest.find(['{', '}']) else {
+            break;
+        };
+        let variable = &path[index..=index + 2 + end];
+        if variable.ends_with('}') && expand_env_vars(variable).starts_with(separator) {
+            return given.split_at(index);
+        }
+    }
+    given.split_at(end)
+}
+
+/// Anchor a template to the resolved repository. A relative file requirement
+/// can come from a dependency declared outside the working directory.
+fn local_git_template(repository: &str, target: &str) -> String {
+    // A question mark in a file requirement belongs to the filename.
+    let repository = repository.replace('?', "%3F");
+    let Some(index) = repository.find("${") else {
+        return target.to_string();
+    };
+    let tail = &repository[index..];
+    let expanded = expand_env_vars(tail);
+    // Encode the expansion as path text to locate the variable in the
+    // absolute URL. A prefix retains any leading slash in the expansion.
+    if let Ok(url) = SafeUrl::parse(&format!("file:///_{expanded}"))
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && let Some(suffix) = url.path().strip_prefix("/_")
+        && let Some(prefix) = target.strip_suffix(suffix)
+    {
+        return format!("{prefix}{tail}");
+    }
+    // A variable can supply the entire file URL. The requirements writer
+    // checks that the expansion refers to the pinned source.
+    format!("git+{repository}")
 }
 
 #[cfg(test)]
@@ -164,6 +226,19 @@ mod tests {
 
         assert_eq!(apply_redirect(&verbatim, redirect), expected);
 
+        Ok(())
+    }
+
+    #[test]
+    fn pin_repository_without_query() -> Result<(), VerbatimUrlError> {
+        let url =
+            VerbatimUrl::parse_url("git+https://example.org/repo?key=value#subdirectory=src")?
+                .with_given("git+https://example.org/repo?key=${KEY}#subdirectory=src");
+        let redirect = SafeUrl::parse("git+https://example.org/repo@abc#subdirectory=src")?;
+        assert_eq!(
+            apply_redirect(&url, redirect).given(),
+            Some("git+https://example.org/repo@abc#subdirectory=src")
+        );
         Ok(())
     }
 }
