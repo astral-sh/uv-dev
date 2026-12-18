@@ -1872,11 +1872,13 @@ fn simplify_derivation_tree_ranges(
                         candidate_selector,
                         resolver_environment,
                     ) {
-                        // If `==1.*` becomes `>=1.dev0`, the report suggests enabling
-                        // pre-releases based on a bound the requirement never mentioned.
+                        // A sole-candidate report can quote a requirement spanning one interval.
+                        // If `==1.*` becomes `>=1.dev0`, the accompanying hint would describe
+                        // the implicit bound as an explicit request for pre-releases.
                         let implies_prerelease_request = package2
                             .name_no_root()
                             .is_some_and(|name| prerelease.mode(name) == PrereleaseMode::Disallow)
+                            && versions2.iter().exactly_one().is_ok()
                             && requests_prerelease(&simplified)
                             && !requests_prerelease(versions2);
                         if !implies_prerelease_request {
