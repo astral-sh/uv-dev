@@ -145,13 +145,20 @@ impl Request {
             Some(body) => Some(body.try_clone()?),
             None => None,
         };
-        let mut req = Request::new(self.method().clone(), self.url().clone());
-        *req.timeout_mut() = self.timeout().copied();
-        *req.headers_mut() = self.headers().clone();
-        *req.version_mut() = self.version();
-        *req.extensions_mut() = self.extensions().clone();
+        let mut req = self.clone_head();
         req.body = body;
         Some(req)
+    }
+
+    pub(crate) fn clone_head(&self) -> Self {
+        Self {
+            method: self.method.clone(),
+            url: self.url.clone(),
+            headers: self.headers.clone(),
+            body: None,
+            version: self.version,
+            extensions: self.extensions.clone(),
+        }
     }
 
     pub(super) fn pieces(self) -> (Method, Url, HeaderMap, Option<Body>, Version, Extensions) {
@@ -575,7 +582,7 @@ fn fmt_request_fields<'a, 'b>(
     req: &Request,
 ) -> &'a mut fmt::DebugStruct<'a, 'b> {
     f.field("method", &req.method)
-        .field("url", &req.url)
+        .field("url", &req.diagnostic_url())
         .field("headers", &req.headers)
 }
 

@@ -165,6 +165,11 @@ impl Response {
         self.inner.url()
     }
 
+    /// Number of redirects followed before this response.
+    pub fn redirect_count(&self) -> usize {
+        self.inner.redirect_count()
+    }
+
     /// Get the remote address used to get this `Response`.
     ///
     /// # Example
