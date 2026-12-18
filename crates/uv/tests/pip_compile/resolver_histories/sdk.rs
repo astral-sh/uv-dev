@@ -82,3 +82,32 @@ fn sdk_can_backtrack_to_an_older_patch() -> Result<()> {
     ");
     Ok(())
 }
+
+/// Registering the same URL twice still searches just one index. The detailed
+/// proof identifies which SDK patch sets each of the reported Botocore bounds.
+#[test]
+fn per_patch_requirements_on_a_single_index() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = server()?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("boto3>=1.34.70,<=1.34.72\nbotocore==1.34.69\n")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .env("RUST_LOG", "uv_resolver::error=debug")
+        .arg("requirements.in")
+        .arg("--index").arg(format!("mirror={}", server.index_url()))
+        .arg("--default-index").arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    DEBUG Full resolver explanation
+    Because boto3==1.34.71 depends on botocore>=1.34.71,<1.35.0 and boto3==1.34.70 depends on botocore>=1.34.70,<1.35.0, we can conclude that boto3>=1.34.70,<=1.34.71 depends on botocore>=1.34.70,<1.35.0.
+    And because boto3==1.34.72 depends on botocore>=1.34.72,<1.35.0, we can conclude that boto3>=1.34.70,<=1.34.72 depends on botocore>=1.34.70,<1.35.0.
+    And because you require boto3>=1.34.70,<=1.34.72 and botocore==1.34.69, we can conclude that your requirements are unsatisfiable.
+    error: No solution found when resolving dependencies
+      cause: The eligible releases matching boto3>=1.34.70,<=1.34.72 require botocore>=1.34.70,<1.35.0, which rules out the requested botocore==1.34.69.
+    ");
+
+    Ok(())
+}
