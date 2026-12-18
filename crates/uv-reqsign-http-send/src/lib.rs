@@ -15,23 +15,17 @@
 // specific language governing permissions and limitations
 // under the License.
 
-//! Reqwest-based HTTP client implementation for reqsign.
+//! HTTP transport for `reqsign` using [`uv_reqwest`].
 //!
-//! This crate provides `ReqwestHttpSend`, an HTTP client that implements
-//! the `HttpSend` trait from `reqsign_core` using the popular reqwest library.
-//!
-//! ## Overview
-//!
-//! `ReqwestHttpSend` enables reqsign to send HTTP requests using reqwest's
-//! powerful and feature-rich HTTP client. It handles the conversion between
-//! standard `http` types and reqwest's types seamlessly.
+//! [`ReqwestHttpSend`] converts [`http::Request`] and [`http::Response`] values
+//! between credential providers and the HTTP client.
 //!
 //! ## Example
 //!
 //! ```no_run
 //! use reqsign_core::Context;
-//! use reqsign_http_send_reqwest::ReqwestHttpSend;
-//! use reqwest::Client;
+//! use uv_reqsign_http_send::ReqwestHttpSend;
+//! use uv_reqwest::Client;
 //!
 //! #[tokio::main]
 //! async fn main() {
@@ -53,12 +47,11 @@
 //! ## Usage with Service Signers
 //!
 //! ```no_run
-//! use reqsign_core::{Context, Signer};
-//! use reqsign_http_send_reqwest::ReqwestHttpSend;
+//! use reqsign_core::Context;
+//! use uv_reqsign_http_send::ReqwestHttpSend;
 //! use bytes::Bytes;
 //!
 //! # async fn example() -> anyhow::Result<()> {
-//! // Create context with reqwest HTTP client
 //! let ctx = Context::new()
 //!     .with_http_send(ReqwestHttpSend::default());
 //!
@@ -77,11 +70,10 @@
 //! ## Custom Client Configuration
 //!
 //! ```no_run
-//! use reqsign_http_send_reqwest::ReqwestHttpSend;
-//! use reqwest::Client;
+//! use uv_reqsign_http_send::ReqwestHttpSend;
+//! use uv_reqwest::Client;
 //! use std::time::Duration;
 //!
-//! // Configure reqwest client with custom settings
 //! let client = Client::builder()
 //!     .timeout(Duration::from_secs(60))
 //!     .pool_max_idle_per_host(10)
@@ -96,23 +88,20 @@
 use asyncband::oneshot;
 use bytes::Bytes;
 #[cfg(not(target_arch = "wasm32"))]
-use http_body_util::BodyExt;
+use http_body_util::{BodyExt, Collected};
 use reqsign_core::{Error, HttpSend, Result};
-use reqwest::{Client, Request};
+use uv_reqwest::{Client, Request};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_futures::spawn_local;
 
-/// Reqwest-based implementation of the `HttpSend` trait.
-///
-/// This struct wraps a `reqwest::Client` and provides HTTP request
-/// functionality for the reqsign ecosystem.
+/// An implementation of [`HttpSend`] backed by a [`uv_reqwest::Client`].
 #[derive(Debug, Default)]
 pub struct ReqwestHttpSend {
     client: Client,
 }
 
 impl ReqwestHttpSend {
-    /// Create a new ReqwestHttpSend with a custom reqwest::Client.
+    /// Create a sender with a custom [`uv_reqwest::Client`].
     ///
     /// This allows you to configure the client with specific settings
     /// like timeouts, proxies, or custom headers.
@@ -120,8 +109,8 @@ impl ReqwestHttpSend {
     /// # Example
     ///
     /// ```no_run
-    /// use reqsign_http_send_reqwest::ReqwestHttpSend;
-    /// use reqwest::Client;
+    /// use uv_reqsign_http_send::ReqwestHttpSend;
+    /// use uv_reqwest::Client;
     ///
     /// let client = Client::builder()
     ///     .timeout(std::time::Duration::from_secs(30))
@@ -134,6 +123,7 @@ impl ReqwestHttpSend {
         Self { client }
     }
 }
+
 impl HttpSend for ReqwestHttpSend {
     async fn http_send(&self, req: http::Request<Bytes>) -> Result<http::Response<Bytes>> {
         let req = Request::try_from(req)
@@ -141,12 +131,12 @@ impl HttpSend for ReqwestHttpSend {
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            return http_send_native(&self.client, req).await;
+            http_send_native(&self.client, req).await
         }
 
         #[cfg(target_arch = "wasm32")]
         {
-            return http_send_wasm(&self.client, req).await;
+            http_send_wasm(&self.client, req).await
         }
     }
 }
@@ -162,7 +152,7 @@ async fn http_send_native(client: &Client, req: Request) -> Result<http::Respons
     let (parts, body) = resp.into_parts();
     let bs = BodyExt::collect(body)
         .await
-        .map(|buf| buf.to_bytes())
+        .map(Collected::to_bytes)
         .map_err(|e| Error::unexpected("failed to collect response body").with_source(e))?;
     Ok(http::Response::from_parts(parts, bs))
 }
@@ -172,8 +162,8 @@ async fn http_send_wasm(client: &Client, req: Request) -> Result<http::Response<
     let (tx, rx) = oneshot::channel();
     let client = client.clone();
 
-    // reqwest's wasm client is !Send, so drive the request on the local executor
-    // and forward the result back through a channel to satisfy HttpSend's Send requirement.
+    // The WebAssembly client is `!Send`. Run the request on the local executor
+    // and forward the result through a channel so `HttpSend` returns a `Send` future.
     spawn_local(async move {
         let result = async move {
             let resp = client

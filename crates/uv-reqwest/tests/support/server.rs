@@ -57,7 +57,7 @@ impl Drop for Server {
 pub fn http<F, Fut>(func: F) -> Server
 where
     F: Fn(http::Request<hyper::body::Incoming>) -> Fut + Clone + Send + 'static,
-    Fut: Future<Output = http::Response<reqwest::Body>> + Send + 'static,
+    Fut: Future<Output = http::Response<uv_reqwest::Body>> + Send + 'static,
 {
     let infall = move |req| {
         let fut = func(req);
@@ -71,7 +71,49 @@ type Builder = hyper_util::server::conn::auto::Builder<hyper_util::rt::TokioExec
 pub fn http_with_config<F1, Fut, E, F2, Bu>(func: F1, apply_config: F2) -> Server
 where
     F1: Fn(http::Request<hyper::body::Incoming>) -> Fut + Clone + Send + 'static,
-    Fut: Future<Output = Result<http::Response<reqwest::Body>, E>> + Send + 'static,
+    Fut: Future<Output = Result<http::Response<uv_reqwest::Body>, E>> + Send + 'static,
+    E: Into<Box<dyn std::error::Error + Send + Sync>>,
+    F2: FnOnce(&mut Builder) -> Bu + Send + 'static,
+{
+    serve(func, apply_config, |io| std::future::ready(Ok(io)))
+}
+
+#[cfg(feature = "__tls")]
+/// HTTP/2 clients need a Tokio worker thread to process the graceful shutdown
+/// while the test thread waits in [`Server::drop`].
+pub fn https(
+    response: impl Fn() -> http::Response<uv_reqwest::Body> + Clone + Send + 'static,
+) -> Server {
+    use tokio_rustls::{rustls, TlsAcceptor};
+
+    let cert = include_bytes!("server.cert").as_slice().into();
+    let key = include_bytes!("server.key").as_slice().try_into().unwrap();
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let mut config = rustls::ServerConfig::builder_with_provider(provider.into())
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert], key)
+        .unwrap();
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    let acceptor = TlsAcceptor::from(std::sync::Arc::new(config));
+    serve(
+        move |_| std::future::ready(Ok::<_, Infallible>(response())),
+        |_| {},
+        move |io| acceptor.accept(io),
+    )
+}
+
+fn serve<F1, Fut, E, F2, Bu, Accept, Io>(
+    func: F1,
+    apply_config: F2,
+    accept: impl Fn(TcpStream) -> Accept + Send + 'static,
+) -> Server
+where
+    Accept: Future<Output = std::io::Result<Io>> + Send + 'static,
+    Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    F1: Fn(http::Request<hyper::body::Incoming>) -> Fut + Clone + Send + 'static,
+    Fut: Future<Output = Result<http::Response<uv_reqwest::Body>, E>> + Send + 'static,
     E: Into<Box<dyn std::error::Error + Send + Sync>>,
     F2: FnOnce(&mut Builder) -> Bu + Send + 'static,
 {
@@ -120,7 +162,9 @@ where
                                 let events_tx = events_tx.clone();
                                 let watcher = graceful.watcher();
 
+                                let accepted = accept(io);
                                 tasks.spawn(async move {
+                                    let io = accepted.await.expect("accept connection");
                                     let conn = builder.serve_connection_with_upgrades(hyper_util::rt::TokioIo::new(io), svc);
                                     let _ = watcher.watch(conn).await;
                                     let _ = events_tx.send(Event::ConnectionClosed);
@@ -179,7 +223,7 @@ impl Http3 {
             + Clone
             + Send
             + 'static,
-        Fut: Future<Output = http::Response<reqwest::Body>> + Send + 'static,
+        Fut: Future<Output = http::Response<uv_reqwest::Body>> + Send + 'static,
     {
         self.build_server(func, None)
     }
@@ -198,7 +242,7 @@ impl Http3 {
             + Clone
             + Send
             + 'static,
-        Fut: Future<Output = http::Response<reqwest::Body>> + Send + 'static,
+        Fut: Future<Output = http::Response<uv_reqwest::Body>> + Send + 'static,
     {
         self.build_server(func, Some(code))
     }
@@ -217,7 +261,7 @@ impl Http3 {
             + Clone
             + Send
             + 'static,
-        Fut: Future<Output = http::Response<reqwest::Body>> + Send + 'static,
+        Fut: Future<Output = http::Response<uv_reqwest::Body>> + Send + 'static,
     {
         use bytes::Buf;
         use http_body_util::BodyExt;
@@ -333,15 +377,6 @@ impl Http3 {
 
 #[cfg(feature = "http3")]
 fn install_default_crypto_provider() -> bool {
-    #[cfg(not(any(feature = "__rustls-ring", feature = "__rustls-aws-lc-rs")))]
-    panic!("No provider set");
-
-    #[cfg(all(feature = "__rustls-ring", not(feature = "__rustls-aws-lc-rs")))]
-    rustls::crypto::ring::default_provider()
-        .install_default()
-        .expect("failed to install the default Ring TLS provider");
-
-    #[cfg(feature = "__rustls-aws-lc-rs")]
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .expect("failed to install the default TLS provider");

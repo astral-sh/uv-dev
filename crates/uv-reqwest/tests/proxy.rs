@@ -1,15 +1,21 @@
 #![cfg(not(target_arch = "wasm32"))]
-#![cfg(not(feature = "rustls-no-provider"))]
+#![cfg(any(not(feature = "rustls-no-provider"), feature = "rustls"))]
 mod support;
 use support::server;
 
-use std::env;
-
-use std::sync::LazyLock;
-use tokio::sync::Mutex;
-
-// serialize tests that read from / write to environment variables
-static HTTP_PROXY_ENV_MUTEX: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+fn system_proxy_client(proxy: &str) -> uv_reqwest::Client {
+    // The client reads proxy settings at construction. Restore them before awaiting any I/O.
+    temp_env::with_vars(
+        [
+            ("HTTP_PROXY", Some(proxy)),
+            ("http_proxy", Some(proxy)),
+            ("NO_PROXY", None),
+            ("no_proxy", None),
+            ("REQUEST_METHOD", None),
+        ],
+        uv_reqwest::Client::new,
+    )
+}
 
 #[tokio::test]
 async fn http_proxy() {
@@ -24,8 +30,8 @@ async fn http_proxy() {
 
     let proxy = format!("http://{}", server.addr());
 
-    let res = reqwest::Client::builder()
-        .proxy(reqwest::Proxy::http(&proxy).unwrap())
+    let res = uv_reqwest::Client::builder()
+        .proxy(uv_reqwest::Proxy::http(&proxy).unwrap())
         .build()
         .unwrap()
         .get(url)
@@ -34,7 +40,7 @@ async fn http_proxy() {
         .unwrap();
 
     assert_eq!(res.url().as_str(), url);
-    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    assert_eq!(res.status(), uv_reqwest::StatusCode::OK);
 }
 
 #[tokio::test]
@@ -54,9 +60,9 @@ async fn http_proxy_basic_auth() {
 
     let proxy = format!("http://{}", server.addr());
 
-    let res = reqwest::Client::builder()
+    let res = uv_reqwest::Client::builder()
         .proxy(
-            reqwest::Proxy::http(&proxy)
+            uv_reqwest::Proxy::http(&proxy)
                 .unwrap()
                 .basic_auth("Aladdin", "open sesame"),
         )
@@ -68,7 +74,7 @@ async fn http_proxy_basic_auth() {
         .unwrap();
 
     assert_eq!(res.url().as_str(), url);
-    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    assert_eq!(res.status(), uv_reqwest::StatusCode::OK);
 }
 
 #[tokio::test]
@@ -90,9 +96,9 @@ async fn http_proxy_does_not_use_later_proxy_headers(custom: bool) {
         async { http::Response::default() }
     });
 
-    let later_proxy = reqwest::Proxy::http("http://unused.proxy.local").unwrap();
+    let later_proxy = uv_reqwest::Proxy::http("http://unused.proxy.local").unwrap();
     let later_proxy = if custom {
-        let mut headers = reqwest::header::HeaderMap::new();
+        let mut headers = uv_reqwest::header::HeaderMap::new();
         headers.insert("proxy-authorization", "secret".parse().unwrap());
         headers.insert("x-proxy-secret", "secret".parse().unwrap());
         later_proxy.headers(headers)
@@ -100,8 +106,8 @@ async fn http_proxy_does_not_use_later_proxy_headers(custom: bool) {
         later_proxy.basic_auth("Aladdin", "open sesame")
     };
 
-    let res = reqwest::Client::builder()
-        .proxy(reqwest::Proxy::http(format!("http://{}", server.addr())).unwrap())
+    let res = uv_reqwest::Client::builder()
+        .proxy(uv_reqwest::Proxy::http(format!("http://{}", server.addr())).unwrap())
         .proxy(later_proxy)
         .build()
         .unwrap()
@@ -110,7 +116,7 @@ async fn http_proxy_does_not_use_later_proxy_headers(custom: bool) {
         .await
         .unwrap();
 
-    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    assert_eq!(res.status(), uv_reqwest::StatusCode::OK);
 }
 
 #[tokio::test]
@@ -130,8 +136,8 @@ async fn http_proxy_basic_auth_parsed() {
 
     let proxy = format!("http://Aladdin:open sesame@{}", server.addr());
 
-    let res = reqwest::Client::builder()
-        .proxy(reqwest::Proxy::http(&proxy).unwrap())
+    let res = uv_reqwest::Client::builder()
+        .proxy(uv_reqwest::Proxy::http(&proxy).unwrap())
         .build()
         .unwrap()
         .get(url)
@@ -140,7 +146,7 @@ async fn http_proxy_basic_auth_parsed() {
         .unwrap();
 
     assert_eq!(res.url().as_str(), url);
-    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    assert_eq!(res.status(), uv_reqwest::StatusCode::OK);
 }
 
 #[tokio::test]
@@ -158,34 +164,11 @@ async fn system_http_proxy_basic_auth_parsed() {
         async { http::Response::default() }
     });
 
-    // avoid races with other tests that change "http_proxy"
-    let _env_lock = HTTP_PROXY_ENV_MUTEX.lock().await;
-
-    // save system setting first.
-    let system_proxy = env::var("http_proxy");
-
-    // set-up http proxy.
-    env::set_var(
-        "http_proxy",
-        format!("http://Aladdin:opensesame@{}", server.addr()),
-    );
-
-    let res = reqwest::Client::builder()
-        .build()
-        .unwrap()
-        .get(url)
-        .send()
-        .await
-        .unwrap();
+    let proxy = format!("http://Aladdin:opensesame@{}", server.addr());
+    let res = system_proxy_client(&proxy).get(url).send().await.unwrap();
 
     assert_eq!(res.url().as_str(), url);
-    assert_eq!(res.status(), reqwest::StatusCode::OK);
-
-    // reset user setting.
-    match system_proxy {
-        Err(_) => env::remove_var("http_proxy"),
-        Ok(proxy) => env::set_var("http_proxy", proxy),
-    }
+    assert_eq!(res.status(), uv_reqwest::StatusCode::OK);
 }
 
 #[tokio::test]
@@ -200,8 +183,8 @@ async fn test_no_proxy() {
     let url = format!("http://{}/4", server.addr());
 
     // set up proxy and use no_proxy to clear up client builder proxies.
-    let res = reqwest::Client::builder()
-        .proxy(reqwest::Proxy::http(&proxy).unwrap())
+    let res = uv_reqwest::Client::builder()
+        .proxy(uv_reqwest::Proxy::http(&proxy).unwrap())
         .no_proxy()
         .build()
         .unwrap()
@@ -211,7 +194,7 @@ async fn test_no_proxy() {
         .unwrap();
 
     assert_eq!(res.url().as_str(), &url);
-    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    assert_eq!(res.status(), uv_reqwest::StatusCode::OK);
 }
 
 #[tokio::test]
@@ -229,15 +212,15 @@ async fn test_custom_headers() {
     });
 
     let proxy = format!("http://{}", server.addr());
-    let mut headers = reqwest::header::HeaderMap::new();
+    let mut headers = uv_reqwest::header::HeaderMap::new();
     headers.insert(
-        // reqwest::header::HeaderName::from_static("Proxy-Authorization"),
-        reqwest::header::PROXY_AUTHORIZATION,
+        // uv_reqwest::header::HeaderName::from_static("Proxy-Authorization"),
+        uv_reqwest::header::PROXY_AUTHORIZATION,
         "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==".parse().unwrap(),
     );
 
-    let res = reqwest::Client::builder()
-        .proxy(reqwest::Proxy::http(&proxy).unwrap().headers(headers))
+    let res = uv_reqwest::Client::builder()
+        .proxy(uv_reqwest::Proxy::http(&proxy).unwrap().headers(headers))
         .build()
         .unwrap()
         .get(url)
@@ -246,7 +229,7 @@ async fn test_custom_headers() {
         .unwrap();
 
     assert_eq!(res.url().as_str(), url);
-    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    assert_eq!(res.status(), uv_reqwest::StatusCode::OK);
 }
 
 #[tokio::test]
@@ -260,25 +243,11 @@ async fn test_using_system_proxy() {
         async { http::Response::default() }
     });
 
-    // avoid races with other tests that change "http_proxy"
-    let _env_lock = HTTP_PROXY_ENV_MUTEX.lock().await;
-
-    // save system setting first.
-    let system_proxy = env::var("http_proxy");
-    // set-up http proxy.
-    env::set_var("http_proxy", format!("http://{}", server.addr()));
-
-    // system proxy is used by default
-    let res = reqwest::get(url).await.unwrap();
+    let proxy = format!("http://{}", server.addr());
+    let res = system_proxy_client(&proxy).get(url).send().await.unwrap();
 
     assert_eq!(res.url().as_str(), url);
-    assert_eq!(res.status(), reqwest::StatusCode::OK);
-
-    // reset user setting.
-    match system_proxy {
-        Err(_) => env::remove_var("http_proxy"),
-        Ok(proxy) => env::set_var("http_proxy", proxy),
-    }
+    assert_eq!(res.status(), uv_reqwest::StatusCode::OK);
 }
 
 #[tokio::test]
@@ -295,8 +264,8 @@ async fn http_over_http() {
 
     let proxy = format!("http://{}", server.addr());
 
-    let res = reqwest::Client::builder()
-        .proxy(reqwest::Proxy::http(&proxy).unwrap())
+    let res = uv_reqwest::Client::builder()
+        .proxy(uv_reqwest::Proxy::http(&proxy).unwrap())
         .build()
         .unwrap()
         .get(url)
@@ -305,7 +274,7 @@ async fn http_over_http() {
         .unwrap();
 
     assert_eq!(res.url().as_str(), url);
-    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    assert_eq!(res.status(), uv_reqwest::StatusCode::OK);
 }
 
 #[cfg(feature = "__tls")]
@@ -329,8 +298,8 @@ async fn tunnel_detects_auth_required() {
 
     let proxy = format!("http://{}", server.addr());
 
-    let err = reqwest::Client::builder()
-        .proxy(reqwest::Proxy::https(&proxy).unwrap())
+    let err = uv_reqwest::Client::builder()
+        .proxy(uv_reqwest::Proxy::https(&proxy).unwrap())
         .build()
         .unwrap()
         .get(url)
@@ -369,8 +338,8 @@ async fn tunnel_includes_proxy_auth() {
 
     let proxy = format!("http://Aladdin:open%20sesame@{}", server.addr());
 
-    let err = reqwest::Client::builder()
-        .proxy(reqwest::Proxy::https(&proxy).unwrap())
+    let err = uv_reqwest::Client::builder()
+        .proxy(uv_reqwest::Proxy::https(&proxy).unwrap())
         .build()
         .unwrap()
         .get(url)
@@ -406,8 +375,8 @@ async fn tunnel_includes_user_agent() {
 
     let proxy = format!("http://{}", server.addr());
 
-    let err = reqwest::Client::builder()
-        .proxy(reqwest::Proxy::https(&proxy).unwrap())
+    let err = uv_reqwest::Client::builder()
+        .proxy(uv_reqwest::Proxy::https(&proxy).unwrap())
         .user_agent("reqwest-test")
         .build()
         .unwrap()
@@ -441,24 +410,24 @@ async fn tunnel_includes_proxy_auth_with_multiple_proxies() {
 
     let proxy_url = format!("http://Aladdin:open%20sesame@{}", server1.addr());
 
-    let mut headers1 = reqwest::header::HeaderMap::new();
+    let mut headers1 = uv_reqwest::header::HeaderMap::new();
     headers1.insert("proxy-header", "proxy1".parse().unwrap());
 
-    let mut headers2 = reqwest::header::HeaderMap::new();
+    let mut headers2 = uv_reqwest::header::HeaderMap::new();
     headers2.insert("proxy-header", "proxy2".parse().unwrap());
 
-    let client = reqwest::Client::builder()
+    let client = uv_reqwest::Client::builder()
         // When processing proxy headers, the first one is iterated,
         // and if the current URL does not match, the proxy is skipped
         .proxy(
-            reqwest::Proxy::https(&proxy_url)
+            uv_reqwest::Proxy::https(&proxy_url)
                 .unwrap()
                 .headers(headers1.clone()),
         )
         // When processing proxy headers, the second one is iterated,
         // and for the current URL matching, the proxy will be used
         .proxy(
-            reqwest::Proxy::http(&proxy_url)
+            uv_reqwest::Proxy::http(&proxy_url)
                 .unwrap()
                 .headers(headers2.clone()),
         )
@@ -468,20 +437,28 @@ async fn tunnel_includes_proxy_auth_with_multiple_proxies() {
     let res = client.get(url).send().await.unwrap();
 
     assert_eq!(res.url().as_str(), url);
-    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    assert_eq!(res.status(), uv_reqwest::StatusCode::OK);
 
-    let client = reqwest::Client::builder()
+    let client = uv_reqwest::Client::builder()
         // When processing proxy headers, the first one is iterated,
         // and for the current URL matching, the proxy will be used
-        .proxy(reqwest::Proxy::http(&proxy_url).unwrap().headers(headers2))
+        .proxy(
+            uv_reqwest::Proxy::http(&proxy_url)
+                .unwrap()
+                .headers(headers2),
+        )
         // When processing proxy headers, the second one is iterated,
         // and if the current URL does not match, the proxy is skipped
-        .proxy(reqwest::Proxy::https(&proxy_url).unwrap().headers(headers1))
+        .proxy(
+            uv_reqwest::Proxy::https(&proxy_url)
+                .unwrap()
+                .headers(headers1),
+        )
         .build()
         .unwrap();
 
     let res = client.get(url).send().await.unwrap();
 
     assert_eq!(res.url().as_str(), url);
-    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    assert_eq!(res.status(), uv_reqwest::StatusCode::OK);
 }

@@ -1,12 +1,12 @@
 //! Trusted publishing (via OIDC) with GitHub Actions and GitLab CI.
 
-use reqwest::StatusCode;
-use reqwest_middleware::ClientWithMiddleware;
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::fmt::Display;
 use thiserror::Error;
 use uv_redacted::{SafeUrl, SafeUrlError};
+use uv_reqwest::StatusCode;
+use uv_reqwest_middleware::ClientWithMiddleware;
 use uv_sigstore::SIGSTORE_AUDIENCE;
 use uv_static::EnvVars;
 
@@ -17,10 +17,10 @@ pub enum TrustedPublishingError {
     #[error(transparent)]
     Url(#[from] SafeUrlError),
     #[error("Failed to obtain OIDC token: is the `id-token: write` permission missing?")]
-    GitHubPermissions(#[source] ambient_id::Error),
+    GitHubPermissions(#[source] uv_ambient_id::Error),
     /// A hard failure during OIDC token discovery.
     #[error("Failed to discover OIDC token")]
-    Discovery(#[source] ambient_id::Error),
+    Discovery(#[source] uv_ambient_id::Error),
     /// A soft failure during OIDC token discovery.
     ///
     /// In practice, this usually means the user attempted to force trusted
@@ -30,9 +30,9 @@ pub enum TrustedPublishingError {
     #[error("The registry requested the `sigstore` audience, which is reserved for signing")]
     ReservedAudience,
     #[error("Failed to fetch: {0}")]
-    Reqwest(SafeUrl, #[source] reqwest::Error),
+    Reqwest(SafeUrl, #[source] uv_reqwest::Error),
     #[error("Failed to fetch: {0}")]
-    ReqwestMiddleware(SafeUrl, #[source] reqwest_middleware::Error),
+    ReqwestMiddleware(SafeUrl, #[source] uv_reqwest_middleware::Error),
     #[error(transparent)]
     SerdeJson(#[from] serde_json::error::Error),
     #[error(
@@ -136,7 +136,7 @@ pub(crate) trait TrustedPublishingService {
     /// Exchange an ambient OIDC identity token for a short-lived upload token on the service.
     async fn exchange_token(
         &self,
-        oidc_token: ambient_id::IdToken,
+        oidc_token: uv_ambient_id::IdToken,
     ) -> Result<TrustedPublishingToken, TrustedPublishingError>;
 
     /// Request revocation of a short-lived upload token once publishing has finished.
@@ -183,16 +183,16 @@ pub(crate) trait TrustedPublishingService {
 pub(crate) async fn get_oidc_token(
     audience: &str,
     client: &ClientWithMiddleware,
-) -> Result<Option<ambient_id::IdToken>, TrustedPublishingError> {
-    let detector = ambient_id::Detector::new_with_client(client.clone());
+) -> Result<Option<uv_ambient_id::IdToken>, TrustedPublishingError> {
+    let detector = uv_ambient_id::Detector::new_with_client(client.clone());
 
     match detector.detect(audience).await {
         Ok(token) => Ok(token),
         // Specialize the error case insufficient permissions error case,
         // since we can offer the user a hint about fixing their permissions.
         Err(
-            err @ ambient_id::Error::GitHubActions(
-                ambient_id::GitHubError::InsufficientPermissions(_),
+            err @ uv_ambient_id::Error::GitHubActions(
+                uv_ambient_id::GitHubError::InsufficientPermissions(_),
             ),
         ) => Err(TrustedPublishingError::GitHubPermissions(err)),
         Err(err) => Err(TrustedPublishingError::Discovery(err)),

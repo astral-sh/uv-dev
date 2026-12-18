@@ -3,17 +3,17 @@
 use miette::Diagnostic;
 use thiserror::Error;
 
-/// An alias for Result<T, AxoupdateError>
+/// The result of an updater operation.
 pub type AxoupdateResult<T> = std::result::Result<T, AxoupdateError>;
 
 /// An enum representing all of this crate's errors
 #[derive(Debug, Error, Diagnostic)]
 pub enum AxoupdateError {
-    /// Passed through from Reqwest
+    /// Passed through from `uv-reqwest`
     #[error(transparent)]
-    Reqwest(#[from] axoasset::reqwest::Error),
+    Reqwest(#[from] uv_reqwest::Error),
 
-    /// Passed through from std::io::Error
+    /// Passed through from `std::io::Error`
     #[error(transparent)]
     Io(#[from] std::io::Error),
 
@@ -25,7 +25,7 @@ pub enum AxoupdateError {
     #[error(transparent)]
     Homedir(#[from] homedir::GetHomeError),
 
-    /// Passed through from axoasset
+    /// Passed through from `axoasset`
     #[error(transparent)]
     Axoasset(#[from] axoasset::AxoassetError),
 
@@ -45,7 +45,7 @@ pub enum AxoupdateError {
     #[error(transparent)]
     UrlParseError(#[from] url::ParseError),
 
-    /// Failure when converting a PathBuf to a Utf8PathBuf
+    /// Failure when converting a `PathBuf` to a `Utf8PathBuf`
     #[error("An internal error occurred when decoding path `{:?}' to utf8", path)]
     #[diagnostic(help("This probably isn't your fault; please open an issue!"))]
     CaminoConversionFailed {
@@ -63,7 +63,7 @@ pub enum AxoupdateError {
         backend: String,
     },
 
-    /// Indicates that axoupdater wasn't able to determine the config file path
+    /// The updater could not determine the config file path.
     /// for this app. This path is where install receipts are located.
     #[error("Unable to determine config file path for app {app_name}!")]
     #[diagnostic(help("This probably isn't your fault; please open an issue!"))]
@@ -169,11 +169,13 @@ pub enum AxoupdateError {
         stderr: Option<String>,
     },
 
-    /// self_replace/self_delete failed
+    /// `self_replace/self_delete` failed
     #[error(
         "Cleaning up the previous version failed; a copy of the old version has been left behind."
     )]
-    #[diagnostic(help("This probably isn't your fault; please open an issue at https://github.com/axodotdev/axoupdater!"))]
+    #[diagnostic(help(
+        "This probably isn't your fault; please open an issue at https://github.com/axodotdev/axoupdater!"
+    ))]
     CleanupFailed {},
 
     /// User passed conflicting GitHub API environment variables
@@ -188,7 +190,9 @@ pub enum AxoupdateError {
 
     /// Couldn't parse the text domain (could be an IP, etc.)
     #[error("Unable to parse the domain from the passed url: {url}")]
-    #[diagnostic(help("The {env_var} variable only takes domains. If you're using an IP, we recommend the GitHub Enterprise-style variable: {ghe_env_var}"))]
+    #[diagnostic(help(
+        "The {env_var} variable only takes domains. If you're using an IP, we recommend the GitHub Enterprise-style variable: {ghe_env_var}"
+    ))]
     GitHubDomainParseError {
         /// The GitHub env var
         env_var: String,

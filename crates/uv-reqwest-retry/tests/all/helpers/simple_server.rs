@@ -8,8 +8,8 @@ type CustomMessageHandler = Box<
     dyn Fn(TcpStream) -> BoxFuture<'static, Result<(), Box<dyn std::error::Error>>> + Send + Sync,
 >;
 
-/// This is a simple server that returns the responses given at creation time: [`self.raw_http_responses`] following a round-robin mechanism.
-pub struct SimpleServer {
+/// Serves raw HTTP responses in the order specified by a test.
+pub(crate) struct SimpleServer {
     listener: TcpListener,
     port: u16,
     host: String,
@@ -32,15 +32,14 @@ impl fmt::Display for Request<'_> {
 }
 
 impl SimpleServer {
-    /// Creates an instance of a [`SimpleServer`]
-    /// If [`port`] is None os Some(0), it gets randomly chosen between the available ones.
-    pub async fn new(
+    /// The operating system chooses an available port for `None` or `Some(0)`.
+    pub(crate) async fn new(
         host: &str,
         port: Option<u16>,
         raw_http_responses: Vec<String>,
     ) -> Result<Self, anyhow::Error> {
         let port = port.unwrap_or(0);
-        let listener = TcpListener::bind(format!("{}:{}", host, port)).await?;
+        let listener = TcpListener::bind(format!("{host}:{port}")).await?;
 
         let port = listener.local_addr()?.port();
 
@@ -54,46 +53,43 @@ impl SimpleServer {
         })
     }
 
-    pub fn set_custom_handler(
+    pub(crate) fn set_custom_handler(
         &mut self,
         custom_handler: impl Fn(TcpStream) -> BoxFuture<'static, Result<(), Box<dyn std::error::Error>>>
-            + Send
-            + Sync
-            + 'static,
+        + Send
+        + Sync
+        + 'static,
     ) -> &mut Self {
         self.custom_handler.replace(Box::new(custom_handler));
         self
     }
 
-    /// Returns the uri in which the server is listening to.
-    pub fn uri(&self) -> String {
+    /// The URI the server listens on.
+    pub(crate) fn uri(&self) -> String {
         format!("http://{}:{}", self.host, self.port)
     }
 
-    /// Starts the TcpListener and handles the requests.
-    pub async fn start(mut self) {
+    /// Starts the `TcpListener` and handles the requests.
+    pub(crate) async fn start(mut self) {
         loop {
             match self.listener.accept().await {
                 Ok((stream, _)) => {
                     match self.handle_connection(stream).await {
-                        Ok(_) => (),
+                        Ok(()) => (),
                         Err(e) => {
-                            println!("Error handling connection: {}", e);
+                            tracing::debug!("Error handling connection: {e}");
                         }
                     }
                     self.calls_counter += 1;
                 }
                 Err(e) => {
-                    println!("Connection failed: {}", e);
+                    tracing::debug!("Connection failed: {e}");
                 }
             }
         }
     }
 
-    /// Asyncrounously reads from the buffer and handle the request.
-    /// It first checks that the format is correct, then returns the response.
-    ///
-    /// Returns a 400 if the request if formatted badly.
+    /// Respond with HTTP 400 if the request line is malformed.
     async fn handle_connection(&self, mut stream: TcpStream) -> Result<(), Box<dyn Error>> {
         if let Some(ref custom_handler) = self.custom_handler {
             return custom_handler(stream).await;
@@ -108,24 +104,23 @@ impl SimpleServer {
 
         let response = match Self::parse_request_line(request_line) {
             Ok(request) => {
-                println!("== Request == \n{}\n=============", request);
+                tracing::debug!("== Request == \n{request}\n=============");
                 self.get_response().clone()
             }
             Err(e) => {
-                println!("++ Bad request: {} ++++++", e);
-                self.get_bad_request_response()
+                tracing::debug!("++ Bad request: {e} ++++++");
+                Self::get_bad_request_response()
             }
         };
 
-        println!("-- Response --\n{}\n--------------", response.clone());
+        tracing::debug!("-- Response --\n{response}\n--------------");
         stream.write_all(response.as_bytes()).await.unwrap();
         stream.flush().await.unwrap();
 
         Ok(())
     }
 
-    /// Parses the request line and checks that it contains the method, uri and http_version parts.
-    /// It does not check if the content of the checked parts is correct. It just checks the format (it contains enough parts) of the request.
+    /// Check for a method, URI and HTTP version without validating their contents.
     fn parse_request_line(request: &str) -> Result<Request<'_>, Box<dyn Error>> {
         let mut parts = request.split_whitespace();
 
@@ -154,7 +149,7 @@ impl SimpleServer {
     }
 
     /// Returns the raw HTTP response in case of a 400 Bad Request.
-    fn get_bad_request_response(&self) -> String {
+    fn get_bad_request_response() -> String {
         "HTTP/1.1 400 Bad Request\r\n\r\n".to_string()
     }
 }

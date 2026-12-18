@@ -2,12 +2,12 @@
 use std::time::{Duration, SystemTime};
 
 use crate::retryable_strategy::RetryableStrategy;
-use crate::{retryable::Retryable, retryable_strategy::DefaultRetryableStrategy, RetryError};
+use crate::{RetryError, retryable::Retryable, retryable_strategy::DefaultRetryableStrategy};
 use anyhow::anyhow;
 use http::Extensions;
-use reqwest::{Request, Response};
-use reqwest_middleware::{Error, Middleware, Next, Result};
 use retry_policies::RetryPolicy;
+use uv_reqwest::{Request, Response};
+use uv_reqwest_middleware::{Error, Middleware, Next, Result};
 
 #[doc(hidden)]
 // We need this macro because tracing expects the level to be const:
@@ -28,18 +28,16 @@ macro_rules! log_retry {
 /// `RetryTransientMiddleware` offers retry logic for requests that fail in a transient manner
 /// and can be safely executed again.
 ///
-/// Currently, it allows setting a [RetryPolicy] algorithm for calculating the __wait_time__
-/// between each request retry. Sleeping on non-`wasm32` archs is performed using
-/// [`tokio::time::sleep`], therefore it will respect pauses/auto-advance if run under a
-/// runtime that supports them.
+/// The [`RetryPolicy`] sets the delay between retries. On native targets,
+/// [`tokio::time::sleep`] respects the runtime's paused or simulated clock.
 ///
 ///```rust
 ///     use std::time::Duration;
-///     use reqwest_middleware::ClientBuilder;
+///     use uv_reqwest_middleware::ClientBuilder;
 ///     use retry_policies::{RetryDecision, RetryPolicy, Jitter};
 ///     use retry_policies::policies::ExponentialBackoff;
-///     use reqwest_retry::RetryTransientMiddleware;
-///     use reqwest::Client;
+///     use uv_reqwest_retry::RetryTransientMiddleware;
+///     use uv_reqwest::Client;
 ///
 ///     // We create a ExponentialBackoff retry policy which implements `RetryPolicy`.
 ///     let retry_policy = ExponentialBackoff::builder()
@@ -75,7 +73,7 @@ pub struct RetryTransientMiddleware<
 }
 
 impl<T: RetryPolicy + Send + Sync> RetryTransientMiddleware<T, DefaultRetryableStrategy> {
-    /// Construct `RetryTransientMiddleware` with  a [retry_policy][RetryPolicy].
+    /// Use the default strategy with the given [`RetryPolicy`].
     pub fn new_with_policy(retry_policy: T) -> Self {
         Self::new_with_policy_and_strategy(retry_policy, DefaultRetryableStrategy)
     }
@@ -83,6 +81,7 @@ impl<T: RetryPolicy + Send + Sync> RetryTransientMiddleware<T, DefaultRetryableS
     /// Set the log [level][tracing::Level] for retry events.
     /// The default is [`WARN`][tracing::Level::WARN].
     #[cfg(feature = "tracing")]
+    #[must_use]
     pub fn with_retry_log_level(mut self, level: tracing::Level) -> Self {
         self.retry_log_level = level;
         self
@@ -94,7 +93,7 @@ where
     T: RetryPolicy + Send + Sync,
     R: RetryableStrategy + Send + Sync,
 {
-    /// Construct `RetryTransientMiddleware` with  a [retry_policy][RetryPolicy] and [retryable_strategy](RetryableStrategy).
+    /// Use a custom [`RetryableStrategy`] with the given [`RetryPolicy`].
     pub fn new_with_policy_and_strategy(retry_policy: T, retryable_strategy: R) -> Self {
         Self {
             retry_policy,
@@ -182,7 +181,7 @@ where
                     n_past_retries += 1;
                     continue;
                 }
-            };
+            }
 
             break if n_past_retries > 0 {
                 // Both `Ok` results (e.g. status code errors) and `Err` results (e.g. an

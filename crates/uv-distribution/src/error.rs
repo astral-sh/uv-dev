@@ -256,9 +256,9 @@ pub enum Error {
 fn is_not_found_error(mut error: &(dyn std::error::Error + 'static)) -> bool {
     loop {
         if error
-            .downcast_ref::<reqwest::Error>()
-            .and_then(reqwest::Error::status)
-            .is_some_and(|status| status == reqwest::StatusCode::NOT_FOUND)
+            .downcast_ref::<uv_reqwest::Error>()
+            .and_then(uv_reqwest::Error::status)
+            .is_some_and(|status| status == uv_reqwest::StatusCode::NOT_FOUND)
         {
             return true;
         }
@@ -269,17 +269,17 @@ fn is_not_found_error(mut error: &(dyn std::error::Error + 'static)) -> bool {
     }
 }
 
-impl From<reqwest::Error> for Error {
-    fn from(error: reqwest::Error) -> Self {
+impl From<uv_reqwest::Error> for Error {
+    fn from(error: uv_reqwest::Error) -> Self {
         Self::Reqwest(WrappedReqwestError::from(error))
     }
 }
 
-impl From<reqwest_middleware::Error> for Error {
-    fn from(error: reqwest_middleware::Error) -> Self {
+impl From<uv_reqwest_middleware::Error> for Error {
+    fn from(error: uv_reqwest_middleware::Error) -> Self {
         match error {
-            reqwest_middleware::Error::Middleware(error) => Self::ReqwestMiddlewareError(error),
-            reqwest_middleware::Error::Reqwest(error) => {
+            uv_reqwest_middleware::Error::Middleware(error) => Self::ReqwestMiddlewareError(error),
+            uv_reqwest_middleware::Error::Reqwest(error) => {
                 Self::Reqwest(WrappedReqwestError::from(error))
             }
         }

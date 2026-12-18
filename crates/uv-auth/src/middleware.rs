@@ -2,10 +2,10 @@ use std::sync::{Arc, LazyLock};
 
 use anyhow::{anyhow, format_err};
 use http::{Extensions, StatusCode};
-use reqwest::{Request, Response};
-use reqwest_middleware::{Error, Middleware, Next};
 use tokio::sync::Mutex;
 use tracing::{debug, trace, warn};
+use uv_reqwest::{Request, Response};
+use uv_reqwest_middleware::{Error, Middleware, Next};
 
 use uv_netrc::Netrc;
 use uv_preview::{Preview, PreviewFeature};
@@ -346,7 +346,7 @@ impl Middleware for AuthMiddleware {
         mut request: Request,
         extensions: &mut Extensions,
         next: Next<'_>,
-    ) -> reqwest_middleware::Result<Response> {
+    ) -> uv_reqwest_middleware::Result<Response> {
         // Check for credentials attached to the request already
         let request_credentials = Credentials::from_request(&request)?.map(Authentication::from);
 
@@ -550,7 +550,7 @@ impl AuthMiddleware {
         extensions: &mut Extensions,
         next: Next<'_>,
         auth_policy: AuthPolicy,
-    ) -> reqwest_middleware::Result<Response> {
+    ) -> uv_reqwest_middleware::Result<Response> {
         let Some(credentials) = credentials else {
             // Nothing to insert into the cache if we don't have credentials
             return next.run(request, extensions).await;
@@ -586,7 +586,7 @@ impl AuthMiddleware {
         url: &SafeUrl,
         index: Option<&Index>,
         auth_policy: AuthPolicy,
-    ) -> reqwest_middleware::Result<Response> {
+    ) -> uv_reqwest_middleware::Result<Response> {
         let credentials = Arc::new(credentials);
 
         // If the request already contains complete authentication, send it and cache it.
@@ -671,7 +671,7 @@ impl AuthMiddleware {
         url: &SafeUrl,
         index: Option<&Index>,
         auth_policy: AuthPolicy,
-    ) -> reqwest_middleware::Result<Option<Arc<Authentication>>> {
+    ) -> uv_reqwest_middleware::Result<Option<Arc<Authentication>>> {
         let is_s3_endpoint =
             S3EndpointProvider::is_s3_endpoint(url, self.preview).map_err(Error::Middleware)?;
         let is_gcs_endpoint =
@@ -918,9 +918,9 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use http::Method;
-    use reqwest::Client;
     use tempfile::NamedTempFile;
     use test_log::test;
+    use uv_reqwest::Client;
     use wiremock::matchers::{basic_auth, method, path_regex};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -950,8 +950,8 @@ mod tests {
         server
     }
 
-    fn test_client_builder() -> reqwest_middleware::ClientBuilder {
-        reqwest_middleware::ClientBuilder::new(
+    fn test_client_builder() -> uv_reqwest_middleware::ClientBuilder {
+        uv_reqwest_middleware::ClientBuilder::new(
             Client::builder()
                 .build()
                 .expect("Reqwest client should build"),
@@ -1643,7 +1643,7 @@ mod tests {
         url.set_username("other_user").unwrap();
         assert_matches!(
             client.get(url.into_unsafe_url()).send().await,
-            Err(reqwest_middleware::Error::Middleware(_)),
+            Err(uv_reqwest_middleware::Error::Middleware(_)),
             "If the username does not match, a password should not be fetched, and the middleware should fail eagerly since `authenticate = always` is not satisfied"
         );
 
@@ -2673,7 +2673,7 @@ mod tests {
         // Unauthenticated requests are not allowed.
         assert_matches!(
             client.get(server.uri()).send().await,
-            Err(reqwest_middleware::Error::Middleware(_))
+            Err(uv_reqwest_middleware::Error::Middleware(_))
         );
 
         Ok(())

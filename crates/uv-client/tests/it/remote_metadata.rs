@@ -6,7 +6,7 @@ use async_zip::base::read::mem::ZipFileReader;
 use async_zip::base::write::ZipFileWriter;
 use async_zip::error::ZipError;
 use async_zip::{Compression, ZipEntryBuilder};
-use reqwest::header::{
+use uv_reqwest::header::{
     ACCEPT_RANGES, AUTHORIZATION, CONTENT_LENGTH, CONTENT_RANGE, HeaderName, LOCATION, RANGE,
 };
 use wiremock::matchers::{basic_auth, header_exists, header_regex, method, path};

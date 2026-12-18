@@ -2,9 +2,10 @@ use std::fmt;
 
 use serde::Deserialize;
 
-use axoasset::reqwest;
-
-use crate::{errors::*, AuthorizationTokens, AxoUpdater, UpdateRequest, Version};
+use crate::{
+    AxoUpdater, UpdateRequest, Version,
+    errors::{AxoupdateError, AxoupdateResult},
+};
 
 #[cfg(feature = "github_releases")]
 pub(crate) mod github;
@@ -48,7 +49,7 @@ pub enum ReleaseSourceType {
 }
 
 impl fmt::Display for ReleaseSourceType {
-    /// Returns a string representation of this ReleaseSourceType.
+    /// Returns a string representation of this `ReleaseSourceType`.
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Self::GitHub => write!(f, "github"),
@@ -71,18 +72,18 @@ pub struct ReleaseSource {
 }
 
 impl AxoUpdater {
-    /// Configures AxoUpdater to use a specific GitHub token when performing requests.
+    /// Configures `AxoUpdater` to use a specific GitHub token when performing requests.
     /// This is useful in circumstances where the user may encounter rate
     /// limits, and is necessary to access private repositories.
     /// This must have the `repo` scope enabled.
-    pub fn set_github_token(&mut self, token: &str) -> &mut AxoUpdater {
+    pub fn set_github_token(&mut self, token: &str) -> &mut Self {
         self.tokens.github = Some(token.to_owned());
 
         self
     }
 
-    /// Configures AxoUpdater to use a specific Axo Releases token when performing requests.
-    pub fn set_axo_token(&mut self, token: &str) -> &mut AxoUpdater {
+    /// Configures `AxoUpdater` to use a specific Axo Releases token when performing requests.
+    pub fn set_axo_token(&mut self, token: &str) -> &mut Self {
         self.tokens.axodotdev = Some(token.to_owned());
 
         self
@@ -100,206 +101,42 @@ impl AxoUpdater {
             });
         };
 
-        let release = match self.version_specifier.to_owned() {
-            UpdateRequest::Latest => {
-                get_latest_stable_release(
-                    &self.client,
-                    &source.name,
-                    &source.owner,
-                    &source.app_name,
-                    &source.release_type,
-                    &self.tokens,
-                )
-                .await?
-            }
-            UpdateRequest::LatestMaybePrerelease => {
-                get_latest_maybe_prerelease(
-                    &self.client,
-                    &source.name,
-                    &source.owner,
-                    &source.app_name,
-                    &source.release_type,
-                    &self.tokens,
-                )
-                .await?
-            }
-            UpdateRequest::SpecificTag(version) => {
-                get_specific_tag(
-                    &self.client,
-                    &source.name,
-                    &source.owner,
-                    &source.app_name,
-                    &source.release_type,
-                    &version,
-                    &self.tokens,
-                )
-                .await?
-            }
-            UpdateRequest::SpecificVersion(version) => {
-                get_specific_version(
-                    &self.client,
-                    &source.name,
-                    &source.owner,
-                    &source.app_name,
-                    &source.release_type,
-                    &version.parse::<Version>()?,
-                    &self.tokens,
-                )
-                .await?
-            }
-        };
-
-        let Some(release) = release else {
+        let Some(release) = self.get_release(source).await? else {
             return Err(AxoupdateError::NoStableReleases {
                 app_name: app_name.to_owned(),
             });
         };
 
         self.requested_release = Some(release);
-
         Ok(())
     }
-}
 
-pub(crate) async fn get_specific_version(
-    client: &reqwest::Client,
-    name: &str,
-    owner: &str,
-    app_name: &str,
-    release_type: &ReleaseSourceType,
-    version: &Version,
-    tokens: &AuthorizationTokens,
-) -> AxoupdateResult<Option<Release>> {
-    let release = match release_type {
+    #[cfg_attr(
+        not(feature = "github_releases"),
+        expect(
+            clippy::unused_async,
+            clippy::unused_async_trait_impl,
+            reason = "Only the GitHub backend performs asynchronous requests"
+        )
+    )]
+    async fn get_release(&self, source: &ReleaseSource) -> AxoupdateResult<Option<Release>> {
         #[cfg(feature = "github_releases")]
-        ReleaseSourceType::GitHub => {
-            github::get_specific_github_version(
-                name,
-                owner,
-                app_name,
-                version,
-                client,
-                &tokens.github,
+        if source.release_type == ReleaseSourceType::GitHub {
+            return github::get_release(
+                source,
+                &self.version_specifier,
+                &self.client,
+                self.tokens.github.as_deref(),
             )
-            .await?
+            .await;
         }
-        #[cfg(not(feature = "github_releases"))]
-        ReleaseSourceType::GitHub => {
-            return Err(AxoupdateError::BackendDisabled {
-                backend: "github".to_owned(),
-            })
-        }
-        ReleaseSourceType::Axo => {
-            return Err(AxoupdateError::BackendDisabled {
-                backend: "axodotdev".to_owned(),
-            })
-        }
-    };
 
-    Ok(Some(release))
-}
-
-pub(crate) async fn get_specific_tag(
-    client: &reqwest::Client,
-    name: &str,
-    owner: &str,
-    app_name: &str,
-    release_type: &ReleaseSourceType,
-    tag: &str,
-    tokens: &AuthorizationTokens,
-) -> AxoupdateResult<Option<Release>> {
-    let release = match release_type {
-        #[cfg(feature = "github_releases")]
-        ReleaseSourceType::GitHub => {
-            github::get_specific_github_tag(name, owner, app_name, tag, client, &tokens.github)
-                .await?
+        // Invalid version requests take precedence over backend errors.
+        if let UpdateRequest::SpecificVersion(version) = &self.version_specifier {
+            version.parse::<Version>()?;
         }
-        #[cfg(not(feature = "github_releases"))]
-        ReleaseSourceType::GitHub => {
-            return Err(AxoupdateError::BackendDisabled {
-                backend: "github".to_owned(),
-            })
-        }
-        ReleaseSourceType::Axo => {
-            return Err(AxoupdateError::BackendDisabled {
-                backend: "axodotdev".to_owned(),
-            })
-        }
-    };
-
-    Ok(Some(release))
-}
-
-pub(crate) async fn get_release_list(
-    client: &reqwest::Client,
-    name: &str,
-    owner: &str,
-    app_name: &str,
-    release_type: &ReleaseSourceType,
-    tokens: &AuthorizationTokens,
-) -> AxoupdateResult<Vec<Release>> {
-    let releases = match release_type {
-        #[cfg(feature = "github_releases")]
-        ReleaseSourceType::GitHub => {
-            github::get_github_releases(name, owner, app_name, client, &tokens.github).await?
-        }
-        #[cfg(not(feature = "github_releases"))]
-        ReleaseSourceType::GitHub => {
-            return Err(AxoupdateError::BackendDisabled {
-                backend: "github".to_owned(),
-            })
-        }
-        ReleaseSourceType::Axo => {
-            return Err(AxoupdateError::BackendDisabled {
-                backend: "axodotdev".to_owned(),
-            })
-        }
-    };
-    Ok(releases)
-}
-
-/// Get the latest stable release
-pub(crate) async fn get_latest_stable_release(
-    client: &reqwest::Client,
-    name: &str,
-    owner: &str,
-    app_name: &str,
-    release_type: &ReleaseSourceType,
-    tokens: &AuthorizationTokens,
-) -> AxoupdateResult<Option<Release>> {
-    // GitHub has an API to request the latest stable release.
-    // If we're looking up a GitHub release, we can use that.
-    // This cuts down on our API requests compared to the paginated release list
-    // we do below.
-    // Note that abyss has an API for this, but gazenot doesn't expose it yet;
-    // we can expand this pattern to Axo Releases in a later release.
-    // It's less critical for that path because the rate limits are less of a
-    // blocker.
-    #[cfg(feature = "github_releases")]
-    if release_type == &ReleaseSourceType::GitHub {
-        if let Ok(Some(release)) =
-            github::get_latest_github_release(name, owner, app_name, client, &tokens.github).await
-        {
-            return Ok(Some(release));
-        }
+        Err(AxoupdateError::BackendDisabled {
+            backend: source.release_type.to_string(),
+        })
     }
-
-    let releases = get_release_list(client, name, owner, app_name, release_type, tokens).await?;
-    Ok(releases
-        .into_iter()
-        .filter(|r| !r.prerelease)
-        .max_by_key(|r| r.version.clone()))
-}
-
-/// Get the latest release, allowing for prereleases
-pub(crate) async fn get_latest_maybe_prerelease(
-    client: &reqwest::Client,
-    name: &str,
-    owner: &str,
-    app_name: &str,
-    release_type: &ReleaseSourceType,
-    tokens: &AuthorizationTokens,
-) -> AxoupdateResult<Option<Release>> {
-    let releases = get_release_list(client, name, owner, app_name, release_type, tokens).await?;
-    Ok(releases.into_iter().max_by_key(|r| r.version.clone()))
 }

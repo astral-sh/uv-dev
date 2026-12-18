@@ -1,12 +1,19 @@
 #![deny(missing_docs)]
 #![allow(clippy::result_large_err)]
-// Since Rust 1.92, the unused_assignments lint incorrectly
-// flags values used by miette. This can be removed once this
-// is fixed.
-// https://github.com/rust-lang/rust/issues/147648
-#![allow(unused_assignments)]
 
-//! axoupdater crate
+//! Check for updates to uv using cargo-dist install receipts and GitHub Releases.
+//!
+//! ```no_run
+//! use uv_axoupdater::{AxoUpdater, AxoupdateResult};
+//!
+//! async fn check_for_updates(client: uv_reqwest::Client) -> AxoupdateResult<bool> {
+//!     AxoUpdater::new_for("uv")
+//!         .set_client(client)
+//!         .load_receipt()?
+//!         .is_update_needed()
+//!         .await
+//! }
+//! ```
 
 pub mod errors;
 mod receipt;
@@ -25,17 +32,13 @@ use std::{
 #[cfg(unix)]
 use std::{fs::File, os::unix::fs::PermissionsExt};
 
-#[cfg(windows)]
-use self_replace;
-
-use axoasset::{reqwest, LocalAsset};
+use axoasset::LocalAsset;
 use axoprocess::Cmd;
 pub use axotag::Version;
 use camino::Utf8PathBuf;
-
 use tempfile::TempDir;
 
-/// Version number for this release of axoupdater.
+/// Version number of `uv-axoupdater`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Provides information about the result of the upgrade operation
@@ -103,16 +106,15 @@ pub struct AxoUpdater {
     /// The path to the installer to use for the new version.
     /// If not specified, downloads the installer from the release source.
     installer_path: Option<Utf8PathBuf>,
-    /// A token to use to query releases from GitHub. If not supplied,
-    /// AxoUpdater will perform unauthorized requests.
+    /// Optional credentials for release lookups.
     tokens: AuthorizationTokens,
     /// When set to true, skips performing version checks and always assumes
     /// the software is out of date.
     always_update: bool,
     /// Whether to modify the system path when installing
     modify_path: bool,
-    /// The reqwest client to use for network requests
-    client: reqwest::Client,
+    /// The HTTP client to use for network requests.
+    client: uv_reqwest::Client,
 }
 
 impl Default for AxoUpdater {
@@ -122,11 +124,11 @@ impl Default for AxoUpdater {
 }
 
 impl AxoUpdater {
-    /// Creates a new, empty AxoUpdater struct. This struct lacks information
+    /// Creates a new, empty `AxoUpdater` struct. This struct lacks information
     /// necessary to perform the update, so at least the name and source fields
     /// will need to be filled in before the update can run.
-    pub fn new() -> AxoUpdater {
-        AxoUpdater {
+    pub fn new() -> Self {
+        Self {
             name: None,
             source: None,
             version_specifier: UpdateRequest::Latest,
@@ -140,13 +142,13 @@ impl AxoUpdater {
             tokens: AuthorizationTokens::default(),
             always_update: false,
             modify_path: true,
-            client: reqwest::Client::new(),
+            client: uv_reqwest::Client::new(),
         }
     }
 
-    /// Creates a new AxoUpdater struct with an explicitly-specified name.
-    pub fn new_for(app_name: &str) -> AxoUpdater {
-        AxoUpdater {
+    /// Creates a new `AxoUpdater` struct with an explicitly-specified name.
+    pub fn new_for(app_name: &str) -> Self {
+        Self {
             name: Some(app_name.to_owned()),
             source: None,
             version_specifier: UpdateRequest::Latest,
@@ -160,14 +162,14 @@ impl AxoUpdater {
             tokens: AuthorizationTokens::default(),
             always_update: false,
             modify_path: true,
-            client: reqwest::Client::new(),
+            client: uv_reqwest::Client::new(),
         }
     }
 
-    /// Creates a new AxoUpdater struct by attempting to autodetect the name
+    /// Creates a new `AxoUpdater` struct by attempting to autodetect the name
     /// of the current executable. This is only meant to be used by standalone
     /// updaters, not when this crate is used as a library in another program.
-    pub fn new_for_updater_executable() -> AxoupdateResult<AxoUpdater> {
+    pub fn new_for_updater_executable() -> AxoupdateResult<Self> {
         let Some(app_name) = get_app_name() else {
             return Err(AxoupdateError::NoAppName {});
         };
@@ -175,10 +177,10 @@ impl AxoUpdater {
         // Happens if the binary didn't get renamed properly
         if app_name == "axoupdater" {
             return Err(AxoupdateError::UpdateSelf {});
-        };
+        }
 
-        Ok(AxoUpdater {
-            name: Some(app_name.to_owned()),
+        Ok(Self {
+            name: Some(app_name.clone()),
             source: None,
             version_specifier: UpdateRequest::Latest,
             requested_release: None,
@@ -191,12 +193,12 @@ impl AxoUpdater {
             tokens: AuthorizationTokens::default(),
             always_update: false,
             modify_path: true,
-            client: reqwest::Client::new(),
+            client: uv_reqwest::Client::new(),
         })
     }
 
-    /// Configures the `reqwest::Client` to use for network requests.
-    pub fn set_client(&mut self, client: reqwest::Client) -> &mut AxoUpdater {
+    /// Sets the [`uv_reqwest::Client`] used for release lookups and installer downloads.
+    pub fn set_client(&mut self, client: uv_reqwest::Client) -> &mut Self {
         self.client = client;
 
         self
@@ -206,14 +208,14 @@ impl AxoUpdater {
     /// reading it from the install receipt. This can be useful for tasks
     /// which want to query the new version without actually performing an
     /// upgrade.
-    pub fn set_release_source(&mut self, source: ReleaseSource) -> &mut AxoUpdater {
+    pub fn set_release_source(&mut self, source: ReleaseSource) -> &mut Self {
         self.source = Some(source);
 
         self
     }
 
     /// Explicitly specifies the current version.
-    pub fn set_current_version(&mut self, version: Version) -> AxoupdateResult<&mut AxoUpdater> {
+    pub fn set_current_version(&mut self, version: Version) -> AxoupdateResult<&mut Self> {
         self.current_version = Some(version);
 
         Ok(self)
@@ -221,47 +223,45 @@ impl AxoUpdater {
 
     /// Changes this updater's name to `app_name`, regardless of what it was
     /// initialized as and regardless of what was read from the receipt.
-    pub fn set_name(&mut self, app_name: &str) -> &mut AxoUpdater {
+    pub fn set_name(&mut self, app_name: &str) -> &mut Self {
         self.name = Some(app_name.to_owned());
-        if let Some(source) = &self.source {
-            let mut our_source = source.clone();
-            our_source.app_name = app_name.to_owned();
-            self.source = Some(our_source);
+        if let Some(source) = &mut self.source {
+            app_name.clone_into(&mut source.app_name);
         }
 
         self
     }
 
     /// Enables printing the underlying installer's stdout.
-    pub fn enable_installer_stdout(&mut self) -> &mut AxoUpdater {
+    pub fn enable_installer_stdout(&mut self) -> &mut Self {
         self.print_installer_stdout = true;
 
         self
     }
 
     /// Disables printing the underlying installer's stdout.
-    pub fn disable_installer_stdout(&mut self) -> &mut AxoUpdater {
+    pub fn disable_installer_stdout(&mut self) -> &mut Self {
         self.print_installer_stdout = false;
 
         self
     }
 
     /// Enables printing the underlying installer's stderr.
-    pub fn enable_installer_stderr(&mut self) -> &mut AxoUpdater {
+    pub fn enable_installer_stderr(&mut self) -> &mut Self {
         self.print_installer_stderr = true;
 
         self
     }
 
     /// Disables printing the underlying installer's stderr.
-    pub fn disable_installer_stderr(&mut self) -> &mut AxoUpdater {
+    pub fn disable_installer_stderr(&mut self) -> &mut Self {
         self.print_installer_stderr = false;
 
         self
     }
 
     /// Enables all output for the underlying installer.
-    pub fn enable_installer_output(&mut self) -> &mut AxoUpdater {
+    pub fn enable_installer_output(&mut self) -> &mut Self {
         self.print_installer_stdout = true;
         self.print_installer_stderr = true;
 
@@ -269,50 +269,46 @@ impl AxoUpdater {
     }
 
     /// Disables all output for the underlying installer.
-    pub fn disable_installer_output(&mut self) -> &mut AxoUpdater {
+    pub fn disable_installer_output(&mut self) -> &mut Self {
         self.print_installer_stdout = false;
         self.print_installer_stderr = false;
 
         self
     }
 
-    /// Configures AxoUpdater to use a specific installer for the new release
+    /// Configures `AxoUpdater` to use a specific installer for the new release
     /// instead of downloading it from the release source.
-    pub fn configure_installer_path(&mut self, path: impl Into<Utf8PathBuf>) -> &mut AxoUpdater {
-        self.installer_path = Some(path.into().to_owned());
+    pub fn configure_installer_path(&mut self, path: impl Into<Utf8PathBuf>) -> &mut Self {
+        self.installer_path = Some(path.into().clone());
 
         self
     }
 
-    /// Configures AxoUpdater to use the installer from the new release.
+    /// Configures `AxoUpdater` to use the installer from the new release.
     /// This is the default setting.
-    pub fn use_release_installer(&mut self) -> &mut AxoUpdater {
+    pub fn use_release_installer(&mut self) -> &mut Self {
         self.installer_path = None;
 
         self
     }
 
-    /// Configures AxoUpdater with the install path to use. This is only needed
+    /// Configures `AxoUpdater` with the install path to use. This is only needed
     /// if installing without an explicit install prefix.
-    pub fn set_install_dir(&mut self, path: impl Into<Utf8PathBuf>) -> &mut AxoUpdater {
+    pub fn set_install_dir(&mut self, path: impl Into<Utf8PathBuf>) -> &mut Self {
         self.install_prefix = Some(path.into());
 
         self
     }
 
-    /// Configures axoupdater's update strategy, replacing whatever was
-    /// previously configured with the strategy in `version_specifier`.
-    pub fn configure_version_specifier(
-        &mut self,
-        version_specifier: UpdateRequest,
-    ) -> &mut AxoUpdater {
+    /// Sets the update strategy to `version_specifier`.
+    pub fn configure_version_specifier(&mut self, version_specifier: UpdateRequest) -> &mut Self {
         self.version_specifier = version_specifier;
 
         self
     }
 
     /// Always upgrade, including when already running the latest version or when the current version isn't known
-    pub fn always_update(&mut self, setting: bool) -> &mut AxoUpdater {
+    pub fn always_update(&mut self, setting: bool) -> &mut Self {
         self.always_update = setting;
 
         self
@@ -338,18 +334,17 @@ impl AxoUpdater {
             return Ok(false);
         }
 
-        let Some(current_version) = self.current_version.to_owned() else {
+        let Some(current_version) = self.current_version.clone() else {
             return Err(AxoupdateError::NotConfigured {
                 missing_field: "current_version".to_owned(),
             });
         };
 
-        let release = match &self.requested_release {
-            Some(r) => r,
-            None => {
-                self.fetch_release().await?;
-                self.requested_release.as_ref().unwrap()
-            }
+        let release = if let Some(r) = &self.requested_release {
+            r
+        } else {
+            self.fetch_release().await?;
+            self.requested_release.as_ref().unwrap()
         };
 
         // If we're doing "latest" semantics we need to check cur < new
@@ -366,7 +361,7 @@ impl AxoUpdater {
     }
 
     #[cfg(feature = "blocking")]
-    /// Identical to Axoupdater::is_update_needed(), but performed synchronously.
+    /// Synchronous version of [`Self::is_update_needed`].
     pub fn is_update_needed_sync(&mut self) -> AxoupdateResult<bool> {
         tokio::runtime::Builder::new_current_thread()
             .worker_threads(1)
@@ -404,7 +399,7 @@ impl AxoUpdater {
         Ok(install_root)
     }
 
-    /// Returns a normalized version of install_prefix_root, for comparison
+    /// Returns a normalized version of `install_prefix_root`, for comparison
     fn install_prefix_root_normalized(&self) -> AxoupdateResult<Utf8PathBuf> {
         let raw_root = self.install_prefix_root()?;
         // The canonicalize path could fail if the path doesn't exist anymore;
@@ -421,21 +416,28 @@ impl AxoUpdater {
         Ok(normalized)
     }
 
-    /// Attempts to perform an update. The return value specifies whether an
-    /// update was actually performed or not; false indicates "no update was
-    /// needed", while an error indicates that an update couldn't be performed
-    /// due to an error.
+    /// Performs an update and returns `None` when no update is needed.
+    #[cfg_attr(
+        unix,
+        expect(
+            clippy::disallowed_types,
+            reason = "Installer permissions are set on the newly created file descriptor"
+        )
+    )]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "A failed executable replacement must expose the original OS error via AxoupdateError::Io"
+    )]
     pub async fn run(&mut self) -> AxoupdateResult<Option<UpdateResult>> {
         if !self.is_update_needed().await? {
             return Ok(None);
         }
 
-        let release = match &self.requested_release {
-            Some(r) => r,
-            None => {
-                self.fetch_release().await?;
-                self.requested_release.as_ref().unwrap()
-            }
+        let release = if let Some(r) = &self.requested_release {
+            r
+        } else {
+            self.fetch_release().await?;
+            self.requested_release.as_ref().unwrap()
         };
         let tempdir = TempDir::new()?;
 
@@ -459,9 +461,7 @@ impl AxoUpdater {
                 _ => unreachable!(),
             };
 
-            let installer_url = if let Some(installer_url) = installer_url {
-                installer_url
-            } else {
+            let Some(installer_url) = installer_url else {
                 return Err(AxoupdateError::NoInstallerForPackage {});
             };
 
@@ -481,7 +481,7 @@ impl AxoUpdater {
             let download = self
                 .client
                 .get(&installer_url.browser_download_url)
-                .header(reqwest::header::ACCEPT, "application/octet-stream")
+                .header(uv_reqwest::header::ACCEPT, "application/octet-stream")
                 .send()
                 .await?
                 .text()
@@ -606,7 +606,7 @@ impl AxoUpdater {
         let result = UpdateResult {
             old_version: self.current_version.clone(),
             new_version: release.version.clone(),
-            new_version_tag: release.tag_name.to_owned(),
+            new_version_tag: release.tag_name.clone(),
             install_prefix,
         };
 
@@ -614,7 +614,7 @@ impl AxoUpdater {
     }
 
     #[cfg(feature = "blocking")]
-    /// Identical to Axoupdater::run(), but performed synchronously.
+    /// Synchronous version of [`Self::run`].
     pub fn run_sync(&mut self) -> AxoupdateResult<Option<UpdateResult>> {
         tokio::runtime::Builder::new_current_thread()
             .worker_threads(1)
@@ -645,7 +645,7 @@ fn get_app_name() -> Option<String> {
             .file_name()
             .map(|s| s.strip_suffix(".exe").unwrap_or(s))
             .map(|s| s.strip_suffix("-update").unwrap_or(s))
-            .map(|s| s.to_owned())
+            .map(std::borrow::ToOwned::to_owned)
     } else {
         None
     }

@@ -1,5 +1,5 @@
 #![cfg(not(target_arch = "wasm32"))]
-#![cfg(not(feature = "rustls-no-provider"))]
+#![cfg(any(not(feature = "rustls-no-provider"), feature = "rustls"))]
 mod support;
 use support::server;
 
@@ -10,5 +10,5 @@ async fn server_panics_should_propagate() {
         panic!("kaboom");
     });
 
-    let _ = reqwest::get(format!("http://{}/ci", server.addr())).await;
+    let _ = uv_reqwest::get(format!("http://{}/ci", server.addr())).await;
 }

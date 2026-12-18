@@ -16,7 +16,6 @@ use tower_service::Service;
 
 use std::future::Future;
 use std::io::{self, IoSlice};
-use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -168,10 +167,9 @@ where {
     }
 
     #[cfg(not(feature = "__tls"))]
-    pub(crate) fn new<T>(
+    pub(crate) fn new(
         mut http: HttpConnector,
         proxies: Arc<Vec<ProxyMatcher>>,
-        local_addr: T,
         #[cfg(any(
             target_os = "android",
             target_os = "fuchsia",
@@ -186,11 +184,7 @@ where {
         ))]
         interface: Option<&str>,
         nodelay: bool,
-    ) -> ConnectorBuilder
-    where
-        T: Into<Option<IpAddr>>,
-    {
-        http.set_local_address(local_addr.into());
+    ) -> ConnectorBuilder {
         #[cfg(any(
             target_os = "android",
             target_os = "fuchsia",
@@ -223,12 +217,11 @@ where {
     }
 
     #[cfg(feature = "__native-tls")]
-    pub(crate) fn new_native_tls<T>(
+    pub(crate) fn new_native_tls(
         http: HttpConnector,
         tls: TlsConnectorBuilder,
         proxies: Arc<Vec<ProxyMatcher>>,
         user_agent: Option<HeaderValue>,
-        local_addr: T,
         #[cfg(any(
             target_os = "android",
             target_os = "fuchsia",
@@ -244,17 +237,13 @@ where {
         interface: Option<&str>,
         nodelay: bool,
         tls_info: bool,
-    ) -> crate::Result<ConnectorBuilder>
-    where
-        T: Into<Option<IpAddr>>,
-    {
+    ) -> crate::Result<ConnectorBuilder> {
         let tls = tls.build().map_err(crate::error::builder)?;
         Ok(Self::from_built_native_tls(
             http,
             tls,
             proxies,
             user_agent,
-            local_addr,
             #[cfg(any(
                 target_os = "android",
                 target_os = "fuchsia",
@@ -274,12 +263,11 @@ where {
     }
 
     #[cfg(feature = "__native-tls")]
-    pub(crate) fn from_built_native_tls<T>(
+    pub(crate) fn from_built_native_tls(
         mut http: HttpConnector,
         tls: TlsConnector,
         proxies: Arc<Vec<ProxyMatcher>>,
         user_agent: Option<HeaderValue>,
-        local_addr: T,
         #[cfg(any(
             target_os = "android",
             target_os = "fuchsia",
@@ -295,11 +283,7 @@ where {
         interface: Option<&str>,
         nodelay: bool,
         tls_info: bool,
-    ) -> ConnectorBuilder
-    where
-        T: Into<Option<IpAddr>>,
-    {
-        http.set_local_address(local_addr.into());
+    ) -> ConnectorBuilder {
         #[cfg(any(
             target_os = "android",
             target_os = "fuchsia",
@@ -336,12 +320,11 @@ where {
     }
 
     #[cfg(feature = "__rustls")]
-    pub(crate) fn new_rustls_tls<T>(
+    pub(crate) fn new_rustls_tls(
         mut http: HttpConnector,
         tls: rustls::ClientConfig,
         proxies: Arc<Vec<ProxyMatcher>>,
         user_agent: Option<HeaderValue>,
-        local_addr: T,
         #[cfg(any(
             target_os = "android",
             target_os = "fuchsia",
@@ -357,11 +340,7 @@ where {
         interface: Option<&str>,
         nodelay: bool,
         tls_info: bool,
-    ) -> ConnectorBuilder
-    where
-        T: Into<Option<IpAddr>>,
-    {
-        http.set_local_address(local_addr.into());
+    ) -> ConnectorBuilder {
         #[cfg(any(
             target_os = "android",
             target_os = "fuchsia",
@@ -511,7 +490,7 @@ enum Inner {
     Http(HttpConnector),
     #[cfg(feature = "__native-tls")]
     NativeTls(HttpConnector, TlsConnector),
-    #[cfg(any(feature = "__rustls"))]
+    #[cfg(feature = "__rustls")]
     RustlsTls {
         http: HttpConnector,
         tls: Arc<rustls::ClientConfig>,
@@ -1892,6 +1871,10 @@ mod socks {
     }
 
     #[derive(Debug)]
+    #[expect(
+        clippy::enum_variant_names,
+        reason = "The SOCKS prefix identifies the proxy in the debug output of the error chain"
+    )]
     pub(super) enum SocksProxyError {
         SocksNoHostInUrl,
         SocksLocalResolve(BoxError),

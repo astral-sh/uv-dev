@@ -36,6 +36,7 @@ uv-pep508 = { workspace = true }
 uv-preview = { workspace = true, features = ["testing"] }
 uv-python-discovery = { workspace = true }
 uv-redacted = { workspace = true }
+uv-reqwest = { workspace = true, features = ["json", "stream"] }
 uv-static = { workspace = true }
 uv-version = { workspace = true }
 
@@ -55,7 +56,6 @@ insta = { workspace = true, features = ["filters"] }
 itertools = { workspace = true }
 predicates = { workspace = true }
 regex = { workspace = true, features = ["perf", "unicode"] }
-reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

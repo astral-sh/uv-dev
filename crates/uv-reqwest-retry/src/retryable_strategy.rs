@@ -1,23 +1,19 @@
 use crate::retryable::Retryable;
 use http::StatusCode;
-use reqwest_middleware::Error;
+use uv_reqwest_middleware::Error;
 
-/// A strategy to create a [`Retryable`] from a [`Result<reqwest::Response, reqwest_middleware::Error>`]
+/// Classifies an HTTP response or middleware error for retry decisions.
 ///
-/// A [`RetryableStrategy`] has a single `handler` functions.
-/// The result of calling the request could be:
-/// - [`reqwest::Response`] In case the request has been sent and received correctly
-///   This could however still mean that the server responded with a erroneous response.
-///   For example a HTTP statuscode of 500
-/// - [`reqwest_middleware::Error`] In this case the request actually failed.
-///   This could, for example, be caused by a timeout on the connection.
+/// [`Self::handle`] receives an [`uv_reqwest::Response`] for every HTTP status,
+/// including server errors. A failed request, such as a timeout, yields an
+/// [`uv_reqwest_middleware::Error`].
 ///
-/// Example:
+/// # Example
 ///
-/// ```
-/// use reqwest_retry::{default_on_request_failure, policies::ExponentialBackoff, Retryable, RetryableStrategy, RetryTransientMiddleware};
-/// use reqwest::{Request, Response};
-/// use reqwest_middleware::{ClientBuilder, Middleware, Next, Result};
+/// ```no_run
+/// use uv_reqwest_retry::{default_on_request_failure, policies::ExponentialBackoff, Retryable, RetryableStrategy, RetryTransientMiddleware};
+/// use uv_reqwest::{Request, Response};
+/// use uv_reqwest_middleware::{ClientBuilder, Middleware, Next, Result};
 /// use http::Extensions;
 ///
 /// // Log each request to show that the requests will be retried
@@ -41,7 +37,7 @@ use reqwest_middleware::Error;
 /// // Just a toy example, retry when the successful response code is 201, else do nothing.
 /// struct Retry201;
 /// impl RetryableStrategy for Retry201 {
-///     fn handle(&self, res: &Result<reqwest::Response>) -> Option<Retryable> {
+///     fn handle(&self, res: &Result<uv_reqwest::Response>) -> Option<Retryable> {
 ///          match res {
 ///              // retry if 201
 ///              Ok(success) if success.status() == 201 => Some(Retryable::Transient),
@@ -65,7 +61,7 @@ use reqwest_middleware::Error;
 ///         Retry201,
 ///     );
 ///
-///     let client = ClientBuilder::new(reqwest::Client::new())
+///     let client = ClientBuilder::new(uv_reqwest::Client::new())
 ///         // Retry failed requests.
 ///         .with(ret_s)
 ///         // Log the requests
@@ -88,14 +84,14 @@ use reqwest_middleware::Error;
 /// }
 /// ```
 pub trait RetryableStrategy {
-    fn handle(&self, res: &Result<reqwest::Response, Error>) -> Option<Retryable>;
+    fn handle(&self, res: &Result<uv_reqwest::Response, Error>) -> Option<Retryable>;
 }
 
 /// The default [`RetryableStrategy`] for [`RetryTransientMiddleware`](crate::RetryTransientMiddleware).
 pub struct DefaultRetryableStrategy;
 
 impl RetryableStrategy for DefaultRetryableStrategy {
-    fn handle(&self, res: &Result<reqwest::Response, Error>) -> Option<Retryable> {
+    fn handle(&self, res: &Result<uv_reqwest::Response, Error>) -> Option<Retryable> {
         match res {
             Ok(success) => default_on_request_success(success),
             Err(error) => default_on_request_failure(error),
@@ -110,7 +106,7 @@ impl RetryableStrategy for DefaultRetryableStrategy {
 /// * The status was 408 (request timeout) or 429 (too many requests)
 ///
 /// Note that success here means that the request finished without interruption, not that it was logically OK.
-pub fn default_on_request_success(success: &reqwest::Response) -> Option<Retryable> {
+pub fn default_on_request_success(success: &uv_reqwest::Response) -> Option<Retryable> {
     let status = success.status();
     if status.is_server_error() {
         Some(Retryable::Transient)
@@ -128,7 +124,7 @@ pub fn default_on_request_success(success: &reqwest::Response) -> Option<Retryab
     }
 }
 
-/// Default request failure retry strategy for a [`reqwest_middleware::Error`].
+/// Default request failure retry strategy for a [`uv_reqwest_middleware::Error`].
 ///
 /// Will only retry if the request failed due to a network error
 pub fn default_on_request_failure(error: &Error) -> Option<Retryable> {
@@ -139,11 +135,11 @@ pub fn default_on_request_failure(error: &Error) -> Option<Retryable> {
     }
 }
 
-/// Default request failure retry strategy for the [`reqwest::Error`] part of a
-/// [`reqwest_middleware::Error`].
+/// Default request failure retry strategy for the [`uv_reqwest::Error`] part of a
+/// [`uv_reqwest_middleware::Error`].
 ///
 /// Will only retry if the request failed due to a network error
-pub fn default_on_request_error(error: &reqwest::Error) -> Option<Retryable> {
+pub fn default_on_request_error(error: &uv_reqwest::Error) -> Option<Retryable> {
     #[cfg(not(target_arch = "wasm32"))]
     let is_connect = error.is_connect();
     #[cfg(target_arch = "wasm32")]
@@ -153,8 +149,7 @@ pub fn default_on_request_error(error: &reqwest::Error) -> Option<Retryable> {
     } else if error.is_body() || error.is_decode() || error.is_builder() || error.is_redirect() {
         Some(Retryable::Fatal)
     } else if error.is_request() {
-        // It seems that hyper::Error(IncompleteMessage) is not correctly handled by reqwest.
-        // Here we check if the Reqwest error was originated by hyper and map it consistently.
+        // Inspect the transport error to distinguish interrupted requests from other failures.
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(hyper_error) = get_source_error_type::<hyper::Error>(&error) {
             // The hyper::Error(IncompleteMessage) is raised if the HTTP response is well formatted but does not contain all the bytes.

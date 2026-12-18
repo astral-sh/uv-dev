@@ -13,6 +13,7 @@ license = { workspace = true }
 doctest = false
 
 [dependencies]
+uv-ambient-id = { workspace = true }
 uv-auth = { workspace = true }
 uv-cache = { workspace = true }
 uv-client = { workspace = true }
@@ -24,18 +25,17 @@ uv-fs = { workspace = true }
 uv-metadata = { workspace = true }
 uv-pypi-types = { workspace = true }
 uv-redacted = { workspace = true }
+uv-reqwest = { workspace = true, features = ["json", "multipart", "stream"] }
+uv-reqwest-middleware = { workspace = true, features = ["json", "multipart", "query"] }
+uv-reqwest-retry = { workspace = true, features = ["tracing"] }
 uv-sigstore = { workspace = true }
 uv-static = { workspace = true }
 uv-warnings = { workspace = true }
 
-ambient-id = { workspace = true }
 async-compression = { workspace = true }
 fs-err = { workspace = true }
 glob = { workspace = true }
 itertools = { workspace = true }
-reqwest = { workspace = true }
-reqwest-middleware = { workspace = true, features = ["json"] }
-reqwest-retry = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

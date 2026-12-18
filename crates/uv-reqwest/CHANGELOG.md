@@ -149,7 +149,7 @@
 - Fix decoding responses with multiple zstd frames.
 - Fix `RequestBuilder::form()` from overwriting a previously set `Content-Type` header, like the other builder methods.
 - Fix cloning of request timeout in `blocking::Request`.
-- Fix http3 synchronization of connection creation, reducing unneccesary extra connections.
+- Fix http3 synchronization of connection creation, reducing unnecessary extra connections.
 - Fix Windows system proxy to use `ProxyOverride` as a `NO_PROXY` value.
 - Fix blocking read to correctly reserve and zero read buffer.
 - (wasm) Add support for request timeouts.
@@ -925,7 +925,7 @@
   - Timeouts now affect DNS and socket connection.
   - Pool much better at evicting sockets when they die.
   - An `unstable` Cargo feature to enable `reqwest::unstable::async`.
-- A huge docs improvement! 
+- A huge docs improvement!
 
 ### Fixes
 
@@ -999,7 +999,7 @@
 
 ### Breaking Changes
 
-The only breaking change is a behavioral one, all programs should still compile without modification. The automatic GZIP decoding could interfere in cases where a user was expecting the GZIP bytes, either to save to a file or decode themselves. To restore this functionality, set `client.gzip(false)`. 
+The only breaking change is a behavioral one, all programs should still compile without modification. The automatic GZIP decoding could interfere in cases where a user was expecting the GZIP bytes, either to save to a file or decode themselves. To restore this functionality, set `client.gzip(false)`.
 
 # v0.4.0
 

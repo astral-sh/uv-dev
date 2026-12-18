@@ -3,7 +3,10 @@ use std::{
     path::PathBuf,
 };
 
-use crate::{errors::*, AxoUpdater, ReleaseSource};
+use crate::{
+    AxoUpdater, ReleaseSource,
+    errors::{AxoupdateError, AxoupdateResult},
+};
 use axoasset::SourceFile;
 use axotag::Version;
 use camino::Utf8PathBuf;
@@ -15,7 +18,7 @@ fn default_as_true() -> bool {
 
 /// Information parsed from a cargo-dist install receipt
 #[derive(Clone, Debug, Deserialize)]
-pub struct InstallReceipt {
+pub(crate) struct InstallReceipt {
     /// The path this app has been installed to
     pub install_prefix: Utf8PathBuf,
     /// A list of binaries installed by this app
@@ -40,7 +43,7 @@ pub struct InstallReceipt {
 
 /// Tool used to produce this install receipt
 #[derive(Clone, Debug, Deserialize)]
-pub struct ReceiptProvider {
+pub(crate) struct ReceiptProvider {
     /// The name of the tool used to create this receipt
     pub source: String,
     /// The version of the above tool
@@ -53,7 +56,7 @@ impl AxoUpdater {
     /// `source` and `current_version` fields.
     /// Shell and Powershell installers produced by cargo-dist since 0.9.0
     /// will have created an install receipt.
-    pub fn load_receipt(&mut self) -> AxoupdateResult<&mut AxoUpdater> {
+    pub fn load_receipt(&mut self) -> AxoupdateResult<&mut Self> {
         let Some(app_name) = self.name.clone() else {
             return Err(AxoupdateError::NoAppNamePassed {});
         };
@@ -65,7 +68,7 @@ impl AxoUpdater {
     /// with the name `app_name` instead of the auto-detected name. This can be
     /// useful if the receipt may exist under several different names, for
     /// example if an app has been renamed.
-    pub fn load_receipt_as(&mut self, app_name: &str) -> AxoupdateResult<&mut AxoUpdater> {
+    pub fn load_receipt_as(&mut self, app_name: &str) -> AxoupdateResult<&mut Self> {
         let receipt = load_receipt_for(app_name)?;
 
         self.source = Some(receipt.source);
@@ -108,13 +111,7 @@ impl AxoUpdater {
             }
         }
 
-        // Looks like this EXE comes from a different source than the install
-        // receipt
-        if current_exe_root != receipt_root {
-            return Ok(false);
-        }
-
-        Ok(true)
+        Ok(current_exe_root == receipt_root)
     }
 }
 

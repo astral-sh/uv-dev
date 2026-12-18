@@ -1,5 +1,5 @@
 use http::Extensions;
-use reqwest::{Client, Request, Response};
+use uv_reqwest::{Client, Request, Response};
 
 use crate::error::{Error, Result};
 
@@ -11,8 +11,8 @@ use std::sync::Arc;
 /// # Example
 ///
 /// ```
-/// use reqwest::{Client, Request, Response};
-/// use reqwest_middleware::{ClientBuilder, Middleware, Next, Result};
+/// use uv_reqwest::{Client, Request, Response};
+/// use uv_reqwest_middleware::{ClientBuilder, Middleware, Next, Result};
 /// use http::Extensions;
 ///
 /// struct TransparentMiddleware;
@@ -79,9 +79,10 @@ pub struct Next<'a> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+pub(crate) type BoxFuture<'a, T> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 #[cfg(target_arch = "wasm32")]
-pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + 'a>>;
+pub(crate) type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + 'a>>;
 
 impl<'a> Next<'a> {
     pub(crate) fn new(client: &'a Client, middlewares: &'a [Arc<dyn Middleware>]) -> Self {

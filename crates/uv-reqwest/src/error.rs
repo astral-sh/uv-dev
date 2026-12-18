@@ -9,7 +9,7 @@ use std::io;
 use crate::util::Escape;
 use crate::{StatusCode, Url};
 
-/// A `Result` alias where the `Err` case is `reqwest::Error`.
+/// A `Result` alias where the `Err` case is `uv_reqwest::Error`.
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// The Errors that may occur when processing a `Request`.
@@ -50,7 +50,7 @@ impl Error {
     /// ```
     /// # async fn run() {
     /// // displays last stop of a redirect loop
-    /// let response = reqwest::get("http://site.with.redirect.loop").await;
+    /// let response = uv_reqwest::get("http://site.with.redirect.loop").await;
     /// if let Err(e) = response {
     ///     if e.is_redirect() {
     ///         if let Some(final_stop) = e.url() {
@@ -220,7 +220,7 @@ impl Error {
 
     #[allow(unused)]
     pub(crate) fn into_io(self) -> io::Error {
-        io::Error::new(io::ErrorKind::Other, self)
+        io::Error::other(self)
     }
 }
 
@@ -239,7 +239,7 @@ pub(crate) fn cast_to_internal_error(error: BoxError) -> BoxError {
 
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let mut builder = f.debug_struct("reqwest::Error");
+        let mut builder = f.debug_struct("uv_reqwest::Error");
 
         builder.field("kind", &self.inner.kind);
 
@@ -484,9 +484,9 @@ mod tests {
     #[test]
     fn roundtrip_io_error() {
         let orig = super::request("orig");
-        // Convert reqwest::Error into an io::Error...
+        // Convert uv_reqwest::Error into an io::Error...
         let io = orig.into_io();
-        // Convert that io::Error back into a reqwest::Error...
+        // Convert that io::Error back into a uv_reqwest::Error...
         let err = super::decode_io(io);
         // It should have pulled out the original, not nested it...
         match err.inner.kind {
@@ -497,7 +497,7 @@ mod tests {
 
     #[test]
     fn from_unknown_io_error() {
-        let orig = io::Error::new(io::ErrorKind::Other, "orly");
+        let orig = io::Error::other("orly");
         let err = super::decode_io(orig);
         match err.inner.kind {
             Kind::Decode => (),
@@ -516,7 +516,7 @@ mod tests {
 
     #[test]
     fn decode_wraps_other_errors() {
-        let io = io::Error::new(io::ErrorKind::Other, "boom");
+        let io = io::Error::other("boom");
         let err = super::decode(io);
         assert!(err.is_decode());
         assert!(!err.is_timeout());

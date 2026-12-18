@@ -20,10 +20,10 @@ impl DetectionStrategy for Buildkite {
         Self: Sized,
     {
         // https://buildkite.com/docs/pipelines/configure/environment-variables#buildkite-environment-variables
-        std::env::var("BUILDKITE")
+        crate::var("BUILDKITE")
             .ok()
             .filter(|v| v == "true")
-            .map(|_| Buildkite)
+            .map(|_| Self)
     }
 
     /// On Buildkite, the OIDC token is provided by the `buildkite-agent`
@@ -34,20 +34,21 @@ impl DetectionStrategy for Buildkite {
     /// ```
     ///
     /// The standard output of this command is the ID token on success.
+    #[expect(
+        clippy::unused_async_trait_impl,
+        reason = "Defer credential lookup until the future is polled"
+    )]
     async fn detect(&self, audience: &str) -> Result<crate::IdToken, Self::Error> {
         let output = std::process::Command::new("buildkite-agent")
-            .args(&["oidc", "request-token", "--audience", audience])
+            .args(["oidc", "request-token", "--audience", audience])
             .output()?;
 
         if !output.status.success() {
-            return Err(Error::Execution(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                format!(
-                    "`buildkite-agent` exited with code {status}: '{stderr}'",
-                    status = output.status,
-                    stderr = String::from_utf8_lossy(&output.stderr),
-                ),
-            )));
+            return Err(Error::Execution(std::io::Error::other(format!(
+                "`buildkite-agent` exited with code {status}: '{stderr}'",
+                status = output.status,
+                stderr = String::from_utf8_lossy(&output.stderr),
+            ))));
         }
 
         let token = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -57,14 +58,14 @@ impl DetectionStrategy for Buildkite {
 
 #[cfg(test)]
 mod tests {
-    use crate::{DetectionStrategy as _, buildkite::Buildkite, tests::EnvScope};
+    use crate::{DetectionState, DetectionStrategy as _, buildkite::Buildkite, tests::EnvScope};
 
     #[tokio::test]
     async fn test_not_detected() {
         let mut scope = EnvScope::new();
         scope.unsetenv("BUILDKITE");
 
-        let state = Default::default();
+        let state = DetectionState::default();
         assert!(Buildkite::new(&state).is_none());
     }
 
@@ -73,16 +74,15 @@ mod tests {
         let mut scope = EnvScope::new();
         scope.setenv("BUILDKITE", "true");
 
-        let state = Default::default();
+        let state = DetectionState::default();
         assert!(Buildkite::new(&state).is_some());
     }
 
     /// Happy path for Buildkite OIDC token detection.
     #[tokio::test]
-    #[cfg_attr(not(feature = "test-buildkite-1p"), ignore)]
+    #[ignore = "requires a Buildkite agent with OIDC access"]
     async fn test_1p_detection_ok() {
-        let _ = EnvScope::new();
-        let state = Default::default();
+        let state = DetectionState::default();
         let detector = Buildkite::new(&state).expect("should detect Buildkite");
         let token = detector
             .detect("test_1p_detection_ok")

@@ -15,6 +15,12 @@ reason = "developer binary shipped from this workspace"
 # Keep this list in sync with workspace packages that define doctests.
 
 [[doctest]]
+package = "uv-ambient-id"
+
+[[doctest]]
+package = "uv-http-range-reader"
+
+[[doctest]]
 package = "uv-once-map"
 
 [[doctest]]
@@ -25,6 +31,18 @@ package = "uv-pep508"
 
 [[doctest]]
 package = "uv-redacted"
+
+[[doctest]]
+package = "uv-reqsign-http-send"
+
+[[doctest]]
+package = "uv-reqwest"
+
+[[doctest]]
+package = "uv-reqwest-middleware"
+
+[[doctest]]
+package = "uv-reqwest-retry"
 
 # Keep public APIs that are consumed by downstream Rust integrations.
 

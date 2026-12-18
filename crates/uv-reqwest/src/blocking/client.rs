@@ -47,9 +47,9 @@ use crate::{async_impl, header, redirect, IntoUrl, Method, Proxy};
 /// # Examples
 ///
 /// ```rust
-/// use reqwest::blocking::Client;
+/// use uv_reqwest::blocking::Client;
 /// #
-/// # fn run() -> Result<(), reqwest::Error> {
+/// # fn run() -> Result<(), uv_reqwest::Error> {
 /// let client = Client::new();
 /// let resp = client.get("http://httpbin.org/").send()?;
 /// #   drop(resp);
@@ -67,10 +67,10 @@ pub struct Client {
 /// # Example
 ///
 /// ```
-/// # fn run() -> Result<(), reqwest::Error> {
+/// # fn run() -> Result<(), uv_reqwest::Error> {
 /// use std::time::Duration;
 ///
-/// let client = reqwest::blocking::Client::builder()
+/// let client = uv_reqwest::blocking::Client::builder()
 ///     .timeout(Duration::from_secs(10))
 ///     .build()?;
 /// # Ok(())
@@ -111,7 +111,7 @@ impl ClientBuilder {
     /// # Panics
     ///
     /// This method panics if called from within an async runtime. See docs on
-    /// [`reqwest::blocking`][crate::blocking] for details.
+    /// [`uv_reqwest::blocking`][crate::blocking] for details.
     pub fn build(self) -> crate::Result<Client> {
         ClientHandle::new(self).map(|handle| Client { inner: handle })
     }
@@ -123,7 +123,7 @@ impl ClientBuilder {
     /// # Example
     ///
     /// ```rust
-    /// # fn doc() -> Result<(), reqwest::Error> {
+    /// # fn doc() -> Result<(), uv_reqwest::Error> {
     /// // Name your user agent after your app?
     /// static APP_USER_AGENT: &str = concat!(
     ///     env!("CARGO_PKG_NAME"),
@@ -131,7 +131,7 @@ impl ClientBuilder {
     ///     env!("CARGO_PKG_VERSION"),
     /// );
     ///
-    /// let client = reqwest::blocking::Client::builder()
+    /// let client = uv_reqwest::blocking::Client::builder()
     ///     .user_agent(APP_USER_AGENT)
     ///     .build()?;
     /// let res = client.get("https://www.rust-lang.org").send()?;
@@ -151,8 +151,8 @@ impl ClientBuilder {
     /// # Example
     ///
     /// ```rust
-    /// use reqwest::header;
-    /// # fn build_client() -> Result<(), reqwest::Error> {
+    /// use uv_reqwest::header;
+    /// # fn build_client() -> Result<(), uv_reqwest::Error> {
     /// let mut headers = header::HeaderMap::new();
     /// headers.insert("X-MY-HEADER", header::HeaderValue::from_static("value"));
     /// headers.insert(header::AUTHORIZATION, header::HeaderValue::from_static("secret"));
@@ -163,7 +163,7 @@ impl ClientBuilder {
     /// headers.insert(header::AUTHORIZATION, auth_value);
     ///
     /// // get a client builder
-    /// let client = reqwest::blocking::Client::builder()
+    /// let client = uv_reqwest::blocking::Client::builder()
     ///     .default_headers(headers)
     ///     .build()?;
     /// let res = client.get("https://www.rust-lang.org").send()?;
@@ -585,7 +585,7 @@ impl ClientBuilder {
     ///
     /// [`TransportConfig`]: https://docs.rs/quinn/latest/quinn/struct.TransportConfig.html
     #[cfg(feature = "http3")]
-    #[cfg_attr(docsrs, doc(cfg(all(reqwest_unstable, feature = "http3",))))]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http3")))]
     pub fn http3_max_idle_timeout(self, value: Duration) -> ClientBuilder {
         self.with_inner(|inner| inner.http3_max_idle_timeout(value))
     }
@@ -601,7 +601,7 @@ impl ClientBuilder {
     ///
     /// Panics if the value is over 2^62.
     #[cfg(feature = "http3")]
-    #[cfg_attr(docsrs, doc(cfg(all(reqwest_unstable, feature = "http3",))))]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http3")))]
     pub fn http3_stream_receive_window(self, value: u64) -> ClientBuilder {
         self.with_inner(|inner| inner.http3_stream_receive_window(value))
     }
@@ -617,7 +617,7 @@ impl ClientBuilder {
     ///
     /// Panics if the value is over 2^62.
     #[cfg(feature = "http3")]
-    #[cfg_attr(docsrs, doc(cfg(all(reqwest_unstable, feature = "http3",))))]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http3")))]
     pub fn http3_conn_receive_window(self, value: u64) -> ClientBuilder {
         self.with_inner(|inner| inner.http3_conn_receive_window(value))
     }
@@ -628,7 +628,7 @@ impl ClientBuilder {
     ///
     /// [`TransportConfig`]: https://docs.rs/quinn/latest/quinn/struct.TransportConfig.html
     #[cfg(feature = "http3")]
-    #[cfg_attr(docsrs, doc(cfg(all(reqwest_unstable, feature = "http3",))))]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http3")))]
     pub fn http3_send_window(self, value: u64) -> ClientBuilder {
         self.with_inner(|inner| inner.http3_send_window(value))
     }
@@ -641,7 +641,7 @@ impl ClientBuilder {
     /// [BBR]: https://datatracker.ietf.org/doc/html/draft-ietf-ccwg-bbr
     /// [CUBIC]: https://datatracker.ietf.org/doc/html/rfc8312
     #[cfg(feature = "http3")]
-    #[cfg_attr(docsrs, doc(cfg(all(reqwest_unstable, feature = "http3",))))]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http3")))]
     pub fn http3_congestion_bbr(self) -> ClientBuilder {
         self.with_inner(|inner| inner.http3_congestion_bbr())
     }
@@ -656,7 +656,7 @@ impl ClientBuilder {
     ///
     /// [`Builder`]: https://docs.rs/h3/latest/h3/client/struct.Builder.html#method.max_field_section_size
     #[cfg(feature = "http3")]
-    #[cfg_attr(docsrs, doc(cfg(all(reqwest_unstable, feature = "http3",))))]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http3")))]
     pub fn http3_max_field_section_size(self, value: u64) -> ClientBuilder {
         self.with_inner(|inner| inner.http3_max_field_section_size(value))
     }
@@ -673,7 +673,7 @@ impl ClientBuilder {
     ///
     /// [`Builder`]: https://docs.rs/h3/latest/h3/client/struct.Builder.html#method.send_grease
     #[cfg(feature = "http3")]
-    #[cfg_attr(docsrs, doc(cfg(all(reqwest_unstable, feature = "http3",))))]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http3")))]
     pub fn http3_send_grease(self, enabled: bool) -> ClientBuilder {
         self.with_inner(|inner| inner.http3_send_grease(enabled))
     }
@@ -694,7 +694,7 @@ impl ClientBuilder {
     /// ```
     /// use std::net::IpAddr;
     /// let local_addr = IpAddr::from([12, 4, 1, 8]);
-    /// let client = reqwest::blocking::Client::builder()
+    /// let client = uv_reqwest::blocking::Client::builder()
     ///     .local_address(local_addr)
     ///     .build().unwrap();
     /// ```
@@ -711,7 +711,7 @@ impl ClientBuilder {
     ///
     /// ```
     /// let interface = "lo";
-    /// let client = reqwest::blocking::Client::builder()
+    /// let client = uv_reqwest::blocking::Client::builder()
     ///     .interface(interface)
     ///     .build().unwrap();
     /// ```
@@ -811,10 +811,10 @@ impl ClientBuilder {
     /// let der = std::fs::read("my-cert.der")?;
     ///
     /// // create a certificate
-    /// let cert = reqwest::Certificate::from_der(&der)?;
+    /// let cert = uv_reqwest::Certificate::from_der(&der)?;
     ///
     /// // get a client builder
-    /// let client = reqwest::blocking::Client::builder()
+    /// let client = uv_reqwest::blocking::Client::builder()
     ///     .tls_certs_merge([cert])
     ///     .build()?;
     /// # drop(client);
@@ -1216,7 +1216,7 @@ impl ClientBuilder {
     /// ```
     /// use std::time::Duration;
     ///
-    /// let client = reqwest::blocking::Client::builder()
+    /// let client = uv_reqwest::blocking::Client::builder()
     ///                      // resolved to outermost layer, meaning while we are waiting on concurrency limit
     ///                      .connect_timeout(Duration::from_millis(200))
     ///                      // underneath the concurrency check, so only after concurrency limit lets us through
@@ -1273,7 +1273,7 @@ impl Client {
     /// instead of panicking.
     ///
     /// This method also panics if called from within an async runtime. See docs
-    /// on [`reqwest::blocking`][crate::blocking] for details.
+    /// on [`uv_reqwest::blocking`][crate::blocking] for details.
     pub fn new() -> Client {
         ClientBuilder::new().build().expect("Client::new()")
     }

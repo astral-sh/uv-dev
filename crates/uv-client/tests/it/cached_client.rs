@@ -7,10 +7,10 @@ use std::time::{Duration, UNIX_EPOCH};
 use std::{assert_matches, io};
 
 use anyhow::{Result, anyhow};
-use reqwest::Response;
 use test_case::test_case;
 use tokio::runtime::Builder;
 use tokio::sync::Notify;
+use uv_reqwest::Response;
 use wiremock::matchers::{any, header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
@@ -73,7 +73,7 @@ fn dispatch_and_http_errors_share_retry_budget() -> Result<()> {
     let client = CachedClient::new(
         BaseClientBuilder::default()
             // A read timer bound to the first runtime would panic after that runtime stops.
-            .custom_client(reqwest::Client::new())
+            .custom_client(uv_reqwest::Client::new())
             .retries(1)
             .no_retry_delay(true)
             .build()?,

@@ -1,33 +1,47 @@
 //! Fetching and processing from GitHub Releases
 
-use super::{Asset, Release};
-use crate::{app_name_to_env_var, errors::*};
-use axoasset::reqwest::{
-    self,
-    header::{ACCEPT, USER_AGENT},
+use super::{Asset, Release, ReleaseSource, UpdateRequest};
+use crate::{
+    app_name_to_env_var,
+    errors::{AxoupdateError, AxoupdateResult},
 };
-use axotag::{parse_tag, Version};
+use axotag::{Version, parse_tag};
 use serde::{Deserialize, Serialize};
 use std::env;
-use url::Url;
+use uv_reqwest::header::{ACCEPT, USER_AGENT};
+
+const GITHUB_USER_AGENT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
 
 fn github_api(app_name: &str) -> AxoupdateResult<String> {
-    let formatted_app_name = app_name_to_env_var(app_name);
-    let ghe_env_var = format!("{}_INSTALLER_GHE_BASE_URL", formatted_app_name);
-    let github_env_var = format!("{}_INSTALLER_GITHUB_BASE_URL", formatted_app_name);
+    github_api_from_env(app_name, |key| env::var(key).ok())
+}
 
-    if env::var(&ghe_env_var).is_ok() && env::var(&github_env_var).is_ok() {
+#[expect(
+    clippy::disallowed_types,
+    reason = "The GitHub Enterprise endpoint must be serialized as a request URL without redaction"
+)]
+fn github_api_from_env(
+    app_name: &str,
+    var: impl Fn(&str) -> Option<String>,
+) -> AxoupdateResult<String> {
+    let formatted_app_name = app_name_to_env_var(app_name);
+    let ghe_env_var = format!("{formatted_app_name}_INSTALLER_GHE_BASE_URL");
+    let github_env_var = format!("{formatted_app_name}_INSTALLER_GITHUB_BASE_URL");
+
+    let ghe = var(&ghe_env_var);
+    let github = var(&github_env_var);
+    if ghe.is_some() && github.is_some() {
         return Err(AxoupdateError::MultipleGitHubAPIs {
             ghe_env_var,
             github_env_var,
         });
     }
 
-    if let Ok(value) = env::var(&ghe_env_var) {
-        let parsed = Url::parse(&value)?;
+    if let Some(value) = ghe {
+        let parsed = url::Url::parse(&value)?;
         Ok(parsed.join("api/v3")?.to_string())
-    } else if let Ok(value) = env::var(&github_env_var) {
-        let parsed = Url::parse(&value)?;
+    } else if let Some(value) = github {
+        let parsed = url::Url::parse(&value)?;
         let Some(domain) = parsed.domain() else {
             return Err(AxoupdateError::GitHubDomainParseError {
                 env_var: github_env_var,
@@ -44,7 +58,7 @@ fn github_api(app_name: &str) -> AxoupdateResult<String> {
 
 /// A struct representing a specific GitHub Release
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct GithubRelease {
+pub(crate) struct GithubRelease {
     /// The tag this release represents
     pub tag_name: String,
     /// The name of the release
@@ -59,7 +73,7 @@ pub struct GithubRelease {
 
 /// Represents a specific asset inside a GitHub Release.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct GithubAsset {
+pub(crate) struct GithubAsset {
     /// The URL at which this asset can be found
     pub url: String,
     /// The URL at which this asset can be downloaded
@@ -68,21 +82,61 @@ pub struct GithubAsset {
     pub name: String,
 }
 
-pub(crate) async fn get_latest_github_release(
+pub(super) async fn get_release(
+    source: &ReleaseSource,
+    request: &UpdateRequest,
+    client: &uv_reqwest::Client,
+    token: Option<&str>,
+) -> AxoupdateResult<Option<Release>> {
+    let ReleaseSource {
+        name,
+        owner,
+        app_name,
+        ..
+    } = source;
+    match request {
+        UpdateRequest::Latest | UpdateRequest::LatestMaybePrerelease => {
+            let api = github_api(app_name)?;
+            let stable_only = matches!(request, UpdateRequest::Latest);
+            // GitHub's latest endpoint can save a paginated release listing.
+            if stable_only
+                && let Ok(Some(release)) =
+                    get_latest_github_release(&api, name, owner, app_name, client, token).await
+            {
+                return Ok(Some(release));
+            }
+            let releases = get_github_releases(&api, name, owner, app_name, client, token).await?;
+            Ok(releases
+                .into_iter()
+                .filter(|release| !stable_only || !release.prerelease)
+                .max_by_key(|release| release.version.clone()))
+        }
+        UpdateRequest::SpecificTag(tag) => {
+            let api = github_api(app_name)?;
+            get_specific_github_tag(&api, name, owner, app_name, tag, client, token)
+                .await
+                .map(Some)
+        }
+        UpdateRequest::SpecificVersion(version) => {
+            get_specific_github_version(name, owner, app_name, &version.parse()?, client, token)
+                .await
+                .map(Some)
+        }
+    }
+}
+
+async fn get_latest_github_release(
+    api: &str,
     name: &str,
     owner: &str,
     app_name: &str,
-    client: &reqwest::Client,
-    token: &Option<String>,
+    client: &uv_reqwest::Client,
+    token: Option<&str>,
 ) -> AxoupdateResult<Option<Release>> {
-    let api: String = github_api(app_name)?;
     let mut request = client
         .get(format!("{api}/repos/{owner}/{name}/releases/latest"))
         .header(ACCEPT, "application/json")
-        .header(
-            USER_AGENT,
-            format!("axoupdate/{}", env!("CARGO_PKG_VERSION")),
-        );
+        .header(USER_AGENT, GITHUB_USER_AGENT);
     if let Some(token) = token {
         request = request.bearer_auth(token);
     }
@@ -113,22 +167,19 @@ pub(crate) async fn get_latest_github_release(
     }
 }
 
-pub(crate) async fn get_specific_github_tag(
+async fn get_specific_github_tag(
+    api: &str,
     name: &str,
     owner: &str,
     app_name: &str,
     tag: &str,
-    client: &reqwest::Client,
-    token: &Option<String>,
+    client: &uv_reqwest::Client,
+    token: Option<&str>,
 ) -> AxoupdateResult<Release> {
-    let api: String = github_api(app_name)?;
     let mut request = client
         .get(format!("{api}/repos/{owner}/{name}/releases/tags/{tag}"))
         .header(ACCEPT, "application/json")
-        .header(
-            USER_AGENT,
-            format!("axoupdate/{}", env!("CARGO_PKG_VERSION")),
-        );
+        .header(USER_AGENT, GITHUB_USER_AGENT);
     if let Some(token) = token {
         request = request.bearer_auth(token);
     }
@@ -147,15 +198,16 @@ pub(crate) async fn get_specific_github_tag(
     Release::try_from_github(app_name, gh_release)
 }
 
-pub(crate) async fn get_specific_github_version(
+async fn get_specific_github_version(
     name: &str,
     owner: &str,
     app_name: &str,
     version: &Version,
-    client: &reqwest::Client,
-    token: &Option<String>,
+    client: &uv_reqwest::Client,
+    token: Option<&str>,
 ) -> AxoupdateResult<Release> {
-    let releases = get_github_releases(name, owner, app_name, client, token).await?;
+    let releases =
+        get_github_releases(&github_api(app_name)?, name, owner, app_name, client, token).await?;
     let release = releases.into_iter().find(|r| &r.version == version);
 
     if let Some(release) = release {
@@ -169,14 +221,14 @@ pub(crate) async fn get_specific_github_version(
     }
 }
 
-pub(crate) async fn get_github_releases(
+async fn get_github_releases(
+    api: &str,
     name: &str,
     owner: &str,
     app_name: &str,
-    client: &reqwest::Client,
-    token: &Option<String>,
+    client: &uv_reqwest::Client,
+    token: Option<&str>,
 ) -> AxoupdateResult<Vec<Release>> {
-    let api: String = github_api(app_name)?;
     let mut url = format!("{api}/repos/{owner}/{name}/releases");
     let mut pages_remain = true;
     let mut data: Vec<Release> = vec![];
@@ -188,7 +240,7 @@ pub(crate) async fn get_github_releases(
         // collect the response headers
         let headers = resp.headers();
         let link_header = &headers
-            .get(reqwest::header::LINK)
+            .get(uv_reqwest::header::LINK)
             .as_ref()
             .map(|link_header_val| {
                 link_header_val
@@ -249,18 +301,15 @@ fn get_next_url(link_header: &str) -> Option<String> {
     None
 }
 
-pub(crate) async fn get_releases(
-    client: &reqwest::Client,
+async fn get_releases(
+    client: &uv_reqwest::Client,
     url: &str,
-    token: &Option<String>,
-) -> AxoupdateResult<reqwest::Response> {
+    token: Option<&str>,
+) -> AxoupdateResult<uv_reqwest::Response> {
     let mut request = client
         .get(url)
         .header(ACCEPT, "application/json")
-        .header(
-            USER_AGENT,
-            format!("axoupdate/{}", env!("CARGO_PKG_VERSION")),
-        )
+        .header(USER_AGENT, GITHUB_USER_AGENT)
         .header("X-GitHub-Api-Version", "2022-11-28");
     if let Some(token) = token {
         request = request.bearer_auth(token);
@@ -273,7 +322,7 @@ impl Release {
     pub(crate) fn try_from_github(
         package_name: &str,
         release: GithubRelease,
-    ) -> AxoupdateResult<Release> {
+    ) -> AxoupdateResult<Self> {
         // try to parse the github release's tag using axotag
         let announce = parse_tag(
             &[axotag::Package {
@@ -287,7 +336,7 @@ impl Release {
             axotag::ReleaseType::Version(v) => v,
             axotag::ReleaseType::Package { version, .. } => version,
         };
-        Ok(Release {
+        Ok(Self {
             tag_name: release.tag_name,
             version,
             name: release.name,
@@ -309,14 +358,11 @@ impl Release {
 #[cfg(test)]
 mod test {
     use super::{
-        get_github_releases, get_latest_github_release, get_next_url, get_specific_github_tag,
-        github_api, GithubAsset, GithubRelease,
+        GithubAsset, GithubRelease, get_github_releases, get_latest_github_release, get_next_url,
+        get_specific_github_tag, github_api_from_env,
     };
-    use axoasset::reqwest::{self, StatusCode};
-    use axoasset::serde_json::json;
-    use httpmock::prelude::*;
-    use serial_test::serial;
-    use std::env;
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     #[test]
     fn test_link_header_parse() {
@@ -351,105 +397,96 @@ mod test {
     }
 
     #[test]
-    #[serial] // modifying the global state environment variables
-    fn test_github_api_no_env_var() {
-        env::remove_var("DIST_INSTALLER_GITHUB_BASE_URL");
-        let result = github_api("dist").unwrap();
-
-        assert_eq!(result, "https://api.github.com");
+    fn test_github_api_no_env_var() -> crate::AxoupdateResult<()> {
+        assert_eq!(
+            github_api_from_env("dist", |_| None)?,
+            "https://api.github.com"
+        );
+        Ok(())
     }
 
     #[test]
-    #[serial] // modifying the global state environment variables
-    fn test_github_api_overwrite() {
-        env::set_var("DIST_INSTALLER_GITHUB_BASE_URL", "https://magic.com");
-        let result = github_api("dist").unwrap();
-        env::remove_var("DIST_INSTALLER_GITHUB_BASE_URL");
-
-        assert_eq!(result, "https://api.magic.com");
+    fn test_github_api_overwrite() -> crate::AxoupdateResult<()> {
+        let api = github_api_from_env("dist", |key| {
+            (key == "DIST_INSTALLER_GITHUB_BASE_URL").then(|| "https://magic.com".to_owned())
+        })?;
+        assert_eq!(api, "https://api.magic.com");
+        Ok(())
     }
 
     #[test]
-    #[serial] // modifying the global state environment variables
     fn test_github_api_overwrite_ip() {
-        env::set_var("DIST_INSTALLER_GITHUB_BASE_URL", "https://127.0.0.1");
-        let result = github_api("dist");
-        env::remove_var("DIST_INSTALLER_GITHUB_BASE_URL");
+        let result = github_api_from_env("dist", |key| {
+            (key == "DIST_INSTALLER_GITHUB_BASE_URL").then(|| "https://127.0.0.1".to_owned())
+        });
         assert!(result.is_err());
     }
 
     #[test]
-    #[serial] // modifying the global state environment variables
-    fn test_github_api_overwrite_port() {
-        env::set_var("DIST_INSTALLER_GITHUB_BASE_URL", "https://magic.com:8000");
-        let result = github_api("dist").unwrap();
-        env::remove_var("DIST_INSTALLER_GITHUB_BASE_URL");
-
-        assert_eq!(result, "https://api.magic.com:8000");
+    fn test_github_api_overwrite_port() -> crate::AxoupdateResult<()> {
+        let api = github_api_from_env("dist", |key| {
+            (key == "DIST_INSTALLER_GITHUB_BASE_URL").then(|| "https://magic.com:8000".to_owned())
+        })?;
+        assert_eq!(api, "https://api.magic.com:8000");
+        Ok(())
     }
 
     #[test]
-    #[serial] // modifying the global state environment variables
     fn test_github_api_overwrite_bad_value() {
-        env::set_var("DIST_INSTALLER_GITHUB_BASE_URL", "this is not a url");
-        let result = github_api("dist");
-        env::remove_var("DIST_INSTALLER_GITHUB_BASE_URL");
+        let result = github_api_from_env("dist", |key| {
+            (key == "DIST_INSTALLER_GITHUB_BASE_URL").then(|| "this is not a url".to_owned())
+        });
         assert!(result.is_err());
     }
 
     #[test]
-    #[serial] // modifying the global state environment variables
-    fn test_ghe_api_no_env_var() {
-        env::remove_var("DIST_INSTALLER_GHE_BASE_URL");
-        let result = github_api("dist").unwrap();
-
-        assert_eq!(result, "https://api.github.com");
+    fn test_conflicting_endpoints() {
+        let result = github_api_from_env("dist", |_| Some("https://magic.com".to_owned()));
+        assert!(matches!(
+            result,
+            Err(crate::AxoupdateError::MultipleGitHubAPIs { .. })
+        ));
     }
 
     #[test]
-    #[serial] // modifying the global state environment variables
-    fn test_ghe_api_overwrite() {
-        env::set_var("DIST_INSTALLER_GHE_BASE_URL", "https://magic.com");
-        let result = github_api("dist").unwrap();
-        env::remove_var("DIST_INSTALLER_GHE_BASE_URL");
-
-        assert_eq!(result, "https://magic.com/api/v3");
+    fn test_ghe_api_overwrite() -> crate::AxoupdateResult<()> {
+        let api = github_api_from_env("dist", |key| {
+            (key == "DIST_INSTALLER_GHE_BASE_URL").then(|| "https://magic.com".to_owned())
+        })?;
+        assert_eq!(api, "https://magic.com/api/v3");
+        Ok(())
     }
 
     #[test]
-    #[serial] // modifying the global state environment variables
-    fn test_ghe_ip_api_overwrite() {
-        env::set_var("DIST_INSTALLER_GHE_BASE_URL", "https://127.0.0.1");
-        let result = github_api("dist").unwrap();
-        env::remove_var("DIST_INSTALLER_GHE_BASE_URL");
-
-        assert_eq!(result, "https://127.0.0.1/api/v3");
+    fn test_ghe_ip_api_overwrite() -> crate::AxoupdateResult<()> {
+        let api = github_api_from_env("dist", |key| {
+            (key == "DIST_INSTALLER_GHE_BASE_URL").then(|| "https://127.0.0.1".to_owned())
+        })?;
+        assert_eq!(api, "https://127.0.0.1/api/v3");
+        Ok(())
     }
 
     #[tokio::test]
-    #[serial] // modifying the global state environment variables
-    async fn test_get_latest_github_release_custom_endpoint() {
-        let server = MockServer::start_async().await;
-        env::set_var("APP_INSTALLER_GHE_BASE_URL", server.base_url());
-
-        let latest_release_http_call = server
-            .mock_async(|when, then| {
-                when.method("GET")
-                    .path("/api/v3/repos/owner/name/releases/latest");
-                then.status(StatusCode::OK.as_u16())
-                    .header("content-type", "application/json")
-                    .json_body(json!(build_test_git_hub_release()));
-            })
+    async fn test_get_latest_github_release_custom_endpoint() -> crate::AxoupdateResult<()> {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(header(
+                "user-agent",
+                concat!("uv-axoupdater/", env!("CARGO_PKG_VERSION")),
+            ))
+            .and(path("/api/v3/repos/owner/name/releases/latest"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(build_test_git_hub_release()))
+            .expect(1)
+            .mount(&server)
             .await;
 
-        let client = reqwest::Client::new();
-        let result = get_latest_github_release("name", "owner", "app", &client, &None).await;
-        env::remove_var("APP_INSTALLER_GHE_BASE_URL");
-
-        assert!(result.is_ok());
-        assert!(result.unwrap().is_some());
-
-        latest_release_http_call.assert();
+        let api = github_api_from_env("app", |key| {
+            (key == "APP_INSTALLER_GHE_BASE_URL").then(|| server.uri())
+        })?;
+        let client = uv_reqwest::Client::builder().no_proxy().build()?;
+        let result = get_latest_github_release(&api, "name", "owner", "app", &client, None).await?;
+        assert!(result.is_some());
+        Ok(())
     }
 
     fn build_test_git_hub_release() -> GithubRelease {
@@ -467,51 +504,49 @@ mod test {
     }
 
     #[tokio::test]
-    #[serial] // modifying the global state environment variables
-    async fn test_get_specific_github_tag_custom_endpoint() {
-        let server = MockServer::start_async().await;
-        env::set_var("APP_INSTALLER_GHE_BASE_URL", server.base_url());
-
-        let release_tag_http_call = server
-            .mock_async(|when, then| {
-                when.method("GET")
-                    .path("/api/v3/repos/owner/name/releases/tags/1.0.0");
-                then.status(StatusCode::OK.as_u16())
-                    .header("content-type", "application/json")
-                    .json_body(json!(build_test_git_hub_release()));
-            })
+    async fn test_get_specific_github_tag_custom_endpoint() -> crate::AxoupdateResult<()> {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(header(
+                "user-agent",
+                concat!("uv-axoupdater/", env!("CARGO_PKG_VERSION")),
+            ))
+            .and(path("/api/v3/repos/owner/name/releases/tags/1.0.0"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(build_test_git_hub_release()))
+            .expect(1)
+            .mount(&server)
             .await;
 
-        let client = reqwest::Client::new();
-        let result = get_specific_github_tag("name", "owner", "app", "1.0.0", &client, &None).await;
-        env::remove_var("APP_INSTALLER_GHE_BASE_URL");
-
-        assert!(result.is_ok());
-
-        release_tag_http_call.assert();
+        let api = github_api_from_env("app", |key| {
+            (key == "APP_INSTALLER_GHE_BASE_URL").then(|| server.uri())
+        })?;
+        let client = uv_reqwest::Client::builder().no_proxy().build()?;
+        let result =
+            get_specific_github_tag(&api, "name", "owner", "app", "1.0.0", &client, None).await?;
+        assert_eq!(result.tag_name, "1.0.0");
+        Ok(())
     }
 
     #[tokio::test]
-    #[serial] // modifying the global state environment variables
-    async fn test_get_github_releases_custom_endpoint() {
-        let server = MockServer::start_async().await;
-        env::set_var("APP_INSTALLER_GHE_BASE_URL", server.base_url());
-
-        let releases_http_call = server
-            .mock_async(|when, then| {
-                when.method("GET").path("/api/v3/repos/owner/name/releases");
-                then.status(StatusCode::OK.as_u16())
-                    .header("content-type", "application/json")
-                    .json_body(json!(vec![build_test_git_hub_release()]));
-            })
+    async fn test_get_github_releases_custom_endpoint() -> crate::AxoupdateResult<()> {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(header(
+                "user-agent",
+                concat!("uv-axoupdater/", env!("CARGO_PKG_VERSION")),
+            ))
+            .and(path("/api/v3/repos/owner/name/releases"))
+            .respond_with(ResponseTemplate::new(200).set_body_json([build_test_git_hub_release()]))
+            .expect(1)
+            .mount(&server)
             .await;
 
-        let client = reqwest::Client::new();
-        let result = get_github_releases("name", "owner", "app", &client, &None).await;
-        env::remove_var("APP_INSTALLER_GHE_BASE_URL");
-
-        assert!(result.is_ok());
-
-        releases_http_call.assert();
+        let api = github_api_from_env("app", |key| {
+            (key == "APP_INSTALLER_GHE_BASE_URL").then(|| server.uri())
+        })?;
+        let client = uv_reqwest::Client::builder().no_proxy().build()?;
+        let result = get_github_releases(&api, "name", "owner", "app", &client, None).await?;
+        assert_eq!(result.len(), 1);
+        Ok(())
     }
 }

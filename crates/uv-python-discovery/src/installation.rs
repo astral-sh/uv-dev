@@ -1,6 +1,6 @@
-use reqwest_retry::policies::ExponentialBackoff;
 use tracing::{debug, info};
 use uv_fs::Simplified;
+use uv_reqwest_retry::policies::ExponentialBackoff;
 use uv_warnings::warn_user;
 
 use uv_cache::Cache;

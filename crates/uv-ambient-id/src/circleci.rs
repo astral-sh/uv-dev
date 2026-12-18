@@ -1,10 +1,10 @@
-//! CircleCI OIDC token detection.
+//! `CircleCI` OIDC token detection.
 
 use serde_json::json;
 
 use crate::DetectionStrategy;
 
-/// Possible errors during BuildKite OIDC token detection.
+/// Possible errors during `CircleCI` OIDC token detection.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// An error occurred while executing the `circleci` command.
@@ -22,13 +22,13 @@ impl DetectionStrategy for CircleCI {
         Self: Sized,
     {
         // https://circleci.com/docs/reference/variables/#built-in-environment-variables
-        std::env::var("CIRCLECI")
+        crate::var("CIRCLECI")
             .ok()
             .filter(|v| v == "true")
-            .map(|_| CircleCI)
+            .map(|_| Self)
     }
 
-    /// On CircleCI, the OIDC token is provided by the `circleci` tool.
+    /// On `CircleCI`, the OIDC token is provided by the `circleci` tool.
     /// Specifically, we need to invoke:
     ///
     /// ```sh
@@ -36,9 +36,13 @@ impl DetectionStrategy for CircleCI {
     /// ```
     ///
     /// The standard output of this command is the ID token on success.
+    #[expect(
+        clippy::unused_async_trait_impl,
+        reason = "Defer credential lookup until the future is polled"
+    )]
     async fn detect(&self, audience: &str) -> Result<crate::IdToken, Self::Error> {
         let output = std::process::Command::new("circleci")
-            .args(&[
+            .args([
                 "run",
                 "oidc",
                 "get",
@@ -52,14 +56,11 @@ impl DetectionStrategy for CircleCI {
             .output()?;
 
         if !output.status.success() {
-            return Err(Error::Execution(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                format!(
-                    "`circleci` exited with code {status}: '{stderr}'",
-                    status = output.status,
-                    stderr = String::from_utf8_lossy(&output.stderr),
-                ),
-            )));
+            return Err(Error::Execution(std::io::Error::other(format!(
+                "`circleci` exited with code {status}: '{stderr}'",
+                status = output.status,
+                stderr = String::from_utf8_lossy(&output.stderr),
+            ))));
         }
 
         let token = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -69,14 +70,14 @@ impl DetectionStrategy for CircleCI {
 
 #[cfg(test)]
 mod tests {
-    use crate::{DetectionStrategy as _, circleci::CircleCI, tests::EnvScope};
+    use crate::{DetectionState, DetectionStrategy as _, circleci::CircleCI, tests::EnvScope};
 
     #[tokio::test]
     async fn test_not_detected() {
         let mut scope = EnvScope::new();
         scope.unsetenv("CIRCLECI");
 
-        let state = Default::default();
+        let state = DetectionState::default();
         assert!(CircleCI::new(&state).is_none());
     }
 
@@ -85,16 +86,15 @@ mod tests {
         let mut scope = EnvScope::new();
         scope.setenv("CIRCLECI", "true");
 
-        let state = Default::default();
+        let state = DetectionState::default();
         assert!(CircleCI::new(&state).is_some());
     }
 
-    /// Happy path for CircleCI OIDC token detection.
+    /// Happy path for `CircleCI` OIDC token detection.
     #[tokio::test]
-    #[cfg_attr(not(feature = "test-circleci-1p"), ignore)]
+    #[ignore = "requires a CircleCI job with OIDC access"]
     async fn test_1p_detection_ok() {
-        let _ = EnvScope::new();
-        let state = Default::default();
+        let state = DetectionState::default();
         let detector = CircleCI::new(&state).expect("should detect CircleCI");
         let token = detector
             .detect("test_1p_detection_ok")

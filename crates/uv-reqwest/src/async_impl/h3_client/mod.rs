@@ -63,7 +63,7 @@ impl H3Client {
         mut self,
         key: Key,
         req: Request<Body>,
-    ) -> Result<Response<ResponseBody>, Error> {
+    ) -> H3ResponseResult {
         let mut pooled = match self.get_pooled_client(key).await {
             Ok(client) => client,
             Err(e) => return Err(error::request(e)),
@@ -103,12 +103,14 @@ impl Service<Request<Body>> for H3Client {
     }
 }
 
+type H3ResponseResult = Result<Response<ResponseBody>, Error>;
+
 pub(crate) struct H3ResponseFuture {
-    inner: SyncWrapper<Pin<Box<dyn Future<Output = Result<Response<ResponseBody>, Error>> + Send>>>,
+    inner: SyncWrapper<Pin<Box<dyn Future<Output = H3ResponseResult> + Send>>>,
 }
 
 impl Future for H3ResponseFuture {
-    type Output = Result<Response<ResponseBody>, Error>;
+    type Output = H3ResponseResult;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         self.inner.get_mut().as_mut().poll(cx)

@@ -10,11 +10,11 @@ pub enum AsyncHttpRangeReaderError {
 
     /// Other HTTP error
     #[error(transparent)]
-    HttpError(#[from] Arc<reqwest_middleware::Error>),
+    HttpError(#[from] Arc<uv_reqwest_middleware::Error>),
 
     /// An error occurred during transport
     #[error("an error occurred during transport: {0}")]
-    TransportError(#[source] Arc<reqwest_middleware::Error>),
+    TransportError(#[source] Arc<uv_reqwest_middleware::Error>),
 
     /// An IO error occurred
     #[error("io error occurred: {0}")]
@@ -76,18 +76,18 @@ pub enum AsyncHttpRangeReaderError {
 
 impl From<std::io::Error> for AsyncHttpRangeReaderError {
     fn from(err: std::io::Error) -> Self {
-        AsyncHttpRangeReaderError::IoError(Arc::new(err))
+        Self::IoError(Arc::new(err))
     }
 }
 
-impl From<reqwest_middleware::Error> for AsyncHttpRangeReaderError {
-    fn from(err: reqwest_middleware::Error) -> Self {
-        AsyncHttpRangeReaderError::TransportError(Arc::new(err))
+impl From<uv_reqwest_middleware::Error> for AsyncHttpRangeReaderError {
+    fn from(err: uv_reqwest_middleware::Error) -> Self {
+        Self::TransportError(Arc::new(err))
     }
 }
 
-impl From<reqwest::Error> for AsyncHttpRangeReaderError {
-    fn from(err: reqwest::Error) -> Self {
-        AsyncHttpRangeReaderError::TransportError(Arc::new(err.into()))
+impl From<uv_reqwest::Error> for AsyncHttpRangeReaderError {
+    fn from(err: uv_reqwest::Error) -> Self {
+        Self::TransportError(Arc::new(err.into()))
     }
 }

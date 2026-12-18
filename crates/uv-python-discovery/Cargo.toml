@@ -31,6 +31,7 @@ uv-platform = { workspace = true }
 uv-python-interpreter = { workspace = true }
 uv-python-managed = { workspace = true }
 uv-python-types = { workspace = true }
+uv-reqwest-retry = { workspace = true, features = ["tracing"] }
 uv-scripts = { workspace = true }
 uv-settings = { workspace = true }
 uv-static = { workspace = true }
@@ -44,7 +45,6 @@ itertools = { workspace = true }
 owo-colors = { workspace = true }
 rayon = { workspace = true }
 regex = { workspace = true, features = ["perf", "unicode"] }
-reqwest-retry = { workspace = true }
 rustc-hash = { workspace = true }
 same-file = { workspace = true }
 thiserror = { workspace = true }

@@ -1,41 +1,40 @@
 [package]
-name = "axoupdater"
-description = "Self-updater library for use with cargo-dist"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-repository.workspace = true
-homepage.workspace = true
-readme = "../README.md"
+name = "uv-axoupdater"
+description = "uv's fork of axoupdater, a self-updater for cargo-dist"
+version = "0.0.110"
+edition = { workspace = true }
+rust-version = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+homepage = { workspace = true }
+readme = "README.md"
 
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+[lints]
+workspace = true
 
 [features]
 default = ["github_releases"]
 blocking = ["tokio"]
-github_releases = ["axoasset/remote"]
+github_releases = ["uv-reqwest/json"]
 
 [dependencies]
-axoasset = { version = "2.0.0", default-features = false, features = ["json-serde"] }
-axoprocess = "0.2.0"
-axotag = { version = "0.3.0" }
-camino = { version = "1.1.10", features = ["serde1"] }
-homedir = "0.3.3"
-serde = "1.0.197"
-tempfile = "3.10.1"
-url = "2.5.7"
+uv-reqwest = { workspace = true, features = ["default-tls"] }
 
-# blocking API
-tokio = { version = "1.48.0", features = ["full"], optional = true }
-
-# errors
-miette = "7.2.0"
-thiserror = "2.0.0"
+axoasset = { workspace = true, features = ["json-serde"] }
+axoprocess = { version = "0.2.0", default-features = false }
+axotag = { version = "0.3.0", default-features = false }
+camino = { version = "1.2.2", default-features = false, features = ["serde1"] }
+homedir = { version = "0.3.3", default-features = false, features = ["windows-coinitialize"] }
+miette = { version = "7.6.0", default-features = false, features = ["derive"] }
+serde = { workspace = true }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, optional = true }
+url = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-self-replace = "1.5.0"
+self-replace = { workspace = true }
 
 [dev-dependencies]
-tokio = { version = "1.49.0", features = ["test-util"] }
-httpmock = "0.8.3"
-serial_test = "3.3.1"
+tokio = { workspace = true }
+wiremock = { workspace = true }

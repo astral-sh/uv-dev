@@ -20,7 +20,7 @@ impl GitLabCI {
     /// and replaces all non-alphanumeric characters with underscores.
     ///
     /// For example, "sigstore" becomes "SIGSTORE",
-    /// and "http://test.audience" becomes "HTTP___TEST_AUDIENCE".
+    /// and `http://test.audience` becomes `HTTP___TEST_AUDIENCE`.
     fn normalized_audience(audience: &str) -> String {
         audience
             .chars()
@@ -39,26 +39,30 @@ impl DetectionStrategy for GitLabCI {
     type Error = Error;
 
     fn new(_state: &DetectionState) -> Option<Self> {
-        std::env::var("GITLAB_CI")
+        crate::var("GITLAB_CI")
             .ok()
             // Per GitLab docs, this is exactly "true" when
             // running in GitLab CI.
             .filter(|v| v == "true")
-            .map(|_| GitLabCI)
+            .map(|_| Self)
     }
 
-    /// On GitLab CI, the OIDC token URL is provided via an environment variable.
+    /// On GitLab CI, the OIDC token is provided via an environment variable.
     /// Specifically, we look for `<AUD>_ID_TOKEN` where `<AUD>` is the
     /// audience, uppercased and with non-ASCII-alphanumeric characters replaced by `_`.
     ///
-    /// As an example, audience "sigstore" would require variable SIGSTORE_ID_TOKEN,
-    /// and audience "http://test.audience" would require variable
-    /// HTTP___TEST_AUDIENCE_ID_TOKEN.
+    /// As an example, audience "sigstore" would require variable `SIGSTORE_ID_TOKEN`,
+    /// and audience `http://test.audience` would require variable
+    /// `HTTP___TEST_AUDIENCE_ID_TOKEN`.
+    #[expect(
+        clippy::unused_async_trait_impl,
+        reason = "Defer credential lookup until the future is polled"
+    )]
     async fn detect(&self, audience: &str) -> Result<crate::IdToken, Self::Error> {
         let normalized_audience = Self::normalized_audience(audience);
 
         let var_name = format!("{normalized_audience}_ID_TOKEN");
-        let token = std::env::var(&var_name).map_err(|_| Error::Missing(var_name))?;
+        let token = crate::var(&var_name).map_err(|_| Error::Missing(var_name))?;
 
         Ok(crate::IdToken(token.into()))
     }
@@ -66,7 +70,7 @@ impl DetectionStrategy for GitLabCI {
 
 #[cfg(test)]
 mod tests {
-    use crate::{DetectionStrategy as _, gitlab::Error, tests::EnvScope};
+    use crate::{DetectionState, DetectionStrategy as _, gitlab::Error, tests::EnvScope};
 
     use super::GitLabCI;
 
@@ -94,7 +98,7 @@ mod tests {
         let mut scope = EnvScope::new();
         scope.setenv("GITLAB_CI", "true");
 
-        assert!(GitLabCI::new(&Default::default()).is_some())
+        assert!(GitLabCI::new(&DetectionState::default()).is_some());
     }
 
     #[tokio::test]
@@ -102,7 +106,7 @@ mod tests {
         let mut scope = EnvScope::new();
         scope.unsetenv("GITLAB_CI");
 
-        assert!(GitLabCI::new(&Default::default()).is_none());
+        assert!(GitLabCI::new(&DetectionState::default()).is_none());
     }
 
     #[tokio::test]
@@ -111,7 +115,7 @@ mod tests {
             let mut scope = EnvScope::new();
             scope.setenv("GITLAB_CI", value);
 
-            assert!(GitLabCI::new(&Default::default()).is_none());
+            assert!(GitLabCI::new(&DetectionState::default()).is_none());
         }
     }
 
@@ -119,9 +123,10 @@ mod tests {
     async fn test_invalid_missing() {
         let mut scope = EnvScope::new();
         scope.setenv("GITLAB_CI", "true");
+        scope.unsetenv("BUPKIS_ID_TOKEN");
         scope.setenv("WRONG_ID_TOKEN", "sometoken");
 
-        let detector = GitLabCI::new(&Default::default()).expect("should detect GitLab CI");
+        let detector = GitLabCI::new(&DetectionState::default()).expect("should detect GitLab CI");
         assert!(matches!(
             detector.detect("bupkis").await,
             Err(Error::Missing(_))
@@ -134,7 +139,7 @@ mod tests {
         scope.setenv("GITLAB_CI", "true");
         scope.setenv("BUPKIS_ID_TOKEN", "sometoken");
 
-        let detector = GitLabCI::new(&Default::default()).expect("should detect GitLab CI");
+        let detector = GitLabCI::new(&DetectionState::default()).expect("should detect GitLab CI");
         let token = detector.detect("bupkis").await.expect("should fetch token");
         assert_eq!(token.reveal(), "sometoken");
     }

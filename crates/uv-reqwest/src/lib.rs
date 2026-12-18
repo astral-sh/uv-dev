@@ -4,9 +4,9 @@
 #![cfg_attr(not(test), warn(unused_crate_dependencies))]
 #![cfg_attr(test, deny(warnings))]
 
-//! # reqwest
+//! # uv-reqwest
 //!
-//! The `reqwest` crate provides a convenient, higher-level HTTP
+//! The `uv_reqwest` crate provides a convenient, higher-level HTTP
 //! [`Client`][client].
 //!
 //! It handles many of the things that most people just expect an HTTP client
@@ -19,9 +19,9 @@
 //! - Uses [TLS](#tls) by default
 //! - Cookies
 //!
-//! The [`reqwest::Client`][client] is asynchronous (requiring Tokio). For
+//! The [`uv_reqwest::Client`][client] is asynchronous (requiring Tokio). For
 //! applications wishing  to only make a few HTTP requests, the
-//! [`reqwest::blocking`](blocking) API may be more convenient.
+//! [`uv_reqwest::blocking`](blocking) API may be more convenient.
 //!
 //! Additional learning resources include:
 //!
@@ -38,8 +38,8 @@
 //! For a single request, you can use the [`get`][get] shortcut method.
 //!
 //! ```rust
-//! # async fn run() -> Result<(), reqwest::Error> {
-//! let body = reqwest::get("https://www.rust-lang.org")
+//! # async fn run() -> Result<(), uv_reqwest::Error> {
+//! let body = uv_reqwest::get("https://www.rust-lang.org")
 //!     .await?
 //!     .text()
 //!     .await?;
@@ -59,13 +59,13 @@
 //! by using the `body()` method of a [`RequestBuilder`][builder]. This lets you set the
 //! exact raw bytes of what the body should be. It accepts various types,
 //! including `String` and `Vec<u8>`. If you wish to pass a custom
-//! type, you can use the `reqwest::Body` constructors.
+//! type, you can use the `uv_reqwest::Body` constructors.
 //!
 //! ```rust
-//! # use reqwest::Error;
+//! # use uv_reqwest::Error;
 //! #
 //! # async fn run() -> Result<(), Error> {
-//! let client = reqwest::Client::new();
+//! let client = uv_reqwest::Client::new();
 //! let res = client.post("http://httpbin.org/post")
 //!     .body("the exact body that is sent")
 //!     .send()
@@ -85,13 +85,13 @@
 //! The feature `form` is required.
 //!
 //! ```rust
-//! # use reqwest::Error;
+//! # use uv_reqwest::Error;
 //! #
 //! # #[cfg(feature = "form")]
 //! # async fn run() -> Result<(), Error> {
 //! // This will POST a body of `foo=bar&baz=quux`
 //! let params = [("foo", "bar"), ("baz", "quux")];
-//! let client = reqwest::Client::new();
+//! let client = uv_reqwest::Client::new();
 //! let res = client.post("http://httpbin.org/post")
 //!     .form(&params)
 //!     .send()
@@ -109,7 +109,7 @@
 //! The feature `json` is required.
 //!
 //! ```rust
-//! # use reqwest::Error;
+//! # use uv_reqwest::Error;
 //! # use std::collections::HashMap;
 //! #
 //! # #[cfg(feature = "json")]
@@ -119,7 +119,7 @@
 //! map.insert("lang", "rust");
 //! map.insert("body", "json");
 //!
-//! let client = reqwest::Client::new();
+//! let client = uv_reqwest::Client::new();
 //! let res = client.post("http://httpbin.org/post")
 //!     .json(&map)
 //!     .send()
@@ -152,7 +152,7 @@
 //! HTTP or HTTPS proxies take precedence.
 //!
 //! These can be overwritten by adding a [`Proxy`] to `ClientBuilder`
-//! i.e. `let proxy = reqwest::Proxy::http("https://secure.example")?;`
+//! i.e. `let proxy = uv_reqwest::Proxy::http("https://secure.example")?;`
 //! or disabled by calling `ClientBuilder::no_proxy()`.
 //!
 //! `socks` feature is required if you have configured socks proxy like this:
@@ -218,20 +218,7 @@
 //!
 //! ## Unstable Features
 //!
-//! Some feature flags require additional opt-in by the application, by setting
-//! a `reqwest_unstable` flag.
-//!
-//! - **http3** *(unstable)*: Enables support for sending HTTP/3 requests.
-//!
-//! These features are unstable, and experimental. Details about them may be
-//! changed in patch releases.
-//!
-//! You can pass such a flag to the compiler via `.cargo/config`, or
-//! environment variables, such as:
-//!
-//! ```notrust
-//! RUSTFLAGS="--cfg reqwest_unstable" cargo build
-//! ```
+//! The `http3` Cargo feature opts into experimental HTTP/3 support.
 //!
 //! ## Sponsors
 //!
@@ -248,14 +235,6 @@
 //! [Proxy]: ./struct.Proxy.html
 //! [cargo-features]: https://doc.rust-lang.org/stable/cargo/reference/manifest.html#the-features-section
 //! [sponsor]: https://seanmonstar.com/sponsor
-
-#[cfg(all(feature = "http3", not(reqwest_unstable)))]
-compile_error!(
-    "\
-    The `http3` feature is unstable, and requires the \
-    `RUSTFLAGS='--cfg reqwest_unstable'` environment variable to be set.\
-"
-);
 
 // Ignore `unused_crate_dependencies` warnings.
 // Used in many features that they're not worth making it optional.
@@ -297,7 +276,7 @@ pub use self::response::ResponseBuilderExt;
 
 /// Shortcut method to quickly make a `GET` request.
 ///
-/// See also the methods on the [`reqwest::Response`](./struct.Response.html)
+/// See also the methods on the [`uv_reqwest::Response`](./struct.Response.html)
 /// type.
 ///
 /// **NOTE**: This function creates a new internal `Client` on each call,
@@ -307,8 +286,8 @@ pub use self::response::ResponseBuilderExt;
 /// # Examples
 ///
 /// ```rust
-/// # async fn run() -> Result<(), reqwest::Error> {
-/// let body = reqwest::get("https://www.rust-lang.org").await?
+/// # async fn run() -> Result<(), uv_reqwest::Error> {
+/// let body = uv_reqwest::get("https://www.rust-lang.org").await?
 ///     .text().await?;
 /// # Ok(())
 /// # }

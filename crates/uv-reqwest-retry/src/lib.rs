@@ -1,4 +1,4 @@
-//! Middleware to retry failed HTTP requests built on [`reqwest_middleware`].
+//! Middleware to retry failed HTTP requests built on [`uv_reqwest_middleware`].
 //!
 //! Use [`RetryTransientMiddleware`] to retry failed HTTP requests. Retry control flow is managed
 //! by a [`RetryPolicy`].
@@ -6,13 +6,13 @@
 //! ## Example
 //!
 //! ```
-//! use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
-//! use reqwest_retry::{RetryTransientMiddleware, policies::ExponentialBackoff};
+//! use uv_reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
+//! use uv_reqwest_retry::{RetryTransientMiddleware, policies::ExponentialBackoff};
 //!
 //! async fn run_retries() {
 //!     // Retry up to 3 times with increasing intervals between attempts.
 //!     let retry_policy = ExponentialBackoff::builder().build_with_max_retries(3);
-//!     let client = ClientBuilder::new(reqwest::Client::new())
+//!     let client = ClientBuilder::new(uv_reqwest::Client::new())
 //!         .with(RetryTransientMiddleware::new_with_policy(retry_policy))
 //!         .build();
 //!
@@ -29,14 +29,14 @@ mod middleware;
 mod retryable;
 mod retryable_strategy;
 
-pub use retry_policies::{policies, Jitter, RetryDecision, RetryPolicy};
+pub use retry_policies::{Jitter, RetryDecision, RetryPolicy, policies};
 use thiserror::Error;
 
 pub use middleware::{RetryCount, RetryTransientMiddleware};
 pub use retryable::Retryable;
 pub use retryable_strategy::{
-    default_on_request_error, default_on_request_failure, default_on_request_success,
-    DefaultRetryableStrategy, RetryableStrategy,
+    DefaultRetryableStrategy, RetryableStrategy, default_on_request_error,
+    default_on_request_failure, default_on_request_success,
 };
 
 /// Custom error type to attach the number of retries to the error message.
@@ -46,8 +46,8 @@ pub enum RetryError {
     WithRetries {
         retries: u32,
         #[source]
-        err: reqwest_middleware::Error,
+        err: uv_reqwest_middleware::Error,
     },
     #[error(transparent)]
-    Error(reqwest_middleware::Error),
+    Error(uv_reqwest_middleware::Error),
 }

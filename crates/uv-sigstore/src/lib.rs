@@ -12,9 +12,9 @@ mod rekor;
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use rcgen::{KeyPair, PKCS_ECDSA_P256_SHA256};
-use reqwest_middleware::ClientWithMiddleware;
 use serde_json::Value;
 use thiserror::Error;
+use uv_reqwest_middleware::ClientWithMiddleware;
 
 use fulcio::{FulcioError, SigstoreToken};
 use rekor::RekorError;
@@ -109,10 +109,10 @@ mod tests {
     use base64::Engine as _;
     use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
     use rcgen::{CertificateParams, CertificateSigningRequestParams, Issuer, KeyPair};
-    use reqwest::Client;
-    use reqwest_middleware::{ClientBuilder, RequestBuilder};
     use serde_json::{Value, json};
     use sha2::{Digest as _, Sha256};
+    use uv_reqwest::Client;
+    use uv_reqwest_middleware::{ClientBuilder, RequestBuilder};
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, Request, ResponseTemplate};
     use x509_parser::parse_x509_certificate;

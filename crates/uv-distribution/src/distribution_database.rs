@@ -11,12 +11,12 @@ use futures::{FutureExt, TryFutureExt, TryStreamExt};
 use http_content_range::{ContentRange, ContentRangeBytes, ContentRangeUnbound};
 use rayon::in_place_scope;
 use rayon::prelude::*;
-use reqwest::header::{ETAG, HeaderValue, IF_RANGE};
 use rustc_hash::FxHashMap;
 use tokio::io::{AsyncRead, AsyncSeekExt, AsyncWriteExt, ReadBuf};
 use tokio::sync::Semaphore;
 use tokio_util::compat::FuturesAsyncReadCompatExt;
 use tracing::{Instrument, debug, info_span, instrument, warn};
+use uv_reqwest::header::{ETAG, HeaderValue, IF_RANGE};
 
 use uv_cache::{ArchiveFileId, ArchiveId, Cache, CacheBucket, CacheEntry, WheelCache};
 use uv_cache_info::{CacheInfo, Timestamp};
@@ -163,7 +163,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
     }
 
     /// Handle a specific `reqwest` error, and convert it to [`io::Error`].
-    fn handle_response_errors(&self, err: reqwest::Error) -> io::Error {
+    fn handle_response_errors(&self, err: uv_reqwest::Error) -> io::Error {
         if err.is_timeout() {
             // Assumption: The connect timeout with the 10s default is not the culprit.
             io::Error::new(
@@ -876,7 +876,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
         // Create an entry for the HTTP cache.
         let http_entry = wheel_entry.with_file(format!("{}.http", filename.cache_key()));
 
-        let download = |response: reqwest::Response, _: &mut RetryState| {
+        let download = |response: uv_reqwest::Response, _: &mut RetryState| {
             async {
                 let verifier = hashes.for_download(wheel_index_hashes(dist));
 
@@ -1126,7 +1126,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
     /// The caller is responsible for obtaining a lock on the wheel cache.
     async fn download_wheel_response(
         &self,
-        mut response: reqwest::Response,
+        mut response: uv_reqwest::Response,
         url: &SafeUrl,
         retry_state: &mut RetryState,
         filename: &WheelFilename,
@@ -1193,7 +1193,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
         loop {
             // Reject conflicting full-response lengths before reading the body. A range response's
             // Content-Length describes only that range, so it cannot be compared to the wheel size.
-            if response.status() == reqwest::StatusCode::OK
+            if response.status() == uv_reqwest::StatusCode::OK
                 && let (Some(expected), Some(actual)) = (expected_size, content_length(&response))
                 && expected != actual
             {
@@ -1206,10 +1206,11 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
 
             // Check whether the response indicates range request support. A `206 Partial Content`
             // implies range support while an `Accept-Ranges: bytes` header explicitly advertises it.
-            let supports_range_requests = response.status() == reqwest::StatusCode::PARTIAL_CONTENT
+            let supports_range_requests = response.status()
+                == uv_reqwest::StatusCode::PARTIAL_CONTENT
                 || response
                     .headers()
-                    .get(reqwest::header::ACCEPT_RANGES)
+                    .get(uv_reqwest::header::ACCEPT_RANGES)
                     .is_some_and(|value| value == "bytes");
 
             // A server can advertise range requests but ignore one. In that case, the
@@ -1350,7 +1351,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
 
             // A chunked response can fail after all wheel bytes arrive, leaving no satisfiable
             // range. Return the original error so the outer retry policy can restart in full.
-            if resumed_response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+            if resumed_response.status() == uv_reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
                 debug!("Range not satisfiable while resuming `{url}`; abandoning resumed download");
                 return Err(err);
             }
@@ -1366,7 +1367,8 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
                 ));
             }
 
-            response_kind = if resumed_response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+            response_kind = if resumed_response.status() == uv_reqwest::StatusCode::PARTIAL_CONTENT
+            {
                 if resumed_response
                     .headers()
                     .get_all(ETAG)
@@ -1650,8 +1652,8 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             .map_err(Error::CacheWrite)
     }
 
-    /// Returns a GET [`reqwest::Request`] for the given URL.
-    fn request(&self, url: SafeUrl) -> Result<reqwest::Request, reqwest::Error> {
+    /// Returns a GET [`uv_reqwest::Request`] for the given URL.
+    fn request(&self, url: SafeUrl) -> Result<uv_reqwest::Request, uv_reqwest::Error> {
         self.client
             .unmanaged
             .uncached_client(&url)
@@ -1661,7 +1663,7 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
                 // Specify identity encoding to get consistent .whl downloading
                 // behavior from servers. ref: https://github.com/pypa/pip/pull/1688
                 "accept-encoding",
-                reqwest::header::HeaderValue::from_static("identity"),
+                uv_reqwest::header::HeaderValue::from_static("identity"),
             )
             .build()
     }
@@ -1682,9 +1684,9 @@ impl<'a, Context: BuildContext> DistributionDatabase<'a, Context> {
             .get(url)
             .header(
                 "accept-encoding",
-                reqwest::header::HeaderValue::from_static("identity"),
+                uv_reqwest::header::HeaderValue::from_static("identity"),
             )
-            .header(reqwest::header::RANGE, format!("bytes={offset}-"))
+            .header(uv_reqwest::header::RANGE, format!("bytes={offset}-"))
             .header(IF_RANGE, strong_etag)
     }
 
@@ -1885,24 +1887,24 @@ impl<'a> ManagedClient<'a> {
     }
 }
 
-/// Returns the value of the `Content-Length` header from the [`reqwest::Response`], if present.
-fn content_length(response: &reqwest::Response) -> Option<u64> {
+/// Returns the value of the `Content-Length` header from the [`uv_reqwest::Response`], if present.
+fn content_length(response: &uv_reqwest::Response) -> Option<u64> {
     response
         .headers()
-        .get(reqwest::header::CONTENT_LENGTH)
+        .get(uv_reqwest::header::CONTENT_LENGTH)
         .and_then(|val| val.to_str().ok())
         .and_then(|val| val.parse::<u64>().ok())
 }
 
 /// Return the bounds of a range response starting at `offset` with a known complete length.
 fn content_range(
-    response: &reqwest::Response,
+    response: &uv_reqwest::Response,
     offset: u64,
     download_size: Option<u64>,
 ) -> Option<ContentRangeBytes> {
     let range = response
         .headers()
-        .get(reqwest::header::CONTENT_RANGE)
+        .get(uv_reqwest::header::CONTENT_RANGE)
         .and_then(|value| value.to_str().ok())
         .and_then(ContentRange::parse)?;
 

@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use futures::{FutureExt, StreamExt};
-use reqwest::Response;
 use tracing::{Instrument, debug, info_span, warn};
+use uv_reqwest::Response;
 
 use uv_cache::{Cache, CacheBucket};
 use uv_cache_key::cache_digest;

@@ -1,5 +1,5 @@
 #![cfg(not(target_arch = "wasm32"))]
-#![cfg(not(feature = "rustls-no-provider"))]
+#![cfg(any(not(feature = "rustls-no-provider"), feature = "rustls"))]
 mod support;
 
 use std::time::Duration;
@@ -20,7 +20,7 @@ async fn non_op_layer() {
 
     let url = format!("http://{}", server.addr());
 
-    let client = reqwest::Client::builder()
+    let client = uv_reqwest::Client::builder()
         .connector_layer(Identity::new())
         .no_proxy()
         .build()
@@ -36,17 +36,15 @@ async fn non_op_layer() {
 async fn non_op_layer_with_timeout() {
     let _ = env_logger::try_init();
 
-    let client = reqwest::Client::builder()
+    let client = uv_reqwest::Client::builder()
         .connector_layer(Identity::new())
         .connect_timeout(Duration::from_millis(200))
+        .dns_resolver(std::sync::Arc::new(support::PendingResolver))
         .no_proxy()
         .build()
         .unwrap();
 
-    // never returns
-    let url = "http://192.0.2.1:81/slow";
-
-    let res = client.get(url).send().await;
+    let res = client.get("http://slow.invalid/").send().await;
 
     let err = res.unwrap_err();
 
@@ -58,16 +56,14 @@ async fn non_op_layer_with_timeout() {
 async fn with_connect_timeout_layer_never_returning() {
     let _ = env_logger::try_init();
 
-    let client = reqwest::Client::builder()
+    let client = uv_reqwest::Client::builder()
         .connector_layer(TimeoutLayer::new(Duration::from_millis(100)))
+        .dns_resolver(std::sync::Arc::new(support::PendingResolver))
         .no_proxy()
         .build()
         .unwrap();
 
-    // never returns
-    let url = "http://192.0.2.1:81/slow";
-
-    let res = client.get(url).send().await;
+    let res = client.get("http://slow.invalid/").send().await;
 
     let err = res.unwrap_err();
 
@@ -83,7 +79,7 @@ async fn with_connect_timeout_layer_slow() {
 
     let url = format!("http://{}", server.addr());
 
-    let client = reqwest::Client::builder()
+    let client = uv_reqwest::Client::builder()
         .connector_layer(DelayLayer::new(Duration::from_millis(200)))
         .connector_layer(TimeoutLayer::new(Duration::from_millis(100)))
         .no_proxy()
@@ -106,7 +102,7 @@ async fn multiple_timeout_layers_under_threshold() {
 
     let url = format!("http://{}", server.addr());
 
-    let client = reqwest::Client::builder()
+    let client = uv_reqwest::Client::builder()
         .connector_layer(DelayLayer::new(Duration::from_millis(100)))
         .connector_layer(TimeoutLayer::new(Duration::from_millis(200)))
         .connector_layer(TimeoutLayer::new(Duration::from_millis(300)))
@@ -130,7 +126,7 @@ async fn multiple_timeout_layers_over_threshold() {
 
     let url = format!("http://{}", server.addr());
 
-    let client = reqwest::Client::builder()
+    let client = uv_reqwest::Client::builder()
         .connector_layer(DelayLayer::new(Duration::from_millis(100)))
         .connector_layer(TimeoutLayer::new(Duration::from_millis(50)))
         .connector_layer(TimeoutLayer::new(Duration::from_millis(50)))
@@ -156,7 +152,7 @@ async fn with_concurrency_limit_layer_timeout() {
 
     let url = format!("http://{}", server.addr());
 
-    let client = reqwest::Client::builder()
+    let client = uv_reqwest::Client::builder()
         .connector_layer(DelayLayer::new(Duration::from_millis(100)))
         .connector_layer(ConcurrencyLimitLayer::new(1))
         .timeout(Duration::from_millis(200))
@@ -193,7 +189,7 @@ async fn with_concurrency_limit_layer_success() {
 
     let url = format!("http://{}", server.addr());
 
-    let client = reqwest::Client::builder()
+    let client = uv_reqwest::Client::builder()
         .connector_layer(DelayLayer::new(Duration::from_millis(100)))
         .connector_layer(TimeoutLayer::new(Duration::from_millis(200)))
         .connector_layer(ConcurrencyLimitLayer::new(1))
@@ -233,7 +229,7 @@ fn non_op_layer_blocking_client() {
 
     let url = format!("http://{}", server.addr());
 
-    let client = reqwest::blocking::Client::builder()
+    let client = uv_reqwest::blocking::Client::builder()
         .connector_layer(Identity::new())
         .build()
         .unwrap();
@@ -252,7 +248,7 @@ fn timeout_layer_blocking_client() {
 
     let url = format!("http://{}", server.addr());
 
-    let client = reqwest::blocking::Client::builder()
+    let client = uv_reqwest::blocking::Client::builder()
         .connector_layer(DelayLayer::new(Duration::from_millis(100)))
         .connector_layer(TimeoutLayer::new(Duration::from_millis(50)))
         .no_proxy()
@@ -274,7 +270,7 @@ fn concurrency_layer_blocking_client_timeout() {
 
     let url = format!("http://{}", server.addr());
 
-    let client = reqwest::blocking::Client::builder()
+    let client = uv_reqwest::blocking::Client::builder()
         .connector_layer(DelayLayer::new(Duration::from_millis(100)))
         .connector_layer(ConcurrencyLimitLayer::new(1))
         .timeout(Duration::from_millis(200))
@@ -311,7 +307,7 @@ fn concurrency_layer_blocking_client_success() {
 
     let url = format!("http://{}", server.addr());
 
-    let client = reqwest::blocking::Client::builder()
+    let client = uv_reqwest::blocking::Client::builder()
         .connector_layer(DelayLayer::new(Duration::from_millis(100)))
         .connector_layer(TimeoutLayer::new(Duration::from_millis(200)))
         .connector_layer(ConcurrencyLimitLayer::new(1))
@@ -352,7 +348,7 @@ async fn no_generic_bounds_required_for_client_new() {
 
     let url = format!("http://{}", server.addr());
 
-    let client = reqwest::Client::new();
+    let client = uv_reqwest::Client::new();
     let res = client.get(url).send().await;
 
     assert!(res.is_ok());
@@ -367,7 +363,7 @@ fn no_generic_bounds_required_for_client_new_blocking() {
 
     let url = format!("http://{}", server.addr());
 
-    let client = reqwest::blocking::Client::new();
+    let client = uv_reqwest::blocking::Client::new();
     let res = client.get(url).send();
 
     assert!(res.is_ok());

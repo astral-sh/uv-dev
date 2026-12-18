@@ -1,69 +1,30 @@
-# reqwest-middleware
+# uv-reqwest-middleware
 
-A crate implementing a wrapper around [reqwest](https://crates.io/crates/reqwest)
-to allow for client middleware chains.
+This crate is a fork of
+[`astral-reqwest-middleware 0.5.1`](https://crates.io/crates/astral-reqwest-middleware/0.5.1) from
+[astral-sh/reqwest-middleware](https://github.com/astral-sh/reqwest-middleware).
 
-[![Crates.io](https://img.shields.io/crates/v/astral-reqwest-middleware.svg)](https://crates.io/crates/astral-reqwest-middleware)
-[![Docs.rs](https://docs.rs/astral-reqwest-middleware/badge.svg)](https://docs.rs/astral-reqwest-middleware)
-[![CI](https://github.com/astral-sh/reqwest-middleware/workflows/CI/badge.svg)](https://github.com/astral-sh/reqwest-middleware/actions)
-
-This crate provides functionality for building and running middleware but no middleware
-implementations. This repository also contains a couple of useful concrete middleware crates:
-
-* [`reqwest-retry`](https://crates.io/crates/astral-reqwest-retry): retry failed requests.
-* [`reqwest-tracing`](https://crates.io/crates/astral-reqwest-tracing):
-  [`tracing`](https://crates.io/crates/tracing) integration, optional opentelemetry support.
-
-Note about browser support: automated tests targeting wasm are disabled. The crate may work with
-wasm but wasm support is unmaintained. PRs improving wasm are still welcome but you'd need to
-reintroduce the tests and get them passing before we'd merge it (see
-https://github.com/TrueLayer/reqwest-middleware/pull/105).
-
-## Overview
-
-The `reqwest-middleware` client exposes the same interface as a plain `reqwest` client, but
-`ClientBuilder` exposes functionality to attach middleware:
-
-```toml
-# Cargo.toml
-# ...
-[dependencies]
-reqwest = { version = "0.13.1", features = ["rustls"] }
-reqwest-middleware = "0.5"
-reqwest-retry = "0.9"
-reqwest-tracing = "0.6"
-tokio = { version = "1.0", features = ["macros", "rt-multi-thread"] }
-```
+Use `ClientBuilder` to attach middleware to a [`uv-reqwest`](../uv-reqwest) client.
+Middleware runs in the order you attach it. Request initialisers run when the
+client starts building a request.
 
 ```rust
-use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
-use reqwest_retry::{RetryTransientMiddleware, policies::ExponentialBackoff};
-use reqwest_tracing::TracingMiddleware;
+use uv_reqwest::Client;
+use uv_reqwest_middleware::{ClientBuilder, Extension};
 
-#[tokio::main]
-async fn main() {
-    // Retry up to 3 times with increasing intervals between attempts.
-    let retry_policy = ExponentialBackoff::builder().build_with_max_retries(3);
-    let client = ClientBuilder::new(reqwest::Client::new())
-        // Trace HTTP requests. See the tracing crate to make use of these traces.
-        .with(TracingMiddleware::default())
-        // Retry failed requests.
-        .with(RetryTransientMiddleware::new_with_policy(retry_policy))
-        .build();
-    run(client).await;
-}
+#[derive(Clone)]
+struct RequestName(&'static str);
 
-async fn run(client: ClientWithMiddleware) {
-    client
-        .get("https://truelayer.com")
-        .header("foo", "bar")
-        .send()
-        .await
-        .unwrap();
-}
+let client = ClientBuilder::new(Client::new())
+    .with_init(Extension(RequestName("index")))
+    .build();
+let request = client.get("https://example.org/");
 ```
 
-#### License
+See [`uv-reqwest-retry`](../uv-reqwest-retry) for an example of middleware
+that retries transient failures.
+
+## License
 
 <sup>
 Licensed under either of <a href="LICENSE-APACHE">Apache License, Version

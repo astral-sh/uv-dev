@@ -6,7 +6,7 @@ use std::{
 
 // A data structure that keeps track of a range of values with potential holes in them.
 #[derive(Default, Clone, Eq, PartialEq)]
-pub struct SparseRange {
+pub(crate) struct SparseRange {
     left: Vec<u64>,
     right: Vec<u64>,
 }
@@ -28,13 +28,13 @@ impl Display for SparseRange {
 
 impl Debug for SparseRange {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self}",)
+        write!(f, "{self}")
     }
 }
 
 impl SparseRange {
     // Construct a new SparseRange from an initial covered range.
-    pub fn from_range(range: Range<u64>) -> Self {
+    pub(crate) fn from_range(range: Range<u64>) -> Self {
         Self {
             left: vec![range.start],
             right: vec![range.end - 1], // -1 because the stored range are inclusive
@@ -42,14 +42,14 @@ impl SparseRange {
     }
 
     /// Returns the covered ranges
-    pub fn covered_ranges(&self) -> impl Iterator<Item = RangeInclusive<u64>> + '_ {
+    fn covered_ranges(&self) -> impl Iterator<Item = RangeInclusive<u64>> + '_ {
         self.left
             .iter()
             .zip(self.right.iter())
             .map(|(&left, &right)| RangeInclusive::new(left, right))
     }
 
-    pub fn is_covered(&self, range: Range<u64>) -> bool {
+    pub(crate) fn is_covered(&self, range: Range<u64>) -> bool {
         let range_start = range.start;
         let range_end = range.end - 1;
 
@@ -83,7 +83,7 @@ impl SparseRange {
     }
 
     /// Updates the current range to also cover the specified range.
-    pub fn update(&mut self, range: Range<u64>) {
+    pub(crate) fn update(&mut self, range: Range<u64>) {
         if let Some((new_range, _)) = self.cover(range) {
             *self = new_range;
         }
@@ -91,7 +91,7 @@ impl SparseRange {
 
     /// Find the ranges that are uncovered for the specified range together with what the
     /// [`SparseRange`] would look like if we covered that range.
-    pub fn cover(&self, range: Range<u64>) -> Option<(SparseRange, Vec<RangeInclusive<u64>>)> {
+    pub(crate) fn cover(&self, range: Range<u64>) -> Option<(Self, Vec<RangeInclusive<u64>>)> {
         let range_start = range.start;
         let range_end = range.end - 1;
 
@@ -162,10 +162,9 @@ mod test {
         assert!(!range.is_covered(5..11));
         assert!(!range.is_covered(3..8));
 
-        assert_eq!(
-            range.cover(3..5),
-            Some((SparseRange::from_range(3..10), vec![3..=4]))
-        );
+        let (extended, missing) = range.cover(3..5).unwrap();
+        assert_eq!(extended, SparseRange::from_range(3..10));
+        assert_eq!(missing, vec![3..=4]);
 
         let (range, missing) = range.cover(12..15).unwrap();
         assert_eq!(

@@ -5,24 +5,33 @@
 //! * GitHub Actions (with `id-token: write`)
 //! * GitLab CI
 //! * Buildkite
+//! * `CircleCI`
 //!
 //! # Usage
 //!
-//! ```rust,ignore
+//! ```no_run
+//! # async fn example() -> Result<(), uv_ambient_id::Error> {
 //! let audience = "my-service";
-//! let detector = ambient_id::Detector::new();
+//! let detector = uv_ambient_id::Detector::new();
 //! match detector.detect(audience).await? {
-//!     Some(token) => println!("Detected ID token: {}", token.reveal()),
+//!     Some(_) => println!("Detected ID token"),
 //!     None => println!("No ambient ID token detected"),
 //! }
+//! # Ok(())
+//! # }
 //! ```
 
 #![deny(rustdoc::broken_intra_doc_links)]
 #![deny(missing_docs)]
 #![deny(unsafe_code)]
 
-use reqwest_middleware::ClientWithMiddleware;
+#[cfg(not(test))]
+use std::env::var;
+#[cfg(test)]
+use tests::var;
+
 use secrecy::{ExposeSecret, SecretString};
+use uv_reqwest_middleware::ClientWithMiddleware;
 
 mod buildkite;
 mod circleci;
@@ -63,7 +72,7 @@ pub enum Error {
     /// An error occurred while detecting Buildkite credentials.
     #[error("Buildkite detection error")]
     Buildkite(#[from] buildkite::Error),
-    /// An error occurred while detecting CircleCI credentials.
+    /// An error occurred while detecting `CircleCI` credentials.
     #[error("CircleCI detection error")]
     CircleCI(#[from] circleci::Error),
 }
@@ -85,6 +94,7 @@ trait DetectionStrategy {
 }
 
 /// Detector for ambient OIDC credentials.
+#[derive(Default)]
 pub struct Detector {
     state: DetectionState,
 }
@@ -92,14 +102,12 @@ pub struct Detector {
 impl Detector {
     /// Creates a new detector with default settings.
     pub fn new() -> Self {
-        Detector {
-            state: Default::default(),
-        }
+        Self::default()
     }
 
     /// Creates a new detector with the given HTTP client middleware stack.
     pub fn new_with_client(client: impl Into<ClientWithMiddleware>) -> Self {
-        Detector {
+        Self {
             state: DetectionState {
                 client: client.into(),
             },
@@ -117,21 +125,21 @@ impl Detector {
     /// If any (hard) errors occur during detection, it returns `Err`.
     pub async fn detect(&self, audience: &str) -> Result<Option<IdToken>, Error> {
         macro_rules! detect {
-        ($detector:path) => {
-            if let Some(detector) = <$detector>::new(&self.state) {
-                detector.detect(audience).await.map_err(Into::into).map(Some)
-            } else {
-                Ok(None)
-            }
-        };
-        ($detector:path, $($rest:path),+) => {
-            if let Some(detector) = <$detector>::new(&self.state) {
-                detector.detect(audience).await.map_err(Into::into).map(Some)
-            } else {
-                detect!($($rest),+)
-            }
-        };
-    }
+            ($detector:path) => {
+                if let Some(detector) = <$detector>::new(&self.state) {
+                    detector.detect(audience).await.map_err(Into::into).map(Some)
+                } else {
+                    Ok(None)
+                }
+            };
+            ($detector:path, $($rest:path),+) => {
+                if let Some(detector) = <$detector>::new(&self.state) {
+                    detector.detect(audience).await.map_err(Into::into).map(Some)
+                } else {
+                    detect!($($rest),+)
+                }
+            };
+        }
 
         detect!(
             github::GitHubActions,
@@ -144,66 +152,53 @@ impl Detector {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::env::VarError;
+
     use crate::Detector;
 
-    /// An environment variable delta.
-    enum EnvDelta {
-        /// Set an environment variable to a value.
-        Add(String, String),
-        /// Unset an environment variable.
-        Remove(String),
+    // Each Tokio test uses a current-thread runtime. Override only the variables
+    // under test so parallel tests never mutate the process environment.
+    thread_local! {
+        static OVERRIDES: RefCell<HashMap<&'static str, Option<String>>> = RefCell::default();
     }
 
-    /// A RAII guard for setting and unsetting environment variables.
-    ///
-    /// This maintains a stack of changes to unwind on drop; changes
-    /// are unwound the reverse order of application
+    pub(crate) fn var(key: &str) -> Result<String, VarError> {
+        OVERRIDES.with_borrow(|vars| match vars.get(key) {
+            Some(value) => value.clone().ok_or(VarError::NotPresent),
+            None => std::env::var(key),
+        })
+    }
+
+    #[derive(Default)]
     pub(crate) struct EnvScope {
-        changes: Vec<EnvDelta>,
+        keys: Vec<&'static str>,
     }
 
     impl EnvScope {
-        pub fn new() -> Self {
-            EnvScope { changes: vec![] }
+        pub(crate) fn new() -> Self {
+            Self::default()
         }
 
-        /// Sets an environment variable for the duration of this scope.
-        #[allow(unsafe_code)]
-        pub fn setenv(&mut self, key: &str, value: &str) {
-            match std::env::var(key) {
-                // Key was set before; restore old value on drop.
-                Ok(old) => self.changes.push(EnvDelta::Add(key.to_string(), old)),
-                // Key was not set before; remove it on drop.
-                Err(_) => self.changes.push(EnvDelta::Remove(key.to_string())),
-            }
-
-            unsafe { std::env::set_var(key, value) };
+        pub(crate) fn setenv(&mut self, key: &'static str, value: &str) {
+            self.keys.push(key);
+            OVERRIDES.with_borrow_mut(|vars| vars.insert(key, Some(value.to_owned())));
         }
 
-        /// Removes an environment variable for the duration of this scope.
-        #[allow(unsafe_code)]
-        pub fn unsetenv(&mut self, key: &str) {
-            match std::env::var(key) {
-                // Key was set before; restore old value on drop.
-                Ok(old) => self.changes.push(EnvDelta::Add(key.to_string(), old)),
-                // Key was not set before; nothing to do.
-                Err(_) => {}
-            }
-
-            unsafe { std::env::remove_var(key) };
+        pub(crate) fn unsetenv(&mut self, key: &'static str) {
+            self.keys.push(key);
+            OVERRIDES.with_borrow_mut(|vars| vars.insert(key, None));
         }
     }
 
     impl Drop for EnvScope {
-        #[allow(unsafe_code)]
         fn drop(&mut self) {
-            // Unwind changes in reverse order.
-            for change in self.changes.drain(..).rev() {
-                match change {
-                    EnvDelta::Add(key, value) => unsafe { std::env::set_var(key, value) },
-                    EnvDelta::Remove(key) => unsafe { std::env::remove_var(key) },
+            OVERRIDES.with_borrow_mut(|vars| {
+                for key in &self.keys {
+                    vars.remove(key);
                 }
-            }
+            });
         }
     }
 

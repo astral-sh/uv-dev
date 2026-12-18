@@ -1,5 +1,5 @@
 #![cfg(not(target_arch = "wasm32"))]
-#![cfg(not(feature = "rustls-no-provider"))]
+#![cfg(any(not(feature = "rustls-no-provider"), feature = "rustls"))]
 mod support;
 use support::server;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -26,12 +26,12 @@ async fn http_upgrade() {
                 .status(http::StatusCode::SWITCHING_PROTOCOLS)
                 .header(http::header::CONNECTION, "upgrade")
                 .header(http::header::UPGRADE, "foobar")
-                .body(reqwest::Body::default())
+                .body(uv_reqwest::Body::default())
                 .unwrap()
         }
     });
 
-    let res = reqwest::Client::builder()
+    let res = uv_reqwest::Client::builder()
         .build()
         .unwrap()
         .get(format!("http://{}", server.addr()))

@@ -73,7 +73,7 @@ uv-workspace-commands = { workspace = true }
 
 anstream = { workspace = true }
 anyhow = { workspace = true }
-axoupdater = { workspace = true, features = [
+uv-axoupdater = { workspace = true, features = [
   "github_releases",
   "tokio",
 ], optional = true }
@@ -117,6 +117,7 @@ uv-cache-key = { workspace = true }
 uv-extract = { workspace = true }
 uv-platform = { workspace = true }
 uv-publish = { workspace = true, features = ["test"] }
+uv-reqwest = { workspace = true, features = ["json", "rustls", "stream"] }
 uv-test = { workspace = true }
 uv-trampoline-builder = { workspace = true }
 
@@ -137,7 +138,6 @@ indoc = { workspace = true }
 insta = { workspace = true }
 predicates = { workspace = true }
 regex = { workspace = true, features = ["perf", "unicode"] }
-reqwest = { workspace = true, default-features = false }
 sha2 = { workspace = true }
 tar-codec = { workspace = true }
 tempfile = { workspace = true }
@@ -162,7 +162,7 @@ performance-memory-allocator = ["dep:uv-performance-memory-allocator"]
 
 # Adds self-update functionality. This feature is only enabled for uv's cargo-dist installer
 # and should be left unselected when building uv for package managers.
-self-update = ["axoupdater", "uv-cli/self-update"]
+self-update = ["uv-axoupdater", "uv-cli/self-update"]
 
 # Features for development only.
 tracing-durations-export = ["dep:tracing-durations-export", "uv-resolver/tracing-durations-export", "uv-settings/tracing-durations-export", "uv-test/tracing-durations-export"]

@@ -3,7 +3,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use crate::{receipt::get_config_paths, ReleaseSourceType};
+use crate::{ReleaseSourceType, receipt::get_config_paths};
 
 static RECEIPT_TEMPLATE: &str = r#"{"binaries":[BINARIES],"install_prefix":"INSTALL_PREFIX","provider":{"source":"cargo-dist","version":"0.10.0-prerelease.1"},"source":{"app_name":"APP_NAME","name":"PACKAGE","owner":"OWNER","release_type":"RELEASE_TYPE"},"version":"VERSION"}"#;
 
@@ -33,7 +33,10 @@ fn install_receipt(
 }
 
 /// Generates an install receipt given the specified fields and writes it to disk at the appropriate location in `config_path`. The path to the new file is returned.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "The receipt writer returns the original I/O error to the test"
+)]
 fn write_receipt(
     app_name: &str,
     package: &str,
@@ -80,13 +83,15 @@ pub struct RuntestArgs {
     pub release_type: ReleaseSourceType,
 }
 
-/// Actually installs your app and runs its updater.
-/// For detailed information on the arguments, see [`RuntestArgs`][].
+/// Installs the app described by [`RuntestArgs`], runs its updater, and returns
+/// the expected install path.
 ///
-/// This function performs several assertions of its own, then returns the path to which the binary was expected to have been installed in order to allow the caller to perform additional tests or assertions.
-/// Because it writes to real files outside a temporary directory, it's highly recommended that this only becalled within CI builds.
-///
-/// Note that, at the moment, this always attempts to install to CARGO_HOME (~/.cargo/bin).
+/// Run only in an isolated environment. This replaces the executable in
+/// `~/.cargo/bin` and writes a receipt in the app's config directory.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "The installer test uses the same filesystem operations as the updater"
+)]
 pub fn perform_runtest(runtest_args: &RuntestArgs) -> PathBuf {
     let RuntestArgs {
         app_name,

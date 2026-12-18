@@ -1,14 +1,15 @@
-# ambient-id
+# uv-ambient-id
 
-[![Crates.io Version](https://img.shields.io/crates/v/ambient-id)](https://crates.io/crates/ambient-id)
+This internal component of uv detects ambient OIDC credentials. It is based on
+[`ambient-id` 0.0.11](https://crates.io/crates/ambient-id/0.0.11)
+([upstream source](https://github.com/astral-sh/ambient-id/tree/8e2433a152cdf8af7d9a1600daa0880d3f79a3f7)).
 
-A library for accessing ambient OIDC credentials in a variety of environments.
-
-This crate serves the same purpose as Python's [id] library.
+Use `Detector::new_with_client` to supply a [`uv-reqwest-middleware`](../uv-reqwest-middleware)
+client. The default features enable TLS through `rustls`.
 
 ## Supported environments
 
-`ambient-id` currently supports ambient OIDC credential detection in the
+`uv-ambient-id` currently supports ambient OIDC credential detection in the
 following environments:
 
 * GitHub Actions
@@ -45,31 +46,24 @@ following environments:
 
     For additional information on OpenID Connect in Buildkite, see the
     [Buildkite documentation].
-  
+
 * CircleCI
 
   - On CircleCI, this crate invokes
     `circleci run oidc get --root-issuer --claims '{"aud": <AUD>}'`
     to obtain the token.
-  
+
     This crate only uses `--root-issuer`; per-organization issuers aren't
-    supported. 
+    supported.
 
 ## Development
 
-To run tests:
-
-```sh
-RUST_TEST_THREADS=1 cargo test
-```
-
-You **must** pass `RUST_TEST_THREADS=1` to ensure tests are run in a single
-thread, as this crate's tests manipulate environment variables and are not
-thread-safe.
+Run the local tests with `cargo test -p uv-ambient-id`. Tests that request real OIDC tokens
+are ignored by default and require the corresponding CI environment.
 
 ## License
 
-ambient-id is licensed under either of
+`uv-ambient-id` is licensed under either of
 
 * Apache License, Version 2.0, ([LICENSE-APACHE] or https://www.apache.org/licenses/LICENSE-2.0)
 * MIT license ([LICENSE-MIT] or https://opensource.org/licenses/MIT)
@@ -77,7 +71,7 @@ ambient-id is licensed under either of
 at your option.
 
 Unless you explicitly state otherwise, any contribution intentionally
-submitted for inclusion in ambient-id by you, as defined in the Apache-2.0
+submitted for inclusion in `uv-ambient-id` by you, as defined in the Apache-2.0
 license, shall be dually licensed as above, without any additional terms or
 conditions.
 
@@ -87,7 +81,6 @@ conditions.
   </a>
 </div>
 
-[id]: https://pypi.org/project/id/
 [GitHub documentation]: https://docs.github.com/en/actions/deployment/security-hardening-your-deployments/about-security-hardening-with-openid-connect
 [GitLab documentation]: https://docs.gitlab.com/ci/secrets/id_token_authentication/
 [Docker plugin]: https://github.com/buildkite-plugins/docker-buildkite-plugin

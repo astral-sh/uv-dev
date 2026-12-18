@@ -121,9 +121,9 @@ struct Accepts {
     deflate: bool,
 }
 
-impl Default for Accepts {
-    fn default() -> Accepts {
-        Accepts {
+impl Accepts {
+    fn all() -> Self {
+        Self {
             #[cfg(feature = "gzip")]
             gzip: true,
             #[cfg(feature = "brotli")]
@@ -287,7 +287,7 @@ impl ClientBuilder {
         ClientBuilder {
             config: Config {
                 error: None,
-                accepts: Accepts::default(),
+                accepts: Accepts::all(),
                 headers,
                 #[cfg(feature = "__tls")]
                 hostname_verification: true,
@@ -451,6 +451,7 @@ impl ClientBuilder {
 
             let mut http = HttpConnector::new_with_resolver(resolver.clone());
             http.set_connect_timeout(config.connect_timeout);
+            http.set_local_address(config.local_address);
 
             #[cfg(all(feature = "http3", feature = "__rustls"))]
             let build_h3_connector =
@@ -599,7 +600,6 @@ impl ClientBuilder {
                         tls,
                         proxies.clone(),
                         user_agent(&config.headers),
-                        config.local_address,
                         #[cfg(any(
                             target_os = "android",
                             target_os = "fuchsia",
@@ -623,7 +623,6 @@ impl ClientBuilder {
                     conn,
                     proxies.clone(),
                     user_agent(&config.headers),
-                    config.local_address,
                     #[cfg(any(
                         target_os = "android",
                         target_os = "fuchsia",
@@ -642,6 +641,7 @@ impl ClientBuilder {
                 ),
                 #[cfg(feature = "__rustls")]
                 TlsBackend::BuiltRustls(conn) => {
+                    let conn = *conn;
                     #[cfg(feature = "http3")]
                     {
                         let mut h3_tls = conn.clone();
@@ -667,7 +667,6 @@ impl ClientBuilder {
                         conn,
                         proxies.clone(),
                         user_agent(&config.headers),
-                        config.local_address,
                         #[cfg(any(
                             target_os = "android",
                             target_os = "fuchsia",
@@ -719,7 +718,7 @@ impl ClientBuilder {
                     // Allow user to have installed a runtime default.
                     // If not, we ship with _our_ recommended default.
                     let provider = rustls::crypto::CryptoProvider::get_default()
-                        .map(|arc| arc.clone())
+                        .cloned()
                         .unwrap_or_else(default_rustls_crypto_provider);
 
                     // Build TLS config
@@ -871,7 +870,6 @@ impl ClientBuilder {
                         tls,
                         proxies.clone(),
                         user_agent(&config.headers),
-                        config.local_address,
                         #[cfg(any(
                             target_os = "android",
                             target_os = "fuchsia",
@@ -901,7 +899,6 @@ impl ClientBuilder {
             ConnectorBuilder::new(
                 http,
                 proxies.clone(),
-                config.local_address,
                 #[cfg(any(
                     target_os = "android",
                     target_os = "fuchsia",
@@ -1011,7 +1008,7 @@ impl ClientBuilder {
         let redirect_policy_desc = if config.redirect_policy.is_default() {
             None
         } else {
-            Some(format!("{:?}", &config.redirect_policy))
+            Some(format!("{:?}", config.redirect_policy))
         };
 
         let hyper_client = builder.build(connector_builder.build(config.connector_layers));
@@ -1116,7 +1113,7 @@ impl ClientBuilder {
     /// # Example
     ///
     /// ```rust
-    /// # async fn doc() -> Result<(), reqwest::Error> {
+    /// # async fn doc() -> Result<(), uv_reqwest::Error> {
     /// // Name your user agent after your app?
     /// static APP_USER_AGENT: &str = concat!(
     ///     env!("CARGO_PKG_NAME"),
@@ -1124,7 +1121,7 @@ impl ClientBuilder {
     ///     env!("CARGO_PKG_VERSION"),
     /// );
     ///
-    /// let client = reqwest::Client::builder()
+    /// let client = uv_reqwest::Client::builder()
     ///     .user_agent(APP_USER_AGENT)
     ///     .build()?;
     /// let res = client.get("https://www.rust-lang.org").send().await?;
@@ -1151,8 +1148,8 @@ impl ClientBuilder {
     /// # Example
     ///
     /// ```rust
-    /// use reqwest::header;
-    /// # async fn doc() -> Result<(), reqwest::Error> {
+    /// use uv_reqwest::header;
+    /// # async fn doc() -> Result<(), uv_reqwest::Error> {
     /// let mut headers = header::HeaderMap::new();
     /// headers.insert("X-MY-HEADER", header::HeaderValue::from_static("value"));
     ///
@@ -1162,7 +1159,7 @@ impl ClientBuilder {
     /// headers.insert(header::AUTHORIZATION, auth_value);
     ///
     /// // get a client builder
-    /// let client = reqwest::Client::builder()
+    /// let client = uv_reqwest::Client::builder()
     ///     .default_headers(headers)
     ///     .build()?;
     /// let res = client.get("https://www.rust-lang.org").send().await?;
@@ -1584,7 +1581,7 @@ impl ClientBuilder {
 
     /// Only use HTTP/3.
     #[cfg(feature = "http3")]
-    #[cfg_attr(docsrs, doc(cfg(all(reqwest_unstable, feature = "http3",))))]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http3")))]
     pub fn http3_prior_knowledge(mut self) -> ClientBuilder {
         self.config.http_version_pref = HttpVersionPref::Http3;
         self
@@ -1698,10 +1695,10 @@ impl ClientBuilder {
     /// # Example
     ///
     /// ```
-    /// # fn doc() -> Result<(), reqwest::Error> {
+    /// # fn doc() -> Result<(), uv_reqwest::Error> {
     /// use std::net::IpAddr;
     /// let local_addr = IpAddr::from([12, 4, 1, 8]);
-    /// let client = reqwest::Client::builder()
+    /// let client = uv_reqwest::Client::builder()
     ///     .local_address(local_addr)
     ///     .build()?;
     /// # Ok(())
@@ -1736,9 +1733,9 @@ impl ClientBuilder {
     /// # Example
     ///
     /// ```
-    /// # fn doc() -> Result<(), reqwest::Error> {
+    /// # fn doc() -> Result<(), uv_reqwest::Error> {
     /// let interface = "lo";
-    /// let client = reqwest::Client::builder()
+    /// let client = uv_reqwest::Client::builder()
     ///     .interface(interface)
     ///     .build()?;
     /// # Ok(())
@@ -2223,7 +2220,7 @@ impl ClientBuilder {
                 (&mut tls as &mut dyn Any).downcast_mut::<Option<rustls::ClientConfig>>()
             {
                 let tls = conn.take().expect("is definitely Some");
-                let tls = crate::tls::TlsBackend::BuiltRustls(tls);
+                let tls = crate::tls::TlsBackend::BuiltRustls(Box::new(tls));
                 self.config.tls = tls;
                 return self;
             }
@@ -2337,7 +2334,7 @@ impl ClientBuilder {
     ///
     /// The default is false.
     #[cfg(feature = "http3")]
-    #[cfg_attr(docsrs, doc(cfg(all(reqwest_unstable, feature = "http3",))))]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http3")))]
     pub fn tls_early_data(mut self, enabled: bool) -> ClientBuilder {
         self.config.tls_enable_early_data = enabled;
         self
@@ -2349,7 +2346,7 @@ impl ClientBuilder {
     ///
     /// [`TransportConfig`]: https://docs.rs/quinn/latest/quinn/struct.TransportConfig.html
     #[cfg(feature = "http3")]
-    #[cfg_attr(docsrs, doc(cfg(all(reqwest_unstable, feature = "http3",))))]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http3")))]
     pub fn http3_max_idle_timeout(mut self, value: Duration) -> ClientBuilder {
         self.config.quic_max_idle_timeout = Some(value);
         self
@@ -2366,7 +2363,7 @@ impl ClientBuilder {
     ///
     /// Panics if the value is over 2^62.
     #[cfg(feature = "http3")]
-    #[cfg_attr(docsrs, doc(cfg(all(reqwest_unstable, feature = "http3",))))]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http3")))]
     pub fn http3_stream_receive_window(mut self, value: u64) -> ClientBuilder {
         self.config.quic_stream_receive_window = Some(value.try_into().unwrap());
         self
@@ -2383,7 +2380,7 @@ impl ClientBuilder {
     ///
     /// Panics if the value is over 2^62.
     #[cfg(feature = "http3")]
-    #[cfg_attr(docsrs, doc(cfg(all(reqwest_unstable, feature = "http3",))))]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http3")))]
     pub fn http3_conn_receive_window(mut self, value: u64) -> ClientBuilder {
         self.config.quic_receive_window = Some(value.try_into().unwrap());
         self
@@ -2395,7 +2392,7 @@ impl ClientBuilder {
     ///
     /// [`TransportConfig`]: https://docs.rs/quinn/latest/quinn/struct.TransportConfig.html
     #[cfg(feature = "http3")]
-    #[cfg_attr(docsrs, doc(cfg(all(reqwest_unstable, feature = "http3",))))]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http3")))]
     pub fn http3_send_window(mut self, value: u64) -> ClientBuilder {
         self.config.quic_send_window = Some(value);
         self
@@ -2409,7 +2406,7 @@ impl ClientBuilder {
     /// [BBR]: https://datatracker.ietf.org/doc/html/draft-ietf-ccwg-bbr
     /// [CUBIC]: https://datatracker.ietf.org/doc/html/rfc8312
     #[cfg(feature = "http3")]
-    #[cfg_attr(docsrs, doc(cfg(all(reqwest_unstable, feature = "http3",))))]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http3")))]
     pub fn http3_congestion_bbr(mut self) -> ClientBuilder {
         self.config.quic_congestion_bbr = true;
         self
@@ -2425,9 +2422,9 @@ impl ClientBuilder {
     ///
     /// [`Builder`]: https://docs.rs/h3/latest/h3/client/struct.Builder.html#method.max_field_section_size
     #[cfg(feature = "http3")]
-    #[cfg_attr(docsrs, doc(cfg(all(reqwest_unstable, feature = "http3",))))]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http3")))]
     pub fn http3_max_field_section_size(mut self, value: u64) -> ClientBuilder {
-        self.config.h3_max_field_section_size = Some(value.try_into().unwrap());
+        self.config.h3_max_field_section_size = Some(value);
         self
     }
 
@@ -2443,7 +2440,7 @@ impl ClientBuilder {
     ///
     /// [`Builder`]: https://docs.rs/h3/latest/h3/client/struct.Builder.html#method.send_grease
     #[cfg(feature = "http3")]
-    #[cfg_attr(docsrs, doc(cfg(all(reqwest_unstable, feature = "http3",))))]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http3")))]
     pub fn http3_send_grease(mut self, enabled: bool) -> ClientBuilder {
         self.config.h3_send_grease = Some(enabled);
         self
@@ -2462,7 +2459,7 @@ impl ClientBuilder {
     /// use std::time::Duration;
     ///
     /// # #[cfg(not(feature = "rustls-no-provider"))]
-    /// let client = reqwest::Client::builder()
+    /// let client = uv_reqwest::Client::builder()
     ///                      // resolved to outermost layer, meaning while we are waiting on concurrency limit
     ///                      .connect_timeout(Duration::from_millis(200))
     ///                      // underneath the concurrency check, so only after concurrency limit lets us through
@@ -2798,7 +2795,7 @@ impl Config {
 
         #[cfg(feature = "cookies")]
         {
-            if let Some(_) = self.cookie_store {
+            if self.cookie_store.is_some() {
                 f.field("cookie_store", &true);
             }
         }
@@ -2985,7 +2982,7 @@ impl ClientRef {
 
         #[cfg(feature = "cookies")]
         {
-            if let Some(_) = self.cookie_store {
+            if self.cookie_store.is_some() {
                 f.field("cookie_store", &true);
             }
         }
@@ -3044,6 +3041,9 @@ pin_project! {
     }
 }
 
+// The size difference depends on the enabled middleware. PendingRequest is
+// already boxed, so boxing the default variant would allocate twice per request.
+#[allow(clippy::large_enum_variant)]
 enum ResponseFuture {
     Default(LayeredFuture<HyperService>),
     #[cfg(feature = "http3")]

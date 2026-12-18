@@ -1,13 +1,13 @@
-//! This crate provides [`ClientWithMiddleware`], a wrapper around [`reqwest::Client`] with the
-//! ability to attach middleware which runs on every request.
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
+//! [`ClientWithMiddleware`] wraps [`uv_reqwest::Client`] and runs middleware on every request.
 //!
-//! You'll want to instantiate [`ClientWithMiddleware`] using [`ClientBuilder`], then you can
-//! attach your middleware using [`with`], finalize it with [`build`] and from then on sending
-//! requests is the same as with reqwest:
+//! Use [`ClientBuilder`] to attach middleware with [`with`], then call [`build`] to create the client.
+//! Send requests just as you would with `uv_reqwest`.
 //!
 //! ```
-//! use reqwest::{Client, Request, Response};
-//! use reqwest_middleware::{ClientBuilder, Middleware, Next, Result};
+//! use uv_reqwest::{Client, Request, Response};
+//! use uv_reqwest_middleware::{ClientBuilder, Middleware, Next, Result};
 //! use http::Extensions;
 //!
 //! struct LoggingMiddleware;
@@ -45,7 +45,7 @@
 // Test README examples without overriding module docs.
 // We want to keep the in-code docs separate as those allow for automatic linking to crate
 // documentation.
-#[doc = include_str!("../../README.md")]
+#[doc = include_str!("../README.md")]
 #[cfg(doctest)]
 pub struct ReadmeDoctests;
 
@@ -58,4 +58,4 @@ pub use client::{ClientBuilder, ClientWithMiddleware, RequestBuilder};
 pub use error::{Error, Result};
 pub use middleware::{Middleware, Next};
 pub use req_init::{Extension, RequestInitialiser};
-pub use reqwest;
+pub use uv_reqwest;

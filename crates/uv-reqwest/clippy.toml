@@ -1,0 +1,3 @@
+# The HTTP client exposes upstream URL and file types. Conversion to uv's
+# redacted URL and filesystem types happens at the uv integration boundary.
+disallowed-types = []

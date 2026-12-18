@@ -55,7 +55,8 @@ python-source = "python"
 strip = true
 include = [
     { path = "rust-toolchain.toml", format = "sdist" },
-    # this one isn't discovered by maturin because it's behind a feature flag
+    # Maturin skips optional crates, but Cargo needs their manifests to resolve the workspace.
+    { path = "crates/uv-axoupdater/**/*", format = "sdist" },
     { path = "crates/uv-performance-memory-allocator/**/*", format = "sdist" },
     { path = "crates/uv-trampoline-builder/trampolines/*", format = "sdist" },
     # https://github.com/rust-lang/cargo/issues/5933

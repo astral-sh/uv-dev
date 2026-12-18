@@ -6,7 +6,7 @@ use crate::RequestBuilder;
 /// # Example
 ///
 /// ```
-/// use reqwest_middleware::{RequestInitialiser, RequestBuilder};
+/// use uv_reqwest_middleware::{RequestInitialiser, RequestBuilder};
 ///
 /// struct AuthInit;
 ///
@@ -37,8 +37,8 @@ where
 /// This is a good way to inject extensions to middleware deeper in the stack
 ///
 /// ```
-/// use reqwest::{Client, Request, Response};
-/// use reqwest_middleware::{ClientBuilder, Middleware, Next, Result, Extension};
+/// use uv_reqwest::{Client, Request, Response};
+/// use uv_reqwest_middleware::{ClientBuilder, Middleware, Next, Result, Extension};
 /// use http::Extensions;
 ///
 /// #[derive(Clone)]

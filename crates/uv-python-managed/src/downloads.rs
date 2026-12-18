@@ -15,9 +15,6 @@ use uv_python_types::{PythonDownloadRequest, PythonDownloadRequestError};
 use futures::TryStreamExt;
 use itertools::Itertools;
 use owo_colors::OwoColorize;
-use reqwest::Response;
-use reqwest_retry::RetryError;
-use reqwest_retry::policies::ExponentialBackoff;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use thiserror::Error;
@@ -25,6 +22,9 @@ use tokio::io::{AsyncRead, AsyncWriteExt, BufWriter, ReadBuf};
 use tokio_util::compat::FuturesAsyncReadCompatExt;
 use tokio_util::either::Either;
 use tracing::{debug, instrument};
+use uv_reqwest::Response;
+use uv_reqwest_retry::RetryError;
+use uv_reqwest_retry::policies::ExponentialBackoff;
 use zstd::stream::read::Decoder;
 
 use uv_cache::{Cache, CacheBucket};
@@ -1025,7 +1025,7 @@ fn parse_json_downloads(
 impl Error {
     fn from_reqwest(
         url: SafeUrl,
-        err: reqwest::Error,
+        err: uv_reqwest::Error,
         retries: Option<u32>,
         start: Instant,
     ) -> Self {
@@ -1041,12 +1041,12 @@ impl Error {
         }
     }
 
-    fn from_reqwest_middleware(url: SafeUrl, err: reqwest_middleware::Error) -> Self {
+    fn from_reqwest_middleware(url: SafeUrl, err: uv_reqwest_middleware::Error) -> Self {
         match err {
-            reqwest_middleware::Error::Middleware(error) => {
+            uv_reqwest_middleware::Error::Middleware(error) => {
                 Self::NetworkMiddlewareError(url, error)
             }
-            reqwest_middleware::Error::Reqwest(error) => {
+            uv_reqwest_middleware::Error::Reqwest(error) => {
                 Self::NetworkError(url, WrappedReqwestError::from(error))
             }
         }
@@ -1153,7 +1153,7 @@ async fn read_url(
 
         let retry_count = response
             .extensions()
-            .get::<reqwest_retry::RetryCount>()
+            .get::<uv_reqwest_retry::RetryCount>()
             .map(|retries| retries.value());
 
         // Check the status code.
@@ -1540,7 +1540,7 @@ mod tests {
         // `NetworkError` wraps a `WrappedReqwestError`; we use a middleware error as a
         // stand-in because `should_try_next_url` only inspects the variant, not the contents.
         let wrapped = WrappedReqwestError::with_problem_details(
-            reqwest_middleware::Error::Middleware(anyhow::anyhow!("404 Not Found")),
+            uv_reqwest_middleware::Error::Middleware(anyhow::anyhow!("404 Not Found")),
             None,
         );
         let err = Error::NetworkError(url, wrapped);

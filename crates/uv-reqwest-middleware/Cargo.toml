@@ -1,39 +1,36 @@
 [package]
-name = "astral-reqwest-middleware"
-version = "0.5.1"
+name = "uv-reqwest-middleware"
+version = "0.0.110"
+description = "Client middleware for uv-reqwest"
+edition = { workspace = true }
+rust-version = { workspace = true }
+homepage = { workspace = true }
+repository = { workspace = true }
 authors = ["Rodrigo Gryzinski <rodrigo.gryzinski@truelayer.com>"]
-edition = "2018"
-description = "Wrapper around reqwest to allow for client middleware chains."
-repository = "https://github.com/astral-sh/reqwest-middleware"
-license = "MIT OR Apache-2.0"
+license = { workspace = true }
 keywords = ["reqwest", "http", "middleware"]
 categories = ["web-programming::http-client"]
-readme = "../README.md"
 
-[lib]
-name = "reqwest_middleware"
+[lints]
+workspace = true
 
 [features]
-multipart = ["reqwest/multipart"]
-json = ["reqwest/json", "dep:serde"]
-charset = ["reqwest/charset"]
-http2 = ["reqwest/http2"]
-rustls = ["reqwest/rustls"]
-query = ["reqwest/query", "dep:serde"]
-form = ["reqwest/form", "dep:serde"]
+multipart = ["uv-reqwest/multipart"]
+json = ["uv-reqwest/json", "dep:serde"]
+charset = ["uv-reqwest/charset"]
+http2 = ["uv-reqwest/http2"]
+rustls = ["uv-reqwest/rustls"]
+query = ["uv-reqwest/query", "dep:serde"]
+form = ["uv-reqwest/form", "dep:serde"]
 
 [dependencies]
-anyhow = "1.0.0"
-async-trait = "0.1.51"
-http = "1.0.0"
-reqwest = { version = "0.13.1", default-features = false }
-serde = { version = "1.0.106", optional = true }
-thiserror = "2.0"
-tower-service = "0.3.0"
+uv-reqwest = { workspace = true }
 
-[dev-dependencies]
-reqwest = { version = "0.13.1", features = ["rustls"] }
-reqwest-retry = { path = "../reqwest-retry", package = "astral-reqwest-retry" }
-reqwest-tracing = { path = "../reqwest-tracing", package = "astral-reqwest-tracing" }
-tokio = { version = "1.0.0", features = ["macros", "rt-multi-thread"] }
-wiremock = "0.6.0"
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+http = { workspace = true }
+serde = { version = "1.0.210", default-features = false, optional = true }
+thiserror = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tower-service = { version = "0.3.3", default-features = false }

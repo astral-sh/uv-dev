@@ -30,6 +30,7 @@ uv-extract = { workspace = true }
 uv-fastid = { workspace = true }
 uv-fs = { workspace = true, features = ["tokio"] }
 uv-git = { workspace = true }
+uv-http-range-reader = { workspace = true }
 uv-macros = { workspace = true }
 uv-metadata = { workspace = true }
 uv-normalize = { workspace = true }
@@ -38,6 +39,21 @@ uv-pep508 = { workspace = true }
 uv-platform-tags = { workspace = true }
 uv-preview = { workspace = true }
 uv-pypi-types = { workspace = true }
+uv-reqwest = { workspace = true, features = [
+  "deflate",
+  "gzip",
+  "http2",
+  "json",
+  "multipart",
+  "query",
+  "rustls",
+  "socks",
+  "stream",
+  "system-proxy",
+  "zstd",
+] }
+uv-reqwest-middleware = { workspace = true, features = ["multipart", "query"] }
+uv-reqwest-retry = { workspace = true, features = ["tracing"] }
 uv-small-str = { workspace = true }
 uv-redacted = { workspace = true }
 uv-static = { workspace = true }
@@ -49,7 +65,6 @@ uv-warnings = { workspace = true }
 anyhow = { workspace = true }
 astral-html = { workspace = true }
 async-trait = { workspace = true }
-async_http_range_reader = { workspace = true }
 async_zip = { workspace = true, features = ["zstd-read"] }
 bitflags = { workspace = true }
 bytecheck = { workspace = true }
@@ -63,9 +78,6 @@ itertools = { workspace = true }
 jiff = { workspace = true }
 owo-colors = { workspace = true }
 percent-encoding = { workspace = true }
-reqwest = { workspace = true }
-reqwest-middleware = { workspace = true }
-reqwest-retry = { workspace = true }
 rkyv = { workspace = true }
 rmp-serde = { workspace = true }
 rustc-hash = { workspace = true }

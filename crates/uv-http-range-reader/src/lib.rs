@@ -1,25 +1,20 @@
-//! This library provides the [`AsyncHttpRangeReader`] type.
+//! [`AsyncHttpRangeReader`] implements [`AsyncRead`] and [`AsyncSeek`] for remote files using HTTP
+//! range requests. This lets callers read selected entries from a ZIP archive without downloading
+//! the entire file.
 //!
-//! It allows streaming a file over HTTP while also allow random access. The type implements both
-//! [`AsyncRead`] as well as [`AsyncSeek`]. This is supported through the use of range requests.
-//! Each individual read will request a portion of the file using an HTTP range request.
-//!
-//! Requesting numerous small reads might turn out to be relatively slow because each reads needs to
-//! perform an HTTP request. To alleviate this issue [`AsyncHttpRangeReader::prefetch`] is provided.
-//! Using this method you can *prefect* a number of bytes which will be streamed in on the
-//! background. If a read operation is reading from already (pre)fetched ranges it will stream from
-//! the internal cache instead.
-//!
-//! The primary use-case for this library is to be able to sparsely stream a zip archive over HTTP
-//! but its designed in a generic fashion.
+//! Many small reads can require many HTTP requests. Use [`AsyncHttpRangeReader::prefetch`] to
+//! download a range in the background. Subsequent reads from that range use the cached bytes.
+
+#![expect(
+    clippy::disallowed_types,
+    reason = "The range reader takes `uv_reqwest::Url` directly for HTTP requests"
+)]
 
 mod error;
 mod sparse_range;
 
 use futures::{FutureExt, Stream, StreamExt};
 use http_content_range::{ContentRange, ContentRangeBytes};
-use reqwest::header::HeaderMap;
-use reqwest::{Response, Url};
 use sparse_range::SparseRange;
 use std::fmt::Debug;
 use std::ops::{Deref, DerefMut};
@@ -30,20 +25,22 @@ use std::{
     ops::Range,
     pin::Pin,
     sync::{self, Arc},
-    task::{ready, Context, Poll},
+    task::{Context, Poll, ready},
 };
 use tokio::{
     io::{AsyncRead, AsyncSeek, ReadBuf},
     sync::watch::Sender,
-    sync::{watch, Mutex},
+    sync::{Mutex, watch},
 };
 use tokio_stream::wrappers::WatchStream;
 use tokio_util::sync::PollSender;
-use tracing::{info_span, Instrument};
+use tracing::{Instrument, info_span};
+use uv_reqwest::header::HeaderMap;
+use uv_reqwest::{Response, Url};
 
 pub use error::AsyncHttpRangeReaderError;
 
-/// An `AsyncRangeReader` enables reading from a file over HTTP using range requests.
+/// Read and seek through a remote file using HTTP range requests.
 ///
 /// See the [`crate`] level documentation for more information.
 ///
@@ -56,20 +53,20 @@ pub use error::AsyncHttpRangeReaderError;
 /// [http-cache-semantics](https://docs.rs/http-cache-semantics) crate):
 ///
 /// ```rust
-/// # use url::Url;
-/// # use async_http_range_reader::{AsyncHttpRangeReader, AsyncHttpRangeReaderError};
-/// # use reqwest::header::HeaderMap;
+/// # use uv_reqwest::Url;
+/// # use uv_http_range_reader::{AsyncHttpRangeReader, AsyncHttpRangeReaderError};
+/// # use uv_reqwest::header::HeaderMap;
 /// async fn get_reader_cached(
 ///     url: Url,
 /// ) -> Result<Option<AsyncHttpRangeReader>, AsyncHttpRangeReaderError> {
 ///     let etag = "63c550e8-5ae";
-///     let client = reqwest::Client::new();
+///     let client = uv_reqwest::Client::new();
 ///     let response = client
 ///         .head(url.clone())
-///         .header(reqwest::header::IF_NONE_MATCH, etag)
+///         .header(uv_reqwest::header::IF_NONE_MATCH, etag)
 ///         .send()
 ///         .await?;
-///     if response.status() == reqwest::StatusCode::NOT_MODIFIED {
+///     if response.status() == uv_reqwest::StatusCode::NOT_MODIFIED {
 ///         Ok(None)
 ///     } else {
 ///         let reader = AsyncHttpRangeReader::from_head_response(client, response, url, HeaderMap::default()).await?;
@@ -237,16 +234,16 @@ pub enum CheckSupportMethod {
     Head,
 }
 
-fn error_for_status(response: reqwest::Response) -> reqwest_middleware::Result<Response> {
+fn error_for_status(response: uv_reqwest::Response) -> uv_reqwest_middleware::Result<Response> {
     response
         .error_for_status()
-        .map_err(reqwest_middleware::Error::Reqwest)
+        .map_err(uv_reqwest_middleware::Error::Reqwest)
 }
 
 impl AsyncHttpRangeReader {
     /// Construct a new `AsyncHttpRangeReader`.
     pub async fn new(
-        client: impl Into<reqwest_middleware::ClientWithMiddleware>,
+        client: impl Into<uv_reqwest_middleware::ClientWithMiddleware>,
         url: Url,
         check_method: CheckSupportMethod,
         extra_headers: HeaderMap,
@@ -280,8 +277,8 @@ impl AsyncHttpRangeReader {
     /// requests. This will return a number of bytes from the end of the stream. Use the
     /// `initial_chunk_size` parameter to define how many bytes should be requested from the end.
     pub async fn initial_tail_request(
-        client: impl Into<reqwest_middleware::ClientWithMiddleware>,
-        url: reqwest::Url,
+        client: impl Into<uv_reqwest_middleware::ClientWithMiddleware>,
+        url: uv_reqwest::Url,
         initial_chunk_size: u64,
         extra_headers: HeaderMap,
     ) -> Result<Response, AsyncHttpRangeReaderError> {
@@ -289,7 +286,7 @@ impl AsyncHttpRangeReader {
         let tail_response = client
             .get(url)
             .header(
-                reqwest::header::RANGE,
+                uv_reqwest::header::RANGE,
                 format!("bytes=-{initial_chunk_size}"),
             )
             .headers(extra_headers)
@@ -303,7 +300,7 @@ impl AsyncHttpRangeReader {
 
     #[deprecated(note = "use `from_range_response` instead")]
     pub async fn from_tail_response(
-        client: impl Into<reqwest_middleware::ClientWithMiddleware>,
+        client: impl Into<uv_reqwest_middleware::ClientWithMiddleware>,
         tail_request_response: Response,
         url: Url,
         extra_headers: HeaderMap,
@@ -313,8 +310,13 @@ impl AsyncHttpRangeReader {
 
     /// Initialize the reader from [`AsyncHttpRangeReader::initial_tail_request`] (or a user
     /// provided range response)
+    #[expect(
+        clippy::unused_async,
+        clippy::unused_async_trait_impl,
+        reason = "The download task must start when the caller polls the future."
+    )]
     pub async fn from_range_response(
-        client: impl Into<reqwest_middleware::ClientWithMiddleware>,
+        client: impl Into<uv_reqwest_middleware::ClientWithMiddleware>,
         response: Response,
         url: Url,
         extra_headers: HeaderMap,
@@ -324,7 +326,7 @@ impl AsyncHttpRangeReader {
         // Get the size of the file from this initial request
         let content_range_header = response
             .headers()
-            .get(reqwest::header::CONTENT_RANGE)
+            .get(uv_reqwest::header::CONTENT_RANGE)
             .ok_or(AsyncHttpRangeReaderError::ContentRangeMissing)?
             .to_str()
             .map_err(|_err| AsyncHttpRangeReaderError::ContentRangeMissing)?;
@@ -332,13 +334,13 @@ impl AsyncHttpRangeReader {
         let content_range = ContentRange::parse(content_range_header).ok_or_else(|| {
             AsyncHttpRangeReaderError::ContentRangeParser(content_range_header.to_string())
         })?;
-        let (start, end_inclusive, complete_length) = match content_range {
-            ContentRange::Bytes(ContentRangeBytes {
-                first_byte,
-                last_byte,
-                complete_length,
-            }) => (first_byte, last_byte, complete_length),
-            _ => return Err(AsyncHttpRangeReaderError::HttpRangeRequestUnsupported),
+        let ContentRange::Bytes(ContentRangeBytes {
+            first_byte: start,
+            last_byte: end_inclusive,
+            complete_length,
+        }) = content_range
+        else {
+            return Err(AsyncHttpRangeReaderError::HttpRangeRequestUnsupported);
         };
 
         let data = Arc::new(SharedCache::new(complete_length)?);
@@ -385,8 +387,8 @@ impl AsyncHttpRangeReader {
     /// Send an initial range request to determine if the remote accepts range
     /// requests and get the content length
     pub async fn initial_head_request(
-        client: impl Into<reqwest_middleware::ClientWithMiddleware>,
-        url: reqwest::Url,
+        client: impl Into<uv_reqwest_middleware::ClientWithMiddleware>,
+        url: uv_reqwest::Url,
         extra_headers: HeaderMap,
     ) -> Result<Response, AsyncHttpRangeReaderError> {
         let client = client.into();
@@ -405,8 +407,13 @@ impl AsyncHttpRangeReader {
 
     /// Initialize the reader from [`AsyncHttpRangeReader::initial_head_request`] (or a user
     /// provided response)
+    #[expect(
+        clippy::unused_async,
+        clippy::unused_async_trait_impl,
+        reason = "The download task must start when the caller polls the future."
+    )]
     pub async fn from_head_response(
-        client: impl Into<reqwest_middleware::ClientWithMiddleware>,
+        client: impl Into<uv_reqwest_middleware::ClientWithMiddleware>,
         head_response: Response,
         url: Url,
         extra_headers: HeaderMap,
@@ -416,7 +423,7 @@ impl AsyncHttpRangeReader {
         // Are range requests supported?
         if head_response
             .headers()
-            .get(reqwest::header::ACCEPT_RANGES)
+            .get(uv_reqwest::header::ACCEPT_RANGES)
             .and_then(|h| h.to_str().ok())
             != Some("bytes")
         {
@@ -425,7 +432,7 @@ impl AsyncHttpRangeReader {
 
         let content_length: u64 = head_response
             .headers()
-            .get(reqwest::header::CONTENT_LENGTH)
+            .get(uv_reqwest::header::CONTENT_LENGTH)
             .ok_or(AsyncHttpRangeReaderError::ContentLengthMissing)?
             .to_str()
             .map_err(|_err| AsyncHttpRangeReaderError::ContentLengthMissing)?
@@ -484,7 +491,7 @@ impl AsyncHttpRangeReader {
     pub async fn prefetch(&mut self, bytes: Range<u64>) {
         let inner = self.inner.get_mut();
 
-        // Ensure the range is withing the file size and non-zero of length.
+        // Clamp the range to the file size and skip empty requests.
         let range = bytes.start..(bytes.end.min(inner.data.len as u64));
         if range.start >= range.end {
             return;
@@ -499,7 +506,7 @@ impl AsyncHttpRangeReader {
     }
 
     /// Returns the length of the stream in bytes
-    #[allow(clippy::len_without_is_empty)]
+    #[expect(clippy::len_without_is_empty)]
     pub fn len(&self) -> u64 {
         self.len
     }
@@ -509,7 +516,7 @@ impl AsyncHttpRangeReader {
 /// become available.
 #[tracing::instrument(name = "fetch_ranges", skip_all, fields(url))]
 async fn run_streamer(
-    client: reqwest_middleware::ClientWithMiddleware,
+    client: uv_reqwest_middleware::ClientWithMiddleware,
     url: Url,
     extra_headers: HeaderMap,
     response: Option<(Response, u64, u64)>,
@@ -539,14 +546,7 @@ async fn run_streamer(
     }
 
     // Listen for any new incoming requests
-    'outer: loop {
-        let range = match request_rx.recv().await {
-            Some(range) => range,
-            None => {
-                break 'outer;
-            }
-        };
-
+    'outer: while let Some(range) = request_rx.recv().await {
         // Determine the range that we need to cover
         let uncovered_ranges = match state.resident_range.cover(range) {
             None => continue,
@@ -565,7 +565,7 @@ async fn run_streamer(
             let span = info_span!("fetch_range", range = range_string.as_str());
             let response = match client
                 .get(url.clone())
-                .header(reqwest::header::RANGE, range_string)
+                .header(uv_reqwest::header::RANGE, range_string)
                 .headers(extra_headers.clone())
                 .send()
                 .instrument(span)
@@ -591,7 +591,7 @@ async fn run_streamer(
 
             // If the server returns a successful, but non-206 response (e.g., 200), then it
             // doesn't support range requests (even if the `Accept-Ranges` header is set).
-            if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+            if response.status() != uv_reqwest::StatusCode::PARTIAL_CONTENT {
                 state.error = Some(AsyncHttpRangeReaderError::HttpRangeRequestUnsupported);
                 let _ = state_tx.send(state);
                 break 'outer;
@@ -622,20 +622,20 @@ fn validate_content_range(
 ) -> Result<(), AsyncHttpRangeReaderError> {
     let content_range_header = response
         .headers()
-        .get(reqwest::header::CONTENT_RANGE)
+        .get(uv_reqwest::header::CONTENT_RANGE)
         .ok_or(AsyncHttpRangeReaderError::ContentRangeMissing)?
         .to_str()
         .map_err(|_err| AsyncHttpRangeReaderError::ContentRangeMissing)?;
     let content_range = ContentRange::parse(content_range_header).ok_or_else(|| {
         AsyncHttpRangeReaderError::ContentRangeParser(content_range_header.to_string())
     })?;
-    let (actual_start, actual_end_inclusive, actual_complete_length) = match content_range {
-        ContentRange::Bytes(ContentRangeBytes {
-            first_byte,
-            last_byte,
-            complete_length,
-        }) => (first_byte, last_byte, complete_length),
-        _ => return Err(AsyncHttpRangeReaderError::HttpRangeRequestUnsupported),
+    let ContentRange::Bytes(ContentRangeBytes {
+        first_byte: actual_start,
+        last_byte: actual_end_inclusive,
+        complete_length: actual_complete_length,
+    }) = content_range
+    else {
+        return Err(AsyncHttpRangeReaderError::HttpRangeRequestUnsupported);
     };
     if expected_start != actual_start
         || expected_end_inclusive != actual_end_inclusive
@@ -703,7 +703,8 @@ async fn stream_response(
         offset += bytes.len() as u64;
 
         // Copy into one growing buffer as we go, reusing the same buffer through identical `start`.
-        match data.create_or_extend_chunk(start as usize, &bytes) {
+        let chunk_start = usize::try_from(start).expect("chunk start fits within the cache length");
+        match data.create_or_extend_chunk(chunk_start, &bytes) {
             Ok(()) => {}
             Err(err) => {
                 state.error = Some(err);
@@ -814,9 +815,11 @@ impl AsyncRead for AsyncHttpRangeReader {
                 .resident_range
                 .is_covered(range.clone())
             {
-                inner
-                    .data
-                    .read(range.start as usize..range.end as usize, buf)?;
+                let start =
+                    usize::try_from(range.start).expect("range start fits within the cache length");
+                let end =
+                    usize::try_from(range.end).expect("range end fits within the cache length");
+                inner.data.read(start..end, buf)?;
                 inner.pos = range.end;
                 return Poll::Ready(Ok(()));
             }
@@ -840,28 +843,23 @@ impl AsyncRead for AsyncHttpRangeReader {
 }
 
 #[cfg(test)]
-mod static_directory_server;
-
-#[cfg(test)]
 mod lifetime_tests;
 
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::static_directory_server::StaticDirectoryServer;
-    use assert_matches::assert_matches;
+    use async_zip::base::write::ZipFileWriter;
     use async_zip::tokio::read::seek::ZipFileReader;
-    use axum::body::Body;
-    use axum::extract::Request;
-    use axum::response::IntoResponse;
+    use async_zip::{Compression, ZipEntryBuilder};
     use futures::AsyncReadExt;
-    use reqwest::header;
-    use reqwest::Method;
-    use reqwest::{Client, StatusCode};
-    use rstest::*;
-    use std::path::Path;
+    use std::assert_matches;
     use std::time::Duration;
+    use test_case::test_case;
     use tokio::io::AsyncReadExt as _;
+    use uv_reqwest::header;
+    use uv_reqwest::{Client, StatusCode};
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
     #[test]
     fn sparse_cache_reads_across_chunks() {
@@ -883,7 +881,7 @@ mod test {
 
     #[tokio::test]
     async fn closed_download_stream_returns_terminal_error() {
-        let response = axum::http::Response::builder()
+        let response = http::Response::builder()
             .header(header::ACCEPT_RANGES, "bytes")
             .header(header::CONTENT_LENGTH, "4")
             .body("")
@@ -930,45 +928,75 @@ mod test {
         assert_eq!(repeated_error.to_string(), error.to_string());
     }
 
-    #[rstest]
-    #[case(CheckSupportMethod::Head)]
-    #[case(CheckSupportMethod::NegativeRangeRequest(8192))]
+    async fn range_server(bytes: Vec<u8>) -> MockServer {
+        let server = MockServer::start().await;
+        let len = bytes.len();
+        Mock::given(method("HEAD"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header(header::CONTENT_LENGTH, len.to_string())
+                    .insert_header(header::ACCEPT_RANGES, "bytes"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(move |request: &Request| {
+                let range = request.headers[header::RANGE]
+                    .to_str()
+                    .unwrap()
+                    .strip_prefix("bytes=")
+                    .unwrap();
+                let (start, end) = range.split_once('-').unwrap();
+                let end = end.parse::<usize>().unwrap();
+                let (start, end) = if start.is_empty() {
+                    (len - end, len - 1)
+                } else {
+                    (start.parse::<usize>().unwrap(), end)
+                };
+                ResponseTemplate::new(206)
+                    .insert_header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{len}"))
+                    .set_body_bytes(&bytes[start..=end])
+            })
+            .mount(&server)
+            .await;
+        server
+    }
+
+    #[test_case(CheckSupportMethod::Head)]
+    #[test_case(CheckSupportMethod::NegativeRangeRequest(8192))]
     #[tokio::test]
-    async fn async_range_reader_zip(#[case] check_method: CheckSupportMethod) {
-        // Spawn a static file server
-        let path = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("test-data");
-        let server = StaticDirectoryServer::new(&path)
+    async fn async_range_reader_zip(check_method: CheckSupportMethod) {
+        let mut archive = ZipFileWriter::new(Vec::new());
+        let metadata = ZipEntryBuilder::new("metadata.json".into(), Compression::Stored);
+        archive
+            .write_entry_whole(metadata, br#"{"version": 2}"#)
             .await
-            .expect("could not initialize server");
+            .unwrap();
+        // Keep the metadata outside the suffix containing the central directory.
+        let payload = ZipEntryBuilder::new("payload".into(), Compression::Stored);
+        archive
+            .write_entry_whole(payload, &vec![0; 64 * 1024])
+            .await
+            .unwrap();
+        let bytes = archive.close().await.unwrap();
+        let file_size = bytes.len() as u64;
+        let server = range_server(bytes).await;
 
-        // check that file is there and has the right size
-        let filepath = path.join("andes-1.8.3-pyhd8ed1ab_0.conda");
-        assert!(
-            filepath.exists(),
-            "The conda package is not there yet. Did you run `git lfs pull`?"
-        );
-        let file_size = std::fs::metadata(&filepath).unwrap().len();
-        assert_eq!(
-            file_size, 2_463_995,
-            "The conda package is not there yet. Did you run `git lfs pull`?"
-        );
-
-        // Construct an AsyncRangeReader
         let (mut range, _) = AsyncHttpRangeReader::new(
-            Client::new(),
-            server.url().join("andes-1.8.3-pyhd8ed1ab_0.conda").unwrap(),
+            Client::builder().no_proxy().build().unwrap(),
+            Url::parse(&server.uri()).unwrap(),
             check_method,
             HeaderMap::default(),
         )
         .await
-        .expect("Could not download range - did you run `git lfs pull`?");
+        .expect("could not download range");
 
         // Make sure we have read the last couple of bytes
         range.prefetch(range.len() - 8192..range.len()).await;
 
         assert_eq!(range.len(), file_size);
 
-        let mut reader = ZipFileReader::with_tokio(tokio::io::BufReader::with_capacity(0, range))
+        let mut reader = ZipFileReader::with_tokio(tokio::io::BufReader::with_capacity(1, range))
             .await
             .unwrap();
 
@@ -979,11 +1007,7 @@ mod test {
                 .iter()
                 .map(|e| e.filename().as_str().unwrap_or(""))
                 .collect::<Vec<_>>(),
-            vec![
-                "metadata.json",
-                "info-andes-1.8.3-pyhd8ed1ab_0.tar.zst",
-                "pkg-andes-1.8.3-pyhd8ed1ab_0.tar.zst",
-            ]
+            ["metadata.json", "payload"]
         );
 
         // Get the number of performed requests so far
@@ -1011,8 +1035,7 @@ mod test {
         // include bytes for the extra fields but we don't have that information.
         let size = entry.compressed_size() + 30 + entry.filename().as_bytes().len() as u64;
 
-        // The zip archive uses as BufReader which reads in chunks of 8192. To ensure we prefetch
-        // enough data we round the size up to the nearest multiple of the buffer size.
+        // Round up to cover the ZIP reader's buffered reads.
         let buffer_size = 8192;
         let size = size.div_ceil(buffer_size) * buffer_size;
 
@@ -1021,7 +1044,7 @@ mod test {
             .inner_mut()
             .get_mut()
             .get_mut()
-            .prefetch(offset..offset + size as u64)
+            .prefetch(offset..offset + size)
             .await;
 
         // Read the contents of the metadata.json file
@@ -1042,7 +1065,7 @@ mod test {
             .requested_ranges()
             .await;
 
-        assert_eq!(contents, r#"{"conda_pkg_format_version": 2}"#);
+        assert_eq!(contents, r#"{"version": 2}"#);
         assert_eq!(request_ranges.len(), 2);
         assert_eq!(
             request_ranges[1],
@@ -1051,65 +1074,45 @@ mod test {
         );
     }
 
-    #[rstest]
-    #[case(CheckSupportMethod::Head)]
-    #[case(CheckSupportMethod::NegativeRangeRequest(8192))]
+    #[test_case(CheckSupportMethod::Head)]
+    #[test_case(CheckSupportMethod::NegativeRangeRequest(8192))]
     #[tokio::test]
-    async fn async_range_reader(#[case] check_method: CheckSupportMethod) {
-        // Spawn a static file server
-        let path = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("test-data");
-        let server = StaticDirectoryServer::new(&path)
-            .await
-            .expect("could not initialize server");
+    async fn async_range_reader(check_method: CheckSupportMethod) {
+        // Exercise multiple full reads and a short final read.
+        let bytes = (0..=250u8)
+            .cycle()
+            .take(2 * 1024 * 1024 + 123)
+            .collect::<Vec<_>>();
+        let server = range_server(bytes.clone()).await;
 
-        // Construct an AsyncRangeReader
         let (mut range, _) = AsyncHttpRangeReader::new(
-            Client::new(),
-            server.url().join("andes-1.8.3-pyhd8ed1ab_0.conda").unwrap(),
+            Client::builder().no_proxy().build().unwrap(),
+            Url::parse(&server.uri()).unwrap(),
             check_method,
             HeaderMap::default(),
         )
         .await
-        .expect("bla");
+        .expect("could not download range");
 
-        // Also open a simple file reader
-        let mut file = tokio::fs::File::open(path.join("andes-1.8.3-pyhd8ed1ab_0.conda"))
-            .await
-            .unwrap();
-
-        // Read until the end and make sure that the contents matches
-        let mut range_read = vec![0; 64 * 1024];
-        let mut file_read = vec![0; 64 * 1024];
+        let mut buffer = vec![0; 64 * 1024];
+        let mut offset = 0;
         loop {
-            // Read with the async reader
-            let range_read_bytes = range.read(&mut range_read).await.unwrap();
-
-            // Read directly from the file
-            let file_read_bytes = file
-                .read_exact(&mut file_read[0..range_read_bytes])
-                .await
-                .unwrap();
-
-            assert_eq!(range_read_bytes, file_read_bytes);
-            assert_eq!(
-                range_read[0..range_read_bytes],
-                file_read[0..file_read_bytes]
-            );
-
-            if file_read_bytes == 0 && range_read_bytes == 0 {
+            let count = range.read(&mut buffer).await.unwrap();
+            if count == 0 {
                 break;
             }
+            assert_eq!(buffer[..count], bytes[offset..offset + count]);
+            offset += count;
         }
+        assert_eq!(offset, bytes.len());
     }
 
     #[tokio::test]
     async fn test_not_found() {
-        let server = StaticDirectoryServer::new(Path::new(env!("CARGO_MANIFEST_DIR")))
-            .await
-            .expect("could not initialize server");
+        let server = MockServer::start().await;
         let err = AsyncHttpRangeReader::new(
-            Client::new(),
-            server.url().join("not-found").unwrap(),
+            Client::builder().no_proxy().build().unwrap(),
+            Url::parse(&server.uri()).unwrap(),
             CheckSupportMethod::Head,
             HeaderMap::default(),
         )
@@ -1121,61 +1124,42 @@ mod test {
         );
     }
 
-    /// Spawn a server where the HEAD response reports `head_size` bytes, and range requests always
+    /// Spawn a server where HEAD reports `head_content_length` bytes and range requests always
     /// claim to be `pretend_size` bytes, while actually serving `actual_size`.
     async fn spawn_mismatch_server(
         head_content_length: usize,
         pretend_size: usize,
         actual_size: usize,
-    ) -> Url {
-        let app =
-            axum::Router::new().fallback(async move |request: Request| match *request.method() {
-                Method::HEAD => {
-                    let headers = [
-                        (header::CONTENT_LENGTH, head_content_length.to_string()),
-                        (header::ACCEPT_RANGES, "bytes".to_string()),
-                    ];
-                    (StatusCode::OK, headers).into_response()
-                }
-                Method::GET => {
-                    let range_header = request
-                        .headers()
-                        .get(header::RANGE)
-                        .unwrap()
-                        .to_str()
-                        .unwrap()
-                        .to_string();
-
-                    let range_spec = range_header.strip_prefix("bytes=").unwrap();
-                    let (start_str, _end_str) = range_spec.split_once('-').unwrap();
-                    let start = start_str.parse::<usize>().unwrap();
-                    // The end is inclusive
-                    let end = start + pretend_size - 1;
-
-                    axum::response::Response::builder()
-                        .status(StatusCode::PARTIAL_CONTENT)
-                        // Note that the client ignores this value currently, it only checks the
-                        // actual size
-                        .header(
-                            header::CONTENT_RANGE,
-                            format!("bytes {start}-{end}/{head_content_length}"),
-                        )
-                        .body(Body::from(vec![1u8; actual_size]))
-                        .unwrap()
-                        .into_response()
-                }
-                _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
-            });
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let local_addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, app.into_make_service())
-                .await
-                .unwrap();
-        });
-
-        Url::parse(&format!("http://localhost:{}/file", local_addr.port())).unwrap()
+    ) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("HEAD"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header(header::CONTENT_LENGTH, head_content_length.to_string())
+                    .insert_header(header::ACCEPT_RANGES, "bytes"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(move |request: &Request| {
+                let range = request.headers[header::RANGE]
+                    .to_str()
+                    .unwrap()
+                    .strip_prefix("bytes=")
+                    .unwrap();
+                let (start, _) = range.split_once('-').unwrap();
+                let start = start.parse::<usize>().unwrap();
+                let end = start + pretend_size - 1;
+                ResponseTemplate::new(206)
+                    .insert_header(
+                        header::CONTENT_RANGE,
+                        format!("bytes {start}-{end}/{head_content_length}"),
+                    )
+                    .set_body_bytes(vec![1; actual_size])
+            })
+            .mount(&server)
+            .await;
+        server
     }
 
     /// HEAD says 512 bytes, but range responses return 1024 bytes, beyond the file's end.
@@ -1258,7 +1242,7 @@ mod test {
         ];
         for (head_content_length, range_header_length, range_actual_length, expected_error) in cases
         {
-            let url = spawn_mismatch_server(
+            let server = spawn_mismatch_server(
                 head_content_length,
                 range_header_length,
                 range_actual_length,
@@ -1266,8 +1250,8 @@ mod test {
             .await;
 
             let (mut reader, _) = AsyncHttpRangeReader::new(
-                Client::new(),
-                url,
+                Client::builder().no_proxy().build().unwrap(),
+                Url::parse(&server.uri()).unwrap(),
                 CheckSupportMethod::Head,
                 HeaderMap::default(),
             )

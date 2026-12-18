@@ -518,9 +518,9 @@ mod tests {
     use std::collections::BTreeMap;
 
     use anyhow::Result;
-    use reqwest::StatusCode;
-    use reqwest::header::{ACCEPT_RANGES, CONTENT_RANGE, RANGE};
     use test_case::test_case;
+    use uv_reqwest::StatusCode;
+    use uv_reqwest::header::{ACCEPT_RANGES, CONTENT_RANGE, RANGE};
     use wiremock::MockServer;
 
     use crate::vendor::vendor_artifacts;
@@ -542,7 +542,7 @@ mod tests {
     async fn relative_index_emits_relative_file_urls(package_path: &str, root: &str) -> Result<()> {
         let server = PackseServer::new("simple/single-package.toml");
         let page: serde_json::Value =
-            reqwest::get(format!("{}{package_path}", server.relative_index_url()))
+            uv_reqwest::get(format!("{}{package_path}", server.relative_index_url()))
                 .await?
                 .json()
                 .await?;
@@ -582,7 +582,7 @@ wheel = false
 "#,
         )?;
 
-        let a: serde_json::Value = reqwest::get(format!("{}a/", server.index_url()))
+        let a: serde_json::Value = uv_reqwest::get(format!("{}a/", server.index_url()))
             .await?
             .json()
             .await?;
@@ -597,7 +597,7 @@ wheel = false
         assert_eq!(a["files"][2]["filename"], "a-1.0.0.tar.gz");
         assert_eq!(a["files"][2]["upload-time"], "2024-03-23T00:00:00Z");
 
-        let b: serde_json::Value = reqwest::get(format!("{}b/", server.index_url()))
+        let b: serde_json::Value = uv_reqwest::get(format!("{}b/", server.index_url()))
             .await?
             .json()
             .await?;
@@ -605,7 +605,7 @@ wheel = false
         assert_eq!(b["files"][0]["filename"], "b-1.0.0-py3-none-any.whl");
         assert_eq!(b["files"][0]["upload-time"], "2024-03-24T00:00:00Z");
 
-        let c: serde_json::Value = reqwest::get(format!("{}c/", server.index_url()))
+        let c: serde_json::Value = uv_reqwest::get(format!("{}c/", server.index_url()))
             .await?
             .json()
             .await?;
@@ -625,7 +625,7 @@ sdist = false
 "#,
         )?;
         let url = server.file_url("a-1.0.0-py3-none-any.whl");
-        let client = reqwest::Client::new();
+        let client = uv_reqwest::Client::new();
 
         let response = client.get(&url).send().await?;
         assert_eq!(response.status(), StatusCode::OK);
@@ -698,7 +698,7 @@ sdist = false
         )
         .await;
         let url = format!("{}/files/example.whl", server.uri());
-        let client = reqwest::Client::new();
+        let client = uv_reqwest::Client::new();
 
         let response = client.head(&url).send().await?;
         assert_eq!(response.status(), StatusCode::OK);

@@ -22,21 +22,25 @@ use bytes::Bytes;
 #[cfg(not(target_arch = "wasm32"))]
 use reqsign_core::{Context, OsEnv};
 #[cfg(not(target_arch = "wasm32"))]
-use reqsign_http_send_reqwest::ReqwestHttpSend;
-#[cfg(not(target_arch = "wasm32"))]
-use reqwest::Client;
-#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
+use uv_reqsign_http_send::ReqwestHttpSend;
+#[cfg(not(target_arch = "wasm32"))]
+use uv_reqwest::Client;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[tokio::main]
+#[expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "The example prints HTTP responses and errors to the terminal."
+)]
 async fn main() -> Result<()> {
-    // Create a custom reqwest client with specific configuration
     let client = Client::builder()
         .timeout(Duration::from_secs(30))
         .pool_max_idle_per_host(10)
         .user_agent("reqsign-example/1.0")
-        .danger_accept_invalid_certs(false)
+        .tls_danger_accept_invalid_certs(false)
         .build()?;
 
     println!("Created custom HTTP client with:");

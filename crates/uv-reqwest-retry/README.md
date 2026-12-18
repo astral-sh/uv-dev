@@ -1,23 +1,25 @@
-# reqwest-retry
+# uv-reqwest-retry
 
-Retry middleware implementation for
-[`reqwest-middleware`](https://crates.io/crates/reqwest-middleware).
+This crate is a fork of
+[`astral-reqwest-retry 0.9.1`](https://crates.io/crates/astral-reqwest-retry/0.9.1) from
+[astral-sh/reqwest-middleware](https://github.com/astral-sh/reqwest-middleware).
 
-[![Crates.io](https://img.shields.io/crates/v/reqwest-retry.svg)](https://crates.io/crates/reqwest-retry)
-[![Docs.rs](https://docs.rs/reqwest-retry/badge.svg)](https://docs.rs/reqwest-retry)
-[![CI](https://github.com/TrueLayer/reqwest-middleware/workflows/CI/badge.svg)](https://github.com/TrueLayer/reqwest-middleware/actions)
-[![Coverage Status](https://coveralls.io/repos/github/TrueLayer/reqwest-middleware/badge.svg?branch=main&t=UWgSpm)](https://coveralls.io/github/TrueLayer/reqwest-middleware?branch=main)
+Add `RetryTransientMiddleware` to a [`uv-reqwest-middleware`](../uv-reqwest-middleware) client to
+retry transient failures. A policy from [`retry-policies`](https://crates.io/crates/retry-policies)
+controls the delay and the retry limit.
 
-## Overview
+```rust
+use uv_reqwest::Client;
+use uv_reqwest_middleware::ClientBuilder;
+use uv_reqwest_retry::{RetryTransientMiddleware, policies::ExponentialBackoff};
 
-Build `RetryTransientMiddleware` from a `RetryPolicy`, then attach it to a
-`reqwest_middleware::ClientBuilder`.
-[`retry-policies::policies`](https://crates.io/crates/retry-policies) is reexported under
-`reqwest_retry::policies` for convenience.
+let policy = ExponentialBackoff::builder().build_with_max_retries(3);
+let client = ClientBuilder::new(Client::new())
+    .with(RetryTransientMiddleware::new_with_policy(policy))
+    .build();
+```
 
-See [`reqwest_middleware`](https://docs.rs/reqwest_middleware) for usage with reqwest.
-
-#### License
+## License
 
 <sup>
 Licensed under either of <a href="LICENSE-APACHE">Apache License, Version

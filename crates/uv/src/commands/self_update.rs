@@ -4,16 +4,16 @@ use std::str::FromStr;
 use std::time::{Duration, SystemTimeError};
 
 use anyhow::{Context, Result};
-use axoupdater::{
-    AxoUpdater, AxoupdateError, ReleaseSource, ReleaseSourceType, UpdateRequest,
-    app_name_to_env_var,
-};
 use owo_colors::OwoColorize;
 use serde::Deserialize;
 use tempfile::TempDir;
 use thiserror::Error;
 use tokio::process::Command;
 use tracing::{debug, warn};
+use uv_axoupdater::{
+    AxoUpdater, AxoupdateError, ReleaseSource, ReleaseSourceType, UpdateRequest,
+    app_name_to_env_var,
+};
 use uv_bin_install::{Binary, find_matching_version};
 use uv_client::{BaseClientBuilder, RetriableError, WrappedReqwestError, fetch_with_url_fallback};
 use uv_command_support::{ExitStatus, Printer, UvError};

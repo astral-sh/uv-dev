@@ -16,9 +16,9 @@ use std::sync::Arc;
 
 use fs_err::tokio as fs;
 use futures::{FutureExt, TryStreamExt};
-use reqwest::{Response, StatusCode};
 use tokio_util::compat::FuturesAsyncReadCompatExt;
 use tracing::{Instrument, debug, info_span, instrument, warn};
+use uv_reqwest::{Response, StatusCode};
 
 use uv_auth::CredentialsCache;
 use uv_cache::{Cache, CacheBucket, CacheCleanup, CacheEntry, CacheShard, Removal, WheelCache};
@@ -2992,8 +2992,11 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
         Ok(Some(metadata))
     }
 
-    /// Returns a GET [`reqwest::Request`] for the given URL.
-    fn request(url: SafeUrl, client: &RegistryClient) -> Result<reqwest::Request, reqwest::Error> {
+    /// Returns a GET [`uv_reqwest::Request`] for the given URL.
+    fn request(
+        url: SafeUrl,
+        client: &RegistryClient,
+    ) -> Result<uv_reqwest::Request, uv_reqwest::Error> {
         client
             .uncached_client(&url)
             .get(url)
@@ -3002,7 +3005,7 @@ impl<'a, T: BuildContext> SourceDistributionBuilder<'a, T> {
                 // Specify identity encoding to get consistent .whl downloading
                 // behavior from servers. ref: https://github.com/pypa/pip/pull/1688
                 "accept-encoding",
-                reqwest::header::HeaderValue::from_static("identity"),
+                uv_reqwest::header::HeaderValue::from_static("identity"),
             )
             .build()
     }

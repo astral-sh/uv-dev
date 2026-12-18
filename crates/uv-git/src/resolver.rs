@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use fs_err::tokio as fs;
 use papaya::{HashMap, ResizeMode};
-use reqwest_middleware::ClientWithMiddleware;
 use tracing::debug;
+use uv_reqwest_middleware::ClientWithMiddleware;
 
 use uv_cache_key::{GitUpstreamUrl, cache_digest};
 use uv_fs::{LockedFile, LockedFileError, LockedFileMode};
@@ -30,9 +30,9 @@ pub enum GitResolverError {
     #[error("Git operation failed")]
     Git(#[source] anyhow::Error),
     #[error(transparent)]
-    Reqwest(#[from] reqwest::Error),
+    Reqwest(#[from] uv_reqwest::Error),
     #[error(transparent)]
-    ReqwestMiddleware(#[from] reqwest_middleware::Error),
+    ReqwestMiddleware(#[from] uv_reqwest_middleware::Error),
 }
 
 impl GitResolverError {
@@ -41,8 +41,8 @@ impl GitResolverError {
         match self {
             Self::Git(error) => {
                 for cause in error.chain() {
-                    if let Some(error) = cause.downcast_ref::<reqwest::Error>() {
-                        return error.status() == Some(reqwest::StatusCode::NOT_FOUND);
+                    if let Some(error) = cause.downcast_ref::<uv_reqwest::Error>() {
+                        return error.status() == Some(uv_reqwest::StatusCode::NOT_FOUND);
                     }
                     if cause.is::<std::io::Error>() {
                         return false;
@@ -50,9 +50,9 @@ impl GitResolverError {
                 }
                 true
             }
-            Self::Reqwest(error) => error.status() == Some(reqwest::StatusCode::NOT_FOUND),
+            Self::Reqwest(error) => error.status() == Some(uv_reqwest::StatusCode::NOT_FOUND),
             Self::ReqwestMiddleware(error) => {
-                error.status() == Some(reqwest::StatusCode::NOT_FOUND)
+                error.status() == Some(uv_reqwest::StatusCode::NOT_FOUND)
             }
             Self::Io(_) | Self::LockedFile(_) | Self::Join(_) => false,
         }

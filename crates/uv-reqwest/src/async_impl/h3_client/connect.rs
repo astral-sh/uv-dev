@@ -21,7 +21,7 @@ type H3Connection = (
 const HAPPY_EYEBALLS_DELAY: Duration = Duration::from_millis(250);
 
 /// H3 Client Config
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct H3ClientConfig {
     /// Set the maximum HTTP/3 header size this client is willing to accept.
     ///
@@ -46,15 +46,6 @@ pub(crate) struct H3ClientConfig {
     ///
     /// [`Builder`]: https://docs.rs/h3/latest/h3/client/struct.Builder.html#method.send_grease
     pub(crate) send_grease: Option<bool>,
-}
-
-impl Default for H3ClientConfig {
-    fn default() -> Self {
-        Self {
-            max_field_section_size: None,
-            send_grease: None,
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -103,7 +94,7 @@ impl H3Connector {
             .trim_end_matches(']');
         let port = dest.port_u16().unwrap_or(443);
 
-        let addrs = if let Some(addr) = IpAddr::from_str(host).ok() {
+        let addrs = if let Ok(addr) = IpAddr::from_str(host) {
             // If the host is already an IP address, skip resolving.
             vec![SocketAddr::new(addr, port)]
         } else {

@@ -11,6 +11,8 @@ license = { workspace = true }
 
 [dependencies]
 uv-auth = { workspace = true }
+uv-reqwest = { workspace = true, features = ["json", "rustls"] }
+uv-reqwest-middleware = { workspace = true, features = ["json"] }
 
 base64 = { workspace = true }
 hex = { workspace = true }
@@ -19,8 +21,6 @@ pem-rfc7468 = { workspace = true }
 # Use the same AWS-LC backend as uv's TLS client. Enabling it here keeps the NASM
 # requirement out of standalone Windows trampoline tests.
 rcgen = { workspace = true, features = ["aws_lc_rs"] }
-reqwest = { workspace = true }
-reqwest-middleware = { workspace = true, features = ["json"] }
 rustls-pki-types = { workspace = true }
 secrecy = { workspace = true }
 serde = { workspace = true }

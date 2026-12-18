@@ -1,10 +1,11 @@
 #![cfg(not(target_arch = "wasm32"))]
-#![cfg(not(feature = "rustls-no-provider"))]
+#![cfg(any(not(feature = "rustls-no-provider"), feature = "rustls"))]
 
-#[cfg(all(feature = "__tls"))]
+#[cfg(feature = "__tls")]
 #[tokio::test]
+#[ignore = "requires direct network access to badssl.com"]
 async fn test_badssl_modern() {
-    let text = reqwest::Client::builder()
+    let text = uv_reqwest::Client::builder()
         .no_proxy()
         .build()
         .unwrap()
@@ -21,8 +22,9 @@ async fn test_badssl_modern() {
 
 #[cfg(feature = "__tls")]
 #[tokio::test]
+#[ignore = "requires direct network access to badssl.com"]
 async fn test_badssl_self_signed() {
-    let text = reqwest::Client::builder()
+    let text = uv_reqwest::Client::builder()
         .tls_danger_accept_invalid_certs(true)
         .no_proxy()
         .build()
@@ -40,8 +42,9 @@ async fn test_badssl_self_signed() {
 
 #[cfg(feature = "__tls")]
 #[tokio::test]
+#[ignore = "requires direct network access to badssl.com"]
 async fn test_badssl_no_built_in_roots() {
-    let result = reqwest::Client::builder()
+    let result = uv_reqwest::Client::builder()
         .tls_certs_only([])
         .no_proxy()
         .build()
@@ -53,10 +56,11 @@ async fn test_badssl_no_built_in_roots() {
     assert!(result.is_err());
 }
 
-#[cfg(any(feature = "__native-tls"))]
+#[cfg(feature = "__native-tls")]
 #[tokio::test]
+#[ignore = "requires direct network access to badssl.com"]
 async fn test_badssl_wrong_host() {
-    let text = reqwest::Client::builder()
+    let text = uv_reqwest::Client::builder()
         .tls_backend_native()
         .tls_danger_accept_invalid_hostnames(true)
         .no_proxy()
@@ -72,7 +76,7 @@ async fn test_badssl_wrong_host() {
 
     assert!(text.contains("<title>wrong.host.badssl.com</title>"));
 
-    let result = reqwest::Client::builder()
+    let result = uv_reqwest::Client::builder()
         .tls_backend_native()
         .tls_danger_accept_invalid_hostnames(true)
         .build()

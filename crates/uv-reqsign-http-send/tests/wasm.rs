@@ -20,12 +20,12 @@
 use bytes::Bytes;
 use http::Request;
 use reqsign_core::HttpSend;
-use reqsign_http_send_reqwest::ReqwestHttpSend;
+use uv_reqsign_http_send::ReqwestHttpSend;
 use wasm_bindgen_test::*;
 
 #[wasm_bindgen_test]
 async fn http_send_returns_error_for_unreachable_host() {
-    let client = reqwest::Client::new();
+    let client = uv_reqwest::Client::new();
     let http_send = ReqwestHttpSend::new(client);
 
     let req = Request::builder()

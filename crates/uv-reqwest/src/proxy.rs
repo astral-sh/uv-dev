@@ -16,7 +16,7 @@ use crate::Url;
 // - The public builder API
 // - The internal built types that our Connector knows how to use.
 //
-// The user creates a builder (`reqwest::Proxy`), and configures any extras.
+// The user creates a builder (`uv_reqwest::Proxy`), and configures any extras.
 // Once that type is passed to the `ClientBuilder`, we convert it into the
 // built matcher types, making use of `hyper-util`'s matchers.
 
@@ -31,7 +31,7 @@ use crate::Url;
 ///
 /// ```rust
 /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
-/// let proxy = reqwest::Proxy::http("https://secure.example")?;
+/// let proxy = uv_reqwest::Proxy::http("https://secure.example")?;
 /// # Ok(())
 /// # }
 /// ```
@@ -48,7 +48,7 @@ use crate::Url;
 /// By enabling the `"socks"` feature it is possible to use a socks proxy:
 /// ```rust
 /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
-/// let proxy = reqwest::Proxy::http("socks5://192.168.1.1:9000")?;
+/// let proxy = uv_reqwest::Proxy::http("socks5://192.168.1.1:9000")?;
 /// # Ok(())
 /// # }
 /// ```
@@ -81,7 +81,7 @@ pub(crate) struct Matcher {
 }
 
 enum Matcher_ {
-    Util(matcher::Matcher),
+    Util(Box<matcher::Matcher>),
     Custom(Custom),
 }
 
@@ -89,7 +89,7 @@ enum Matcher_ {
 /// pieces attached thanks to `reqwest`s extra proxy configuration.
 pub(crate) struct Intercepted {
     inner: matcher::Intercept,
-    /// This is because of `reqwest::Proxy`'s design which allows configuring
+    /// This is because of `uv_reqwest::Proxy`'s design which allows configuring
     /// an explicit auth, besides what might have been in the URL (or Custom).
     extra: Extra,
 }
@@ -179,10 +179,10 @@ impl Proxy {
     /// # Example
     ///
     /// ```
-    /// # extern crate reqwest;
+    /// # extern crate uv_reqwest;
     /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let client = reqwest::Client::builder()
-    ///     .proxy(reqwest::Proxy::http("https://my.prox")?)
+    /// let client = uv_reqwest::Client::builder()
+    ///     .proxy(uv_reqwest::Proxy::http("https://my.prox")?)
     ///     .build()?;
     /// # Ok(())
     /// # }
@@ -197,10 +197,10 @@ impl Proxy {
     /// # Example
     ///
     /// ```
-    /// # extern crate reqwest;
+    /// # extern crate uv_reqwest;
     /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let client = reqwest::Client::builder()
-    ///     .proxy(reqwest::Proxy::https("https://example.prox:4545")?)
+    /// let client = uv_reqwest::Client::builder()
+    ///     .proxy(uv_reqwest::Proxy::https("https://example.prox:4545")?)
     ///     .build()?;
     /// # Ok(())
     /// # }
@@ -218,10 +218,10 @@ impl Proxy {
     /// # Example
     ///
     /// ```
-    /// # extern crate reqwest;
+    /// # extern crate uv_reqwest;
     /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let client = reqwest::Client::builder()
-    ///     .proxy(reqwest::Proxy::all("http://pro.xy")?)
+    /// let client = uv_reqwest::Client::builder()
+    ///     .proxy(uv_reqwest::Proxy::all("http://pro.xy")?)
     ///     .build()?;
     /// # Ok(())
     /// # }
@@ -236,11 +236,11 @@ impl Proxy {
     /// # Example
     ///
     /// ```
-    /// # extern crate reqwest;
+    /// # extern crate uv_reqwest;
     /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let target = reqwest::Url::parse("https://my.prox")?;
-    /// let client = reqwest::Client::builder()
-    ///     .proxy(reqwest::Proxy::custom(move |url| {
+    /// let target = uv_reqwest::Url::parse("https://my.prox")?;
+    /// let client = uv_reqwest::Client::builder()
+    ///     .proxy(uv_reqwest::Proxy::custom(move |url| {
     ///         if url.host_str() == Some("hyper.rs") {
     ///             Some(target.clone())
     ///         } else {
@@ -278,9 +278,9 @@ impl Proxy {
     /// # Example
     ///
     /// ```
-    /// # extern crate reqwest;
+    /// # extern crate uv_reqwest;
     /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let proxy = reqwest::Proxy::https("http://localhost:1234")?
+    /// let proxy = uv_reqwest::Proxy::https("http://localhost:1234")?
     ///     .basic_auth("Aladdin", "open sesame");
     /// # Ok(())
     /// # }
@@ -305,10 +305,10 @@ impl Proxy {
     /// # Example
     ///
     /// ```
-    /// # extern crate reqwest;
-    /// # use reqwest::header::*;
+    /// # extern crate uv_reqwest;
+    /// # use uv_reqwest::header::*;
     /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let proxy = reqwest::Proxy::https("http://localhost:1234")?
+    /// let proxy = uv_reqwest::Proxy::https("http://localhost:1234")?
     ///     .custom_http_auth(HeaderValue::from_static("justletmeinalreadyplease"));
     /// # Ok(())
     /// # }
@@ -324,12 +324,12 @@ impl Proxy {
     ///
     /// # Example
     /// ```
-    /// # extern crate reqwest;
-    /// # use reqwest::header::*;
+    /// # extern crate uv_reqwest;
+    /// # use uv_reqwest::header::*;
     /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let mut headers = HeaderMap::new();
     /// headers.insert(USER_AGENT, "reqwest".parse().unwrap());
-    /// let proxy = reqwest::Proxy::https("http://localhost:1234")?
+    /// let proxy = uv_reqwest::Proxy::https("http://localhost:1234")?
     ///     .headers(headers);
     /// # Ok(())
     /// # }
@@ -350,10 +350,10 @@ impl Proxy {
     /// # Example
     ///
     /// ```
-    /// # extern crate reqwest;
+    /// # extern crate uv_reqwest;
     /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let proxy = reqwest::Proxy::https("http://localhost:1234")?
-    ///     .no_proxy(reqwest::NoProxy::from_string("direct.tld, sub.direct2.tld"));
+    /// let proxy = uv_reqwest::Proxy::https("http://localhost:1234")?
+    ///     .no_proxy(uv_reqwest::NoProxy::from_string("direct.tld, sub.direct2.tld"));
     /// # Ok(())
     /// # }
     /// # fn main() {}
@@ -378,34 +378,34 @@ impl Proxy {
                 maybe_has_http_auth = cache_maybe_has_http_auth(&url, &extra.auth);
                 maybe_has_http_custom_headers =
                     cache_maybe_has_http_custom_headers(&url, &extra.misc);
-                Matcher_::Util(
+                Matcher_::Util(Box::new(
                     matcher::Matcher::builder()
                         .all(String::from(url))
                         .no(no_proxy.as_ref().map(|n| n.inner.as_ref()).unwrap_or(""))
                         .build(),
-                )
+                ))
             }
             Intercept::Http(url) => {
                 maybe_has_http_auth = cache_maybe_has_http_auth(&url, &extra.auth);
                 maybe_has_http_custom_headers =
                     cache_maybe_has_http_custom_headers(&url, &extra.misc);
-                Matcher_::Util(
+                Matcher_::Util(Box::new(
                     matcher::Matcher::builder()
                         .http(String::from(url))
                         .no(no_proxy.as_ref().map(|n| n.inner.as_ref()).unwrap_or(""))
                         .build(),
-                )
+                ))
             }
             Intercept::Https(url) => {
                 maybe_has_http_auth = cache_maybe_has_http_auth(&url, &extra.auth);
                 maybe_has_http_custom_headers =
                     cache_maybe_has_http_custom_headers(&url, &extra.misc);
-                Matcher_::Util(
+                Matcher_::Util(Box::new(
                     matcher::Matcher::builder()
                         .https(String::from(url))
                         .no(no_proxy.as_ref().map(|n| n.inner.as_ref()).unwrap_or(""))
                         .build(),
-                )
+                ))
             }
             Intercept::Custom(mut custom) => {
                 maybe_has_http_auth = true; // never know
@@ -454,7 +454,7 @@ impl Proxy {
 
 fn cache_maybe_has_http_auth(url: &Url, extra: &Option<HeaderValue>) -> bool {
     (url.scheme() == "http" || url.scheme() == "https")
-        && (url.username().len() > 0 || url.password().is_some() || extra.is_some())
+        && (!url.username().is_empty() || url.password().is_some() || extra.is_some())
 }
 
 fn cache_maybe_has_http_custom_headers(url: &Url, extra: &Option<HeaderMap>) -> bool {
@@ -514,7 +514,7 @@ impl NoProxy {
 impl Matcher {
     pub(crate) fn system() -> Self {
         Self {
-            inner: Matcher_::Util(matcher::Matcher::from_system()),
+            inner: Matcher_::Util(Box::new(matcher::Matcher::from_system())),
             extra: Extra {
                 auth: None,
                 misc: None,
@@ -765,9 +765,11 @@ fn url_auth(url: &mut Url, username: &str, password: &str) {
     url.set_password(Some(password)).expect("is a base");
 }
 
+type ProxyFn = dyn Fn(&Url) -> Option<crate::Result<Url>> + Send + Sync + 'static;
+
 #[derive(Clone)]
 struct Custom {
-    func: Arc<dyn Fn(&Url) -> Option<crate::Result<Url>> + Send + Sync + 'static>,
+    func: Arc<ProxyFn>,
     no_proxy: Option<NoProxy>,
 }
 

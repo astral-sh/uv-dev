@@ -1,6 +1,6 @@
 //! GitHub Actions OIDC token detection.
 
-use reqwest_middleware::ClientWithMiddleware;
+use uv_reqwest_middleware::ClientWithMiddleware;
 
 use crate::{DetectionState, DetectionStrategy};
 
@@ -15,7 +15,13 @@ pub enum Error {
     InsufficientPermissions(&'static str),
     /// The HTTP request to fetch the ID token failed.
     #[error("HTTP request failed: {0}")]
-    Request(#[from] reqwest_middleware::Error),
+    Request(#[from] uv_reqwest_middleware::Error),
+}
+
+impl From<uv_reqwest::Error> for Error {
+    fn from(error: uv_reqwest::Error) -> Self {
+        Self::Request(error.into())
+    }
 }
 
 /// The JSON payload returned by GitHub's ID token endpoint.
@@ -32,26 +38,26 @@ impl DetectionStrategy for GitHubActions {
     type Error = Error;
 
     fn new(state: &DetectionState) -> Option<Self> {
-        std::env::var("GITHUB_ACTIONS")
+        crate::var("GITHUB_ACTIONS")
             .ok()
             // Per GitHub docs, this is exactly "true" when
             // running in GitHub Actions.
             .filter(|v| v == "true")
-            .map(|_| GitHubActions {
+            .map(|_| Self {
                 client: state.client.clone(),
             })
     }
 
     /// On GitHub Actions, the OIDC token URL is provided
-    /// via the ACTIONS_ID_TOKEN_REQUEST_URL environment variable.
-    /// We additionally need to fetch the ACTIONS_ID_TOKEN_REQUEST_TOKEN
+    /// via the `ACTIONS_ID_TOKEN_REQUEST_URL` environment variable.
+    /// We additionally need to fetch the `ACTIONS_ID_TOKEN_REQUEST_TOKEN`
     /// environment variable to authenticate the request.
     ///
     /// The absence of either variable indicates insufficient permissions.
     async fn detect(&self, audience: &str) -> Result<crate::IdToken, Self::Error> {
-        let url = std::env::var("ACTIONS_ID_TOKEN_REQUEST_URL")
+        let url = crate::var("ACTIONS_ID_TOKEN_REQUEST_URL")
             .map_err(|_| Error::InsufficientPermissions("missing ACTIONS_ID_TOKEN_REQUEST_URL"))?;
-        let token = std::env::var("ACTIONS_ID_TOKEN_REQUEST_TOKEN").map_err(|_| {
+        let token = crate::var("ACTIONS_ID_TOKEN_REQUEST_TOKEN").map_err(|_| {
             Error::InsufficientPermissions("missing ACTIONS_ID_TOKEN_REQUEST_TOKEN")
         })?;
 
@@ -62,11 +68,9 @@ impl DetectionStrategy for GitHubActions {
             .query(&[("audience", audience)])
             .send()
             .await?
-            .error_for_status()
-            .map_err(reqwest_middleware::Error::Reqwest)?
+            .error_for_status()?
             .json::<TokenRequestResponse>()
-            .await
-            .map_err(reqwest_middleware::Error::Reqwest)?;
+            .await?;
 
         Ok(crate::IdToken(resp.value.into()))
     }
@@ -79,16 +83,15 @@ mod tests {
         matchers::{method, path},
     };
 
-    use crate::{DetectionStrategy as _, tests::EnvScope};
+    use crate::{DetectionState, DetectionStrategy as _, tests::EnvScope};
 
     use super::GitHubActions;
 
     /// Happy path for GitHub Actions OIDC token detection.
     #[tokio::test]
-    #[cfg_attr(not(feature = "test-github-1p"), ignore)]
+    #[ignore = "requires GitHub Actions with id-token: write"]
     async fn test_1p_detection_ok() {
-        let _ = EnvScope::new();
-        let state = Default::default();
+        let state = DetectionState::default();
         let detector = GitHubActions::new(&state).expect("should detect GitHub Actions");
         let token = detector
             .detect("test_1p_detection_ok")
@@ -101,17 +104,17 @@ mod tests {
     // Sad path: we're in GitHub Actions, but `ACTIONS_ID_TOKEN_REQUEST_URL`
     // is unset.
     #[tokio::test]
-    #[cfg_attr(not(feature = "test-github-1p"), ignore)]
     async fn test_1p_detection_missing_url() {
         let mut scope = EnvScope::new();
+        scope.setenv("GITHUB_ACTIONS", "true");
         scope.unsetenv("ACTIONS_ID_TOKEN_REQUEST_URL");
 
-        let state = Default::default();
+        let state = DetectionState::default();
         let detector = GitHubActions::new(&state).expect("should detect GitHub Actions");
 
         match detector.detect("test_1p_detection_missing_url").await {
             Err(super::Error::InsufficientPermissions(what)) => {
-                assert_eq!(what, "missing ACTIONS_ID_TOKEN_REQUEST_URL")
+                assert_eq!(what, "missing ACTIONS_ID_TOKEN_REQUEST_URL");
             }
             _ => panic!("expected insufficient permissions error"),
         }
@@ -120,17 +123,18 @@ mod tests {
     /// Sad path: we're in GitHub Actions, but `ACTIONS_ID_TOKEN_REQUEST_TOKEN`
     /// is unset.
     #[tokio::test]
-    #[cfg_attr(not(feature = "test-github-1p"), ignore)]
     async fn test_1p_detection_missing_token() {
         let mut scope = EnvScope::new();
+        scope.setenv("GITHUB_ACTIONS", "true");
+        scope.setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "https://example.com");
         scope.unsetenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN");
 
-        let state = Default::default();
+        let state = DetectionState::default();
         let detector = GitHubActions::new(&state).expect("should detect GitHub Actions");
 
         match detector.detect("test_1p_detection_missing_token").await {
             Err(super::Error::InsufficientPermissions(what)) => {
-                assert_eq!(what, "missing ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+                assert_eq!(what, "missing ACTIONS_ID_TOKEN_REQUEST_TOKEN");
             }
             _ => panic!("expected insufficient permissions error"),
         }
@@ -141,7 +145,7 @@ mod tests {
         let mut scope = EnvScope::new();
         scope.unsetenv("GITHUB_ACTIONS");
 
-        let state = Default::default();
+        let state = DetectionState::default();
         assert!(GitHubActions::new(&state).is_none());
     }
 
@@ -150,7 +154,7 @@ mod tests {
         let mut scope = EnvScope::new();
         scope.setenv("GITHUB_ACTIONS", "true");
 
-        let state = Default::default();
+        let state = DetectionState::default();
         assert!(GitHubActions::new(&state).is_some());
     }
 
@@ -160,7 +164,7 @@ mod tests {
             let mut scope = EnvScope::new();
             scope.setenv("GITHUB_ACTIONS", value);
 
-            let state = Default::default();
+            let state = DetectionState::default();
             assert!(GitHubActions::new(&state).is_none());
         }
     }
@@ -180,7 +184,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let state = Default::default();
+        let state = DetectionState::default();
         let detector = GitHubActions::new(&state).expect("should detect GitHub Actions");
         assert!(matches!(
             detector.detect("test_error_code").await,
@@ -207,7 +211,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let state = Default::default();
+        let state = DetectionState::default();
         let detector = GitHubActions::new(&state).expect("should detect GitHub Actions");
         assert!(matches!(
             detector.detect("test_invalid_response").await,
@@ -234,7 +238,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let state = Default::default();
+        let state = DetectionState::default();
         let detector = GitHubActions::new(&state).expect("should detect GitHub Actions");
         let token = detector
             .detect("test_ok")
