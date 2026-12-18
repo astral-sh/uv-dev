@@ -1,20 +1,22 @@
-use futures::FutureExt;
-use std::sync::atomic::AtomicI8;
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},
 };
+use std::time::Duration;
+
+use anyhow::Result;
+use futures::TryFutureExt;
+use futures::future::try_join;
 use test_case::test_case;
-use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
-use uv_reqwest::Client;
-use uv_reqwest::StatusCode;
+use uv_reqwest::{Client, StatusCode};
 use uv_reqwest_middleware::ClientBuilder;
-use uv_reqwest_retry::{RetryTransientMiddleware, policies::ExponentialBackoff};
+use uv_reqwest_retry::{RetryCount, RetryTransientMiddleware, policies::ExponentialBackoff};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Respond, ResponseTemplate};
 
 use crate::helpers::SimpleServer;
+
 struct RetryResponder(Arc<AtomicU32>, u32, u16);
 
 impl RetryResponder {
@@ -207,156 +209,65 @@ async fn assert_retry_on_request_timeout() {
     assert_eq!(resp.status(), 200);
 }
 
-#[tokio::test]
-async fn assert_retry_on_incomplete_message() {
-    // Following the HTTP/1.1 specification (https://en.wikipedia.org/wiki/HTTP_message_body) a valid response contains:
-    // - status line
-    // - headers
-    // - empty line
-    // - optional message body
-    //
-    // After a few tries we have noticed that:
-    // - "message_that_makes_no_sense" triggers a hyper::ParseError because the format is completely wrong
-    // - "HTTP/1.1" triggers a hyper::IncompleteMessage because the format is correct until that point but misses mandatory parts
-    let incomplete_message = "HTTP/1.1";
-    let complete_message = "HTTP/1.1 200 OK\r\n\r\n";
+const OK: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
-    // create a SimpleServer that returns the correct response after 3 attempts.
-    // the first 3 attempts are incomplete http response and internally they result in a [`hyper::Error(IncompleteMessage)`] error.
-    let simple_server = SimpleServer::new(
-        "127.0.0.1",
-        None,
-        vec![
-            incomplete_message.to_string(),
-            incomplete_message.to_string(),
-            incomplete_message.to_string(),
-            complete_message.to_string(),
-        ],
-    )
-    .await
-    .expect("Error when creating a simple server");
-
-    let uri = simple_server.uri();
-
-    tokio::spawn(simple_server.start());
-
-    let reqwest_client = Client::builder().build().unwrap();
-    let client = ClientBuilder::new(reqwest_client)
-        .with(RetryTransientMiddleware::new_with_policy(
-            ExponentialBackoff::builder()
-                .retry_bounds(
-                    std::time::Duration::from_millis(30),
-                    std::time::Duration::from_millis(100),
-                )
-                .build_with_max_retries(3),
-        ))
+async fn assert_retries(
+    server: &SimpleServer,
+    serve: impl Future<Output = Result<()>>,
+    retries: u32,
+) -> Result<()> {
+    let policy = ExponentialBackoff::builder()
+        .retry_bounds(Duration::from_millis(30), Duration::from_millis(100))
+        .build_with_max_retries(3);
+    let client = ClientBuilder::new(Client::builder().no_proxy().build()?)
+        .with(RetryTransientMiddleware::new_with_policy(policy))
         .build();
 
-    let resp = client
-        .get(format!("{uri}/foo"))
-        .timeout(std::time::Duration::from_millis(100))
+    // Bound the whole exchange so a slow test runner cannot trigger a request retry.
+    let request = client
+        .get(server.uri()?)
         .send()
-        .await
-        .expect("call failed");
-
-    assert_eq!(resp.status(), 200);
+        .map_err(anyhow::Error::from);
+    let (response, ()) =
+        tokio::time::timeout(Duration::from_secs(10), try_join(request, serve)).await??;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.extensions().get::<RetryCount>(),
+        Some(&RetryCount::new(retries))
+    );
+    Ok(())
 }
 
 #[tokio::test]
-async fn assert_retry_on_hyper_canceled() {
-    let counter = Arc::new(AtomicI8::new(0));
-    let mut simple_server = SimpleServer::new("127.0.0.1", None, vec![])
-        .await
-        .expect("Error when creating a simple server");
-    simple_server.set_custom_handler(move |mut stream| {
-        let counter = counter.clone();
-        async move {
-            let mut buffer = Vec::new();
-            stream.read_buf(&mut buffer).await.unwrap();
-            if counter.fetch_add(1, Ordering::SeqCst) > 1 {
-                // This triggers hyper:Error(Canceled).
-                let _res = stream
-                    .into_std()
-                    .unwrap()
-                    .shutdown(std::net::Shutdown::Both);
-            } else {
-                let _res = stream.write("HTTP/1.1 200 OK\r\n\r\n".as_bytes()).await;
-            }
-            Ok(())
-        }
-        .boxed()
-    });
-
-    let uri = simple_server.uri();
-
-    tokio::spawn(simple_server.start());
-
-    let reqwest_client = Client::builder().build().unwrap();
-    let client = ClientBuilder::new(reqwest_client)
-        .with(RetryTransientMiddleware::new_with_policy(
-            ExponentialBackoff::builder()
-                .retry_bounds(
-                    std::time::Duration::from_millis(30),
-                    std::time::Duration::from_millis(100),
-                )
-                .build_with_max_retries(3),
-        ))
-        .build();
-
-    let resp = client
-        .get(format!("{uri}/foo"))
-        .timeout(std::time::Duration::from_millis(100))
-        .send()
-        .await
-        .expect("call failed");
-
-    assert_eq!(resp.status(), 200);
+async fn assert_retry_on_incomplete_message() -> Result<()> {
+    let server = SimpleServer::new().await?;
+    let serve = async {
+        // A truncated status line is incomplete but still a valid HTTP prefix.
+        server.respond(b"HTTP/1.1").await?;
+        server.respond(b"HTTP/1.1").await?;
+        server.respond(b"HTTP/1.1").await?;
+        server.respond(OK).await
+    };
+    assert_retries(&server, serve, 3).await
 }
 
 #[tokio::test]
-async fn assert_retry_on_connection_reset_by_peer() {
-    let counter = Arc::new(AtomicI8::new(0));
-    let mut simple_server = SimpleServer::new("127.0.0.1", None, vec![])
-        .await
-        .expect("Error when creating a simple server");
-    simple_server.set_custom_handler(move |mut stream| {
-        let counter = counter.clone();
-        async move {
-            let mut buffer = Vec::new();
-            stream.read_buf(&mut buffer).await.unwrap();
-            if counter.fetch_add(1, Ordering::SeqCst) > 1 {
-                // This triggers hyper:Error(Io, io::Error(ConnectionReset)).
-                drop(stream);
-            } else {
-                let _res = stream.write("HTTP/1.1 200 OK\r\n\r\n".as_bytes()).await;
-            }
-            Ok(())
-        }
-        .boxed()
-    });
+async fn assert_retry_on_close_before_response() -> Result<()> {
+    let server = SimpleServer::new().await?;
+    let serve = async {
+        server.accept_get().await?.shutdown().await?;
+        server.respond(OK).await
+    };
+    assert_retries(&server, serve, 1).await
+}
 
-    let uri = simple_server.uri();
-
-    tokio::spawn(simple_server.start());
-
-    let reqwest_client = Client::builder().build().unwrap();
-    let client = ClientBuilder::new(reqwest_client)
-        .with(RetryTransientMiddleware::new_with_policy(
-            ExponentialBackoff::builder()
-                .retry_bounds(
-                    std::time::Duration::from_millis(30),
-                    std::time::Duration::from_millis(100),
-                )
-                .build_with_max_retries(3),
-        ))
-        .build();
-
-    let resp = client
-        .get(format!("{uri}/foo"))
-        .timeout(std::time::Duration::from_millis(100))
-        .send()
-        .await
-        .expect("call failed");
-
-    assert_eq!(resp.status(), 200);
+#[tokio::test]
+async fn assert_retry_on_connection_reset_by_peer() -> Result<()> {
+    let server = SimpleServer::new().await?;
+    let serve = async {
+        // Zero linger sends a TCP reset when the stream is dropped.
+        server.accept_get().await?.set_zero_linger()?;
+        server.respond(OK).await
+    };
+    assert_retries(&server, serve, 1).await
 }
