@@ -3318,6 +3318,24 @@ fn tool_run_with_dependencies_from_script() -> Result<()> {
     exit_code: 2 (failure)
     ----- stderr -----
     error: `not_pep723_script.py` does not contain inline script metadata
+
+    hint: Run `uv init --script not_pep723_script.py` to add a metadata block, then `uv add --script not_pep723_script.py <package>` to add dependencies
+    ");
+
+    // Both repair commands inherit the working directory.
+    context
+        .temp_dir
+        .child("sub/my script.py")
+        .write_str("import anyio")?;
+    uv_snapshot!(context.filters(), context.tool_run()
+        .env(EnvVars::UV_WORKING_DIR, "sub")
+        .env(EnvVars::BASH_VERSION, "5")
+        .args(["--with-requirements", "my script.py", "black"]), @"
+    exit_code: 2 (failure)
+    ----- stderr -----
+    error: `my script.py` does not contain inline script metadata
+
+    hint: Run `uv init --script 'my script.py'` to add a metadata block, then `uv add --script 'my script.py' <package>` to add dependencies
     ");
 
     // Error when the script doesn't exist.

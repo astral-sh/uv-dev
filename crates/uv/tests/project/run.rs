@@ -479,7 +479,9 @@ fn run_pep723_script() -> Result<()> {
     uv_snapshot!(context.filters(), context.run().arg("--no-project").arg("main.py"), @"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: An opening tag (`# /// script`) was found without a closing tag (`# ///`). Ensure that every line between the opening and closing tags (including empty lines) starts with a leading `#`.
+    error: An opening tag (`# /// script`) was found without a closing tag (`# ///`)
+
+    hint: Start every line between the tags, including empty lines, with `#`
     ");
 
     // Regression test for: <https://github.com/astral-sh/uv/issues/18617>

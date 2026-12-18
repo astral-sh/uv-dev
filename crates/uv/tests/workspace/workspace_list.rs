@@ -422,6 +422,27 @@ fn workspace_list_scripts_invalid_metadata() -> Result<()> {
     warning: Skipping invalid PEP 723 script `[TEMP_DIR]/fixtures/invalid-script.py`: The script contains multiple PEP 723 metadata blocks
     ");
 
+    context
+        .temp_dir
+        .child("fixtures/invalid-script.py")
+        .write_str(indoc! {r"
+            # /// script
+
+            # dependencies = []
+            # ///
+        "})?;
+
+    uv_snapshot!(context.filters(), context.workspace_list()
+        .args(["--scripts", "--preview-features", "workspace-list-scripts"]), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    scripts/valid-script.py
+
+    ----- stderr -----
+    warning: Skipping invalid PEP 723 script `[TEMP_DIR]/fixtures/invalid-script.py`: An opening tag (`# /// script`) was found without a closing tag (`# ///`)
+      hint: Start every line between the tags, including empty lines, with `#`
+    ");
+
     // Invalid TOML should also be skipped, including when the preview feature is enabled.
     context
         .temp_dir
