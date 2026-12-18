@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use itertools::Itertools;
 use owo_colors::OwoColorize;
+use rustc_hash::FxHashSet;
 use tracing::{debug, warn};
 use uv_cache::{Cache, CacheBucket};
 use uv_cache_key::cache_digest;
@@ -2266,24 +2267,47 @@ fn warn_on_requirements_txt_setting(spec: &RequirementsSpecification, settings: 
                 );
             }
         }
-        for extra_index_url in extra_index_urls {
-            if !settings
+        let implicit_indexes = (extra_index_urls.len() > 4).then(|| {
+            settings
                 .index_locations
                 .implicit_indexes()
-                .any(|index| index.url() == extra_index_url)
-            {
+                .map(Index::url)
+                .collect::<FxHashSet<_>>()
+        });
+        for extra_index_url in extra_index_urls {
+            let present = if let Some(implicit_indexes) = implicit_indexes.as_ref() {
+                implicit_indexes.contains(extra_index_url)
+            } else {
+                settings
+                    .index_locations
+                    .implicit_indexes()
+                    .any(|index| index.url() == extra_index_url)
+            };
+            if !present {
                 warn_user_once!(
                     "Ignoring `--extra-index-url` value `{extra_index_url}` from requirements file";
                     hint: requirements_setting_hint("extra-index-url"),
                 );
             }
         }
-        for find_link in find_links {
-            if !settings
+
+        let flat_indexes = (find_links.len() > 4).then(|| {
+            settings
                 .index_locations
                 .flat_indexes()
-                .any(|index| index.url() == find_link)
-            {
+                .map(Index::url)
+                .collect::<FxHashSet<_>>()
+        });
+        for find_link in find_links {
+            let present = if let Some(flat_indexes) = flat_indexes.as_ref() {
+                flat_indexes.contains(find_link)
+            } else {
+                settings
+                    .index_locations
+                    .flat_indexes()
+                    .any(|index| index.url() == find_link)
+            };
+            if !present {
                 warn_user_once!(
                     "Ignoring `--find-links` value `{find_link}` from requirements file";
                     hint: requirements_setting_hint("find-links"),
