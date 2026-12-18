@@ -101,7 +101,10 @@ pub enum InstallableRootKind {
     DependencyGroups,
 }
 
-#[expect(async_fn_in_trait, reason = "Install targets need not be thread-safe")]
+#[expect(
+    async_fn_in_trait,
+    reason = "Install targets do not need to be thread-safe"
+)]
 pub trait Installable<'lock> {
     /// Return the root install path.
     fn install_path(&self) -> &'lock Path;
