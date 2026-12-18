@@ -12,6 +12,7 @@ use tracing::{debug, trace};
 
 use uv_distribution_types::{
     DerivationChain, DistErrorKind, IndexCapabilities, IndexLocations, IndexUrl, RequestedDist,
+    RequiresPython,
 };
 use uv_macros::DebugNoInline;
 use uv_normalize::PackageName;
@@ -28,13 +29,13 @@ use crate::fork_indexes::ForkIndexes;
 use crate::fork_urls::ForkUrls;
 use crate::prerelease::PrereleaseSelection;
 use crate::pubgrub::{
-    ConflictingPins, PubGrubHint, PubGrubPackage, PubGrubPackageInner, PubGrubReportFormatter,
-    Range, RootExclusions, SoleCandidateContext, report_derivation_tree,
+    ConflictingPins, OriginalRequests, PubGrubHint, PubGrubPackage, PubGrubPackageInner,
+    PubGrubReportFormatter, Range, RootExclusions, SoleCandidateContext, report_derivation_tree,
 };
 use crate::python_requirement::PythonRequirement;
 use crate::resolution::ConflictingDistributionError;
 use crate::resolver::{
-    MetadataUnavailable, ResolverEnvironment, UnavailablePackage, UnavailableReason,
+    KnownVersions, MetadataUnavailable, ResolverEnvironment, UnavailablePackage, UnavailableReason,
 };
 use crate::{InMemoryIndex, Options};
 
@@ -441,8 +442,9 @@ pub struct NoSolutionError {
     /// These versions are filtered by [`EnvVars::UV_INTERNAL__TEST_AVAILABLE_VERSION_CUTOFF`] for
     /// deterministic output in tests.
     available_versions: FxHashMap<PackageName, BTreeSet<Version>>,
-    /// Sorted versions used in the fork. Includes installed versions absent from the index.
-    known_versions: FxHashMap<PackageName, Arc<[Version]>>,
+    /// Sorted versions for proof packages with one listing, including installed versions.
+    known_versions: KnownVersions,
+    original_requests: OriginalRequests,
     available_indexes: FxHashMap<PackageName, BTreeSet<IndexUrl>>,
     selector: CandidateSelector,
     python_requirement: PythonRequirement,
@@ -470,7 +472,8 @@ impl NoSolutionError {
         index: InMemoryIndex,
         included_versions: FxHashMap<PackageName, BTreeSet<Version>>,
         available_versions: FxHashMap<PackageName, BTreeSet<Version>>,
-        known_versions: FxHashMap<PackageName, Arc<[Version]>>,
+        known_versions: KnownVersions,
+        original_requests: OriginalRequests,
         available_indexes: FxHashMap<PackageName, BTreeSet<IndexUrl>>,
         selector: CandidateSelector,
         python_requirement: PythonRequirement,
@@ -494,6 +497,7 @@ impl NoSolutionError {
             included_versions,
             available_versions,
             known_versions,
+            original_requests,
             available_indexes,
             selector,
             python_requirement,
@@ -549,11 +553,13 @@ impl NoSolutionError {
     /// implement PEP 440 semantics for local version equality. For example, `1.0.0+foo` needs to
     /// satisfy `==1.0.0`.
     ///
-    /// Returns the original direct exclusions for display alongside the projected tree.
+    /// Returns the effective requests and direct exclusions alongside the projected tree.
     pub(crate) fn collapse_local_version_segments(
         derivation_tree: ErrorTree,
-    ) -> (ErrorTree, RootExclusions) {
+        requires_python: &RequiresPython,
+    ) -> (ErrorTree, RootExclusions, OriginalRequests) {
         let mut root_exclusions = RootExclusions::default();
+        let mut original_requests = OriginalRequests::default();
         let tree = transform_derivation_tree(
             derivation_tree,
             |external| match external {
@@ -574,6 +580,12 @@ impl NoSolutionError {
                     {
                         root_exclusions.record(name, &versions2);
                     }
+                    original_requests.record(
+                        package1.clone(),
+                        package2.clone(),
+                        &versions2,
+                        requires_python,
+                    );
                     let versions1 = versions1.without_local_version_sentinels();
                     let versions2 = versions2.without_local_version_sentinels();
                     Some(DerivationTree::External(External::FromDependencyOf(
@@ -612,7 +624,7 @@ impl NoSolutionError {
             },
         )
         .expect("derivation tree should contain at least one term");
-        (tree, root_exclusions)
+        (tree, root_exclusions, original_requests)
     }
 
     /// Shrinks widened version sets in the derivation tree back onto the known versions.
@@ -793,10 +805,19 @@ impl NoSolutionError {
 
     /// Compute the reduced derivation tree, formatted report string, and hints.
     fn compute_report_and_hints(&self) -> (String, IndexSet<PubGrubHint>) {
+        let sole_candidates = SoleCandidateContext::new(
+            &self.known_versions,
+            &self.fork_urls,
+            &self.fork_indexes,
+            &self.original_requests,
+            &self.options,
+            &self.index_locations,
+        );
+
         // Transform the error tree for reporting
         let mut tree = simplify_derivation_tree_markers(
             self.error.clone().into_inner(),
-            &self.python_requirement,
+            self.python_requirement.target(),
         );
         let should_display_tree = std::env::var_os(EnvVars::UV_INTERNAL__SHOW_DERIVATION_TREE)
             .is_some()
@@ -816,16 +837,8 @@ impl NoSolutionError {
         tree = collapse_unavailable_versions(tree);
         tree = collapse_redundant_depends_on_no_versions(tree);
 
-        let mut sole_candidates = SoleCandidateContext::new(
-            &self.known_versions,
-            &self.fork_urls,
-            &self.fork_indexes,
-            &self.options,
-            &self.index_locations,
-        );
         tree = simplify_derivation_tree_ranges(
             tree,
-            &mut sole_candidates,
             &self.included_versions,
             &self.selector,
             &self.env,
@@ -915,6 +928,7 @@ impl std::fmt::Debug for NoSolutionError {
             included_versions,
             available_versions,
             known_versions,
+            original_requests,
             available_indexes,
             selector,
             python_requirement,
@@ -938,6 +952,7 @@ impl std::fmt::Debug for NoSolutionError {
             .field("included_versions", included_versions)
             .field("available_versions", available_versions)
             .field("known_versions", known_versions)
+            .field("original_requests", original_requests)
             .field("available_indexes", available_indexes)
             .field("selector", selector)
             .field("python_requirement", python_requirement)
@@ -1639,7 +1654,7 @@ fn collapse_redundant_depends_on_no_versions(tree: ErrorTree) -> ErrorTree {
 /// the error message.
 fn simplify_derivation_tree_markers(
     tree: ErrorTree,
-    python_requirement: &PythonRequirement,
+    python_requirement: &RequiresPython,
 ) -> ErrorTree {
     map_derivation_tree(
         tree,
@@ -1998,7 +2013,6 @@ impl std::fmt::Display for NoSolutionHeader {
 /// package.
 fn simplify_derivation_tree_ranges(
     tree: ErrorTree,
-    sole_candidates: &mut SoleCandidateContext<'_>,
     included_versions: &FxHashMap<PackageName, BTreeSet<Version>>,
     candidate_selector: &CandidateSelector,
     resolver_environment: &ResolverEnvironment,
@@ -2017,7 +2031,6 @@ fn simplify_derivation_tree_ranges(
                     ) {
                         *versions1 = simplified;
                     }
-                    sole_candidates.record_request(package1, package2, versions2);
                     if let Some(simplified) = simplify_range(
                         versions2,
                         package2,
@@ -2418,8 +2431,10 @@ mod tests {
         let thread = std::thread::Builder::new()
             .stack_size(256 * 1024)
             .spawn(|| {
-                let (tree, _) =
-                    NoSolutionError::collapse_local_version_segments(deep_derivation_tree());
+                let (tree, _, _) = NoSolutionError::collapse_local_version_segments(
+                    deep_derivation_tree(),
+                    &RequiresPython::greater_than_equal_version(&Version::new([3_u64, 12])),
+                );
                 drop_derivation_tree(tree);
             })?;
 

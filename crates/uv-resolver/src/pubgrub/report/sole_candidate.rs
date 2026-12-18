@@ -1,12 +1,11 @@
 use std::ops::Bound;
-use std::sync::Arc;
 
 use itertools::Itertools;
 use pubgrub::{DerivationTree, External, Term};
 use rustc_hash::FxHashMap;
 
-use uv_configuration::IndexStrategy;
-use uv_distribution_types::IndexLocations;
+use uv_configuration::PrereleaseMode;
+use uv_distribution_types::{IndexLocations, RequiresPython};
 use uv_normalize::PackageName;
 use uv_pep440::{Version, VersionSpecifiers};
 use uv_pypi_types::ParsedUrl;
@@ -16,49 +15,63 @@ use crate::error::ErrorExternal;
 use crate::fork_indexes::ForkIndexes;
 use crate::fork_urls::ForkUrls;
 use crate::pubgrub::{PubGrubPackage, PubGrubPackageInner, Range};
-use crate::resolver::{UnavailableReason, UnavailableVersion};
+use crate::resolver::{KnownVersions, UnavailableReason, UnavailableVersion};
 use crate::{Flexibility, Options};
 
 /// The source and requirement behind a sole-version rejection.
 #[derive(Debug)]
 pub(crate) struct SoleCandidateContext<'a> {
-    known_versions: &'a FxHashMap<PackageName, Arc<[Version]>>,
+    known_versions: &'a KnownVersions,
     fork_urls: &'a ForkUrls,
     fork_indexes: &'a ForkIndexes,
-    build_isolation: bool,
-    first_of_multiple_indexes: bool,
-    requests: FxHashMap<(PubGrubPackage, PubGrubPackage), Option<Range<Version>>>,
+    options: &'a Options,
+    multiple_indexes: bool,
+    requests: &'a OriginalRequests,
 }
 
 impl<'a> SoleCandidateContext<'a> {
     pub(crate) fn new(
-        known_versions: &'a FxHashMap<PackageName, Arc<[Version]>>,
+        known_versions: &'a KnownVersions,
         fork_urls: &'a ForkUrls,
         fork_indexes: &'a ForkIndexes,
-        options: &Options,
+        requests: &'a OriginalRequests,
+        options: &'a Options,
         locations: &IndexLocations,
     ) -> Self {
         Self {
             known_versions,
             fork_urls,
             fork_indexes,
-            build_isolation: options.flexibility == Flexibility::Fixed,
-            first_of_multiple_indexes: options.index_strategy == IndexStrategy::FirstIndex
-                && locations.indexes().nth(1).is_some(),
-            requests: FxHashMap::default(),
+            options,
+            multiple_indexes: locations.indexes().nth(1).is_some(),
+            requests,
         }
     }
+}
 
-    /// A bound can disappear when no listed version would violate it.
-    /// Only abbreviate unpinned, contiguous requests that agree across the dependent's releases.
-    pub(crate) fn record_request(
+/// Capture effective requirements before simplification drops local-version or index bounds.
+/// Identify dependencies by the same marker conditions, extras and groups as the
+/// formatted proof. If several distinct ranges apply, decline to quote one.
+#[derive(Debug, Default)]
+pub(crate) struct OriginalRequests(
+    FxHashMap<(PubGrubPackage, PubGrubPackage), Option<Range<Version>>>,
+);
+
+impl OriginalRequests {
+    pub(crate) fn record(
         &mut self,
-        parent: &PubGrubPackage,
-        dependency: &PubGrubPackage,
+        mut parent: PubGrubPackage,
+        mut package: PubGrubPackage,
         required: &Range<Version>,
+        requires_python: &RequiresPython,
     ) {
-        self.requests
-            .entry((parent.clone(), dependency.clone()))
+        if !matches!(&*package, PubGrubPackageInner::Package { .. }) {
+            return;
+        }
+        parent.simplify_markers(requires_python);
+        package.simplify_markers(requires_python);
+        self.0
+            .entry((parent, package))
             .and_modify(|saved| {
                 if saved.as_ref() != Some(required) {
                     *saved = None;
@@ -68,6 +81,10 @@ impl<'a> SoleCandidateContext<'a> {
                 (!required.is_singleton_constraint() && required.iter().exactly_one().is_ok())
                     .then(|| required.clone())
             });
+    }
+
+    fn get(&self, parent: &PubGrubPackage, package: &PubGrubPackage) -> Option<&Range<Version>> {
+        self.0.get(&(parent.clone(), package.clone()))?.as_ref()
     }
 }
 
@@ -96,23 +113,26 @@ impl PubGrubReportFormatter<'_> {
         if self.workspace_members.contains(name) || reason.is_exclude_newer() {
             return None;
         }
+        // In explicit mode the spelling determines whether pre-releases are eligible.
+        // For example, `>=1.dev0,<2.dev0` opts in, while the same range written as `==1.*` does not.
+        if context.options.prerelease.mode(name) == PrereleaseMode::Explicit {
+            return None;
+        }
         // The request printed in the explanation must retain its bounds from before
         // simplification, including after a round trip through PEP 440 syntax.
-        let requested = context
-            .requests
-            .get(&(parent.clone(), package.clone()))?
-            .as_ref()?;
+        let requested = context.requests.get(parent, package)?;
+        let projected = requested.without_local_version_sentinels();
         if !requested.contains(version)
             || reduced.iter().exactly_one().is_err()
             || (*requested != Range::full()
-                && Range::from(requested.to_string().parse::<VersionSpecifiers>().ok()?)
+                && Range::from(projected.to_string().parse::<VersionSpecifiers>().ok()?)
                     != *requested)
         {
             return None;
         }
 
         let (source, neighbors) = self.availability(context, name, version, requested, reduced)?;
-        let request = self.dependency_range(package, requested);
+        let request = self.dependency_range(package, &projected);
         let reason = self.format_version_reason(reason, false);
         let concludes_root_request = matches!(&**parent, PubGrubPackageInner::Root(None))
             && self.workspace_members.is_empty()
@@ -122,18 +142,20 @@ impl PubGrubReportFormatter<'_> {
                     && matches!(step.terms.get(parent), Some(Term::Positive(_)))
             });
         if concludes_root_request {
-            let subject = if context.build_isolation {
-                "The build requires"
+            // Both build isolation and venv seeding use fixed settings. Their
+            // enclosing errors identify which operation introduced the requirement.
+            let premise = if context.options.flexibility == Flexibility::Fixed {
+                format!("{request} is required")
             } else {
-                "You require"
+                format!("You require {request}")
             };
             let message = if *requested == Range::full() {
                 format!(
-                    "{subject} {request}, but only {package}=={version} is available{source}, and it {reason}.{neighbors}"
+                    "{premise}, but only {package}=={version} is available{source}, and it {reason}.{neighbors}"
                 )
             } else {
                 format!(
-                    "{subject} {request}, but the only available match{source}, {package}=={version}, {reason}.{neighbors}"
+                    "{premise}, but the only available match{source}, {package}=={version}, {reason}.{neighbors}"
                 )
             };
             return Some(CandidateExplanation {
@@ -155,7 +177,7 @@ impl PubGrubReportFormatter<'_> {
             parent.clone(),
             parent_versions.clone(),
             package.clone(),
-            requested.clone(),
+            projected,
         );
         Some(CandidateExplanation {
             message,
@@ -186,10 +208,9 @@ impl PubGrubReportFormatter<'_> {
 
         // An interval has one match if neither neighbor matches. The solver knows
         // about installed versions even if they're absent from the index.
-        let known = context.known_versions.get(name)?;
-        let position = known.binary_search(version).ok()?;
-        let lower = known[..position].last();
-        let upper = known.get(position + 1);
+        let (below, above) = context.known_versions.split_around(name, version)?;
+        let lower = below.last();
+        let upper = above.first();
 
         // Only name releases listed on this source.
         let listed = self.included_versions.get(name)?;
@@ -215,8 +236,8 @@ impl PubGrubReportFormatter<'_> {
         // Show where the other releases fall without implying they're installable.
         let source = if context.fork_indexes.get(name).is_some() {
             " on the specified index"
-        } else if context.first_of_multiple_indexes {
-            " under the current index policy"
+        } else if context.multiple_indexes {
+            " from the sources uv searched"
         } else {
             ""
         };
@@ -226,7 +247,10 @@ impl PubGrubReportFormatter<'_> {
                 "\nThe nearest versions uv found below and above that range are {lower} and {upper}."
             ),
             (Some(other), None) | (None, Some(other))
-                if known.len() == 2 && available.iter().eq(known.iter()) =>
+                if below.len() + above.len() == 1
+                    && available.len() == 2
+                    && available.contains(version)
+                    && available.contains(other) =>
             {
                 format!("\nThe only other version uv found, {other}, is outside that range.")
             }

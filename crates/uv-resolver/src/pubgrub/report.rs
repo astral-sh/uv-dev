@@ -40,7 +40,7 @@ use uv_configuration::EffectiveExcludeNewerSource;
 
 mod python_candidates;
 mod sole_candidate;
-pub(crate) use sole_candidate::SoleCandidateContext;
+pub(crate) use sole_candidate::{OriginalRequests, SoleCandidateContext};
 
 type ReportDerived = Derived<PubGrubPackage, Range<Version>, UnavailableReason>;
 
@@ -3103,11 +3103,14 @@ mod tests {
     use uv_distribution_types::{
         IndexName, IndexStatusCodeStrategy, ProxyIndex, ProxyIndexUpstream, RequiresPython,
     };
-    use uv_pep508::{MarkerEnvironment, MarkerEnvironmentBuilder};
+    use uv_pep508::{MarkerEnvironment, MarkerEnvironmentBuilder, Pep508Url};
+    use uv_pypi_types::VerbatimParsedUrl;
     use uv_redacted::SafeUrl;
     use uv_redacted::policy::Stripped;
 
     use super::*;
+    use crate::error::NoSolutionError;
+    use crate::resolver::KnownVersions;
 
     fn derived(
         cause1: DerivationTree<PubGrubPackage, Range<Version>, UnavailableReason>,
@@ -3454,6 +3457,83 @@ mod tests {
             )),
             "all versions of parent depend on example~=1.4.5"
         );
+    }
+
+    /// The only release of `child` at its wheel URL is 1rc1, which has invalid metadata.
+    fn assert_full_sole_candidate_report(requested: &Range<Version>, shared_id: Option<usize>) {
+        let name = PackageName::from_str("child").expect("valid name");
+        let wheel = "https://example.org/child-1rc1-py3-none-any.whl";
+        let url = VerbatimParsedUrl::parse_url(wheel, None).expect("valid wheel URL");
+        let mut urls = ForkUrls::default();
+        urls.insert(&name, &url, &ResolverEnvironment::universal(Vec::new()))
+            .expect("single source for child");
+
+        let child = PubGrubPackage::base(name);
+        let release = Range::singleton("1rc1".parse().expect("valid version"));
+        let gap = External::NoVersions(child.clone(), requested.difference(&release));
+        let rejection = External::Custom(
+            child.clone(),
+            release,
+            UnavailableReason::Version(UnavailableVersion::InvalidMetadata),
+        );
+        let rejected = DerivationTree::Derived(Derived {
+            terms: Map::from_iter([(child.clone(), Term::Positive(requested.clone()))]),
+            cause1: DerivationTree::External(gap).into(),
+            cause2: DerivationTree::External(rejection).into(),
+            shared_id,
+        });
+
+        let required_by = |parent: &str| {
+            let dependency = External::FromDependencyOf(
+                PubGrubPackage::base(parent.parse().expect("valid name")),
+                Range::full(),
+                child.clone(),
+                requested.clone(),
+            );
+            derived(rejected.clone(), DerivationTree::External(dependency), None)
+        };
+        let tree = if shared_id.is_some() {
+            derived(required_by("a"), required_by("b"), None)
+        } else {
+            required_by("a")
+        };
+
+        let fixture = FormatterFixture::new();
+        let (tree, _, requests) = NoSolutionError::collapse_local_version_segments(
+            tree,
+            fixture.python_requirement.target(),
+        );
+        let known = KnownVersions::default();
+        let indexes = ForkIndexes::default();
+        let options = Options::default();
+        let context = SoleCandidateContext::new(
+            &known,
+            &urls,
+            &indexes,
+            &requests,
+            &options,
+            &IndexLocations::default(),
+        );
+        let formatter = PubGrubReportFormatter {
+            sole_candidates: Some(&context),
+            ..fixture.formatter()
+        };
+        assert_eq!(
+            report(&tree, &formatter),
+            DefaultStringReporter::report_with_formatter(&tree, &formatter)
+        );
+    }
+
+    #[test]
+    fn sole_candidate_must_match_the_printed_request() {
+        // The open interval contains 1rc1. The PEP 440 specifier `<1` excludes it.
+        let requested = Range::strictly_lower_than(Version::new([1_u64]));
+        assert_full_sole_candidate_report(&requested, None);
+    }
+
+    #[test]
+    fn shared_sole_candidate_keeps_its_numbered_reference() {
+        assert_full_sole_candidate_report(&Range::full(), Some(1));
     }
 
     #[test]
