@@ -208,10 +208,7 @@ impl<'env> LockOperation<'env> {
                 let lock_filename = target.lock_filename();
                 let Some((existing, existing_contents)) = target.read_with_contents(false).await?
                 else {
-                    return Err(LockError::MissingLockfile(
-                        lock_source.into(),
-                        lock_filename,
-                    ));
+                    return Err(target.missing_lockfile(lock_source.into()));
                 };
 
                 if self.preview.is_enabled(PreviewFeature::LockfileFormatCheck)

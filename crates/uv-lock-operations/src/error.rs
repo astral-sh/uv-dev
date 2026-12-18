@@ -39,6 +39,16 @@ pub enum MissingLockfileSource {
     Locked(LockedSource),
 }
 
+impl MissingLockfileSource {
+    fn unset_hint(self) -> &'static str {
+        match self {
+            Self::Frozen(FrozenSource::Env) => "unset `UV_FROZEN` and ",
+            Self::Locked(LockedSource::Env) => "unset `UV_LOCKED` and ",
+            _ => "",
+        }
+    }
+}
+
 impl std::fmt::Display for MissingLockfileSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -134,9 +144,7 @@ pub enum LockError {
     )]
     LockFormat(PathBuf, usize, LockedSource),
 
-    #[error(
-        "Unable to find lockfile at `{1}`, but {0} was provided. To create a lockfile, run `uv lock` or `uv sync` without the flag."
-    )]
+    #[error("Unable to find lockfile at `{1}`, but {0} was provided")]
     MissingLockfile(MissingLockfileSource, PathBuf),
 
     #[error("Unable to find lockfile for Python script, but {0} was provided")]
@@ -317,6 +325,17 @@ impl Hinted for LockError {
             Self::Resolve(error) => error.hints(),
             Self::Lock(error) => error.hints(),
             Self::PythonSelection(error) => error.hints(),
+            Self::MissingLockfile(source, _) => {
+                let suffix = match source {
+                    MissingLockfileSource::Frozen(FrozenSource::Env)
+                    | MissingLockfileSource::Locked(LockedSource::Env) => "",
+                    _ => " without the flag",
+                };
+                Hints::from(format!(
+                    "To create a lockfile, {}run `uv lock` or `uv sync`{suffix}",
+                    source.unset_hint()
+                ))
+            }
             Self::MissingScriptLockfile(_, Some(path)) => {
                 let Some(path) = uv_shell::suggestion::uv_command_path(path) else {
                     return Hints::none();
@@ -328,7 +347,6 @@ impl Hinted for LockError {
                 )
             }
             Self::MissingScriptLockfile(_, None)
-            | Self::MissingLockfile(..)
             | Self::UnsupportedLockVersion(..)
             | Self::UnparsableLockVersion(..)
             | Self::LockSerialization(_)

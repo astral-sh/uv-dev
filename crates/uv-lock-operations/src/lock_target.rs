@@ -361,13 +361,21 @@ impl<'lock> LockTarget<'lock> {
             .map(|(lock, _contents)| lock))
     }
 
+    pub(crate) fn missing_lockfile(self, source: MissingLockfileSource) -> LockError {
+        match self {
+            Self::Workspace(_) => LockError::MissingLockfile(source, self.lock_filename()),
+            Self::Script(script) => {
+                LockError::MissingScriptLockfile(source, Some(script.path.clone()))
+            }
+        }
+    }
+
     /// Read an existing lockfile and validate that it contains the discovered workspace members.
     pub async fn read_frozen(self, source: MissingLockfileSource) -> Result<Lock, LockError> {
-        let lock_filename = self.lock_filename();
         let existing = self
             .read()
             .await?
-            .ok_or(LockError::MissingLockfile(source, lock_filename))?;
+            .ok_or_else(|| self.missing_lockfile(source))?;
 
         // Check if the discovered workspace members match the locked workspace members.
         if let Self::Workspace(workspace) = self {
