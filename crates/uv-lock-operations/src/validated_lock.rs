@@ -127,10 +127,8 @@ impl ValidatedLock {
             return Ok(Self::Unusable(lock, LockMismatchReason::Upgrade));
         }
 
-        // NOTE: It's important that this appears before any possible path that
-        // returns `Self::Preferable`. In particular, if our fork markers are
-        // bunk, then we shouldn't return a result that indicates we should try
-        // to re-use the existing fork markers.
+        // `Self::Preferable` reuses fork markers, so run both coverage checks before returning
+        // it. If either fails, we can still prefer the locked versions.
         if let Err((fork_markers_union, environments_union)) = lock.check_marker_coverage() {
             warn_user!(
                 "Resolving despite existing lockfile due to fork markers not covering the supported environments: `{}` vs `{}`",
@@ -147,8 +145,8 @@ impl ValidatedLock {
             ));
         }
 
-        // NOTE: Similarly as above, this should also appear before any
-        // possible code path that can return `Self::Preferable`.
+        // The forks can cover the old environments but exclude every Python version the project
+        // now supports. In that case, resolve with new forks.
         if let Err((fork_markers_union, requires_python_marker)) =
             lock.requires_python_coverage(requires_python)
         {
