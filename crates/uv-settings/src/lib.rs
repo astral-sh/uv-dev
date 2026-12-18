@@ -170,6 +170,19 @@ impl ParsedOptions {
 pub struct FilesystemOptions(Options);
 
 impl FilesystemOptions {
+    /// Project settings take precedence over user settings, then system settings.
+    /// Without a project scope, only user and system files participate.
+    pub fn discover(project_root: Option<&Path>) -> Result<Option<Self>, Error> {
+        let Some(root) = project_root else {
+            return Ok(Self::user()?.combine(Self::system()?));
+        };
+        let project = Self::find(root)?;
+        // Report system file errors before user file errors during project discovery.
+        let system = Self::system()?;
+        let user = Self::user()?;
+        Ok(project.combine(user).combine(system))
+    }
+
     /// Convert the [`FilesystemOptions`] into [`Options`].
     pub fn into_options(self) -> Options {
         self.0
@@ -228,7 +241,7 @@ impl Deref for FilesystemOptions {
 
 impl FilesystemOptions {
     /// Load the user [`FilesystemOptions`].
-    pub fn user() -> Result<Option<Self>, Error> {
+    fn user() -> Result<Option<Self>, Error> {
         let Some(dir) = user_config_dir() else {
             return Ok(None);
         };
@@ -256,7 +269,7 @@ impl FilesystemOptions {
         }
     }
 
-    pub fn system() -> Result<Option<Self>, Error> {
+    fn system() -> Result<Option<Self>, Error> {
         if parse_boolish_environment_variable(EnvVars::UV_NO_SYSTEM_CONFIG)? == Some(true) {
             return Ok(None);
         }
@@ -274,7 +287,7 @@ impl FilesystemOptions {
     ///
     /// The search starts at the given path and goes up the directory tree until a `uv.toml` file or
     /// `pyproject.toml` file is found.
-    pub fn find(path: &Path) -> Result<Option<Self>, Error> {
+    fn find(path: &Path) -> Result<Option<Self>, Error> {
         for ancestor in path.ancestors() {
             match Self::from_directory(ancestor) {
                 Ok(Some(options)) => {
