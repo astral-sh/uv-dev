@@ -563,7 +563,9 @@ async fn login_native_auth() -> Result<()> {
         .env(EnvVars::UV_PREVIEW_FEATURES, "native-auth"), @r"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: No username provided; did you mean to provide `--username` or `--token`?
+    error: No username provided
+
+    hint: Provide `--username` or use `--token` for token authentication
     ");
 
     // Without a password
@@ -574,7 +576,9 @@ async fn login_native_auth() -> Result<()> {
         .env(EnvVars::UV_PREVIEW_FEATURES, "native-auth"), @r"
     exit_code: 2 (failure)
     ----- stderr -----
-    error: No password provided; did you mean to provide `--password` or `--token`?
+    error: No password provided
+
+    hint: Provide `--password` or use `--token` for token authentication
     ");
 
     // Successful
