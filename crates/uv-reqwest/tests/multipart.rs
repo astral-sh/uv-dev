@@ -127,15 +127,15 @@ fn blocking_file_part() {
     let _ = env_logger::try_init();
 
     let form = uv_reqwest::blocking::multipart::Form::new()
-        .file("foo", "Cargo.lock")
+        .file("foo", "LICENSE-MIT")
         .unwrap();
 
-    let fcontents = std::fs::read_to_string("Cargo.lock").unwrap();
+    let fcontents = std::fs::read_to_string("LICENSE-MIT").unwrap();
 
     let expected_body = format!(
         "\
          --{0}\r\n\
-         Content-Disposition: form-data; name=\"foo\"; filename=\"Cargo.lock\"\r\n\
+         Content-Disposition: form-data; name=\"foo\"; filename=\"LICENSE-MIT\"\r\n\
          Content-Type: application/octet-stream\r\n\r\n\
          {1}\r\n\
          --{0}--\r\n\
@@ -184,16 +184,16 @@ async fn async_impl_file_part() {
     let _ = env_logger::try_init();
 
     let form = uv_reqwest::multipart::Form::new()
-        .file("foo", "Cargo.lock")
+        .file("foo", "LICENSE-MIT")
         .await
         .unwrap();
 
-    let fcontents = std::fs::read_to_string("Cargo.lock").unwrap();
+    let fcontents = std::fs::read_to_string("LICENSE-MIT").unwrap();
 
     let expected_body = format!(
         "\
          --{0}\r\n\
-         Content-Disposition: form-data; name=\"foo\"; filename=\"Cargo.lock\"\r\n\
+         Content-Disposition: form-data; name=\"foo\"; filename=\"LICENSE-MIT\"\r\n\
          Content-Type: application/octet-stream\r\n\r\n\
          {1}\r\n\
          --{0}--\r\n\

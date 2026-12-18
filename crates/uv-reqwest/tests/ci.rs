@@ -1,3 +1,5 @@
+// This fixture propagates a panic from the server thread back to the test task.
+#![cfg(panic = "unwind")]
 #![cfg(not(target_arch = "wasm32"))]
 #![cfg(any(not(feature = "rustls-no-provider"), feature = "rustls"))]
 mod support;
