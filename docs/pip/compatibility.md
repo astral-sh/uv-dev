@@ -312,6 +312,30 @@ reuse any binary distributions that are already present in the local cache.
 Additionally, and in contrast to pip, uv's resolver will still read metadata from pre-built binary
 distributions when `--no-binary` is provided.
 
+## Order of `--no-binary` and `--only-binary`
+
+On the command line and in requirements files, put `:all:` before any package-specific exceptions
+for compatibility with both pip and uv. For example, the following options require a source
+distribution for `foo` and wheels for all other packages.
+
+```requirements title="requirements.txt"
+--only-binary :all:
+--no-binary foo
+```
+
+uv honors `--no-binary foo` in either order. pip clears earlier exceptions when it reads `:all:`,
+so reversing the lines makes pip require a wheel for `foo` too. Likewise, put `--no-binary :all:`
+before `--only-binary foo` to require a wheel only for `foo`.
+
+`uv pip compile --emit-build-options` writes `:all:` first so pip honors the exceptions.
+
+If both options name the same package or both specify `:all:`, pip uses the last option. uv applies
+both restrictions, which can leave it with no distribution to install.
+
+On the command line, both tools accept `:none:` to clear earlier values of the same option. In a
+requirements file, `--no-binary :none:` clears an earlier `--no-binary foo` in pip, but has no
+effect in uv. The same applies to `--only-binary :none:`.
+
 ## `manylinux_compatible` enforcement
 
 [PEP 600](https://peps.python.org/pep-0600/#package-installers) describes a mechanism through which
