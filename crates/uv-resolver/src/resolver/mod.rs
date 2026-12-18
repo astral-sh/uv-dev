@@ -2716,7 +2716,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         current_environment: MarkerEnvironment,
         visited: &FxHashSet<PackageName>,
     ) -> ResolveError {
-        let bound = self.conflicting_bound(&err, &fork_urls, &fork_indexes);
+        let bound = self.conflicting_bound(&err, known_versions, &fork_urls, &fork_indexes);
         err = NoSolutionError::collapse_local_version_segments(NoSolutionError::collapse_proxies(
             err,
         ));

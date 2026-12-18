@@ -423,10 +423,17 @@ fn narrow_to_known(set: &Range<Version>, versions: &[Version]) -> Range<Version>
     }
 }
 
+/// A conflict between two requested packages, with optional candidate details for verbose output.
+#[derive(Debug)]
+pub(crate) struct ConflictingBound {
+    pub(crate) summary: String,
+    pub(crate) candidates: Option<String>,
+}
+
 /// A wrapper around [`pubgrub::error::NoSolutionError`] that displays a resolution failure report.
 pub struct NoSolutionError {
     error: StackSafeErrorTree,
-    conflicting_bound: Option<String>,
+    conflicting_bound: Option<ConflictingBound>,
     index: InMemoryIndex,
     /// The versions that were available for each package after `exclude-newer` filtering.
     ///
@@ -462,7 +469,7 @@ impl NoSolutionError {
     /// Create a new [`NoSolutionError`] from a [`pubgrub::NoSolutionError`].
     pub(crate) fn new(
         error: pubgrub::NoSolutionError<UvDependencyProvider>,
-        conflicting_bound: Option<String>,
+        conflicting_bound: Option<ConflictingBound>,
         index: InMemoryIndex,
         included_versions: FxHashMap<PackageName, BTreeSet<Version>>,
         available_versions: FxHashMap<PackageName, BTreeSet<Version>>,
@@ -832,9 +839,13 @@ impl NoSolutionError {
         }
 
         let detail = || report_derivation_tree(&tree, &formatter);
-        let report = if let Some(summary) = &self.conflicting_bound {
-            debug!("Full resolver explanation\n{}", detail());
-            summary.clone()
+        let report = if let Some(bound) = &self.conflicting_bound {
+            if let Some(candidates) = &bound.candidates {
+                debug!("Candidates considered\n{candidates}");
+            } else {
+                debug!("Full resolver explanation\n{}", detail());
+            }
+            bound.summary.clone()
         } else {
             detail()
         };
