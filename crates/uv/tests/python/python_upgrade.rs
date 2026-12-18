@@ -8,7 +8,7 @@ use assert_fs::prelude::PathChild;
 use insta::assert_snapshot;
 use uv_python_managed::platform_key_from_env;
 use uv_static::EnvVars;
-use uv_test::{LATEST_PYTHON_3_12, TestContext, uv_snapshot};
+use uv_test::{LATEST_PYTHON_3_12, TestContext, assert_path_missing, uv_snapshot};
 
 #[test]
 fn python_upgrade() {
@@ -546,6 +546,49 @@ fn python_upgrade_force_install() -> Result<()> {
     Installed Python 3.12.[LATEST] in [TIME]
      + cpython-3.12.[LATEST]-[PLATFORM] (python3.12)
     ");
+
+    Ok(())
+}
+
+/// A symlink in the managed installation path must not prevent uv from replacing
+/// a bin link that points directly to an older patch release.
+#[test]
+fn python_upgrade_symlink_install_dir() -> Result<()> {
+    let context = uv_test::test_context_with_versions!(&[])
+        .with_filtered_python_keys()
+        .with_filtered_exe_suffix()
+        .with_managed_python_dirs()
+        .with_filtered_latest_python_versions();
+
+    let real = context.temp_dir.child("real");
+    fs_err::create_dir(real.path())?;
+    uv_fs::create_symlink(real.path(), context.temp_dir.join("managed"))?;
+
+    uv_snapshot!(context.filters(), context.python_install().arg("3.10.17"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Installed Python 3.10.17 in [TIME]
+     + cpython-3.10.17-[PLATFORM] (python3.10)
+    ");
+
+    uv_snapshot!(context.filters(), context.python_upgrade().arg("3.10"), @"
+    exit_code: 0 (success)
+    ----- stderr -----
+    Installed Python 3.10.[LATEST] in [TIME]
+     + cpython-3.10.[LATEST]-[PLATFORM] (python3.10)
+    ");
+
+    let python = context
+        .bin_dir
+        .child(format!("python3.10{}", std::env::consts::EXE_SUFFIX));
+    uv_snapshot!(context.filters(), Command::new(python.path()).arg("--version"), @"
+    exit_code: 0 (success)
+    ----- stdout -----
+    Python 3.10.[LATEST]
+    ");
+
+    context.python_uninstall().arg("3.10").assert().success();
+    assert_path_missing(&python);
 
     Ok(())
 }

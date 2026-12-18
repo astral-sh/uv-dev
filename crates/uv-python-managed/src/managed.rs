@@ -27,7 +27,7 @@ use uv_platform::{LibcDetectionError, Platform};
 use uv_pypi_types::Digest;
 use uv_state::{StateBucket, StateStore};
 use uv_static::EnvVars;
-use uv_trampoline_builder::{Launcher, LauncherKind, WindowMode, windows_python_launcher};
+use uv_trampoline_builder::{WindowMode, windows_python_launcher};
 
 use crate::downloads::{Error as DownloadError, ManagedPythonDownload};
 use crate::macos_dylib;
@@ -630,28 +630,6 @@ impl ManagedPythonInstallation {
             fs::tokio::write(&build_file, build.as_ref()).await?;
         }
         Ok(())
-    }
-
-    /// Returns `true` if the path is a link to this installation's binary, e.g., as created by
-    /// [`create_link_to_executable`].
-    pub fn is_bin_link(&self, path: &Path) -> bool {
-        if cfg!(unix) {
-            same_file::is_same_file(path, self.executable(false)).unwrap_or_default()
-        } else if cfg!(windows) {
-            let Some(launcher) = Launcher::try_from_path(path).unwrap_or_default() else {
-                return false;
-            };
-            if !matches!(launcher.kind, LauncherKind::Python) {
-                return false;
-            }
-            // We canonicalize the target path of the launcher in case it includes a minor version
-            // junction directory. If canonicalization fails, we check against the launcher path
-            // directly.
-            dunce::canonicalize(&launcher.python_path).unwrap_or(launcher.python_path)
-                == self.executable(false)
-        } else {
-            unreachable!("Only Windows and Unix are supported")
-        }
     }
 
     /// Returns `true` if self is a suitable upgrade of other.
