@@ -11,7 +11,7 @@ use uv_resolver_types::PackageNodeKind;
 use crate::error::ErrorTree;
 use crate::fork_urls::ForkUrls;
 use crate::pubgrub::report::PubGrubReportFormatter;
-use crate::pubgrub::{PubGrubPackage, PubGrubPackageInner, PubGrubPython};
+use crate::pubgrub::{PubGrubPackage, PubGrubPackageInner, PubGrubPython, Range};
 use crate::python_requirement::PythonRequirementSource;
 use crate::resolver::{UnavailableReason, UnavailableVersion};
 
@@ -76,10 +76,14 @@ impl PubGrubReportFormatter<'_> {
             return None;
         }
         let request = self.dependency_range(package, requested);
-        let count = minimums.len();
+        let relation = if *requested == Range::full() {
+            "of"
+        } else {
+            "matching"
+        };
         Some(format!(
-            "For {request}, uv considered {count} candidates. None support Python {installed}.\n\
-             {package}=={version} has the lowest requirement (Python {minimum} or later)."
+            "No available version {relation} {request} supports Python {installed}.\n\
+             {package}=={version} has the lowest Python requirement (>={minimum})."
         ))
     }
 }

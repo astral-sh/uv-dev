@@ -16937,8 +16937,8 @@ fn requires_python_many_rejected_wheels() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: For demo>=2, uv considered 3 candidates. None support Python 3.12.[X].
-             demo==3 has the lowest requirement (Python 3.13 or later).
+      cause: No available version matching demo>=2 supports Python 3.12.[X].
+             demo==3 has the lowest Python requirement (>=3.13).
     ");
     Ok(())
 }
