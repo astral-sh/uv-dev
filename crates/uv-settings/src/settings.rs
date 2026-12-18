@@ -267,7 +267,7 @@ impl Options {
 }
 
 /// The CA stores selected by configuration files.
-#[derive(Debug, Clone, Default, OptionsMetadata)]
+#[derive(Debug, Clone, Copy, Default, OptionsMetadata)]
 #[cfg_attr(
     feature = "schemars",
     derive(schemars::JsonSchema),
@@ -344,10 +344,18 @@ impl TlsOptions {
         })
     }
 
-    /// Resolve the CA stores selected in the highest-priority configuration file.
-    pub fn resolve(&self) -> Option<TlsCaStores> {
-        self.tls_ca_store
-            .or_else(|| self.system_certs.map(TlsCaStores::from_system_certs))
+    /// An explicit CLI or environment selection replaces the file selection of CA stores.
+    pub fn resolve(self, invocation: Option<TlsCaStores>) -> Option<TlsCaStores> {
+        let selected = GlobalOptions::merge_tls(
+            Self {
+                tls_ca_store: invocation,
+                system_certs: None,
+            },
+            self,
+        );
+        selected
+            .tls_ca_store
+            .or_else(|| selected.system_certs.map(TlsCaStores::from_system_certs))
     }
 }
 

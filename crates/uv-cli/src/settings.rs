@@ -422,11 +422,9 @@ fn resolve_tls_ca_stores(
     environment: &EnvironmentOptions,
     preview: Preview,
 ) -> anyhow::Result<TlsCaStores> {
-    let configured = workspace.and_then(|workspace| workspace.globals.tls.resolve());
-
     // Global flags can appear on either side of a subcommand. Clap only checks
     // conflicts between arguments at the same level.
-    if let Some(stores) = &args.tls_ca_store {
+    let invocation = if let Some(stores) = &args.tls_ca_store {
         for (enabled, name) in [
             (args.system_certs, "system-certs"),
             (args.no_system_certs, "no-system-certs"),
@@ -435,15 +433,17 @@ fn resolve_tls_ca_stores(
                 check_conflicts(Flag::from_cli("tls-ca-store"), Flag::from_cli(name))?;
             }
         }
-        return Ok(TlsCaStore::resolve(stores));
-    }
+        Some(TlsCaStore::resolve(stores))
+    } else if let Some(system) = flag(args.system_certs, args.no_system_certs, "system-certs")? {
+        Some(TlsCaStores::from_system_certs(system))
+    } else {
+        // An explicit CLI selection masks an invalid `UV_TLS_CA_STORE`.
+        environment.tls_ca_stores()?
+    };
 
-    if let Some(system) = flag(args.system_certs, args.no_system_certs, "system-certs")? {
-        return Ok(TlsCaStores::from_system_certs(system));
-    }
-    Ok(environment
-        .tls_ca_stores()?
-        .or(configured)
+    let configured = workspace.map_or_default(|workspace| workspace.globals.tls);
+    Ok(configured
+        .resolve(invocation)
         .unwrap_or_else(|| TlsCaStores::platform_default(preview)))
 }
 
