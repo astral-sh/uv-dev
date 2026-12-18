@@ -1857,7 +1857,7 @@ pub async fn sync_environment(
     .await?;
 
     // Notify the user of any resolution diagnostics.
-    uv_resolve_operations::diagnose_resolution(resolution.diagnostics(), printer)?;
+    uv_resolve_operations::diagnose_resolution(resolution.diagnostics());
 
     Ok(venv)
 }
@@ -2147,7 +2147,7 @@ pub async fn update_environment(
     .await?;
 
     // Notify the user of any resolution diagnostics.
-    uv_resolve_operations::diagnose_resolution(resolution.diagnostics(), printer)?;
+    uv_resolve_operations::diagnose_resolution(resolution.diagnostics());
 
     Ok(EnvironmentUpdate {
         environment: venv,

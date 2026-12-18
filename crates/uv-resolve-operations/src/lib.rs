@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use owo_colors::OwoColorize;
 use uv_client::{BaseClientBuilder, RegistryClient};
 use uv_command_support::Printer;
 use uv_configuration::{
@@ -33,6 +32,7 @@ use uv_resolver::{
     Preferences, PythonRequirement, Resolver, ResolverEnvironment, ResolverOutput, UpgradePackages,
 };
 use uv_types::{BuildContext, HashStrategy};
+use uv_warnings::warn_user;
 
 use crate::loggers::ResolveLogger;
 use crate::reporters::ResolverReporter;
@@ -354,16 +354,8 @@ pub async fn resolve(
 }
 
 /// Report any diagnostics on resolved distributions.
-pub fn diagnose_resolution(
-    diagnostics: &[ResolutionDiagnostic],
-    printer: Printer,
-) -> Result<(), Error> {
+pub fn diagnose_resolution(diagnostics: &[ResolutionDiagnostic]) {
     for diagnostic in diagnostics {
-        uv_warnings::write_warning(
-            printer.stderr(),
-            format_args!("{}", diagnostic.message().bold()),
-            &diagnostic.hints(),
-        )?;
+        warn_user!("{}", diagnostic.message().bold(); hint: diagnostic.hints());
     }
-    Ok(())
 }

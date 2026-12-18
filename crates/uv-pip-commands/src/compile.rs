@@ -798,7 +798,7 @@ pub async fn pip_compile(
     writer.commit().await?;
 
     // Notify the user of any resolution diagnostics.
-    uv_resolve_operations::diagnose_resolution(resolution.diagnostics(), printer)?;
+    uv_resolve_operations::diagnose_resolution(resolution.diagnostics());
 
     Ok(ExitStatus::Success)
 }

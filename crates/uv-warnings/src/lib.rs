@@ -31,19 +31,6 @@ pub fn disable() {
     ENABLED.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Write a formatted warning and its hints to a command's output stream.
-pub fn write_warning(
-    stream: impl fmt::Write,
-    message: fmt::Arguments<'_>,
-    hints: &Hints<'_>,
-) -> fmt::Result {
-    write_warning_chain_with_options(
-        &Warning::from(message),
-        hints,
-        ErrorOptions::default().with_stream(stream),
-    )
-}
-
 /// Format a warning chain to standard error.
 pub fn write_warning_chain(err: &dyn Error, hints: &Hints<'_>) -> fmt::Result {
     write_warning_chain_with_options(err, hints, ErrorOptions::default())
