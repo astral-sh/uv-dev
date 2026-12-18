@@ -248,7 +248,7 @@ impl PubGrubReportFormatter<'_> {
             };
 
         // The encoded and reduced intervals overlap. If neither neighbor matches
-        // either interval, no other known version (including installed ones) can match.
+        // either interval, no other listed version can match.
         let name = package.name_no_root()?;
         let (below, above) = context.known_versions.split_around(name, version)?;
         let lower = below.last();
