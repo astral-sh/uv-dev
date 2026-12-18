@@ -328,14 +328,13 @@ trait InstallableExt<'lock>: Installable<'lock> {
         {
             // Add the workspace package to the graph.
             let package_index = self.lock().by_id[&dist.id];
-            let index = petgraph.add_node(
-                if root_kind == InstallableRootKind::Production && groups.prod() {
-                    self.package_to_node(dist, tags, build_options, install_options, marker_env)
-                        .await?
-                } else {
-                    excluded_node(dist)
-                },
-            );
+            let node = if root_kind == InstallableRootKind::Production && groups.prod() {
+                self.package_to_node(dist, tags, build_options, install_options, marker_env)
+                    .await?
+            } else {
+                excluded_node(dist)
+            };
+            let index = petgraph.add_node(node);
             inverse[package_index.0] = Some(index);
 
             // Add an edge from the root.
@@ -394,41 +393,32 @@ trait InstallableExt<'lock>: Installable<'lock> {
                     continue;
                 }
 
-                let dep_dist = self.lock().package(dep.index);
-
-                // Add the package to the graph.
+                // Re-enable workspace members excluded as roots (e.g., by `--only-dev`)
+                // when a dependency group requires them.
                 let dep_index = match inverse[dep.index.0] {
-                    None => {
-                        let index = petgraph.add_node(
-                            self.package_to_node(
-                                dep_dist,
+                    Some(index)
+                        if groups.prod() && !matches!(&petgraph[index], Node::Excluded { .. }) =>
+                    {
+                        index
+                    }
+                    existing => {
+                        let node = self
+                            .package_to_node(
+                                self.lock().package(dep.index),
                                 tags,
                                 build_options,
                                 install_options,
                                 marker_env,
                             )
-                            .await?,
-                        );
-                        inverse[dep.index.0] = Some(index);
-                        index
-                    }
-                    Some(index) => {
-                        // Critically, if the package is already in the graph, then it's a workspace
-                        // member. If it was omitted due to, e.g., `--only-dev`, but is itself
-                        // referenced as a development dependency, then we need to re-enable it.
-                        let node = &mut petgraph[index];
-                        if !groups.prod() || matches!(node, Node::Excluded { .. }) {
-                            *node = self
-                                .package_to_node(
-                                    dep_dist,
-                                    tags,
-                                    build_options,
-                                    install_options,
-                                    marker_env,
-                                )
-                                .await?;
+                            .await?;
+                        if let Some(index) = existing {
+                            petgraph[index] = node;
+                            index
+                        } else {
+                            let index = petgraph.add_node(node);
+                            inverse[dep.index.0] = Some(index);
+                            index
                         }
-                        index
                     }
                 };
 
@@ -493,24 +483,18 @@ trait InstallableExt<'lock>: Installable<'lock> {
 
                 // Add the package to the graph.
                 let package_index = self.lock().by_id[&dist.id];
-                let index = match inverse[package_index.0] {
-                    None => {
-                        let index = petgraph.add_node(if groups.prod() {
-                            self.package_to_node(
-                                dist,
-                                tags,
-                                build_options,
-                                install_options,
-                                marker_env,
-                            )
+                let index = if let Some(index) = inverse[package_index.0] {
+                    index
+                } else {
+                    let node = if groups.prod() {
+                        self.package_to_node(dist, tags, build_options, install_options, marker_env)
                             .await?
-                        } else {
-                            excluded_node(dist)
-                        });
-                        inverse[package_index.0] = Some(index);
-                        index
-                    }
-                    Some(index) => index,
+                    } else {
+                        excluded_node(dist)
+                    };
+                    let index = petgraph.add_node(node);
+                    inverse[package_index.0] = Some(index);
+                    index
                 };
 
                 // Add the edge.
@@ -567,40 +551,23 @@ trait InstallableExt<'lock>: Installable<'lock> {
                         name: root_name.clone(),
                     })?;
 
-                // Add the package to the graph.
+                // With `--only-dev`, re-enable production dependencies required by
+                // a workspace root dependency group.
                 let package_index = self.lock().by_id[&dist.id];
                 let index = match inverse[package_index.0] {
-                    None => {
-                        let index = petgraph.add_node(
-                            self.package_to_node(
-                                dist,
-                                tags,
-                                build_options,
-                                install_options,
-                                marker_env,
-                            )
-                            .await?,
-                        );
-                        inverse[package_index.0] = Some(index);
-                        index
-                    }
-                    Some(index) => {
-                        // Critically, if the package is already in the graph, then it's a workspace
-                        // member. If it was omitted due to, e.g., `--only-dev`, but is itself
-                        // referenced as a development dependency, then we need to re-enable it.
-                        let node = &mut petgraph[index];
-                        if !groups.prod() {
-                            *node = self
-                                .package_to_node(
-                                    dist,
-                                    tags,
-                                    build_options,
-                                    install_options,
-                                    marker_env,
-                                )
-                                .await?;
+                    Some(index) if groups.prod() => index,
+                    existing => {
+                        let node = self
+                            .package_to_node(dist, tags, build_options, install_options, marker_env)
+                            .await?;
+                        if let Some(index) = existing {
+                            petgraph[index] = node;
+                            index
+                        } else {
+                            let index = petgraph.add_node(node);
+                            inverse[package_index.0] = Some(index);
+                            index
                         }
-                        index
                     }
                 };
 
