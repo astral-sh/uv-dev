@@ -162,7 +162,8 @@ where
 #[derive(Debug)]
 enum Value<V> {
     Waiting(Arc<Notify>),
-    /// The mutex is a workaround to papaya always returning borrowed instead of owned values.
+    /// `papaya` returns a shared reference even on removal, so guard an `Option<V>` with a
+    /// mutex to let `remove` take ownership of the result.
     Filled(Mutex<Option<V>>),
 }
 
