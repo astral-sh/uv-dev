@@ -2335,43 +2335,37 @@ impl std::fmt::Display for PubGrubHint {
                     (true, false) => ("--only-binary", "--no-binary"),
                     (false, false) => ("--no-build-package", "--no-binary-package"),
                 };
-                match restriction {
-                    BuildRestriction::Both if *global => write!(
-                        f,
-                        "Both source builds and pre-built wheels are disabled for `{}`. Remove either `{no_build}` or `{no_binary}` to allow one of them",
-                        package.cyan(),
-                    ),
-                    BuildRestriction::Both => write!(
-                        f,
-                        "Both source builds and pre-built wheels are disabled for `{}`. Remove this package from either `{no_build}` or `{no_binary}`",
-                        package.cyan(),
-                    ),
-                    BuildRestriction::Source if *global => {
-                        let settings = if *pip {
-                            "`--only-binary :all:`, `--no-build`, or `UV_NO_BUILD`"
-                        } else {
-                            "`--no-build`, `UV_NO_BUILD`, or `no-build` in your configuration"
-                        };
-                        write!(
-                            f,
-                            "Wheels are required for `{}`. To allow source builds, check {settings}",
-                            package.cyan()
-                        )
+                let scope = if *global {
+                    "all packages"
+                } else {
+                    "this package"
+                };
+                let example = |flag: &str| {
+                    if *global {
+                        flag.to_string()
+                    } else {
+                        format!("{flag} {package}")
                     }
+                };
+                match restriction {
                     BuildRestriction::Source => write!(
                         f,
-                        "Wheels are required for `{}`. To allow source builds for this package, remove it from `{no_build}` or `UV_NO_BUILD_PACKAGE`",
+                        "Wheels are required for `{}` because building from source is disabled for {scope} (e.g., by `{}`)",
                         package.cyan(),
-                    ),
-                    BuildRestriction::Wheel if *global => write!(
-                        f,
-                        "A source distribution is required for `{}`. To allow pre-built wheels, check `{no_binary}` or `UV_NO_BINARY`",
-                        package.cyan(),
+                        example(no_build),
                     ),
                     BuildRestriction::Wheel => write!(
                         f,
-                        "A source distribution is required for `{}`. To allow pre-built wheels for this package, remove it from `{no_binary}` or `UV_NO_BINARY_PACKAGE`",
+                        "A source distribution is required for `{}` because using pre-built wheels is disabled for {scope} (e.g., by `{}`)",
                         package.cyan(),
+                        example(no_binary),
+                    ),
+                    BuildRestriction::Both => write!(
+                        f,
+                        "Both source builds and pre-built wheels are disabled for `{}` (e.g., by `{}` and `{}`)",
+                        package.cyan(),
+                        example(no_build),
+                        example(no_binary),
                     ),
                 }
             }

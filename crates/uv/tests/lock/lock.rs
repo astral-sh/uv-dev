@@ -40369,7 +40369,7 @@ fn lock_no_binary_package_overrides_no_build() -> Result<()> {
       cause: Because a==1.0.0 has no source distribution and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
              And because your project depends on a, we can conclude that your project's requirements are unsatisfiable.
 
-    hint: A source distribution is required for `a`. To allow pre-built wheels for this package, remove it from `--no-binary-package` or `UV_NO_BINARY_PACKAGE`
+    hint: A source distribution is required for `a` because using pre-built wheels is disabled for this package (e.g., by `--no-binary-package a`)
     ");
 
     Ok(())
@@ -40417,7 +40417,7 @@ fn lock_no_build_first_party_build_dependency() -> Result<()> {
       cause: No solution found when resolving: `basic-package==0.1.0`
       cause: Because basic-package==0.1.0 has no usable wheels and you require basic-package==0.1.0, we can conclude that your requirements are unsatisfiable.
 
-    hint: Wheels are required for `basic-package`. To allow source builds, check `--no-build`, `UV_NO_BUILD`, or `no-build` in your configuration
+    hint: Wheels are required for `basic-package` because building from source is disabled for all packages (e.g., by `--no-build`)
     ");
 
     Ok(())

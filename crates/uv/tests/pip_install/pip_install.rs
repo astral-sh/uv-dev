@@ -4365,7 +4365,7 @@ fn install_no_binary_env() {
       cause: Because a==1.0.0 has no source distribution and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
              And because you require a, we can conclude that your requirements are unsatisfiable.
 
-    hint: A source distribution is required for `a`. To allow pre-built wheels, check `--no-binary :all:` or `UV_NO_BINARY`
+    hint: A source distribution is required for `a` because using pre-built wheels is disabled for all packages (e.g., by `--no-binary :all:`)
     ");
 
     context.assert_not_installed("a");
@@ -4381,7 +4381,7 @@ fn install_no_binary_env() {
       cause: Because a==1.0.0 has no source distribution and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
              And because you require a, we can conclude that your requirements are unsatisfiable.
 
-    hint: A source distribution is required for `a`. To allow pre-built wheels for this package, remove it from `--no-binary` or `UV_NO_BINARY_PACKAGE`
+    hint: A source distribution is required for `a` because using pre-built wheels is disabled for this package (e.g., by `--no-binary a`)
     ");
 
     context.assert_not_installed("a");
@@ -4404,7 +4404,7 @@ fn install_no_build_env() {
       cause: Because a==1.0.0 has no usable wheels and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
              And because you require a, we can conclude that your requirements are unsatisfiable.
 
-    hint: Wheels are required for `a`. To allow source builds, check `--only-binary :all:`, `--no-build`, or `UV_NO_BUILD`
+    hint: Wheels are required for `a` because building from source is disabled for all packages (e.g., by `--only-binary :all:`)
     ");
 
     context.assert_not_installed("a");
@@ -4420,7 +4420,7 @@ fn install_no_build_env() {
       cause: Because a==1.0.0 has no usable wheels and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
              And because you require a, we can conclude that your requirements are unsatisfiable.
 
-    hint: Wheels are required for `a`. To allow source builds for this package, remove it from `--only-binary` or `UV_NO_BUILD_PACKAGE`
+    hint: Wheels are required for `a` because building from source is disabled for this package (e.g., by `--only-binary a`)
     ");
 
     context.assert_not_installed("a");
@@ -4509,7 +4509,7 @@ fn install_only_binary_all_and_no_binary_all() {
     error: No solution found when resolving dependencies
       cause: Because all versions of anyio have no usable wheels and you require anyio, we can conclude that your requirements are unsatisfiable.
 
-    hint: Both source builds and pre-built wheels are disabled for `anyio`. Remove either `--only-binary :all:` or `--no-binary :all:` to allow one of them
+    hint: Both source builds and pre-built wheels are disabled for `anyio` (e.g., by `--only-binary :all:` and `--no-binary :all:`)
     "
     );
 
@@ -4671,7 +4671,7 @@ fn only_binary_requirements_txt() {
     error: No solution found when resolving dependencies
       cause: Because django-allauth==0.51.0 has no usable wheels and you require django-allauth==0.51.0, we can conclude that your requirements are unsatisfiable.
 
-    hint: Wheels are required for `django-allauth`. To allow source builds for this package, remove it from `--only-binary` or `UV_NO_BUILD_PACKAGE`
+    hint: Wheels are required for `django-allauth` because building from source is disabled for this package (e.g., by `--only-binary django-allauth`)
     "
     );
 }

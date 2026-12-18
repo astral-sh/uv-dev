@@ -15639,7 +15639,7 @@ fn no_binary_only_binary() -> Result<()> {
       cause: Because source-distribution==0.0.1 has no usable wheels and only source-distribution>=0.0.1 is available, we can conclude that source-distribution<=0.0.1 cannot be used.
              And because you require source-distribution<=0.0.1, we can conclude that your requirements are unsatisfiable.
 
-    hint: Wheels are required for `source-distribution`. To allow source builds, check `--only-binary :all:`, `--no-build`, or `UV_NO_BUILD`
+    hint: Wheels are required for `source-distribution` because building from source is disabled for all packages (e.g., by `--only-binary :all:`)
     "
     );
 
