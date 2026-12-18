@@ -28,8 +28,8 @@ use crate::fork_indexes::ForkIndexes;
 use crate::fork_urls::ForkUrls;
 use crate::prerelease::PrereleaseSelection;
 use crate::pubgrub::{
-    PubGrubHint, PubGrubPackage, PubGrubPackageInner, PubGrubReportFormatter, Range,
-    report_derivation_tree,
+    ConflictingPins, PubGrubHint, PubGrubPackage, PubGrubPackageInner, PubGrubReportFormatter,
+    Range, report_derivation_tree,
 };
 use crate::python_requirement::PythonRequirement;
 use crate::resolution::ConflictingDistributionError;
@@ -186,7 +186,7 @@ impl<T> From<tokio::sync::mpsc::error::SendError<T>> for ResolveError {
 }
 
 pub type ErrorTree = DerivationTree<PubGrubPackage, Range<Version>, UnavailableReason>;
-type ErrorExternal = External<PubGrubPackage, Range<Version>, UnavailableReason>;
+pub(crate) type ErrorExternal = External<PubGrubPackage, Range<Version>, UnavailableReason>;
 type ErrorDerived = Derived<PubGrubPackage, Range<Version>, UnavailableReason>;
 type ErrorTerms = Map<PubGrubPackage, Term<Range<Version>>>;
 
@@ -426,6 +426,7 @@ fn narrow_to_known(set: &Range<Version>, versions: &[Version]) -> Range<Version>
 /// A wrapper around [`pubgrub::error::NoSolutionError`] that displays a resolution failure report.
 pub struct NoSolutionError {
     error: StackSafeErrorTree,
+    conflicting_pins: Option<Box<ConflictingPins>>,
     index: InMemoryIndex,
     /// The versions that were available for each package after `exclude-newer` filtering.
     ///
@@ -461,6 +462,7 @@ impl NoSolutionError {
     /// Create a new [`NoSolutionError`] from a [`pubgrub::NoSolutionError`].
     pub(crate) fn new(
         error: pubgrub::NoSolutionError<UvDependencyProvider>,
+        conflicting_pins: Option<ConflictingPins>,
         index: InMemoryIndex,
         included_versions: FxHashMap<PackageName, BTreeSet<Version>>,
         available_versions: FxHashMap<PackageName, BTreeSet<Version>>,
@@ -481,6 +483,7 @@ impl NoSolutionError {
     ) -> Self {
         Self {
             error: StackSafeErrorTree::new(error),
+            conflicting_pins: conflicting_pins.map(Box::new),
             index,
             included_versions,
             available_versions,
@@ -773,6 +776,7 @@ impl NoSolutionError {
     /// Compute the reduced derivation tree, formatted report string, and hints.
     fn compute_report_and_hints(&self) -> (String, IndexSet<PubGrubHint>) {
         let formatter = PubGrubReportFormatter {
+            conflicting_pins: self.conflicting_pins.as_deref(),
             included_versions: &self.included_versions,
             available_versions: &self.available_versions,
             python_requirement: &self.python_requirement,
@@ -859,6 +863,7 @@ impl std::fmt::Debug for NoSolutionError {
         // Include every field except `index` (no Debug) and `cached` (derived).
         let Self {
             error,
+            conflicting_pins,
             index: _,
             included_versions,
             available_versions,
@@ -880,6 +885,7 @@ impl std::fmt::Debug for NoSolutionError {
         } = self;
         f.debug_struct("NoSolutionError")
             .field("error", error)
+            .field("conflicting_pins", conflicting_pins)
             .field("included_versions", included_versions)
             .field("available_versions", available_versions)
             .field("available_indexes", available_indexes)

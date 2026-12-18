@@ -1740,8 +1740,7 @@ werkzeug==3.0.1
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because flask>=3.0.2 depends on click>=8.1.3 and you require click==7.0.0, we can conclude that your requirements and flask>=3.0.2 are incompatible.
-             And because you require flask==3.0.2, we can conclude that your requirements are unsatisfiable.
+      cause: You requested flask==3.0.2 and click==7.0.0, but flask==3.0.2 requires click>=8.1.3. These versions can't be used together.
     "
     );
 
@@ -1766,8 +1765,7 @@ fn conflicting_pins_declared_specifiers() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because all versions of a depend on b~=2.0 and you require a==1.0.0, we can conclude that you require b~=2.0.
-             And because you require b==1.0, we can conclude that your requirements are unsatisfiable.
+      cause: You requested a==1 and b==1.0, but a==1 requires b~=2.0. These versions can't be used together.
     ");
 
     Ok(())
