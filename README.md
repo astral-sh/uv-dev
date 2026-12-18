@@ -37,6 +37,12 @@ The reporter also supplied parallel Poetry and PDM reports and described a nab p
 
 Source: reporter comment at https://github.com/astral-sh/uv/issues/23239#issuecomment-6861195226.
 
+## Lockfile coverage and validation
+
+The reporter also asks how to tell which environments a universal lockfile can install into and what validation backs that coverage. They cite nab as a design example, describing it as listing each valid environment combination and validating the lockfile against that list. [December 18 reporter comment](https://github.com/astral-sh/uv/issues/23239#issuecomment-7843951003)
+
+The uv documentation distinguishes the environments considered by the resolver (`environments`) from the environments for which it must find wheels when a dependency has no source distribution (`required-environments`). PEP 780 would let uv express the free-threaded requirement. The broader question is how uv should report which environments a given lockfile covers and what checks were performed for them. [uv resolution documentation](https://docs.astral.sh/uv/concepts/resolution/#required-environments)
+
 ## Prior triage draft response (historical)
 
 The following text is retained from the original triage and predates the maintainer's PEP 780 direction above. Its marker limitation describes the inspected implementation; it should not be read as a claim that no proposed specification defines an ABI marker. No new public response was drafted for this update.
