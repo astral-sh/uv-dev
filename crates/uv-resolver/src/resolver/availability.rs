@@ -14,7 +14,7 @@ use uv_platform_tags::{AbiTag, Tags};
 use uv_pypi_types::MetadataError;
 use uv_resolver_types::VariantsJsonMetadataError;
 
-use crate::prioritized_distribution::IncompatibleDist;
+use crate::prioritized_distribution::{IncompatibleDist, IncompatibleSource, IncompatibleWheel};
 use crate::pubgrub::Range;
 use crate::resolver::{MetadataUnavailable, VersionFork};
 
@@ -120,6 +120,16 @@ pub enum UnavailableVersion {
 }
 
 impl UnavailableVersion {
+    pub(crate) fn is_exclude_newer(&self) -> bool {
+        matches!(
+            self,
+            Self::IncompatibleDist(
+                IncompatibleDist::Wheel(IncompatibleWheel::ExcludeNewer(_))
+                    | IncompatibleDist::Source(IncompatibleSource::ExcludeNewer(_))
+            )
+        )
+    }
+
     fn message(&self) -> Cow<'static, str> {
         match self {
             Self::UnsatisfiableDependency(requirement) => Cow::Owned(requirement.to_string()),

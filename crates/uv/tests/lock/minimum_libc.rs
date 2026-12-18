@@ -822,7 +822,7 @@ fn minimum_libc_direct_url() -> Result<()> {
     ----- stderr -----
     warning: Setting `minimum-libc-version` is experimental and may change without warning. Pass `--preview-features minimum-libc-version` to disable this warning.
     error: No solution found when resolving dependencies
-      cause: Only demo==2.0.0 is available, but it has no `platform_machine == 'x86_64' and sys_platform == 'linux'`-compatible wheels.
+      cause: Only demo==2.0.0 is available at the specified URL, but it has no `platform_machine == 'x86_64' and sys_platform == 'linux'`-compatible wheels.
              And because your project depends on demo, we can conclude that your project's requirements are unsatisfiable.
     ");
     assert!(!context.temp_dir.child("uv.lock").exists());
@@ -865,7 +865,7 @@ fn minimum_libc_direct_url() -> Result<()> {
     ----- stderr -----
     warning: Setting `minimum-libc-version` is experimental and may change without warning. Pass `--preview-features minimum-libc-version` to disable this warning.
     error: No solution found when resolving dependencies
-      cause: Only demo==2.0.0 is available, but it has no `platform_machine == 'x86_64' and sys_platform == 'linux'`-compatible wheels.
+      cause: Only demo==2.0.0 is available at the specified URL, but it has no `platform_machine == 'x86_64' and sys_platform == 'linux'`-compatible wheels.
              And because your project depends on demo, we can conclude that your project's requirements are unsatisfiable.
     ");
     Ok(())

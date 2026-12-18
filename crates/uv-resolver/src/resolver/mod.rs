@@ -464,7 +464,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                     err,
                                     state.fork_urls,
                                     state.fork_indexes,
-                                    &state.known_versions.0,
+                                    state.known_versions.0,
                                     state.env,
                                     self.current_environment.clone(),
                                     &visited,
@@ -2710,7 +2710,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         mut err: pubgrub::NoSolutionError<UvDependencyProvider>,
         fork_urls: ForkUrls,
         fork_indexes: ForkIndexes,
-        known_versions: &FxHashMap<PackageName, Arc<[Version]>>,
+        known_versions: FxHashMap<PackageName, Arc<[Version]>>,
         env: ResolverEnvironment,
         current_environment: MarkerEnvironment,
         visited: &FxHashSet<PackageName>,
@@ -2718,7 +2718,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         err = NoSolutionError::collapse_local_version_segments(NoSolutionError::collapse_proxies(
             err,
         ));
-        err = NoSolutionError::narrow_widened_sets(err, known_versions);
+        err = NoSolutionError::narrow_widened_sets(err, &known_versions);
 
         let mut unavailable_packages = FxHashMap::default();
         for package in derivation_tree_packages(&err) {
@@ -2848,6 +2848,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             self.index.clone(),
             included_versions,
             available_versions,
+            known_versions,
             available_indexes,
             self.selector.clone(),
             self.python_requirement.clone(),
