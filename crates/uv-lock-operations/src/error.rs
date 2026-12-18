@@ -13,7 +13,7 @@ use uv_distribution::{LoweringError, MetadataError};
 use uv_distribution_types::{
     ExtraBuildRequiresError, IndexCredentialsError, IndexUrlError, RequiresPython,
 };
-use uv_errors::{Hinted, Hints};
+use uv_errors::{Hint, Hinted, Hints};
 use uv_lock::{
     Lock, LockError as LockDataError, LockParseError, LockPreviewError, LockSatisfactionError,
 };
@@ -139,6 +139,9 @@ pub enum LockError {
     )]
     MissingLockfile(MissingLockfileSource, PathBuf),
 
+    #[error("Unable to find lockfile for Python script, but {0} was provided")]
+    MissingScriptLockfile(MissingLockfileSource, Option<PathBuf>),
+
     #[error(
         "The lockfile at `uv.lock` needs to be updated, but {1} was provided: Missing workspace member `{0}`."
     )]
@@ -262,6 +265,7 @@ impl From<LockError> for UvError {
             | LockError::Preview(_)
             | LockError::LockFormat(..)
             | LockError::MissingLockfile(..)
+            | LockError::MissingScriptLockfile(..)
             | LockError::LockWorkspaceMismatch(..)) => Self::user(error),
             LockError::Resolve(error) => Self::from(*error),
             error @ (LockError::UnsupportedLockVersion(..)
@@ -313,7 +317,18 @@ impl Hinted for LockError {
             Self::Resolve(error) => error.hints(),
             Self::Lock(error) => error.hints(),
             Self::PythonSelection(error) => error.hints(),
-            Self::MissingLockfile(..)
+            Self::MissingScriptLockfile(_, Some(path)) => {
+                let Some(path) = uv_shell::suggestion::uv_command_path(path) else {
+                    return Hints::none();
+                };
+                let command = format!("uv lock --script {path}");
+                Hints::from(
+                    Hint::new(format!("To create a lockfile, run `{}`", command.green()))
+                        .with_wrapping(!path.contains('`')),
+                )
+            }
+            Self::MissingScriptLockfile(_, None)
+            | Self::MissingLockfile(..)
             | Self::UnsupportedLockVersion(..)
             | Self::UnparsableLockVersion(..)
             | Self::LockSerialization(_)
