@@ -8,7 +8,7 @@ use itertools::Itertools;
 use owo_colors::OwoColorize;
 use pubgrub::{DerivationTree, Derived, External, Map, Ranges, Term};
 use rustc_hash::{FxHashMap, FxHashSet};
-use tracing::trace;
+use tracing::{debug, trace};
 
 use uv_distribution_types::{
     DerivationChain, DistErrorKind, IndexCapabilities, IndexLocations, IndexUrl, RequestedDist,
@@ -828,7 +828,19 @@ impl NoSolutionError {
             display_tree(&tree, "Resolver derivation tree after reduction");
         }
 
-        let report = report_derivation_tree(&tree, &formatter);
+        // Compare the original request with the listing before reduction simplifies
+        // ranges to the versions known to exist. Hints still use the reduced tree.
+        let report = if let Some(summary) =
+            formatter.explain_python_candidates(&self.error, &self.fork_urls)
+        {
+            debug!(
+                "Full resolver explanation\n{}",
+                report_derivation_tree(&tree, &formatter)
+            );
+            summary
+        } else {
+            report_derivation_tree(&tree, &formatter)
+        };
 
         let inherited_exclude_newer_ranges = FxHashMap::default();
         let mut hints = IndexSet::default();
