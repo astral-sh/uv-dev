@@ -13,7 +13,7 @@ use uv_cache::Cache;
 use uv_client::{BaseClientBuilder, RegistryClientBuilder};
 use uv_configuration::{
     BuildIsolation, BuildOptions, Concurrency, Constraints, ExcludeDependency, ExtrasSpecification,
-    HashCheckingMode, IndexStrategy, NoBinary, NoBuild, NoSources, Override, PipCompileFormat,
+    HashCheckingMode, IndexStrategy, NoSources, Override, PackageSelector, PipCompileFormat,
     Reinstall, Upgrade,
 };
 use uv_configuration::{KeyringProviderType, TargetTriple};
@@ -479,7 +479,10 @@ pub async fn pip_compile(
     }
 
     // Combine the `--no-binary` and `--no-build` flags from the requirements files.
-    let build_options = build_options.combine(no_binary, no_build);
+    let build_options = build_options.combine(BuildOptions {
+        no_binary,
+        no_build,
+    });
 
     // Resolve the flat indexes from `--find-links`.
     let flat_index = FlatIndex::load(&client, &cache, &index_locations).await?;
@@ -683,21 +686,21 @@ pub async fn pip_compile(
             if include_build_options {
                 // pip clears earlier exceptions when it reads `:all:`, so emit global
                 // restrictions before any package names.
-                if let NoBinary::All = build_options.no_binary() {
+                if let PackageSelector::All = &build_options.no_binary {
                     writeln!(writer, "--no-binary :all:")?;
                     wrote_preamble = true;
                 }
-                if let NoBuild::All = build_options.no_build() {
+                if let PackageSelector::All = &build_options.no_build {
                     writeln!(writer, "--only-binary :all:")?;
                     wrote_preamble = true;
                 }
-                if let NoBinary::Packages(packages) = build_options.no_binary() {
+                if let PackageSelector::Packages(packages) = &build_options.no_binary {
                     for package in packages {
                         writeln!(writer, "--no-binary {package}")?;
                         wrote_preamble = true;
                     }
                 }
-                if let NoBuild::Packages(packages) = build_options.no_build() {
+                if let PackageSelector::Packages(packages) = &build_options.no_build {
                     for package in packages {
                         writeln!(writer, "--only-binary {package}")?;
                         wrote_preamble = true;

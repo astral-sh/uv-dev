@@ -48,7 +48,7 @@ use unscanny::{Pattern, Scanner};
 use uv_client::{BaseClient, ClientBuildError};
 use uv_client::{BaseClientBuilder, Connectivity};
 use uv_configuration::{
-    NoBinary, NoBuild, PackageNameSpecifier, RequirementsInput, RequirementsInputError,
+    PackageNameSpecifier, PackageSelector, RequirementsInput, RequirementsInputError,
 };
 use uv_distribution_types::{
     Requirement, UnresolvedRequirement, UnresolvedRequirementSpecification,
@@ -98,9 +98,9 @@ enum RequirementsTxtStatement {
     /// `--require-hashes`
     RequireHashes,
     /// `--no-binary`
-    NoBinary(NoBinary),
+    NoBinary(PackageSelector),
     /// `--only-binary`
-    OnlyBinary(NoBuild),
+    OnlyBinary(PackageSelector),
     /// An unsupported option (e.g., `--trusted-host`).
     UnsupportedOption(UnsupportedOption),
 }
@@ -163,9 +163,9 @@ pub struct RequirementsTxt {
     /// Whether all requirements must be hashed, specified with `--require-hashes`.
     pub require_hashes: bool,
     /// Whether to disallow wheels, specified with `--no-binary`.
-    pub no_binary: NoBinary,
+    pub no_binary: PackageSelector,
     /// Whether to allow only wheels, specified with `--only-binary`.
-    pub only_binary: NoBuild,
+    pub only_binary: PackageSelector,
 }
 
 impl RequirementsTxt {
@@ -876,7 +876,7 @@ fn parse_entry(
                 end: s.cursor(),
             }
         })?;
-        RequirementsTxtStatement::NoBinary(NoBinary::from_pip_arg(specifier))
+        RequirementsTxtStatement::NoBinary(specifier.into())
     } else if s.eat_if("--only-binary") {
         let given = parse_value("--only-binary", content, s, |c: char| !is_terminal(c))?;
         let given = unquote(given)
@@ -892,7 +892,7 @@ fn parse_entry(
                 end: s.cursor(),
             }
         })?;
-        RequirementsTxtStatement::OnlyBinary(NoBuild::from_pip_arg(specifier))
+        RequirementsTxtStatement::OnlyBinary(specifier.into())
     } else if s.at(char::is_ascii_alphanumeric) || s.at(|char| matches!(char, '.' | '/' | '$')) {
         let source = match requirements_txt {
             RequirementsInput::Local(path) => Some(path.as_path()),

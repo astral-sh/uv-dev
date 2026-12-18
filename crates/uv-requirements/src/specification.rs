@@ -37,7 +37,7 @@ use tracing::instrument;
 use uv_cache_key::CanonicalUrl;
 use uv_client::BaseClientBuilder;
 use uv_configuration::{
-    DependencyGroups, ExcludeDependency, NoBinary, NoBuild, Override, PackageOverride,
+    DependencyGroups, ExcludeDependency, Override, PackageOverride, PackageSelector,
     RequirementsInput,
 };
 use uv_distribution_types::{Index, Requirement};
@@ -89,9 +89,9 @@ pub struct RequirementsSpecification {
     /// The `--find-links` locations to use for fetching packages.
     pub find_links: Vec<IndexUrl>,
     /// The `--no-binary` flags to enforce when selecting distributions.
-    pub no_binary: NoBinary,
+    pub no_binary: PackageSelector,
     /// The `--no-build` flags to enforce when selecting distributions.
-    pub no_build: NoBuild,
+    pub no_build: PackageSelector,
 }
 
 impl RequirementsSpecification {
@@ -176,7 +176,7 @@ impl RequirementsSpecification {
                     .into_iter()
                     .flat_map(|urls| urls.iter().map(|index| Index::from(index.clone()).url))
                     .collect(),
-                no_binary: NoBinary::from_args(
+                no_binary: PackageSelector::from_args(
                     tool_uv.top_level.no_binary,
                     tool_uv
                         .top_level
@@ -184,7 +184,7 @@ impl RequirementsSpecification {
                         .clone()
                         .unwrap_or_default(),
                 ),
-                no_build: NoBuild::from_args(
+                no_build: PackageSelector::from_args(
                     tool_uv.top_level.no_build,
                     tool_uv
                         .top_level

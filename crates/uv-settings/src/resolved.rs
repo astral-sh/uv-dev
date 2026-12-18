@@ -1,6 +1,6 @@
 use uv_configuration::{
     BuildIsolation, BuildOptions, CompileBytecodeRequest, ExcludeNewer, ForkStrategy,
-    HashCheckingMode, IndexStrategy, KeyringProviderType, NoBinary, NoBuild, NoSources, Prerelease,
+    HashCheckingMode, IndexStrategy, KeyringProviderType, NoSources, PackageSelector, Prerelease,
     PrereleaseMode, PrereleasePackage, Reinstall, ResolutionMode, Upgrade,
 };
 use uv_distribution_types::{
@@ -214,16 +214,16 @@ impl TryFrom<ResolverInstallerOptions> for ResolverInstallerSettings {
         let index_locations = value.indexes.try_into()?;
         Ok(Self {
             resolver: ResolverSettings {
-                build_options: BuildOptions::new(
-                    NoBinary::from_args(
+                build_options: BuildOptions {
+                    no_binary: PackageSelector::from_args(
                         value.no_binary,
                         value.no_binary_package.map_or_default(|list| list.packages),
                     ),
-                    NoBuild::from_args(
+                    no_build: PackageSelector::from_args(
                         value.no_build,
                         value.no_build_package.map_or_default(|list| list.packages),
                     ),
-                ),
+                },
                 config_setting: value.config_settings.unwrap_or_default(),
                 config_settings_package: value.config_settings_package.unwrap_or_default(),
                 variants_target: value.variants_target,

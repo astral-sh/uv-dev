@@ -2292,14 +2292,14 @@ fn warn_on_requirements_txt_setting(spec: &RequirementsSpecification, settings: 
         }
     }
 
-    if !no_binary.is_none() && settings.build_options.no_binary() != no_binary {
+    if !no_binary.is_none() && &settings.build_options.no_binary != no_binary {
         warn_user_once!(
             "Ignoring `--no-binary` setting from requirements file";
             hint: requirements_setting_hint("no-binary"),
         );
     }
 
-    if !no_build.is_none() && settings.build_options.no_build() != no_build {
+    if !no_build.is_none() && &settings.build_options.no_build != no_build {
         warn_user_once!(
             "Ignoring `--only-binary` setting from requirements file";
             hint: requirements_setting_hint("no-build"),

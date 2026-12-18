@@ -1,5 +1,5 @@
 use uv_configuration::{
-    BuildIsolation, NoBinary, NoBuild, PackageNameSpecifier, Reinstall, Upgrade,
+    BuildIsolation, BuildOptions, PackageNameSpecifier, PackageSelector, Reinstall, Upgrade,
 };
 use uv_distribution_types::{Index, Requirement};
 use uv_macros::CombineOptions;
@@ -97,10 +97,7 @@ impl PipOptionLayer {
     ///
     /// Top-level build restrictions use booleans and package lists. Resolve
     /// them separately from pip's ordered specifiers and reset directives.
-    pub fn configured(
-        pip: PipOptions,
-        shared: ResolverInstallerSchema,
-    ) -> (Self, NoBinary, NoBuild) {
+    pub fn configured(pip: PipOptions, shared: ResolverInstallerSchema) -> (Self, BuildOptions) {
         let ResolverInstallerSchema {
             index,
             proxy_index,
@@ -173,18 +170,27 @@ impl PipOptionLayer {
             ..PipOptions::default()
         };
         let (layer, directives) = Self::split(pip.combine(shared));
-        let no_binary = NoBinary::from_pip_args(directives.no_binary.unwrap_or_default()).combine(
-            NoBinary::from_args(no_binary, no_binary_package.unwrap_or_default()),
-        );
-        let no_build = NoBuild::from_pip_args(
+        let no_binary =
+            PackageSelector::from_pip_args(directives.no_binary.unwrap_or_default(), false)
+                .combine(PackageSelector::from_args(
+                    no_binary,
+                    no_binary_package.unwrap_or_default(),
+                ));
+        let no_build = PackageSelector::from_pip_args(
             directives.only_binary.unwrap_or_default(),
             directives.no_build.unwrap_or_default(),
         )
-        .combine(NoBuild::from_args(
+        .combine(PackageSelector::from_args(
             no_build,
             no_build_package.unwrap_or_default(),
         ));
 
-        (layer, no_binary, no_build)
+        (
+            layer,
+            BuildOptions {
+                no_binary,
+                no_build,
+            },
+        )
     }
 }

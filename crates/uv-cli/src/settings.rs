@@ -22,8 +22,8 @@ use uv_configuration::{
     DependencyMode, DevMode, DryRun, EditableMode, EnvFile, ExcludeDependency, ExcludeNewer,
     ExcludeNewerPackage, ExportFormat, ExtrasSpecification, ForkStrategy, GitLfsSetting,
     HashCheckingMode, IndexStrategy, InitKind, InitProjectKind, InstallOptions,
-    KeyringProviderType, MetadataOutputVersion, Modifications, NoBinary, NoBuild, NoSources,
-    Override, PackageNameSpecifier, PackageOverride, PipCompileFormat, Prerelease,
+    KeyringProviderType, MetadataOutputVersion, Modifications, NoSources, Override,
+    PackageNameSpecifier, PackageOverride, PackageSelector, PipCompileFormat, Prerelease,
     ProjectBuildBackend, ProxyUrl, PythonUpgrade, PythonUpgradeSource, Reinstall, RequiredVersion,
     RequirementsInput, ResolutionMode, TargetTriple, ToolRunCommand, TrustedHost,
     TrustedPublishing, Upgrade, VersionControlSystem,
@@ -4358,35 +4358,35 @@ fn overrides_pip_build_defaults(specifiers: &[PackageNameSpecifier]) -> bool {
 fn resolve_pip_no_binary(
     no_binary: Option<Vec<PackageNameSpecifier>>,
     environment_packages: Option<Vec<PackageName>>,
-    configured: NoBinary,
-) -> Result<NoBinary> {
+    configured: PackageSelector,
+) -> Result<PackageSelector> {
     let Some(specifiers) = no_binary else {
         return Ok(configured);
     };
     // With `UV_NO_BINARY_PACKAGE=foo`, `--no-binary bar` keeps the wheel ban for `foo`,
     // but `--no-binary :none:,bar` clears it. Check for the reset before
-    // `NoBinary::from_pip_args` turns both arguments into the same list.
+    // `PackageSelector::from_pip_args` turns both arguments into the same list.
     let defaults = if overrides_pip_build_defaults(&specifiers) {
-        NoBinary::None
+        PackageSelector::None
     } else {
         match parse_boolish_environment_variable(EnvVars::UV_NO_BINARY)? {
-            Some(true) => NoBinary::All,
-            Some(false) => NoBinary::None,
-            None => NoBinary::from_args(None, environment_packages.unwrap_or_default())
+            Some(true) => PackageSelector::All,
+            Some(false) => PackageSelector::None,
+            None => PackageSelector::from_args(None, environment_packages.unwrap_or_default())
                 .combine(configured),
         }
     };
-    Ok(NoBinary::from_pip_args(specifiers).combine(defaults))
+    Ok(PackageSelector::from_pip_args(specifiers, false).combine(defaults))
 }
 
 fn resolve_pip_no_build(
     no_build: Option<bool>,
     only_binary: Option<Vec<PackageNameSpecifier>>,
     environment_packages: Option<Vec<PackageName>>,
-    configured: NoBuild,
-) -> Result<NoBuild> {
+    configured: PackageSelector,
+) -> Result<PackageSelector> {
     if let Some(no_build) = no_build {
-        return Ok(NoBuild::from_pip_args(
+        return Ok(PackageSelector::from_pip_args(
             only_binary.unwrap_or_default(),
             no_build,
         ));
@@ -4395,16 +4395,16 @@ fn resolve_pip_no_build(
         return Ok(configured);
     };
     let defaults = if overrides_pip_build_defaults(&specifiers) {
-        NoBuild::None
+        PackageSelector::None
     } else {
         match parse_boolish_environment_variable(EnvVars::UV_NO_BUILD)? {
-            Some(true) => NoBuild::All,
-            Some(false) => NoBuild::None,
-            None => NoBuild::from_args(None, environment_packages.unwrap_or_default())
+            Some(true) => PackageSelector::All,
+            Some(false) => PackageSelector::None,
+            None => PackageSelector::from_args(None, environment_packages.unwrap_or_default())
                 .combine(configured),
         }
     };
-    Ok(NoBuild::from_pip_args(specifiers, false).combine(defaults))
+    Ok(PackageSelector::from_pip_args(specifiers, false).combine(defaults))
 }
 
 /// Return the indexes from the effective filesystem configuration.
@@ -4573,8 +4573,7 @@ impl PipSettings {
 /// Configured pip settings after applying the pip namespace over shared keys.
 struct PipConfiguration {
     layer: PipOptionLayer,
-    no_binary: NoBinary,
-    no_build: NoBuild,
+    build_options: BuildOptions,
     install_mirrors: PythonInstallMirrors,
     // CLI index names are looked up in the shared namespace only.
     shared_indexes: Option<Vec<Index>>,
@@ -4591,12 +4590,10 @@ impl PipConfiguration {
             .map(FilesystemOptions::into_options)
             .unwrap_or_default();
         let shared_indexes = top_level.index.take();
-        let (layer, no_binary, no_build) =
-            PipOptionLayer::configured(pip.unwrap_or_default(), top_level);
+        let (layer, build_options) = PipOptionLayer::configured(pip.unwrap_or_default(), top_level);
         Self {
             layer,
-            no_binary,
-            no_build,
+            build_options,
             install_mirrors,
             shared_indexes,
         }
@@ -4622,8 +4619,7 @@ impl PipConfiguration {
     fn resolve(self, mut args: PipOptions, environment: EnvironmentOptions) -> Result<PipSettings> {
         let Self {
             mut layer,
-            no_binary,
-            no_build,
+            build_options,
             shared_indexes,
             install_mirrors: filesystem_install_mirrors,
         } = self;
@@ -4790,19 +4786,19 @@ impl PipConfiguration {
             strict: strict.unwrap_or_default(),
             upgrade: upgrade.unwrap_or_default(),
             reinstall: reinstall.unwrap_or_default(),
-            build_options: BuildOptions::new(
-                resolve_pip_no_binary(
+            build_options: BuildOptions {
+                no_binary: resolve_pip_no_binary(
                     directives.no_binary,
                     environment.no_binary_package,
-                    no_binary,
+                    build_options.no_binary,
                 )?,
-                resolve_pip_no_build(
+                no_build: resolve_pip_no_build(
                     directives.no_build,
                     directives.only_binary,
                     environment.no_build_package,
-                    no_build,
+                    build_options.no_build,
                 )?,
-            ),
+            },
             install_mirrors: environment
                 .install_mirrors
                 .combine(filesystem_install_mirrors),
