@@ -5,7 +5,6 @@ use std::ops::Bound::{self, Unbounded};
 use itertools::Itertools;
 use pubgrub::{DerivationTree, External, VersionSet};
 
-use uv_configuration::IndexStrategy;
 use uv_distribution_types::RequirementSource;
 use uv_pep440::{Version, VersionSpecifier, VersionSpecifiers};
 use uv_types::InstalledPackagesProvider;
@@ -16,7 +15,6 @@ use crate::error::ErrorTree;
 use crate::fork_indexes::ForkIndexes;
 use crate::fork_urls::ForkUrls;
 use crate::pubgrub::{PubGrubPackage, PubGrubPackageInner, Range};
-use crate::version_map::VersionMap;
 
 type Versions<'a> = &'a Range<Version>;
 type Request<'a> = (&'a PubGrubPackage, Versions<'a>);
@@ -159,47 +157,34 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         let parent_request = self.direct_request(history.parent, urls, indexes)?;
         let child_request = self.direct_request(history.child, urls, indexes)?;
         let summary = history.explain(&parent_request, &child_request)?;
-        if let Some(note) = self.first_index_note(history.parent.0) {
+        if let Some(note) = self.registry_note(history.parent.0) {
             Some(format!("{summary}\n{note}"))
         } else {
             Some(summary)
         }
     }
 
-    /// A compatible release may exist on an index that the search policy skipped.
-    fn first_index_note(&self, package: &PubGrubPackage) -> Option<String> {
-        if *self.selector.index_strategy() != IndexStrategy::FirstIndex {
-            return None;
-        }
-        let name = package.name_no_root()?;
-        // A Torch backend can set its own index strategy and search order.
-        if self
-            .options
-            .torch_backend
-            .as_ref()
-            .is_some_and(|backend| backend.applies_to(name))
-        {
-            return None;
-        }
-        let response = self.index.implicit().get(name)?;
+    /// With multiple indexes, identify the listing by name without inferring a
+    /// search policy. A backend can route a package to its own indexes.
+    fn registry_note(&self, package: &PubGrubPackage) -> Option<String> {
+        self.locations.fetch_indexes().nth(1)?;
+        let response = self.index.implicit().get(package.name_no_root()?)?;
         let VersionsResponse::Found(maps) = response.as_ref() else {
             return None;
         };
-        let found = maps
-            .iter()
-            .filter_map(VersionMap::index)
+        let [listing] = maps.as_slice() else {
+            return None;
+        };
+        let url = listing.index()?;
+        let index = self
+            .locations
+            .indexes()
+            .filter(|index| index.url() == url)
             .exactly_one()
             .ok()?;
-        let mut search = self.locations.fetch_indexes().enumerate();
-        let (position, index) = search.find(|(_, index)| index.url() == found)?;
-        search.next()?;
-
-        let label = index.name.as_ref().map_or_else(
-            || format!("index {} in the search order", position + 1),
-            |name| format!("the `{name}` index"),
-        );
+        let name = index.name.as_ref()?;
         Some(format!(
-            "The `first-index` strategy skipped later indexes for {package} after finding it on {label}."
+            "The {package} listing came from the `{name}` index."
         ))
     }
 

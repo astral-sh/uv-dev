@@ -108,7 +108,7 @@ fn compatible_release_on_a_later_index() -> Result<()> {
     ----- stderr -----
     error: No solution found when resolving dependencies
       cause: No eligible release matching fastapi>=0.100,<0.116 can use the requested starlette==0.35.0. It's above even the highest dependency range, starlette>=0.29.0,<0.33.0.
-             The `first-index` strategy skipped later indexes for fastapi after finding it on the `mirror` index.
+             The fastapi listing came from the `mirror` index.
     ");
 
     uv_snapshot!(context.filters(), compile.args(["--index-strategy", "unsafe-best-match"]), @"
