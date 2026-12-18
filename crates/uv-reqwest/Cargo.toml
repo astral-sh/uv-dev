@@ -161,7 +161,7 @@ quinn = { version = "0.11.1", default-features = false, features = ["runtime-tok
 futures-channel = { version = "0.3", default-features = false, features = ["std"], optional = true }
 
 [target.'cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))'.dev-dependencies]
-env_logger = { version = "0.10", default-features = false, features = ["auto-color", "humantime", "regex"] }
+env_logger = { version = "0.11.10", default-features = false, features = ["auto-color", "humantime", "regex"] }
 hyper = { version = "1.1.0", default-features = false, features = ["http1", "http2", "client", "server"] }
 hyper-util = { version = "0.1.12", default-features = false, features = ["http1", "http2", "client", "client-legacy", "server-auto", "server-graceful", "tokio"] }
 serde = { version = "1.0", default-features = false, features = ["derive", "std"] }
@@ -208,7 +208,7 @@ features = [
 
 [target.'cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none")))'.dev-dependencies]
 wasm-bindgen = { version = "0.2.89", default-features = false, features = ["serde-serialize", "std"] }
-wasm-bindgen-test = { version = "0.3", default-features = false, features = ["std"] }
+wasm-bindgen-test = { version = "0.3.73", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tower = { version = "0.5.2", default-features = false, features = ["limit"] }
