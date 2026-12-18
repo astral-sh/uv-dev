@@ -199,18 +199,16 @@ pub async fn sync_from_lock(
 
     // Fetch variant metadata with the same credentials and cache as the wheels.
     store_credentials_from_target(target, &client_builder)?;
-    let build_client = || {
-        RegistryClientBuilder::new(client_builder.clone(), cache.clone())
-            .index_locations(index_locations.clone())
-            .index_strategy(index_strategy)
-            .markers(venv.interpreter().markers())
-            .platform(venv.interpreter().platform())
-            .build()
-    };
+    let registry_client_builder = RegistryClientBuilder::new(client_builder.clone(), cache.clone())
+        .index_locations(index_locations.clone())
+        .index_strategy(index_strategy)
+        .markers(venv.interpreter().markers())
+        .platform(venv.interpreter().platform());
+
     // Only variant selection needs a client before we know whether there is anything to install.
     let variants = if target.lock().has_variant_metadata() {
         Some(VariantContext {
-            client: build_client()?,
+            client: registry_client_builder.clone().build()?,
             target: variants_target,
         })
     } else {
@@ -288,7 +286,7 @@ pub async fn sync_from_lock(
 
     let client = match variants {
         Some(variants) => variants.client,
-        None => build_client()?,
+        None => registry_client_builder.build()?,
     };
 
     // Determine whether to enable build isolation.
