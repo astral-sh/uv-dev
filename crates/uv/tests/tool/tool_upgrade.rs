@@ -1109,8 +1109,7 @@ fn tool_upgrade_build_package_lists() {
     Installed 2 executables: black, blackd
     ");
 
-    let receipt: toml::Value =
-        toml::from_str(&context.read("tools/black/uv-receipt.toml")).unwrap();
+    let receipt: toml::Value = context.read_toml("tools/black/uv-receipt.toml");
     assert_snapshot!(
         receipt["tool"]["options"]["no-binary-package"].to_string(),
         @r#"["cli", "iniconfig"]"#
