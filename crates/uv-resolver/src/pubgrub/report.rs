@@ -1555,7 +1555,7 @@ fn requested_ranges(derivation_tree: &ErrorTree) -> FxHashMap<&PackageName, Vec<
 }
 
 /// Return `true` if a requested range includes a pre-release version explicitly.
-fn requests_prerelease(range: &Range<Version>) -> bool {
+pub(crate) fn requests_prerelease(range: &Range<Version>) -> bool {
     range.iter().any(|(start, end)| {
         // Ignore, e.g., `>=2.4.dev0,<2.5.dev0`, which is the desugared form of `==2.4.*`.
         if PrefixMatch::from_range(start, end).is_some() {

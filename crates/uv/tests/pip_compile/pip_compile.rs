@@ -8304,6 +8304,36 @@ fn offline_registry() -> Result<()> {
     Ok(())
 }
 
+/// The index lets uv simplify `==1.*` to `>=1.dev0`, but that lower bound is
+/// implicit. Enabling pre-releases can't help with this yanked release.
+#[test]
+fn yanked_only_match_for_wildcard_with_prereleases_disabled() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(indoc! {r#"
+        [packages.a.versions."0"]
+
+        [packages.a.versions."1.5"]
+        yanked = true
+    "#})?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("a==1.*")?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--prerelease").arg("disallow")
+        .arg("--index-url").arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: You require a==1.*, but the only available match, a==1.5, was yanked.
+             The only other version uv found, 0, is outside that range.
+    ");
+
+    Ok(())
+}
+
 /// Both bounds opt into pre-releases under the policy for `a`. Quoting the range
 /// as `a==1.*` would make pre-releases ineligible under that same policy.
 #[test]

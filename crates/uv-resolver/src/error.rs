@@ -10,6 +10,7 @@ use pubgrub::{DerivationTree, Derived, External, Map, Ranges, Term};
 use rustc_hash::{FxHashMap, FxHashSet};
 use tracing::trace;
 
+use uv_configuration::{Prerelease, PrereleaseMode};
 use uv_distribution_types::{
     DerivationChain, DistErrorKind, IndexCapabilities, IndexLocations, IndexUrl, RequestedDist,
     RequiresPython,
@@ -30,7 +31,7 @@ use crate::fork_urls::ForkUrls;
 use crate::prerelease::PrereleaseSelection;
 use crate::pubgrub::{
     OriginalRequests, PubGrubHint, PubGrubPackage, PubGrubPackageInner, PubGrubReportFormatter,
-    Range, SoleCandidateContext, report_derivation_tree,
+    Range, SoleCandidateContext, report_derivation_tree, requests_prerelease,
 };
 use crate::python_requirement::PythonRequirement;
 use crate::resolution::ConflictingDistributionError;
@@ -837,6 +838,7 @@ impl NoSolutionError {
             tree,
             &self.included_versions,
             &self.selector,
+            &self.options.prerelease,
             &self.env,
         );
 
@@ -1846,6 +1848,7 @@ fn simplify_derivation_tree_ranges(
     tree: ErrorTree,
     included_versions: &FxHashMap<PackageName, BTreeSet<Version>>,
     candidate_selector: &CandidateSelector,
+    prerelease: &Prerelease,
     resolver_environment: &ResolverEnvironment,
 ) -> ErrorTree {
     map_derivation_tree(
@@ -1869,7 +1872,16 @@ fn simplify_derivation_tree_ranges(
                         candidate_selector,
                         resolver_environment,
                     ) {
-                        *versions2 = simplified;
+                        // If `==1.*` becomes `>=1.dev0`, the report suggests enabling
+                        // pre-releases based on a bound the requirement never mentioned.
+                        let implies_prerelease_request = package2
+                            .name_no_root()
+                            .is_some_and(|name| prerelease.mode(name) == PrereleaseMode::Disallow)
+                            && requests_prerelease(&simplified)
+                            && !requests_prerelease(versions2);
+                        if !implies_prerelease_request {
+                            *versions2 = simplified;
+                        }
                     }
                 }
                 External::NoVersions(package, versions) => {
