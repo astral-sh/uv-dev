@@ -464,7 +464,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
                                     err,
                                     state.fork_urls,
                                     state.fork_indexes,
-                                    state.known_versions.0,
+                                    state.known_versions,
                                     state.env,
                                     self.current_environment.clone(),
                                     &visited,
@@ -2707,18 +2707,17 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
 
     fn convert_no_solution_err(
         &self,
-        mut err: pubgrub::NoSolutionError<UvDependencyProvider>,
+        err: pubgrub::NoSolutionError<UvDependencyProvider>,
         fork_urls: ForkUrls,
         fork_indexes: ForkIndexes,
-        known_versions: FxHashMap<PackageName, Arc<[Version]>>,
+        mut known_versions: KnownVersions,
         env: ResolverEnvironment,
         current_environment: MarkerEnvironment,
         visited: &FxHashSet<PackageName>,
     ) -> ResolveError {
-        err = NoSolutionError::collapse_local_version_segments(NoSolutionError::collapse_proxies(
-            err,
-        ));
-        err = NoSolutionError::narrow_widened_sets(err, &known_versions);
+        let err = NoSolutionError::collapse_proxies(err);
+        let (err, original_requests) = NoSolutionError::collapse_local_version_segments(err);
+        let err = NoSolutionError::narrow_widened_sets(err, &known_versions.0);
 
         let mut unavailable_packages = FxHashMap::default();
         for package in derivation_tree_packages(&err) {
@@ -2745,6 +2744,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         }
 
         let mut available_indexes = FxHashMap::default();
+        let mut report_versions = KnownVersions::default();
         let mut included_versions = FxHashMap::default();
         let mut available_versions = FxHashMap::default();
 
@@ -2771,6 +2771,14 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             };
             if let Some(response) = versions_response {
                 if let VersionsResponse::Found(ref version_maps) = *response {
+                    // Only retain proof packages with one listing for the sole-release
+                    // explanation. Copies on different indexes can fail for different reasons.
+                    if version_maps.len() == 1
+                        && let Some(versions) = known_versions.0.remove(name)
+                    {
+                        report_versions.0.insert(name.clone(), versions);
+                    }
+
                     // Track included and available versions, across all indexes.
                     for version_map in version_maps {
                         let package_included_versions = included_versions
@@ -2848,7 +2856,8 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
             self.index.clone(),
             included_versions,
             available_versions,
-            known_versions,
+            report_versions,
+            original_requests,
             available_indexes,
             self.selector.clone(),
             self.python_requirement.clone(),
@@ -2889,12 +2898,24 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
     }
 }
 
-/// All known versions for each package, from the version maps and the installed packages,
-/// used to keep the version sets in the partial solution minimal.
-#[derive(Clone, Default)]
-struct KnownVersions(FxHashMap<PackageName, Arc<[Version]>>);
+/// Sorted, deduplicated versions known to this fork from registry listings and installed packages.
+/// They let the solver widen version sets across gaps and the reporter identify adjacent releases.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct KnownVersions(FxHashMap<PackageName, Arc<[Version]>>);
 
 impl KnownVersions {
+    /// Return the versions below and above `version` in ascending order, excluding
+    /// `version` itself. Returns `None` if this fork does not know the given version.
+    pub(crate) fn split_around(
+        &self,
+        name: &PackageName,
+        version: &Version,
+    ) -> Option<(&[Version], &[Version])> {
+        let versions = self.0.get(name)?;
+        let position = versions.binary_search(version).ok()?;
+        Some((&versions[..position], &versions[position + 1..]))
+    }
+
     /// Returns the sorted, deduplicated candidate universe used to widen version sets.
     ///
     /// Results are cached on the first call per package.

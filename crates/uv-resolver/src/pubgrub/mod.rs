@@ -4,7 +4,8 @@ pub(crate) use crate::pubgrub::priority::{PubGrubPriorities, PubGrubPriority, Pu
 pub(crate) use crate::pubgrub::range::Range;
 pub use crate::pubgrub::report::PubGrubHint;
 pub(crate) use crate::pubgrub::report::{
-    PubGrubReportFormatter, SoleCandidateContext, report as report_derivation_tree,
+    OriginalRequests, PubGrubReportFormatter, SoleCandidateContext,
+    report as report_derivation_tree,
 };
 
 mod dependencies;

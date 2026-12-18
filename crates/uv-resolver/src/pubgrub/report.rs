@@ -39,7 +39,7 @@ use crate::{Flexibility, InMemoryIndex, Options, ResolverEnvironment, VersionsRe
 use uv_configuration::EffectiveExcludeNewerSource;
 
 mod sole_candidate;
-pub(crate) use sole_candidate::SoleCandidateContext;
+pub(crate) use sole_candidate::{OriginalRequests, SoleCandidateContext};
 
 type ReportDerived = Derived<PubGrubPackage, Range<Version>, UnavailableReason>;
 

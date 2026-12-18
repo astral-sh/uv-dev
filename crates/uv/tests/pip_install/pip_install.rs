@@ -5769,6 +5769,29 @@ fn explicit_prerelease_prefers_stable_for_direct_marker() {
     context.assert_installed("a", "0.3.0");
 }
 
+/// Both indexes list only `a==1.0.0`. The yank is specific to the first index,
+/// so knowing the set of versions doesn't establish a single rejection reason.
+#[test]
+fn release_yanked_on_one_index() {
+    let yanked = PackseServer::new("yanked/package-only-yanked.toml");
+    let unyanked = PackseServer::new("excluded/excluded-only-version.toml");
+    let context = uv_test::test_context!("3.12");
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--index-url")
+        .arg(unyanked.index_url())
+        .arg("--extra-index-url")
+        .arg(yanked.index_url())
+        .arg("--index-strategy=unsafe-first-match")
+        .arg("a"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because a==1.0.0 was yanked and only a==1.0.0 is available, we can conclude that all versions of a cannot be used.
+             And because you require a, we can conclude that your requirements are unsatisfiable.
+    ");
+}
+
 /// `unsafe-first-match` should prefer a compatible pre-release on the first index over a stable
 /// release on a later index, while `unsafe-best-match` should prefer the stable release globally.
 #[test]

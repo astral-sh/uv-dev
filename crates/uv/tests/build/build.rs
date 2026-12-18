@@ -1278,7 +1278,7 @@ fn build_requires_yanked_backend() -> Result<()> {
     error: Failed to build `[TEMP_DIR]/project`
       cause: Failed to resolve requirements from `build-system.requires`
       cause: No solution found when resolving: `a`
-      cause: The build requires a, but only a==1.0.0 is available, and it was yanked.
+      cause: a is required, but only a==1.0.0 is available, and it was yanked.
     ");
 
     Ok(())
