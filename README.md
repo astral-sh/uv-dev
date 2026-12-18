@@ -41,6 +41,8 @@ The reporter also asks how to tell which environments a universal lockfile can i
 
 konsti-openai explains that packages widely support uv's tier 1 platforms, so most users can leave the targets unspecified. At sync time, installability for the selected extras and dependency groups depends on compatible wheels or usable source distributions. The contributor suggested summarizing coverage from the lockfile's wheels and permitted source distributions as a possible way to answer the reporter's broader question. That idea concerns how uv presents coverage, while PEP 780 addresses how uv could express the specific free-threaded requirement. [December 18 discussion](https://github.com/astral-sh/uv/issues/23239#issuecomment-7846646912)
 
+The reporter recalls encountering the same pattern more often when targeting Python versions shortly before or after release. Universal resolution succeeded, but installation on the intended Python version failed. The earlier incidents have no specified Python versions or packages. The reporter sees `required-environments` as a potential mitigation for targets users can express with existing markers, provided they know about the setting and which target to declare. [Reporter follow-up](https://github.com/astral-sh/uv/issues/23239#issuecomment-7846827078)
+
 ## Prior triage draft response (historical)
 
 The following text is retained from the original triage and predates the maintainer's PEP 780 direction above. Its marker limitation describes the inspected implementation; it should not be read as a claim that no proposed specification defines an ABI marker. No new public response was drafted for this update.
