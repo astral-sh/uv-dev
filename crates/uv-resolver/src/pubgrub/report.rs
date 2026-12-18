@@ -29,7 +29,7 @@ use crate::fork_indexes::ForkIndexes;
 use crate::fork_urls::ForkUrls;
 use crate::prerelease::PrereleaseSelection;
 use crate::prioritized_distribution::{IncompatibleDist, IncompatibleSource, IncompatibleWheel};
-use crate::pubgrub::{PubGrubPackage, PubGrubPackageInner, PubGrubPython, Range};
+use crate::pubgrub::{ConflictingPins, PubGrubPackage, PubGrubPackageInner, PubGrubPython, Range};
 use crate::python_requirement::{PythonRequirement, PythonRequirementSource};
 use crate::resolver::{
     MetadataUnavailable, UnavailablePackage, UnavailableReason, UnavailableVersion,
@@ -41,6 +41,9 @@ type ReportDerived = Derived<PubGrubPackage, Range<Version>, UnavailableReason>;
 
 #[derive(Debug)]
 pub(crate) struct PubGrubReportFormatter<'a> {
+    /// Direct pins and their conflicting dependency, verified against the original declarations.
+    pub(crate) conflicting_pins: Option<&'a ConflictingPins>,
+
     /// See [`crate::error::NoSolutionError::included_versions`].
     pub(crate) included_versions: &'a FxHashMap<PackageName, BTreeSet<Version>>,
 
@@ -59,12 +62,16 @@ pub(crate) struct PubGrubReportFormatter<'a> {
 
 /// Render a PubGrub report without recursive tree traversal.
 ///
-/// This preserves the output and shared-node reference behavior of
-/// [`pubgrub::DefaultStringReporter`], whose recursive entry point is private.
+/// The iterative traversal follows [`pubgrub::DefaultStringReporter`] for numbering and referencing
+/// shared deductions.
 pub(crate) fn report(
     derivation_tree: &ErrorTree,
     formatter: &PubGrubReportFormatter<'_>,
 ) -> String {
+    if let Some(conflict) = formatter.conflicting_pins {
+        return conflict.to_string();
+    }
+
     match derivation_tree {
         DerivationTree::External(external) => formatter.format_external(external),
         DerivationTree::Derived(derived) => {
@@ -2983,6 +2990,7 @@ mod tests {
 
         fn formatter(&self) -> PubGrubReportFormatter<'_> {
             PubGrubReportFormatter {
+                conflicting_pins: None,
                 included_versions: &self.included_versions,
                 available_versions: &self.available_versions,
                 python_requirement: &self.python_requirement,

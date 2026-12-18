@@ -4495,8 +4495,8 @@ fn tool_install_preserve_environment() {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because black==24.1.1 depends on packaging>=22.0 and you require black==24.1.1, we can conclude that you require packaging>=22.0.
-             And because you require packaging==0.0.1, we can conclude that your requirements are unsatisfiable.
+      cause: You requested black==24.1.1 and packaging==0.0.1.
+             black==24.1.1 requires packaging>=22.0.
     ");
 
     // Install `black`. The tool should already be installed, since we didn't remove the environment.
