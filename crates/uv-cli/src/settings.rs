@@ -4966,7 +4966,7 @@ impl PipSettings {
                 reinstall_package.unwrap_or_default(),
             ))
             .unwrap_or_default(),
-            build_options: BuildOptions::new(
+            build_options: BuildOptions::from_pip(
                 resolve_pip_no_binary(args.no_binary, environment.no_binary_package, no_binary)?,
                 resolve_pip_no_build(
                     args.no_build,
