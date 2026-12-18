@@ -2,6 +2,7 @@
 
 use anyhow::Result;
 use assert_fs::prelude::*;
+use indoc::formatdoc;
 use uv_test::uv_snapshot;
 
 use super::fixture;
@@ -224,6 +225,69 @@ fn later_index_has_a_release_without_the_pin() -> Result<()> {
 
     ----- stderr -----
     Resolved 1 package in [TIME]
+    ");
+
+    Ok(())
+}
+
+/// The Torch backend routes `torch` to a second index without adding a configured search index.
+#[test]
+fn backend_routes_wheel_to_another_index() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let registry = fixture::server(
+        r#"
+        app = [
+            { versions = "1", requires = ["middle==1"] },
+            { versions = "2", requires = ["middle==2"] },
+        ]
+        middle = [{ versions = "1 2", requires = ["torch"] }]
+        "#,
+    )?;
+    let cpu = fixture::server(r#"torch = [{ versions = "1", wheel-tags = ["py2-none-any"] }]"#)?;
+    context.temp_dir.child("requirements.in").write_str("app")?;
+
+    // The proxy serves the CPU index locally. Its upstream is explicit so only the backend
+    // can direct an implicit lookup there.
+    let index = cpu.index_url();
+    let files = cpu.file_url("");
+    context.temp_dir.child("uv.toml").write_str(&formatdoc!(
+        r#"
+            preview-features = ["proxy-index"]
+
+            [[index]]
+            name = "cpu"
+            url = "https://download.pytorch.org/whl/cpu"
+            artifact-base-url = "https://download.pytorch.org/whl/cpu/"
+            explicit = true
+
+            [[proxy-index]]
+            name = "mirror"
+            url = "{index}"
+            artifact-base-url = "{files}"
+            proxy-for = "cpu"
+        "#
+    ))?;
+
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url").arg(registry.index_url())
+        .arg("--torch-backend").arg("cpu"), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: Because torch==1 has no wheels with a matching Python implementation tag (e.g., `cp312`) and only torch==1 is available, we can conclude that all versions of torch cannot be used.
+             And because all versions of middle depend on torch, we can conclude that all versions of middle cannot be used.
+             And because app<=1 depends on middle==1 and only the following versions of app are available:
+                 app<=1
+                 app>=2
+             we can conclude that app<2 cannot be used. (1)
+
+             Because torch==1 has no wheels with a matching Python implementation tag (e.g., `cp312`) and only torch==1 is available, we can conclude that all versions of torch cannot be used.
+             And because middle>=2 depends on torch and app>=2 depends on middle==2, we can conclude that app>=2 cannot be used.
+             And because we know from (1) that app<2 cannot be used, we can conclude that all versions of app cannot be used.
+             And because you require app, we can conclude that your requirements are unsatisfiable.
+
+    hint: You require CPython 3.12 (`cp312`), but we only found wheels for `torch` (v1) with the following Python implementation tag: `py2`
     ");
 
     Ok(())
