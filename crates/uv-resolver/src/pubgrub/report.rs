@@ -111,6 +111,16 @@ impl IterativeReporter {
             match task {
                 Task::Build(current) => {
                     tasks.push(Task::Finish(current.shared_id));
+                    if let Some((dependency, candidate)) =
+                        formatter.explain_sole_candidate(current, ptr::eq(current, root))
+                    {
+                        self.lines.push(candidate.message);
+                        if !candidate.includes_dependency {
+                            self.lines
+                                .push(formatter.and_explain_external(dependency, &current.terms));
+                        }
+                        continue;
+                    }
                     match (current.cause1.as_ref(), current.cause2.as_ref()) {
                         (
                             DerivationTree::External(external1),
@@ -131,17 +141,6 @@ impl IterativeReporter {
                                     external,
                                     &current.terms,
                                 ));
-                            } else if let Some(candidate) = formatter.explain_sole_candidate(
-                                derived,
-                                external,
-                                ptr::eq(current, root).then_some(current),
-                            ) {
-                                self.lines.push(candidate.message);
-                                if !candidate.includes_dependency {
-                                    self.lines.push(
-                                        formatter.and_explain_external(external, &current.terms),
-                                    );
-                                }
                             } else {
                                 match (derived.cause1.as_ref(), derived.cause2.as_ref()) {
                                     (
@@ -152,28 +151,26 @@ impl IterativeReporter {
                                         DerivationTree::External(prior_external),
                                         DerivationTree::Derived(prior_derived),
                                     ) => {
-                                        let candidate = formatter.explain_sole_candidate(
-                                            prior_derived,
-                                            prior_external,
-                                            None,
+                                        let candidate =
+                                            formatter.explain_sole_candidate(derived, false);
+                                        let continuation =
+                                            if candidate.as_ref().is_some_and(|(_, explanation)| {
+                                                explanation.includes_dependency
+                                            }) {
+                                                formatter
+                                                    .and_explain_external(external, &current.terms)
+                                            } else {
+                                                formatter.and_explain_prior_and_external(
+                                                    prior_external,
+                                                    external,
+                                                    &current.terms,
+                                                )
+                                            };
+                                        tasks.push(Task::Emit(continuation));
+                                        let task = candidate.map_or(
+                                            Task::Build(prior_derived),
+                                            |(_, candidate)| Task::Emit(candidate.message),
                                         );
-                                        let conclusion = if candidate
-                                            .as_ref()
-                                            .is_some_and(|candidate| candidate.includes_dependency)
-                                        {
-                                            formatter.and_explain_external(external, &current.terms)
-                                        } else {
-                                            formatter.and_explain_prior_and_external(
-                                                prior_external,
-                                                external,
-                                                &current.terms,
-                                            )
-                                        };
-                                        tasks.push(Task::Emit(conclusion));
-                                        let task = candidate
-                                            .map_or(Task::Build(prior_derived), |candidate| {
-                                                Task::Emit(candidate.message)
-                                            });
                                         tasks.push(task);
                                     }
                                     _ => {
