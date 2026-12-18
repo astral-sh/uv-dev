@@ -3269,7 +3269,8 @@ impl Lock {
 
     /// Whether selecting wheels from this lock may require reading registry variant metadata.
     pub fn has_variant_metadata(&self) -> bool {
-        self.requires_preview_features.contains("wheel-variants")
+        self.requires_preview_features
+            .contains(&PreviewFeature::WheelVariants.to_string())
             && self
                 .packages
                 .iter()
