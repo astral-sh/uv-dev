@@ -1,0 +1,59 @@
+{
+  "related": {
+    "items": [
+      {
+        "kind": "pull_request",
+        "number": 17455,
+        "title": "Support referencing indexes by name via `--index` and `--default-index`",
+        "url": "https://github.com/astral-sh/uv/pull/17455",
+        "state": "merged",
+        "reason": "Implemented lookup for both flags. Preview gives configured names precedence over matching paths and reports an unknown name when no matching path exists. It still accepts a matching directory with a warning when the name is unconfigured."
+      },
+      {
+        "kind": "pull_request",
+        "number": 14152,
+        "title": "Require disambiguated relative paths for `--index`",
+        "url": "https://github.com/astral-sh/uv/pull/14152",
+        "state": "merged",
+        "reason": "Added the deprecation warning released in uv 0.7.15 on June 25, 2025. It continued accepting ambiguous path values and told users how to prefix them."
+      },
+      {
+        "kind": "issue",
+        "number": 13921,
+        "title": "Improve error for `--index <name>` when a name of an existing index is used",
+        "url": "https://github.com/astral-sh/uv/issues/13921",
+        "state": "closed",
+        "reason": "Maintainers discussed requiring `./` to distinguish paths from names. The issue closed when astral-sh/uv#14152 shipped the warning and left enforcement for a follow-up."
+      },
+      {
+        "kind": "issue",
+        "number": 13974,
+        "title": "Add support for requesting indexes with `--index <name>`",
+        "url": "https://github.com/astral-sh/uv/issues/13974",
+        "state": "open",
+        "reason": "Tracks looking up configured indexes by name, including for `uv add` and `uv tool install`. Its discussion and preview implementation cover that capability. This issue asks to remove the remaining path fallback and add a migration hint."
+      },
+      {
+        "kind": "issue",
+        "number": 13874,
+        "title": "`uv add --index <name>` assumes a path in the local directory as the index?",
+        "url": "https://github.com/astral-sh/uv/issues/13874",
+        "state": "closed",
+        "reason": "A maintainer identified the same name collision. The reported failure centered on `uv add` silently falling back to PyPI and recording a nonexistent local index, which astral-sh/uv#13917 fixed."
+      },
+      {
+        "kind": "pull_request",
+        "number": 13917,
+        "title": "Check if relative URL is valid directory before treating as index",
+        "url": "https://github.com/astral-sh/uv/pull/13917",
+        "state": "merged",
+        "reason": "Made `uv add` reject a missing local index directory, producing the error that prompted astral-sh/uv#13921. Existing directories remained valid bare paths."
+      }
+    ],
+    "search_scope": "Searched open and closed issues and open, closed, and merged pull requests with authenticated gh. Literal searches used `test-index`, both flag names, `index-by-name`, the disambiguation warning, `Directory not found for index`, and `Could not find an index named`. Conceptual searches covered configured names versus matching directories, path fallback, relative index syntax, unknown-name diagnostics, deprecation, and the `area:error-messages` label. Checked the 0.7.15 release notes, merged commits, and linked discussions. Some pull request text queries hit API rate limits, so I also checked pull request listings and searched merge commits. Ruled out astral-sh/uv#17610 because it concerns a workspace member overwriting an index definition, astral-sh/uv#20740 because it changes the base directory for explicit paths, and astral-sh/uv#23953 because it handles Windows drive-relative paths."
+  },
+  "type": "enhancement",
+  "type_reason": "The checkout deliberately retains bare relative paths for compatibility and warns about their planned removal. The request completes that deprecation by reserving bare names for configured indexes on both flags and adding an explicit-path hint for unknown names. The earlier fixes covered missing-directory validation, a deprecation warning, and preview name lookup. None implemented that removal.",
+  "summary": "uv 0.7.15 introduced the ambiguity warning in astral-sh/uv#14152. The preview from astral-sh/uv#17455 gives configured names precedence and still accepts a matching local directory when the name is unconfigured. Neither change removes the fallback or adds an explicit-path hint to the unknown-name error.",
+  "draft_response": "Without `--preview-features index-by-name`, a directory named `test-index` can take precedence over the configured index. The preview gives the configured index precedence when both exist. For a local directory, use `--index ./test-index` or `--default-index ./test-index` today. The follow-up to astral-sh/uv#14152 is to make bare values refer only to configured indexes on both flags and suggest `./test-index` when the name is unknown."
+}
