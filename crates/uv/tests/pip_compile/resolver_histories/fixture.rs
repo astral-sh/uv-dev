@@ -25,6 +25,10 @@ struct Releases {
 
 /// Serve each listed version with the wheel tags and metadata of its group.
 pub(super) fn server(fixture: &str) -> Result<PackseServer> {
+    Ok(PackseServer::from_packages(&packages(fixture)?))
+}
+
+pub(super) fn packages(fixture: &str) -> Result<BTreeMap<PackageName, Package>> {
     let histories: BTreeMap<PackageName, Vec<Releases>> = toml::from_str(fixture)?;
     let mut packages = BTreeMap::new();
     for (name, groups) in histories {
@@ -45,5 +49,5 @@ pub(super) fn server(fixture: &str) -> Result<PackseServer> {
         }
         packages.insert(name, Package { versions });
     }
-    Ok(PackseServer::from_packages(&packages))
+    Ok(packages)
 }
