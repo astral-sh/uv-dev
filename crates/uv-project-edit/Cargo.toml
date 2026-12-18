@@ -27,6 +27,7 @@ uv-workspace = { workspace = true }
 
 glob = { workspace = true }
 itertools = { workspace = true }
+rustc-hash = { workspace = true }
 thiserror = { workspace = true }
 toml = { workspace = true }
 toml_edit = { workspace = true }
