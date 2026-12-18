@@ -15781,8 +15781,8 @@ fn no_binary_only_binary() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Because source-distribution==0.0.1 has no usable wheels and only source-distribution>=0.0.1 is available, we can conclude that source-distribution<=0.0.1 cannot be used.
-             And because you require source-distribution<=0.0.1, we can conclude that your requirements are unsatisfiable.
+      cause: You require source-distribution<=0.0.1, but the only available match, source-distribution==0.0.1, has no usable wheels.
+             The other versions uv found are all above that range. The nearest is 0.0.2.
 
     hint: Wheels are required for `source-distribution` because building from source is disabled for all packages (i.e., with `--no-build`)
     "
