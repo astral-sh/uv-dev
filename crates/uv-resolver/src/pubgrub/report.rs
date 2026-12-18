@@ -19,7 +19,7 @@ use uv_distribution_types::{
     Index, IndexCapabilities, IndexLocations, IndexMetadata, IndexUrl, RequiresPython,
 };
 use uv_normalize::PackageName;
-use uv_pep440::{Version, VersionSpecifier, VersionSpecifiers, strip_local_version_sentinels};
+use uv_pep440::{Version, VersionSpecifier, VersionSpecifiers};
 use uv_pep508::{MarkerEnvironment, MarkerExpression, MarkerTree, MarkerValueVersion};
 use uv_platform_tags::{AbiTag, IncompatibleTag, LanguageTag, PlatformTag, Tags};
 
@@ -54,7 +54,7 @@ pub(crate) struct PubGrubReportFormatter<'a> {
     pub(crate) workspace_members: &'a BTreeSet<PackageName>,
 
     /// Original exclusions for quoting direct requirements in a proof.
-    pub(crate) root_exclusions: Option<&'a RootExclusions>,
+    pub(crate) root_exclusions: RootExclusions,
 
     /// The compatible tags for the resolution.
     pub(crate) tags: Option<&'a Tags>,
@@ -62,81 +62,80 @@ pub(crate) struct PubGrubReportFormatter<'a> {
 
 /// Direct requirements before their bounds are projected onto the available releases.
 #[derive(Debug, Default)]
-pub(crate) struct RootExclusions(FxHashMap<PackageName, Option<Range<Version>>>);
+pub(crate) struct RootExclusions(FxHashMap<PackageName, Option<Ranges<Version>>>);
 
 impl RootExclusions {
-    pub(crate) fn record(&mut self, name: &PackageName, range: &Range<Version>) {
+    pub(crate) fn record(&mut self, name: &PackageName, range: &Ranges<Version>) {
         // Marker simplification can make distinct requests look identical. Associate
         // a range with a name only if every direct request agrees on its bounds.
         self.0
             .entry(name.clone())
             .and_modify(|prior| {
-                if prior
-                    .as_ref()
-                    .is_some_and(|prior| prior.encoded_versions() != range.encoded_versions())
-                {
+                if prior.as_ref() != Some(range) {
                     *prior = None;
                 }
             })
             .or_insert_with(|| range.iter().nth(2).map(|_| range.clone()));
     }
 
-    /// Spell out the original exclusions, or explicitly note how many were
-    /// omitted if the index-relative spelling is shorter even with that note.
+    /// Quote the original exclusions only when they explain every gap in the reduced request.
     fn display(&self, dependency: &PackageRange<'_>) -> Option<String> {
         let original = self.0.get(dependency.package.name_no_root()?)?.as_ref()?;
-        let reduced = dependency.range.encoded_versions().complement();
-        let mut reduced = reduced.iter().peekable();
-        let mut all = Vec::new();
-        let mut retained = Vec::new();
-        for gap in original.encoded_versions().complement().iter() {
-            let (spelling, encoded) = Self::exclusion(gap)?;
-            let displayed = strip_local_version_sentinels(&encoded).complement();
-            if reduced.next_if(|gap| displayed.iter().eq([*gap])).is_some() {
-                retained.push(spelling.clone());
-            }
-            all.push(spelling);
-        }
+        let gaps = original.complement();
+        let exclusions = gaps
+            .iter()
+            .map(displayed_exclusion)
+            .collect::<Option<IndexMap<_, _>>>()?;
 
-        if retained.is_empty() || reduced.next().is_some() {
+        let reduced = dependency.range.encoded_versions().complement();
+        if reduced.is_empty() {
             return None;
         }
-        let full = all.join(", ");
-        let omitted = all.len() - retained.len();
+        let retained = reduced
+            .iter()
+            .map(|gap| exclusions.get(&gap))
+            .collect::<Option<Vec<_>>>()?;
+
+        let full = exclusions.values().join(", ");
+        let omitted = exclusions.len() - retained.len();
         if omitted > 0 {
             let noun = if omitted == 1 {
                 "exclusion"
             } else {
                 "exclusions"
             };
-            let short = format!("{} ({omitted} further {noun} omitted)", retained.join(", "));
+            let short = format!(
+                "{} ({omitted} further {noun} omitted)",
+                retained.iter().format(", ")
+            );
             if short.len() < full.len() {
                 return Some(short);
             }
         }
         Some(full)
     }
+}
 
-    /// Return the spelling and encoding of a single exclusion for the entire gap.
-    fn exclusion(gap: (Bound<&Version>, Bound<&Version>)) -> Option<(String, Ranges<Version>)> {
-        let (Bound::Included(lower), end) = gap else {
-            return None;
-        };
-        let spelling = if PrefixMatch::from_range(Bound::Included(lower), end).is_some() {
-            let prefix = lower.only_release_at_precision(lower.release().len())?;
-            format!("!={prefix}.*")
-        } else {
-            format!("!={lower}")
-        };
+type Gap<'a> = (Bound<&'a Version>, Bound<&'a Version>);
 
-        // Check each gap against the printed specifier. For example, `!=1`
-        // excludes the whole interval of local versions such as `1+cpu`.
-        let encoded = Ranges::from(spelling.parse::<VersionSpecifier>().ok()?);
-        if !encoded.complement().iter().eq([gap]) {
-            return None;
-        }
-        Some((spelling, encoded))
-    }
+/// Recognize an exclusion and the gap it leaves after projecting out local version sentinels.
+fn displayed_exclusion(gap: Gap<'_>) -> Option<(Gap<'_>, String)> {
+    let (start @ Bound::Included(lower), end) = gap else {
+        return None;
+    };
+    let (displayed, pattern) = if PrefixMatch::from_range(start, end).is_some() {
+        let prefix = lower.only_release_at_precision(lower.release().len())?;
+        (gap, format!("{prefix}.*"))
+    } else {
+        ((start, start), lower.to_string())
+    };
+
+    // The printed pattern must cover the entire gap, including local builds for a public version.
+    let equality = format!("=={pattern}").parse::<VersionSpecifier>().ok()?;
+    Ranges::from(equality)
+        .iter()
+        .eq([gap])
+        .then(|| (displayed, format!("!={pattern}")))
 }
 
 /// Render a PubGrub report without recursive tree traversal.
@@ -423,43 +422,14 @@ impl ReportFormatter<PubGrubPackage, Range<Version>, UnavailableReason>
                     }
                 }
             }
-            External::FromDependencyOf(package, package_set, dependency, dependency_set) => {
-                if package == dependency {
-                    let range = self.compatible_range(package, package_set);
-                    return if range.plural() {
-                        format!("{range} have incompatible dependencies on themselves")
-                    } else {
-                        format!("{range} has an incompatible dependency on itself")
-                    };
-                }
-
-                if package.name_no_root() == dependency.name_no_root() {
-                    if let Some(member) = self.format_workspace_member(package) {
-                        return format!(
-                            "{member} depends on itself at an incompatible version ({})",
-                            PackageRange::dependency(dependency, dependency_set, None)
-                        );
-                    }
-                }
-
-                if dependency_set.is_empty()
-                    && let Some(root) = self.format_root(package)
-                {
-                    return format!("{root} for {dependency} cannot be satisfied");
-                }
-
-                if let Some(root) = self.format_root_requires(package) {
-                    return format!(
-                        "{root} {}",
-                        self.root_request(self.dependency_range(dependency, dependency_set))
-                    );
-                }
-                format!(
-                    "{}",
-                    self.compatible_range(package, package_set)
-                        .depends_on(dependency, dependency_set),
-                )
-            }
+            External::FromDependencyOf(package, package_set, dependency, dependency_set) => self
+                .format_dependency(
+                    package,
+                    package_set,
+                    dependency,
+                    dependency_set,
+                    Some(&self.root_exclusions),
+                ),
         }
     }
 
@@ -469,11 +439,6 @@ impl ReportFormatter<PubGrubPackage, Range<Version>, UnavailableReason>
         // We avoid relying on hashmap iteration order here by always sorting
         // by package first.
         terms_vec.sort_by_key(|&(package, _)| package);
-        // A derived dependency is an inference, even when its subject is the root.
-        let inferred = Self {
-            root_exclusions: None,
-            ..*self
-        };
         match terms_vec.as_slice() {
             [] => "the requirements are unsatisfiable".into(),
             [(root, _)] if matches!(&**(*root), PubGrubPackageInner::Root(_)) => {
@@ -494,12 +459,10 @@ impl ReportFormatter<PubGrubPackage, Range<Version>, UnavailableReason>
             {
                 format!("{} must be used", self.compatible_range(package, range))
             }
-            [(p1, Term::Positive(r1)), (p2, Term::Negative(r2))] => inferred.format_external(
-                &External::FromDependencyOf((*p1).clone(), r1.clone(), (*p2).clone(), r2.clone()),
-            ),
-            [(p1, Term::Negative(r1)), (p2, Term::Positive(r2))] => inferred.format_external(
-                &External::FromDependencyOf((*p2).clone(), r2.clone(), (*p1).clone(), r1.clone()),
-            ),
+            [(p1, Term::Positive(r1)), (p2, Term::Negative(r2))]
+            | [(p2, Term::Negative(r2)), (p1, Term::Positive(r1))] => {
+                self.format_dependency(p1, r1, p2, r2, None)
+            }
             slice => {
                 let mut result = String::new();
                 let str_terms: Vec<_> = slice
@@ -756,20 +719,6 @@ impl PubGrubReportFormatter<'_> {
         PackageRange::dependency(package, range, Some(self))
     }
 
-    fn root_request<'a>(&'a self, dependency: PackageRange<'a>) -> impl Display + 'a {
-        fmt::from_fn(move |f| {
-            let package = dependency.package;
-            if let Some(exclusions) = self
-                .root_exclusions
-                .and_then(|root| root.display(&dependency))
-            {
-                write!(f, "{package}{exclusions}")
-            } else {
-                dependency.fmt(f)
-            }
-        })
-    }
-
     /// Create a [`PackageRange::availability`] display with this formatter attached.
     fn availability_range<'a>(
         &'a self,
@@ -777,6 +726,52 @@ impl PubGrubReportFormatter<'_> {
         range: &'a Range<Version>,
     ) -> PackageRange<'a> {
         PackageRange::availability(package, range, Some(self))
+    }
+
+    fn format_dependency(
+        &self,
+        package: &PubGrubPackage,
+        package_set: &Range<Version>,
+        dependency: &PubGrubPackage,
+        dependency_set: &Range<Version>,
+        root_exclusions: Option<&RootExclusions>,
+    ) -> String {
+        if package == dependency {
+            let range = self.compatible_range(package, package_set);
+            return if range.plural() {
+                format!("{range} have incompatible dependencies on themselves")
+            } else {
+                format!("{range} has an incompatible dependency on itself")
+            };
+        }
+
+        if package.name_no_root() == dependency.name_no_root()
+            && let Some(member) = self.format_workspace_member(package)
+        {
+            return format!(
+                "{member} depends on itself at an incompatible version ({})",
+                PackageRange::dependency(dependency, dependency_set, None)
+            );
+        }
+
+        if dependency_set.is_empty()
+            && let Some(root) = self.format_root(package)
+        {
+            return format!("{root} for {dependency} cannot be satisfied");
+        }
+
+        if let Some(root) = self.format_root_requires(package) {
+            return format!(
+                "{root} {}",
+                self.dependency_range(dependency, dependency_set)
+                    .with_root_exclusions(root_exclusions)
+            );
+        }
+        format!(
+            "{}",
+            self.compatible_range(package, package_set)
+                .depends_on(dependency, dependency_set),
+        )
     }
 
     /// Format two external incompatibilities, combining them if possible.
@@ -803,8 +798,8 @@ impl PubGrubReportFormatter<'_> {
                 let dependency2 = self.dependency_range(dependency2, dependency_set2);
 
                 if let Some(root) = self.format_root_requires(package1) {
-                    let dependency1 = self.root_request(dependency1);
-                    let dependency2 = self.root_request(dependency2);
+                    let dependency1 = dependency1.with_root_exclusions(Some(&self.root_exclusions));
+                    let dependency2 = dependency2.with_root_exclusions(Some(&self.root_exclusions));
                     return format!(
                         "{root} {}and {}",
                         padded("", &dependency1, " "),
@@ -2964,6 +2959,16 @@ fn compatible_release_from_range(lower: &Version, upper: &Version) -> Option<Ver
 }
 
 impl PackageRange<'_> {
+    fn with_root_exclusions(&self, exclusions: Option<&RootExclusions>) -> impl Display {
+        fmt::from_fn(move |f| {
+            if let Some(exclusions) = exclusions.and_then(|root| root.display(self)) {
+                write!(f, "{}{exclusions}", self.package)
+            } else {
+                self.fmt(f)
+            }
+        })
+    }
+
     fn depends_on<'a>(
         &'a self,
         package: &'a PubGrubPackage,
@@ -3124,7 +3129,7 @@ mod tests {
                 python_requirement: &self.python_requirement,
                 workspace_members: &self.workspace_members,
                 tags: None,
-                root_exclusions: None,
+                root_exclusions: RootExclusions::default(),
             }
         }
     }
@@ -3283,15 +3288,14 @@ mod tests {
         let root = PubGrubPackage::from(PubGrubPackageInner::Root(Some("demo".parse()?)));
         let name: PackageName = "example".parse()?;
         let package = PubGrubPackage::base(name.clone());
-        let mut exclusions = RootExclusions::default();
-        exclusions.record(&name, &Range::from("!=1,!=2".parse::<VersionSpecifiers>()?));
+        let fixture = FormatterFixture::new();
+        let mut formatter = fixture.formatter();
+        formatter.root_exclusions.record(
+            &name,
+            &Ranges::from("!=1,!=2".parse::<VersionSpecifiers>()?),
+        );
 
         let reduced = Range::singleton("1".parse()?).complement();
-        let fixture = FormatterFixture::new();
-        let formatter = PubGrubReportFormatter {
-            root_exclusions: Some(&exclusions),
-            ..fixture.formatter()
-        };
         let terms = Map::from_iter([
             (root, Term::Positive(Range::full())),
             (package, Term::Negative(reduced)),
