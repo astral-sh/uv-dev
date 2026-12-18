@@ -1361,7 +1361,8 @@ impl CacheBucket {
                 .min_depth(1)
                 .max_depth(2)
                 .into_iter();
-            // Unpacked source contents aren't uv cache entries.
+            // Skip the unpacked `src` tree so a project's own `metadata.msgpack` cannot be
+            // mistaken for cache metadata.
             for entry in walker.filter_entry(|entry| entry.file_name() != "src") {
                 let Ok(entry) = entry else {
                     continue;
