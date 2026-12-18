@@ -55,6 +55,8 @@ pub(crate) struct PubGrubReportFormatter<'a> {
 
     /// The Python requirement for the resolution.
     pub(crate) python_requirement: &'a PythonRequirement,
+    /// The Python range used to check wheel tags in the failing split.
+    pub(crate) fork_python_target: &'a RequiresPython,
 
     /// The members of the workspace.
     pub(crate) workspace_members: &'a BTreeSet<PackageName>,
@@ -716,26 +718,22 @@ impl PubGrubReportFormatter<'_> {
         PackageRange::availability(package, range, Some(self))
     }
 
-    fn format_version_reason(&self, reason: &UnavailableVersion, plural: bool) -> String {
-        let message = if plural {
-            reason.plural_message()
-        } else {
-            reason.singular_message()
-        };
-        self.with_version_context(reason, message)
-    }
-
     fn direct_wheel_rejection(
         &self,
         url: &VerbatimParsedUrl,
         reason: &UnavailableVersion,
     ) -> Option<(String, String)> {
         let location = wheel_source::wheel_source(url)?;
-        let reason = self.with_version_context(reason, reason.direct_wheel_message()?);
+        let reason = reason.direct_wheel_message(self.tags, self.fork_python_target)?;
         Some((location, reason))
     }
 
-    fn with_version_context(&self, reason: &UnavailableVersion, mut message: String) -> String {
+    fn format_version_reason(&self, reason: &UnavailableVersion, plural: bool) -> String {
+        let mut message = if plural {
+            reason.plural_message()
+        } else {
+            reason.singular_message()
+        };
         if let Some(context) =
             reason.context_message(self.tags, self.python_requirement.target().abi_tag())
         {
@@ -3094,6 +3092,7 @@ mod tests {
             PubGrubReportFormatter {
                 included_versions: &self.included_versions,
                 available_versions: &self.available_versions,
+                fork_python_target: self.python_requirement.target(),
                 python_requirement: &self.python_requirement,
                 workspace_members: &self.workspace_members,
                 tags: None,

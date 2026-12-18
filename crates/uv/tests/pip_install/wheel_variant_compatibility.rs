@@ -156,6 +156,31 @@ fn refresh_incompatible_variant_wheel() -> Result<()> {
     Ok(())
 }
 
+/// CPython 3.12 accepts both tags individually, but pairs `py3` only with `none`.
+#[test]
+fn direct_variant_wheel_with_incompatible_python_abi_pair() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let variant = null_variant().to_string();
+    let (filename, wheel) = WheelBuilder::new(&"ok".parse()?, &"1.0.0".parse()?)
+        .tag("py3-cp312-manylinux_2_17_x86_64")
+        .variant(&"null".parse()?, &variant)
+        .build();
+    let wheel_path = context.temp_dir.child(filename);
+    wheel_path.write_binary(&wheel)?;
+
+    uv_snapshot!(context.filters(), context.pip_install()
+        .arg("--preview-features").arg("wheel-variants")
+        .arg("--python-platform").arg("x86_64-manylinux_2_28")
+        .arg(wheel_path.path()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: You require ok, but the selected ok==1.0.0 wheel does not have a compatible combination of Python and ABI tags (e.g., `cp312-cp312`).
+             The wheel is at `ok-1.0.0-py3-cp312-manylinux_2_17_x86_64-null.whl`.
+    ");
+    Ok(())
+}
+
 /// Resolve a direct URL wheel against the current driver, including when its metadata is cached.
 #[test]
 fn install_direct_url_variant_wheel() -> Result<()> {
