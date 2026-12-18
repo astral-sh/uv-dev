@@ -425,10 +425,18 @@ fn narrow_to_known(set: &Range<Version>, versions: &[Version]) -> Range<Version>
     }
 }
 
+/// A conflict between two requested packages, with optional candidate details for verbose output.
+#[derive(Debug)]
+pub(crate) struct ConflictingBound {
+    pub(crate) summary: String,
+    pub(crate) candidates: Option<String>,
+}
+
 /// A wrapper around [`pubgrub::error::NoSolutionError`] that displays a resolution failure report.
 pub struct NoSolutionError {
     error: StackSafeErrorTree,
     conflicting_pins: Option<Box<ConflictingPins>>,
+    conflicting_bound: Option<ConflictingBound>,
     index: InMemoryIndex,
     /// The versions that were available for each package after `exclude-newer` filtering.
     ///
@@ -466,6 +474,7 @@ impl NoSolutionError {
     pub(crate) fn new(
         error: pubgrub::NoSolutionError<UvDependencyProvider>,
         conflicting_pins: Option<ConflictingPins>,
+        conflicting_bound: Option<ConflictingBound>,
         index: InMemoryIndex,
         included_versions: FxHashMap<PackageName, BTreeSet<Version>>,
         available_versions: FxHashMap<PackageName, BTreeSet<Version>>,
@@ -488,6 +497,7 @@ impl NoSolutionError {
         Self {
             error: StackSafeErrorTree::new(error),
             conflicting_pins: conflicting_pins.map(Box::new),
+            conflicting_bound,
             index,
             included_versions,
             available_versions,
@@ -857,18 +867,21 @@ impl NoSolutionError {
             display_tree(&tree, "Resolver derivation tree after reduction");
         }
 
-        // Compare the original request with the listing before reduction simplifies
-        // ranges to the versions known to exist. Hints still use the reduced tree.
-        let report = if let Some(summary) =
+        let detail = || report_derivation_tree(&tree, &formatter);
+        let report = if let Some(bound) = &self.conflicting_bound {
+            if let Some(candidates) = &bound.candidates {
+                debug!("Candidates considered\n{candidates}");
+            } else {
+                debug!("Full resolver explanation\n{}", detail());
+            }
+            bound.summary.clone()
+        } else if let Some(summary) =
             formatter.explain_python_candidates(&self.error, &self.fork_urls)
         {
-            debug!(
-                "Full resolver explanation\n{}",
-                report_derivation_tree(&tree, &formatter)
-            );
+            debug!("Full resolver explanation\n{}", detail());
             summary
         } else {
-            report_derivation_tree(&tree, &formatter)
+            detail()
         };
 
         let inherited_exclude_newer_ranges = FxHashMap::default();
@@ -898,6 +911,7 @@ impl std::fmt::Debug for NoSolutionError {
         let Self {
             error,
             conflicting_pins,
+            conflicting_bound,
             index: _,
             included_versions,
             available_versions,
@@ -921,6 +935,7 @@ impl std::fmt::Debug for NoSolutionError {
         f.debug_struct("NoSolutionError")
             .field("error", error)
             .field("conflicting_pins", conflicting_pins)
+            .field("conflicting_bound", conflicting_bound)
             .field("included_versions", included_versions)
             .field("available_versions", available_versions)
             .field("sole_candidates", sole_candidates)

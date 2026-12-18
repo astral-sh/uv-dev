@@ -40,6 +40,7 @@ use uv_fs::Simplified;
 use uv_normalize::PackageName;
 use uv_pep440::Version;
 use uv_pep508::Requirement;
+use uv_pypi_types::Yanked;
 use uv_redacted::SafeUrl;
 use uv_static::EnvVars;
 
@@ -12733,7 +12734,7 @@ fn shadowed_scoped_override_candidate_policy() -> Result<()> {
                     Version::from_str("2.0.0")?,
                     PackageMetadata {
                         wheel: Some(ArtifactMetadata::default()),
-                        yanked: true,
+                        yanked: Yanked::Bool(true),
                         ..PackageMetadata::default()
                     },
                 ),
@@ -15923,6 +15924,45 @@ fn no_binary_only_binary() -> Result<()> {
     "
     );
 
+    Ok(())
+}
+
+/// Separate runs of yanked releases if their reasons differ or a usable release intervenes.
+#[test]
+fn yanks_with_distinct_rejections() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    let server = PackseServer::from_inline_toml(
+        r#"
+        [packages.client.versions]
+        1 = { yanked = "Bad metadata" }
+        2 = { requires = ["core>=2"] }
+        3 = { yanked = "Bad metadata" }
+        4 = { yanked = "Wrong wheel tags" }
+        5 = { yanked = true }
+        6 = { yanked = true }
+        7 = { yanked = "Outside the request" }
+
+        [packages.core.versions]
+        1 = {}
+        2 = {}
+        "#,
+    )?;
+    context
+        .temp_dir
+        .child("requirements.in")
+        .write_str("client<7\ncore<2\n")?;
+    uv_snapshot!(context.filters(), context.pip_compile()
+        .arg("requirements.in")
+        .arg("--index-url").arg(server.index_url()), @"
+    exit_code: 1 (failure)
+    ----- stderr -----
+    error: No solution found when resolving dependencies
+      cause: The eligible releases matching client<7 require core>=2, which rules out the requested core<2.
+             client 1 was yanked (reason: Bad metadata).
+             client 3 was yanked (reason: Bad metadata).
+             client 4 was yanked (reason: Wrong wheel tags).
+             2 more releases were yanked. Run with `--verbose` to see all yank details.
+    ");
     Ok(())
 }
 

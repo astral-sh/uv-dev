@@ -104,6 +104,7 @@ use uv_configuration::ForkStrategy;
 
 mod availability;
 mod batch_prefetch;
+mod conflicting_bound;
 mod derivation;
 mod environment;
 mod fork_map;
@@ -2727,6 +2728,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         env: ResolverEnvironment,
         visited: &FxHashSet<PackageName>,
     ) -> ResolveError {
+        let bound = self.conflicting_bound(&err, known_versions, &fork_urls, &fork_indexes);
         let conflicting_pins = match self.options.flexibility {
             Flexibility::Configurable => ConflictingPins::from_proof(
                 &err,
@@ -2874,6 +2876,7 @@ impl<InstalledPackages: InstalledPackagesProvider> ResolverState<InstalledPackag
         ResolveError::NoSolution(Box::new(NoSolutionError::new(
             err,
             conflicting_pins,
+            bound,
             self.index.clone(),
             included_versions,
             available_versions,

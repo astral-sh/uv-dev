@@ -1,0 +1,157 @@
+# Releases available when astral-sh/uv#8280 was opened. See open_webui.rs for the selection rules.
+
+[[open-webui]]
+versions = "0.1.124 0.1.125"
+requires-python = "<3.12.0a1,>=3.11"
+requires = ["chromadb==0.4.24", "faster-whisper==1.0.1"]
+
+[[open-webui]]
+versions = """
+0.2.0 0.2.1 0.2.2 0.2.3 0.2.4 0.2.5 0.3.0 0.3.1 0.3.2 0.3.3 0.3.4 0.3.5 0.3.6 0.3.7 0.3.8
+0.3.9 0.3.10
+"""
+requires-python = "<3.12.0a1,>=3.11"
+requires = ["chromadb==0.5.0", "faster-whisper==1.0.2"]
+
+[[open-webui]]
+versions = "0.3.12"
+requires-python = "<3.12.0a1,>=3.11"
+requires = ["chromadb==0.5.4", "faster-whisper==1.0.2"]
+
+[[open-webui]]
+versions = "0.3.13"
+requires-python = "<3.12.0a1,>=3.11"
+requires = ["chromadb==0.5.5", "faster-whisper==1.0.2"]
+
+[[open-webui]]
+versions = """
+0.3.14 0.3.15 0.3.16 0.3.17.dev2 0.3.17.dev3 0.3.17.dev4 0.3.17.dev5 0.3.17 0.3.18 0.3.19
+0.3.20 0.3.21 0.3.22 0.3.23 0.3.24 0.3.25 0.3.26 0.3.27.dev1 0.3.27.dev2 0.3.27.dev3 0.3.27
+0.3.28 0.3.29 0.3.30.dev1 0.3.30.dev2 0.3.30
+"""
+requires-python = "<3.12.0a1,>=3.11"
+requires = ["chromadb==0.5.5", "faster-whisper==1.0.3"]
+
+[[open-webui]]
+versions = "0.3.31.dev1 0.3.31 0.3.32"
+requires-python = "<3.12.0a1,>=3.11"
+requires = ["chromadb==0.5.9", "faster-whisper==1.0.3"]
+
+[[chromadb]]
+versions = """
+0.0.3.dev234 0.0.3.dev332 0.0.3.dev335 0.1.dev360 0.1.dev361 0.1.dev362 0.1.dev363 0.1.dev364
+0.1.dev365 0.1.0 0.2.0 0.3.0 0.3.1 0.3.2 0.3.3 0.3.4 0.3.5 0.3.6 0.3.7 0.3.8 0.3.10 0.3.11
+0.3.12 0.3.13 0.3.14 0.3.15 0.3.16 0.3.17 0.3.18 0.3.20 0.3.21 0.3.22 0.3.23
+"""
+requires-python = ">=3.7"
+
+[[chromadb]]
+versions = """
+0.3.25 0.3.26 0.3.27 0.3.29 0.4.0 0.4.1 0.4.2 0.4.3 0.4.4 0.4.5 0.4.6 0.4.7 0.4.8 0.4.9 0.4.10
+0.4.11 0.4.12 0.4.13 0.4.14
+"""
+requires-python = ">=3.7"
+requires = ["onnxruntime>=1.14.1"]
+
+[[chromadb]]
+versions = """
+0.4.15 0.4.16 0.4.17 0.4.18 0.4.19 0.4.20 0.4.21 0.4.22 0.4.23 0.4.24 0.5.0 0.5.1 0.5.2 0.5.3
+0.5.4 0.5.5 0.5.7 0.5.9 0.5.10 0.5.11 0.5.12 0.5.13 0.5.15
+"""
+requires-python = ">=3.8"
+requires = ["onnxruntime>=1.14.1"]
+
+[[faster-whisper]]
+versions = "0.2.0 0.3.0"
+requires-python = ">=3.8"
+
+[[faster-whisper]]
+versions = "0.4.0 0.4.1 0.5.0 0.5.1"
+requires-python = ">=3.8"
+requires = ["onnxruntime==1.14.*; python_version < '3.11'"]
+
+[[faster-whisper]]
+versions = "0.6.0 0.7.0 0.7.1 0.8.0 0.9.0 0.10.0 0.10.1 1.0.0 1.0.1 1.0.2 1.0.3"
+requires-python = ">=3.8"
+requires = ["onnxruntime<2,>=1.14"]
+
+[[onnxruntime]]
+versions = "0.1.2 0.1.3"
+wheel-tags = ["cp35-cp35m-manylinux1_x86_64"]
+
+[[onnxruntime]]
+versions = "0.1.4 0.2.1 0.3.0 0.4.0 0.5.0"
+wheel-tags = ["cp35-cp35m-macosx_10_6_x86_64"]
+
+[[onnxruntime]]
+versions = "1.0.0 1.1.2 1.2.0"
+wheel-tags = ["cp35-cp35m-macosx_10_14_x86_64"]
+
+[[onnxruntime]]
+versions = "1.1.0 1.1.1"
+wheel-tags = ["cp35-cp35m-macosx_10_13_x86_64"]
+
+[[onnxruntime]]
+versions = "1.3.0 1.4.0 1.5.1 1.5.2 1.6.0"
+wheel-tags = ["cp35-cp35m-macosx_10_12_x86_64"]
+
+[[onnxruntime]]
+versions = "1.7.0 1.8.0 1.8.1"
+wheel-tags = ["cp36-cp36m-macosx_10_12_x86_64"]
+
+[[onnxruntime]]
+versions = "1.9.0"
+wheel-tags = ["cp36-cp36m-macosx_10_14_x86_64"]
+
+[[onnxruntime]]
+versions = "1.10.0"
+wheel-tags = ["cp36-cp36m-manylinux_2_17_aarch64.manylinux2014_aarch64"]
+
+[[onnxruntime]]
+versions = "1.11.0 1.11.1"
+wheel-tags = ["cp37-cp37m-macosx_10_14_x86_64"]
+
+[[onnxruntime]]
+versions = "1.12.0"
+wheel-tags = ["cp310-cp310-macosx_10_15_universal2"]
+
+[[onnxruntime]]
+versions = "1.12.1 1.13.1"
+wheel-tags = ["cp310-cp310-macosx_10_15_x86_64"]
+
+[[onnxruntime]]
+versions = "1.14.0"
+wheel-tags = [
+    "cp310-cp310-macosx_11_0_x86_64",
+    "cp37-cp37m-macosx_10_15_x86_64",
+    "cp38-cp38-macosx_10_15_x86_64",
+    "cp39-cp39-macosx_11_0_x86_64",
+]
+
+[[onnxruntime]]
+versions = "1.14.1"
+wheel-tags = [
+    "cp310-cp310-macosx_11_0_arm64",
+    "cp37-cp37m-macosx_10_15_x86_64",
+    "cp38-cp38-macosx_11_0_arm64",
+    "cp39-cp39-macosx_11_0_arm64",
+]
+
+[[onnxruntime]]
+versions = "1.15.0 1.15.1 1.16.0 1.16.1 1.16.2 1.16.3"
+wheel-tags = [
+    "cp310-cp310-macosx_11_0_arm64",
+    "cp311-cp311-macosx_11_0_arm64",
+    "cp38-cp38-macosx_11_0_arm64",
+    "cp39-cp39-macosx_11_0_arm64",
+]
+
+[[onnxruntime]]
+versions = "1.17.0 1.17.1 1.17.3 1.18.0 1.18.1 1.19.0 1.19.2"
+wheel-tags = [
+    "cp310-cp310-macosx_11_0_universal2",
+    "cp311-cp311-macosx_11_0_universal2",
+    "cp312-cp312-macosx_11_0_universal2",
+    "cp38-cp38-macosx_11_0_universal2",
+    "cp39-cp39-macosx_11_0_universal2",
+]
