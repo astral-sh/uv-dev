@@ -524,22 +524,18 @@ impl PythonInstallation {
             return;
         }
 
-        if let Some(upgrade_request) = download_request
+        let upgrade_request = download_request
             .unset_defaults()
             .without_patch()
-            .simplified_display()
-        {
-            warn_user!(
-                "You're using a pre-release version of Python ({}) but a stable version is available. Use `uv python upgrade {}` to upgrade.",
-                version,
-                upgrade_request
-            );
-        } else {
-            warn_user!(
-                "You're using a pre-release version of Python ({}) but a stable version is available. Run `uv python upgrade` to update your managed interpreters.",
-                version,
-            );
-        }
+            .simplified_display();
+        warn_user!(
+            "You're using a pre-release version of Python ({version}) but a stable version is available";
+            hint: if let Some(request) = upgrade_request {
+                format!("Run `uv python upgrade {request}` to upgrade")
+            } else {
+                "Run `uv python upgrade` to update your managed interpreters".to_string()
+            }
+        );
     }
 
     /// Emit a warning when the interpreter is a managed prerelease and a matching stable
