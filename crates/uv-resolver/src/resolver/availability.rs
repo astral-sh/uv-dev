@@ -160,6 +160,23 @@ impl UnavailableVersion {
         }
     }
 
+    /// A rejection that describes the wheel file named in a direct requirement.
+    pub(crate) fn direct_wheel_message(&self) -> Option<String> {
+        match self {
+            Self::IncompatibleDist(IncompatibleDist::Wheel(wheel)) => wheel.direct_message(),
+            Self::InvalidMetadata | Self::InconsistentMetadata | Self::InvalidStructure => {
+                Some(self.singular_message())
+            }
+            Self::UnsatisfiableDependency(_)
+            | Self::Offline
+            | Self::RequiresPython(_)
+            | Self::Network(_)
+            | Self::IncompatibleDist(IncompatibleDist::Source(_) | IncompatibleDist::Unavailable) => {
+                None
+            }
+        }
+    }
+
     pub(crate) fn plural_message(&self) -> String {
         match self {
             Self::UnsatisfiableDependency(requirement) => format!("depend on {requirement}"),

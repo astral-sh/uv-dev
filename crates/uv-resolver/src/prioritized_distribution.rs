@@ -283,27 +283,36 @@ impl IncompatibleDist {
     }
 }
 
+/// The tag requirement the wheel failed to meet. An unsupported variant can be
+/// rejected independently of its tags.
+fn wheel_tag_requirement(tag: IncompatibleTag) -> Option<&'static str> {
+    match tag {
+        IncompatibleTag::Variant => None,
+        IncompatibleTag::Invalid => Some("valid tags"),
+        IncompatibleTag::Python => Some("a matching Python implementation tag"),
+        IncompatibleTag::Abi => Some("a matching Python ABI tag"),
+        IncompatibleTag::FreethreadedAbi => Some("a free-threading compatible ABI tag"),
+        IncompatibleTag::AbiPythonVersion => Some("a matching Python version tag"),
+        IncompatibleTag::Platform => Some("a matching platform tag"),
+    }
+}
+
+fn required_platform(marker: MarkerTree) -> Option<String> {
+    if let Some(platform) = KnownPlatform::from_marker(marker) {
+        Some(platform.to_string())
+    } else {
+        marker.try_to_string().map(|marker| format!("`{marker}`"))
+    }
+}
+
 impl Display for IncompatibleDist {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Wheel(incompatibility) => match incompatibility {
                 IncompatibleWheel::NoBinary => f.write_str("no source distribution"),
-                IncompatibleWheel::Tag(tag) => match tag {
-                    IncompatibleTag::Variant => f.write_str("only unsupported wheel variants"),
-                    IncompatibleTag::Invalid => f.write_str("no wheels with valid tags"),
-                    IncompatibleTag::Python => {
-                        f.write_str("no wheels with a matching Python implementation tag")
-                    }
-                    IncompatibleTag::Abi => f.write_str("no wheels with a matching Python ABI tag"),
-                    IncompatibleTag::FreethreadedAbi => {
-                        f.write_str("no wheels with a free-threading compatible ABI tag")
-                    }
-                    IncompatibleTag::AbiPythonVersion => {
-                        f.write_str("no wheels with a matching Python version tag")
-                    }
-                    IncompatibleTag::Platform => {
-                        f.write_str("no wheels with a matching platform tag")
-                    }
+                IncompatibleWheel::Tag(tag) => match wheel_tag_requirement(*tag) {
+                    Some(requirement) => write!(f, "no wheels with {requirement}"),
+                    None => f.write_str("only unsupported wheel variants"),
                 },
                 IncompatibleWheel::Yanked(yanked) => match yanked {
                     Yanked::Bool(_) => f.write_str("yanked"),
@@ -321,10 +330,8 @@ impl Display for IncompatibleDist {
                     write!(f, "Python {python}")
                 }
                 IncompatibleWheel::MissingPlatform(marker) => {
-                    if let Some(platform) = KnownPlatform::from_marker(*marker) {
+                    if let Some(platform) = required_platform(*marker) {
                         write!(f, "no {platform}-compatible wheels")
-                    } else if let Some(marker) = marker.try_to_string() {
-                        write!(f, "no `{marker}`-compatible wheels")
                     } else {
                         write!(f, "no compatible wheels")
                     }
@@ -388,6 +395,32 @@ pub enum IncompatibleWheel {
     NoBinary,
     /// Wheels are not available for the current platform.
     MissingPlatform(MarkerTree),
+}
+
+impl IncompatibleWheel {
+    /// Describe the incompatibility of a particular wheel named by the requirement.
+    pub(crate) fn direct_message(&self) -> Option<String> {
+        match self {
+            // Either tag can match individually without the pair being supported.
+            Self::Tag(IncompatibleTag::Abi) => {
+                Some("does not have a compatible combination of Python and ABI tags".to_string())
+            }
+            Self::Tag(IncompatibleTag::AbiPythonVersion) => {
+                Some("has no tags matching the target Python version".to_string())
+            }
+            Self::Tag(tag) => Some(match wheel_tag_requirement(*tag) {
+                Some(requirement) => format!("does not have {requirement}"),
+                None => "has a variant that this resolution does not support".to_string(),
+            }),
+            Self::MissingPlatform(marker) => Some(match required_platform(*marker) {
+                Some(platform) => format!("does not support the required environment ({platform})"),
+                None => "does not support the required environment".to_string(),
+            }),
+            Self::RequiresPython(..) | Self::NoBinary | Self::Yanked(_) | Self::ExcludeNewer(_) => {
+                None
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

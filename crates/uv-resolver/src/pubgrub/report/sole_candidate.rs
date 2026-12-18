@@ -7,8 +7,8 @@ use rustc_hash::FxHashMap;
 use uv_configuration::PrereleaseMode;
 use uv_distribution_types::{IndexLocations, RequiresPython};
 use uv_pep440::{Version, VersionSpecifiers};
-use uv_pypi_types::ParsedUrl;
 
+use super::wheel_source::wheel_source;
 use super::{PubGrubReportFormatter, ReportDerived};
 use crate::error::ErrorExternal;
 use crate::fork_indexes::ForkIndexes;
@@ -131,25 +131,55 @@ impl PubGrubReportFormatter<'_> {
             return None;
         }
 
-        let (source, neighbors) =
-            self.availability(context, package, version, requested, reduced)?;
         let request = self.dependency_range(package, &projected);
-        let reason = self.format_version_reason(reason, false);
-        let concludes_root_request = matches!(&**parent, PubGrubPackageInner::Root(None))
-            && self.workspace_members.is_empty()
-            && last_step.is_some_and(|step| {
-                step.shared_id.is_none()
-                    && step.terms.len() == 1
-                    && matches!(step.terms.get(parent), Some(Term::Positive(_)))
-            });
-        if concludes_root_request {
+        let concludes_requirement = last_step.is_some_and(|step| {
+            step.shared_id.is_none()
+                && step.terms.len() == 1
+                && matches!(step.terms.get(parent), Some(Term::Positive(_)))
+        });
+        let root_premise = (concludes_requirement
+            && matches!(&**parent, PubGrubPackageInner::Root(None))
+            && self.workspace_members.is_empty())
+        .then(|| {
             // Both build isolation and venv seeding use fixed settings. Their
             // enclosing errors identify which operation introduced the requirement.
-            let premise = if context.options.flexibility == Flexibility::Fixed {
+            if context.options.flexibility == Flexibility::Fixed {
                 format!("{request} is required")
             } else {
                 format!("You require {request}")
+            }
+        });
+        let next_step = || {
+            External::FromDependencyOf(
+                parent.clone(),
+                parent_versions.clone(),
+                package.clone(),
+                projected.clone(),
+            )
+        };
+
+        if let Some((location, reason)) = self.direct_wheel_rejection(package, reason) {
+            let premise = root_premise.or_else(|| {
+                (concludes_requirement
+                    && self.is_single_project_workspace_member(parent)
+                    && parent.marker().is_true())
+                .then(|| format!("Your project requires {request}"))
+            });
+            let (lead, next_step) = match premise {
+                Some(premise) => (format!("{premise}, but the"), None),
+                None => ("The".to_string(), Some(next_step())),
             };
+            // Show the mismatch before the URL, which can be longer than a terminal line.
+            let message = format!(
+                "{lead} selected {name}=={version} wheel {reason}.\nThe wheel is at `{location}`."
+            );
+            return Some(CandidateExplanation { message, next_step });
+        }
+
+        let (source, neighbors) =
+            self.availability(context, package, version, requested, reduced)?;
+        let reason = self.format_version_reason(reason, false);
+        if let Some(premise) = root_premise {
             let message = if *requested == Range::full() {
                 format!(
                     "{premise}, but only {package}=={version} is available{source}, and it {reason}.{neighbors}"
@@ -174,16 +204,26 @@ impl PubGrubReportFormatter<'_> {
                 "For {request}, only version {version} is available{source}, but it {reason}.{neighbors}"
             )
         };
-        let next_step = External::FromDependencyOf(
-            parent.clone(),
-            parent_versions.clone(),
-            package.clone(),
-            projected,
-        );
         Some(CandidateExplanation {
             message,
-            next_step: Some(next_step),
+            next_step: Some(next_step()),
         })
+    }
+
+    pub(super) fn direct_wheel_rejection(
+        &self,
+        package: &PubGrubPackage,
+        reason: &UnavailableVersion,
+    ) -> Option<(String, String)> {
+        let context = self.sole_candidates?;
+        let PackageSource::Url(url) =
+            PackageSource::from_fork(package, context.fork_urls, context.fork_indexes)
+        else {
+            return None;
+        };
+        let source = wheel_source(url)?;
+        let reason = self.format_direct_wheel_reason(reason)?;
+        Some((source, reason))
     }
 
     /// Verify uniqueness at the selected source. If there are other releases, report
@@ -198,16 +238,8 @@ impl PubGrubReportFormatter<'_> {
     ) -> Option<(&'static str, String)> {
         let source =
             match PackageSource::from_fork(package, context.fork_urls, context.fork_indexes) {
-                PackageSource::Url(url) => {
-                    let source = match &url.parsed_url {
-                        ParsedUrl::Path(_) | ParsedUrl::Directory(_) => " at the specified path",
-                        ParsedUrl::GitPath(_) | ParsedUrl::GitDirectory(_) => {
-                            " from the specified Git source"
-                        }
-                        ParsedUrl::Archive(_) => " at the specified URL",
-                    };
-                    return Some((source, String::new()));
-                }
+                // A direct source identifies a distribution, not a list of releases.
+                PackageSource::Url(_) => return None,
                 PackageSource::Registry(Some(_)) => " on the specified index",
                 PackageSource::Registry(None) if context.multiple_indexes => {
                     " from the sources uv searched"

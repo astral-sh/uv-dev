@@ -47706,8 +47706,8 @@ fn lock_unsupported_wheel_url_requires_python() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Only numpy==2.3.5 is available at the specified URL, but it has no wheels with a matching Python version tag (e.g., `cp312`).
-             And because your project depends on numpy, we can conclude that your project's requirements are unsatisfiable.
+      cause: Your project requires numpy, but the selected numpy==2.3.5 wheel has no tags matching the target Python version (e.g., `cp312`).
+             The wheel is at `https://files.pythonhosted.org/…/numpy-2.3.5-cp311-cp311-macosx_14_0_arm64.whl`.
     ");
 
     Ok(())
@@ -47746,8 +47746,8 @@ fn lock_unsupported_wheel_url_supported_platform() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies for split (markers: sys_platform == 'win32')
-      cause: Only numpy==2.3.5 is available at the specified URL, but it has no Windows-compatible wheels.
-             And because your project depends on numpy, we can conclude that your project's requirements are unsatisfiable.
+      cause: Your project requires numpy, but the selected numpy==2.3.5 wheel does not support the required environment (Windows).
+             The wheel is at `https://files.pythonhosted.org/…/numpy-2.3.5-cp311-cp311-macosx_14_0_arm64.whl`.
     ");
 
     Ok(())
@@ -47776,8 +47776,8 @@ fn lock_unsupported_wheel_url_required_platform() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies
-      cause: Only numpy==2.3.5 is available at the specified URL, but it has no Windows-compatible wheels.
-             And because your project depends on numpy, we can conclude that your project's requirements are unsatisfiable.
+      cause: Your project requires numpy, but the selected numpy==2.3.5 wheel does not support the required environment (Windows).
+             The wheel is at `https://files.pythonhosted.org/…/numpy-2.3.5-cp311-cp311-macosx_14_0_arm64.whl`.
     ");
 
     Ok(())
@@ -48010,8 +48010,8 @@ fn lock_required_environment_macos_release() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies for split (markers: python_full_version >= '3.12' and platform_machine == 'arm64' and platform_release < '25' and sys_platform == 'darwin')
-      cause: Only a==2.0.0 is available at the specified URL, but it has no `platform_machine == 'arm64' and sys_platform == 'darwin'`-compatible wheels.
-             And because your project depends on a, we can conclude that your project's requirements are unsatisfiable.
+      cause: Your project requires a, but the selected a==2.0.0 wheel does not support the required environment (`platform_machine == 'arm64' and sys_platform == 'darwin'`).
+             The wheel is at `http://[LOCALHOST]/…/a-2.0.0-py3-none-macosx_26_0_arm64.whl`.
     ");
     Ok(())
 }
@@ -48279,8 +48279,8 @@ fn lock_required_environment_wheel_url_fork() -> Result<()> {
     exit_code: 1 (failure)
     ----- stderr -----
     error: No solution found when resolving dependencies for split (markers: platform_machine == 'x86_64')
-      cause: Only a==1.0.0 is available at the specified URL, but it has no Linux-compatible wheels.
-             And because your project depends on a, we can conclude that your project's requirements are unsatisfiable.
+      cause: Your project requires a, but the selected a==1.0.0 wheel does not support the required environment (Linux).
+             The wheel is at `http://[LOCALHOST]/…/a-1.0.0-py3-none-manylinux_2_17_aarch64.macosx_11_0_x86_64.whl`.
     ");
 
     Ok(())
